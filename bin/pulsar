@@ -18,6 +18,8 @@ Commands:
   dashboard [path]        serve the local dashboard for a repository
 """
 import argparse
+import base64
+import hashlib
 import datetime as dt
 import fcntl
 import json
@@ -306,6 +308,8 @@ def do_run(routine, extra_prompt="", deadline=None):
     command += ["--resume", session_id] if resume else ["--session-id", session_id]
     if routine.get("model"):
         command += ["--model", routine["model"]]
+    if routine.get("effort"):
+        command += ["--effort", routine["effort"]]
     timeout = (routine.get("max_minutes", 120) + GRACE_MINUTES) * 60
     if deadline:
         remaining = (deadline - dt.datetime.now()).total_seconds()
@@ -362,7 +366,7 @@ def cmd_sync(args):
     for name in names:
         if not name.endswith(".md"):
             continue
-        meta, _ = parse_agent(read_at_default(base, name))
+        meta, body = parse_agent(read_at_default(base, name))
         agent = meta.get("name") or Path(name).stem
         schedule = meta.get("schedule", "")
         if schedule and timezone and not re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule):
@@ -382,7 +386,11 @@ def cmd_sync(args):
             "method": meta.get("method", ""),
             "schedule": schedule,
             "model": meta.get("model", ""),
+            "effort": meta.get("effort", ""),
             "max_minutes": int(meta.get("max_minutes", 120)),
+            "max_tasks": int(meta.get("max_tasks", 1)),
+            # What the agent is for, in its own first sentence: shown to the human, never run.
+            "about": re.split(r"(?<=[.!?])\s", " ".join(body.split()), maxsplit=1)[0][:200],
         }
     # A constellation: agents that run one after another, in order, on one schedule.
     names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
@@ -405,11 +413,19 @@ def cmd_sync(args):
             schedule = f"{schedule} {timezone}"
         if schedule:
             check_schedule(schedule)
+        # A loop: agents of this constellation that run again, round after round, while one of them
+        # still finds work. It is what lets a builder answer its reviewer in the same pass.
+        loop = spec.get("loop", [])
+        plain = [m.split(":")[0] for m in members]
+        if loop and not any(plain[i:i + len(loop)] == loop for i in range(len(plain))):
+            die(f"{name}: `loop` must name agents of `agents`, next to each other and in the same order")
+        max_rounds = int(spec.get("max_rounds", 3))
         target = spec.get("target", "") or default_branch(base)
         if not sh("git", "rev-parse", "--verify", "--quiet", f"origin/{target}", cwd=base, check=False):
             die(f"{name}: target branch '{target}' does not exist on the remote")
         wanted[rid] = {"id": rid, "repo": repo_name, "url": url, "constellation": Path(name).stem,
-                       "agents": members, "schedule": schedule, "target": target}
+                       "description": spec.get("description", ""), "agents": members, "loop": loop, "max_rounds": max_rounds if loop else 1,
+                       "schedule": schedule, "target": target}
     existing = {r["id"]: r for r in all_routines(repo_name) if r.get("agent") or r.get("constellation")}
     for rid, routine in wanted.items():
         old = existing.get(rid)
@@ -456,23 +472,33 @@ def members(routine):
 
 
 def run_pass(routine, extra_prompt="", deadline=None, label=""):
-    """One pass of a constellation: each agent once, in order. Returns (worked, failed, paused)."""
+    """One pass of a constellation: each agent once, in order, one after the other. Then the
+    agents of its `loop` run again while one of them still finds work, up to `max_rounds`.
+    Returns (worked, failed, paused)."""
     started = dt.datetime.now()
     worked = failed = False
     lines = []
-    for step in members(routine):
-        if deadline and dt.datetime.now() >= deadline:
-            break
-        meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline)
-        first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
-        lines.append(f"{step['agent']}: {meta['outcome']}" + (f" ({first_line})" if first_line else ""))
-        print(f"{label}{step['agent']:10} {meta['outcome']:8} {first_line}", flush=True)
-        if meta["outcome"] == "paused":
-            return worked, failed, True
-        if meta["outcome"] != "success":
-            failed = True
-        elif not first_line.lower().startswith("nothing to do"):
-            worked = True
+    steps = members(routine)
+    loop = [step for step in steps if step["agent"] in routine.get("loop", [])]
+    rounds = 1
+    while steps:
+        found_work = False
+        for step in steps:
+            if deadline and dt.datetime.now() >= deadline:
+                break
+            meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline)
+            first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
+            lines.append(f"{step['agent']}: {meta['outcome']}" + (f" ({first_line})" if first_line else ""))
+            print(f"{label}{step['agent']:10} {meta['outcome']:8} {first_line}", flush=True)
+            if meta["outcome"] == "paused":
+                return worked, failed, True
+            if meta["outcome"] != "success":
+                failed = True
+            elif not first_line.lower().startswith("nothing to do"):
+                worked = found_work = True
+        rounds += 1
+        again = found_work and not failed and rounds <= routine.get("max_rounds", 1)
+        steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
     record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
     while record.exists():
         record = record.with_name(record.name + "x")
@@ -481,6 +507,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label=""):
         "id": routine["id"], "started": started.isoformat(timespec="seconds"),
         "ended": dt.datetime.now().isoformat(timespec="seconds"),
         "outcome": "error" if failed else "success", "summary": "\n".join(lines)}, indent=2) + "\n")
+    publish_state(routine["repo"])
     return worked, failed, False
 
 
@@ -663,6 +690,113 @@ def dashboard_state(checkout, repo):
     }
 
 
+STATE_BRANCH = "pulsar-state"
+
+
+def to_branch(base, state):
+    """`state.json` on the branch `pulsar-state`: one file, no history shared with the code."""
+    def git(*args, stdin=None):
+        result = subprocess.run(["git", "-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost", *args],
+                                cwd=base, input=stdin, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or f"git {args[0]} failed")
+        return result.stdout.strip()
+
+    blob = git("hash-object", "-w", "--stdin", stdin=json.dumps(state, indent=1) + "\n")
+    tree = git("mktree", stdin=f"100644 blob {blob}\tstate.json\n")
+    parent = sh("git", "rev-parse", "--verify", "--quiet", f"origin/{STATE_BRANCH}", cwd=base, check=False)
+    commit = git("commit-tree", tree, *(["-p", parent] if parent else []), "-m", "pulsar state")
+    git("push", "--quiet", "origin", f"{commit}:refs/heads/{STATE_BRANCH}")
+
+
+SHEET_CHUNK = 1500
+
+
+def to_sheet(repo, sheet, state):
+    """Column A of a Claude Sheet: a checksum, the number of pieces, then the state in pieces.
+
+    The runner cannot reach Claude Docs, so a short session copies the
+    cells. The page checks the checksum, so a wrong copy shows as an error, never as wrong data."""
+    state = {key: value for key, value in state.items() if key != "logo"}  # too long to copy by hand
+    text = json.dumps(state, separators=(",", ":"))
+    pieces, start = [], 0
+    while start < len(text):
+        end = min(len(text), start + SHEET_CHUNK)
+        # A cell may lose a space at its edge, so no piece starts or ends with one.
+        while end < len(text) and (text[end - 1].isspace() or text[end].isspace()):
+            end -= 1
+        pieces.append(text[start:end])
+        start = end
+    folder = STATE / "publish"
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = folder / f"{repo}.json"
+    rows.write_text(json.dumps([[hashlib.sha256(text.encode()).hexdigest()], [str(len(pieces))]] + [["'" + p] for p in pieces]
+                               + [[None]] * 12))  # blank rows clear what a longer, older state left
+    prompt = (
+        "Write cells to a Claude Sheet with the Claude Docs connector (its tools `read` and `update`; load them with "
+        f"ToolSearch). Read no guide. 1) Read the file {rows}: it holds a JSON list of rows. 2) Call read with ref "
+        f'{{"object":"project","id":"{sheet}"}} and take the id of files[0].content as NODE and the doc\'s id as DOC. '
+        '3) Call read with ref {"object":"node","id":NODE}, container {"kind":"project","id":DOC}, engine "workbook", '
+        'payload {"kind":"readSheets"}; take `revision` and the first sheet\'s name. 4) Call update with the same ref, '
+        'container and engine, and payload {"kind":"applyEdits","base":<revision>,"edits":[{"kind":"writeCells",'
+        '"sheet":<name>,"topLeft":"A1","rows":<the list from the file, copied exactly, character for character>}]}. '
+        "Each inner list is one row with one cell: keep the rows as they are, never join two of them, and write `null` as an empty cell. Do nothing else. Reply with the one word `written`, or with the exact error.")
+    env = {key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}
+    done = subprocess.run(["claude", "-p", prompt, "--model", "opus", "--permission-mode", "auto",
+                           "--permission-prompts", "none", "--output-format", "json", "--name", f"pulsar/{repo}-state"],
+                          cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+    try:
+        answer = str(json.loads(done.stdout).get("result", ""))
+    except ValueError:
+        answer = done.stderr.strip() or "no answer"
+    if "written" not in answer.lower():
+        raise RuntimeError(f"sheet: {answer[:200]}")
+
+
+def publish_state(repo):
+    """Put the dashboard state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
+
+    Two places, each off unless `[report]` in the default branch's config asks for it:
+    `publish = true` is the branch `pulsar-state`; `sheet = "<link>"` is a Claude Sheet.
+    Returns a one-line outcome and never raises: a failed publish must not fail a run."""
+    try:
+        routines = all_routines(repo)
+        if not routines:
+            return "no routines"
+        base = base_clone(repo, routines[0]["url"])
+        report = tomllib.loads(read_at_default(base, ".pulsar/config.toml") or "").get("report", {})
+        if not report.get("publish") and not report.get("sheet"):
+            return "off"
+        state = dashboard_state(base, repo)
+        state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        for routine in state["routines"]:
+            routine.pop("url", None); routine.pop("prompt", None)
+        done = []
+        if report.get("sheet"):
+            to_sheet(repo, report["sheet"], state)
+            done.append("to the sheet")
+        if report.get("publish"):
+            # The repository's logo, when the config names one: the page cannot load images from outside.
+            logo = report.get("logo", "")
+            kind = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "webp": "webp", "gif": "gif", "svg": "svg+xml"}.get(logo.rsplit(".", 1)[-1].lower())
+            if logo and kind:
+                shown = subprocess.run(["git", "show", f"origin/{default_branch(base)}:{logo}"], cwd=base, capture_output=True)
+                if shown.returncode == 0 and 0 < len(shown.stdout) <= 300_000:
+                    state["logo"] = f"data:image/{kind};base64," + base64.b64encode(shown.stdout).decode()
+            to_branch(base, state)
+            done.append("to the branch")
+        return "published " + " and ".join(done)
+    except Exception as error:  # noqa: BLE001 - reported, never fatal
+        return f"failed: {error}"
+
+
+def cmd_publish(args):
+    repo = args.repo or repo_here()
+    outcome = publish_state(repo)
+    print(f"{repo}: state {outcome}")
+    sys.exit(1 if outcome.startswith("failed") else 0)
+
+
 def dashboard_action(checkout, repo, name, body):
     base = "repos/{owner}/{repo}"
     if name == "milestone":  # create, or edit when a number is given
@@ -768,6 +902,7 @@ def main():
     p = sub.add_parser("remove"); p.add_argument("id"); p.set_defaults(fn=cmd_remove)
     for name in ("pause", "resume"):
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
+    p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("dashboard")
     p.add_argument("path", nargs="?", default="."); p.add_argument("--port", type=int, default=8377)
     p.set_defaults(fn=cmd_dashboard)

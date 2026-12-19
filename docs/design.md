@@ -75,7 +75,7 @@ Installed into the target repository by `/pulsar:init`:
 CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 ```
 
-**Agent file.** Frontmatter `name`, `can`, `schedule` (systemd calendar expression), `max_minutes`, `max_tasks`, optional `model`; the body is the agent's loop. Adding an agent is adding a file and running `sync`.
+**Agent file.** Frontmatter `name`, `can`, `schedule` (systemd calendar expression), `max_minutes`, `max_tasks`, optional `model` and `effort`; the body is the agent's loop. Adding an agent is adding a file and running `sync`.
 
 **Roles.** `can` is what the guard hook enforces:
 
@@ -166,6 +166,40 @@ Pulsar is one of three independent plugins; the ownership table is in `../meridi
 Without meridian, pulsar uses `[checks]` from its own `config.toml` and labels named after the states. Pulsar's own `RULES.md` holds only what an unattended agent may not do.
 
 A ticket and a task are different things: a ticket records something noticed, a task is planned work with acceptance checks. The planner moves verified tickets to `ready-for-agent`; the gardener reproduces `needs-triage` tickets and prunes the ideas table. Where meridian would ask before filing a public issue, an unattended agent files an idea instead.
+
+## Order, loops and models
+
+- **Order.** The agents of a constellation run one after the other: each starts when the one before it ends. Nothing in a constellation runs in parallel; two constellations can.
+- **Loop.** `loop = ["builder", "reviewer"]` with `max_rounds = 3` in a constellation makes those agents run again, round after round, while one of them still finds work. The builder answers the reviewer's findings, and takes the next task, in the same pass. A failed session ends the loop. Without a loop, a finding waits for the next pass.
+- **Models.** Each agent file sets `model` and `effort`; the templates use `opus` at `high` for every agent. The one exception is the goldfish of the elephant-goldfish method: the elephant picks the model of each one by how hard its job is (`haiku` mechanical, `sonnet` ordinary, `opus` hard), and raises it after a gap.
+- **An answered question.** Agents and the human write under one GitHub account, so every agent comment starts with the header line of `RECORD.md`. On an issue in `ready-for-human`, a newer comment without that line is the human's answer: the planner writes the decision into the issue and queues it again.
+
+## The project on a phone
+
+The human must be able to check the project from a phone. The page `<repo>:Pulsar` does it: an artifact in the user's Claude account (`templates/artifact/index.html`), opened in the Claude app. It opens with the repository's logo and one status, then four figures, then three areas: Today (what waits for the human, the report), Work (milestones, queue, pull requests) and Agents (constellations, last passes). The areas are tabs on a phone and columns on a wide screen.
+
+The runner feeds the page: after each constellation pass (`pulsar publish` by hand) it writes its dashboard state to one of two places. `/pulsar:init` picks one by trying to read the repository through the GitHub connector.
+
+| | The branch | The sheet |
+| --- | --- | --- |
+| For | repositories the GitHub connector can read (today: public ones) | every other repository |
+| Where | `state.json` on the branch `pulsar-state` | column A of a Claude Sheet: checksum, number of pieces, the pieces |
+| Written with | git, by the runner itself | one short session, started by the runner |
+| The page reads it with | `get_file_contents` of the GitHub connector | `read` of Claude Docs |
+| Config | `[report] publish = true`, `logo` | `[report] sheet = "<link>"` |
+| Leaves on GitHub | one branch, as visible as the repository | nothing |
+
+- The branch holds one file, shares no history with the code, and belongs to the runner, not to an agent.
+- A model copies the cells of the sheet, so the page checks the SHA-256 in the first cell: a wrong copy shows as an error, never as wrong data. The logo is left out of the sheet, because it is too long to copy; `/pulsar:init` puts it in the page itself.
+- The page is read-only and redraws every two minutes. The GitHub connector has `add_issue_comment` and `issue_write`, so the page can learn to answer a question; that is not built.
+
+Why this way (tested 2026-12-19):
+
+- A headless session cannot publish artifacts, so the runner cannot push a page; it can only feed one.
+- The GitHub connector has no tool that lists milestones, so the page reads one file the runner prepares.
+- The connector answered "404 Not Found" on the owner's private repositories, with its GitHub app set to all repositories and after a reconnect. Other users report the same. No setting fixed it.
+- A headless session cannot create a Sheet but can write one: a real run copied the state in 15 seconds. A model can lay the cells out wrong (it once put all pieces in one cell), so the page tries each plausible layout and the checksum picks.
+- A Claude Doc rewritten by the reporter was tried and dropped: a wall of text, and less than the page shows.
 
 ## Dashboard
 

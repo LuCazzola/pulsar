@@ -6,6 +6,18 @@ The brief is the only channel. A goldfish gets the path of the brief and nothing
 
 If this session cannot start subagents, say so in your record and use `.pulsar/methods/lion.md`. A review in your own context is not a goldfish review.
 
+## The model of each goldfish
+
+You choose the model when you start a goldfish, by how hard its job is. You run on the strongest model; a goldfish needs only as much as its brief leaves to it.
+
+| The job | Model |
+| --- | --- |
+| Mechanical: rename, move, reformat, the same edit in many files, a test copied from a pattern | `haiku` |
+| Ordinary: code and tests from a brief that leaves no design choice | `sonnet` |
+| Hard: concurrency, numerics, security, an algorithm, code where a subtle error passes the tests; and every readiness goldfish | `opus` |
+
+A goldfish that leaves a gap gets the next model up in the next round, never the same one. Write the model you chose, and why, under "Decisions" in the brief.
+
 ## 1. Write the brief
 
 Read the issue and the code it touches. Write `brief-<issue>.md` in the working copy (leave it uncommitted):

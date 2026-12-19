@@ -2,6 +2,10 @@
 # `pulsar restless` runs the same sequence pass after pass, with no idle time.
 description = "Turn milestones into merged pull requests."
 agents = ["planner", "builder", "reviewer"]
+# Agents that run again, round after round, while one of them still finds work. Here the
+# builder answers the reviewer's findings in the same pass, and takes the next task.
+loop = ["builder", "reviewer"]
+max_rounds = 3
 # A systemd calendar expression in the repository's time zone. Leave it out for a
 # constellation that only runs by hand or in a restless run.
 schedule = "*-*-* 02:00:00"

@@ -2,6 +2,8 @@
 name: builder
 can: code
 method: lion
+model: opus
+effort: high
 max_minutes: 120
 max_tasks: 3
 ---

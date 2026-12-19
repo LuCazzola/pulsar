@@ -60,7 +60,7 @@ After three failed attempts at one task, when the session's stop time is near an
 
 1. Push what you have, if you push code.
 2. Comment on the issue: what you tried, the exact failing output, your best guess at the cause.
-3. Move the issue to `ready-for-human`, with the question or the blocker as the comment, written as `.pulsar/WRITING.md` says: the human reads this one.
+3. Move the issue to `ready-for-human`, with the question or the blocker as the comment, written as `.pulsar/WRITING.md` says: the human reads this one. Start it with the header line of `.pulsar/RECORD.md`, as every comment of yours starts: you and the human write under the same GitHub account, and that line is how the next session tells your comments from the human's answer.
 4. Go to step 3 of "Every session".
 
 ## Boundaries

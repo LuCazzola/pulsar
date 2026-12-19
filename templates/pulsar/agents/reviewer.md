@@ -1,6 +1,8 @@
 ---
 name: reviewer
 can: review
+model: opus
+effort: high
 max_minutes: 60
 max_tasks: 6
 ---

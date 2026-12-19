@@ -1,6 +1,8 @@
 ---
 name: gardener
 can: code
+model: opus
+effort: high
 max_minutes: 90
 max_tasks: 2
 ---
