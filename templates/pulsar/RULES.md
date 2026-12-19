@@ -21,4 +21,4 @@ These rules bind every agent session: they are what an unattended agent may not 
 
 ## For the human
 
-To change a protected file, edit it outside Claude Code, or start Claude Code with `PULSAR_HUMAN=1` in the environment. Then run `/pulsar:sync`.
+To change a protected file, edit it outside Claude Code, or start Claude Code with `PULSAR_HUMAN=1` in the environment. Once the change is on the default branch, the timers follow it by themselves.

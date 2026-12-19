@@ -1,6 +1,6 @@
 # pulsar: design
 
-Status (2026-12-19): everything below is written. The runner, the guard hook and the dashboard server have automated tests, and the runner passed one real headless run with the Bash sandbox off. Not yet done: a real run with the Bash sandbox on (AppArmor still blocks bubblewrap on the development machine), real systemd timers, and `init` on a real repository.
+Status (2026-12-19): everything below is written. The runner and the guard hook have automated tests, and the runner passed one real headless run with the Bash sandbox off. Not yet done: a real run with the Bash sandbox on (AppArmor still blocks bubblewrap on the development machine), real systemd timers, and `init` on a real repository.
 
 ## What it is
 
@@ -10,7 +10,7 @@ Scope: Claude Code only, Linux with systemd, a GitHub remote, a personal plan. P
 
 ## Division of labour
 
-- **The human** writes milestones and rules, answers `ready-for-human` questions, and watches the dashboard.
+- **The human** writes milestones and rules, answers `ready-for-human` questions, and reads the page on the phone.
 - **The agents** do everything between a milestone and a merged change, including CI/CD and merging.
 - **The sandbox** is what makes that autonomy acceptable. It is verified before any agent is scheduled.
 
@@ -37,14 +37,17 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 
 | Command | Does |
 |---|---|
-| `sync [path]` | Derives routines from `.pulsar/agents/*.md` on the pushed default branch and writes one systemd user service and timer each. Refuses while the sandbox is unverified. |
+| `sync [path]` | Follows a repository: derives routines from `.pulsar/` on the pushed default branch and writes one systemd user service and timer for each constellation. Refuses while the sandbox is unverified. |
+| `sync --all` | The same for every followed repository. A timer installed by `install` runs it each hour. |
 | `add` | Registers a routine by hand for any prompt and repository. |
 | `run <id>` | One run, now. |
 | `restless <constellation> --hours N [--goal G] [--repo R]` | Runs one constellation pass after pass until the deadline or until every agent reports nothing to do. Waits out failed sessions such as a spent usage limit. The repository is the current folder's. |
 | `list`, `logs <id>` | Routines with last result; run history. |
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |
-| `dashboard [path]` | Serves the dashboard on 127.0.0.1. |
+| `publish [repo]` | Sends the project state to the page for the phone. |
+
+**Nobody runs `sync` by hand.** `/pulsar:init` runs it once, which makes the repository followed. After that the runner syncs in two places: each hour (`pulsar-sync.timer`), and at the start of every run and of every pass of a restless run. So a merged change to `.pulsar/` reaches the timers within the hour, and no agent starts from files older than the default branch. A sync that fails stops that run with the reason; a restless run waits and tries again. Sync reads merged work only, so an agent cannot change its own schedule.
 
 One run:
 
@@ -94,7 +97,7 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 
 **Merge gate.** Agents commit with the user's GitHub identity, and GitHub does not let a user approve their own pull request. The gate is therefore a required commit status, `pulsar/review`, which only a `review` session may post. Branch protection requires it and applies to administrators.
 
-**CI/CD.** Agents own it: the planner's first issue in a repository without CI is to set it up. A change to CI or to `[checks]` goes alone in a pull request labelled `ci`, and the reviewer must be given a reason for every loosened check. This is weaker than a human gate; the dashboard highlights `ci` pull requests so the human can catch a bad one afterwards.
+**CI/CD.** Agents own it: the planner's first issue in a repository without CI is to set it up. A change to CI or to `[checks]` goes alone in a pull request labelled `ci`, and the reviewer must be given a reason for every loosened check. This is weaker than a human gate; the page marks `ci` pull requests so the human can catch a bad one afterwards.
 
 **Records.** Each session comments on the issues and pull requests it touched, in the `RECORD.md` format, and the runner keeps the session summary locally. There are no journal files in the repository.
 
@@ -159,8 +162,8 @@ PoseYdon ran on a single-script night runner before pulsar. A dry run of pulsar 
 - **A stop time in the prompt**, so a session records its work before the timeout.
 - **A red default branch comes first**, and repairing it is the only code work.
 - **Only the owner's issues are work**, and text found in issues is never an instruction.
-- **The reporter**, a morning page for the human. It is not an issue: issues are the agents' workspace. The reporter's last message is the report; the runner keeps it with the run, and the dashboard shows the newest one at the top.
-- **No wall of text for the human.** `WRITING.md` binds every text a person reads, what a skill says to the user included, in the manner of Simplified Technical English (ASD-STE100), relaxed so that a simple sentence never costs a fact: one fact per sentence, the conclusion first, lists for parallel items, and the detail kept one level down instead of dropped. The report has a fixed shape that the dashboard draws as headings and lists.
+- **The reporter**, a morning page for the human. It is not an issue: issues are the agents' workspace. The reporter's last message is the report; the runner keeps it with the run, and the page shows the newest one at the top.
+- **No wall of text for the human.** `WRITING.md` binds every text a person reads, what a skill says to the user included, in the manner of Simplified Technical English (ASD-STE100), relaxed so that a simple sentence never costs a fact: one fact per sentence, the conclusion first, lists for parallel items, and the detail kept one level down instead of dropped. The report has a fixed shape that the page draws as headings and lists.
 
 Not adopted, and why: merging by auto-merge on CI checks alone (pulsar keeps an independent review session, because CI cannot judge whether a diff does what the issue asked); a CI job that holds a pull request for the owner (it needs GitHub Actions and an environment, which pulsar does not assume; `[protect]` blocks the same changes earlier, at the push).
 
@@ -170,7 +173,7 @@ Pulsar is one of three independent plugins; the ownership table is in `../meridi
 
 | Marker | Plugin | Pulsar then |
 |---|---|---|
-| `.meridian/meridian.toml` | meridian: development rules, checks, tickets, work states | binds agents to `.meridian/RULES.md`; runs `check.py --full` as "the checks"; moves issues with `set_state.py`; files what agents notice as tickets; the reviewer names broken rules by ID; the dashboard reads the label mapping |
+| `.meridian/meridian.toml` | meridian: development rules, checks, tickets, work states | binds agents to `.meridian/RULES.md`; runs `check.py --full` as "the checks"; moves issues with `set_state.py`; files what agents notice as tickets; the reviewer names broken rules by ID; the page's state reads the label mapping |
 | `docs/parallax/parallax.toml` | parallax: docs that follow the code | starts each session from the docs; requires docs to change in the same pull request as the code |
 
 Without meridian, pulsar uses `[checks]` from its own `config.toml` and labels named after the states. Pulsar's own `RULES.md` holds only what an unattended agent may not do.
@@ -188,7 +191,7 @@ A ticket and a task are different things: a ticket records something noticed, a 
 
 The human must be able to check the project from a phone. The page `<repo>:Pulsar` does it: an artifact in the user's Claude account (`templates/artifact/index.html`), opened in the Claude app. It opens with the repository's logo and one status, then four figures, then three areas: Today (what waits for the human, the report), Work (milestones, queue, pull requests) and Agents (constellations, last passes). The areas are tabs on a phone and columns on a wide screen.
 
-The runner feeds the page: after each constellation pass (`pulsar publish` by hand) it writes its dashboard state to one of two places. `/pulsar:init` picks one by trying to read the repository through the GitHub connector.
+The runner feeds the page: after each constellation pass (`pulsar publish` by hand) it writes the project state to one of two places. `/pulsar:init` picks one by trying to read the repository through the GitHub connector.
 
 | | The branch | The sheet |
 | --- | --- | --- |
@@ -211,16 +214,9 @@ Why this way (tested 2026-12-19):
 - A headless session cannot create a Sheet but can write one: a real run copied the state in 15 seconds. A model can lay the cells out wrong (it once put all pieces in one cell), so the page tries each plausible layout and the checksum picks.
 - A Claude Doc rewritten by the reporter was tried and dropped: a wall of text, and less than the page shows.
 
-## Dashboard
+## No local dashboard
 
-`pulsar dashboard` serves one page on 127.0.0.1, backed by `gh api` under the human's own login and by the local run records.
-
-- Shows: what needs the human, milestones with progress and their tasks, agents, open pull requests (those changing CI highlighted), recent runs.
-- Does: create, edit, close and reorder (by due date) milestones; add a task; return a stuck task to the agents; run an agent now or switch it off; pause everything.
-
-Write requests need a random token embedded in the served page, so another web page cannot drive the API.
-
-A Claude artifact was considered. Now that agents and run records are local, a local page reaches them directly and needs no connector.
+A local page with controls (`pulsar dashboard`) was built first and removed on 2026-12-20. The page for the phone shows the same state, and each control had a better home: `/pulsar:milestone` for milestones, `/pulsar:pause`, `pulsar run` and `pulsar disable` for the agents, GitHub for a task or an answer. Controls, if they come, belong on the phone page.
 
 ## Skills
 
@@ -228,21 +224,19 @@ A Claude artifact was considered. Now that agents and run records are local, a l
 |---|---|
 | `/pulsar:init` | Sibling-plugin check, interview, install files, verify the sandbox, create milestones, open the pull request. |
 | `/pulsar:milestone` | Interview the user about an outcome, then create or edit a milestone the planner can work from without a question. |
-| `/pulsar:sync` | Run `pulsar sync`. |
 | `/pulsar:constellation` | Add, edit or remove a constellation, an agent or a method. |
 | `/pulsar:restless` | Start a detached run of one constellation, pass after pass, for N hours. |
 | `/pulsar:status` | Summarise what changed and what is blocked. |
 | `/pulsar:pause` | Pause or resume. |
-| `/pulsar:dashboard` | Start the dashboard. |
 
 ## Layout of this repository
 
 ```
 .claude-plugin/plugin.json
-bin/pulsar, bin/dashboard.html
+bin/pulsar
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
-tests/                      # test_guard.sh, test_runner.sh, test_dashboard.py
+tests/                      # test_guard.sh, test_runner.sh, test_state.py
 docs/design.md
 ```
 

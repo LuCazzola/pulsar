@@ -5,17 +5,18 @@ A routine is a named, scheduled, headless Claude Code session bound to a
 repository. systemd user timers do the scheduling; this script does one run.
 
 Commands:
-  install                 copy this script to a stable path for systemd units
-  sync [path]             make routines match .pulsar/agents/*.md on the default branch
+  install                 copy this script to a stable path and start the hourly sync
+  sync [path]             follow a repository: make its timers match .pulsar/ on the default branch
+  sync --all              the same for every followed repository (the hourly timer runs this)
   add                     register a routine by hand (any prompt, any repository)
   run <id>                run a routine now
-  sprint <repo>           run a repository's agents back to back until a deadline
+  restless <constellation> run a constellation pass after pass until a deadline
   list                    show routines, their next run and last result
   logs <id>               show the run history of a routine
   enable|disable <id>
   remove <id>
   pause|resume <repo>     stop or allow every run for a repository
-  dashboard [path]        serve the local dashboard for a repository
+  publish [repo]          send the state to the page for the phone
 """
 import argparse
 import base64
@@ -25,13 +26,11 @@ import fcntl
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
 import tomllib
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
@@ -343,19 +342,57 @@ def cmd_install(_args):
     source = Path(__file__).resolve()
     if source != INSTALLED:
         shutil.copy2(source, INSTALLED)
-        shutil.copy2(source.parent / "dashboard.html", INSTALLED.parent / "dashboard.html")
     INSTALLED.chmod(0o755)
+    # One timer keeps every followed repository in step with its default branch, so that a
+    # merged change to .pulsar/ needs no command from the human.
+    UNITS.mkdir(parents=True, exist_ok=True)
+    (UNITS / "pulsar-sync.service").write_text(
+        f"[Unit]\nDescription=pulsar sync of every followed repository\n\n"
+        f"[Service]\nType=oneshot\nEnvironment=\"PATH={os.environ.get('PATH', '')}\"\n"
+        f"ExecStart={INSTALLED} sync --all\n")
+    (UNITS / "pulsar-sync.timer").write_text(
+        "[Unit]\nDescription=pulsar hourly sync\n\n"
+        "[Timer]\nOnCalendar=hourly\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
+    systemctl("daemon-reload")
+    systemctl("enable", "--now", "pulsar-sync.timer")
     print(f"installed {INSTALLED}")
 
 
+def followed():
+    """The repositories pulsar keeps in step: name -> clone address."""
+    return {p.stem: json.loads(p.read_text())["url"] for p in sorted((STATE / "followed").glob("*.json"))}
+
+
+def sync_quietly(repo_name, url):
+    """Sync with nobody watching: returns "" or the reason it could not be done."""
+    import contextlib, io
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync_repo(repo_name, url)
+    except SystemExit as stop:
+        return str(stop.code)
+    return ""
+
+
 def cmd_sync(args):
+    if args.all:
+        for repo_name, url in followed().items():
+            reason = sync_quietly(repo_name, url)
+            print(f"{repo_name}: {reason or 'in step'}")
+        return
     checkout = Path(args.path).resolve()
     url = sh("git", "remote", "get-url", "origin", cwd=checkout)
     repo_name = repo_slug(url)
+    (STATE / "followed").mkdir(parents=True, exist_ok=True)
+    (STATE / "followed" / f"{repo_name}.json").write_text(json.dumps({"url": url}) + "\n")
+    sync_repo(repo_name, url)
+
+
+def sync_repo(repo_name, url):
     base = base_clone(repo_name, url)
     config_text = read_at_default(base, ".pulsar/config.toml")
     if config_text is None:
-        die("no .pulsar/config.toml on the default branch; run /pulsar:init and merge it")
+        die("no .pulsar/config.toml on the default branch yet; the timers appear within the hour after it merges")
     config = tomllib.loads(config_text)
     if not config.get("sandbox", {}).get("verified"):
         die("sandbox is not verified in .pulsar/config.toml; finish /pulsar:init first")
@@ -514,8 +551,23 @@ def run_pass(routine, extra_prompt="", deadline=None, label=""):
     return worked, failed, False
 
 
+def fresh(routine):
+    """Bring the repository's routines in step with its default branch, then return this one
+    as it is now: None when the sync removed it. A sync that fails stops the run: the files
+    on the default branch are wrong or out of reach, and an agent must not start from old ones."""
+    if not (routine.get("agent") or routine.get("constellation")):
+        return routine  # a routine added by hand has no files to follow
+    reason = sync_quietly(routine["repo"], routine["url"])
+    if reason:
+        die(f"sync failed, nothing ran: {reason.removeprefix('pulsar: ')}")
+    return load_routine(routine["id"]) if routine_path(routine["id"]).exists() else None
+
+
 def cmd_run(args):
-    routine = load_routine(args.id)
+    routine = fresh(load_routine(args.id))
+    if routine is None:
+        print(f"{args.id}: removed, its file is gone from the default branch")
+        return
     if routine.get("constellation"):
         _, failed, _ = run_pass(routine)
         print(f"{args.id}: {'error' if failed else 'success'}")
@@ -541,7 +593,17 @@ def cmd_restless(args):
     cycle = failures = 0
     while dt.datetime.now() < deadline:
         cycle += 1
-        worked, failed, paused = run_pass(routine, extra_prompt=extra, deadline=deadline, label=f"pass {cycle} ")
+        try:
+            current = fresh(routine)
+        except SystemExit as stop:  # out of reach or wrong for now: wait and try again, as for a failed pass
+            print(stop.code, flush=True)
+            current, worked, failed, paused = routine, False, True, False
+        else:
+            if current is None:
+                print("restless stopped: the constellation is gone from the default branch")
+                return
+            routine = current
+            worked, failed, paused = run_pass(routine, extra_prompt=extra, deadline=deadline, label=f"pass {cycle} ")
         if paused:
             print("restless stopped: repository is paused")
             return
@@ -609,7 +671,7 @@ def cmd_pause(args):
     print(f"{args.repo}: {args.command}d")
 
 
-# --- dashboard ------------------------------------------------------------
+# --- the state of a project, for the page on the phone -------------------
 
 def gh(checkout, path, method="GET", data=None):
     command = ["gh", "api", "-X", method, path]
@@ -635,7 +697,7 @@ def state_labels(checkout):
 
 
 def latest_report(routines):
-    """The newest successful reporter session: its whole final message, for the dashboard."""
+    """The newest successful reporter session: its whole final message, for the page."""
     newest = None
     for routine in routines:
         if routine.get("agent") != "reporter":
@@ -653,7 +715,7 @@ def latest_report(routines):
     return newest
 
 
-def dashboard_state(checkout, repo):
+def project_state(checkout, repo):
     base = "repos/{owner}/{repo}"
     milestones = gh(checkout, f"{base}/milestones?state=all&per_page=100")
     issues = gh(checkout, f"{base}/issues?state=open&per_page=100")
@@ -757,7 +819,7 @@ def to_sheet(repo, sheet, state):
 
 
 def publish_state(repo):
-    """Put the dashboard state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
+    """Put the project state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
 
     Two places, each off unless `[report]` in the default branch's config asks for it:
     `publish = true` is the branch `pulsar-state`; `sheet = "<link>"` is a Claude Sheet.
@@ -770,7 +832,7 @@ def publish_state(repo):
         report = tomllib.loads(read_at_default(base, ".pulsar/config.toml") or "").get("report", {})
         if not report.get("publish") and not report.get("sheet"):
             return "off"
-        state = dashboard_state(base, repo)
+        state = project_state(base, repo)
         state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         for routine in state["routines"]:
             routine.pop("url", None); routine.pop("prompt", None)
@@ -800,95 +862,12 @@ def cmd_publish(args):
     sys.exit(1 if outcome.startswith("failed") else 0)
 
 
-def dashboard_action(checkout, repo, name, body):
-    base = "repos/{owner}/{repo}"
-    if name == "milestone":  # create, or edit when a number is given
-        fields = {k: body[k] for k in ("title", "description", "due_on", "state") if k in body}
-        if body.get("number"):
-            return gh(checkout, f"{base}/milestones/{int(body['number'])}", "PATCH", fields)
-        return gh(checkout, f"{base}/milestones", "POST", fields)
-    if name == "issue":
-        data = {"title": body["title"], "body": body.get("body", ""), "labels": [state_labels(checkout)["ready-for-agent"]]}
-        if body.get("milestone"):
-            data["milestone"] = int(body["milestone"])
-        return gh(checkout, f"{base}/issues", "POST", data)
-    if name == "labels":
-        return gh(checkout, f"{base}/issues/{int(body['number'])}", "PATCH", {"labels": body["labels"]})
-    if name == "pause":
-        flag = pause_flag(repo)
-        flag.parent.mkdir(parents=True, exist_ok=True)
-        flag.touch() if body["paused"] else flag.unlink(missing_ok=True)
-        return {"paused": flag.exists()}
-    routine = load_routine(body["id"])
-    if routine.get("repo") != repo:
-        raise RuntimeError("routine belongs to another repository")
-    if name == "run":
-        if USE_SYSTEMCTL:
-            sh("systemctl", "--user", "start", "--no-block", f"pulsar-{routine['id']}.service")
-        else:
-            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", routine["id"]],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return {"started": routine["id"]}
-    if name == "toggle":
-        routine["enabled"] = bool(body["enabled"])
-        save_routine(routine)
-        return {"enabled": routine["enabled"]}
-    raise RuntimeError(f"unknown action '{name}'")
-
-
-def cmd_dashboard(args):
-    checkout = Path(args.path).resolve()
-    repo = repo_slug(sh("git", "remote", "get-url", "origin", cwd=checkout))
-    token = secrets.token_urlsafe(24)  # stops other web pages from driving the API
-    page = (Path(__file__).resolve().parent / "dashboard.html").read_text().replace("__TOKEN__", token)
-
-    class Handler(BaseHTTPRequestHandler):
-        def reply(self, status, payload, content_type="application/json"):
-            body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def authorised(self):
-            return secrets.compare_digest(self.headers.get("X-Pulsar-Token", ""), token)
-
-        def do_GET(self):
-            if self.path == "/":
-                return self.reply(200, page.encode(), "text/html; charset=utf-8")
-            if self.path == "/api/state" and self.authorised():
-                try:
-                    return self.reply(200, dashboard_state(checkout, repo))
-                except Exception as error:
-                    return self.reply(502, {"error": str(error)})
-            self.reply(404, {"error": "not found"})
-
-        def do_POST(self):
-            if not self.path.startswith("/api/") or not self.authorised():
-                return self.reply(403, {"error": "forbidden"})
-            try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
-                self.reply(200, dashboard_action(checkout, repo, self.path[5:], body) or {})
-            except (SystemExit, Exception) as error:
-                self.reply(400, {"error": str(error)})
-
-        def log_message(self, *_):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"pulsar dashboard for {repo}: http://127.0.0.1:{args.port}/  (Ctrl+C to stop)", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-
-
 def main():
     parser = argparse.ArgumentParser(prog="pulsar", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("install").set_defaults(fn=cmd_install)
-    p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_sync)
+    p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.add_argument("--all", action="store_true")
+    p.set_defaults(fn=cmd_sync)
     p = sub.add_parser("add")
     p.add_argument("id"); p.add_argument("--url", required=True); p.add_argument("--prompt", required=True)
     p.add_argument("--schedule"); p.add_argument("--model"); p.add_argument("--max-minutes", type=int, default=120)
@@ -906,9 +885,6 @@ def main():
     for name in ("pause", "resume"):
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
-    p = sub.add_parser("dashboard")
-    p.add_argument("path", nargs="?", default="."); p.add_argument("--port", type=int, default=8377)
-    p.set_defaults(fn=cmd_dashboard)
     args = parser.parse_args()
     args.fn(args)
 

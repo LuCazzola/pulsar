@@ -11,7 +11,7 @@ Start a restless run: one constellation runs pass after pass, with no idle time,
 
 Arguments: $ARGUMENTS. The first is the constellation, the second the number of hours (72 is fine), the rest is the goal. The repository is the current one. With no constellation named, list the ones in `.pulsar/constellations/` with their descriptions and ask which.
 
-1. `pulsar list` must show the constellation; otherwise send the user to `/pulsar:sync`.
+1. `pulsar list` must show the constellation; otherwise run `pulsar sync .`; if it still is not there, its file is not on the default branch yet.
 2. Tell the user two things. The run draws on the same subscription usage as their own sessions, so their own work may meet the limit. When the limit is spent the run retries after 5, 10, then every 15 minutes, and the cut session continues where it stopped.
 3. Start it detached, from the repository's folder, so it outlives this session:
 
@@ -20,4 +20,4 @@ Arguments: $ARGUMENTS. The first is the constellation, the second the number of 
      ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> --goal "<goal>"
    ```
 
-4. Report what ends it: the deadline, `/pulsar:pause`, a pass in which every agent reports nothing to do (the milestones are done or wait for the human), or `systemctl --user stop pulsar-restless-<repo>-<constellation>`. It does not survive a reboot. Follow it with `journalctl --user -u pulsar-restless-<repo>-<constellation> -f` or the dashboard.
+4. Report what ends it: the deadline, `/pulsar:pause`, a pass in which every agent reports nothing to do (the milestones are done or wait for the human), or `systemctl --user stop pulsar-restless-<repo>-<constellation>`. It does not survive a reboot. Follow it with `journalctl --user -u pulsar-restless-<repo>-<constellation> -f` or the page `<repo>:Pulsar`.

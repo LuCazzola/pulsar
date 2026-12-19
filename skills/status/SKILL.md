@@ -9,4 +9,4 @@ Report the state of this repository's pulsar agents. Gather with `pulsar list`, 
 
 Lead with what needs the human: issues in `ready-for-human` (quote the question from the last comment), runs whose outcome is `error`, `timeout` or `setup-failed` (quote the reason), and open pull requests labelled `ci`. Then one line per open milestone with tasks closed out of total, and what merged since the previous day.
 
-Keep it to what changed and what is blocked. `/pulsar:dashboard` is the place for the full picture.
+Keep it to what changed and what is blocked. The page `<repo>:Pulsar` in the Claude app is the place for the full picture.

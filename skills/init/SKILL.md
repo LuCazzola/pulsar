@@ -18,7 +18,7 @@ Two cases change the steps below; read the one that applies first.
 - **CI and checks:** use the commands the existing CI runs, so the agents' checks and the CI agree.
 - **The human's own flow:** step 5 protects the default branch for administrators too. Say plainly that from then on the user also merges through pull requests, and get a yes before it.
 
-**`.pulsar/` already exists.** This is an update, not a setup. Compare each installed file with its template and report three lists: the same, changed by the user, new or renamed in the templates. Replace only what the user picks; a file the user changed is shown as a diff and never overwritten silently. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. Skip the steps whose result is already in place, and finish with `/pulsar:sync`.
+**`.pulsar/` already exists.** This is an update, not a setup. Compare each installed file with its template and report three lists: the same, changed by the user, new or renamed in the templates. Replace only what the user picks; a file the user changed is shown as a diff and never overwritten silently. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. Skip the steps whose result is already in place. Run `pulsar install` again so the hourly sync exists; the timers then follow the merged files by themselves.
 
 ## 1. Preconditions
 
@@ -93,4 +93,4 @@ Write each milestone from the interview as `${CLAUDE_PLUGIN_ROOT}/skills/milesto
 
 ## 8. Commit and hand over
 
-Commit the new files on a branch named `claude/pulsar-init` and open a pull request (the default branch is now protected). Tell the user to merge it and then run `/pulsar:sync` to register the timers. `pulsar run <repo>-planner` starts a first run by hand, and `/pulsar:dashboard` opens the dashboard.
+Commit the new files on a branch named `claude/pulsar-init` and open a pull request (the default branch is now protected). Then run `pulsar sync .` yourself, once. It answers that the files are not on the default branch yet: that is expected, and it makes the runner follow this repository. Tell the user the one thing left to them: merge the pull request. The timers appear by themselves within the hour after that, and every later change to `.pulsar/` is picked up the same way. `pulsar run <repo>-nightly-dev` starts a first run by hand.

@@ -1,19 +1,14 @@
-"""Tests the dashboard server of bin/pulsar with a stub `gh`. Run: python3 tests/test_dashboard.py"""
+"""Tests the project state that bin/pulsar builds for the phone page, with a stub `gh`. Run: python3 tests/test_state.py"""
 import json
 import os
-import re
 import stat
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PORT = 18377
 STUB_GH = r'''#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -37,7 +32,7 @@ elif "/pulls" in path:
 '''
 
 
-class DashboardTest(unittest.TestCase):
+class StateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
@@ -69,33 +64,13 @@ class DashboardTest(unittest.TestCase):
         cls.state = state
         env = dict(os.environ, PATH=f"{cls.tmp / 'bin'}:{os.environ['PATH']}", PULSAR_HOME=str(state),
                    PULSAR_UNIT_DIR=str(cls.tmp / "units"), PULSAR_NO_SYSTEMCTL="1", GH_LOG=str(cls.gh_log))
-        cls.server = subprocess.Popen([sys.executable, str(ROOT / "bin/pulsar"), "dashboard", str(checkout),
-                                       "--port", str(PORT)], env=env, stdout=subprocess.PIPE, text=True)
-        cls.server.stdout.readline()  # wait for the "listening" line
-        page = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/").read().decode()
-        cls.token = re.search(r'const TOKEN = "([^"]+)"', page).group(1)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.terminate()
-        cls.server.wait()
-
-    def call(self, path, body=None, token=None):
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{PORT}/api/{path}", data=json.dumps(body).encode() if body is not None else None,
-            headers={"X-Pulsar-Token": self.token if token is None else token, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request) as response:
-                return response.status, json.loads(response.read())
-        except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read())
-
-    def gh_calls(self):
-        return [json.loads(line) for line in self.gh_log.read_text().splitlines()]
+        os.environ.update(env)
+        from importlib.machinery import SourceFileLoader
+        cls.pulsar = SourceFileLoader("pulsar", str(ROOT / "bin/pulsar")).load_module()
+        cls.checkout = checkout
 
     def test_state_combines_github_and_local_runs(self):
-        status, state = self.call("state")
-        self.assertEqual(status, 200)
+        state = self.pulsar.project_state(self.checkout, "demo")
         self.assertEqual(state["repo"], "demo")
         self.assertEqual(state["milestones"][0]["closed_issues"], 1)
         self.assertEqual([i["number"] for i in state["issues"]], [5])  # pull requests are filtered out
@@ -107,36 +82,6 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("opened #6", [run["summary"] for run in state["runs"]])
         # the report is the newest reporter message that says something, whole
         self.assertEqual(state["report"], {"written": "2026-12-18T07:00:00", "text": "Merged #4.\n\nMain is green."})
-
-    def test_requests_without_the_token_are_refused(self):
-        self.assertEqual(self.call("state", token="wrong")[0], 404)
-        self.assertEqual(self.call("pause", {"paused": True}, token="wrong")[0], 403)
-        self.assertFalse((self.state / "paused" / "demo").exists())
-
-    def test_create_and_edit_milestone(self):
-        self.call("milestone", {"title": "Search", "description": "Users can search", "due_on": "2027-01-31T12:00:00Z"})
-        self.call("milestone", {"number": 1, "state": "closed"})
-        created, edited = self.gh_calls()[-2:]
-        self.assertEqual((created["method"], created["path"]), ("POST", "repos/{owner}/{repo}/milestones"))
-        self.assertEqual(created["body"]["due_on"], "2027-01-31T12:00:00Z")
-        self.assertEqual((edited["method"], edited["path"]), ("PATCH", "repos/{owner}/{repo}/milestones/1"))
-        self.assertEqual(edited["body"], {"state": "closed"})
-
-    def test_added_task_is_ready_and_attached(self):
-        self.call("issue", {"title": "Add logout", "body": "checks", "milestone": 1})
-        body = self.gh_calls()[-1]["body"]
-        self.assertEqual(body["labels"], ["afk"])  # the repository's own name for ready-for-agent
-        self.assertEqual(body["milestone"], 1)
-
-    def test_pause_and_resume(self):
-        self.assertEqual(self.call("pause", {"paused": True})[1], {"paused": True})
-        self.assertTrue(self.call("state")[1]["paused"])
-        self.assertEqual(self.call("pause", {"paused": False})[1], {"paused": False})
-
-    def test_toggle_agent(self):
-        self.call("toggle", {"id": "demo-builder", "enabled": False})
-        self.assertFalse(json.loads((self.state / "routines" / "demo-builder.json").read_text())["enabled"])
-        self.assertEqual(self.call("toggle", {"id": "nope", "enabled": True})[0], 400)
 
 
 if __name__ == "__main__":

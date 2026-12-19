@@ -33,6 +33,7 @@ git add -A && commit -m init && git push -q origin main
 
 $R install >/dev/null
 ok "install copies the runner"      '[ -x "$PULSAR_HOME/bin/pulsar" ]'
+ok "install adds the hourly sync"   'grep -q "OnCalendar=hourly" "$PULSAR_UNIT_DIR/pulsar-sync.timer" && grep -q "pulsar sync --all" "$PULSAR_UNIT_DIR/pulsar-sync.service"'
 out="$($R sync . 2>&1)"
 ok "sync creates the builder"       'echo "$out" | grep -q "create .*demo-builder"'
 ok "sync creates the constellation" 'echo "$out" | grep -q "create .*demo-nightly-dev "'
@@ -105,10 +106,17 @@ ok "the sheet rows carry a checksum and the state" 'python3 -c "
 import json,hashlib,sys
 rows=json.load(open(sys.argv[1])); pieces=[r[0][1:] for r in rows[2:] if r[0]]; text=\"\".join(pieces)
 assert rows[-1]==[None] and rows[0][0]==hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0])==len(pieces) and json.loads(text)[\"repo\"]==\"demo\"" "$PULSAR_HOME/publish/demo.json"'
+sed -i 's/01:00:00/03:30:00/' .pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
+$R run demo-nightly-dev >/dev/null 2>&1
+ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
+ok "the hourly sync covers a followed repository" '$R sync --all | grep -q "^demo: in step"'
 out="$(flock -n "$PULSAR_HOME/locks/demo-builder.lock" $R run demo-nightly-dev 2>&1)"; code=$?
 ok "an agent at work elsewhere is skipped" 'echo "$out" | grep -q "builder  *busy" && echo "$out" | grep -q "reviewer  *success" && [ "$code" -eq 0 ]'
 sed -i 's/^verified = .*/verified = ""/' .pulsar/config.toml && commit -am unverify && git push -q origin main
 ok "sync refuses unverified sandbox" '! $R sync . >/dev/null 2>&1'
+out="$($R run demo-builder 2>&1)"; code=$?
+ok "nothing runs on files that fail the sync" 'echo "$out" | grep -q "sync failed, nothing ran: sandbox is not verified" && [ "$code" -ne 0 ]'
+ok "the hourly sync reports the reason" '$R sync --all | grep -q "^demo: pulsar: sandbox is not verified"'
 
 sed -i 's/^verified = .*/verified = "x"/' .pulsar/config.toml && git rm -q .pulsar/agents/reporter.md && commit -am drop && git push -q origin main
 ok "sync refuses a constellation with a missing agent" '$R sync . 2>&1 | grep -q "no agent .reporter."'
