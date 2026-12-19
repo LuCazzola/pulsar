@@ -93,14 +93,10 @@ out="$(PULSAR_BACKOFF=1 $R restless morning-report --repo demo --hours 1 2>&1)"
 ok "a cut session is resumed, not restarted" 'grep -q -- "--resume" "$TMP/args.first" && grep -q "cut off before it finished" "$TMP/args.first" && [ "$(cat "$TMP/cwd.first")" = "$(cat "$TMP/cwd.limit")" ]'
 ok "restless waits out a failed session" 'echo "$out" | grep -q "only failures: waiting" && echo "$out" | grep -q "pass 2 reporter *success"'
 
-ok "state is not published by default" '$R publish demo | grep -q "state off" && ! git ls-remote --exit-code origin pulsar-state >/dev/null 2>&1'
+ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
-sed -i 's/^publish = false/publish = true/' .pulsar/config.toml && commit -am publish && git push -q origin main
-ok "publish writes state.json to its branch" '$R publish | grep -q "state published" && git fetch -q origin pulsar-state && git show FETCH_HEAD:state.json | grep -q "\"repo\": \"demo\""'
-ok "the state branch holds one file" '[ "$(git ls-tree --name-only FETCH_HEAD | wc -l)" -eq 1 ]'
-ok "a second publish adds a commit, no force" '$R publish >/dev/null && git fetch -q origin pulsar-state && [ "$(git rev-list --count FETCH_HEAD)" -eq 2 ]'
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
-sed -i 's/^publish = true/publish = false/; s|^sheet = ""|sheet = "https://claude.ai/artifact/SHEET1"|' .pulsar/config.toml && commit -am sheet && git push -q origin main
+sed -i 's|^sheet = ""|sheet = "https://claude.ai/artifact/SHEET1"|' .pulsar/config.toml && commit -am sheet && git push -q origin main
 ok "publish hands the state to a sheet" '$R publish | grep -q "published to the sheet" && grep -q "SHEET1" "$TMP/args.sheet" && grep -qx "opus" "$TMP/args.sheet"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "
 import json,hashlib,sys

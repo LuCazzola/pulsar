@@ -75,16 +75,13 @@ When all pass, set `[sandbox] verified` to today's date. If any fails, leave it 
 
 ## 6. The project on a phone
 
-The human checks the project from a phone on a page named `<repo>:Pulsar`, an artifact in their Claude account. It shows the report, what waits for them, milestones, open work, constellations and the last runs. The runner writes the state the page reads, after each constellation pass. Where it writes depends on one test, when this session has the GitHub connector's tools: read `README.md` of this repository with its `get_file_contents`.
-
-- **The read works: the branch.** The state goes to `state.json` on the branch `pulsar-state`, and the page reads it through the GitHub connector. Tell the user that the branch is as visible as the repository.
-- **The read fails, or the connector is missing: the sheet.** The state goes to a Claude Sheet in the user's account, and the page reads it through Claude Docs. Nothing goes to GitHub. Each write is one short session on the cheapest model. A "404 Not Found" on a private repository is the usual cause: on many accounts the connector reads public repositories only, whatever access the user grants. Say so in one sentence and do not send the user to look for a setting.
+The human checks the project from a phone on a page named `<repo>:Pulsar`, an artifact in their Claude account. It shows the report, what waits for them, milestones, open work, constellations and the last runs. The runner keeps it current by itself: after each constellation pass it writes the state to a Claude Sheet in the user's account, and the page reads that sheet through Claude Docs. This works the same for a public and a private repository, and nothing goes to GitHub. Each write is one short session.
 
 Creating the page needs tools to publish an artifact. Without them, say that the page must be created from a session that has them, and go on. The user may also want no page. On a yes:
 
-1. **Branch:** set `publish = true` under `[report]` in `.pulsar/config.toml`, and `logo` to the repository's logo when it has one (look for an image named `logo` and for the first image of the README; the user confirms). **Sheet:** create an artifact of the Sheets type titled `<repo>:Pulsar data`, and put its link in `sheet` under `[report]`.
-2. Copy `${CLAUDE_PLUGIN_ROOT}/templates/artifact/index.html`. Replace `__OWNER__` and `__REPO__`, and `__SHEET__` with the sheet's link, or with nothing for the branch. Replace `__LOGO__` with the repository's logo as a `data:image/...;base64,` URI (png, jpeg, webp, gif or svg, at most 300 kB), or with nothing when there is none: the page then shows the first letter of the name. With the sheet this is the only way the logo reaches the page.
-3. Publish it with the title `<repo>:Pulsar`, then declare its capability: `{"mcp": {"servers": [{"server": "github", "tools": ["get_file_contents"]}]}}` for the branch, `{"mcp": {"servers": [{"server": "Claude Docs", "tools": ["read"]}]}}` for the sheet.
+1. Create an artifact of the Sheets type titled `<repo>:Pulsar data`, and put its link in `sheet` under `[report]` in `.pulsar/config.toml`.
+2. Copy `${CLAUDE_PLUGIN_ROOT}/templates/artifact/index.html`. Replace `__OWNER__` and `__REPO__`, and `__SHEET__` with the sheet's link. Replace `__LOGO__` with the repository's logo as a `data:image/...;base64,` URI (png, jpeg, webp, gif or svg, at most 300 kB; look for an image named `logo` and for the first image of the README, and the user confirms), or with nothing when there is none: the page then shows the first letter of the name.
+3. Publish it with the title `<repo>:Pulsar`, then declare its capability: `{"mcp": {"servers": [{"server": "Claude Docs", "tools": ["read"]}]}}`.
 4. Give the user the link once. The page is empty until the first pass; `pulsar publish` fills it at once.
 
 ## 7. Milestones

@@ -16,7 +16,7 @@ Everything in this repository is written in English: code, docs, skills, templat
 
 ## Current state
 
-All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. The phone page (2026-12-19) was seen in the Claude app through the sheet route, with stand-in data. Still unproven on real infrastructure: a run with the Bash sandbox on, real systemd timers, `/pulsar:init` on a real repository, the phone page through the branch route, and a real planner, builder, reviewer loop. `docs/design.md` has the "Next" list.
+All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. The phone page (2026-12-19) was seen in the Claude app through the sheet route, with stand-in data. Still unproven on real infrastructure: a run with the Bash sandbox on, real systemd timers, `/pulsar:init` on a real repository, and a real planner, builder, reviewer loop. `docs/design.md` has the "Next" list.
 
 ## Commands
 
@@ -38,7 +38,7 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 - The agents of a constellation run one after the other, never in parallel. `loop` names agents that run again while one of them finds work, up to `max_rounds`; `cmd_sync` refuses a loop that is not a run of `agents` in order.
 - Each agent file sets `model` and `effort` (templates: the full id `claude-opus-5-5`, `high`; update the id when a newer Opus ships). The one exception is the goldfish: the elephant picks its model, by the table in `methods/elephant-goldfish.md`.
 - A task costs a builder session and a reviewer session. The planner's size rule (`templates/pulsar/agents/planner.md`) keeps a task at one behaviour with its tests; keep any change to planning inside that rule.
-- The phone page is `templates/artifact/index.html`, one file with placeholders that `/pulsar:init` fills. The runner feeds it after each pass (`publish_state`): to the branch `pulsar-state`, or to a Claude Sheet when the GitHub connector cannot read the repository (it fails on private ones). The page only shows state; agents read GitHub and the repository. Render the page and look at it before you hand over a change to it.
+- The phone page is `templates/artifact/index.html`, one file with placeholders that `/pulsar:init` fills. The runner feeds it after each pass (`publish_state`) through a Claude Sheet: one route for public and private repositories. A headless session copies the cells, so the page checks a checksum. The page only shows state; agents read GitHub and the repository. Render the page and look at it before you hand over a change to it.
 - Nobody runs `sync` by hand: the runner syncs each hour and at the start of every run (`fresh`, `sync_quietly`). Keep it so; never add a step the human must remember.
 - There is no local dashboard (removed 2026-12-20). The phone page is the only screen, and it only shows.
 - A skill exists only for something a person invokes when they need it, or something the model invokes to force a behaviour. Anything a run needs lives in `templates/`, never in a skill.

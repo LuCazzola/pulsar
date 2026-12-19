@@ -19,7 +19,6 @@ Commands:
   publish [repo]          send the state to the page for the phone
 """
 import argparse
-import base64
 import hashlib
 import datetime as dt
 import fcntl
@@ -755,25 +754,6 @@ def project_state(checkout, repo):
     }
 
 
-STATE_BRANCH = "pulsar-state"
-
-
-def to_branch(base, state):
-    """`state.json` on the branch `pulsar-state`: one file, no history shared with the code."""
-    def git(*args, stdin=None):
-        result = subprocess.run(["git", "-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost", *args],
-                                cwd=base, input=stdin, capture_output=True, text=True)
-        if result.returncode != 0:
-            raise RuntimeError(result.stderr.strip() or f"git {args[0]} failed")
-        return result.stdout.strip()
-
-    blob = git("hash-object", "-w", "--stdin", stdin=json.dumps(state, indent=1) + "\n")
-    tree = git("mktree", stdin=f"100644 blob {blob}\tstate.json\n")
-    parent = sh("git", "rev-parse", "--verify", "--quiet", f"origin/{STATE_BRANCH}", cwd=base, check=False)
-    commit = git("commit-tree", tree, *(["-p", parent] if parent else []), "-m", "pulsar state")
-    git("push", "--quiet", "origin", f"{commit}:refs/heads/{STATE_BRANCH}")
-
-
 SHEET_CHUNK = 1500
 
 
@@ -782,7 +762,6 @@ def to_sheet(repo, sheet, state):
 
     The runner cannot reach Claude Docs, so a short session copies the
     cells. The page checks the checksum, so a wrong copy shows as an error, never as wrong data."""
-    state = {key: value for key, value in state.items() if key != "logo"}  # too long to copy by hand
     text = json.dumps(state, separators=(",", ":"))
     pieces, start = [], 0
     while start < len(text):
@@ -821,8 +800,7 @@ def to_sheet(repo, sheet, state):
 def publish_state(repo):
     """Put the project state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
 
-    Two places, each off unless `[report]` in the default branch's config asks for it:
-    `publish = true` is the branch `pulsar-state`; `sheet = "<link>"` is a Claude Sheet.
+    Off unless `[report] sheet` in the default branch's config names a Claude Sheet.
     Returns a one-line outcome and never raises: a failed publish must not fail a run."""
     try:
         routines = all_routines(repo)
@@ -830,27 +808,14 @@ def publish_state(repo):
             return "no routines"
         base = base_clone(repo, routines[0]["url"])
         report = tomllib.loads(read_at_default(base, ".pulsar/config.toml") or "").get("report", {})
-        if not report.get("publish") and not report.get("sheet"):
+        if not report.get("sheet"):
             return "off"
         state = project_state(base, repo)
         state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         for routine in state["routines"]:
             routine.pop("url", None); routine.pop("prompt", None)
-        done = []
-        if report.get("sheet"):
-            to_sheet(repo, report["sheet"], state)
-            done.append("to the sheet")
-        if report.get("publish"):
-            # The repository's logo, when the config names one: the page cannot load images from outside.
-            logo = report.get("logo", "")
-            kind = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "webp": "webp", "gif": "gif", "svg": "svg+xml"}.get(logo.rsplit(".", 1)[-1].lower())
-            if logo and kind:
-                shown = subprocess.run(["git", "show", f"origin/{default_branch(base)}:{logo}"], cwd=base, capture_output=True)
-                if shown.returncode == 0 and 0 < len(shown.stdout) <= 300_000:
-                    state["logo"] = f"data:image/{kind};base64," + base64.b64encode(shown.stdout).decode()
-            to_branch(base, state)
-            done.append("to the branch")
-        return "published " + " and ".join(done)
+        to_sheet(repo, report["sheet"], state)
+        return "published to the sheet"
     except Exception as error:  # noqa: BLE001 - reported, never fatal
         return f"failed: {error}"
 

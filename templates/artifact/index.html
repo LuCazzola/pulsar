@@ -206,17 +206,13 @@ button.node { background: none; border: 0; padding: 0; color: inherit; font: inh
   <div id="connector">Connector: checking…</div>
 </main>
 <script>
-// The state is written by the pulsar runner after each constellation pass, in one of two
-// places. With no sheet named: state.json on the branch pulsar-state of the repository,
-// read through the viewer's GitHub connector. With one: column A of a Claude Sheet (a
-// checksum, the number of pieces, the pieces), read through Claude Docs.
+// The state is written by the pulsar runner after each constellation pass, to column A of a
+// Claude Sheet (a checksum, the number of pieces, the pieces). The page reads it through Claude Docs.
 // Everything in the state is data: it is only ever set as text.
 const OWNER = "__OWNER__", REPO = "__REPO__", SHEET = "__SHEET__";
-// The logo: a data URI put here when the page is created, or carried by the state.
+// The logo: a data URI put here when the page is created.
 const LOGO = "__LOGO__";
-const FROM_SHEET = SHEET !== "" && !SHEET.startsWith("__");
-const SERVER = FROM_SHEET ? "Claude Docs" : "github", SOURCE = FROM_SHEET ? "Claude Docs" : "GitHub";
-const INPUT = { owner: OWNER, repo: REPO, path: "state.json", ref: "pulsar-state" };
+const SERVER = "Claude Docs", SOURCE = "Claude Docs";
 const STATES = [["ready-for-human", "needs you", "warn"], ["changes-requested", "changes requested", "bad"],
                 ["in-review", "in review", "plain"], ["in-progress", "in progress", "plain"], ["ready-for-agent", "ready", "good"]];
 
@@ -233,20 +229,6 @@ const when = iso => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "
 const link = (url, text) => typeof url === "string" && url.startsWith("https://")
   ? h("a", { href: url }, text) : h("span", {}, text);
 
-// A file comes back as a resource block that holds the text; other shapes are tried after it.
-function stateFrom(result) {
-  const texts = [];
-  for (const block of (result && result.content) || []) {
-    if (block && block.resource && typeof block.resource.text === "string") texts.push(block.resource.text);
-    else if (block && typeof block.text === "string") texts.push(block.text);
-  }
-  if (result && result.payload && typeof result.payload === "object" && result.payload.repo) return result.payload;
-  if (result && typeof result.payload === "string") texts.push(result.payload);
-  for (const text of texts) {
-    try { const data = JSON.parse(text); if (data && typeof data === "object" && data.repo) return data; } catch (error) { /* next */ }
-  }
-  return null;
-}
 
 // The sheet: A1 the SHA-256 of the state, A2 the number of pieces, A3 and below the pieces.
 async function stateFromSheet(mcp, fresh) {
@@ -283,10 +265,8 @@ async function stateFromSheet(mcp, fresh) {
   try { return JSON.parse(text); } catch (error) { fail("The state in the sheet is not readable."); }
 }
 async function readState(mcp, fresh) {
-  if (FROM_SHEET) return stateFromSheet(mcp, fresh);
-  const state = stateFrom(await mcp.callTool(SERVER, "get_file_contents", INPUT, fresh ? { cache: { refresh: true } } : undefined));
-  if (!state) throw { code: "tool_error", message: "state.json holds no readable state." };
-  return state;
+  if (!SHEET || SHEET.startsWith("__")) throw { code: "tool_error", message: "This page names no sheet. Create it again with /pulsar:init." };
+  return stateFromSheet(mcp, fresh);
 }
 
 // The report is text: a first sentence, then "## Heading" lines, each with "- item" lines.
@@ -528,18 +508,14 @@ const FIXES = {
   approval_required: "Reading the state needs your approval. Press Reload and allow the call.",
   consent_required: `Reading the state needs your approval. Press Reload and allow the ${SOURCE} connector.`,
   blocked_by_policy: `The ${SOURCE} connector does not offer reading to this page.`,
-  tool_error: FROM_SHEET ? "The sheet that holds the state could not be read."
-    : `GitHub answered with an error. The branch pulsar-state may not exist yet: the runner creates it when [report] publish = true.`,
+  tool_error: "The sheet that holds the state could not be read.",
   server_unavailable: `${SOURCE} did not answer in time. The last state stays on screen; reload in a minute.`,
 };
 const RETRACT = ["needs_reauth", "server_not_connected", "blocked_by_policy", "approval_required", "not_in_manifest", "consent_required"];
 function problem(error) {
   const code = (error && error.code) || "upstream_error";
   const said = String((error && error.message) || "");
-  let text = FIXES[code] || "The state could not be read. Reload in a minute.";
-  // GitHub answers "not found" for a private repository the connector may not read.
-  if (!FROM_SHEET && code === "tool_error" && /404|could not resolve ref|not found/i.test(said))
-    text = `The GitHub connector cannot read ${OWNER}/${REPO}. On many accounts it reads public repositories only. For a private repository, set [report] sheet in .pulsar/config.toml and create this page again with /pulsar:init.`;
+  const text = FIXES[code] || "The state could not be read. Reload in a minute.";
   fill("notice", h("div", { class: "notice" }, text, h("div", { class: "detail" }, "Code: " + code + (said ? ". " + said.slice(0, 300) : ""))));
   if (RETRACT.includes(code)) { document.getElementById("view").hidden = true; document.getElementById("fresh").textContent = "No state on screen."; document.getElementById("status").textContent = "No data"; document.getElementById("dot").className = "dot idle"; }
 }

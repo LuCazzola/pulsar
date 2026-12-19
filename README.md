@@ -52,7 +52,7 @@ Then, in the repo the agents will work on:
 |---|---|
 | **Agents** | A planner, a builder, a reviewer, a gardener and a reporter. Each runs as a headless Claude Code session in a fresh clone |
 | **Constellations** | A team of agents with an order, a schedule and a branch to merge into. The builder and the reviewer can loop in one run, so a review finding is fixed the same night |
-| **A page for your phone** | `<repo>:Pulsar`, in the Claude app: the morning report, what waits for you, milestones, tasks, and how each constellation is set up |
+| **A page for your phone** | `<repo>:Pulsar`, in the Claude app: the morning report, what waits for you, milestones, tasks, and how each constellation is set up. The runner keeps it current by itself |
 | **Restless runs** | "Work on this for the next 72 hours": one constellation runs turn after turn, and waits out a spent usage limit |
 
 Five constellations come ready:

@@ -191,27 +191,19 @@ A ticket and a task are different things: a ticket records something noticed, a 
 
 The human must be able to check the project from a phone. The page `<repo>:Pulsar` does it: an artifact in the user's Claude account (`templates/artifact/index.html`), opened in the Claude app. It opens with the repository's logo and one status, then four figures, then three areas: Today (what waits for the human, the report), Work (milestones, queue, pull requests) and Agents (constellations, last passes). The areas are tabs on a phone and columns on a wide screen.
 
-The runner feeds the page: after each constellation pass (`pulsar publish` by hand) it writes the project state to one of two places. `/pulsar:init` picks one by trying to read the repository through the GitHub connector.
+The runner feeds the page by itself: after each constellation pass (`pulsar publish` by hand) it writes the project state to a Claude Sheet in the user's account, named by `[report] sheet`. `/pulsar:init` creates the sheet and the page. It is the same for a public and a private repository, and nothing goes to GitHub.
 
-| | The branch | The sheet |
-| --- | --- | --- |
-| For | repositories the GitHub connector can read (today: public ones) | every other repository |
-| Where | `state.json` on the branch `pulsar-state` | column A of a Claude Sheet: checksum, number of pieces, the pieces |
-| Written with | git, by the runner itself | one short session, started by the runner |
-| The page reads it with | `get_file_contents` of the GitHub connector | `read` of Claude Docs |
-| Config | `[report] publish = true`, `logo` | `[report] sheet = "<link>"` |
-| Leaves on GitHub | one branch, as visible as the repository | nothing |
-
-- The branch holds one file, shares no history with the code, and belongs to the runner, not to an agent.
-- A model copies the cells of the sheet, so the page checks the SHA-256 in the first cell: a wrong copy shows as an error, never as wrong data. The logo is left out of the sheet, because it is too long to copy; `/pulsar:init` puts it in the page itself.
-- The page is read-only and redraws every two minutes. The GitHub connector has `add_issue_comment` and `issue_write`, so the page can learn to answer a question; that is not built.
+- The sheet holds, in column A: a SHA-256 checksum, the number of pieces, then the state as JSON in pieces.
+- The runner cannot reach Claude Docs, so it starts one short session that copies the cells.
+- A model copies the cells and can lay them out wrong (it once put all pieces in one cell). So the page tries each plausible layout and the checksum picks: a wrong copy shows as an error, never as wrong data.
+- The logo is put into the page when the page is created, because it is too long to copy cell by cell.
+- The page is read-only and redraws every two minutes.
 
 Why this way (tested 2026-12-19):
 
 - A headless session cannot publish artifacts, so the runner cannot push a page; it can only feed one.
-- The GitHub connector has no tool that lists milestones, so the page reads one file the runner prepares.
-- The connector answered "404 Not Found" on the owner's private repositories, with its GitHub app set to all repositories and after a reconnect. Other users report the same. No setting fixed it.
-- A headless session cannot create a Sheet but can write one: a real run copied the state in 15 seconds. A model can lay the cells out wrong (it once put all pieces in one cell), so the page tries each plausible layout and the checksum picks.
+- A headless session cannot create a Sheet but can write one: a real run copied the state in 15 seconds.
+- A second route was built and removed on 2026-12-20: `state.json` on a branch `pulsar-state`, read by the page through the GitHub connector. It cost no session and could not be copied wrong. But the connector answered "404 Not Found" on the owner's private repositories whatever access it was given, so it served public repositories only, and two routes meant a choice at setup. One route for every repository won.
 - A Claude Doc rewritten by the reporter was tried and dropped: a wall of text, and less than the page shows.
 
 ## No local dashboard
