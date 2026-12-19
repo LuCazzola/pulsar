@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Tests templates/pulsar/hooks/guard.py against a throwaway repository.
+set -u
+GUARD="$(cd "$(dirname "$0")/.." && pwd)/templates/pulsar/hooks/guard.py"
+TMP="$(mktemp -d)"
+fail=0
+cd "$TMP" && git init -q --bare remote.git && git clone -q remote.git work 2>/dev/null && cd work || exit 1
+git checkout -q -b main
+commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; }
+mkdir -p .pulsar/hooks src && echo r > .pulsar/RULES.md && echo x > src/a.py
+git add -A && commit -m init && git push -q origin main && git remote set-head origin main
+
+expect() { # expect <status> <label> <event json> [env assignment]
+  echo "$3" | env CLAUDE_PROJECT_DIR="$PWD" ${4:-} python3 "$GUARD" 2>/dev/null
+  local got=$?
+  if [ "$got" -eq "$1" ]; then echo "ok   $2"; else echo "FAIL $2 (want $1, got $got)"; fail=1; fi
+}
+bash_event() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1"; }
+edit_event() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1"; }
+
+expect 2 "edit protected file"            "$(edit_event .pulsar/RULES.md)"
+expect 2 "edit protected file, abs path"  "$(edit_event "$PWD/.pulsar/hooks/guard.py")"
+expect 0 "edit ordinary file"             "$(edit_event src/a.py)"
+expect 0 "read protected file in bash"    "$(bash_event 'cat .pulsar/RULES.md')"
+expect 2 "push while on default branch"   "$(bash_event 'git push')"
+expect 0 "human bypass"                   "$(edit_event .pulsar/RULES.md)" PULSAR_HUMAN=1
+git checkout -q -b claude/builder/issue-1 && echo y >> src/a.py && commit -am work
+expect 0 "push feature branch"            "$(bash_event 'git push -u origin claude/builder/issue-1')"
+expect 2 "push feature to default branch" "$(bash_event 'git add -A && git push origin HEAD:main')"
+expect 2 "planner cannot push"            "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=plan
+expect 2 "reviewer cannot push"           "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=review
+expect 0 "builder can push"               "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=code
+expect 2 "builder cannot merge"           "$(bash_event 'gh api -X PUT repos/o/r/pulls/7/merge -f merge_method=squash')" PULSAR_CAN=code
+expect 2 "builder cannot post status"     "$(bash_event 'gh api repos/o/r/statuses/abc123 -f state=success -f context=pulsar/review')" PULSAR_CAN=code
+expect 0 "reviewer can post status"       "$(bash_event 'gh api repos/o/r/statuses/abc123 -f state=success -f context=pulsar/review')" PULSAR_CAN=review
+expect 0 "reviewer can merge"             "$(bash_event 'gh api -X PUT repos/o/r/pulls/7/merge -f merge_method=squash')" PULSAR_CAN=review
+expect 2 "interactive session cannot merge" "$(bash_event 'gh pr merge 7 --squash')"
+expect 0 "anyone can read statuses"       "$(bash_event 'gh api repos/o/r/commits/abc123/statuses')" PULSAR_CAN=code
+expect 0 "anyone can list milestones"     "$(bash_event 'gh api repos/o/r/milestones')" PULSAR_CAN=code
+expect 0 "GET with query fields is a read" "$(bash_event 'gh api -X GET repos/o/r/milestones -f state=open')" PULSAR_CAN=code
+expect 2 "builder cannot create milestone" "$(bash_event 'gh api repos/o/r/milestones -f title=New')" PULSAR_CAN=code
+expect 0 "planner can close milestone"    "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed')" PULSAR_CAN=plan
+expect 2 "planner cannot retitle milestone" "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed -f title=Easier')" PULSAR_CAN=plan
+expect 2 "nobody edits branch protection" "$(bash_event 'gh api -X PUT repos/o/r/branches/main/protection --input p.json')" PULSAR_CAN=review
+expect 0 "builder can label an issue"     "$(bash_event 'gh api -X POST repos/o/r/issues/3/labels -f labels[]=in-review')" PULSAR_CAN=code
+expect 2 "edit agent file"                "$(edit_event .pulsar/agents/builder.md)"
+echo z >> .pulsar/RULES.md && commit -am sneaky
+expect 2 "push branch changing protected" "$(bash_event 'git push origin claude/builder/issue-1')"
+exit $fail

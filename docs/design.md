@@ -1,0 +1,182 @@
+# pulsar: design
+
+Status (2026-12-19): everything below is written. The runner, the guard hook and the dashboard server have automated tests, and the runner passed one real headless run with the Bash sandbox off. Not yet done: a real run with the Bash sandbox on (AppArmor still blocks bubblewrap on the development machine), real systemd timers, and `init` on a real repository.
+
+## What it is
+
+pulsar is a Claude Code plugin that makes a repository advance on its own. The human writes milestones and rules; scheduled Claude Code sessions ("agents") plan, build, review, merge and maintain, on the human's own machine and subscription.
+
+Scope: Claude Code only, Linux with systemd, a GitHub remote, a personal plan. Portability to other coding agents is a possible future extension and must not shape the design now.
+
+## Division of labour
+
+- **The human** writes milestones and rules, answers `ready-for-human` questions, and watches the dashboard.
+- **The agents** do everything between a milestone and a merged change, including CI/CD and merging.
+- **The sandbox** is what makes that autonomy acceptable. It is verified before any agent is scheduled.
+
+## Principles
+
+1. **State lives on GitHub and in git.** Sessions are disposable and start with no memory.
+2. **The target repository is self-contained.** Every run uses a fresh clone that was never trusted, so everything needed at run time is committed there.
+3. **Agents coordinate through shared state, not messages.** Issues, labels, branches and pull requests are the coordination layer.
+4. **Rules are enforced, not requested.** Anything that must hold is backed by a hook, a role, or branch protection.
+5. **Sandbox first.**
+6. **Small tasks, short prompts.** A task fits one session; the scheduled prompt is one line pointing to files.
+7. **Every loop has a brake.** Time and task budgets, a stuck procedure, a pause switch.
+8. **Use what exists.** systemd for timing, Claude Code's auto mode and sandbox for isolation, GitHub for tasks, meridian for development rules and tickets, parallax for docs.
+
+## Two layers
+
+### Layer 1: local routines (`bin/pulsar`)
+
+"Claude routines, but on my machine." A routine is a prompt, a repository, a schedule and a run history. This layer knows nothing about milestones.
+
+Native alternatives were checked and set aside: cloud scheduled tasks run on Anthropic's machines; their self-hosted runner is for Team and Enterprise organisations; Desktop scheduled tasks need the desktop app open and are unconfirmed on the Linux beta; `/loop` needs an open session.
+
+`bin/pulsar` is one Python file using only the standard library. `pulsar install` copies it to `~/.local/share/pulsar/bin/` so systemd units have a stable path.
+
+| Command | Does |
+|---|---|
+| `sync [path]` | Derives routines from `.pulsar/agents/*.md` on the pushed default branch and writes one systemd user service and timer each. Refuses while the sandbox is unverified. |
+| `add` | Registers a routine by hand for any prompt and repository. |
+| `run <id>` | One run, now. |
+| `sprint <repo> --hours N [--goal G]` | Runs planner, builder, reviewer back to back, cycle after cycle, until the deadline or until every agent reports `nothing to do`. |
+| `list`, `logs <id>` | Routines with last result; run history. |
+| `enable`, `disable`, `remove` | Per routine. |
+| `pause`, `resume <repo>` | A flag checked before every run. |
+| `dashboard [path]` | Serves the dashboard on 127.0.0.1. |
+
+One run:
+
+1. Stop if the repository is paused. Take a per-routine lock.
+2. Clone the repository fresh, borrowing objects from a cache clone.
+3. Run `[environment] setup` from `.pulsar/config.toml`.
+4. Start `claude -p <prompt> --permission-mode auto --permission-prompts none --output-format json`, with the Bash sandbox configured through `--settings`, the role in `PULSAR_CAN`, the scoped token from `~/.config/pulsar/<repo>.env`, and `ANTHROPIC_API_KEY` removed so the run bills the subscription.
+5. End the session at `max_minutes` plus five.
+6. Record outcome, session id, cost and summary under `~/.local/share/pulsar/runs/<routine>/<time>/`. Working copies of all but the last three runs are deleted.
+
+Timers use `Persistent=true`, so a run missed while the machine was off fires at the next boot. Units capture `PATH` and `CLAUDE_CONFIG_DIR` at `sync` time.
+
+### Layer 2: project autonomy (`templates/`, `skills/`)
+
+Installed into the target repository by `/pulsar:init`:
+
+```
+.pulsar/
+  PROTOCOL.md       # what every session does, whatever its role
+  RULES.md          # hard rules, each naming what enforces it
+  RECORD.md         # format of the comment a session leaves on what it touched
+  config.toml       # environment setup, sandbox, time zone; checks only without meridian
+  agents/           # one file per agent
+  hooks/guard.py    # the enforcement hook
+.claude/settings.json   # registers the hook
+CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
+```
+
+**Agent file.** Frontmatter `name`, `can`, `schedule` (systemd calendar expression), `max_minutes`, `max_tasks`, optional `model`; the body is the agent's loop. Adding an agent is adding a file and running `sync`.
+
+**Roles.** `can` is what the guard hook enforces:
+
+| `can` | May | Default agents |
+|---|---|---|
+| `plan` | write issues and labels; close a finished milestone | planner |
+| `code` | push branches, open pull requests | builder, gardener |
+| `review` | post the `pulsar/review` status, merge | reviewer |
+
+**Task flow.** Milestones are GitHub Milestones, ordered by due date. Tasks are issues moving through work states: `ready-for-agent` → `in-progress` → `in-review` → merged, with `changes-requested` and `ready-for-human` as side states. The states are meridian's; pulsar moves issues through them with meridian's `set_state.py`, and falls back to plain labels of the same names in a repository without meridian. The pushed branch `claude/<agent>/issue-<n>` is the claim lock, since a second push of the same new branch is rejected.
+
+- The **planner** keeps the first milestone stocked with small issues that carry acceptance checks, and triages tickets.
+- The **builder** reworks `changes-requested` issues first, then claims the next `ready` one.
+- The **reviewer** re-runs the checks, verifies the acceptance checks and the rules, then approves and squash-merges, or sends the change back.
+- The **gardener** fixes a red default branch, reproduces untriaged tickets, and does upkeep.
+
+**Merge gate.** Agents commit with the user's GitHub identity, and GitHub does not let a user approve their own pull request. The gate is therefore a required commit status, `pulsar/review`, which only a `review` session may post. Branch protection requires it and applies to administrators.
+
+**CI/CD.** Agents own it: the planner's first issue in a repository without CI is to set it up. A change to CI or to `[checks]` goes alone in a pull request labelled `ci`, and the reviewer must be given a reason for every loosened check. This is weaker than a human gate; the dashboard highlights `ci` pull requests so the human can catch a bad one afterwards.
+
+**Records.** Each session comments on the issues and pull requests it touched, in the `RECORD.md` format, and the runner keeps the session summary locally. There are no journal files in the repository.
+
+## Sandbox
+
+`init` verifies every item and only then sets `[sandbox] verified`:
+
+| Layer | Stops |
+|---|---|
+| Fresh clone per run | Agents touching the human's working copy |
+| Auto mode, no prompts | Actions Claude Code's classifier judges risky |
+| Bash sandbox (bubblewrap) | Shell writes outside the clone; network beyond `allowed_domains` |
+| Scoped GitHub token | Reaching any other repository |
+| Guard hook | Edits to protected files; pushes and GitHub writes outside the session's role |
+| Branch protection | Anything reaching the default branch without the review status |
+
+Known limits:
+
+- The Bash sandbox covers shell commands, not Claude Code's own Edit and Write tools, and its docs say it is not a security boundary. A container is the stronger option and is not built.
+- On Ubuntu, AppArmor blocks bubblewrap until its profile is installed. With `failIfUnavailable` the session refuses to start instead of running unprotected.
+- The guard hook reads command text, so it catches drift, not a determined adversary. Branch protection is the hard boundary.
+- `git push` and `gh` from inside the Bash sandbox with a scoped token have not been exercised yet.
+
+## Sibling plugins
+
+Pulsar is one of three independent plugins; the ownership table is in `../meridian/docs/design.md`. It uses the other two when their marker file is in the target repository and works without them.
+
+| Marker | Plugin | Pulsar then |
+|---|---|---|
+| `.meridian/meridian.toml` | meridian: development rules, checks, tickets, work states | binds agents to `.meridian/RULES.md`; runs `check.py --full` as "the checks"; moves issues with `set_state.py`; files what agents notice as tickets; the reviewer names broken rules by ID; the dashboard reads the label mapping |
+| `docs/parallax/parallax.toml` | parallax: docs that follow the code | starts each session from the docs; requires docs to change in the same pull request as the code |
+
+Without meridian, pulsar uses `[checks]` from its own `config.toml` and labels named after the states. Pulsar's own `RULES.md` holds only what an unattended agent may not do.
+
+A ticket and a task are different things: a ticket records something noticed, a task is planned work with acceptance checks. The planner moves verified tickets to `ready-for-agent`; the gardener reproduces `needs-triage` tickets and prunes the ideas table. Where meridian would ask before filing a public issue, an unattended agent files an idea instead.
+
+## Dashboard
+
+`pulsar dashboard` serves one page on 127.0.0.1, backed by `gh api` under the human's own login and by the local run records.
+
+- Shows: what needs the human, milestones with progress and their tasks, agents, open pull requests (those changing CI highlighted), recent runs.
+- Does: create, edit, close and reorder (by due date) milestones; add a task; return a stuck task to the agents; run an agent now or switch it off; pause everything.
+
+Write requests need a random token embedded in the served page, so another web page cannot drive the API.
+
+A Claude artifact was considered. Now that agents and run records are local, a local page reaches them directly and needs no connector.
+
+## Skills
+
+| Skill | Purpose |
+|---|---|
+| `/pulsar:init` | Sibling-plugin check, interview, install files, verify the sandbox, create milestones, open the pull request. |
+| `/pulsar:sync` | Run `pulsar sync`. |
+| `/pulsar:agent` | Add, edit or remove an agent file. |
+| `/pulsar:sprint` | Start a detached, time-boxed sprint. |
+| `/pulsar:status` | Summarise what changed and what is blocked. |
+| `/pulsar:pause` | Pause or resume. |
+| `/pulsar:dashboard` | Start the dashboard. |
+
+## Layout of this repository
+
+```
+.claude-plugin/plugin.json
+bin/pulsar, bin/dashboard.html
+skills/<skill>/SKILL.md
+templates/                  # files rendered into target repositories
+tests/                      # test_guard.sh, test_runner.sh, test_dashboard.py
+docs/design.md
+```
+
+## Next
+
+1. Get bubblewrap working on the development machine, then run a real session with the Bash sandbox on, including `git push` and `gh` with a scoped token.
+2. Run `init`, `sync` and one real timer on a throwaway GitHub repository, then on PoseYdon.
+3. Run a real planner → builder → reviewer cycle and tune the agent files on what goes wrong.
+4. Parallel builders in a sprint.
+5. A precheck that skips a session when its agent has nothing to do, to save subscription usage.
+6. Optional: container isolation; a cloud backend on scheduled tasks.
+
+## Platform facts
+
+Checked against the Claude Code docs on 2026-12-19.
+
+- `claude -p` uses the subscription login unless `ANTHROPIC_API_KEY` is set. Auto mode is available on all plans and, with nobody to answer, denies what it blocks.
+- In a `-p` run in a folder never trusted, project hooks and `deny` rules load; project `allow` rules do not.
+- User-level plugins load in local `-p` runs, so parallax's and meridian's skills are available to agents. Agent files still point to files in the repository, never to skills, so a run works without the plugins.
+- Cloud scheduled tasks fire at most hourly, are created only from the web UI or `/schedule`, reject `gh pr` and `gh issue`, and do not load user-level plugins.

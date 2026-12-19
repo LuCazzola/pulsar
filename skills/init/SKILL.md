@@ -1,0 +1,66 @@
+---
+name: init
+description: Set up this repository for pulsar agents - sandbox, rules, protocol and the first agent.
+disable-model-invocation: true
+---
+
+Set up the current repository so scheduled Claude Code agents can advance it. Templates live in `${CLAUDE_PLUGIN_ROOT}/templates`. Write everything in the target repository in English.
+
+If `.pulsar/` already exists, report what is there and ask which parts to redo; leave the rest alone.
+
+## 1. Preconditions
+
+- The directory is a git repository with a GitHub remote, and `gh api repos/{owner}/{repo}` succeeds.
+- The working tree is clean.
+
+Stop and say what is missing if either fails.
+
+## 2. Sibling plugins
+
+Pulsar works alone, and works better beside two independent plugins. Check for each, recommend it when its skill is available and its marker is absent, and wait for the user's choice:
+
+- **meridian** (`.meridian/meridian.toml`, set up with `/meridian:setup`): development rules, the check commands, tickets and work states. With it, agents follow `.meridian/RULES.md` and run `.meridian/tools/check.py`; `[checks]` in `.pulsar/config.toml` stays empty.
+- **parallax** (`docs/parallax/parallax.toml`, set up with `/parallax:setup`): docs that follow the code. With it, agents start every session from its pages and keep them current.
+
+With meridian present, read `[tickets] auto_file_issues` in `.meridian/meridian.toml` and tell the user that where it says to ask first, unattended agents file an idea instead of an issue.
+
+## 3. Interview
+
+Ask only what the repository cannot tell you. Inspect it first (languages, manifests, existing CI, tests), then ask in one round:
+
+- **Checks:** only without meridian. Confirm the commands you found for test, lint and build, or ask for them. An empty repository has none yet.
+- **Project rules:** rules every agent must obey beyond the built-in ones. For each, agree on what enforces it (a check command, a hook pattern). A rule with no enforcement goes into the builder's agent file as guidance instead.
+- **Agents and schedule:** which of planner, builder, reviewer and gardener to install (all four by default), when each runs, and the time zone. Schedules are systemd calendar expressions such as `*-*-* 03:00:00`; check one with `systemd-analyze calendar`.
+- **Environment:** the command that prepares a fresh clone for the checks (activate an environment, install dependencies). It becomes `[environment] setup`.
+- **Milestones:** for an empty repository, the first one to three milestones, each a sentence on the outcome.
+
+## 4. Install files
+
+1. Copy `templates/pulsar/` to `.pulsar/`.
+2. Merge `templates/claude/settings.json` into `.claude/settings.json`, keeping existing entries.
+3. Append `templates/CLAUDE.section.md` to `CLAUDE.md`, creating the file if needed.
+4. Fill `.pulsar/config.toml` (`[checks]`, `[environment] setup`, `[schedule] timezone`), each agent's `schedule`, and the "Project rules" table in `RULES.md` from the interview.
+
+Done when `echo '{"tool_name":"Edit","tool_input":{"file_path":".pulsar/RULES.md"}}' | CLAUDE_PROJECT_DIR=. python3 .pulsar/hooks/guard.py` exits with status 2.
+
+## 5. Sandbox
+
+Agents run on this machine as headless sessions in auto mode. Every item must pass before the sandbox counts as verified. Show the user the list with a pass or fail for each.
+
+1. **Runner.** Run `pulsar install`. `claude`, `git`, `gh`, `bwrap` and `socat` are on the PATH, and `loginctl show-user "$USER" -p Linger` says `yes` (otherwise timers stop when the user logs out; the fix is `loginctl enable-linger`).
+2. **Bash sandbox.** `claude -p "Run the command: true" --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true}}' < /dev/null` starts and succeeds. On Ubuntu it can fail with an AppArmor message about user namespaces; the fix is to install bubblewrap's AppArmor profile as described at https://code.claude.com/docs/en/sandboxing, which needs `sudo` and is the user's step.
+3. **Network allowlist.** `[sandbox] allowed_domains` in `config.toml` lists GitHub plus only the hosts the project's checks need (package indexes, dataset hosts). Propose the list from the manifests and confirm it.
+4. **Scoped GitHub token.** `~/.config/pulsar/<repo name>.env` exists with mode 600 and a line `GH_TOKEN=<token>`, where the token is a fine-grained personal access token limited to this repository with read and write on contents, issues, pull requests and commit statuses. The user creates it; never read or print the file's contents. The remote must be HTTPS with `gh auth setup-git` in place so `git push` uses the same token. Without this file sessions fall back to the user's full GitHub login, which fails this item.
+5. **Branch protection.** The default branch requires a pull request, requires the status check `pulsar/review`, and applies to administrators (`enforce_admins`), because agents push with the user's own GitHub identity. Read the current state with `gh api repos/{owner}/{repo}/branches/<default>/protection`. If it is missing, show the exact change and apply it only after the user agrees. Applying it also stops the user from pushing to the default branch directly; say so.
+6. **Guard hook.** The check at the end of step 4 passed.
+7. **Labels.** Create the label `ci` and, unless meridian already created them, one label per work state: `ready-for-agent`, `in-progress`, `in-review`, `changes-requested`, `ready-for-human` (`gh api repos/{owner}/{repo}/labels`).
+
+When all pass, set `[sandbox] verified` to today's date. If any fails, leave it empty and tell the user what remains.
+
+## 6. Milestones
+
+Create each milestone from the interview with `gh api repos/{owner}/{repo}/milestones`. The description states the outcome: what is true when it is done. The planner writes the tasks on its first run.
+
+## 7. Commit and hand over
+
+Commit the new files on a branch named `claude/pulsar-init` and open a pull request (the default branch is now protected). Tell the user to merge it and then run `/pulsar:sync` to register the timers. `pulsar run <repo>-planner` starts a first run by hand, and `/pulsar:dashboard` opens the dashboard.

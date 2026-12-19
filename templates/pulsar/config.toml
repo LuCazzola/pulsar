@@ -1,0 +1,22 @@
+# pulsar configuration for this repository
+
+[checks]
+# Used only when the repository has no .meridian/meridian.toml, which otherwise defines the checks.
+# Commands that must pass before a pull request is opened and before it is merged.
+# test = "pytest -q"
+
+[environment]
+# Shell command run in the fresh working copy before each session.
+# setup = "conda activate myenv && pip install -e ."
+
+[sandbox]
+# Bash commands run in Claude Code's sandbox: writes stay in the working copy,
+# network is limited to allowed_domains.
+bash_sandbox = true
+allowed_domains = ["github.com", "api.github.com"]
+# Filled in by /pulsar:init. `pulsar sync` refuses to schedule while this is empty.
+verified = ""
+
+[schedule]
+# Schedules in agent files are systemd calendar expressions in this time zone.
+timezone = ""

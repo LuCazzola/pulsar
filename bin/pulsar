@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""pulsar: local routines for Claude Code.
+
+A routine is a named, scheduled, headless Claude Code session bound to a
+repository. systemd user timers do the scheduling; this script does one run.
+
+Commands:
+  install                 copy this script to a stable path for systemd units
+  sync [path]             make routines match .pulsar/agents/*.md on the default branch
+  add                     register a routine by hand (any prompt, any repository)
+  run <id>                run a routine now
+  sprint <repo>           run a repository's agents back to back until a deadline
+  list                    show routines, their next run and last result
+  logs <id>               show the run history of a routine
+  enable|disable <id>
+  remove <id>
+  pause|resume <repo>     stop or allow every run for a repository
+  dashboard [path]        serve the local dashboard for a repository
+"""
+import argparse
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tomllib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
+UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
+USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
+INSTALLED = STATE / "bin" / "pulsar"
+KEEP_RUN_DIRS = 3
+GRACE_MINUTES = 5
+SPRINT_ORDER = ["planner", "builder", "reviewer"]
+
+
+def die(message):
+    sys.exit(f"pulsar: {message}")
+
+
+def sh(*args, cwd=None, check=True):
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        die(f"`{' '.join(map(str, args))}` failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def systemctl(*args):
+    if USE_SYSTEMCTL:
+        sh("systemctl", "--user", *args)
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def repo_slug(url):
+    return slug(Path(url.removesuffix(".git")).name)
+
+
+# --- routines -------------------------------------------------------------
+
+def routine_path(rid):
+    return STATE / "routines" / f"{rid}.json"
+
+
+def load_routine(rid):
+    path = routine_path(rid)
+    if not path.exists():
+        die(f"no routine named '{rid}' (see `pulsar list`)")
+    return json.loads(path.read_text())
+
+
+def all_routines(repo=None):
+    routines = [json.loads(p.read_text()) for p in sorted((STATE / "routines").glob("*.json"))]
+    return [r for r in routines if repo is None or r.get("repo") == repo]
+
+
+def save_routine(routine):
+    """Write the routine file and its systemd units, then (re)start the timer."""
+    rid = routine["id"]
+    routine_path(rid).parent.mkdir(parents=True, exist_ok=True)
+    routine_path(rid).write_text(json.dumps(routine, indent=2) + "\n")
+    UNITS.mkdir(parents=True, exist_ok=True)
+    env = [f"PATH={os.environ.get('PATH', '')}"]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        env.append(f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']}")
+    env_lines = "\n".join(f'Environment="{e}"' for e in env)
+    (UNITS / f"pulsar-{rid}.service").write_text(
+        f"[Unit]\nDescription=pulsar routine {rid}\n\n"
+        f"[Service]\nType=oneshot\n{env_lines}\n"
+        f"ExecStart={INSTALLED} run {rid}\n"
+    )
+    timer = UNITS / f"pulsar-{rid}.timer"
+    if routine.get("schedule"):
+        timer.write_text(
+            f"[Unit]\nDescription=pulsar timer {rid}\n\n"
+            f"[Timer]\nOnCalendar={routine['schedule']}\nPersistent=true\n\n"
+            f"[Install]\nWantedBy=timers.target\n"
+        )
+        systemctl("daemon-reload")
+        systemctl("enable" if routine.get("enabled", True) else "disable", "--now", timer.name)
+    else:
+        timer.unlink(missing_ok=True)
+        systemctl("daemon-reload")
+
+
+def delete_routine(rid):
+    timer = f"pulsar-{rid}.timer"
+    if (UNITS / timer).exists() and USE_SYSTEMCTL:
+        sh("systemctl", "--user", "disable", "--now", timer, check=False)
+    for name in (timer, f"pulsar-{rid}.service"):
+        (UNITS / name).unlink(missing_ok=True)
+    routine_path(rid).unlink(missing_ok=True)
+    systemctl("daemon-reload")
+
+
+def check_schedule(schedule):
+    result = subprocess.run(
+        ["systemd-analyze", "calendar", schedule], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        die(f"'{schedule}' is not a systemd calendar expression: {result.stderr.strip()}")
+
+
+def pause_flag(repo):
+    return STATE / "paused" / repo
+
+
+# --- repositories ---------------------------------------------------------
+
+def base_clone(repo_name, url):
+    """A cache clone per repository, fetched before each use."""
+    base = STATE / "repos" / repo_name / "base"
+    if not base.exists():
+        base.parent.mkdir(parents=True, exist_ok=True)
+        sh("git", "clone", "--quiet", url, str(base))
+    else:
+        sh("git", "fetch", "--quiet", "--prune", "origin", cwd=base)
+    return base
+
+
+def default_branch(clone):
+    ref = sh("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=clone, check=False)
+    if not ref:  # the clone predates the remote's HEAD; ask the remote
+        sh("git", "remote", "set-head", "origin", "--auto", cwd=clone)
+        ref = sh("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=clone)
+    return ref.split("/", 1)[1]
+
+
+def read_at_default(base, path):
+    result = subprocess.run(
+        ["git", "show", f"origin/{default_branch(base)}:{path}"],
+        cwd=base, capture_output=True, text=True,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def parse_agent(text):
+    """Split an agent file into its frontmatter (flat `key: value`) and body."""
+    match = re.match(r"---\n(.*?)\n---\n?(.*)", text, re.S)
+    if not match:
+        return {}, text
+    meta = {}
+    for line in match.group(1).splitlines():
+        if ":" in line and not line.lstrip().startswith("#"):
+            key, value = line.split(":", 1)
+            meta[key.strip()] = value.split(" #")[0].strip().strip("\"'")
+    return meta, match.group(2)
+
+
+# --- running --------------------------------------------------------------
+
+def run_dirs(rid):
+    return sorted(p for p in (STATE / "runs" / rid).glob("*") if p.is_dir())
+
+
+def last_meta(rid):
+    for run in reversed(run_dirs(rid)):
+        meta_file = run / "meta.json"
+        if meta_file.exists():
+            return json.loads(meta_file.read_text())
+    return None
+
+
+def do_run(routine, extra_prompt="", deadline=None):
+    """Run one session of a routine and return its record."""
+    rid = routine["id"]
+    if pause_flag(routine["repo"]).exists():
+        return {"id": rid, "outcome": "paused"}
+    lock_path = STATE / "locks" / f"{rid}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(lock_path, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return {"id": rid, "outcome": "busy"}
+
+    started = dt.datetime.now()
+    run_dir = STATE / "runs" / rid / started.strftime("%Y%m%d-%H%M%S")
+    while run_dir.exists():  # two runs within the same second
+        run_dir = run_dir.with_name(run_dir.name + "x")
+    run_dir.mkdir(parents=True)
+    meta = {"id": rid, "started": started.isoformat(timespec="seconds"), "outcome": "error"}
+
+    def finish(outcome, **extra):
+        meta.update(outcome=outcome, ended=dt.datetime.now().isoformat(timespec="seconds"), **extra)
+        (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+        for old in run_dirs(rid)[:-KEEP_RUN_DIRS]:  # keep records, drop old working copies
+            shutil.rmtree(old / "work", ignore_errors=True)
+        lock.close()
+        return meta
+
+    # A fresh working copy per run, borrowing objects from the cache clone.
+    base = base_clone(routine["repo"], routine["url"])
+    work = run_dir / "work"
+    sh("git", "clone", "--quiet", "--reference-if-able", str(base), routine["url"], str(work))
+
+    config = {}
+    config_file = work / ".pulsar/config.toml"
+    if config_file.exists():
+        config = tomllib.loads(config_file.read_text())
+
+    env = dict(os.environ)
+    env.pop("ANTHROPIC_API_KEY", None)  # an API key would take billing off the subscription
+    env.pop("PULSAR_HUMAN", None)
+    env["PULSAR_AGENT"] = routine.get("agent", "")
+    env["PULSAR_CAN"] = routine.get("can", "code")
+    env_file = Path.home() / ".config/pulsar" / f"{routine['repo']}.env"
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                env[key.strip()] = value.strip().strip("\"'")
+
+    setup = config.get("environment", {}).get("setup")
+    if setup:
+        result = subprocess.run(setup, shell=True, cwd=work, env=env, capture_output=True, text=True)
+        (run_dir / "setup.log").write_text(result.stdout + result.stderr)
+        if result.returncode != 0:
+            return finish("setup-failed")
+
+    sandbox = config.get("sandbox", {})
+    settings = {}
+    if sandbox.get("bash_sandbox", True):
+        settings["sandbox"] = {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": True,
+            "network": {"allowedDomains": sandbox.get("allowed_domains", [])},
+        }
+    prompt = routine["prompt"] + (f"\n\n{extra_prompt}" if extra_prompt else "")
+    command = [
+        "claude", "-p", prompt,
+        "--permission-mode", "auto",
+        "--permission-prompts", "none",
+        "--output-format", "json",
+        "--name", f"pulsar/{rid}",
+        "--settings", json.dumps(settings),
+    ]
+    if routine.get("model"):
+        command += ["--model", routine["model"]]
+    timeout = (routine.get("max_minutes", 120) + GRACE_MINUTES) * 60
+    if deadline:
+        remaining = (deadline - dt.datetime.now()).total_seconds()
+        timeout = max(60, min(timeout, remaining + GRACE_MINUTES * 60))
+    with open(run_dir / "stderr.log", "w") as err:
+        try:
+            result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=err, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return finish("timeout")
+    (run_dir / "result.json").write_text(result.stdout)
+    try:
+        out = json.loads(result.stdout)
+    except ValueError:  # no JSON result: the session never started; say why
+        reason = (run_dir / "stderr.log").read_text().strip()[:500]
+        return finish("error", exit_code=result.returncode, summary=reason)
+    failed = result.returncode != 0 or out.get("is_error")
+    return finish("error" if failed else "success", exit_code=result.returncode,
+                  session_id=out.get("session_id"), cost_usd=out.get("total_cost_usd"),
+                  summary=(out.get("result") or "")[:500])
+
+
+# --- commands -------------------------------------------------------------
+
+def cmd_install(_args):
+    INSTALLED.parent.mkdir(parents=True, exist_ok=True)
+    source = Path(__file__).resolve()
+    if source != INSTALLED:
+        shutil.copy2(source, INSTALLED)
+        shutil.copy2(source.parent / "dashboard.html", INSTALLED.parent / "dashboard.html")
+    INSTALLED.chmod(0o755)
+    print(f"installed {INSTALLED}")
+
+
+def cmd_sync(args):
+    checkout = Path(args.path).resolve()
+    url = sh("git", "remote", "get-url", "origin", cwd=checkout)
+    repo_name = repo_slug(url)
+    base = base_clone(repo_name, url)
+    config_text = read_at_default(base, ".pulsar/config.toml")
+    if config_text is None:
+        die("no .pulsar/config.toml on the default branch; run /pulsar:init and merge it")
+    config = tomllib.loads(config_text)
+    if not config.get("sandbox", {}).get("verified"):
+        die("sandbox is not verified in .pulsar/config.toml; finish /pulsar:init first")
+    timezone = config.get("schedule", {}).get("timezone", "")
+    names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
+               ".pulsar/agents/", cwd=base).splitlines()
+    wanted = {}
+    for name in names:
+        if not name.endswith(".md"):
+            continue
+        meta, _ = parse_agent(read_at_default(base, name))
+        agent = meta.get("name") or Path(name).stem
+        schedule = meta.get("schedule", "")
+        if schedule and timezone and not re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule):
+            schedule = f"{schedule} {timezone}"
+        if schedule:
+            check_schedule(schedule)
+        can = meta.get("can", "code")
+        if can not in ("code", "review", "plan"):
+            die(f"{name}: `can` must be code, review or plan, not '{can}'")
+        wanted[f"{repo_name}-{slug(agent)}"] = {
+            "id": f"{repo_name}-{slug(agent)}",
+            "repo": repo_name,
+            "url": url,
+            "agent": agent,
+            "can": can,
+            "prompt": f"Follow .pulsar/PROTOCOL.md as agent {agent}.",
+            "schedule": schedule,
+            "model": meta.get("model", ""),
+            "max_minutes": int(meta.get("max_minutes", 120)),
+        }
+    existing = {r["id"]: r for r in all_routines(repo_name) if r.get("agent")}
+    for rid, routine in wanted.items():
+        old = existing.get(rid)
+        routine["enabled"] = old.get("enabled", True) if old else True
+        action = "unchanged" if old == routine else ("update" if old else "create")
+        if action != "unchanged":
+            save_routine(routine)
+        print(f"{action:10} {rid:30} {routine['schedule'] or '(no schedule)'}")
+    for rid in existing.keys() - wanted.keys():
+        delete_routine(rid)
+        print(f"{'remove':10} {rid}")
+
+
+def cmd_add(args):
+    if args.schedule:
+        check_schedule(args.schedule)
+    save_routine({
+        "id": slug(args.id), "repo": repo_slug(args.url), "url": args.url, "prompt": args.prompt,
+        "schedule": args.schedule or "", "model": args.model or "",
+        "max_minutes": args.max_minutes, "enabled": True,
+    })
+    print(f"added {slug(args.id)}")
+
+
+def cmd_run(args):
+    meta = do_run(load_routine(args.id))
+    print(f"{args.id}: {meta['outcome']}")
+    sys.exit(0 if meta["outcome"] in ("success", "paused") else 1)
+
+
+def cmd_sprint(args):
+    """Cycle through the repository's agents until the deadline or until all are idle."""
+    by_agent = {r.get("agent"): r for r in all_routines(args.repo) if r.get("agent")}
+    order = [a.strip() for a in args.agents.split(",")] if args.agents else SPRINT_ORDER
+    routines = [by_agent[a] for a in order if a in by_agent]
+    if not routines:
+        die(f"no agents of '{args.repo}' match {order}; run `pulsar sync` first")
+    deadline = dt.datetime.now() + dt.timedelta(hours=args.hours)
+    extra = f"Sprint goal: {args.goal}. Prefer tasks that serve it." if args.goal else ""
+    cycle = 0
+    while dt.datetime.now() < deadline:
+        cycle += 1
+        idle = True
+        for routine in routines:
+            if dt.datetime.now() >= deadline:
+                break
+            meta = do_run(routine, extra_prompt=extra, deadline=deadline)
+            first_line = (meta.get("summary") or "").strip().splitlines()[:1]
+            print(f"cycle {cycle} {routine['agent']:10} {meta['outcome']:8} {''.join(first_line)[:80]}", flush=True)
+            if meta["outcome"] == "paused":
+                print("sprint stopped: repository is paused")
+                return
+            if meta["outcome"] == "success" and not (meta.get("summary") or "").lower().startswith("nothing to do"):
+                idle = False
+        if idle:
+            print("sprint stopped: every agent is idle or failing")
+            return
+    print("sprint stopped: deadline reached")
+
+
+def cmd_list(_args):
+    for routine in all_routines():
+        rid = routine["id"]
+        last = last_meta(rid)
+        last_text = f"{last['outcome']} at {last['started']}" if last else "never ran"
+        state = "on " if routine.get("enabled", True) and routine.get("schedule") else "off"
+        if pause_flag(routine["repo"]).exists():
+            state = "pau"
+        print(f"{state} {rid:30} {routine.get('schedule') or '(manual)':32} last: {last_text}")
+
+
+def cmd_logs(args):
+    load_routine(args.id)
+    for run in run_dirs(args.id)[-args.n:]:
+        meta_file = run / "meta.json"
+        if not meta_file.exists():
+            print(f"{run.name}  (running or interrupted)")
+            continue
+        meta = json.loads(meta_file.read_text())
+        print(f"{run.name}  {meta['outcome']:12} session {meta.get('session_id') or '-'}")
+        if meta.get("summary"):
+            print("    " + meta["summary"].replace("\n", "\n    "))
+    print(f"\nrun records: {STATE / 'runs' / args.id}")
+
+
+def cmd_toggle(args):
+    routine = load_routine(args.id)
+    routine["enabled"] = args.command == "enable"
+    save_routine(routine)
+    print(f"{args.id}: {args.command}d")
+
+
+def cmd_remove(args):
+    load_routine(args.id)
+    delete_routine(args.id)
+    print(f"removed {args.id}")
+
+
+def cmd_pause(args):
+    flag = pause_flag(args.repo)
+    if args.command == "pause":
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.touch()
+    else:
+        flag.unlink(missing_ok=True)
+    print(f"{args.repo}: {args.command}d")
+
+
+# --- dashboard ------------------------------------------------------------
+
+def gh(checkout, path, method="GET", data=None):
+    command = ["gh", "api", "-X", method, path]
+    if data is not None:
+        command += ["--input", "-"]
+    result = subprocess.run(command, cwd=checkout, capture_output=True, text=True,
+                            input=json.dumps(data) if data is not None else None)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+WORK_STATES = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "ready-for-human"]
+
+
+def state_labels(checkout):
+    """Work state -> label string: meridian's mapping when the repository has one."""
+    labels = {}
+    config_file = Path(checkout) / ".meridian/meridian.toml"
+    if config_file.exists():
+        labels = tomllib.loads(config_file.read_text()).get("labels", {})
+    return {state: labels.get(state, state) for state in WORK_STATES}
+
+
+def dashboard_state(checkout, repo):
+    base = "repos/{owner}/{repo}"
+    milestones = gh(checkout, f"{base}/milestones?state=all&per_page=100")
+    issues = gh(checkout, f"{base}/issues?state=open&per_page=100")
+    pulls = gh(checkout, f"{base}/pulls?state=open&per_page=100")
+    routines = all_routines(repo)
+    runs = []
+    for routine in routines:
+        for run in run_dirs(routine["id"])[-10:]:
+            meta_file = run / "meta.json"
+            if meta_file.exists():
+                runs.append(json.loads(meta_file.read_text()))
+    runs.sort(key=lambda m: m["started"], reverse=True)
+    return {
+        "repo": repo,
+        "paused": pause_flag(repo).exists(),
+        "labels": state_labels(checkout),
+        "milestones": [
+            {k: m.get(k) for k in ("number", "title", "description", "due_on", "state",
+                                   "open_issues", "closed_issues", "html_url")}
+            for m in milestones
+        ],
+        "issues": [
+            {"number": i["number"], "title": i["title"], "html_url": i["html_url"],
+             "labels": [label["name"] for label in i["labels"]],
+             "milestone": (i.get("milestone") or {}).get("number")}
+            for i in issues if "pull_request" not in i
+        ],
+        "pulls": [
+            {"number": p["number"], "title": p["title"], "html_url": p["html_url"],
+             "branch": p["head"]["ref"], "draft": p.get("draft", False),
+             "labels": [label["name"] for label in p["labels"]]}
+            for p in pulls
+        ],
+        "routines": [dict(r, last=last_meta(r["id"])) for r in routines],
+        "runs": runs[:15],
+    }
+
+
+def dashboard_action(checkout, repo, name, body):
+    base = "repos/{owner}/{repo}"
+    if name == "milestone":  # create, or edit when a number is given
+        fields = {k: body[k] for k in ("title", "description", "due_on", "state") if k in body}
+        if body.get("number"):
+            return gh(checkout, f"{base}/milestones/{int(body['number'])}", "PATCH", fields)
+        return gh(checkout, f"{base}/milestones", "POST", fields)
+    if name == "issue":
+        data = {"title": body["title"], "body": body.get("body", ""), "labels": [state_labels(checkout)["ready-for-agent"]]}
+        if body.get("milestone"):
+            data["milestone"] = int(body["milestone"])
+        return gh(checkout, f"{base}/issues", "POST", data)
+    if name == "labels":
+        return gh(checkout, f"{base}/issues/{int(body['number'])}", "PATCH", {"labels": body["labels"]})
+    if name == "pause":
+        flag = pause_flag(repo)
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.touch() if body["paused"] else flag.unlink(missing_ok=True)
+        return {"paused": flag.exists()}
+    routine = load_routine(body["id"])
+    if routine.get("repo") != repo:
+        raise RuntimeError("routine belongs to another repository")
+    if name == "run":
+        if USE_SYSTEMCTL:
+            sh("systemctl", "--user", "start", "--no-block", f"pulsar-{routine['id']}.service")
+        else:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", routine["id"]],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"started": routine["id"]}
+    if name == "toggle":
+        routine["enabled"] = bool(body["enabled"])
+        save_routine(routine)
+        return {"enabled": routine["enabled"]}
+    raise RuntimeError(f"unknown action '{name}'")
+
+
+def cmd_dashboard(args):
+    checkout = Path(args.path).resolve()
+    repo = repo_slug(sh("git", "remote", "get-url", "origin", cwd=checkout))
+    token = secrets.token_urlsafe(24)  # stops other web pages from driving the API
+    page = (Path(__file__).resolve().parent / "dashboard.html").read_text().replace("__TOKEN__", token)
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, status, payload, content_type="application/json"):
+            body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def authorised(self):
+            return secrets.compare_digest(self.headers.get("X-Pulsar-Token", ""), token)
+
+        def do_GET(self):
+            if self.path == "/":
+                return self.reply(200, page.encode(), "text/html; charset=utf-8")
+            if self.path == "/api/state" and self.authorised():
+                try:
+                    return self.reply(200, dashboard_state(checkout, repo))
+                except Exception as error:
+                    return self.reply(502, {"error": str(error)})
+            self.reply(404, {"error": "not found"})
+
+        def do_POST(self):
+            if not self.path.startswith("/api/") or not self.authorised():
+                return self.reply(403, {"error": "forbidden"})
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
+                self.reply(200, dashboard_action(checkout, repo, self.path[5:], body) or {})
+            except (SystemExit, Exception) as error:
+                self.reply(400, {"error": str(error)})
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"pulsar dashboard for {repo}: http://127.0.0.1:{args.port}/  (Ctrl+C to stop)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="pulsar", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("install").set_defaults(fn=cmd_install)
+    p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_sync)
+    p = sub.add_parser("add")
+    p.add_argument("id"); p.add_argument("--url", required=True); p.add_argument("--prompt", required=True)
+    p.add_argument("--schedule"); p.add_argument("--model"); p.add_argument("--max-minutes", type=int, default=120)
+    p.set_defaults(fn=cmd_add)
+    p = sub.add_parser("run"); p.add_argument("id"); p.set_defaults(fn=cmd_run)
+    p = sub.add_parser("sprint")
+    p.add_argument("repo"); p.add_argument("--hours", type=float, required=True)
+    p.add_argument("--goal", default=""); p.add_argument("--agents", default="")
+    p.set_defaults(fn=cmd_sprint)
+    sub.add_parser("list").set_defaults(fn=cmd_list)
+    p = sub.add_parser("logs"); p.add_argument("id"); p.add_argument("-n", type=int, default=5); p.set_defaults(fn=cmd_logs)
+    for name in ("enable", "disable"):
+        p = sub.add_parser(name); p.add_argument("id"); p.set_defaults(fn=cmd_toggle)
+    p = sub.add_parser("remove"); p.add_argument("id"); p.set_defaults(fn=cmd_remove)
+    for name in ("pause", "resume"):
+        p = sub.add_parser(name); p.add_argument("repo"); p.set_defaults(fn=cmd_pause)
+    p = sub.add_parser("dashboard")
+    p.add_argument("path", nargs="?", default="."); p.add_argument("--port", type=int, default=8377)
+    p.set_defaults(fn=cmd_dashboard)
+    args = parser.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
