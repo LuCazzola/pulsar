@@ -34,6 +34,12 @@
   h2 .count { font-variant-numeric: tabular-nums; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
           padding: 14px 16px; margin-bottom: 10px; }
+  .report { font-size: 14px; line-height: 1.5; }
+  .report p { margin: 0 0 8px; }
+  .report p:first-child { font-weight: 600; }
+  .report h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 4px; }
+  .report ul { margin: 0; padding-left: 18px; }
+  .report li { margin: 2px 0; }
   .card.attention { border-left: 3px solid var(--warn); }
   .row { display: flex; align-items: baseline; gap: 10px; }
   .row .grow { flex: 1; min-width: 0; }
@@ -87,6 +93,7 @@
 <div id="notice"></div>
 <main>
   <div>
+    <section id="report-section" hidden><h2>Report <span class="count" id="report-when"></span></h2><div id="report"></div></section>
     <section><h2>Needs you <span class="count" id="n-human"></span></h2><div id="human"></div></section>
     <section>
       <h2>Milestones <span class="spacer" style="flex:1"></span><button id="new-milestone">New milestone</button></h2>
@@ -160,6 +167,24 @@ function milestoneOrder(a, b) {
   return a.number - b.number;
 }
 
+// The report is plain text with three shapes: "## heading", "- item", and sentences.
+function reportNodes(text) {
+  const nodes = [];
+  let list = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("```")) { list = null; continue; }
+    if (line.startsWith("- ")) {
+      if (!list) { list = h("ul", {}); nodes.push(list); }
+      list.append(h("li", {}, line.slice(2)));
+      continue;
+    }
+    list = null;
+    nodes.push(line.startsWith("## ") ? h("h3", {}, line.slice(3)) : h("p", {}, line));
+  }
+  return nodes;
+}
+
 function render() {
   document.getElementById("repo").textContent = state.repo;
   document.getElementById("updated").textContent = "updated " + new Date().toLocaleTimeString();
@@ -168,6 +193,12 @@ function render() {
   pause.className = state.paused ? "primary" : "";
   pause.onclick = () => act("pause", { paused: !state.paused });
   fill("notice", state.paused ? h("div", { class: "banner" }, "Agents are paused. No run starts until you resume.") : []);
+
+  document.getElementById("report-section").hidden = !state.report;
+  if (state.report) {
+    document.getElementById("report-when").textContent = when(state.report.written);
+    fill("report", h("div", { class: "card report" }, ...reportNodes(state.report.text)));
+  }
 
   const human = state.issues.filter(i => i.labels.includes(labelOf("ready-for-human")));
   document.getElementById("n-human").textContent = human.length || "";

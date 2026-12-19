@@ -19,8 +19,8 @@ Stop and say what is missing if either fails.
 
 Pulsar works alone, and works better beside two independent plugins. Check for each, recommend it when its skill is available and its marker is absent, and wait for the user's choice:
 
-- **meridian** (`.meridian/meridian.toml`, set up with `/meridian:setup`): development rules, the check commands, tickets and work states. With it, agents follow `.meridian/RULES.md` and run `.meridian/tools/check.py`; `[checks]` in `.pulsar/config.toml` stays empty.
-- **parallax** (`docs/parallax/parallax.toml`, set up with `/parallax:setup`): docs that follow the code. With it, agents start every session from its pages and keep them current.
+- **meridian** (`.meridian/meridian.toml`, set up with `/meridian:init`): development rules, the check commands, tickets and work states. With it, agents follow `.meridian/RULES.md` and run `.meridian/tools/check.py`; `[checks]` in `.pulsar/config.toml` stays empty.
+- **parallax** (`docs/parallax/parallax.toml`, set up with `/parallax:init`): docs that follow the code. With it, agents start every session from its pages and keep them current.
 
 With meridian present, read `[tickets] auto_file_issues` in `.meridian/meridian.toml` and tell the user that where it says to ask first, unattended agents file an idea instead of an issue.
 
@@ -30,7 +30,10 @@ Ask only what the repository cannot tell you. Inspect it first (languages, manif
 
 - **Checks:** only without meridian. Confirm the commands you found for test, lint and build, or ask for them. An empty repository has none yet.
 - **Project rules:** rules every agent must obey beyond the built-in ones. For each, agree on what enforces it (a check command, a hook pattern). A rule with no enforcement goes into the builder's agent file as guidance instead.
-- **Agents and schedule:** which of planner, builder, reviewer and gardener to install (all four by default), when each runs, and the time zone. Schedules are systemd calendar expressions such as `*-*-* 03:00:00`; check one with `systemd-analyze calendar`.
+- **Protected files:** what only the human changes, for `[protect] paths`. Propose the steering files, the CI workflows, and the files that decide what the checks run (test and lint configuration, tolerances); the user confirms the list.
+- **Environment:** the command that builds a fresh clone, for `[environment] setup`. Run it once in a clean clone on this machine before writing it down: a lockfile for another platform fails here, not at 3 a.m.
+- **Constellations:** which of `build` (planner, builder, reviewer), `upkeep` (gardener, reviewer) and `report` (reporter) to install (all three by default), when each starts, and the time zone.
+- **Builder method:** `lion` (one session does everything; cheap, the default) or `elephant-goldfish` (the session plans and reviews, memoryless subagents implement; costs more usage, catches more). Schedules are systemd calendar expressions such as `*-*-* 03:00:00`; check one with `systemd-analyze calendar`.
 - **Environment:** the command that prepares a fresh clone for the checks (activate an environment, install dependencies). It becomes `[environment] setup`.
 - **Milestones:** for an empty repository, the first one to three milestones, each a sentence on the outcome.
 
@@ -39,11 +42,13 @@ Ask only what the repository cannot tell you. Inspect it first (languages, manif
 1. Copy `templates/pulsar/` to `.pulsar/`.
 2. Merge `templates/claude/settings.json` into `.claude/settings.json`, keeping existing entries.
 3. Append `templates/CLAUDE.section.md` to `CLAUDE.md`, creating the file if needed.
-4. Fill `.pulsar/config.toml` (`[checks]`, `[environment] setup`, `[schedule] timezone`), each agent's `schedule`, and the "Project rules" table in `RULES.md` from the interview.
+4. Fill `.pulsar/config.toml` (`[checks]`, `[environment] setup`, `[schedule] timezone`), each constellation's `schedule`, the builder's `method`, and the "Project rules" table in `RULES.md` from the interview.
 
 Done when `echo '{"tool_name":"Edit","tool_input":{"file_path":".pulsar/RULES.md"}}' | CLAUDE_PROJECT_DIR=. python3 .pulsar/hooks/guard.py` exits with status 2.
 
 ## 5. Sandbox
+
+On a public repository, where issues can hold text written by anyone, also set `deny_read = ["~"]` under `[sandbox]` and open only what the build needs with `allow_read` and `allow_write`.
 
 Agents run on this machine as headless sessions in auto mode. Every item must pass before the sandbox counts as verified. Show the user the list with a pass or fail for each.
 

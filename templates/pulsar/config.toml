@@ -8,14 +8,28 @@
 [environment]
 # Shell command run in the fresh working copy before each session.
 # setup = "conda activate myenv && pip install -e ."
+# Roles that need the setup. A `plan` session only reads, so it skips it by default.
+# setup_roles = ["code", "review"]
 
 [sandbox]
 # Bash commands run in Claude Code's sandbox: writes stay in the working copy,
 # network is limited to allowed_domains.
 bash_sandbox = true
 allowed_domains = ["github.com", "api.github.com"]
+# Optional filesystem limits, in Claude Code's sandbox path syntax. Typical for a public
+# repository: hide the home folder and open only the package cache.
+# deny_read = ["~"]
+# allow_read = ["~/.cache/uv", "~/.gitconfig"]
+# allow_write = ["~/.cache/uv"]
 # Filled in by /pulsar:init. `pulsar sync` refuses to schedule while this is empty.
 verified = ""
+
+[protect]
+# Files only the human changes, on top of pulsar's own. Agents cannot edit them or push a
+# branch that changes them. A name with no "/" is that file at any depth; a single name
+# ending in "/" is that folder at any depth; anything else is a path from the top.
+# Good candidates: steering files, CI workflows, test and lint configuration.
+paths = []
 
 [schedule]
 # Schedules in agent files are systemd calendar expressions in this time zone.

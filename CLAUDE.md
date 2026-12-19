@@ -16,7 +16,7 @@ Everything in this repository is written in English: code, docs, skills, templat
 
 ## Current state
 
-All planned pieces are written and unit-tested. Still unproven on real infrastructure: a run with the Bash sandbox on, real systemd timers, and `/pulsar:init` on a real repository. `docs/design.md` has the "Next" list.
+All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. Still unproven on real infrastructure: a run with the Bash sandbox on, real systemd timers, and `/pulsar:init` on a real repository. `docs/design.md` has the "Next" list.
 
 ## Commands
 
@@ -32,6 +32,9 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 
 - Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; systemd user timers do the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules, dashboard.
 - The runner is one Python file using only the standard library. Keep it that way.
+- The scheduled unit is the constellation (`templates/pulsar/constellations/`): agents in a fixed order, a schedule, a merge target. An agent runs only as a member of one. `pulsar restless <constellation>` runs it pass after pass. A method (`templates/pulsar/methods/`) is how an agent does one task.
+- A skill exists only for something a person invokes when they need it, or something the model invokes to force a behaviour. Anything a run needs lives in `templates/`, never in a skill.
+- Text a person reads follows `templates/pulsar/WRITING.md`: no wall of text.
 - Target repositories must be self-contained: runs happen in a fresh, never-trusted clone, so anything needed at run time lives in `templates/` and gets committed to the target repository. Skills are for setup and configuration only.
 - Roles (`can: plan | code | review`) are enforced by `templates/pulsar/hooks/guard.py`, which reads `PULSAR_CAN` set by the runner. A new capability needs a guard rule and a test in `tests/test_guard.sh`, not only prose in an agent file.
 - The merge gate is the commit status `pulsar/review`, because agents share the user's GitHub identity and cannot approve their own pull requests.

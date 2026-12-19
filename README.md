@@ -10,7 +10,7 @@ pulsar is a Claude Code plugin that makes a repository advance on its own. You w
 - **Roles.** A planner, a builder, a reviewer and a gardener, each limited by a hook to what its role may do.
 - **A sandbox first.** Auto mode, the Bash sandbox, a token scoped to one repository, and branch protection, verified before anything is scheduled.
 - **A dashboard.** A local page to steer milestones and see what needs you.
-- **Sprints.** "Work on this for the next four hours."
+- **Restless runs.** "Work on this for the next 72 hours": the agents cycle without pause and wait out a spent usage limit.
 
 Status: written and unit-tested, not yet proven on a real repository. See [docs/design.md](docs/design.md).
 

@@ -30,23 +30,37 @@ Move an issue with `python3 .meridian/tools/set_state.py <n> <state>`, which als
 
 **The checks.** `python3 .meridian/tools/check.py --full`. Without meridian, every command under `[checks]` in `.pulsar/config.toml`.
 
-**Claiming.** The pushed branch is the lock. Create `claude/<agent>/issue-<n>` from the default branch and push it before any other work; if the push is rejected because the branch exists, another session owns the task, so take the next one. Then move the issue to `in-progress`.
+**The target branch.** The prompt that started you names it: your constellation merges there. It is the default branch unless the constellation says otherwise (a release line such as `release-1.1`). Where this file says "the default branch" for work, read "the target branch".
 
-**Pull requests.** One issue per pull request, opened only after the checks pass, with the repository's pull-request template answered from what you ran. The body starts with `Fixes #<n>: <what fixed it>`. A change to CI workflows, to the check commands or to `.meridian/RULES.md` goes alone in its own pull request with the label `ci`.
+**Branches.** You own only the branches you create, all under `claude/`. Every other branch is the human's: never push to one, never delete one. A branch you created is temporary. When its work ends, it goes: the reviewer deletes it at the merge, and whoever closes an issue without a merge deletes its branch then. No finished work leaves a branch behind.
+
+**Claiming.** The pushed branch is the lock. Create `claude/<agent>/issue-<n>` from the target branch and push it before any other work; if the push is rejected because the branch exists, another session owns the task, so take the next one. Then move the issue to `in-progress`.
+
+**Checkpoints.** A session can be cut at any moment: a spent usage limit, a timeout. The runner then continues the same session in the same working copy when usage returns. That can fail, so do not depend on it: commit and push after each step that leaves the tests green, and say in the issue what is done and what is next. A later session must be able to go on from GitHub alone.
+
+**Pull requests.** One issue per pull request, with the target branch as its base, opened only after the checks pass, with the repository's pull-request template answered from what you ran. The body starts with `Fixes #<n>: <what fixed it>`. A change to CI workflows, to the check commands or to `.meridian/RULES.md` goes alone in its own pull request with the label `ci`.
 
 **Something noticed and left unfixed** becomes a ticket as `.meridian/tickets/README.md` describes. Nobody can answer a question during your session: where the ticket rules say to ask before filing an issue, file an `idea` instead and name the tier you would have chosen. Without meridian, open an issue labelled `idea`.
 
 **Docs.** When `docs/parallax/parallax.toml` exists, start from `docs/parallax/pages/index.md`, and update the docs in the same pull request as the code.
 
-**GitHub calls.** Use `gh api` (REST) for your own calls.
+**GitHub calls.** Use `gh api` (REST) for your own calls. Text longer than a line goes in a file in the working copy, passed with `--input` or `-F body=@file` and left uncommitted. Write no `@` mention anywhere: it notifies a person.
+
+**Commits.** Add each file by name. The working copy can hold files that are not yours.
+
+**A red default branch.** When the latest CI run on the default branch failed, repairing it is the only code work: no other task starts until it is green.
+
+**Text a person reads** (a pull request description, a question to the human, the report) follows `.pulsar/WRITING.md`.
+
+**A refused command** is a rule. Take other work; do not look for another way to run it.
 
 ## Stuck
 
-After three failed attempts at one task, or when a task needs something outside the sandbox (a secret, a host the network blocks, a write outside the working copy, a decision the milestone does not settle), stop working on it:
+After three failed attempts at one task, when the session's stop time is near and the task is not done, or when a task needs something outside the sandbox (a secret, a host the network blocks, a write outside the working copy, a decision the milestone does not settle, a change to a protected file), stop working on it:
 
 1. Push what you have, if you push code.
 2. Comment on the issue: what you tried, the exact failing output, your best guess at the cause.
-3. Move the issue to `ready-for-human`, with the question or the blocker as the comment.
+3. Move the issue to `ready-for-human`, with the question or the blocker as the comment, written as `.pulsar/WRITING.md` says: the human reads this one.
 4. Go to step 3 of "Every session".
 
 ## Boundaries

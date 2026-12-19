@@ -1,0 +1,3 @@
+description = "Keep the repository healthy: stale branches, unverified tickets, the ideas table."
+agents = ["gardener", "reviewer"]
+schedule = "Sun *-*-* 04:00:00"

@@ -1,7 +1,6 @@
 ---
 name: planner
 can: plan
-schedule: "*-*-* 02:00:00"
 max_minutes: 45
 max_tasks: 8
 ---
@@ -24,3 +23,5 @@ Then triage, as `.meridian/tickets/README.md` describes when it exists:
 - An issue in `needs-info` whose question was answered goes back through triage.
 
 A milestone whose description does not settle what to build becomes an issue in `ready-for-human` asking the one question that blocks you, not a guess.
+
+Queue only issues opened by the repository's owner; you and the other agents act as the owner. An issue from anyone else stays where it is for the human.

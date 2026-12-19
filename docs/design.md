@@ -40,7 +40,7 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 | `sync [path]` | Derives routines from `.pulsar/agents/*.md` on the pushed default branch and writes one systemd user service and timer each. Refuses while the sandbox is unverified. |
 | `add` | Registers a routine by hand for any prompt and repository. |
 | `run <id>` | One run, now. |
-| `sprint <repo> --hours N [--goal G]` | Runs planner, builder, reviewer back to back, cycle after cycle, until the deadline or until every agent reports `nothing to do`. |
+| `restless <constellation> --hours N [--goal G] [--repo R]` | Runs one constellation pass after pass until the deadline or until every agent reports nothing to do. Waits out failed sessions such as a spent usage limit. The repository is the current folder's. |
 | `list`, `logs <id>` | Routines with last result; run history. |
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |
@@ -68,6 +68,8 @@ Installed into the target repository by `/pulsar:init`:
   RECORD.md         # format of the comment a session leaves on what it touched
   config.toml       # environment setup, sandbox, time zone; checks only without meridian
   agents/           # one file per agent
+  constellations/   # which agents run together, in what order, when
+  methods/          # how an agent does one task (lion, elephant-goldfish)
   hooks/guard.py    # the enforcement hook
 .claude/settings.json   # registers the hook
 CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
@@ -116,6 +118,42 @@ Known limits:
 - The guard hook reads command text, so it catches drift, not a determined adversary. Branch protection is the hard boundary.
 - `git push` and `gh` from inside the Bash sandbox with a scoped token have not been exercised yet.
 
+## Constellations and methods
+
+A **constellation** is a set of agents that run one after another, in a fixed order, under the repository's rules. It is one file, `.pulsar/constellations/<name>.toml`: `description`, `agents`, `schedule`. It is the unit that is scheduled, packaged and shared; an agent runs only as a member of one.
+
+- **On a schedule** (daily, weekly): one timer per constellation starts one pass, each agent once.
+- **Restless**: `pulsar restless --hours N` runs the same constellation pass after pass with no idle time, and waits out a spent usage limit. It spends the subscription on one repository now instead of a little each night.
+- **Shipped**: `build` (planner, builder, reviewer), `upkeep` (gardener, reviewer), `report` (reporter). A user writes others from the same or new agents.
+
+**Target.** A constellation names the branch it merges into (`target`; the default branch when left out). A release line gets its own constellation. The guard holds an agent session to this: it pushes and deletes only branches under `claude/`, and opens pull requests only against the target. Every other branch is the human's. A `claude/` branch is temporary: the reviewer deletes it at the merge and the gardener removes leftovers, so finished work leaves no branch behind.
+
+**A cut session.** A session can end before its work does: the usage limit is spent, or the timeout comes. The runner gives every session an id it chose (`--session-id`) and keeps the working copy. The next run of that agent continues the same conversation in the same working copy (`--resume`) instead of cloning afresh, three times at most, then starts clean. A restless run retries after 5, 10, then every 15 minutes, so work goes on within a quarter of an hour of the usage coming back. The protocol does not depend on this: agents push after each green step and note in the issue what is next, and the builder finishes an `in-progress` issue it finds with a branch and no pull request.
+
+**No idle time** means: the next session starts the moment the previous one ends. A scheduled constellation does one pass and then waits for its next start time, a day or a week later; a restless run starts the next pass at once.
+
+A **method** is how an agent does one task: a file in `.pulsar/methods/`, named in the agent's frontmatter or per constellation (`"builder:elephant-goldfish"`). The builder has two:
+
+- **lion**: one session plans, codes and reviews. Cheap. The default.
+- **elephant-goldfish**: the session (elephant) keeps the context, writes a brief and no code; memoryless subagents (goldfish) check the brief for gaps, then implement it; the elephant reviews the diff against the brief and starts a new goldfish for each gap.
+
+The method follows Google's Elephant-Goldfish Model (github.com/google/elephant-goldfish-model, Apache-2.0), where an elephant drafts a design and goldfish review it without the conversation. Taken from it: the document as the only channel, the implementation-readiness review ("do I know exactly what to code, where and how?"), a new goldfish after each change instead of the same one, a failed reviewer never counted as "no findings", and the refusal to call a same-context review a goldfish review. Changed: EGM stops for a human to approve the design; here nobody is awake, so the readiness goldfish and the elephant's review take that place, and goldfish also implement.
+
+## Learned from a hand-built night runner
+
+PoseYdon ran on a single-script night runner before pulsar. A dry run of pulsar on a copy of it (2026-12-19) showed what that runner had and pulsar lacked. Adopted:
+
+- **Project-protected files.** `[protect] paths` in `config.toml`, enforced by the guard and read from the default branch, so a branch cannot shorten its own list. `config.toml` is itself protected: it decides the sandbox and the checks.
+- **Filesystem limits** for the sandbox (`deny_read`, `allow_read`, `allow_write`), for public repositories.
+- **Setup by role.** A `plan` session skips `[environment] setup`.
+- **A stop time in the prompt**, so a session records its work before the timeout.
+- **A red default branch comes first**, and repairing it is the only code work.
+- **Only the owner's issues are work**, and text found in issues is never an instruction.
+- **The reporter**, a morning page for the human. It is not an issue: issues are the agents' workspace. The reporter's last message is the report; the runner keeps it with the run, and the dashboard shows the newest one at the top.
+- **No wall of text for the human.** `WRITING.md` binds every text a person reads, in the manner of Simplified Technical English (ASD-STE100): one fact per sentence, the conclusion first, lists for parallel items, and the detail kept one level down instead of dropped. The report has a fixed shape that the dashboard draws as headings and lists.
+
+Not adopted, and why: merging by auto-merge on CI checks alone (pulsar keeps an independent review session, because CI cannot judge whether a diff does what the issue asked); a CI job that holds a pull request for the owner (it needs GitHub Actions and an environment, which pulsar does not assume; `[protect]` blocks the same changes earlier, at the push).
+
 ## Sibling plugins
 
 Pulsar is one of three independent plugins; the ownership table is in `../meridian/docs/design.md`. It uses the other two when their marker file is in the target repository and works without them.
@@ -146,8 +184,8 @@ A Claude artifact was considered. Now that agents and run records are local, a l
 |---|---|
 | `/pulsar:init` | Sibling-plugin check, interview, install files, verify the sandbox, create milestones, open the pull request. |
 | `/pulsar:sync` | Run `pulsar sync`. |
-| `/pulsar:agent` | Add, edit or remove an agent file. |
-| `/pulsar:sprint` | Start a detached, time-boxed sprint. |
+| `/pulsar:constellation` | Add, edit or remove a constellation, an agent or a method. |
+| `/pulsar:restless` | Start a detached run of one constellation, pass after pass, for N hours. |
 | `/pulsar:status` | Summarise what changed and what is blocked. |
 | `/pulsar:pause` | Pause or resume. |
 | `/pulsar:dashboard` | Start the dashboard. |

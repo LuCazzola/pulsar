@@ -8,6 +8,7 @@ cd "$TMP" && git init -q --bare remote.git && git clone -q remote.git work 2>/de
 git checkout -q -b main
 commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; }
 mkdir -p .pulsar/hooks src && echo r > .pulsar/RULES.md && echo x > src/a.py
+printf '[protect]\npaths = ["GOALS.md", "conftest.py", ".github/", "configs/limits.yaml"]\n' > .pulsar/config.toml; echo g > GOALS.md
 git add -A && commit -m init && git push -q origin main && git remote set-head origin main
 
 expect() { # expect <status> <label> <event json> [env assignment]
@@ -44,6 +45,26 @@ expect 2 "planner cannot retitle milestone" "$(bash_event 'gh api -X PATCH repos
 expect 2 "nobody edits branch protection" "$(bash_event 'gh api -X PUT repos/o/r/branches/main/protection --input p.json')" PULSAR_CAN=review
 expect 0 "builder can label an issue"     "$(bash_event 'gh api -X POST repos/o/r/issues/3/labels -f labels[]=in-review')" PULSAR_CAN=code
 expect 2 "edit agent file"                "$(edit_event .pulsar/agents/builder.md)"
+expect 2 "agent cannot push a foreign branch" "$(bash_event 'git push origin HEAD:release-1.1')" PULSAR_CAN=code
+expect 2 "agent cannot delete a foreign branch" "$(bash_event 'git push origin --delete release-1.1')" PULSAR_CAN=code
+expect 0 "agent deletes its own branch"   "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/claude/builder/issue-1')" PULSAR_CAN=review
+expect 2 "agent cannot delete a foreign ref" "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/feature-x')" PULSAR_CAN=review
+expect 2 "agent cannot delete a local foreign branch" "$(bash_event 'git branch -D feature-x')" PULSAR_CAN=code
+expect 0 "human pushes any branch"        "$(bash_event 'git push origin HEAD:release-1.1')"
+expect 0 "pull request to the target"     "$(bash_event 'gh api repos/o/r/pulls -f base=release-1.1 -f head=claude/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
+expect 2 "pull request to another base"   "$(bash_event 'gh api repos/o/r/pulls -f base=main -f head=claude/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
+expect 2 "edit pulsar config"             "$(edit_event .pulsar/config.toml)"
+expect 2 "edit project-protected file"    "$(edit_event GOALS.md)"
+expect 2 "protected name at any depth"    "$(edit_event tests/conftest.py)"
+expect 2 "protected folder at any depth"  "$(edit_event pkg/.github/x.yml)"
+expect 2 "protected path from the top"    "$(edit_event configs/limits.yaml)"
+expect 0 "same name elsewhere is free"    "$(edit_event other/limits.yaml)"
+printf '[protect]\npaths = []\n' > .pulsar/config.toml
+expect 2 "list is read from default branch" "$(edit_event GOALS.md)"
+git checkout -q .pulsar/config.toml
+echo g >> GOALS.md && commit -am goals
+expect 2 "push branch changing project-protected" "$(bash_event 'git push origin claude/builder/issue-1')"
+git reset -q --soft HEAD~1 && git checkout -q HEAD GOALS.md 2>/dev/null; git reset -q
 echo z >> .pulsar/RULES.md && commit -am sneaky
 expect 2 "push branch changing protected" "$(bash_event 'git push origin claude/builder/issue-1')"
 exit $fail

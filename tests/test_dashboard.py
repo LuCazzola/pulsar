@@ -57,6 +57,14 @@ class DashboardTest(unittest.TestCase):
         (state / "runs" / "demo-builder" / "20261219-030000").mkdir(parents=True)
         (state / "runs" / "demo-builder" / "20261219-030000" / "meta.json").write_text(json.dumps(
             {"id": "demo-builder", "started": "2026-12-19T03:00:00", "outcome": "success", "summary": "opened #6"}))
+        (state / "routines" / "demo-reporter.json").write_text(json.dumps(
+            {"id": "demo-reporter", "repo": "demo", "agent": "reporter", "can": "plan", "schedule": "daily", "enabled": True}))
+        for stamp, text in (("20261218-070000", "Merged #4.\n\nMain is green."), ("20261219-070000", "nothing to do")):
+            run = state / "runs" / "demo-reporter" / stamp
+            run.mkdir(parents=True)
+            (run / "meta.json").write_text(json.dumps(
+                {"id": "demo-reporter", "started": f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T07:00:00", "outcome": "success", "summary": text[:500]}))
+            (run / "result.json").write_text(json.dumps({"result": text}))
         cls.gh_log = cls.tmp / "gh.log"
         cls.state = state
         env = dict(os.environ, PATH=f"{cls.tmp / 'bin'}:{os.environ['PATH']}", PULSAR_HOME=str(state),
@@ -96,7 +104,9 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(state["labels"]["ready-for-agent"], "afk")  # from meridian.toml
         self.assertEqual(state["labels"]["in-review"], "in-review")  # default: the state's own name
         self.assertEqual(state["routines"][0]["last"]["outcome"], "success")
-        self.assertEqual(state["runs"][0]["summary"], "opened #6")
+        self.assertIn("opened #6", [run["summary"] for run in state["runs"]])
+        # the report is the newest reporter message that says something, whole
+        self.assertEqual(state["report"], {"written": "2026-12-18T07:00:00", "text": "Merged #4.\n\nMain is green."})
 
     def test_requests_without_the_token_are_refused(self):
         self.assertEqual(self.call("state", token="wrong")[0], 404)

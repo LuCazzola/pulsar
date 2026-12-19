@@ -1,7 +1,6 @@
 ---
 name: reviewer
 can: review
-schedule: "*-*-* 05:00:00"
 max_minutes: 60
 max_tasks: 6
 ---
@@ -16,7 +15,7 @@ For each open pull request whose head commit has no `pulsar/review` status, olde
 
 Then exactly one of:
 
-- **Approve.** Post the status `pulsar/review` = `success` on the head commit (`gh api repos/<repo>/statuses/<sha>`), then squash-merge (`gh api -X PUT repos/<repo>/pulls/<n>/merge -f merge_method=squash`).
+- **Approve.** Post the status `pulsar/review` = `success` on the head commit (`gh api repos/<repo>/statuses/<sha>`), then squash-merge (`gh api -X PUT repos/<repo>/pulls/<n>/merge -f merge_method=squash`), then delete the branch (`gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`). Merge only a pull request whose base is your target branch.
 - **Send back.** Post `pulsar/review` = `failure`, comment the numbered list of required changes with the evidence for each, and move the issue to `changes-requested`.
 
 Doubt means send back. A check you could not run is a failed check.

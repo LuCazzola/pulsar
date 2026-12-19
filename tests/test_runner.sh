@@ -27,44 +27,68 @@ cd "$TMP" && git init -q --bare -b main demo.git && git clone -q demo.git checko
 git checkout -q -b main
 mkdir -p .pulsar && cp -r "$ROOT/templates/pulsar/." .pulsar/
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .pulsar/config.toml
+sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
 $R install >/dev/null
 ok "install copies the runner"      '[ -x "$PULSAR_HOME/bin/pulsar" ]'
 out="$($R sync . 2>&1)"
 ok "sync creates the builder"       'echo "$out" | grep -q "create .*demo-builder"'
-ok "timer has schedule and zone"    'grep -q "OnCalendar=\*-\*-\* 03:00:00 Europe/Rome" "$PULSAR_UNIT_DIR/pulsar-demo-builder.timer"'
-ok "timer catches up missed runs"   'grep -q "Persistent=true" "$PULSAR_UNIT_DIR/pulsar-demo-builder.timer"'
+ok "sync creates the constellation" 'echo "$out" | grep -q "create .*demo-build "'
+ok "an agent has no timer of its own" '[ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-builder.timer" ]'
+ok "timer has schedule and zone"    'grep -q "OnCalendar=\*-\*-\* 02:00:00 Europe/Rome" "$PULSAR_UNIT_DIR/pulsar-demo-build.timer"'
+ok "timer catches up missed runs"   'grep -q "Persistent=true" "$PULSAR_UNIT_DIR/pulsar-demo-build.timer"'
 ok "service runs the installed copy" 'grep -q "ExecStart=$PULSAR_HOME/bin/pulsar run demo-builder" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"'
 ok "second sync is unchanged"       '$R sync . 2>&1 | grep -q "unchanged .*demo-builder"'
 
 out="$($R run demo-builder 2>&1)"
 ok "run succeeds"                   'echo "$out" | grep -q "demo-builder: success"'
 ok "prompt names the agent"         'grep -q "Follow .pulsar/PROTOCOL.md as agent builder." "$TMP/args"'
+ok "prompt names the method"        'grep -q "Your method is .pulsar/methods/lion.md" "$TMP/args"'
 ok "runs in auto mode"              'grep -qx "auto" "$TMP/args"'
 ok "bash sandbox is on"             'grep -q "\"failIfUnavailable\": true" "$TMP/args"'
 ok "runs in a fresh clone"          'grep -q "/runs/demo-builder/.*/work$" "$TMP/cwd" && [ -f "$(cat "$TMP/cwd")/.pulsar/PROTOCOL.md" ]'
+ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\"\]" "$TMP/args"'
+ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
+ok "code session runs the setup"    '[ -s "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
+$R run demo-planner >/dev/null 2>&1
+ok "plan session skips the setup"   '[ ! -e "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
+$R run demo-builder >/dev/null 2>&1
 ok "API key is removed"             'grep -qx unset "$TMP/key"'
 ok "logs show the session id"       '$R logs demo-builder | grep -q "success .*session abc-123"'
 ok "list shows the last result"     '$R list | grep -q "demo-builder.*last: success"'
 
 ok "role reaches the guard"         'grep -qx "code" "$TMP/can"'
-ok "sync registers all four agents" '[ "$($R list | wc -l)" -eq 4 ]'
+ok "sync registers agents and constellations" '[ "$($R list | wc -l)" -eq 8 ]'
+echo 0 > "$TMP/calls"; out="$($R run demo-build 2>&1)"
+ok "a constellation runs its agents in order" '[ "$(echo "$out" | head -3 | cut -d" " -f1 | tr "\n" " ")" = "planner builder reviewer " ]'
+ok "prompt names the target"        'grep -q "Your target branch is main." "$TMP/args"'
+ok "a pass leaves a record"         '$R list | grep -q "demo-build .*last: success"'
 ok "reviewer has the review role"   'grep -q "\"can\": \"review\"" "$PULSAR_HOME/routines/demo-reviewer.json"'
 
 $R pause demo >/dev/null; : > "$TMP/args"
 ok "paused repo skips the session"  '$R run demo-builder 2>&1 | grep -q "paused" && [ ! -s "$TMP/args" ]'
-ok "paused sprint stops at once"    '$R sprint demo --hours 1 2>&1 | grep -q "repository is paused"'
+ok "paused restless run stops at once" '$R restless build --hours 1 2>&1 | grep -q "repository is paused"'
+ok "sprint is gone"                 '! $R sprint demo --hours 1 >/dev/null 2>&1'
 $R resume demo >/dev/null
-out="$($R sprint demo --hours 1 --goal "ship login" 2>&1)"
-ok "sprint runs planner first"      'echo "$out" | head -1 | grep -q "cycle 1 planner"'
-ok "sprint passes the goal"         'grep -q "Sprint goal: ship login" "$TMP/args"'
-ok "sprint loops while work is done" 'echo "$out" | grep -q "cycle 2 reviewer"'
-ok "sprint stops when all are idle" 'echo "$out" | tail -1 | grep -q "every agent is idle" && ! echo "$out" | grep -q "cycle 3"'
+echo 0 > "$TMP/calls"
+out="$($R restless build --hours 1 --goal "ship login" 2>&1)"
+ok "restless needs a constellation" '! $R restless --hours 1 >/dev/null 2>&1'
+ok "restless takes the repository from the folder" 'echo "$out" | head -1 | grep -q "pass 1 planner"'
+ok "restless passes the goal"       'grep -q "Goal of this run: ship login" "$TMP/args"'
+ok "restless loops while work is done" 'echo "$out" | grep -q "pass 2 reviewer"'
+ok "restless stops when all are idle" 'echo "$out" | tail -1 | grep -q "every agent reports nothing to do" && ! echo "$out" | grep -q "pass 4"'
+mv "$TMP/bin/claude" "$TMP/bin/claude.ok"; printf '#!/usr/bin/env bash\nif [ -e "$STUB_OUT/limit" ]; then rm "$STUB_OUT/limit"; pwd > "$STUB_OUT/cwd.limit"; touch "$STUB_OUT/after"; echo "{\\"result\\":\\"usage limit reached\\",\\"is_error\\":true}"; exit 1; fi\nif [ -e "$STUB_OUT/after" ]; then rm "$STUB_OUT/after"; pwd > "$STUB_OUT/cwd.first"; printf "%%s\\n" "$@" > "$STUB_OUT/args.first"; fi\nexec "$STUB_OUT/bin/claude.ok" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
+echo 0 > "$TMP/calls"; touch "$TMP/limit"
+out="$(PULSAR_BACKOFF=1 $R restless report --repo demo --hours 1 2>&1)"
+ok "a cut session is resumed, not restarted" 'grep -q -- "--resume" "$TMP/args.first" && grep -q "cut off before it finished" "$TMP/args.first" && [ "$(cat "$TMP/cwd.first")" = "$(cat "$TMP/cwd.limit")" ]'
+ok "restless waits out a failed session" 'echo "$out" | grep -q "only failures: waiting" && echo "$out" | grep -q "pass 2 reporter *success"'
 
 sed -i 's/^verified = .*/verified = ""/' .pulsar/config.toml && commit -am unverify && git push -q origin main
 ok "sync refuses unverified sandbox" '! $R sync . >/dev/null 2>&1'
 
-sed -i 's/^verified = .*/verified = "x"/' .pulsar/config.toml && git rm -q .pulsar/agents/builder.md && commit -am drop && git push -q origin main
-ok "sync removes a deleted agent"   '$R sync . 2>&1 | grep -q "remove .*demo-builder" && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-builder.timer" ]'
+sed -i 's/^verified = .*/verified = "x"/' .pulsar/config.toml && git rm -q .pulsar/agents/reporter.md && commit -am drop && git push -q origin main
+ok "sync refuses a constellation with a missing agent" '$R sync . 2>&1 | grep -q "no agent .reporter."'
+git rm -q .pulsar/constellations/report.toml && commit -am drop2 && git push -q origin main
+ok "sync removes what was deleted"  '$R sync . 2>&1 | grep -q "remove .*demo-report$" && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-report.timer" ]'
 exit $fail
