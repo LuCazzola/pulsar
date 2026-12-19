@@ -17,7 +17,7 @@ Read what the repository can tell you, so that you ask the user only for decisio
 
 - the code the idea concerns, and its tests
 - the open and closed milestones with their issues: `gh api "repos/{owner}/{repo}/milestones?state=all"`
-- `.pulsar/RULES.md`, and `.meridian/` and `docs/parallax/` when they exist
+- `.skills/pulsar/RULES.md`, and `.skills/meridian/` and `docs/parallax/` when they exist
 
 A fact you can look up is never a question. With a number as the request, read that milestone and interview only for what it lacks.
 

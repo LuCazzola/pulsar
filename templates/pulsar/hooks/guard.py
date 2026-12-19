@@ -3,7 +3,7 @@
 
 Blocks (exit 2):
   1. editing a protected file with a file-editing tool. Protected files are
-     pulsar's own (below) plus `[protect] paths` in `.pulsar/config.toml`,
+     pulsar's own (below) plus `[protect] paths` in `.skills/pulsar/config.toml`,
      read as it is on the default branch so a session cannot shorten the list
   2. `git push` to the default branch, from a role that does not write code,
      or of a branch whose diff against the default branch touches a protected file
@@ -26,14 +26,14 @@ import subprocess
 import sys
 
 PROTECTED = (
-    ".pulsar/RULES.md",
-    ".pulsar/PROTOCOL.md",
-    ".pulsar/WRITING.md",
-    ".pulsar/hooks/",
-    ".pulsar/agents/",
-    ".pulsar/constellations/",
-    ".pulsar/methods/",
-    ".pulsar/config.toml",
+    ".skills/pulsar/RULES.md",
+    ".skills/pulsar/PROTOCOL.md",
+    ".skills/pulsar/WRITING.md",
+    ".skills/pulsar/hooks/",
+    ".skills/pulsar/agents/",
+    ".skills/pulsar/constellations/",
+    ".skills/pulsar/methods/",
+    ".skills/pulsar/config.toml",
     ".claude/settings.json",
 )
 WRITE_METHOD = re.compile(r"(?:-X|--method)[\s=]*(POST|PUT|PATCH|DELETE)\b", re.I)
@@ -58,10 +58,10 @@ def project_paths(root):
         import tomllib
     except ImportError:
         return []
-    text = git(root, "show", f"origin/{default_branch(root)}:.pulsar/config.toml")
+    text = git(root, "show", f"origin/{default_branch(root)}:.skills/pulsar/config.toml")
     if not text:
         try:
-            with open(os.path.join(root, ".pulsar/config.toml")) as handle:
+            with open(os.path.join(root, ".skills/pulsar/config.toml")) as handle:
                 text = handle.read()
         except OSError:
             return []
@@ -101,7 +101,7 @@ def check_edit(root, tool_input):
         return
     rel = os.path.relpath(os.path.realpath(os.path.join(root, path)), os.path.realpath(root))
     if is_protected(root, rel):
-        block(f"{rel} is a protected file (see .pulsar/RULES.md).")
+        block(f"{rel} is a protected file (see .skills/pulsar/RULES.md).")
 
 
 def check_push(root, command, can):

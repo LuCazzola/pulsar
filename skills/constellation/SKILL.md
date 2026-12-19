@@ -11,7 +11,7 @@ Request: $ARGUMENTS
 
 A **constellation** is a set of agents that run one after another, in a fixed order, under the repository's rules. It runs on a schedule, and `/pulsar:restless` runs it pass after pass. The files are protected: the guard hook blocks edits unless Claude Code was started with `PULSAR_HUMAN=1`. If an edit is blocked, tell the user to restart with that variable or to edit the file by hand, and stop.
 
-## Constellation: `.pulsar/constellations/<name>.toml`
+## Constellation: `.skills/pulsar/constellations/<name>.toml`
 
 - `description`: one sentence, what it is for.
 - `agents`: the order of execution. `"builder:elephant-goldfish"` picks a method for this constellation only.
@@ -20,17 +20,17 @@ A **constellation** is a set of agents that run one after another, in a fixed or
 
 Ready-made ones are in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/constellations/`: `nightly-dev`, `morning-report`, `weekly-upkeep`, `midday-triage`, `hotfix`. Copy one, or write a new one from the same agents.
 
-## Agent: `.pulsar/agents/<name>.md`
+## Agent: `.skills/pulsar/agents/<name>.md`
 
 - `name`: lower-case, one word.
 - `can`: `code` (pushes branches, opens pull requests), `review` (posts the review status, merges) or `plan` (issues and labels only). Pick the narrowest that covers the job.
 - `max_minutes`, `max_tasks`: the session's budget. `model`: optional.
-- `method`: optional, a file in `.pulsar/methods/`.
-- Body: the agent's loop. State what it takes first, what one task is, and when a task is done. The shared rules live in `.pulsar/PROTOCOL.md`; leave them there.
+- `method`: optional, a file in `.skills/pulsar/methods/`.
+- Body: the agent's loop. State what it takes first, what one task is, and when a task is done. The shared rules live in `.skills/pulsar/PROTOCOL.md`; leave them there.
 
 An agent runs only as a member of a constellation.
 
-## Method: `.pulsar/methods/<name>.md`
+## Method: `.skills/pulsar/methods/<name>.md`
 
 How an agent does one task. Two are shipped for the builder: `lion` (one session does everything; cheap) and `elephant-goldfish` (the session plans and reviews, memoryless subagents implement; costs more, catches more).
 

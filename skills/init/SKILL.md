@@ -18,7 +18,9 @@ Two cases change the steps below; read the one that applies first.
 - **CI and checks:** use the commands the existing CI runs, so the agents' checks and the CI agree.
 - **The human's own flow:** step 5 protects the default branch for administrators too. Say plainly that from then on the user also merges through pull requests, and get a yes before it.
 
-**`.pulsar/` already exists.** This is an update, not a setup. Compare each installed file with its template and report three lists: the same, changed by the user, new or renamed in the templates. Replace only what the user picks; a file the user changed is shown as a diff and never overwritten silently. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. Skip the steps whose result is already in place. Finish with the `sync` skill once the change is merged.
+**An older `.pulsar/` exists** (pulsar before 2026-12-20). Move it with `git mv .pulsar .skills/pulsar`, point the hook in `.claude/settings.json` at the new path, and go on as for an update.
+
+**`.skills/pulsar/` already exists.** This is an update, not a setup. Compare each installed file with its template and report three lists: the same, changed by the user, new or renamed in the templates. Replace only what the user picks; a file the user changed is shown as a diff and never overwritten silently. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. Skip the steps whose result is already in place. Finish with the `sync` skill once the change is merged.
 
 ## 1. Preconditions
 
@@ -31,10 +33,10 @@ Stop and say what is missing if either fails.
 
 Pulsar works alone, and works better beside two independent plugins. Check for each, recommend it when its skill is available and its marker is absent, and wait for the user's choice:
 
-- **meridian** (`.meridian/meridian.toml`, set up with `/meridian:init`): development rules, the check commands, tickets and work states. With it, agents follow `.meridian/RULES.md` and run `.meridian/tools/check.py`; `[checks]` in `.pulsar/config.toml` stays empty.
+- **meridian** (`.skills/meridian/meridian.toml`, set up with `/meridian:init`): development rules, the check commands, tickets and work states. With it, agents follow `.skills/meridian/RULES.md` and run `.skills/meridian/tools/check.py`; `[checks]` in `.skills/pulsar/config.toml` stays empty.
 - **parallax** (`docs/parallax/parallax.toml`, set up with `/parallax:init`): docs that follow the code. With it, agents start every session from its pages and keep them current.
 
-With meridian present, read `[tickets] auto_file_issues` in `.meridian/meridian.toml` and tell the user that where it says to ask first, unattended agents file an idea instead of an issue.
+With meridian present, read `[tickets] auto_file_issues` in `.skills/meridian/meridian.toml` and tell the user that where it says to ask first, unattended agents file an idea instead of an issue.
 
 ## 3. Interview
 
@@ -50,12 +52,12 @@ Ask only what the repository cannot tell you. Inspect it first (languages, manif
 
 ## 4. Install files
 
-1. Copy `templates/pulsar/` to `.pulsar/`.
+1. Copy `templates/pulsar/` to `.skills/pulsar/`.
 2. Merge `templates/claude/settings.json` into `.claude/settings.json`, keeping existing entries.
 3. Append `templates/CLAUDE.section.md` to `CLAUDE.md`, creating the file if needed.
-4. Fill `.pulsar/config.toml` (`[checks]`, `[environment] setup`, `[schedule] timezone`), each constellation's `schedule`, the builder's `method`, and the "Project rules" table in `RULES.md` from the interview.
+4. Fill `.skills/pulsar/config.toml` (`[checks]`, `[environment] setup`, `[schedule] timezone`), each constellation's `schedule`, the builder's `method`, and the "Project rules" table in `RULES.md` from the interview.
 
-Done when `echo '{"tool_name":"Edit","tool_input":{"file_path":".pulsar/RULES.md"}}' | CLAUDE_PROJECT_DIR=. python3 .pulsar/hooks/guard.py` exits with status 2.
+Done when `echo '{"tool_name":"Edit","tool_input":{"file_path":".skills/pulsar/RULES.md"}}' | CLAUDE_PROJECT_DIR=. python3 .skills/pulsar/hooks/guard.py` exits with status 2.
 
 ## 5. Sandbox
 
@@ -79,7 +81,7 @@ The human checks the project from a phone on a page named `<repo>:Pulsar`, an ar
 
 Creating the page needs tools to publish an artifact. Without them, say that the page must be created from a session that has them, and go on. The user may also want no page. On a yes:
 
-1. Create an artifact of the Sheets type titled `<repo>:Pulsar data`, and put its link in `sheet` under `[report]` in `.pulsar/config.toml`.
+1. Create an artifact of the Sheets type titled `<repo>:Pulsar data`, and put its link in `sheet` under `[report]` in `.skills/pulsar/config.toml`.
 2. Copy `${CLAUDE_PLUGIN_ROOT}/templates/artifact/index.html`. Replace `__OWNER__` and `__REPO__`, and `__SHEET__` with the sheet's link. Replace `__LOGO__` with the repository's logo as a `data:image/...;base64,` URI (png, jpeg, webp, gif or svg, at most 300 kB; look for an image named `logo` and for the first image of the README, and the user confirms), or with nothing when there is none: the page then shows the first letter of the name.
 3. Publish it with the title `<repo>:Pulsar`, then declare its capability: `{"mcp": {"servers": [{"server": "Claude Docs", "tools": ["read"]}]}}`.
 4. Give the user the link once. The page is empty until the first pass; `pulsar publish` fills it at once.

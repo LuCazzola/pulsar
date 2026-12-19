@@ -37,7 +37,7 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 
 | Command | Does |
 |---|---|
-| `sync [path]` | Follows a repository: derives routines from `.pulsar/` on the pushed default branch and writes one systemd user service and timer for each constellation. Refuses while the sandbox is unverified. |
+| `sync [path]` | Follows a repository: derives routines from `.skills/pulsar/` on the pushed default branch and writes one systemd user service and timer for each constellation. Refuses while the sandbox is unverified. |
 | `add` | Registers a routine by hand for any prompt and repository. |
 | `run <id>` | One run, now. |
 | `restless <constellation> --hours N [--goal G] [--repo R]` | Runs one constellation pass after pass until the deadline or until every agent reports nothing to do. Waits out failed sessions such as a spent usage limit. The repository is the current folder's. |
@@ -50,7 +50,7 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 
 - **Every run syncs first**, and so does every pass of a restless run. No agent starts from files older than the default branch, and one run of any constellation brings all timers of the repository in step.
 - **A hook** (`SessionStart` in `.claude/settings.json`) syncs when the human opens Claude Code in the repository.
-- **The `sync` skill** is invoked by the model right after a pull request that changes `.pulsar/` merges. `/pulsar:init` and `/pulsar:constellation` end with it.
+- **The `sync` skill** is invoked by the model right after a pull request that changes `.skills/pulsar/` merges. `/pulsar:init` and `/pulsar:constellation` end with it.
 
 A sync that fails stops that run with the reason; a restless run waits and tries again. Sync reads merged work only, so an agent cannot change its own schedule. What is left uncovered: a change merged on the GitHub site, with no session opened afterwards, reaches the timers at the next run of any constellation of that repository.
 
@@ -58,7 +58,7 @@ One run:
 
 1. Stop if the repository is paused. Take a per-routine lock.
 2. Clone the repository fresh, borrowing objects from a cache clone.
-3. Run `[environment] setup` from `.pulsar/config.toml`.
+3. Run `[environment] setup` from `.skills/pulsar/config.toml`.
 4. Start `claude -p <prompt> --permission-mode auto --permission-prompts none --output-format json`, with the Bash sandbox configured through `--settings`, the role in `PULSAR_CAN`, the scoped token from `~/.config/pulsar/<repo>.env`, and `ANTHROPIC_API_KEY` removed so the run bills the subscription.
 5. End the session at `max_minutes` plus five.
 6. Record outcome, session id, cost and summary under `~/.local/share/pulsar/runs/<routine>/<time>/`. Working copies of all but the last three runs are deleted.
@@ -70,7 +70,7 @@ Timers use `Persistent=true`, so a run missed while the machine was off fires at
 Installed into the target repository by `/pulsar:init`:
 
 ```
-.pulsar/
+.skills/pulsar/
   PROTOCOL.md       # what every session does, whatever its role
   RULES.md          # hard rules, each naming what enforces it
   RECORD.md         # format of the comment a session leaves on what it touched
@@ -128,7 +128,7 @@ Known limits:
 
 ## Constellations and methods
 
-A **constellation** is a set of agents that run one after another, in a fixed order, under the repository's rules. It is one file, `.pulsar/constellations/<name>.toml`: `description`, `agents`, `schedule`. It is the unit that is scheduled, packaged and shared; an agent runs only as a member of one.
+A **constellation** is a set of agents that run one after another, in a fixed order, under the repository's rules. It is one file, `.skills/pulsar/constellations/<name>.toml`: `description`, `agents`, `schedule`. It is the unit that is scheduled, packaged and shared; an agent runs only as a member of one.
 
 - **On a schedule** (daily, weekly): one timer per constellation starts one pass, each agent once.
 - **Restless**: `pulsar restless --hours N` runs the same constellation pass after pass with no idle time, and waits out a spent usage limit. It spends the subscription on one repository now instead of a little each night.
@@ -150,7 +150,7 @@ A **constellation** is a set of agents that run one after another, in a fixed or
 
 **No idle time** means: the next session starts the moment the previous one ends. A scheduled constellation does one pass and then waits for its next start time, a day or a week later; a restless run starts the next pass at once.
 
-A **method** is how an agent does one task: a file in `.pulsar/methods/`, named in the agent's frontmatter or per constellation (`"builder:elephant-goldfish"`). The builder has two:
+A **method** is how an agent does one task: a file in `.skills/pulsar/methods/`, named in the agent's frontmatter or per constellation (`"builder:elephant-goldfish"`). The builder has two:
 
 - **lion**: one session plans, codes and reviews. Cheap. The default.
 - **elephant-goldfish**: the session (elephant) keeps the context, writes a brief and no code; memoryless subagents (goldfish) check the brief for gaps, then implement it; the elephant reviews the diff against the brief and starts a new goldfish for each gap.
@@ -178,12 +178,16 @@ Pulsar is one of three independent plugins; the ownership table is in `../meridi
 
 | Marker | Plugin | Pulsar then |
 |---|---|---|
-| `.meridian/meridian.toml` | meridian: development rules, checks, tickets, work states | binds agents to `.meridian/RULES.md`; runs `check.py --full` as "the checks"; moves issues with `set_state.py`; files what agents notice as tickets; the reviewer names broken rules by ID; the page's state reads the label mapping |
+| `.skills/meridian/meridian.toml` | meridian: development rules, checks, tickets, work states | binds agents to `.skills/meridian/RULES.md`; runs `check.py --full` as "the checks"; moves issues with `set_state.py`; files what agents notice as tickets; the reviewer names broken rules by ID; the page's state reads the label mapping |
 | `docs/parallax/parallax.toml` | parallax: docs that follow the code | starts each session from the docs; requires docs to change in the same pull request as the code |
 
 Without meridian, pulsar uses `[checks]` from its own `config.toml` and labels named after the states. Pulsar's own `RULES.md` holds only what an unattended agent may not do.
 
 A ticket and a task are different things: a ticket records something noticed, a task is planned work with acceptance checks. The planner moves verified tickets to `ready-for-agent`; the gardener reproduces `needs-triage` tickets and prunes the ideas table. Where meridian would ask before filing a public issue, an unattended agent files an idea instead.
+
+## Where the files live
+
+In a target repository pulsar keeps everything in `.skills/pulsar/`, and meridian in `.skills/meridian/` (both moved from `.pulsar/` and `.meridian/` on 2026-12-20). The plugins of the set share that one folder, so the root of a repository gains one entry, not one for each plugin. The name is a convention, not a dependency: each plugin still works alone. Parallax stays in `docs/parallax/`. What cannot move stays where its reader looks for it: `.claude/settings.json`, `CLAUDE.md`, `.github/`, `.githooks/`.
 
 ## Order, loops and models
 
@@ -222,7 +226,7 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 | `/pulsar:init` | Sibling-plugin check, interview, install files, verify the sandbox, create milestones, open the pull request. |
 | `/pulsar:milestone` | Interview the user about an outcome, then create or edit a milestone the planner can work from without a question. |
 | `/pulsar:constellation` | Add, edit or remove a constellation, an agent or a method. |
-| `/pulsar:sync` | Invoked by the model after a change to `.pulsar/` merges: makes the timers match. |
+| `/pulsar:sync` | Invoked by the model after a change to `.skills/pulsar/` merges: makes the timers match. |
 | `/pulsar:restless` | Start a detached run of one constellation, pass after pass, for N hours. |
 | `/pulsar:status` | Summarise what changed and what is blocked. |
 | `/pulsar:pause` | Pause or resume. |

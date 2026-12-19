@@ -1,6 +1,6 @@
 # Writing for the human
 
-This binds every text a person reads: the report, a question in `ready-for-human`, a pull request description, a milestone, the title and body of an issue, and what a pulsar skill says to the user. The person reads it once, in the morning, with no memory of your session. Text between agents (records, claims) follows `.pulsar/RECORD.md`.
+This binds every text a person reads: the report, a question in `ready-for-human`, a pull request description, a milestone, the title and body of an issue, and what a pulsar skill says to the user. The person reads it once, in the morning, with no memory of your session. Text between agents (records, claims) follows `.skills/pulsar/RECORD.md`.
 
 The style is Simplified Technical English (ASD-STE100), relaxed on one point: **a simple sentence must not cost a fact.** The rules below make text quick to read. They never make it less exact.
 

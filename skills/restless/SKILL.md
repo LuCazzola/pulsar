@@ -9,7 +9,7 @@ Everything you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/W
 
 Start a restless run: one constellation runs pass after pass, with no idle time, until the hours are over. It spends the subscription's usage on this repository now, instead of a little each night.
 
-Arguments: $ARGUMENTS. The first is the constellation, the second the number of hours (72 is fine), the rest is the goal. The repository is the current one. With no constellation named, list the ones in `.pulsar/constellations/` with their descriptions and ask which.
+Arguments: $ARGUMENTS. The first is the constellation, the second the number of hours (72 is fine), the rest is the goal. The repository is the current one. With no constellation named, list the ones in `.skills/pulsar/constellations/` with their descriptions and ask which.
 
 1. `pulsar list` must show the constellation; otherwise run `pulsar sync .`; if it still is not there, its file is not on the default branch yet.
 2. Tell the user two things. The run draws on the same subscription usage as their own sessions, so their own work may meet the limit. When the limit is spent the run retries after 5, 10, then every 15 minutes, and the cut session continues where it stopped.

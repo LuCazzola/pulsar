@@ -6,7 +6,7 @@ repository. systemd user timers do the scheduling; this script does one run.
 
 Commands:
   install                 copy this script to a stable path for systemd units
-  sync [path]             make a repository's timers match .pulsar/ on its default branch
+  sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
   add                     register a routine by hand (any prompt, any repository)
   run <id>                run a routine now
   restless <constellation> run a constellation pass after pass until a deadline
@@ -243,7 +243,7 @@ def do_run(routine, extra_prompt="", deadline=None):
     meta["resumed"] = bool(resume)
 
     config = {}
-    config_file = work / ".pulsar/config.toml"
+    config_file = work / ".skills/pulsar/config.toml"
     if config_file.exists():
         config = tomllib.loads(config_file.read_text())
 
@@ -286,7 +286,7 @@ def do_run(routine, extra_prompt="", deadline=None):
             settings["sandbox"]["filesystem"] = filesystem
     prompt = routine["prompt"]
     if routine.get("method"):
-        prompt += f" Your method is .pulsar/methods/{routine['method']}.md."
+        prompt += f" Your method is .skills/pulsar/methods/{routine['method']}.md."
     if routine.get("target"):
         prompt += f" Your target branch is {routine['target']}."
     prompt += f"\n\n{extra_prompt}" if extra_prompt else ""
@@ -364,15 +364,15 @@ def cmd_sync(args):
 
 def sync_repo(repo_name, url):
     base = base_clone(repo_name, url)
-    config_text = read_at_default(base, ".pulsar/config.toml")
+    config_text = read_at_default(base, ".skills/pulsar/config.toml")
     if config_text is None:
-        die("no .pulsar/config.toml on the default branch yet; sync again after it merges")
+        die("no .skills/pulsar/config.toml on the default branch yet; sync again after it merges")
     config = tomllib.loads(config_text)
     if not config.get("sandbox", {}).get("verified"):
-        die("sandbox is not verified in .pulsar/config.toml; finish /pulsar:init first")
+        die("sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first")
     timezone = config.get("schedule", {}).get("timezone", "")
     names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
-               ".pulsar/agents/", cwd=base).splitlines()
+               ".skills/pulsar/agents/", cwd=base).splitlines()
     wanted = {}
     for name in names:
         if not name.endswith(".md"):
@@ -393,7 +393,7 @@ def sync_repo(repo_name, url):
             "url": url,
             "agent": agent,
             "can": can,
-            "prompt": f"Follow .pulsar/PROTOCOL.md as agent {agent}.",
+            "prompt": f"Follow .skills/pulsar/PROTOCOL.md as agent {agent}.",
             "method": meta.get("method", ""),
             "schedule": schedule,
             "model": meta.get("model", ""),
@@ -405,7 +405,7 @@ def sync_repo(repo_name, url):
         }
     # A constellation: agents that run one after another, in order, on one schedule.
     names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
-               ".pulsar/constellations/", cwd=base).splitlines()
+               ".skills/pulsar/constellations/", cwd=base).splitlines()
     for name in names:
         if not name.endswith(".toml"):
             continue
@@ -418,7 +418,7 @@ def sync_repo(repo_name, url):
             die(f"{name}: `agents` is empty")
         for member in members:
             if f"{repo_name}-{slug(member.split(':')[0])}" not in wanted:
-                die(f"{name}: no agent '{member.split(':')[0]}' in .pulsar/agents/")
+                die(f"{name}: no agent '{member.split(':')[0]}' in .skills/pulsar/agents/")
         schedule = spec.get("schedule", "")
         if schedule and timezone and not re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule):
             schedule = f"{schedule} {timezone}"
@@ -686,7 +686,7 @@ WORK_STATES = ["ready-for-agent", "in-progress", "in-review", "changes-requested
 def state_labels(checkout):
     """Work state -> label string: meridian's mapping when the repository has one."""
     labels = {}
-    config_file = Path(checkout) / ".meridian/meridian.toml"
+    config_file = Path(checkout) / ".skills/meridian/meridian.toml"
     if config_file.exists():
         labels = tomllib.loads(config_file.read_text()).get("labels", {})
     return {state: labels.get(state, state) for state in WORK_STATES}
@@ -804,7 +804,7 @@ def publish_state(repo):
         if not routines:
             return "no routines"
         base = base_clone(repo, routines[0]["url"])
-        report = tomllib.loads(read_at_default(base, ".pulsar/config.toml") or "").get("report", {})
+        report = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("report", {})
         if not report.get("sheet"):
             return "off"
         state = project_state(base, repo)

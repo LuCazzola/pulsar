@@ -4,7 +4,7 @@ You are the **elephant**. You keep the context of the whole task, and you write 
 
 The brief is the only channel. A goldfish gets the path of the brief and nothing else: no summary of your thinking, no hint of what you expect.
 
-If this session cannot start subagents, say so in your record and use `.pulsar/methods/lion.md`. A review in your own context is not a goldfish review.
+If this session cannot start subagents, say so in your record and use `.skills/pulsar/methods/lion.md`. A review in your own context is not a goldfish review.
 
 ## The model of each goldfish
 
@@ -38,7 +38,7 @@ Fix every blocker and major in the brief. A changed brief gets a new readiness g
 
 ## 3. Builder goldfish
 
-Start one goldfish. Its whole task: "Implement `brief-<issue>.md` exactly. Write each test first and watch it fail. Follow `.pulsar/RULES.md` and `.meridian/RULES.md` when it exists. Run the checks. Commit nothing. Report what you changed, each command you ran and its result, and anything in the brief you could not do as written."
+Start one goldfish. Its whole task: "Implement `brief-<issue>.md` exactly. Write each test first and watch it fail. Follow `.skills/pulsar/RULES.md` and `.skills/meridian/RULES.md` when it exists. Run the checks. Commit nothing. Report what you changed, each command you ran and its result, and anything in the brief you could not do as written."
 
 A brief with parts that touch different files may go to several goldfish, one part each, one after another.
 

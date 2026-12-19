@@ -19,6 +19,6 @@ Take work in this order:
 For each task:
 
 - Check the issue against the code as it is now. One already fixed, or never true, is closed with a comment saying where or why, and is not a task.
-- Build it by your method. The prompt that started you names the file in `.pulsar/methods/`.
+- Build it by your method. The prompt that started you names the file in `.skills/pulsar/methods/`.
 - Make the smallest change that meets the acceptance checks. Anything else you notice becomes a ticket.
 - Run the checks yourself, then open the pull request and move the issue to `in-review`.

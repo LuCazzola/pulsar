@@ -43,8 +43,8 @@ class StateTest(unittest.TestCase):
         checkout = cls.tmp / "checkout"
         subprocess.run(["git", "init", "-q", str(checkout)], check=True)
         subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", "https://example.com/o/Demo.git"], check=True)
-        (checkout / ".meridian").mkdir()
-        (checkout / ".meridian" / "meridian.toml").write_text('[labels]\nready-for-agent = "afk"\n')
+        (checkout / ".skills/meridian").mkdir(parents=True)
+        (checkout / ".skills/meridian" / "meridian.toml").write_text('[labels]\nready-for-agent = "afk"\n')
         state = cls.tmp / "state"
         (state / "routines").mkdir(parents=True)
         (state / "routines" / "demo-builder.json").write_text(json.dumps(

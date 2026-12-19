@@ -426,7 +426,7 @@ function render(state) {
     return h("div", { class: "setup" },
       h("div", { class: "setuphead" }, h("b", {}, name), h("span", { class: "tag" }, role)),
       a.about ? h("p", {}, a.about) : null,
-      h("a", { class: "go", href: `https://github.com/${OWNER}/${REPO}/blob/HEAD/.pulsar/agents/${encodeURIComponent(name)}.md` }, "Full instructions →"),
+      h("a", { class: "go", href: `https://github.com/${OWNER}/${REPO}/blob/HEAD/.skills/pulsar/agents/${encodeURIComponent(name)}.md` }, "Full instructions →"),
       may ? h("p", { class: "detail" }, may) : null,
       h("div", { class: "facts" },
         fact("Model", (a.model || "account default") + (a.effort ? ", " + a.effort + " effort" : "")),

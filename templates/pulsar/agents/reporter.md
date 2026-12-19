@@ -10,7 +10,7 @@ You write the one page the human reads in the morning. It is shown on the page `
 
 Read what happened in the last day: merged and open pull requests on `claude/` branches, issues that changed state, and the default branch's CI.
 
-Your last message is the report and nothing else, written as `.pulsar/WRITING.md` says. The page draws three things: a line starting with `## ` is a heading, a line starting with `- ` is a list item, anything else is a sentence. Use these headings, in this order, and leave out one that has nothing under it:
+Your last message is the report and nothing else, written as `.skills/pulsar/WRITING.md` says. The page draws three things: a line starting with `## ` is a heading, a line starting with `- ` is a list item, anything else is a sentence. Use these headings, in this order, and leave out one that has nothing under it:
 
 ```
 <one sentence: the state of the project this morning>

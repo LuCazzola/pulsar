@@ -25,10 +25,10 @@ export PATH="$TMP/bin:$PATH" STUB_OUT="$TMP" ANTHROPIC_API_KEY=should-be-removed
 # A repository with pulsar installed and one scheduled agent.
 cd "$TMP" && git init -q --bare -b main demo.git && git clone -q demo.git checkout 2>/dev/null && cd checkout || exit 1
 git checkout -q -b main
-mkdir -p .pulsar && cp -r "$ROOT/templates/pulsar/." .pulsar/
-sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .pulsar/config.toml
-sed -i '/^loop = /d; /^max_rounds = /d' .pulsar/constellations/nightly-dev.toml  # the loop has its own test below
-sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .pulsar/config.toml
+mkdir -p .skills/pulsar && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/
+sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
+sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
+sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
 $R install >/dev/null
@@ -44,11 +44,11 @@ ok "second sync is unchanged"       '$R sync . 2>&1 | grep -q "unchanged .*demo-
 
 out="$($R run demo-builder 2>&1)"
 ok "run succeeds"                   'echo "$out" | grep -q "demo-builder: success"'
-ok "prompt names the agent"         'grep -q "Follow .pulsar/PROTOCOL.md as agent builder." "$TMP/args"'
-ok "prompt names the method"        'grep -q "Your method is .pulsar/methods/lion.md" "$TMP/args"'
+ok "prompt names the agent"         'grep -q "Follow .skills/pulsar/PROTOCOL.md as agent builder." "$TMP/args"'
+ok "prompt names the method"        'grep -q "Your method is .skills/pulsar/methods/lion.md" "$TMP/args"'
 ok "runs in auto mode"              'grep -qx "auto" "$TMP/args"'
 ok "bash sandbox is on"             'grep -q "\"failIfUnavailable\": true" "$TMP/args"'
-ok "runs in a fresh clone"          'grep -q "/runs/demo-builder/.*/work$" "$TMP/cwd" && [ -f "$(cat "$TMP/cwd")/.pulsar/PROTOCOL.md" ]'
+ok "runs in a fresh clone"          'grep -q "/runs/demo-builder/.*/work$" "$TMP/cwd" && [ -f "$(cat "$TMP/cwd")/.skills/pulsar/PROTOCOL.md" ]'
 ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\"\]" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
 ok "code session runs the setup"    '[ -s "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
@@ -79,13 +79,13 @@ ok "restless takes the repository from the folder" 'echo "$out" | head -1 | grep
 ok "restless passes the goal"       'grep -q "Goal of this run: ship login" "$TMP/args"'
 ok "restless loops while work is done" 'echo "$out" | grep -q "pass 2 reviewer"'
 ok "restless stops when all are idle" 'echo "$out" | tail -1 | grep -q "every agent reports nothing to do" && ! echo "$out" | grep -q "pass 4"'
-printf 'loop = ["builder", "reviewer"]\nmax_rounds = 3\n' >> .pulsar/constellations/nightly-dev.toml && commit -am loop && git push -q origin main && $R sync . >/dev/null
+printf 'loop = ["builder", "reviewer"]\nmax_rounds = 3\n' >> .skills/pulsar/constellations/nightly-dev.toml && commit -am loop && git push -q origin main && $R sync . >/dev/null
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a loop runs its agents again while there is work" '[ "$(echo "$out" | grep -c "^builder")" -eq 3 ] && [ "$(echo "$out" | grep -c "^planner")" -eq 1 ]'
 ok "an agent gets its model and effort" 'grep -qx "claude-opus-5-5" "$TMP/args" && grep -qx "high" "$TMP/args"'
-sed -i 's/^loop = .*/loop = ["reviewer", "planner"]/' .pulsar/constellations/nightly-dev.toml && commit -am badloop && git push -q origin main
+sed -i 's/^loop = .*/loop = ["reviewer", "planner"]/' .skills/pulsar/constellations/nightly-dev.toml && commit -am badloop && git push -q origin main
 ok "sync refuses a loop that is not a run of the agents" '$R sync . 2>&1 | grep -q "loop. must name agents"'
-sed -i '/^loop = /d; /^max_rounds = /d' .pulsar/constellations/nightly-dev.toml && commit -am noloop && git push -q origin main && $R sync . >/dev/null
+sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml && commit -am noloop && git push -q origin main && $R sync . >/dev/null
 mv "$TMP/bin/claude" "$TMP/bin/claude.ok"; printf '#!/usr/bin/env bash\nif [ -e "$STUB_OUT/limit" ]; then rm "$STUB_OUT/limit"; pwd > "$STUB_OUT/cwd.limit"; touch "$STUB_OUT/after"; echo "{\\"result\\":\\"usage limit reached\\",\\"is_error\\":true}"; exit 1; fi\nif [ -e "$STUB_OUT/after" ]; then rm "$STUB_OUT/after"; pwd > "$STUB_OUT/cwd.first"; printf "%%s\\n" "$@" > "$STUB_OUT/args.first"; fi\nexec "$STUB_OUT/bin/claude.ok" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 echo 0 > "$TMP/calls"; touch "$TMP/limit"
 out="$(PULSAR_BACKOFF=1 $R restless morning-report --repo demo --hours 1 2>&1)"
@@ -95,26 +95,26 @@ ok "restless waits out a failed session" 'echo "$out" | grep -q "only failures: 
 ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
-sed -i 's|^sheet = ""|sheet = "https://claude.ai/artifact/SHEET1"|' .pulsar/config.toml && commit -am sheet && git push -q origin main
+sed -i 's|^sheet = ""|sheet = "https://claude.ai/artifact/SHEET1"|' .skills/pulsar/config.toml && commit -am sheet && git push -q origin main
 ok "publish hands the state to a sheet" '$R publish | grep -q "published to the sheet" && grep -q "SHEET1" "$TMP/args.sheet" && grep -qx "opus" "$TMP/args.sheet"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "
 import json,hashlib,sys
 rows=json.load(open(sys.argv[1])); pieces=[r[0][1:] for r in rows[2:] if r[0]]; text=\"\".join(pieces)
 assert rows[-1]==[None] and rows[0][0]==hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0])==len(pieces) and json.loads(text)[\"repo\"]==\"demo\"" "$PULSAR_HOME/publish/demo.json"'
-sed -i 's/01:00:00/03:30:00/' .pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
+sed -i 's/01:00:00/03:30:00/' .skills/pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
 $R run demo-nightly-dev >/dev/null 2>&1
 ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 out="$(flock -n "$PULSAR_HOME/locks/demo-nightly-dev.lock" $R run demo-nightly-dev 2>&1)"; code=$?
 ok "a pass is skipped while its constellation runs" 'echo "$out" | grep -q "skipped, this constellation is already running" && [ "$code" -eq 0 ] && ! echo "$out" | grep -q planner'
 out="$(flock -n "$PULSAR_HOME/locks/demo-builder.lock" $R run demo-nightly-dev 2>&1)"; code=$?
 ok "an agent at work elsewhere is skipped" 'echo "$out" | grep -q "builder  *busy" && echo "$out" | grep -q "reviewer  *success" && [ "$code" -eq 0 ]'
-sed -i 's/^verified = .*/verified = ""/' .pulsar/config.toml && commit -am unverify && git push -q origin main
+sed -i 's/^verified = .*/verified = ""/' .skills/pulsar/config.toml && commit -am unverify && git push -q origin main
 ok "sync refuses unverified sandbox" '! $R sync . >/dev/null 2>&1'
 out="$($R run demo-builder 2>&1)"; code=$?
 ok "nothing runs on files that fail the sync" 'echo "$out" | grep -q "sync failed, nothing ran: sandbox is not verified" && [ "$code" -ne 0 ]'
 
-sed -i 's/^verified = .*/verified = "x"/' .pulsar/config.toml && git rm -q .pulsar/agents/reporter.md && commit -am drop && git push -q origin main
+sed -i 's/^verified = .*/verified = "x"/' .skills/pulsar/config.toml && git rm -q .skills/pulsar/agents/reporter.md && commit -am drop && git push -q origin main
 ok "sync refuses a constellation with a missing agent" '$R sync . 2>&1 | grep -q "no agent .reporter."'
-git rm -q .pulsar/constellations/morning-report.toml && commit -am drop2 && git push -q origin main
+git rm -q .skills/pulsar/constellations/morning-report.toml && commit -am drop2 && git push -q origin main
 ok "sync removes what was deleted"  '$R sync . 2>&1 | grep -q "remove .*demo-morning-report$" && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-morning-report.timer" ]'
 exit $fail
