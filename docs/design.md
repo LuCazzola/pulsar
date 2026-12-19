@@ -38,7 +38,6 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 | Command | Does |
 |---|---|
 | `sync [path]` | Follows a repository: derives routines from `.pulsar/` on the pushed default branch and writes one systemd user service and timer for each constellation. Refuses while the sandbox is unverified. |
-| `sync --all` | The same for every followed repository. A timer installed by `install` runs it each hour. |
 | `add` | Registers a routine by hand for any prompt and repository. |
 | `run <id>` | One run, now. |
 | `restless <constellation> --hours N [--goal G] [--repo R]` | Runs one constellation pass after pass until the deadline or until every agent reports nothing to do. Waits out failed sessions such as a spent usage limit. The repository is the current folder's. |
@@ -47,7 +46,13 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 | `pause`, `resume <repo>` | A flag checked before every run. |
 | `publish [repo]` | Sends the project state to the page for the phone. |
 
-**Nobody runs `sync` by hand.** `/pulsar:init` runs it once, which makes the repository followed. After that the runner syncs in two places: each hour (`pulsar-sync.timer`), and at the start of every run and of every pass of a restless run. So a merged change to `.pulsar/` reaches the timers within the hour, and no agent starts from files older than the default branch. A sync that fails stops that run with the reason; a restless run waits and tries again. Sync reads merged work only, so an agent cannot change its own schedule.
+**Sync runs when something changes, not on a clock.** Constellations change rarely, so nothing polls. Three triggers cover it:
+
+- **Every run syncs first**, and so does every pass of a restless run. No agent starts from files older than the default branch, and one run of any constellation brings all timers of the repository in step.
+- **A hook** (`SessionStart` in `.claude/settings.json`) syncs when the human opens Claude Code in the repository.
+- **The `sync` skill** is invoked by the model right after a pull request that changes `.pulsar/` merges. `/pulsar:init` and `/pulsar:constellation` end with it.
+
+A sync that fails stops that run with the reason; a restless run waits and tries again. Sync reads merged work only, so an agent cannot change its own schedule. What is left uncovered: a change merged on the GitHub site, with no session opened afterwards, reaches the timers at the next run of any constellation of that repository.
 
 One run:
 
@@ -217,6 +222,7 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 | `/pulsar:init` | Sibling-plugin check, interview, install files, verify the sandbox, create milestones, open the pull request. |
 | `/pulsar:milestone` | Interview the user about an outcome, then create or edit a milestone the planner can work from without a question. |
 | `/pulsar:constellation` | Add, edit or remove a constellation, an agent or a method. |
+| `/pulsar:sync` | Invoked by the model after a change to `.pulsar/` merges: makes the timers match. |
 | `/pulsar:restless` | Start a detached run of one constellation, pass after pass, for N hours. |
 | `/pulsar:status` | Summarise what changed and what is blocked. |
 | `/pulsar:pause` | Pause or resume. |

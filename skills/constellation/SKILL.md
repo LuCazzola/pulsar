@@ -34,4 +34,4 @@ An agent runs only as a member of a constellation.
 
 How an agent does one task. Two are shipped for the builder: `lion` (one session does everything; cheap) and `elephant-goldfish` (the session plans and reviews, memoryless subagents implement; costs more, catches more).
 
-Use the existing files as the model for tone and length. Commit the change on a branch and open a pull request; after it merges, the timers follow by themselves within the hour.
+Use the existing files as the model for tone and length. Commit the change on a branch and open a pull request; once it merges, use the `sync` skill so the timers match. If the user merges it later, the timers follow at the next run or the next session opened here.

@@ -79,14 +79,14 @@ a reviewer session, so the planner keeps tasks large, one behaviour with its tes
 | `pulsar:status` | When you ask | Says what changed and what is blocked, in the terminal |
 | `pulsar:pause` | When you want silence | Stops every agent of the repo, or starts them again |
 
-Every skill is started by you. Nothing else needs you: when a change to `.pulsar/` merges, the timers on your machine follow it within the hour.
+Every skill but one is started by you. `pulsar:sync` is started by Claude: when a change to `.pulsar/` merges, it makes the timers on your machine match. Each run also does it before it starts, so no agent works from old settings.
 
 ## What init changes in your repo
 
 Everything Pulsar installs lives in `.pulsar/`: the agents, the constellations, the rules, the
 protocol, the guard hook. Three things sit outside that folder:
 
-- A hook entry in `.claude/settings.json`, so the guard runs in every session
+- Two hook entries in `.claude/settings.json`: the guard, which runs in every session, and a sync when you open Claude Code in the repo
 - A short block in `CLAUDE.md`
 - On GitHub: branch protection on the default branch, a label for each work state, and your
   milestones
@@ -94,7 +94,7 @@ protocol, the guard hook. Three things sit outside that folder:
 From then on the default branch takes changes only through a pull request, yours included.
 
 Outside the repo, on your machine: the runner in `~/.local/share/pulsar/`, one systemd user timer
-for each scheduled constellation, one hourly timer that keeps them in step with the repo, and a token file for the repo.
+for each scheduled constellation, and a token file for the repo.
 
 ## The set
 

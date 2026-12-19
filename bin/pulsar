@@ -5,9 +5,8 @@ A routine is a named, scheduled, headless Claude Code session bound to a
 repository. systemd user timers do the scheduling; this script does one run.
 
 Commands:
-  install                 copy this script to a stable path and start the hourly sync
-  sync [path]             follow a repository: make its timers match .pulsar/ on the default branch
-  sync --all              the same for every followed repository (the hourly timer runs this)
+  install                 copy this script to a stable path for systemd units
+  sync [path]             make a repository's timers match .pulsar/ on its default branch
   add                     register a routine by hand (any prompt, any repository)
   run <id>                run a routine now
   restless <constellation> run a constellation pass after pass until a deadline
@@ -342,24 +341,7 @@ def cmd_install(_args):
     if source != INSTALLED:
         shutil.copy2(source, INSTALLED)
     INSTALLED.chmod(0o755)
-    # One timer keeps every followed repository in step with its default branch, so that a
-    # merged change to .pulsar/ needs no command from the human.
-    UNITS.mkdir(parents=True, exist_ok=True)
-    (UNITS / "pulsar-sync.service").write_text(
-        f"[Unit]\nDescription=pulsar sync of every followed repository\n\n"
-        f"[Service]\nType=oneshot\nEnvironment=\"PATH={os.environ.get('PATH', '')}\"\n"
-        f"ExecStart={INSTALLED} sync --all\n")
-    (UNITS / "pulsar-sync.timer").write_text(
-        "[Unit]\nDescription=pulsar hourly sync\n\n"
-        "[Timer]\nOnCalendar=hourly\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
-    systemctl("daemon-reload")
-    systemctl("enable", "--now", "pulsar-sync.timer")
     print(f"installed {INSTALLED}")
-
-
-def followed():
-    """The repositories pulsar keeps in step: name -> clone address."""
-    return {p.stem: json.loads(p.read_text())["url"] for p in sorted((STATE / "followed").glob("*.json"))}
 
 
 def sync_quietly(repo_name, url):
@@ -374,16 +356,9 @@ def sync_quietly(repo_name, url):
 
 
 def cmd_sync(args):
-    if args.all:
-        for repo_name, url in followed().items():
-            reason = sync_quietly(repo_name, url)
-            print(f"{repo_name}: {reason or 'in step'}")
-        return
     checkout = Path(args.path).resolve()
     url = sh("git", "remote", "get-url", "origin", cwd=checkout)
     repo_name = repo_slug(url)
-    (STATE / "followed").mkdir(parents=True, exist_ok=True)
-    (STATE / "followed" / f"{repo_name}.json").write_text(json.dumps({"url": url}) + "\n")
     sync_repo(repo_name, url)
 
 
@@ -391,7 +366,7 @@ def sync_repo(repo_name, url):
     base = base_clone(repo_name, url)
     config_text = read_at_default(base, ".pulsar/config.toml")
     if config_text is None:
-        die("no .pulsar/config.toml on the default branch yet; the timers appear within the hour after it merges")
+        die("no .pulsar/config.toml on the default branch yet; sync again after it merges")
     config = tomllib.loads(config_text)
     if not config.get("sandbox", {}).get("verified"):
         die("sandbox is not verified in .pulsar/config.toml; finish /pulsar:init first")
@@ -831,8 +806,7 @@ def main():
     parser = argparse.ArgumentParser(prog="pulsar", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("install").set_defaults(fn=cmd_install)
-    p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.add_argument("--all", action="store_true")
-    p.set_defaults(fn=cmd_sync)
+    p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_sync)
     p = sub.add_parser("add")
     p.add_argument("id"); p.add_argument("--url", required=True); p.add_argument("--prompt", required=True)
     p.add_argument("--schedule"); p.add_argument("--model"); p.add_argument("--max-minutes", type=int, default=120)
