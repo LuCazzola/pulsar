@@ -5,6 +5,8 @@ argument-hint: "<constellation> <hours> [goal]"
 disable-model-invocation: true
 ---
 
+Everything you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`: the conclusion first, short sentences, lists, and no fact lost to brevity.
+
 Start a restless run: one constellation runs pass after pass, with no idle time, until the hours are over. It spends the subscription's usage on this repository now, instead of a little each night.
 
 Arguments: $ARGUMENTS. The first is the constellation, the second the number of hours (72 is fine), the rest is the goal. The repository is the current one. With no constellation named, list the ones in `.pulsar/constellations/` with their descriptions and ask which.

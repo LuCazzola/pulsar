@@ -5,6 +5,8 @@ argument-hint: "[add|edit|remove] [name]"
 disable-model-invocation: true
 ---
 
+Everything you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`: the conclusion first, short sentences, lists, and no fact lost to brevity.
+
 Request: $ARGUMENTS
 
 A **constellation** is a set of agents that run one after another, in a fixed order, under the repository's rules. It runs on a schedule, and `/pulsar:restless` runs it pass after pass. The files are protected: the guard hook blocks edits unless Claude Code was started with `PULSAR_HUMAN=1`. If an edit is blocked, tell the user to restart with that variable or to edit the file by hand, and stop.
@@ -16,7 +18,7 @@ A **constellation** is a set of agents that run one after another, in a fixed or
 - `target`: the branch its pull requests merge into. Omit it for the default branch. A constellation that develops a release line names that branch, which must exist. Agents can push and delete only their own `claude/` branches; every other branch, the target included, changes only through a pull request.
 - `schedule`: a systemd calendar expression in the repository's time zone; check it with `systemd-analyze calendar "<expression>"`. Omit it for a constellation that runs only by hand or in a restless run.
 
-Ready-made ones are in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/constellations/`: `build`, `upkeep`, `report`. Copy one, or write a new one from the same agents.
+Ready-made ones are in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/constellations/`: `nightly-dev`, `morning-report`, `weekly-upkeep`, `midday-triage`, `hotfix`. Copy one, or write a new one from the same agents.
 
 ## Agent: `.pulsar/agents/<name>.md`
 

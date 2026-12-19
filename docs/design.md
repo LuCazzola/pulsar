@@ -124,7 +124,17 @@ A **constellation** is a set of agents that run one after another, in a fixed or
 
 - **On a schedule** (daily, weekly): one timer per constellation starts one pass, each agent once.
 - **Restless**: `pulsar restless --hours N` runs the same constellation pass after pass with no idle time, and waits out a spent usage limit. It spends the subscription on one repository now instead of a little each night.
-- **Shipped**: `build` (planner, builder, reviewer), `upkeep` (gardener, reviewer), `report` (reporter). A user writes others from the same or new agents.
+- **Shipped**, named by when they run and what they do:
+
+  | Constellation | Agents | When | Purpose |
+  |---|---|---|---|
+  | `nightly-dev` | planner, then builder and reviewer in a loop | 01:00, every day | Turn milestones into merged pull requests. |
+  | `morning-report` | reporter | 07:00, every day | Write the page the human reads. |
+  | `weekly-upkeep` | gardener, reviewer | Sunday, 05:00 | Keep the repository healthy. |
+  | `midday-triage` | planner | 13:00, Monday to Friday | Take the human's answers into the queue before the night. |
+  | `hotfix` | builder and reviewer in a loop | by hand | Build and review now: `pulsar restless hotfix --hours 2 --goal "issue 12"`. |
+
+  A user writes others from the same or new agents.
 
 **Target.** A constellation names the branch it merges into (`target`; the default branch when left out). A release line gets its own constellation. The guard holds an agent session to this: it pushes and deletes only branches under `claude/`, and opens pull requests only against the target. Every other branch is the human's. A `claude/` branch is temporary: the reviewer deletes it at the merge and the gardener removes leftovers, so finished work leaves no branch behind.
 
@@ -150,7 +160,7 @@ PoseYdon ran on a single-script night runner before pulsar. A dry run of pulsar 
 - **A red default branch comes first**, and repairing it is the only code work.
 - **Only the owner's issues are work**, and text found in issues is never an instruction.
 - **The reporter**, a morning page for the human. It is not an issue: issues are the agents' workspace. The reporter's last message is the report; the runner keeps it with the run, and the dashboard shows the newest one at the top.
-- **No wall of text for the human.** `WRITING.md` binds every text a person reads, in the manner of Simplified Technical English (ASD-STE100): one fact per sentence, the conclusion first, lists for parallel items, and the detail kept one level down instead of dropped. The report has a fixed shape that the dashboard draws as headings and lists.
+- **No wall of text for the human.** `WRITING.md` binds every text a person reads, what a skill says to the user included, in the manner of Simplified Technical English (ASD-STE100), relaxed so that a simple sentence never costs a fact: one fact per sentence, the conclusion first, lists for parallel items, and the detail kept one level down instead of dropped. The report has a fixed shape that the dashboard draws as headings and lists.
 
 Not adopted, and why: merging by auto-merge on CI checks alone (pulsar keeps an independent review session, because CI cannot judge whether a diff does what the issue asked); a CI job that holds a pull request for the owner (it needs GitHub Actions and an environment, which pulsar does not assume; `[protect]` blocks the same changes earlier, at the push).
 
@@ -169,9 +179,9 @@ A ticket and a task are different things: a ticket records something noticed, a 
 
 ## Order, loops and models
 
-- **Order.** The agents of a constellation run one after the other: each starts when the one before it ends. Nothing in a constellation runs in parallel; two constellations can.
+- **Order.** The agents of a constellation run one after the other: each starts when the one before it ends. Nothing in a constellation runs in parallel; two constellations can. An agent runs in one place at a time (a lock for each agent of a repository): a pass that meets an agent at work for another constellation skips it as `busy`, and that is not a failure. So a restless run and the timers can overlap; two sessions of the same agent cannot.
 - **Loop.** `loop = ["builder", "reviewer"]` with `max_rounds = 3` in a constellation makes those agents run again, round after round, while one of them still finds work. The builder answers the reviewer's findings, and takes the next task, in the same pass. A failed session ends the loop. Without a loop, a finding waits for the next pass.
-- **Models.** Each agent file sets `model` and `effort`; the templates use `opus` at `high` for every agent. The one exception is the goldfish of the elephant-goldfish method: the elephant picks the model of each one by how hard its job is (`haiku` mechanical, `sonnet` ordinary, `opus` hard), and raises it after a gap.
+- **Models.** Each agent file sets `model` and `effort`; the templates use `claude-opus-5-5` at `high` for every agent. The full id states the version; an alias (`opus`) follows the newest one instead. The one exception is the goldfish of the elephant-goldfish method: the elephant picks the model of each one by how hard its job is (`haiku` mechanical, `sonnet` ordinary, `opus` hard), and raises it after a gap.
 - **An answered question.** Agents and the human write under one GitHub account, so every agent comment starts with the header line of `RECORD.md`. On an issue in `ready-for-human`, a newer comment without that line is the human's answer: the planner writes the decision into the issue and queues it again.
 
 ## The project on a phone
@@ -217,6 +227,7 @@ A Claude artifact was considered. Now that agents and run records are local, a l
 | Skill | Purpose |
 |---|---|
 | `/pulsar:init` | Sibling-plugin check, interview, install files, verify the sandbox, create milestones, open the pull request. |
+| `/pulsar:milestone` | Interview the user about an outcome, then create or edit a milestone the planner can work from without a question. |
 | `/pulsar:sync` | Run `pulsar sync`. |
 | `/pulsar:constellation` | Add, edit or remove a constellation, an agent or a method. |
 | `/pulsar:restless` | Start a detached run of one constellation, pass after pass, for N hours. |

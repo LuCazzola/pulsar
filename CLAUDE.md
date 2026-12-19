@@ -16,14 +16,16 @@ Everything in this repository is written in English: code, docs, skills, templat
 
 ## Current state
 
-All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. Still unproven on real infrastructure: a run with the Bash sandbox on, real systemd timers, and `/pulsar:init` on a real repository. `docs/design.md` has the "Next" list.
+All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. The phone page (2026-12-19) was seen in the Claude app through the sheet route, with stand-in data. Still unproven on real infrastructure: a run with the Bash sandbox on, real systemd timers, `/pulsar:init` on a real repository, the phone page through the branch route, and a real planner, builder, reviewer loop. `docs/design.md` has the "Next" list.
 
 ## Commands
 
 - `bash tests/test_guard.sh` tests the guard hook against a throwaway git repository.
 - `bash tests/test_runner.sh` tests the runner with a stub `claude` and no systemctl calls.
 - `python3 tests/test_dashboard.py` tests the dashboard server with a stub `gh`.
+- `bash tests/test_runner.sh 2>/dev/null | grep -v "^ok"` shows only the runner tests that fail.
 - `claude plugin validate .` validates the plugin.
+- `pulsar publish [repo]` sends the state to the phone page by hand.
 - `claude --plugin-dir .` loads the plugin locally; skills appear as `/pulsar:<skill>`.
 
 Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bin/pulsar` without touching the real state directory or systemd.
@@ -33,8 +35,12 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 - Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; systemd user timers do the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules, dashboard.
 - The runner is one Python file using only the standard library. Keep it that way.
 - The scheduled unit is the constellation (`templates/pulsar/constellations/`): agents in a fixed order, a schedule, a merge target. An agent runs only as a member of one. `pulsar restless <constellation>` runs it pass after pass. A method (`templates/pulsar/methods/`) is how an agent does one task.
+- The agents of a constellation run one after the other, never in parallel. `loop` names agents that run again while one of them finds work, up to `max_rounds`; `cmd_sync` refuses a loop that is not a run of `agents` in order.
+- Each agent file sets `model` and `effort` (templates: the full id `claude-opus-5-5`, `high`; update the id when a newer Opus ships). The one exception is the goldfish: the elephant picks its model, by the table in `methods/elephant-goldfish.md`.
+- A task costs a builder session and a reviewer session. The planner's size rule (`templates/pulsar/agents/planner.md`) keeps a task at one behaviour with its tests; keep any change to planning inside that rule.
+- The phone page is `templates/artifact/index.html`, one file with placeholders that `/pulsar:init` fills. The runner feeds it after each pass (`publish_state`): to the branch `pulsar-state`, or to a Claude Sheet when the GitHub connector cannot read the repository (it fails on private ones). The page only shows state; agents read GitHub and the repository. Render the page and look at it before you hand over a change to it.
 - A skill exists only for something a person invokes when they need it, or something the model invokes to force a behaviour. Anything a run needs lives in `templates/`, never in a skill.
-- Text a person reads follows `templates/pulsar/WRITING.md`: no wall of text.
+- Text a person reads follows `templates/pulsar/WRITING.md` (ASD-STE100, relaxed: exact before simple): agents' output, every skill's words to the user, and the pages. No wall of text.
 - Target repositories must be self-contained: runs happen in a fresh, never-trusted clone, so anything needed at run time lives in `templates/` and gets committed to the target repository. Skills are for setup and configuration only.
 - Roles (`can: plan | code | review`) are enforced by `templates/pulsar/hooks/guard.py`, which reads `PULSAR_CAN` set by the runner. A new capability needs a guard rule and a test in `tests/test_guard.sh`, not only prose in an agent file.
 - The merge gate is the commit status `pulsar/review`, because agents share the user's GitHub identity and cannot approve their own pull requests.

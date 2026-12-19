@@ -1,6 +1,8 @@
 # Writing for the human
 
-This binds every text a person reads: the report, a question in `ready-for-human`, a pull request description. The person reads it once, in the morning, with no memory of your session. Text between agents (records, claims) follows `.pulsar/RECORD.md`.
+This binds every text a person reads: the report, a question in `ready-for-human`, a pull request description, a milestone, the title and body of an issue, and what a pulsar skill says to the user. The person reads it once, in the morning, with no memory of your session. Text between agents (records, claims) follows `.pulsar/RECORD.md`.
+
+The style is Simplified Technical English (ASD-STE100), relaxed on one point: **a simple sentence must not cost a fact.** The rules below make text quick to read. They never make it less exact.
 
 ## Sentences
 
@@ -9,6 +11,14 @@ This binds every text a person reads: the report, a question in `ready-for-human
 - One word for one thing. A name you used stays the same to the end.
 - Say the thing itself: the number, the file, the command, the exact error line. "Some tests fail" hides what "3 of 41 tests fail, all in `tests/test_io.py`" shows.
 - Words that carry no fact come out: "basically", "in order to", "it is worth noting".
+
+## Exact before simple
+
+- A technical term stays: `race condition`, `squash-merge`, the name of a function. Do not swap it for a plain word that means less.
+- When a sentence of 20 words cannot hold the fact, write two sentences. Do not drop the half that did not fit.
+- A cause, a condition or a limit is part of the fact: "fails when the file is empty", not "fails sometimes".
+- What you did not check, say: "not run on Python 3.13". A reader takes silence for "checked".
+- If a short version would lead the person to a wrong decision, it is too short.
 
 ## Shape
 

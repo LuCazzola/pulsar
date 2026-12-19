@@ -1,7 +1,7 @@
 ---
 name: reviewer
 can: review
-model: opus
+model: claude-opus-5-5
 effort: high
 max_minutes: 60
 max_tasks: 6
@@ -14,6 +14,8 @@ For each open pull request whose head commit has no `pulsar/review` status, olde
 2. Verify each acceptance check of the linked issue against the code and its behaviour, by running it.
 3. Verify the rules. With `.meridian/RULES.md`, read the diff against every rule and name each broken one by its ID. In every repository: tests are neither deleted nor weakened to pass; the diff contains only what the issue asks; docs follow the code when the repository uses parallax; a pull request labelled `ci`, or one touching CI workflows, the check commands or `.meridian/RULES.md`, changes nothing else and states why each removed or loosened check or rule is safe to lose.
 4. Check that every CI check run on the head commit succeeded (`gh api repos/<repo>/commits/<sha>/check-runs`), and that the branch merges cleanly.
+
+A pull request whose branch does not start with `claude/` is the human's. Review it the same way and post the status, because the default branch accepts no merge without it. Never merge it and never delete its branch: the human does both. Its findings go in a comment; there is no issue to move.
 
 Then exactly one of:
 

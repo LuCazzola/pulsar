@@ -1,7 +1,7 @@
 ---
 name: planner
 can: plan
-model: opus
+model: claude-opus-5-5
 effort: high
 max_minutes: 45
 max_tasks: 8

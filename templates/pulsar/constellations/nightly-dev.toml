@@ -8,7 +8,7 @@ loop = ["builder", "reviewer"]
 max_rounds = 3
 # A systemd calendar expression in the repository's time zone. Leave it out for a
 # constellation that only runs by hand or in a restless run.
-schedule = "*-*-* 02:00:00"
+schedule = "*-*-* 01:00:00"
 # The branch this constellation merges into. Leave it out for the default branch.
 # A release line gets its own constellation: target = "release-1.1".
 # target = "main"

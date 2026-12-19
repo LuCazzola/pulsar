@@ -472,7 +472,8 @@ def members(routine):
 
 
 def run_pass(routine, extra_prompt="", deadline=None, label=""):
-    """One pass of a constellation: each agent once, in order, one after the other. Then the
+    """One pass of a constellation: each agent once, in order, one after the other. An agent
+    that another constellation runs at this moment is skipped as `busy`. Then the
     agents of its `loop` run again while one of them still finds work, up to `max_rounds`.
     Returns (worked, failed, paused)."""
     started = dt.datetime.now()
@@ -492,6 +493,8 @@ def run_pass(routine, extra_prompt="", deadline=None, label=""):
             print(f"{label}{step['agent']:10} {meta['outcome']:8} {first_line}", flush=True)
             if meta["outcome"] == "paused":
                 return worked, failed, True
+            if meta["outcome"] == "busy":  # another constellation runs this agent now: not a fault
+                continue
             if meta["outcome"] != "success":
                 failed = True
             elif not first_line.lower().startswith("nothing to do"):

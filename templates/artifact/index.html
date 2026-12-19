@@ -327,9 +327,10 @@ function icon(name) {
 const DAYS = { Mon: "Mondays", Tue: "Tuesdays", Wed: "Wednesdays", Thu: "Thursdays", Fri: "Fridays", Sat: "Saturdays", Sun: "Sundays" };
 // "Sun *-*-* 04:00:00 Europe/Rome" becomes ["04:00", "Sundays"]; an unknown form is shown as it is.
 function schedule(text) {
-  const found = /^(?:([A-Za-z]{3}(?:,[A-Za-z]{3})*)\s+)?\*-\*-\*\s+(\d\d:\d\d)/.exec(text || "");
+  const found = /^(?:([A-Za-z]{3}(?:(?:,|\.\.)[A-Za-z]{3})*)\s+)?\*-\*-\*\s+(\d\d:\d\d)/.exec(text || "");
   if (!found) return [text ? "timer" : "manual", text || "no schedule"];
-  return [found[2], found[1] ? found[1].split(",").map(d => DAYS[d] || d).join(", ") : "every day"];
+  const days = part => part.includes("..") ? part.split("..").map(d => (DAYS[d] || d).replace(/s$/, "")).join(" to ") : DAYS[part] || part;
+  return [found[2], found[1] ? found[1].split(",").map(days).join(", ") : "every day"];
 }
 // "planner: success (…)" lines of a pass record, as { planner: "success" }.
 function outcomes(summary) {
@@ -338,7 +339,7 @@ function outcomes(summary) {
   return map;
 }
 const VERBS = { plan: "plans", code: "builds", review: "reviews" };
-const toneOf = outcome => !outcome ? "idle" : outcome === "success" ? "ok" : /nothing|skipped|paused/.test(outcome) ? "idle" : "bad";
+const toneOf = outcome => !outcome ? "idle" : outcome === "success" ? "ok" : /nothing|skipped|paused|busy/.test(outcome) ? "idle" : "bad";
 const glyph = tone => icon(tone === "ok" ? "check" : tone === "bad" ? "cross" : "dot");
 
 const LOGO_OK = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+\/=]+$/;

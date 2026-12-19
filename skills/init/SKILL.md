@@ -4,9 +4,21 @@ description: Set up this repository for pulsar agents - sandbox, rules, protocol
 disable-model-invocation: true
 ---
 
+Everything you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`: the conclusion first, short sentences, lists, and no fact lost to brevity.
+
 Set up the current repository so scheduled Claude Code agents can advance it. Templates live in `${CLAUDE_PLUGIN_ROOT}/templates`. Write everything in the target repository in English.
 
-If `.pulsar/` already exists, report what is there and ask which parts to redo; leave the rest alone.
+Two cases change the steps below; read the one that applies first.
+
+**The repository already has work in it** (code, issues, milestones, pull requests). Nothing of it is touched without a yes. Before the interview, read and report in one short list:
+
+- **Milestones:** each open one, checked against the table in `${CLAUDE_PLUGIN_ROOT}/skills/milestone/SKILL.md`. Name the ones the planner cannot work from and offer to complete them by that skill's interview. An open milestone the agents must leave alone gets closed or loses its due date by the user, not by you.
+- **Issues:** the agents take only issues in the work state `ready-for-agent`. Open issues without a work state stay untouched; ask which ones the agents may take, and label only those.
+- **Pull requests and branches:** the reviewer reviews every open pull request, because the protected default branch accepts no merge without its status. It merges only the agents' own (`claude/` branches); the human's it reviews and leaves for the human to merge. Name the open pull requests this will reach. Existing branches are protected from the agents.
+- **CI and checks:** use the commands the existing CI runs, so the agents' checks and the CI agree.
+- **The human's own flow:** step 5 protects the default branch for administrators too. Say plainly that from then on the user also merges through pull requests, and get a yes before it.
+
+**`.pulsar/` already exists.** This is an update, not a setup. Compare each installed file with its template and report three lists: the same, changed by the user, new or renamed in the templates. Replace only what the user picks; a file the user changed is shown as a diff and never overwritten silently. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. Skip the steps whose result is already in place, and finish with `/pulsar:sync`.
 
 ## 1. Preconditions
 
@@ -32,10 +44,9 @@ Ask only what the repository cannot tell you. Inspect it first (languages, manif
 - **Project rules:** rules every agent must obey beyond the built-in ones. For each, agree on what enforces it (a check command, a hook pattern). A rule with no enforcement goes into the builder's agent file as guidance instead.
 - **Protected files:** what only the human changes, for `[protect] paths`. Propose the steering files, the CI workflows, and the files that decide what the checks run (test and lint configuration, tolerances); the user confirms the list.
 - **Environment:** the command that builds a fresh clone, for `[environment] setup`. Run it once in a clean clone on this machine before writing it down: a lockfile for another platform fails here, not at 3 a.m.
-- **Constellations:** which of `build` (planner, builder, reviewer), `upkeep` (gardener, reviewer) and `report` (reporter) to install (all three by default), when each starts, and the time zone.
+- **Constellations:** which of `nightly-dev` (planner, builder, reviewer), `morning-report` (reporter), `weekly-upkeep` (gardener, reviewer), `midday-triage` (planner) and `hotfix` (builder, reviewer; by hand only) to install (all five by default), when each starts, and the time zone.
 - **Builder method:** `lion` (one session does everything; cheap, the default) or `elephant-goldfish` (the session plans and reviews, memoryless subagents implement; costs more usage, catches more). Schedules are systemd calendar expressions such as `*-*-* 03:00:00`; check one with `systemd-analyze calendar`.
-- **Environment:** the command that prepares a fresh clone for the checks (activate an environment, install dependencies). It becomes `[environment] setup`.
-- **Milestones:** for an empty repository, the first one to three milestones, each a sentence on the outcome.
+- **Milestones:** when no open milestone is fit for the planner, the first one to three, each a sentence on the outcome for now; step 7 completes them.
 
 ## 4. Install files
 
@@ -78,7 +89,7 @@ Creating the page needs tools to publish an artifact. Without them, say that the
 
 ## 7. Milestones
 
-Create each milestone from the interview with `gh api repos/{owner}/{repo}/milestones`. The description states the outcome: what is true when it is done. The planner writes the tasks on its first run.
+Write each milestone from the interview as `${CLAUDE_PLUGIN_ROOT}/skills/milestone/SKILL.md` describes: the same interview, description and command. The planner writes the tasks on its first run. Later milestones come from `/pulsar:milestone`.
 
 ## 8. Commit and hand over
 
