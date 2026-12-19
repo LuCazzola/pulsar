@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="Pulsar logo" width="120"></p>
+
 # pulsar
 
 Agents that keep time while you sleep.
@@ -17,5 +19,14 @@ pulsar is a Claude Code plugin that makes a repository advance on its own. You w
 - **Restless runs.** "Work on this for the next 72 hours": the agents cycle without pause and wait out a spent usage limit.
 
 Status: written and unit-tested, not yet proven on a real repository. See [docs/design.md](docs/design.md).
+
+## Install
+
+```
+/plugin marketplace add LuCazzola/pulsar
+/plugin install pulsar@pulsar
+```
+
+Then run `/pulsar:init` in the repository the agents will work on.
 
 Requires Linux with systemd, Python 3.11+, `git`, `gh`, `bubblewrap` and `socat`.
