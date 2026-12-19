@@ -104,6 +104,8 @@ assert rows[-1]==[None] and rows[0][0]==hashlib.sha256(text.encode()).hexdigest(
 sed -i 's/01:00:00/03:30:00/' .pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
 $R run demo-nightly-dev >/dev/null 2>&1
 ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
+out="$(flock -n "$PULSAR_HOME/locks/demo-nightly-dev.lock" $R run demo-nightly-dev 2>&1)"; code=$?
+ok "a pass is skipped while its constellation runs" 'echo "$out" | grep -q "skipped, this constellation is already running" && [ "$code" -eq 0 ] && ! echo "$out" | grep -q planner'
 out="$(flock -n "$PULSAR_HOME/locks/demo-builder.lock" $R run demo-nightly-dev 2>&1)"; code=$?
 ok "an agent at work elsewhere is skipped" 'echo "$out" | grep -q "builder  *busy" && echo "$out" | grep -q "reviewer  *success" && [ "$code" -eq 0 ]'
 sed -i 's/^verified = .*/verified = ""/' .pulsar/config.toml && commit -am unverify && git push -q origin main

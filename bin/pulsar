@@ -537,12 +537,29 @@ def fresh(routine):
     return load_routine(routine["id"]) if routine_path(routine["id"]).exists() else None
 
 
+def pass_lock(rid, wait=False):
+    """One constellation runs in one place at a time. Returns the held lock, or None when a
+    pass of it is running and `wait` is off. The lock ends with this process."""
+    path = STATE / "locks" / f"{rid}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        return None
+    return lock
+
+
 def cmd_run(args):
     routine = fresh(load_routine(args.id))
     if routine is None:
         print(f"{args.id}: removed, its file is gone from the default branch")
         return
     if routine.get("constellation"):
+        held = pass_lock(args.id)
+        if held is None:  # a restless run, or an earlier pass that still runs, has it
+            print(f"{args.id}: skipped, this constellation is already running")
+            return
         _, failed, _ = run_pass(routine)
         print(f"{args.id}: {'error' if failed else 'success'}")
         sys.exit(1 if failed else 0)
@@ -562,6 +579,11 @@ def cmd_restless(args):
     routine = load_routine(f"{repo}-{slug(args.constellation)}")
     if not routine.get("constellation"):
         die(f"'{args.constellation}' is not a constellation of '{repo}'")
+    # The run holds the constellation to its end, so the timer's own pass is skipped meanwhile.
+    held = pass_lock(routine["id"])
+    if held is None:
+        print("a pass of this constellation is running: the restless run starts when it ends", flush=True)
+        held = pass_lock(routine["id"], wait=True)
     deadline = dt.datetime.now() + dt.timedelta(hours=args.hours)
     extra = f"Goal of this run: {args.goal}. Prefer tasks that serve it." if args.goal else ""
     cycle = failures = 0

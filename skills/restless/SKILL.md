@@ -20,4 +20,4 @@ Arguments: $ARGUMENTS. The first is the constellation, the second the number of 
      ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> --goal "<goal>"
    ```
 
-4. Report what ends it: the deadline, `/pulsar:pause`, a pass in which every agent reports nothing to do (the milestones are done or wait for the human), or `systemctl --user stop pulsar-restless-<repo>-<constellation>`. It does not survive a reboot. Follow it with `journalctl --user -u pulsar-restless-<repo>-<constellation> -f` or the page `<repo>:Pulsar`.
+4. Say that the timer of this constellation still fires during the run and its pass is skipped, and that the schedule goes on as before afterwards. Report what ends it: the deadline, `/pulsar:pause`, a pass in which every agent reports nothing to do (the milestones are done or wait for the human), or `systemctl --user stop pulsar-restless-<repo>-<constellation>`. It does not survive a reboot. Follow it with `journalctl --user -u pulsar-restless-<repo>-<constellation> -f` or the page `<repo>:Pulsar`.
