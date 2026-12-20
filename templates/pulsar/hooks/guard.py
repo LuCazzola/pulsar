@@ -13,11 +13,17 @@ Blocks (exit 2):
   4. GitHub API writes outside the session's role: merging and commit statuses
      are for `review`; closing a milestone is for `plan`; every other milestone
      write and all branch-protection writes are for the human
+  5. in an agent session, any connector (MCP) tool call: a connector acts outside
+     every rule here
+  6. in an agent session, a command that names `api.github.com`, `GH_TOKEN` or
+     `GITHUB_TOKEN`, or runs `gh auth token`: GitHub is reached through `gh` and
+     `git`, never with the token directly
 
 The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
 unset in interactive sessions. Set PULSAR_HUMAN=1 in the environment Claude
-Code starts in to bypass the guard. The guard catches drift; the hard boundary
-is branch protection on GitHub.
+Code starts in to bypass the guard. The guard reads the text of a command, so it
+catches drift, not intent. The hard boundaries are branch protection on GitHub,
+a token per role, and the runner starting agent sessions without connectors.
 """
 import json
 import os
@@ -175,12 +181,27 @@ def main():
     root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
     can = os.environ.get("PULSAR_CAN", "")
     tool_input = event.get("tool_input") or {}
-    if event.get("tool_name") == "Bash":
+    tool = event.get("tool_name") or ""
+    if tool.startswith("mcp__"):
+        # A connector (mail, files, GitHub...) acts outside every rule above, and on a public
+        # repository anyone can write the issue text an agent reads: an agent session uses none.
+        if can:
+            block(f"agent sessions use no connector ({tool}); work through git and gh.")
+        return
+    if tool == "Bash":
         command = tool_input.get("command", "")
         check_push(root, command, can)
         check_github(command, can)
+        check_raw_api(command, can)
     else:
         check_edit(root, tool_input)
+
+
+def check_raw_api(command, can):
+    """The rules above read `gh` and `git` commands. An agent that reached GitHub's API another
+    way (curl, a script) would pass them, so an agent session reaches it only through `gh`."""
+    if can and re.search(r"api\.github\.com|GH_TOKEN|GITHUB_TOKEN|\bgh\s+auth\s+token\b", command):
+        block("agent sessions reach GitHub only through gh and git, never with the token directly.")
 
 
 if __name__ == "__main__":

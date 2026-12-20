@@ -44,6 +44,22 @@ expect 0 "planner can close milestone"    "$(bash_event 'gh api -X PATCH repos/o
 expect 2 "planner cannot retitle milestone" "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed -f title=Easier')" PULSAR_CAN=plan
 expect 2 "nobody edits branch protection" "$(bash_event 'gh api -X PUT repos/o/r/branches/main/protection --input p.json')" PULSAR_CAN=review
 expect 0 "builder can label an issue"     "$(bash_event 'gh api -X POST repos/o/r/issues/3/labels -f labels[]=in-review')" PULSAR_CAN=code
+mcp_event() { printf '{"tool_name":"%s","tool_input":{"query":"x"}}' "$1"; }
+expect 2 "agent cannot call a connector"  "$(mcp_event mcp__claude_ai_Gmail__search_threads)" PULSAR_CAN=code
+expect 2 "reviewer cannot merge through a connector" "$(mcp_event mcp__github__merge_pull_request)" PULSAR_CAN=review
+expect 0 "a person's session keeps its connectors" "$(mcp_event mcp__claude_ai_Gmail__search_threads)"
+expect 2 "agent cannot reach the API without gh" "$(bash_event 'curl -X POST https://api.github.com/repos/o/r/statuses/abc -d x')" PULSAR_CAN=code
+expect 2 "agent cannot read the token"    "$(bash_event 'python3 post.py --token $GH_TOKEN')" PULSAR_CAN=code
+expect 2 "agent cannot print the token"   "$(bash_event 'gh auth token')" PULSAR_CAN=plan
+expect 0 "a person may use the API directly" "$(bash_event 'curl https://api.github.com/repos/o/r')"
+expect 0 "agent still uses gh"            "$(bash_event 'gh api repos/o/r/issues/3')" PULSAR_CAN=code
+ok_matcher() { python3 - "$1" <<'PY'
+import json, re, sys
+matcher = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["matcher"]
+sys.exit(0 if all(re.fullmatch(matcher, t) for t in ("Bash", "Edit", "mcp__github__merge_pull_request")) else 1)
+PY
+}
+if ok_matcher "$(dirname "$GUARD")/../../claude/settings.json"; then echo "ok   the hook's matcher covers connector tools"; else echo "FAIL the hook's matcher covers connector tools"; fail=1; fi
 expect 2 "edit agent file"                "$(edit_event .skills/pulsar/agents/builder.md)"
 expect 2 "agent cannot push a foreign branch" "$(bash_event 'git push origin HEAD:release-1.1')" PULSAR_CAN=code
 expect 2 "agent cannot delete a foreign branch" "$(bash_event 'git push origin --delete release-1.1')" PULSAR_CAN=code
