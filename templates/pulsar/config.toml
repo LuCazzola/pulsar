@@ -43,6 +43,13 @@ paths = []
 # creates the sheet and the page. Each write is one short session. Empty means no page.
 sheet = ""
 
+[budget]
+# Stops new sessions once reached; a session that runs is never cut for it. The amounts are
+# what Claude Code reports for each session: on a subscription, the price the same use would
+# have by the token, so read them as a measure of usage. Empty or 0 means no limit.
+# daily_usd = 60     # all the repository's agent sessions since midnight
+# run_usd = 25       # one run of a constellation
+
 [schedule]
 # Schedules in agent files are systemd calendar expressions in this time zone.
 timezone = ""

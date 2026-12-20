@@ -484,7 +484,10 @@ def sync_repo(repo_name, url):
     config_text = read_at_default(base, ".skills/pulsar/config.toml")
     if config_text is None:
         die("no .skills/pulsar/config.toml on the default branch yet; sync again after it merges")
-    config = tomllib.loads(config_text)
+    try:
+        config = tomllib.loads(config_text)
+    except tomllib.TOMLDecodeError as error:
+        die(f".skills/pulsar/config.toml on the default branch is not valid TOML: {error}")
     if not config.get("sandbox", {}).get("verified"):
         die("sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first")
     timezone = config.get("schedule", {}).get("timezone", "")
@@ -602,6 +605,46 @@ def members(routine):
     return out
 
 
+def spent_today(repo):
+    """What the repository's agent sessions cost since midnight, in dollars."""
+    today = dt.date.today().isoformat()
+    total = 0.0
+    for routine in all_routines(repo):
+        if routine.get("constellation"):
+            continue  # a run's record repeats the cost of its sessions
+        for run in run_dirs(routine["id"]):
+            if run.name[:8] != today.replace("-", ""):
+                continue
+            try:
+                total += json.loads((run / "meta.json").read_text()).get("cost_usd") or 0
+            except (OSError, ValueError):
+                pass
+    return round(total, 2)
+
+
+def budget_of(routine):
+    """`[budget]` of the repository's config on the default branch: daily_usd, run_usd."""
+    base = STATE / "repos" / routine["repo"] / "base"
+    try:
+        return tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("budget", {})
+    except (ValueError, OSError):
+        return {}
+
+
+def over_budget(routine, run_cost):
+    """The reason no further session may start, or "". Costs are what Claude Code reports for a
+    session; on a subscription they are the price the same use would have by the token."""
+    budget = budget_of(routine)
+    daily, per_run = budget.get("daily_usd"), budget.get("run_usd")
+    if per_run and run_cost >= per_run:
+        return f"this run reached its budget (${run_cost:.2f} of ${per_run:g})"
+    if daily:
+        spent = spent_today(routine["repo"])
+        if spent >= daily:
+            return f"today's budget is spent (${spent:.2f} of ${daily:g})"
+    return ""
+
+
 def active_file(rid):
     return STATE / "active" / f"{rid}.json"
 
@@ -619,6 +662,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     `max_rounds`. `info` says which run this is. Returns (worked, failed, paused)."""
     started = dt.datetime.now()
     worked = failed = False
+    OVER_BUDGET.clear()
     blocked = []
     lines, sessions = [], []
     info = dict(info or {}, started=started.isoformat(timespec="seconds"))
@@ -630,6 +674,13 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
         found_work = False
         for step in steps:
             if deadline and dt.datetime.now() >= deadline:
+                break
+            stop = over_budget(routine, sum(s["cost_usd"] or 0 for s in sessions))
+            if stop:
+                lines.append(f"budget: {stop}")
+                print(f"{label}budget     {stop}", flush=True)
+                OVER_BUDGET[:] = [stop]
+                found_work = False
                 break
             meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"])
             first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
@@ -650,7 +701,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
             elif not first_line.lower().startswith("nothing to do"):
                 worked = found_work = True
         rounds += 1
-        again = found_work and not failed and rounds <= routine.get("max_rounds", 1)
+        again = found_work and not failed and not OVER_BUDGET and rounds <= routine.get("max_rounds", 1)
         steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
     record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
     while record.exists():
@@ -659,7 +710,8 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     (record / "meta.json").write_text(json.dumps({
         "id": routine["id"], "started": started.isoformat(timespec="seconds"),
         "ended": dt.datetime.now().isoformat(timespec="seconds"),
-        "outcome": "error" if failed else "blocked" if blocked else "success", "summary": "\n".join(lines),
+        "outcome": "error" if failed else "budget" if OVER_BUDGET else "blocked" if blocked else "success",
+        "summary": "\n".join(lines),
         "run": {k: v for k, v in info.items() if k != "started"}, "sessions": sessions,
         "cost_usd": round(sum(s["cost_usd"] or 0 for s in sessions), 2)}, indent=2) + "\n")
     if info.get("mode") != "restless":  # a restless run stays active between its passes
@@ -669,6 +721,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     return worked, failed, False
 
 
+OVER_BUDGET = []   # why the pass that just ended stopped for the budget, when it did
 LAST_BLOCKED = []  # the blocked sessions of the pass that just ended, as "agent: reason"
 
 
@@ -721,7 +774,7 @@ def cmd_run(args):
                     break
             worked, failed, paused = run_pass(routine, label=f"run {number} of {total} " if total > 1 else "",
                                               info={"mode": "start", "run": number, "of": total})
-            if failed or paused or not worked:
+            if failed or paused or not worked or OVER_BUDGET:
                 break
         print(f"{args.id}: {'error' if failed else 'success'}")
         sys.exit(1 if failed else 0)
@@ -783,6 +836,9 @@ def cmd_restless(args):
                                                     "goal": args.goal})
         if paused:
             print("restless stopped: repository is paused")
+            return
+        if OVER_BUDGET:
+            print(f"restless stopped: {OVER_BUDGET[0]}")
             return
         if worked:
             failures = 0

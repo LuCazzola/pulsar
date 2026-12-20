@@ -138,6 +138,15 @@ REAL_GIT="$(command -v git)"; printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] &
 touch "$TMP/fetch-fails"; out="$(PULSAR_FETCH_RETRIES=0 $R sync . 2>&1)"
 ok "a fetch that fails once is tried again" 'echo "$out" | grep -q "unchanged .*demo-builder" && [ ! -e "$TMP/fetch-fails" ]'
 rm "$TMP/bin/git"
+# A budget stops new sessions: each stub session costs $0.10.
+sed -i 's/^# run_usd = .*/run_usd = 0.15/' .skills/pulsar/config.toml && commit -am budget && git push -q origin main
+echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
+ok "a run stops at its budget"      'echo "$out" | grep -q "^budget .*this run reached its budget" && echo "$out" | grep -q "^builder" && ! echo "$out" | grep -q "^reviewer"'
+ok "the run is recorded as stopped for the budget" '$R list | grep -q "demo-nightly-dev .*last: budget"'
+sed -i 's/^run_usd = .*/daily_usd = 0.05/' .skills/pulsar/config.toml && commit -am daily && git push -q origin main
+out="$($R run demo-nightly-dev 2>&1)"
+ok "the day's budget stops every new session" 'echo "$out" | grep -q "today.s budget is spent" && ! echo "$out" | grep -q "^planner"'
+sed -i 's/^daily_usd = .*/# run_usd = 25/' .skills/pulsar/config.toml && commit -am nobudget && git push -q origin main
 # The preflight: a constellation does not start when its sessions could not work.
 out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
 ok "a missing token file stops the start" 'echo "$out" | grep -q "not started: no token file for plan sessions" && [ "$code" -ne 0 ] && ! echo "$out" | grep -q "reporter"'
