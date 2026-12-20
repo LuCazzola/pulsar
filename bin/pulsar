@@ -19,6 +19,7 @@ Commands:
   tokens [repo]           show the token files the runner reads for a repository
   waiting [repo]          list the pull requests that wait for a review or for the owner
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
+  doctor [path]           check an install against what this runner expects, item by item
 """
 import argparse
 import hashlib
@@ -1289,6 +1290,123 @@ def cmd_review(args):
     sys.exit(0 if meta["outcome"] == "success" else 1)
 
 
+def cmd_doctor(args):
+    """Check the install of the repository at `path` against what this runner expects. One
+    line per item: pass, FAIL (with the fix) or note. It changes nothing but the timers,
+    which it brings in step as every run does."""
+    checkout = Path(args.path).resolve()
+    url = sh("git", "remote", "get-url", "origin", cwd=checkout)
+    repo = repo_slug(url)
+    failed = []
+
+    def say(ok, item, detail=""):
+        word = "pass" if ok else "note" if ok is None else "FAIL"
+        if ok is False:
+            failed.append(item)
+        print(f"{word}  {item}" + (f": {detail}" if detail else ""))
+
+    def api(path):
+        try:
+            return gh(base, f"repos/{{owner}}/{{repo}}/{path}")
+        except (RuntimeError, ValueError, OSError) as error:
+            return {"_error": str(error).splitlines()[0][:120] if str(error) else "no answer"}
+
+    # The runner
+    say(INSTALLED.is_file(), "runner installed", str(INSTALLED) if INSTALLED.is_file() else "run `pulsar install` from the plugin")
+    if args.plugin and INSTALLED.is_file():
+        same = Path(args.plugin).read_bytes() == INSTALLED.read_bytes()
+        say(same, "runner is the plugin's", "" if same else "the installed copy differs from the plugin's (an older version, or a local "
+            "patch): `pulsar install` from the plugin replaces it, and a local patch is lost")
+    for tool in ("claude", "git", "gh", "bwrap", "socat"):
+        say(bool(shutil.which(tool)), f"`{tool}` on the PATH")
+    if USE_SYSTEMCTL:
+        linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger", "--value"],
+                                capture_output=True, text=True).stdout.strip()
+        say(linger == "yes", "timers outlive the login (linger)", "" if linger == "yes" else "run `loginctl enable-linger`")
+    # The token files
+    problems = token_problems(repo)
+    say(not problems, "token files", "; ".join(problems) if problems else f"{token_files(repo, 'code')[0]} and role files are private")
+    own = token_files(repo, "review")[1].is_file()
+    say(True if own else None, "a token for the reviewer alone",
+        "" if own else f"every role reads one token; put the one with commit statuses in {token_files(repo, 'review')[1]}")
+    # The files on the default branch
+    base = base_clone(repo, url)
+    try:
+        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+    except ValueError as error:
+        config = {}
+        say(False, "config.toml", f"not valid TOML: {error}")
+    sandbox = config.get("sandbox", {})
+    say(bool(sandbox.get("verified")), "sandbox verified", sandbox.get("verified") or "finish /pulsar:init")
+    say(sandbox.get("bash_sandbox", True), "bash sandbox on")
+    domains = sandbox.get("allowed_domains", [])
+    say("github.com" in domains and "api.github.com" in domains, "network allows GitHub", ", ".join(domains))
+    say(True if sandbox.get("deny_read") else None, "home folder hidden from sessions",
+        ", ".join(sandbox.get("deny_read", [])) or "`deny_read` is empty; set it on a public repository")
+    opened = [p for p in sandbox.get("allow_read", []) + sandbox.get("allow_write", []) if "share/pulsar" in p or "uv/tools" in p or ".local/bin" in p]
+    say(not opened, "no tool folder is opened to sessions", ", ".join(opened) + ": take these out; a working copy stands alone" if opened else "")
+    setup_roles = config.get("environment", {}).get("setup_roles", ["code", "review"])
+    say(None, "roles that run the setup", ", ".join(setup_roles))
+    try:
+        settings = json.loads(read_at_default(base, ".claude/settings.json") or "{}")
+        matchers = [entry.get("matcher", "") for entry in settings.get("hooks", {}).get("PreToolUse", [])
+                    if "guard.py" in json.dumps(entry)]
+    except ValueError:
+        matchers = []
+    covers = any(all(re.fullmatch(m, tool) for tool in ("Bash", "Edit", "Write", "mcp__x__y")) for m in matchers)
+    say(covers, "the guard sees file edits, commands and connector tools",
+        "" if covers else "the PreToolUse matcher in .claude/settings.json must be `Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*`")
+    say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
+    # GitHub
+    branch = default_branch(base)
+    protection = api(f"branches/{branch}/protection")
+    if not isinstance(protection, dict) or "_error" in protection:
+        say(False, f"branch protection on {branch}", (protection or {}).get("_error", "none") if isinstance(protection, dict) else "none")
+    else:
+        checks = protection.get("required_status_checks") or {}
+        contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
+        say(REVIEW in contexts, f"{branch} requires the status {REVIEW}")
+        say(bool(protection.get("required_pull_request_reviews") is not None or protection.get("required_status_checks")),
+            f"{branch} takes changes through pull requests")
+        say(bool((protection.get("enforce_admins") or {}).get("enabled")), f"protection of {branch} binds administrators too")
+    labels = api("labels?per_page=100")
+    names = {label.get("name") for label in labels} if isinstance(labels, list) else set()
+    wanted = {"ci"} | (set() if (base / ".skills/meridian/meridian.toml").exists() or read_at_default(base, ".skills/meridian/meridian.toml")
+                       else set(WORK_STATES))
+    missing = sorted(wanted - names)
+    say(not missing if isinstance(labels, list) else False, "labels", "missing: " + ", ".join(missing) if missing else "")
+    milestones = api("milestones?state=open&per_page=100")
+    has_bucket = isinstance(milestones, list) and any((m.get("title") or "").lower() == BUCKET.lower() for m in milestones)
+    say(has_bucket, f"the milestone {BUCKET}", "" if has_bucket else "missing: /pulsar:init creates it")
+    policy = merge_policy(base)
+    for name in policy["owner_branches"]:
+        say(bool(sh("git", "rev-parse", "--verify", "--quiet", f"origin/{name}", cwd=base, check=False)), f"owner branch {name} exists")
+    # The constellations
+    reason = sync_quietly(repo, url)
+    say(not reason, "timers in step with the default branch", reason.removeprefix("pulsar: "))
+    for routine in all_routines(repo):
+        if routine.get("constellation"):
+            active = active_now(routine)
+            state = ("restless run" if active and active.get("mode") == "restless" else "running" if active
+                     else "on, " + routine["schedule"] if routine.get("schedule") and routine.get("enabled", True) else "off (by hand only)")
+            say(None, f"constellation {routine['constellation']}", state)
+    # The page
+    sheet = config.get("report", {}).get("sheet")
+    say(True if sheet else None, "the page's sheet", sheet or "`[report] sheet` is empty: no page")
+    if sheet:
+        rows_file = STATE / "publish" / f"{repo}.json"
+        try:
+            rows = json.loads(rows_file.read_text())
+            text = "".join(row[0][1:] for row in rows[2:] if row[0])
+            good = rows[0][0] == hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0]) == len([r for r in rows[2:] if r[0]])
+            say(good, "the last state written", f"{json.loads(text).get('written', '')}, {rows[1][0]} pieces, checksum " + ("matches" if good else "does not match"))
+        except (OSError, ValueError, IndexError, TypeError):
+            say(False, "the last state written", "none yet: run `pulsar publish`")
+        say(None, "the page reads the sheet", "open the page <repo>:Pulsar once: only it can show whether its connector is allowed")
+    print(f"\n{len(failed)} failed" + (": " + ", ".join(failed) if failed else ""))
+    sys.exit(1 if failed else 0)
+
+
 def cmd_publish(args):
     repo = args.repo or repo_here()
     outcome = publish_state(repo)
@@ -1322,6 +1440,8 @@ def main():
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_tokens)
     p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_waiting)
+    p = sub.add_parser("doctor"); p.add_argument("path", nargs="?", default="."); p.add_argument("--plugin", default="", help="the plugin's bin/pulsar, to compare the installed copy with")
+    p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_review)
     args = parser.parse_args()
     args.fn(args)

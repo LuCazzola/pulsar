@@ -28,7 +28,7 @@ export PATH="$TMP/bin:$PATH" STUB_OUT="$TMP" ANTHROPIC_API_KEY=should-be-removed
 # A repository with pulsar installed and one scheduled agent.
 cd "$TMP" && git init -q --bare -b main demo.git && git clone -q demo.git checkout 2>/dev/null && cd checkout || exit 1
 git checkout -q -b main
-mkdir -p .skills/pulsar && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/
+mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/ && cp "$ROOT/templates/claude/settings.json" .claude/
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
 sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
@@ -175,6 +175,13 @@ sed -i 's/^push = false/push = true/' .skills/pulsar/config.toml && commit -am p
 : > "$TMP/args.sheet"; PULSAR_PREFLIGHT=on $R run demo-morning-report >/dev/null 2>&1
 ok "a start that fails the preflight sends a notice" 'grep -q "PushNotification" "$TMP/args.sheet" && grep -q "morning-report did not start" "$TMP/args.sheet" && grep -qx haiku "$TMP/args.sheet"'
 sed -i 's/^push = true/push = false/' .skills/pulsar/config.toml && commit -am nopush && git push -q origin main
+out="$($R doctor . --plugin "$ROOT/bin/pulsar" 2>&1)"; code=$?
+ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  the guard sees file edits, commands and connector tools" && echo "$out" | grep -q "^pass  timers in step"'
+ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  token files: no token file for code sessions" && echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
+ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
+echo "# patched" >> "$PULSAR_HOME/bin/pulsar"
+ok "doctor finds a runner that differs from the plugin" '$R doctor . --plugin "$ROOT/bin/pulsar" 2>&1 | grep -q "^FAIL  runner is the plugin.s: the installed copy differs"'
+$R install >/dev/null
 ok "waiting says when no pull request waits" '$R waiting | grep -q "no pull request waits"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "
 import json,hashlib,sys
