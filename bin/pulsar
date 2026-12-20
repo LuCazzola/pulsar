@@ -634,6 +634,8 @@ def cmd_restless(args):
     longer each time, and goes on. Only the deadline, a pause, or a pass in which every
     agent reports nothing to do ends it."""
     import time
+    if not (args.hours or args.until):
+        die("restless needs --hours")
     repo = args.repo or repo_here()
     routine = load_routine(f"{repo}-{slug(args.constellation)}")
     if not routine.get("constellation"):
@@ -643,10 +645,19 @@ def cmd_restless(args):
     if held is None:
         print("a pass of this constellation is running: the restless run starts when it ends", flush=True)
         held = pass_lock(routine["id"], wait=True)
-    deadline = dt.datetime.now() + dt.timedelta(hours=args.hours)
+    deadline = dt.datetime.fromisoformat(args.until) if args.until else dt.datetime.now() + dt.timedelta(hours=args.hours)
     extra = f"Goal of this run: {args.goal}. Prefer tasks that serve it." if args.goal else ""
-    cycle = failures = 0
+    cycle, failures = args.cycle, 0
+    me = Path(__file__).resolve()
+    code = me.read_bytes()
     while dt.datetime.now() < deadline:
+        # A run of many hours must not keep the runner it started with: when the installed
+        # file changed (`pulsar install` after an update), go on as the new one, between passes.
+        if me.read_bytes() != code:
+            print("the runner was updated: the restless run goes on with the new one", flush=True)
+            sys.stdout.flush()
+            os.execv(sys.executable, [sys.executable, str(me), "restless", args.constellation, "--repo", repo,
+                                      "--until", deadline.isoformat(), "--goal", args.goal, "--cycle", str(cycle)])
         cycle += 1
         try:
             current = fresh(routine)
@@ -913,8 +924,10 @@ def main():
     p.set_defaults(fn=cmd_add)
     p = sub.add_parser("run"); p.add_argument("id"); p.set_defaults(fn=cmd_run)
     p = sub.add_parser("restless")
-    p.add_argument("constellation"); p.add_argument("--hours", type=float, required=True)
+    p.add_argument("constellation"); p.add_argument("--hours", type=float)
     p.add_argument("--repo", default=""); p.add_argument("--goal", default="")
+    # Set by the runner itself, when it goes on as an updated copy of this file.
+    p.add_argument("--until", default="", help=argparse.SUPPRESS); p.add_argument("--cycle", type=int, default=0, help=argparse.SUPPRESS)
     p.set_defaults(fn=cmd_restless)
     sub.add_parser("list").set_defaults(fn=cmd_list)
     p = sub.add_parser("logs"); p.add_argument("id"); p.add_argument("-n", type=int, default=5); p.set_defaults(fn=cmd_logs)

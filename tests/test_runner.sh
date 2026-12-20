@@ -100,6 +100,13 @@ ok "restless takes the repository from the folder" 'echo "$out" | head -1 | grep
 ok "restless passes the goal"       'grep -q "Goal of this run: ship login" "$TMP/args"'
 ok "restless loops while work is done" 'echo "$out" | grep -q "pass 2 reviewer"'
 ok "restless stops when all are idle" 'echo "$out" | tail -1 | grep -q "every agent reports nothing to do" && ! echo "$out" | grep -q "pass 4"'
+# A restless run goes on as the updated runner: the stub changes the runner's file during pass 1.
+mkdir -p "$TMP/copy" && cp "$ROOT/bin/pulsar" "$TMP/copy/pulsar"
+mv "$TMP/bin/claude" "$TMP/bin/claude.plain"; printf '#!/usr/bin/env bash\nif [ -s "$STUB_OUT/update-runner" ]; then : > "$STUB_OUT/update-runner"; echo "# updated" >> "$STUB_OUT/copy/pulsar"; fi\nexec "$STUB_OUT/bin/claude.plain" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
+echo 0 > "$TMP/calls"; echo yes > "$TMP/update-runner"
+out="$(python3 "$TMP/copy/pulsar" restless morning-report --repo demo --hours 1 2>&1)"
+ok "a restless run goes on as the updated runner" 'echo "$out" | grep -q "the runner was updated" && echo "$out" | grep -q "pass 2 reporter" && [ "$(echo "$out" | grep -c "pass 1 reporter")" -eq 1 ]'
+mv "$TMP/bin/claude.plain" "$TMP/bin/claude"
 printf 'loop = ["builder", "reviewer"]\nmax_rounds = 3\n' >> .skills/pulsar/constellations/nightly-dev.toml && commit -am loop && git push -q origin main && $R sync . >/dev/null
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a loop runs its agents again while there is work" '[ "$(echo "$out" | grep -c "^builder")" -eq 3 ] && [ "$(echo "$out" | grep -c "^planner")" -eq 1 ]'
