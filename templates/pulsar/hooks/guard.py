@@ -15,11 +15,11 @@ Blocks (exit 2):
      write and all branch-protection writes are for the human
   5. in an agent session, any connector (MCP) tool call: a connector acts outside
      every rule here
-  7. a merge by the reviewer of a pull request the owner keeps: one into a branch
-     of `[merge] owner_branches`, or one that touches a path of `[merge] owner_merges`
   6. in an agent session, a command that names `api.github.com`, `GH_TOKEN` or
      `GITHUB_TOKEN`, or runs `gh auth token`: GitHub is reached through `gh` and
      `git`, never with the token directly
+  7. a merge by the reviewer of a pull request the owner keeps: one into a branch
+     of `[merge] owner_branches`, or one that touches a path of `[merge] owner_merges`
 
 The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
 unset in interactive sessions. Set PULSAR_HUMAN=1 in the environment Claude

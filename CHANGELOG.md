@@ -1,0 +1,44 @@
+# Changelog
+
+What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
+
+## 0.1.0 (2026-12-20)
+
+From the first repository that ran pulsar with real timers and restless runs.
+
+**Changed, and needs a decision on update**
+
+- The reviewer merges every pull request it approves, the owner's too. To keep some for yourself, set `[merge] owner_merges` (paths) or `owner_branches` (target branches) in `config.toml`.
+- A token per role. `<name>.env` is read by every role and carries no commit-status permission; `<name>.review.env` carries it and is read only by the reviewer. `pulsar tokens` prints the exact names.
+- A constellation does not start when its preflight fails: a missing or readable token file, no access to the repository, a tool missing from the PATH. Before, sessions fell back to your full GitHub login.
+- Agent sessions start without connectors, and the guard blocks connector tools and direct use of the token. The hook's matcher in `.claude/settings.json` changed.
+- A session stops and asks you only for what only you can give. A choice the code or the milestone can settle, the agent settles and records.
+- Every pull request that claims an effect shows it before and after (rule 12).
+- The milestone `Issueless` holds every open issue no other milestone claims. The planner fills it and closes issues the code has overtaken, each with its evidence.
+
+**New**
+
+- `pulsar doctor`, `pulsar tokens`, `pulsar waiting`, `pulsar review <pr>`.
+- `runs = N` in a constellation: N runs at each start.
+- `[budget] daily_usd / run_usd` and `[notify] push`, both off by default.
+- The work state `blocked`, with meridian 0.2.0 or as a label of that name: a task that waits for another issue. The planner releases it when the other closes.
+- A session whose first report line starts `blocked:` ends as `blocked`, and a restless run stops with that reason.
+- The planner releases what a cut session left: an issue in progress with no work, an empty branch.
+- The page: one entry for each run with a line for each agent; constellations on a timer apart from those started by hand; a restless run with its number and end; pull requests that wait for you or for the reviewer; the day's cost.
+- `/pulsar:init` on an installed repository compares, shows and applies only what you accept (`scripts/compare.py`).
+
+**Fixed**
+
+- The guard read the pushed branch from the wrong folder when a command changed folder first.
+- A milestone's due date fell on the day before in time zones east of UTC.
+- A working copy depended on the cache clone, which the sandbox hides. It now stands alone.
+- Two runs that fetched the cache clone at once could fail. The fetch takes a lock and tries again.
+- A report was the session's last message, which could be a closing remark. It is now the file `.pulsar-run/report.md`.
+- With meridian, init created state labels under pulsar's names beside meridian's.
+- A restless run kept the runner it started with after `pulsar install`. It now starts the new one.
+- The page showed a pause without saying that it stops merges.
+- `environment.setup_roles` and the sandbox's cache folders are explained where they are set.
+
+## 0.0.1
+
+The first version.

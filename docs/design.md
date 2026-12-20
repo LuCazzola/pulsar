@@ -1,6 +1,6 @@
 # pulsar: design
 
-Status (2026-12-19): everything below is written. The runner and the guard hook have automated tests, and the runner passed one real headless run with the Bash sandbox off. Not yet done: a real run with the Bash sandbox on (AppArmor still blocks bubblewrap on the development machine), real systemd timers, and `init` on a real repository.
+Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Not yet done: a real run of 0.1.0 itself; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
 
 ## What it is
 
@@ -45,6 +45,10 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |
 | `publish [repo]` | Sends the project state to the page for the phone. |
+| `tokens [repo]` | Prints the token file each role reads, and what is missing or not private. |
+| `waiting [repo]` | Lists the open pull requests and what each waits for: the reviewer, the checks or the owner. |
+| `review <pr> [repo]` | Runs the reviewer once on one pull request, also during a pause. |
+| `doctor [path]` | Checks an install item by item: runner, tools, tokens, sandbox, guard matcher, branch protection, labels, timers, the page's state. |
 
 **Sync runs when something changes, not on a clock.** Constellations change rarely, so nothing polls. Three triggers cover it:
 
@@ -56,12 +60,16 @@ A sync that fails stops that run with the reason; a restless run waits and tries
 
 One run:
 
+0. For a constellation, the preflight: the token files exist and are private, `gh` and `git` reach the repository with the role's token, `claude` and `gh` are on the PATH, the day's budget is not spent. A failed preflight is recorded as `preflight-failed` or `budget` and starts no session.
 1. Stop if the repository is paused. Take a per-routine lock.
-2. Clone the repository fresh, borrowing objects from a cache clone.
+2. Clone the repository fresh. The clone copies objects from a cache clone and then stands alone (`--dissociate`), so the sandbox needs no path outside the working copy. The cache clone is fetched under a lock, and a failed fetch is tried again.
 3. Run `[environment] setup` from `.skills/pulsar/config.toml`.
-4. Start `claude -p <prompt> --permission-mode auto --permission-prompts none --output-format json`, with the Bash sandbox configured through `--settings`, the role in `PULSAR_CAN`, the scoped token from `~/.config/pulsar/<repo>.env`, and `ANTHROPIC_API_KEY` removed so the run bills the subscription.
+4. Start `claude -p <prompt> --permission-mode auto --permission-prompts none --output-format json`, with the Bash sandbox configured through `--settings`, the role in `PULSAR_CAN`, the token from `~/.config/pulsar/<repo>.env` and then `<repo>.<role>.env` (the reviewer alone holds the token that may post a commit status), connectors off, and `ANTHROPIC_API_KEY` removed so the run bills the subscription.
 5. End the session at `max_minutes` plus five.
-6. Record outcome, session id, cost and summary under `~/.local/share/pulsar/runs/<routine>/<time>/`. Working copies of all but the last three runs are deleted.
+6. Take the session's report from `.pulsar-run/report.md` in the working copy, or from its last message. A first line that starts `blocked:` makes the outcome `blocked`: the cause is outside the repository, and a restless run stops instead of trying again.
+7. Record outcome, session id, cost and summary under `~/.local/share/pulsar/runs/<routine>/<time>/`. Working copies of all but the last three runs are deleted.
+
+A constellation with `runs = N` does N runs at each start. Its record holds one entry for each agent session, the run's number and the cost; `[budget]` in `config.toml` stops a run or a day at a sum. A restless run starts its own file again when `pulsar install` replaced it, so a fix reaches a run that is going.
 
 Timers use `Persistent=true`, so a run missed while the machine was off fires at the next boot. Units capture `PATH` and `CLAUDE_CONFIG_DIR` at `sync` time.
 
@@ -99,6 +107,12 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 - The **builder** reworks `changes-requested` issues first, then claims the next `ready` one.
 - The **reviewer** re-runs the checks, verifies the acceptance checks and the rules, then approves and squash-merges, or sends the change back.
 - The **gardener** fixes a red default branch, reproduces untriaged tickets, and does upkeep.
+
+**Who merges.** The reviewer merges every pull request it approves, the owner's too: a pull request the agents open on an owner's branch would otherwise wait for a person each night. The owner keeps what `[merge]` in `config.toml` names: `owner_merges` (paths) and `owner_branches` (target branches). The guard blocks the reviewer's merge of those, and the page lists them with a link. A pause stops the reviewer, so it stops merges; `pulsar review <pr>` reviews one during a pause.
+
+**`Issueless`.** One milestone with no date holds every open issue no other milestone claims. The planner fills it, moves an issue out when a dated milestone needs it, checks its oldest issues against the code and closes what the code has overtaken. It is never closed and comes after the dated milestones.
+
+**Before and after.** A pull request that claims an effect shows it on the base branch and on its own branch, on the same input (rule 12). The reviewer repeats the "before"; the reporter puts both values in the daily report.
 
 **Merge gate.** Agents commit with the user's GitHub identity, and GitHub does not let a user approve their own pull request. The gate is therefore a required commit status, `pulsar/review`, which only a `review` session may post. Branch protection requires it and applies to administrators.
 
@@ -207,6 +221,8 @@ The runner feeds the page by itself: after each constellation pass (`pulsar publ
 - A model copies the cells and can lay them out wrong (it once put all pieces in one cell). So the page tries each plausible layout and the checksum picks: a wrong copy shows as an error, never as wrong data.
 - The logo is put into the page when the page is created, because it is too long to copy cell by cell.
 - The page is read-only and redraws every two minutes.
+- The state keeps runs of a constellation apart from sessions a person started alone, and says what each constellation does now, when its timer fires next, and the day's cost. The page shows constellations on a timer apart from those started by hand, and one entry for each run with a line for each agent.
+- `[notify] push = true` adds a push notification when something newly waits for the owner. It costs one short session for each notice, so it is off by default.
 
 Why this way (tested 2026-12-19):
 
@@ -238,15 +254,18 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 bin/pulsar
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
-tests/                      # test_guard.sh, test_runner.sh, test_state.py
+scripts/compare.py          # installed files against the templates, for init on an installed repository
+templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
+tests/                      # test_guard.sh, test_runner.sh, test_state.py, test_compare.py
+CHANGELOG.md
 docs/design.md
 ```
 
 ## Next
 
 1. Get bubblewrap working on the development machine, then run a real session with the Bash sandbox on, including `git push` and `gh` with a scoped token.
-2. Run `init`, `sync` and one real timer on a throwaway GitHub repository, then on PoseYdon.
-3. Run a real planner → builder → reviewer cycle and tune the agent files on what goes wrong.
+2. Update the first repository to 0.1.0 with `/pulsar:init`, and run one night on it.
+3. The guard reads the text of a command. A check that reads what a command does (the pushed commits, the API call made) would close what text matching cannot.
 4. Parallel builders in a sprint.
 5. A precheck that skips a session when its agent has nothing to do, to save subscription usage.
 6. Optional: container isolation; a cloud backend on scheduled tasks.

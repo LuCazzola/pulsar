@@ -66,6 +66,12 @@ Every agent runs on Opus 5.5 at high effort. That is not cheap, so the planner k
 | `pulsar:pause` | When you want silence | Stops every agent of the repo, or starts them again |
 | `pulsar:sync` | By Claude, after a change merges | Makes the timers on your machine match the repo |
 
+## After a plugin update
+
+Run `/pulsar:init` again in the repo. It compares your files with the new templates, shows what
+changed, and replaces only what you accept. A file you changed is never overwritten unseen. Then
+it installs the new runner and runs `pulsar doctor`, which checks the install item by item.
+
 ## What init changes
 
 - **In the repo:** everything lives in `.skills/pulsar/`. Outside it: two hooks in
@@ -73,7 +79,8 @@ Every agent runs on Opus 5.5 at high effort. That is not cheap, so the planner k
 - **On GitHub:** branch protection, a label for each work state, your milestones. From then on
   the default branch takes changes only through a pull request, yours included.
 - **On your machine:** the runner, one systemd timer for each scheduled constellation, and a
-  token file for the repo.
+  token file for each role of the repo. Only the reviewer's token can post the status that
+  unlocks a merge.
 
 ## The set
 
@@ -86,8 +93,9 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 ## Status
 
-Written and unit-tested. Not yet proven on a real repo: no real nightly run, no run with the
-sandbox on, no real timers. Expect faults. [docs/design.md](docs/design.md) holds the design.
+Version 0.1.0. One repo has run it with real timers and a real planner, builder and reviewer
+loop; 0.1.0 carries what that run found, and has not yet run a night itself. Expect faults.
+[CHANGELOG.md](CHANGELOG.md) lists the changes. [docs/design.md](docs/design.md) holds the design.
 
 ## Requirements
 
@@ -101,6 +109,7 @@ sandbox on, no real timers. Expect faults. [docs/design.md](docs/design.md) hold
 bash tests/test_guard.sh
 bash tests/test_runner.sh
 python3 tests/test_state.py
+python3 tests/test_compare.py
 claude plugin validate .
 ```
 
