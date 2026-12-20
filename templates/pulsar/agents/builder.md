@@ -22,4 +22,5 @@ For each task:
 - Build it by your method. The prompt that started you names the file in `.skills/pulsar/methods/`.
 - A choice the issue leaves open is yours: decide, record it in the issue under "Decisions", and build. A tool or data the task needs and the working copy lacks makes the issue `blocked` by the issue that provides it, never a question to the human ("Stuck" in the protocol).
 - Make the smallest change that meets the acceptance checks. Anything else you notice becomes a ticket.
+- Measure before and after, as the protocol says ("Before and after"), and put it in the pull request.
 - Run the checks yourself, then open the pull request and move the issue to `in-review`.

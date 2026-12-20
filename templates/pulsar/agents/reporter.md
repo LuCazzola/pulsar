@@ -19,7 +19,7 @@ The file and your last message are the report and nothing else, written as `.ski
 - #<n> <the question, or what the pull request changes: CI, the checks or the rules>
 
 ## Merged
-- #<n> <what it does> (<milestone>)
+- #<n> <what it does>: <before> → <after> (<milestone>)
 
 ## In progress
 - #<n> <what it is, and where it stands>
@@ -31,6 +31,6 @@ The file and your last message are the report and nothing else, written as `.ski
 - <what the next sessions start with>
 ```
 
-One line for each item, with the number that proves it where there is one ("3 of 41 tests fail"). Twelve items at most in a section: past that, the rest is a count.
+One line for each item, with the number that proves it where there is one ("3 of 41 tests fail"). For a merged change, take the before and the after from its pull request ("import time: 4.1 s → 1.3 s"; for a picture or a clip, the names of the two files); a change with no effect claimed is said as that. The human judges a change from this line, on a phone. Twelve items at most in a section: past that, the rest is a count.
 
 When nothing happened in the last day, the report is exactly `nothing to do`, and the page keeps the previous report.

@@ -43,6 +43,14 @@ Move an issue only with `python3 .skills/meridian/tools/set_state.py <n> <state>
 
 **Pull requests.** One issue per pull request, with the target branch as its base, opened only after the checks pass, with the repository's pull-request template answered from what you ran. The body starts with `Fixes #<n>: <what fixed it>`. A change to CI workflows, to the check commands or to `.skills/meridian/RULES.md` goes alone in its own pull request with the label `ci`.
 
+**Before and after.** A pull request that claims an effect shows it, measured or seen, on the code before the change and after it, on the same input:
+
+- *Something to look at* (a rendered image or clip, an exported file, a page): the same input rendered before and after, as two files or side by side, made by the repository's own command.
+- *A number* (time, memory, an error, a loss, a pass rate, a test count): both values and the difference, on the same machine and input; for time or memory, several runs.
+- *No effect claimed* (a refactor, a doc fix): say so, and show that the numbers that matter did not move.
+
+"Before" is the target branch at the commit your branch started from: check it out in a second working tree (`git worktree add .pulsar-run/before <commit>`) and run the same command there. Put the result in the pull request under a heading `## Before and after`, as a small table or as the two files' names, with the exact commands. An effect you could not measure is said as that, with the reason; it is never claimed.
+
 **Something noticed and left unfixed** becomes a ticket as `.skills/meridian/tickets/README.md` describes. Nobody can answer a question during your session: where the ticket rules say to ask before filing an issue, file an `idea` instead and name the tier you would have chosen. Without meridian, open an issue labelled `idea`.
 
 **Docs.** When `docs/parallax/parallax.toml` exists, start from `docs/parallax/pages/index.md`, and update the docs in the same pull request as the code.

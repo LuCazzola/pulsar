@@ -16,6 +16,8 @@ These rules bind every agent session: they are what an unattended agent may not 
 | 10 | Finished work leaves no branch behind. | The reviewer deletes the branch at the merge; the gardener removes leftovers |
 | 11 | The owner merges what `[merge]` in `.skills/pulsar/config.toml` keeps for them: pull requests into `owner_branches`, and pull requests that touch `owner_merges`. With both lists empty, the reviewer merges every pull request it approves. | `guard.py` blocks the reviewer's merge; the runner refuses a constellation whose target is an owner branch |
 
+| 12 | A pull request that claims an effect shows it before and after, on the same input; one that claims none says so. | The reviewer runs the "before" on the base branch and sends back a pull request without the evidence |
+
 ## Project rules
 
 <!-- Added by /pulsar:init from the interview. Same table format. -->
