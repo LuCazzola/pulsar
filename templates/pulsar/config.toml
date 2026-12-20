@@ -53,6 +53,12 @@ owner_branches = []
 # creates the sheet and the page. Each write is one short session. Empty means no page.
 sheet = ""
 
+[notify]
+# A push notification to your phone, through the Claude app, when something newly waits for
+# you: an issue that needs you, an approved pull request you merge yourself, a constellation
+# that could not start. Each notice is one short session. Off by default.
+push = false
+
 [budget]
 # Stops new sessions once reached; a session that runs is never cut for it. The amounts are
 # what Claude Code reports for each session: on a subscription, the price the same use would

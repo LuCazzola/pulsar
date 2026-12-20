@@ -114,5 +114,16 @@ class StateTest(unittest.TestCase):
                          [(6, False, "review"), (7, True, "owner"), (8, False, "")])
 
 
+    def test_a_notice_is_sent_once_for_what_newly_waits(self):
+        state = {"labels": {"ready-for-human": "needs-human"},
+                 "issues": [{"number": 5, "title": "Which licence?", "labels": ["needs-human"]}],
+                 "pulls": [{"number": 7, "title": "Reviewed", "waits": "owner"}, {"number": 6, "title": "Open", "waits": "review"}]}
+        self.assertEqual(self.pulsar.notices("fresh", state), [], "the first look only records")
+        self.assertEqual(self.pulsar.notices("fresh", state), [])
+        state["issues"].append({"number": 9, "title": "An account for the dataset host", "labels": ["needs-human", "bug"]})
+        self.assertEqual(self.pulsar.notices("fresh", state), ["#9 needs you: An account for the dataset host"])
+        self.assertEqual(self.pulsar.notices("fresh", state), [])
+
+
 if __name__ == "__main__":
     unittest.main()

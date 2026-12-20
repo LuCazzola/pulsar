@@ -296,6 +296,13 @@ def refuse_start(routine, problems):
     publish_state(routine["repo"])
     for problem in problems:
         print(f"not started: {problem}", file=sys.stderr)
+    try:
+        push = tomllib.loads(read_at_default(STATE / "repos" / routine["repo"] / "base",
+                                             ".skills/pulsar/config.toml") or "").get("notify", {}).get("push")
+    except (ValueError, SystemExit):
+        push = False
+    if push:
+        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} did not start: {problems[0][:150]}")
 
 
 def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
@@ -1087,20 +1094,62 @@ def to_sheet(repo, sheet, state):
         raise RuntimeError(f"sheet: {answer[:200]}")
 
 
+def notify(repo, text):
+    """A push notification to the owner's phone, through the Claude app: one short session
+    that calls the PushNotification tool. Returns "" or why it was not sent; never raises."""
+    prompt = ("Send one push notification to the user with the PushNotification tool (load it with ToolSearch if it "
+              f"is not loaded). Its message is exactly this text, nothing added: {json.dumps(text)} "
+              "Do nothing else. Reply with the one word `sent`, or with the exact error.")
+    env = {key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}
+    folder = STATE / "publish"
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        done = subprocess.run(["claude", "-p", prompt, "--model", "haiku", "--permission-mode", "auto",
+                               "--permission-prompts", "none", "--output-format", "json", "--name", f"pulsar/{repo}-notice"],
+                              cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        answer = str(json.loads(done.stdout).get("result", ""))
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        answer = str(error) or "no answer"
+    return "" if "sent" in answer.lower() else answer[:200]
+
+
+def notices(repo, state):
+    """What newly waits for the owner since the last look: one line each. The first look only
+    records what is there, so setting this up does not send a notice for every old item."""
+    label = state["labels"].get("ready-for-human", "ready-for-human")
+    now = {f"human:{i['number']}": f"#{i['number']} needs you: {i['title'][:70]}"
+           for i in state["issues"] if label in i["labels"]}
+    now.update({f"owner:{p['number']}": f"#{p['number']} is approved and waits for your merge: {p['title'][:60]}"
+                for p in state["pulls"] if p.get("waits") == "owner"})
+    seen_file = STATE / "notify" / f"{repo}.json"
+    seen = set(json.loads(seen_file.read_text())) if seen_file.exists() else None
+    seen_file.parent.mkdir(parents=True, exist_ok=True)
+    seen_file.write_text(json.dumps(sorted(now)))
+    return [] if seen is None else [text for key, text in now.items() if key not in seen]
+
+
 def publish_state(repo):
     """Put the project state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
 
-    Off unless `[report] sheet` in the default branch's config names a Claude Sheet.
+    Off unless `[report] sheet` in the default branch's config names a Claude Sheet. With
+    `[notify] push = true` it also sends one notification for what newly waits for the owner.
     Returns a one-line outcome and never raises: a failed publish must not fail a run."""
     try:
         routines = all_routines(repo)
         if not routines:
             return "no routines"
         base = base_clone(repo, routines[0]["url"])
-        report = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("report", {})
-        if not report.get("sheet"):
+        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+        report, push = config.get("report", {}), config.get("notify", {}).get("push")
+        if not (report.get("sheet") or push):
             return "off"
         state = project_state(base, repo)
+        if push:
+            new = notices(repo, state)
+            if new:
+                notify(repo, f"{repo}: " + "; ".join(new[:4]) + (f"; and {len(new) - 4} more" if len(new) > 4 else ""))
+        if not report.get("sheet"):
+            return "off"
         state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         for routine in state["routines"]:
             routine.pop("url", None); routine.pop("prompt", None)
