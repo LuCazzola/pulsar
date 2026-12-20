@@ -114,6 +114,16 @@ ok "an agent gets its model and effort" 'grep -qx "claude-opus-5-5" "$TMP/args" 
 sed -i 's/^loop = .*/loop = ["reviewer", "planner"]/' .skills/pulsar/constellations/nightly-dev.toml && commit -am badloop && git push -q origin main
 ok "sync refuses a loop that is not a run of the agents" '$R sync . 2>&1 | grep -q "loop. must name agents"'
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml && commit -am noloop && git push -q origin main && $R sync . >/dev/null
+echo 'runs = 2' >> .skills/pulsar/constellations/nightly-dev.toml && commit -am runs && git push -q origin main
+echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
+ok "runs = 2 gives two runs at one start" 'echo "$out" | grep -q "^run 1 of 2 planner" && echo "$out" | grep -q "^run 2 of 2 reviewer" && ! echo "$out" | grep -q "run 3"'
+ok "a run records its sessions and which run it was" 'python3 -c "
+import json,sys,glob
+m=json.load(open(sorted(glob.glob(sys.argv[1]+\"/runs/demo-nightly-dev/*/meta.json\"))[-1]))
+assert m[\"run\"]=={\"mode\":\"start\",\"run\":2,\"of\":2}, m[\"run\"]
+assert [s[\"agent\"] for s in m[\"sessions\"]]==[\"planner\",\"builder\",\"reviewer\"] and m[\"cost_usd\"]==0.3, m" "$PULSAR_HOME"'
+ok "nothing is marked active after a run" '[ -z "$(ls "$PULSAR_HOME/active" 2>/dev/null)" ]'
+sed -i '/^runs = /d' .skills/pulsar/constellations/nightly-dev.toml && commit -am oneRun && git push -q origin main && $R sync . >/dev/null
 mv "$TMP/bin/claude" "$TMP/bin/claude.ok"; printf '#!/usr/bin/env bash\nif [ -e "$STUB_OUT/limit" ]; then rm "$STUB_OUT/limit"; pwd > "$STUB_OUT/cwd.limit"; touch "$STUB_OUT/after"; echo "{\\"result\\":\\"usage limit reached\\",\\"is_error\\":true}"; exit 1; fi\nif [ -e "$STUB_OUT/after" ]; then rm "$STUB_OUT/after"; pwd > "$STUB_OUT/cwd.first"; printf "%%s\\n" "$@" > "$STUB_OUT/args.first"; fi\nexec "$STUB_OUT/bin/claude.ok" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 echo 0 > "$TMP/calls"; touch "$TMP/limit"
 out="$(PULSAR_BACKOFF=1 $R restless morning-report --repo demo --hours 1 2>&1)"
