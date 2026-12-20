@@ -242,10 +242,12 @@ def do_run(routine, extra_prompt="", deadline=None):
         lock.close()
         return meta
 
-    # A fresh working copy per run, borrowing objects from the cache clone.
+    # A fresh working copy per run. It copies its objects from the cache clone and then stands
+    # alone (--dissociate): the sandbox hides the cache clone from the session (`deny_read`), and
+    # a working copy that still borrowed objects from it would have a git that cannot read them.
     if not resume:
         base = base_clone(routine["repo"], routine["url"])
-        sh("git", "clone", "--quiet", "--reference-if-able", str(base), routine["url"], str(work))
+        sh("git", "clone", "--quiet", "--reference-if-able", str(base), "--dissociate", routine["url"], str(work))
     meta["resumed"] = bool(resume)
 
     config = {}

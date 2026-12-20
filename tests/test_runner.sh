@@ -50,6 +50,7 @@ ok "prompt names the method"        'grep -q "Your method is .skills/pulsar/meth
 ok "runs in auto mode"              'grep -qx "auto" "$TMP/args"'
 ok "bash sandbox is on"             'grep -q "\"failIfUnavailable\": true" "$TMP/args"'
 ok "runs in a fresh clone"          'grep -q "/runs/demo-builder/.*/work$" "$TMP/cwd" && [ -f "$(cat "$TMP/cwd")/.skills/pulsar/PROTOCOL.md" ]'
+ok "the working copy borrows no objects" '[ ! -s "$(cat "$TMP/cwd")/.git/objects/info/alternates" ] && git -C "$(cat "$TMP/cwd")" log -1 >/dev/null'
 ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\"\]" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
 ok "code session runs the setup"    '[ -s "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
