@@ -27,6 +27,13 @@ expect 2 "push while on default branch"   "$(bash_event 'git push')"
 expect 0 "human bypass"                   "$(edit_event .skills/pulsar/RULES.md)" PULSAR_HUMAN=1
 git checkout -q -b claude/builder/issue-1 && echo y >> src/a.py && commit -am work
 expect 0 "push feature branch"            "$(bash_event 'git push -u origin claude/builder/issue-1')"
+git worktree add -q "$TMP/tree" -b claude/builder/issue-2 2>/dev/null
+tree_event() { printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$1" "$2"; }
+expect 0 "a plain push in a worktree is that worktree's branch" "$(tree_event "$TMP/tree" 'git push')" PULSAR_CAN=code
+expect 0 "a push after cd into a worktree" "$(bash_event "cd $TMP/tree && git push")" PULSAR_CAN=code
+expect 0 "a push with git -C a worktree"  "$(bash_event "git -C $TMP/tree push")" PULSAR_CAN=code
+git -C "$TMP/tree" checkout -q -b notes
+expect 2 "a worktree on a foreign branch is still refused" "$(tree_event "$TMP/tree" 'git push')" PULSAR_CAN=code
 expect 2 "push feature to default branch" "$(bash_event 'git add -A && git push origin HEAD:main')"
 expect 2 "planner cannot push"            "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=plan
 expect 2 "reviewer cannot push"           "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=review

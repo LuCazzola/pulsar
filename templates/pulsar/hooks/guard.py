@@ -110,14 +110,25 @@ def check_edit(root, tool_input):
         block(f"{rel} is a protected file (see .skills/pulsar/RULES.md).")
 
 
-def check_push(root, command, can):
+def push_folder(root, cwd, command):
+    """Where the push runs: the folder of `git -C <dir>` or of a leading `cd <dir> &&`, else the
+    session's working directory. In a `git worktree` that is not the main checkout, and the
+    branch pushed is that folder's."""
+    named = re.search(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)[^|;&]*\bpush\b", command) \
+        or re.match(r"\s*cd\s+(\"[^\"]+\"|'[^']+'|[^\s;&|]+)\s*(?:&&|;)", command)
+    folder = os.path.join(cwd or root, os.path.expanduser(named.group(1).strip("\"'"))) if named else (cwd or root)
+    return folder if git(folder, "rev-parse", "--git-dir") else root
+
+
+def check_push(root, command, can, cwd=""):
     if not re.search(r"\bgit\b[^|;&]*\bpush\b", command):
         return
     if can and can != "code":
         block(f"a '{can}' session does not push code.")
     base = default_branch(root)
+    root = push_folder(root, cwd, command)
     current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
-    push_args = re.split(r"\bpush\b", command, maxsplit=1)[1]
+    push_args = re.split(r"\bpush\b", command[re.search(r"\bgit\b[^|;&]*\bpush\b", command).start():], maxsplit=1)[1]
     push_args = re.split(r"[|;&]", push_args, maxsplit=1)[0].split()
     refspecs = [a for a in push_args if not a.startswith("-")][1:]  # drop the remote
     targets = [r.split(":")[-1].lstrip("+") for r in refspecs] or [current]
@@ -190,7 +201,7 @@ def main():
         return
     if tool == "Bash":
         command = tool_input.get("command", "")
-        check_push(root, command, can)
+        check_push(root, command, can, event.get("cwd") or "")
         check_github(command, can)
         check_raw_api(command, can)
     else:
