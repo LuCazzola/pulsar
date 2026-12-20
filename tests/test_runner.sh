@@ -41,6 +41,13 @@ ok "an agent has no timer of its own" '[ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-buil
 ok "timer has schedule and zone"    'grep -q "OnCalendar=\*-\*-\* 01:00:00 Europe/Rome" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "timer catches up missed runs"   'grep -q "Persistent=true" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "service runs the installed copy" 'grep -q "ExecStart=$PULSAR_HOME/bin/pulsar run demo-builder" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"'
+ok "sync warns when the token file is missing" '$R sync . 2>&1 >/dev/null | grep -q "warning: no token file for code sessions: $PULSAR_CONFIG/demo.env is missing"'
+ok "tokens names the file the runner reads" '$R tokens | head -1 | grep -q "^$PULSAR_CONFIG/demo.env " && ! $R tokens >/dev/null'
+mkdir -p "$PULSAR_CONFIG" && echo "GH_TOKEN=x" > "$PULSAR_CONFIG/demo.env" && chmod 644 "$PULSAR_CONFIG/demo.env"
+ok "a token file others can read is a problem" '$R tokens | grep -q "can be read by other users"'
+chmod 600 "$PULSAR_CONFIG/demo.env"
+ok "a private token file passes"    '$R tokens >/dev/null && [ -z "$($R sync . 2>&1 >/dev/null)" ]'
+rm -r "$PULSAR_CONFIG"
 ok "second sync is unchanged"       '$R sync . 2>&1 | grep -q "unchanged .*demo-builder"'
 
 out="$($R run demo-builder 2>&1)"

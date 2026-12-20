@@ -16,6 +16,7 @@ Commands:
   remove <id>
   pause|resume <repo>     stop or allow every run for a repository
   publish [repo]          send the state to the page for the phone
+  tokens [repo]           show the token files the runner reads for a repository
 """
 import argparse
 import hashlib
@@ -191,9 +192,26 @@ def parse_agent(text):
 
 # --- running --------------------------------------------------------------
 
+ROLES = ("code", "review", "plan")
+
+
 def token_files(repo, role):
     """The files a session's token comes from, in the order they are read."""
     return [SECRETS / f"{repo}.env", SECRETS / f"{repo}.{role}.env"]
+
+
+def token_problems(repo, role=None):
+    """What is wrong with the token files of a repository, one line each; empty when a session
+    of `role` (or of every role) finds a token in a file only its owner can read."""
+    problems = []
+    for name in ROLES if role is None else (role,):
+        found = [f for f in token_files(repo, name) if f.is_file()]
+        if not found:
+            problems.append(f"no token file for {name} sessions: {token_files(repo, name)[0]} is missing, "
+                            "so they would use your full GitHub login")
+        problems += [f"{f} can be read by other users: run chmod 600 on it"
+                     for f in found if f.stat().st_mode & 0o077]
+    return list(dict.fromkeys(problems))
 
 
 def run_dirs(rid):
@@ -385,6 +403,8 @@ def cmd_sync(args):
     url = sh("git", "remote", "get-url", "origin", cwd=checkout)
     repo_name = repo_slug(url)
     sync_repo(repo_name, url)
+    for problem in token_problems(repo_name):
+        print(f"warning: {problem}", file=sys.stderr)
 
 
 def sync_repo(repo_name, url):
@@ -842,6 +862,18 @@ def publish_state(repo):
         return f"failed: {error}"
 
 
+def cmd_tokens(args):
+    """The names are the runner's, so the file a person creates is the file a session reads."""
+    repo = args.repo or repo_here()
+    print(f"{token_files(repo, 'code')[0]}    every role, unless a role has its own file")
+    for role in ROLES:
+        print(f"{token_files(repo, role)[1]}    {role} sessions only (optional)")
+    problems = token_problems(repo)
+    for problem in problems:
+        print(f"problem: {problem}")
+    sys.exit(1 if problems else 0)
+
+
 def cmd_publish(args):
     repo = args.repo or repo_here()
     outcome = publish_state(repo)
@@ -871,6 +903,7 @@ def main():
     for name in ("pause", "resume"):
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
+    p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_tokens)
     args = parser.parse_args()
     args.fn(args)
 
