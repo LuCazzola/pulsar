@@ -227,6 +227,75 @@ def last_meta(rid):
     return None
 
 
+def session_env(routine):
+    """The environment of an agent session: its role, its token, no connectors."""
+    env = dict(os.environ)
+    env.pop("ANTHROPIC_API_KEY", None)  # an API key would take billing off the subscription
+    env.pop("PULSAR_HUMAN", None)
+    env["PULSAR_AGENT"] = routine.get("agent", "")
+    env["PULSAR_CAN"] = routine.get("can", "code")
+    env["PULSAR_TARGET"] = routine.get("target", "")
+    # An agent session gets no claude.ai connector (mail, files, GitHub...): on a public
+    # repository anyone can write the issue text an agent reads, and a connector acts outside
+    # the repository's rules. The session that writes the page's sheet keeps its connectors.
+    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+    # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
+    # after it, so each role can hold a token with only the permissions that role needs.
+    for env_file in token_files(routine["repo"], env["PULSAR_CAN"]):
+        if env_file.exists():
+            for line in env_file.read_text().splitlines():
+                if "=" in line and not line.lstrip().startswith("#"):
+                    key, value = line.split("=", 1)
+                    env[key.strip()] = value.strip().strip("\"'")
+    return env
+
+
+def preflight(routine):
+    """What would make every session of this constellation fail, found before one is paid for:
+    one line per problem. Cheap checks only; the setup command runs in each session."""
+    if os.environ.get("PULSAR_PREFLIGHT") == "off":
+        return []
+    problems = []
+    base = STATE / "repos" / routine["repo"] / "base"
+    if subprocess.run(["git", "-C", str(base), "rev-parse", "HEAD"], capture_output=True).returncode != 0:
+        problems.append(f"git cannot read the clone {base}")
+    for tool in ("claude", "gh"):
+        if not shutil.which(tool):
+            problems.append(f"`{tool}` is not on the PATH of this run")
+    seen = set()
+    for step in members(routine):
+        role = step.get("can", "code")
+        if role in seen:
+            continue
+        seen.add(role)
+        missing = token_problems(routine["repo"], role)
+        problems += missing
+        if missing or not shutil.which("gh") or not base.is_dir():
+            continue
+        answer = subprocess.run(["gh", "api", "repos/{owner}/{repo}", "--silent"], cwd=base, env=session_env(step),
+                                capture_output=True, text=True)
+        if answer.returncode != 0:
+            reason = (answer.stderr.strip() or answer.stdout.strip()).splitlines()[-1:] or ["no answer"]
+            problems.append(f"gh cannot read the repository with the token of {role} sessions: {reason[0][:160]}")
+    return list(dict.fromkeys(problems))
+
+
+def refuse_start(routine, problems):
+    """Record why a constellation did not start, where the page and `pulsar logs` show it."""
+    started = dt.datetime.now()
+    record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
+    while record.exists():
+        record = record.with_name(record.name + "x")
+    record.mkdir(parents=True)
+    stamp = started.isoformat(timespec="seconds")
+    (record / "meta.json").write_text(json.dumps({
+        "id": routine["id"], "started": stamp, "ended": stamp, "outcome": "preflight-failed",
+        "summary": "\n".join(problems), "sessions": [], "cost_usd": 0}, indent=2) + "\n")
+    publish_state(routine["repo"])
+    for problem in problems:
+        print(f"not started: {problem}", file=sys.stderr)
+
+
 def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     """Run one session of a routine and return its record. `by` is the constellation whose
     run started it; a session started by hand has none."""
@@ -298,24 +367,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     if config_file.exists():
         config = tomllib.loads(config_file.read_text())
 
-    env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)  # an API key would take billing off the subscription
-    env.pop("PULSAR_HUMAN", None)
-    env["PULSAR_AGENT"] = routine.get("agent", "")
-    env["PULSAR_CAN"] = routine.get("can", "code")
-    env["PULSAR_TARGET"] = routine.get("target", "")
-    # An agent session gets no claude.ai connector (mail, files, GitHub...): on a public
-    # repository anyone can write the issue text an agent reads, and a connector acts outside
-    # the repository's rules. The session that writes the page's sheet keeps its connectors.
-    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
-    # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
-    # after it, so each role can hold a token with only the permissions that role needs.
-    for env_file in token_files(routine["repo"], env["PULSAR_CAN"]):
-        if env_file.exists():
-            for line in env_file.read_text().splitlines():
-                if "=" in line and not line.lstrip().startswith("#"):
-                    key, value = line.split("=", 1)
-                    env[key.strip()] = value.strip().strip("\"'")
+    env = session_env(routine)
 
     environment = config.get("environment", {})
     setup = environment.get("setup")
@@ -655,6 +707,10 @@ def cmd_run(args):
         if held is None:  # a restless run, or an earlier pass that still runs, has it
             print(f"{args.id}: skipped, this constellation is already running")
             return
+        problems = preflight(routine)
+        if problems:
+            refuse_start(routine, problems)
+            sys.exit(1)
         # `runs` in the constellation's file: that many runs follow one another at each start,
         # each with a fresh planner. A run that fails, or finds nothing to do, ends the row.
         total, failed = routine.get("runs", 1), False
@@ -687,6 +743,10 @@ def cmd_restless(args):
     routine = load_routine(f"{repo}-{slug(args.constellation)}")
     if not routine.get("constellation"):
         die(f"'{args.constellation}' is not a constellation of '{repo}'")
+    problems = preflight(routine) if not args.until else []
+    if problems:
+        refuse_start(routine, problems)
+        sys.exit(1)
     # The run holds the constellation to its end, so the timer's own pass is skipped meanwhile.
     held = pass_lock(routine["id"])
     if held is None:

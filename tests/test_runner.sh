@@ -4,6 +4,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_CONFIG="$TMP/config"
+export PULSAR_PREFLIGHT=off  # the preflight has its own tests below; the others run without a token
 R="python3 $ROOT/bin/pulsar"
 fail=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -137,6 +138,18 @@ REAL_GIT="$(command -v git)"; printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] &
 touch "$TMP/fetch-fails"; out="$(PULSAR_FETCH_RETRIES=0 $R sync . 2>&1)"
 ok "a fetch that fails once is tried again" 'echo "$out" | grep -q "unchanged .*demo-builder" && [ ! -e "$TMP/fetch-fails" ]'
 rm "$TMP/bin/git"
+# The preflight: a constellation does not start when its sessions could not work.
+out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
+ok "a missing token file stops the start" 'echo "$out" | grep -q "not started: no token file for plan sessions" && [ "$code" -ne 0 ] && ! echo "$out" | grep -q "reporter"'
+ok "the refusal is in the run history" '$R logs demo-morning-report -n 1 | grep -q "preflight-failed"'
+mkdir -p "$PULSAR_CONFIG" && echo "GH_TOKEN=t" > "$PULSAR_CONFIG/demo.env" && chmod 600 "$PULSAR_CONFIG/demo.env"
+printf '#!/usr/bin/env bash\necho "HTTP 401: Bad credentials" >&2; exit 1\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
+out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+ok "a token GitHub refuses stops the start" 'echo "$out" | grep -q "gh cannot read the repository with the token of plan sessions: HTTP 401"'
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
+out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+ok "a constellation that passes the preflight starts" 'echo "$out" | grep -q "^reporter"'
+mv "$PULSAR_CONFIG" "$TMP/config.used"; mv "$TMP/bin/gh" "$TMP/bin/gh.used"
 ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
