@@ -149,6 +149,9 @@ sed -i 's/^run_usd = .*/daily_usd = 0.05/' .skills/pulsar/config.toml && commit 
 out="$($R run demo-nightly-dev 2>&1)"
 ok "the day's budget stops every new session" 'echo "$out" | grep -q "today.s budget is spent" && ! echo "$out" | grep -q "^planner"'
 sed -i 's/^daily_usd = .*/# run_usd = 25/' .skills/pulsar/config.toml && commit -am nobudget && git push -q origin main
+sed -i 's/^owner_branches = .*/owner_branches = ["main"]/' .skills/pulsar/config.toml && commit -am owner && git push -q origin main
+ok "sync refuses a constellation that merges into an owner branch" '$R sync . 2>&1 | grep -q "its target .main. is an owner branch"'
+sed -i 's/^owner_branches = .*/owner_branches = []/' .skills/pulsar/config.toml && commit -am noowner && git push -q origin main && $R sync . >/dev/null
 # The preflight: a constellation does not start when its sessions could not work.
 out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
 ok "a missing token file stops the start" 'echo "$out" | grep -q "not started: no token file for plan sessions" && [ "$code" -ne 0 ] && ! echo "$out" | grep -q "reporter"'

@@ -26,13 +26,15 @@ elif "/issues" in path:
         {"number": 5, "title": "Add form", "html_url": "https://x/5", "labels": [{"name": "afk"}], "milestone": {"number": 1}},
         {"number": 6, "title": "A pull request", "html_url": "https://x/6", "labels": [], "pull_request": {}},
     ]))
-elif "/pulls" in path:
+elif "/pulls?" in path:
     print(json.dumps([{"number": 6, "title": "A pull request", "html_url": "https://x/6",
                        "head": {"ref": "claude/builder/issue-5", "sha": "aaa"}, "base": {"ref": "main"}, "labels": [{"name": "ci"}]},
                       {"number": 7, "title": "Reviewed", "html_url": "https://x/7",
                        "head": {"ref": "fix-typo", "sha": "bbb"}, "base": {"ref": "main"}, "labels": []},
                       {"number": 8, "title": "Red", "html_url": "https://x/8",
                        "head": {"ref": "claude/builder/issue-9", "sha": "ccc"}, "base": {"ref": "main"}, "labels": []}]))
+elif path.endswith("/files?per_page=100"):
+    print(json.dumps([{"filename": ".github/workflows/ci.yml" if "/pulls/7/" in path else "src/a.py"}]))
 elif path.endswith("/status"):
     print(json.dumps({"statuses": [{"context": "pulsar/review", "state": "success"}] if "/bbb/" in path else []}))
 elif path.endswith("/check-runs"):
@@ -87,6 +89,7 @@ class StateTest(unittest.TestCase):
         # #6 has green checks and no review: it waits only for the reviewer. #7 is reviewed, #8 is red.
         self.assertEqual([(p["number"], p["review"], p["checks"], p["waits"]) for p in state["pulls"]],
                          [(6, "", "success", "review"), (7, "success", "success", ""), (8, "", "failure", "")])
+        self.assertEqual(state["merge"], {"owner_merges": [], "owner_branches": []})
         self.assertEqual(state["labels"]["ready-for-agent"], "afk")  # from meridian.toml
         self.assertEqual(state["labels"]["in-review"], "in-review")  # default: the state's own name
         self.assertEqual(state["labels"]["ready-for-human"], "needs-human")  # meridian's own default
@@ -95,6 +98,17 @@ class StateTest(unittest.TestCase):
         self.assertIn("opened #6", [run["summary"] for run in state["runs"]])
         # the report is the newest reporter message that says something, whole
         self.assertEqual(state["report"], {"written": "2026-12-18T07:00:00", "text": "Merged #4.\n\nMain is green."})
+
+
+    def test_an_approved_pull_request_on_an_owner_path_waits_for_the_owner(self):
+        policy = self.pulsar.merge_policy
+        self.pulsar.merge_policy = lambda base: {"owner_merges": [".github/"], "owner_branches": []}
+        try:
+            state = self.pulsar.project_state(self.checkout, "demo")
+        finally:
+            self.pulsar.merge_policy = policy
+        self.assertEqual([(p["number"], p["owner"], p["waits"]) for p in state["pulls"]],
+                         [(6, False, "review"), (7, True, "owner"), (8, False, "")])
 
 
 if __name__ == "__main__":

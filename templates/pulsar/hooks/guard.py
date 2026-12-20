@@ -15,6 +15,8 @@ Blocks (exit 2):
      write and all branch-protection writes are for the human
   5. in an agent session, any connector (MCP) tool call: a connector acts outside
      every rule here
+  7. a merge by the reviewer of a pull request the owner keeps: one into a branch
+     of `[merge] owner_branches`, or one that touches a path of `[merge] owner_merges`
   6. in an agent session, a command that names `api.github.com`, `GH_TOKEN` or
      `GITHUB_TOKEN`, or runs `gh auth token`: GitHub is reached through `gh` and
      `git`, never with the token directly
@@ -58,24 +60,56 @@ def matches(path, pattern):
     return path == pattern or (pattern.endswith("/") and path.startswith(pattern))
 
 
-def project_paths(root):
-    """`[protect] paths` from the default branch's config; the working copy's when there is none."""
+def project_config(root):
+    """config.toml as it is on the default branch, so a session cannot change what binds it;
+    the working copy's when the default branch has none."""
     try:
         import tomllib
     except ImportError:
-        return []
+        return {}
     text = git(root, "show", f"origin/{default_branch(root)}:.skills/pulsar/config.toml")
     if not text:
         try:
             with open(os.path.join(root, ".skills/pulsar/config.toml")) as handle:
                 text = handle.read()
         except OSError:
-            return []
+            return {}
     try:
-        paths = tomllib.loads(text).get("protect", {}).get("paths", [])
+        return tomllib.loads(text)
     except ValueError:
-        return []
-    return [p for p in paths if isinstance(p, str) and p]
+        return {}
+
+
+def strings(values):
+    return [v for v in values if isinstance(v, str) and v] if isinstance(values, list) else []
+
+
+def project_paths(root):
+    """`[protect] paths`: the files only the human changes, on top of pulsar's own."""
+    return strings(project_config(root).get("protect", {}).get("paths", []))
+
+
+def check_owner_merge(root, number):
+    """`[merge]` names what the owner merges. The reviewer approves such a pull request and
+    leaves it. Asking GitHub costs a call, so it happens only when the lists are not empty."""
+    merge = project_config(root).get("merge", {})
+    branches, paths = strings(merge.get("owner_branches", [])), strings(merge.get("owner_merges", []))
+    if not (branches or paths):
+        return
+
+    def ask(path, query):
+        result = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{number}{path}", "--jq", query],
+                                cwd=root, capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            block(f"could not read pull request #{number} to check who merges it; it stays open.")
+        return result.stdout.split("\n")
+
+    base = ask("", ".base.ref")[0].strip()
+    if base in branches:
+        block(f"'{base}' is an owner branch: the owner merges pull request #{number}. Post the status and leave it open.")
+    touched = [f for f in ask("/files?per_page=100", ".[].filename") if f and any(matches(f, p) for p in paths)]
+    if touched:
+        block(f"the owner merges pull request #{number}: it changes {', '.join(touched[:5])}. Post the status and leave it open.")
 
 
 def is_protected(root, rel_path):
@@ -146,10 +180,13 @@ def check_push(root, command, can, cwd=""):
         block("this branch changes protected files: " + ", ".join(touched))
 
 
-def check_github(command, can):
+def check_github(command, can, root="."):
     for part in re.split(r"[|;&\n]+", command):
         if re.search(r"\bgh\s+pr\s+merge\b", part) and can != "review":
             block("only the reviewer merges pull requests.")
+        merged = re.search(r"/pulls/(\d+)/merge\b", part) or re.search(r"\bgh\s+pr\s+merge\s+(?:-\S+\s+)*#?(\d+)", part)
+        if merged and can == "review":
+            check_owner_merge(root, merged.group(1))
         if can and re.search(r"\bgit\s+branch\s+(-\S*[dD]\S*|--delete)\b", part):
             names = [a for a in part.split("branch", 1)[1].split() if not a.startswith("-")]
             if any(not n.startswith(("claude/", "origin/claude/")) for n in names):
@@ -202,7 +239,7 @@ def main():
     if tool == "Bash":
         command = tool_input.get("command", "")
         check_push(root, command, can, event.get("cwd") or "")
-        check_github(command, can)
+        check_github(command, can, root)
         check_raw_api(command, can)
     else:
         check_edit(root, tool_input)

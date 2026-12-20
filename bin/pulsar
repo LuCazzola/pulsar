@@ -559,6 +559,9 @@ def sync_repo(repo_name, url):
         target = spec.get("target", "") or default_branch(base)
         if not sh("git", "rev-parse", "--verify", "--quiet", f"origin/{target}", cwd=base, check=False):
             die(f"{name}: target branch '{target}' does not exist on the remote")
+        if target in merge_policy(base)["owner_branches"]:
+            die(f"{name}: its target '{target}' is an owner branch (`[merge] owner_branches`), which no agent merges into; "
+                "give the constellation another target, or take the branch off the list")
         wanted[rid] = {"id": rid, "repo": repo_name, "url": url, "constellation": Path(name).stem,
                        "description": spec.get("description", ""), "agents": members, "loop": loop, "max_rounds": max_rounds if loop else 1,
                        "schedule": schedule, "target": target, "runs": runs}
@@ -1031,7 +1034,8 @@ def project_state(checkout, repo):
              "milestone": (i.get("milestone") or {}).get("number")}
             for i in issues if "pull_request" not in i
         ],
-        "pulls": [pull_state(checkout, p) for p in pulls],
+        "pulls": owner_marks(checkout, [pull_state(checkout, p) for p in pulls]),
+        "merge": merge_policy(checkout),
         "routines": [dict(r, last=last_meta(r["id"])) for r in routines],
         "runs": runs[:15],
         "report": latest_report(routines),
@@ -1137,7 +1141,40 @@ def cmd_waiting(args):
               "`pulsar review <pr>` reviews one now, `pulsar resume` starts the agents again")
 
 
+def path_matches(path, pattern):
+    """As in the guard: a name with no `/` is that file at any depth; a single name ending in
+    `/` is that folder at any depth; anything else is one path, or one folder, from the top."""
+    parts = path.split("/")
+    if "/" not in pattern:
+        return parts[-1] == pattern
+    if pattern.endswith("/") and "/" not in pattern[:-1]:
+        return pattern[:-1] in parts[:-1]
+    return path == pattern or (pattern.endswith("/") and path.startswith(pattern))
+
+
+def merge_policy(base):
+    """`[merge]` of the default branch's config. By default the reviewer merges every pull
+    request it approves; these two lists name what waits for the owner instead."""
+    try:
+        merge = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("merge", {})
+    except (ValueError, SystemExit):  # no config, or a clone with no default branch yet
+        merge = {}
+    return {key: [v for v in merge.get(key, []) if isinstance(v, str) and v] for key in ("owner_merges", "owner_branches")}
+
+
 def owner_marks(checkout, pulls):
+    """Mark the pull requests only the owner merges, and say what each waits for."""
+    policy = merge_policy(checkout)
+    for pull in pulls:
+        owner = pull.get("base") in policy["owner_branches"]
+        if not owner and policy["owner_merges"]:
+            try:
+                files = gh(checkout, f"repos/{{owner}}/{{repo}}/pulls/{pull['number']}/files?per_page=100") or []
+            except RuntimeError:
+                files = []
+            owner = any(path_matches(f.get("filename", ""), p) for f in files for p in policy["owner_merges"])
+        pull["owner"] = owner
+        pull["waits"] = waits_for(pull)
     return pulls
 
 

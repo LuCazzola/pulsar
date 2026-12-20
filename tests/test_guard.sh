@@ -90,4 +90,25 @@ expect 2 "push branch changing project-protected" "$(bash_event 'git push origin
 git reset -q --soft HEAD~1 && git checkout -q HEAD GOALS.md 2>/dev/null; git reset -q
 echo z >> .skills/pulsar/RULES.md && commit -am sneaky
 expect 2 "push branch changing protected" "$(bash_event 'git push origin claude/builder/issue-1')"
+# What the owner merges: [merge] on the default branch, and a stub gh that describes the pull request.
+git checkout -q -f main
+printf '[protect]\npaths = ["GOALS.md"]\n[merge]\nowner_merges = [".github/"]\nowner_branches = ["release"]\n' > .skills/pulsar/config.toml
+commit -am merge-policy && git push -q origin main
+mkdir -p "$TMP/bin"; cat > "$TMP/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *pulls/7/files*) echo "src/a.py" ;;
+  *pulls/7*) echo "main" ;;
+  *pulls/8/files*) printf 'src/a.py\n.github/workflows/ci.yml\n' ;;
+  *pulls/8*) echo "main" ;;
+  *pulls/9*) echo "release" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$TMP/bin/gh"; PATH="$TMP/bin:$PATH"
+expect 0 "reviewer merges an ordinary pull request" "$(bash_event 'gh api -X PUT repos/o/r/pulls/7/merge -f merge_method=squash')" PULSAR_CAN=review
+expect 2 "reviewer leaves a pull request on an owner path" "$(bash_event 'gh api -X PUT repos/o/r/pulls/8/merge -f merge_method=squash')" PULSAR_CAN=review
+expect 2 "reviewer leaves a pull request into an owner branch" "$(bash_event 'gh pr merge 9 --squash')" PULSAR_CAN=review
+expect 2 "a pull request that cannot be read stays open" "$(bash_event 'gh api -X PUT repos/o/r/pulls/10/merge')" PULSAR_CAN=review
+expect 0 "reviewer still posts the status on an owner pull request" "$(bash_event 'gh api repos/o/r/statuses/abc -f state=success -f context=pulsar/review')" PULSAR_CAN=review
 exit $fail

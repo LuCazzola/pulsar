@@ -36,6 +36,16 @@ verified = ""
 # Good candidates: steering files, CI workflows, test and lint configuration.
 paths = []
 
+[merge]
+# By default the reviewer merges every pull request it approves, yours included, so nothing
+# waits for you to press a button. An agent cannot change a protected file in any case: the
+# guard refuses its edit and its push. These two lists name what you merge yourself instead.
+# A pull request that touches one of these paths (same syntax as [protect] paths):
+owner_merges = []
+# No agent merges into these branches. Typical use: agents merge into "dev", the target of
+# the constellations, and you merge dev into "main" when you choose, as a release.
+owner_branches = []
+
 [report]
 # The page "<repo>:Pulsar" shows the project on a phone: report, milestones, open work,
 # constellations, last runs. After each constellation pass the runner writes the state
