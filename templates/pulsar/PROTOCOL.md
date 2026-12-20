@@ -24,9 +24,10 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
 | `in-progress` | Claimed; the branch exists | its author opens a pull request |
 | `in-review` | Pull request open | the reviewer merges or sends it back |
 | `changes-requested` | Review found problems | a `code` agent reworks the same branch |
-| `ready-for-human` | Agents are stuck, or a person must decide | the human |
+| `blocked` | Waits for another issue to close | the planner, when every blocker is closed |
+| `ready-for-human` | Needs what only the human can give | the human |
 
-Move an issue with `python3 .skills/meridian/tools/set_state.py <n> <state>`, which also applies the repository's own label names. Without meridian, set the label named after the state with `gh api` and remove the previous state's label.
+Move an issue only with `python3 .skills/meridian/tools/set_state.py <n> <state>`: it applies the repository's own label names and removes every other state label. Never set or remove a state label by hand, and never create one: a second label for one state shows the issue in two states. Without meridian, set the label named after the state with `gh api` and remove the previous state's label.
 
 **The checks.** `python3 .skills/meridian/tools/check.py --full`. Without meridian, every command under `[checks]` in `.skills/pulsar/config.toml`.
 
@@ -58,12 +59,14 @@ Move an issue with `python3 .skills/meridian/tools/set_state.py <n> <state>`, wh
 
 ## Stuck
 
-After three failed attempts at one task, when the session's stop time is near and the task is not done, or when a task needs something outside the sandbox (a secret, a host the network blocks, a write outside the working copy, a decision the milestone does not settle, a change to a protected file), stop working on it:
+Nobody answers during your session, and the human's attention is the scarcest thing here. So a task that cannot go on takes one of four ways. Take the first that fits.
 
-1. Push what you have, if you push code.
-2. Comment on the issue: what you tried, the exact failing output, your best guess at the cause.
-3. Move the issue to `ready-for-human`, with the question or the blocker as the comment, written as `.skills/pulsar/WRITING.md` says: the human reads this one. Start it with the header line of `.skills/pulsar/RECORD.md`, as every comment of yours starts: you and the human write under the same GitHub account, and that line is how the next session tells your comments from the human's answer.
-4. Go to step 3 of "Every session".
+1. **You can decide it.** A requirement that is unclear, a scope question (split or keep, now or later), a design choice the milestone does not settle: decide, and take the choice that is easiest to undo. Write the decision and its reason in the issue, under "Decisions", and go on. This is not a question for the human.
+2. **Another issue removes the blocker.** A missing tool, missing data, a failing check, a bug elsewhere: find the open issue for it, or file one as the ticket rules say. Then move your issue to `blocked`: `python3 .skills/meridian/tools/set_state.py <n> blocked --blocked-by <m>`. Without meridian, comment `Blocked by #<m>.` and set the label `blocked`. Push what you have and take other work.
+3. **Only the human can give it.** An account or a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Move the issue to `ready-for-human` with one question, written as `.skills/pulsar/WRITING.md` says: what you need, why, and what you will do with each answer. Start it with the header line of `.skills/pulsar/RECORD.md`, as every comment of yours starts: you and the human write under the same GitHub account, and that line is how the next session tells your comments from the human's answer.
+4. **You tried and failed.** Three failed attempts at one task: push what you have, comment what you tried, the exact failing output and your best guess at the cause, and move the issue to `ready-for-human`. When only the session's stop time is near, leave the issue `in-progress` with that comment: the next session goes on from the branch.
+
+In every case, then go to step 3 of "Every session".
 
 ## Boundaries
 

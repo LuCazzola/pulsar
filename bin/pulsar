@@ -739,7 +739,7 @@ def gh(checkout, path, method="GET", data=None):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-WORK_STATES = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "ready-for-human"]
+WORK_STATES = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"]
 
 
 def state_labels(checkout):

@@ -34,7 +34,7 @@ Done when the brief leaves no design choice to the implementer. "Update the pars
 
 Start one goldfish. Its whole task: "Read `.pulsar-run/brief-<issue>.md` and the code it names. Change nothing. You are the engineer who must write this code now. List each place where you would have to decide something the brief does not say, or where the brief contradicts the code. Mark each: blocker, major or nit."
 
-Fix every blocker and major in the brief. A changed brief gets a new readiness goldfish, not the same one: it now remembers the old brief. Two rounds at most; what is still open after that is a question for "Stuck".
+Fix every blocker and major in the brief. A changed brief gets a new readiness goldfish, not the same one: it now remembers the old brief. Two rounds at most; what is still open after that you decide yourself, as "Stuck" in the protocol says, and write under "Decisions".
 
 ## 3. Builder goldfish
 
