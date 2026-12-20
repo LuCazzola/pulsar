@@ -8,7 +8,7 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
    Done when you can name the work you will take and why it is next.
 2. **Work.** Follow the loop in your agent file, one task at a time.
 3. **Record.** On every issue or pull request you touched, post a comment in the format of `.skills/pulsar/RECORD.md`.
-4. **Continue or stop.** Take another task while you are under both `max_tasks` and `max_minutes`. Otherwise end the session with a three-line summary: write it to `.pulsar-run/report.md`, then give the same text as your last message. The runner takes the report from the file, so a message you send afterwards (an answer to a hook, for one) does not replace it. When you found no work, the first line is exactly `nothing to do`.
+4. **Continue or stop.** Take another task while you are under both `max_tasks` and `max_minutes`. Otherwise end the session with a three-line summary: write it to `.pulsar-run/report.md`, then give the same text as your last message. The runner takes the report from the file, so a message you send afterwards (an answer to a hook, for one) does not replace it. When you found no work, the first line is exactly `nothing to do`. When you could not work at all (no GitHub login, a git that fails, a setup that did not build, a tool the sandbox hides), the first line is `blocked: <the reason, with the exact error>`: never report such a session as work done, and never as `nothing to do`.
 
 ## Shared conventions
 

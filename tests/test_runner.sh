@@ -74,6 +74,8 @@ printf 'Opened #12 for issue 7.\nLeft: nothing.\n' > "$TMP/write-report"; $R run
 ok "the report comes from the file, not the last message" '$R logs demo-builder -n 1 | grep -q "Opened #12 for issue 7." && ! $R logs demo-builder -n 1 | grep -q "No docs need updating"'
 $R run demo-builder >/dev/null 2>&1
 ok "without the file the last message is the report" '$R logs demo-builder -n 1 | grep -Eq "did the thing|nothing to do" && ! $R logs demo-builder -n 1 | grep -q "Opened #12"'
+printf 'blocked: gh has no login (HTTP 401).\n' > "$TMP/write-report"; out="$($R run demo-builder 2>&1)"; : > "$TMP/write-report"
+ok "a session that could not work is blocked, not success" 'echo "$out" | grep -q "demo-builder: blocked" && $R list | grep -q "demo-builder.*last: blocked"'
 ok "role reaches the guard"        'grep -qx "code" "$TMP/can"'
 ok "an agent session gets no connectors" 'grep -qx "false" "$TMP/connectors"'
 mkdir -p "$PULSAR_CONFIG" && echo 'GH_TOKEN="shared"' > "$PULSAR_CONFIG/demo.env" && echo "GH_TOKEN=reviewer-only" > "$PULSAR_CONFIG/demo.review.env"

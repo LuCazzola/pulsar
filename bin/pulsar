@@ -388,7 +388,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     report = report_file.read_text().strip() if report_file.is_file() else ""
     report = report or (out.get("result") or "").strip()
     (run_dir / "report.md").write_text(report + "\n")
-    return finish("error" if failed else "success", exit_code=result.returncode,
+    # A session that could not work says so in its first line (`blocked: <why>`). It is not a
+    # success: nothing was done, and the reason is something a person or another issue removes.
+    blocked = not failed and report.lower().startswith("blocked:")
+    return finish("error" if failed else "blocked" if blocked else "success", exit_code=result.returncode,
                   session_id=out.get("session_id") or session_id, cost_usd=out.get("total_cost_usd"),
                   summary=report[:500])
 
@@ -564,6 +567,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     `max_rounds`. `info` says which run this is. Returns (worked, failed, paused)."""
     started = dt.datetime.now()
     worked = failed = False
+    blocked = []
     lines, sessions = [], []
     info = dict(info or {}, started=started.isoformat(timespec="seconds"))
     set_active(routine["id"], **info)
@@ -587,7 +591,9 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
                 return worked, failed, True
             if meta["outcome"] == "busy":  # another constellation runs this agent now: not a fault
                 continue
-            if meta["outcome"] != "success":
+            if meta["outcome"] == "blocked":  # could not work: no fault to retry, no work found
+                blocked.append(f"{step['agent']}: {first_line}")
+            elif meta["outcome"] != "success":
                 failed = True
             elif not first_line.lower().startswith("nothing to do"):
                 worked = found_work = True
@@ -601,13 +607,17 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     (record / "meta.json").write_text(json.dumps({
         "id": routine["id"], "started": started.isoformat(timespec="seconds"),
         "ended": dt.datetime.now().isoformat(timespec="seconds"),
-        "outcome": "error" if failed else "success", "summary": "\n".join(lines),
+        "outcome": "error" if failed else "blocked" if blocked else "success", "summary": "\n".join(lines),
         "run": {k: v for k, v in info.items() if k != "started"}, "sessions": sessions,
         "cost_usd": round(sum(s["cost_usd"] or 0 for s in sessions), 2)}, indent=2) + "\n")
     if info.get("mode") != "restless":  # a restless run stays active between its passes
         active_file(routine["id"]).unlink(missing_ok=True)
     publish_state(routine["repo"])
+    LAST_BLOCKED[:] = blocked
     return worked, failed, False
+
+
+LAST_BLOCKED = []  # the blocked sessions of the pass that just ended, as "agent: reason"
 
 
 def fresh(routine):
@@ -661,7 +671,7 @@ def cmd_run(args):
         sys.exit(1 if failed else 0)
     meta = do_run(routine)
     print(f"{args.id}: {meta['outcome']}")
-    sys.exit(0 if meta["outcome"] in ("success", "paused") else 1)
+    sys.exit(0 if meta["outcome"] in ("success", "paused", "blocked") else 1)
 
 
 def cmd_restless(args):
@@ -723,6 +733,9 @@ def cmd_restless(args):
                 break
             print(f"pass {cycle} had only failures: waiting {wait // 60} min before the next", flush=True)
             time.sleep(wait)
+        elif LAST_BLOCKED:
+            print("restless stopped: " + "; ".join(LAST_BLOCKED))
+            return
         else:
             print("restless stopped: every agent reports nothing to do")
             return
