@@ -20,7 +20,9 @@ if method != "GET":
     print("{}")
 elif "/milestones" in path:
     print(json.dumps([{"number": 1, "title": "Login <b>", "description": "Users can log in", "due_on": None,
-                       "state": "open", "open_issues": 1, "closed_issues": 1, "html_url": "https://x/m/1"}]))
+                       "state": "open", "open_issues": 1, "closed_issues": 1, "html_url": "https://x/m/1"},
+                      {"number": 2, "title": "Issueless", "description": "", "due_on": None,
+                       "state": "open", "open_issues": 4, "closed_issues": 9, "html_url": "https://x/m/2"}]))
 elif "/issues" in path:
     print(json.dumps([
         {"number": 5, "title": "Add form", "html_url": "https://x/5", "labels": [{"name": "afk"}], "milestone": {"number": 1}},
@@ -83,6 +85,7 @@ class StateTest(unittest.TestCase):
         state = self.pulsar.project_state(self.checkout, "demo")
         self.assertEqual(state["repo"], "demo")
         self.assertEqual(state["milestones"][0]["closed_issues"], 1)
+        self.assertEqual([m["bucket"] for m in state["milestones"]], [False, True])
         self.assertEqual([i["number"] for i in state["issues"]], [5])  # pull requests are filtered out
         self.assertEqual(state["issues"][0]["milestone"], 1)
         self.assertEqual(state["pulls"][0]["labels"], ["ci"])

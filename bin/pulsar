@@ -977,6 +977,7 @@ def pull_state(checkout, p):
     return pull
 
 
+BUCKET = "Issueless"  # the milestone that holds every open issue no other milestone claims
 REVIEW = "pulsar/review"  # the commit status that lets a pull request merge
 
 
@@ -1024,8 +1025,9 @@ def project_state(checkout, repo):
         "paused": pause_flag(repo).exists(),
         "labels": state_labels(checkout),
         "milestones": [
-            {k: m.get(k) for k in ("number", "title", "description", "due_on", "state",
-                                   "open_issues", "closed_issues", "html_url")}
+            dict({k: m.get(k) for k in ("number", "title", "description", "due_on", "state",
+                                        "open_issues", "closed_issues", "html_url")},
+                 bucket=(m.get("title") or "").strip().lower() == BUCKET.lower())
             for m in milestones
         ],
         "issues": [

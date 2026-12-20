@@ -97,6 +97,14 @@ Creating the page needs tools to publish an artifact. Without them, say that the
 
 ## 7. Milestones
 
+First the milestone `Issueless`, in every repository: it holds every open issue no other milestone claims, it is never closed, and the planner works through it after the dated milestones. Create it when it is missing, with no due date:
+
+```bash
+gh api "repos/{owner}/{repo}/milestones" -f title="Issueless" -f description="Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; the planner fills it, questions its oldest issues against the code, and moves an issue out when another milestone needs it."
+```
+
+Tell the user what it does to existing issues: the planner puts each open issue of theirs that has no milestone into it, and closes the ones the code has overtaken, each with its evidence.
+
 Write each milestone from the interview as `${CLAUDE_PLUGIN_ROOT}/skills/milestone/SKILL.md` describes: the same interview, description and command. The planner writes the tasks on its first run. Later milestones come from `/pulsar:milestone`.
 
 ## 8. Commit and hand over

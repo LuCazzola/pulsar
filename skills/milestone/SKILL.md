@@ -19,6 +19,8 @@ Read what the repository can tell you, so that you ask the user only for decisio
 - the open and closed milestones with their issues: `gh api "repos/{owner}/{repo}/milestones?state=all"`
 - `.skills/pulsar/RULES.md`, and `.skills/meridian/` and `docs/parallax/` when they exist
 
+The milestone `Issueless` is pulsar's own: it holds the open issues no other milestone claims. Never edit, close or date it here, and never write a second one.
+
 A fact you can look up is never a question. With a number as the request, read that milestone and interview only for what it lacks.
 
 ## 2. Interview

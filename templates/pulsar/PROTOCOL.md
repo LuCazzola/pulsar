@@ -14,6 +14,8 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
 
 **Priority.** Milestones are ordered by due date, earliest first, then by number. Within a milestone, lowest issue number first. A verified `Prio:CRITICAL` issue comes before all milestone work.
 
+**The milestone `Issueless`.** It holds every open issue that no other milestone claims, and its name is its goal: no open issue left. It is always open, never closed, and it comes after every other milestone whatever its date. Its issues are taken when the other milestones have no ready task, or when one of them is needed by a task of another milestone; inside it, the meridian priority orders the work (`CRITICAL`, `HIGH`, `WANTED`, `MINOR`).
+
 **Development rules.** When `.skills/meridian/meridian.toml` exists, `.skills/meridian/RULES.md` is how this repository is developed and `.skills/meridian/tickets/README.md` is how issues are tracked; both bind you. Pulsar adds only what an unattended session needs on top.
 
 **Work states.** An issue carries one state at a time, as a label:
