@@ -40,6 +40,7 @@ KEEP_RUN_DIRS = 3
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
 GRACE_MINUTES = 5
 # Waits after a failed session in restless mode, in seconds: a spent usage limit comes back with time.
+FETCH_RETRIES = [int(s) for s in os.environ.get("PULSAR_FETCH_RETRIES", "2,5").split(",") if s]  # waits, in seconds
 BACKOFF = [int(s) for s in os.environ.get("PULSAR_BACKOFF", "300,600,900").split(",")]
 
 
@@ -139,12 +140,22 @@ def pause_flag(repo):
 # --- repositories ---------------------------------------------------------
 
 def base_clone(repo_name, url):
-    """A cache clone per repository, fetched before each use."""
+    """A cache clone per repository, fetched before each use. A run, a sync and a publish can
+    reach it at the same moment, and two fetches of one clone fail on a locked ref: each takes
+    the clone's lock for its fetch, and a fetch that still fails is tried again."""
+    import time
     base = STATE / "repos" / repo_name / "base"
-    if not base.exists():
-        base.parent.mkdir(parents=True, exist_ok=True)
-        sh("git", "clone", "--quiet", url, str(base))
-    else:
+    base.parent.mkdir(parents=True, exist_ok=True)
+    with open(base.parent / "fetch.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not base.exists():
+            sh("git", "clone", "--quiet", url, str(base))
+            return base
+        for wait in FETCH_RETRIES:
+            result = subprocess.run(["git", "fetch", "--quiet", "--prune", "origin"], cwd=base, capture_output=True, text=True)
+            if result.returncode == 0:
+                return base
+            time.sleep(wait)
         sh("git", "fetch", "--quiet", "--prune", "origin", cwd=base)
     return base
 

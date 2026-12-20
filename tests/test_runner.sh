@@ -100,6 +100,11 @@ out="$(PULSAR_BACKOFF=1 $R restless morning-report --repo demo --hours 1 2>&1)"
 ok "a cut session is resumed, not restarted" 'grep -q -- "--resume" "$TMP/args.first" && grep -q "cut off before it finished" "$TMP/args.first" && [ "$(cat "$TMP/cwd.first")" = "$(cat "$TMP/cwd.limit")" ]'
 ok "restless waits out a failed session" 'echo "$out" | grep -q "only failures: waiting" && echo "$out" | grep -q "pass 2 reporter *success"'
 
+# A fetch that fails once (another fetch holds a ref) is tried again.
+REAL_GIT="$(command -v git)"; printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] && [ -e "$STUB_OUT/fetch-fails" ]; then rm "$STUB_OUT/fetch-fails"; echo "error: cannot lock ref" >&2; exit 1; fi\nexec %s "$@"\n' "$REAL_GIT" > "$TMP/bin/git"; chmod +x "$TMP/bin/git"
+touch "$TMP/fetch-fails"; out="$(PULSAR_FETCH_RETRIES=0 $R sync . 2>&1)"
+ok "a fetch that fails once is tried again" 'echo "$out" | grep -q "unchanged .*demo-builder" && [ ! -e "$TMP/fetch-fails" ]'
+rm "$TMP/bin/git"
 ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
