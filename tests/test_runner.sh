@@ -3,7 +3,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
-export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1
+export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_CONFIG="$TMP/config"
 R="python3 $ROOT/bin/pulsar"
 fail=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -15,6 +15,7 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUB_OUT/args"; pwd > "$STUB_OUT/cwd"
 echo "${ANTHROPIC_API_KEY:-unset}" > "$STUB_OUT/key"; echo "${PULSAR_CAN:-unset}" > "$STUB_OUT/can"
+echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "${GH_TOKEN:-unset}" > "$STUB_OUT/token.${PULSAR_CAN:-none}"
 n=$(( $(cat "$STUB_OUT/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_OUT/calls"
 if [ $n -ge 5 ]; then msg="nothing to do"; else msg="did the thing"; fi
 echo "{\"result\":\"$msg\",\"session_id\":\"abc-123\",\"total_cost_usd\":0.1,\"is_error\":false}"
@@ -60,6 +61,12 @@ ok "logs show the session id"       '$R logs demo-builder | grep -q "success .*s
 ok "list shows the last result"     '$R list | grep -q "demo-builder.*last: success"'
 
 ok "role reaches the guard"         'grep -qx "code" "$TMP/can"'
+ok "an agent session gets no connectors" 'grep -qx "false" "$TMP/connectors"'
+mkdir -p "$PULSAR_CONFIG" && echo 'GH_TOKEN="shared"' > "$PULSAR_CONFIG/demo.env" && echo "GH_TOKEN=reviewer-only" > "$PULSAR_CONFIG/demo.review.env"
+$R run demo-builder >/dev/null 2>&1; $R run demo-reviewer >/dev/null 2>&1
+ok "the repository's token reaches a session" 'grep -qx "shared" "$TMP/token.code"'
+ok "a role's own token file wins"   'grep -qx "reviewer-only" "$TMP/token.review"'
+rm -r "$PULSAR_CONFIG"
 ok "sync registers agents and constellations" '[ "$($R list | wc -l)" -eq 10 ]'
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a constellation runs its agents in order" '[ "$(echo "$out" | head -3 | cut -d" " -f1 | tr "\n" " ")" = "planner builder reviewer " ]'
@@ -96,7 +103,9 @@ ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 sed -i 's|^sheet = ""|sheet = "https://claude.ai/artifact/SHEET1"|' .skills/pulsar/config.toml && commit -am sheet && git push -q origin main
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"
 ok "publish hands the state to a sheet" '$R publish | grep -q "published to the sheet" && grep -q "SHEET1" "$TMP/args.sheet" && grep -qx "opus" "$TMP/args.sheet"'
+ok "the session that writes the sheet keeps its connectors" 'grep -qx "unset" "$TMP/connectors.sheet"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "
 import json,hashlib,sys
 rows=json.load(open(sys.argv[1])); pieces=[r[0][1:] for r in rows[2:] if r[0]]; text=\"\".join(pieces)

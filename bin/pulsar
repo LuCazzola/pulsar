@@ -35,6 +35,7 @@ STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar
 UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
 USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
 INSTALLED = STATE / "bin" / "pulsar"
+SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the token files
 KEEP_RUN_DIRS = 3
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
 GRACE_MINUTES = 5
@@ -179,6 +180,11 @@ def parse_agent(text):
 
 # --- running --------------------------------------------------------------
 
+def token_files(repo, role):
+    """The files a session's token comes from, in the order they are read."""
+    return [SECRETS / f"{repo}.env", SECRETS / f"{repo}.{role}.env"]
+
+
 def run_dirs(rid):
     return sorted(p for p in (STATE / "runs" / rid).glob("*") if p.is_dir())
 
@@ -253,12 +259,18 @@ def do_run(routine, extra_prompt="", deadline=None):
     env["PULSAR_AGENT"] = routine.get("agent", "")
     env["PULSAR_CAN"] = routine.get("can", "code")
     env["PULSAR_TARGET"] = routine.get("target", "")
-    env_file = Path.home() / ".config/pulsar" / f"{routine['repo']}.env"
-    if env_file.exists():
-        for line in env_file.read_text().splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                key, value = line.split("=", 1)
-                env[key.strip()] = value.strip().strip("\"'")
+    # An agent session gets no claude.ai connector (mail, files, GitHub...): on a public
+    # repository anyone can write the issue text an agent reads, and a connector acts outside
+    # the repository's rules. The session that writes the page's sheet keeps its connectors.
+    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+    # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
+    # after it, so each role can hold a token with only the permissions that role needs.
+    for env_file in token_files(routine["repo"], env["PULSAR_CAN"]):
+        if env_file.exists():
+            for line in env_file.read_text().splitlines():
+                if "=" in line and not line.lstrip().startswith("#"):
+                    key, value = line.split("=", 1)
+                    env[key.strip()] = value.strip().strip("\"'")
 
     environment = config.get("environment", {})
     setup = environment.get("setup")
