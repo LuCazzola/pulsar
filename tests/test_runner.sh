@@ -18,6 +18,7 @@ echo "${ANTHROPIC_API_KEY:-unset}" > "$STUB_OUT/key"; echo "${PULSAR_CAN:-unset}
 echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "${GH_TOKEN:-unset}" > "$STUB_OUT/token.${PULSAR_CAN:-none}"
 n=$(( $(cat "$STUB_OUT/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_OUT/calls"
 if [ $n -ge 5 ]; then msg="nothing to do"; else msg="did the thing"; fi
+if [ -s "$STUB_OUT/write-report" ]; then cat "$STUB_OUT/write-report" > .pulsar-run/report.md; msg="No docs need updating."; fi
 echo "{\"result\":\"$msg\",\"session_id\":\"abc-123\",\"total_cost_usd\":0.1,\"is_error\":false}"
 EOF
 chmod +x "$TMP/bin/claude"
@@ -68,7 +69,12 @@ ok "API key is removed"             'grep -qx unset "$TMP/key"'
 ok "logs show the session id"       '$R logs demo-builder | grep -q "success .*session abc-123"'
 ok "list shows the last result"     '$R list | grep -q "demo-builder.*last: success"'
 
-ok "role reaches the guard"         'grep -qx "code" "$TMP/can"'
+ok "a session gets a folder git ignores" '[ -d "$(cat "$TMP/cwd")/.pulsar-run" ] && [ -z "$(git -C "$(cat "$TMP/cwd")" status --porcelain)" ]'
+printf 'Opened #12 for issue 7.\nLeft: nothing.\n' > "$TMP/write-report"; $R run demo-builder >/dev/null 2>&1; : > "$TMP/write-report"
+ok "the report comes from the file, not the last message" '$R logs demo-builder -n 1 | grep -q "Opened #12 for issue 7." && ! $R logs demo-builder -n 1 | grep -q "No docs need updating"'
+$R run demo-builder >/dev/null 2>&1
+ok "without the file the last message is the report" '$R logs demo-builder -n 1 | grep -Eq "did the thing|nothing to do" && ! $R logs demo-builder -n 1 | grep -q "Opened #12"'
+ok "role reaches the guard"        'grep -qx "code" "$TMP/can"'
 ok "an agent session gets no connectors" 'grep -qx "false" "$TMP/connectors"'
 mkdir -p "$PULSAR_CONFIG" && echo 'GH_TOKEN="shared"' > "$PULSAR_CONFIG/demo.env" && echo "GH_TOKEN=reviewer-only" > "$PULSAR_CONFIG/demo.review.env"
 $R run demo-builder >/dev/null 2>&1; $R run demo-reviewer >/dev/null 2>&1

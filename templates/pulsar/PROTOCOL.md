@@ -8,7 +8,7 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
    Done when you can name the work you will take and why it is next.
 2. **Work.** Follow the loop in your agent file, one task at a time.
 3. **Record.** On every issue or pull request you touched, post a comment in the format of `.skills/pulsar/RECORD.md`.
-4. **Continue or stop.** Take another task while you are under both `max_tasks` and `max_minutes`. Otherwise end the session with a three-line summary. When you found no work, the first line is exactly `nothing to do`.
+4. **Continue or stop.** Take another task while you are under both `max_tasks` and `max_minutes`. Otherwise end the session with a three-line summary: write it to `.pulsar-run/report.md`, then give the same text as your last message. The runner takes the report from the file, so a message you send afterwards (an answer to a hook, for one) does not replace it. When you found no work, the first line is exactly `nothing to do`.
 
 ## Shared conventions
 
@@ -44,7 +44,9 @@ Move an issue with `python3 .skills/meridian/tools/set_state.py <n> <state>`, wh
 
 **Docs.** When `docs/parallax/parallax.toml` exists, start from `docs/parallax/pages/index.md`, and update the docs in the same pull request as the code.
 
-**GitHub calls.** Use `gh api` (REST) for your own calls. Text longer than a line goes in a file in the working copy, passed with `--input` or `-F body=@file` and left uncommitted. Write no `@` mention anywhere: it notifies a person.
+**Your own files.** `.pulsar-run/` in the working copy is yours for this session: notes, briefs, the text of a comment, the report. Git ignores it, so nothing in it is committed or counted as a change. Write such a file nowhere else in the working copy.
+
+**GitHub calls.** Use `gh api` (REST) for your own calls. Text longer than a line goes in a file under `.pulsar-run/`, passed with `--input` or `-F body=@file`. Write no `@` mention anywhere: it notifies a person.
 
 **Commits.** Add each file by name. The working copy can hold files that are not yours.
 

@@ -38,6 +38,7 @@ USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
 INSTALLED = STATE / "bin" / "pulsar"
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the token files
 KEEP_RUN_DIRS = 3
+SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's notes, and its report
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
 GRACE_MINUTES = 5
 # Waits after a failed session in restless mode, in seconds: a spent usage limit comes back with time.
@@ -278,6 +279,16 @@ def do_run(routine, extra_prompt="", deadline=None):
         base = base_clone(routine["repo"], routine["url"])
         sh("git", "clone", "--quiet", "--reference-if-able", str(base), "--dissociate", routine["url"], str(work))
     meta["resumed"] = bool(resume)
+    # A folder for the session's own notes that git never sees, and the file its report goes in.
+    # The last message alone is not the report: a hook that speaks last would replace it.
+    scratch = work / SCRATCH
+    scratch.mkdir(exist_ok=True)
+    exclude = work / ".git/info/exclude"
+    if exclude.parent.is_dir() and f"{SCRATCH}/" not in (exclude.read_text() if exclude.exists() else ""):
+        with open(exclude, "a") as handle:
+            handle.write(f"{SCRATCH}/\n")
+    report_file = scratch / "report.md"
+    report_file.unlink(missing_ok=True)
 
     config = {}
     config_file = work / ".skills/pulsar/config.toml"
@@ -371,9 +382,12 @@ def do_run(routine, extra_prompt="", deadline=None):
         # A resumed session that does not even start cannot be taken up again: start fresh next time.
         return finish("error", exit_code=result.returncode, summary=reason, lost=bool(resume))
     failed = result.returncode != 0 or out.get("is_error")
+    report = report_file.read_text().strip() if report_file.is_file() else ""
+    report = report or (out.get("result") or "").strip()
+    (run_dir / "report.md").write_text(report + "\n")
     return finish("error" if failed else "success", exit_code=result.returncode,
                   session_id=out.get("session_id") or session_id, cost_usd=out.get("total_cost_usd"),
-                  summary=(out.get("result") or "")[:500])
+                  summary=report[:500])
 
 
 # --- commands -------------------------------------------------------------
@@ -746,7 +760,10 @@ def latest_report(routines):
         for run in reversed(run_dirs(routine["id"])):
             try:
                 meta = json.loads((run / "meta.json").read_text())
-                text = (json.loads((run / "result.json").read_text()).get("result") or "").strip()
+                if (run / "report.md").is_file():
+                    text = (run / "report.md").read_text().strip()
+                else:  # a record written before the report had its own file
+                    text = (json.loads((run / "result.json").read_text()).get("result") or "").strip()
             except (OSError, ValueError):
                 continue
             if meta.get("outcome") == "success" and text and not text.lower().startswith("nothing to do"):
