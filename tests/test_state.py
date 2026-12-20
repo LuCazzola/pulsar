@@ -78,6 +78,8 @@ class StateTest(unittest.TestCase):
         self.assertEqual(state["pulls"][0]["labels"], ["ci"])
         self.assertEqual(state["labels"]["ready-for-agent"], "afk")  # from meridian.toml
         self.assertEqual(state["labels"]["in-review"], "in-review")  # default: the state's own name
+        self.assertEqual(state["labels"]["ready-for-human"], "needs-human")  # meridian's own default
+        self.assertEqual(state["labels"]["blocked"], "blocked")
         self.assertEqual(state["routines"][0]["last"]["outcome"], "success")
         self.assertIn("opened #6", [run["summary"] for run in state["runs"]])
         # the report is the newest reporter message that says something, whole

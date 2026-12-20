@@ -742,13 +742,17 @@ def gh(checkout, path, method="GET", data=None):
 WORK_STATES = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"]
 
 
+# The label meridian gives a state when its `[labels]` table does not name one.
+MERIDIAN_DEFAULTS = {"ready-for-human": "needs-human"}
+
+
 def state_labels(checkout):
     """Work state -> label string: meridian's mapping when the repository has one."""
-    labels = {}
     config_file = Path(checkout) / ".skills/meridian/meridian.toml"
-    if config_file.exists():
-        labels = tomllib.loads(config_file.read_text()).get("labels", {})
-    return {state: labels.get(state, state) for state in WORK_STATES}
+    if not config_file.exists():
+        return {state: state for state in WORK_STATES}
+    labels = tomllib.loads(config_file.read_text()).get("labels", {})
+    return {state: labels.get(state) or MERIDIAN_DEFAULTS.get(state, state) for state in WORK_STATES}
 
 
 def latest_report(routines):
