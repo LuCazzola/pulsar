@@ -77,8 +77,10 @@ Leave out a section that has nothing in it. Show the user the title, the descrip
 ## 5. Create it
 
 ```bash
-gh api "repos/{owner}/{repo}/milestones" -f title="<title>" -f description="<description>" -f due_on="<YYYY-MM-DD>T00:00:00Z"
+gh api "repos/{owner}/{repo}/milestones" -f title="<title>" -f description="<description>" -f due_on="<YYYY-MM-DD>T12:00:00Z"
 ```
+
+Send noon, never midnight: GitHub stores `T00:00:00Z` as the day before.
 
 To edit, send the same fields with `-X PATCH` to `repos/{owner}/{repo}/milestones/<number>`. An edit to a milestone the agents already work on does not change its existing issues: say so, and name the open issues that the edit makes wrong.
 
