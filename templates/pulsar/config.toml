@@ -24,6 +24,8 @@ allowed_domains = ["github.com", "api.github.com"]
 # deny_read = ["~"]
 # allow_read = ["~/.cache/uv", "~/.gitconfig"]
 # allow_write = ["~/.cache/uv"]
+# Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
+# other projects run what is in it. Point such a tool at a folder in the working copy.
 # Filled in by /pulsar:init. `pulsar sync` refuses to schedule while this is empty.
 verified = ""
 

@@ -63,6 +63,13 @@ Done when `echo '{"tool_name":"Edit","tool_input":{"file_path":".skills/pulsar/R
 
 On a public repository, where issues can hold text written by anyone, also set `deny_read = ["~"]` under `[sandbox]` and open only what the build needs with `allow_read` and `allow_write`.
 
+What to open, and what to keep shut:
+
+- **A cache is fine** (`~/.cache/uv`, `~/.cache/pip`, `~/.npm`): it holds downloads, and a wrong entry costs a download.
+- **A folder of installed tools is not** (`~/.local/share/uv/tools`, `~/.local/bin`, a global `node_modules`): other projects run what is in it, outside any sandbox. When a check wants to write there, point the tool at a folder inside the working copy instead: for uv, `UV_TOOL_DIR="$PWD/<a git-ignored folder>"` in the check command or the setup.
+- **The working copy needs nothing:** each session runs in its own clone, which stands alone. Do not open pulsar's own folder (`~/.local/share/pulsar`).
+- Run every check command once inside the sandbox before you call it verified. A check that needs a path the sandbox hides fails at night, and the session reports it as a blocker.
+
 Agents run on this machine as headless sessions in auto mode. Every item must pass before the sandbox counts as verified. Show the user the list with a pass or fail for each.
 
 1. **Runner.** Run `pulsar install`. `claude`, `git`, `gh`, `bwrap` and `socat` are on the PATH, and `loginctl show-user "$USER" -p Linger` says `yes` (otherwise timers stop when the user logs out; the fix is `loginctl enable-linger`).
