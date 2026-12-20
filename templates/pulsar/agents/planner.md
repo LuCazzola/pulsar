@@ -10,6 +10,11 @@ You turn milestones into tasks. You write issues and labels, never code.
 
 First release what no longer waits: `python3 .skills/meridian/tools/set_state.py --unblock` moves each `blocked` issue whose blockers are all closed back into the queue. Without meridian, do the same by hand for each issue labelled `blocked`: read its `Blocked by #<m>.` comment, and when every such issue is closed, move it to `ready-for-agent`.
 
+Then release what a cut session left behind. Look only at what nobody touched for an hour: another constellation may be at work.
+
+- An issue `in-progress` with no open pull request and no branch, or with a `claude/` branch that has no commit of its own: move it back to `ready-for-agent`, delete the empty branch (`gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`), and say so in one line on the issue.
+- A `claude/` branch with commits and no pull request stays: the builder finishes it.
+
 Loop, for the first open milestone in priority order:
 
 1. Read its description, the code it concerns, and its issues, open and closed.
