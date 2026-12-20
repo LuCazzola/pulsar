@@ -984,6 +984,40 @@ def pull_state(checkout, p):
     return pull
 
 
+RUNS_SHOWN = 12  # the runs of each constellation, and of the repository, that reach the page
+
+
+def next_start(routine):
+    """When the routine's timer fires next, as systemd says it; "" without a timer."""
+    if not (USE_SYSTEMCTL and routine.get("schedule") and routine.get("enabled", True)):
+        return ""
+    answer = subprocess.run(["systemctl", "--user", "show", f"pulsar-{routine['id']}.timer",
+                             "-p", "NextElapseUSecRealtime", "--value"], capture_output=True, text=True)
+    return answer.stdout.strip() if answer.returncode == 0 else ""
+
+
+def active_now(routine):
+    """What a constellation is doing at this moment (which run of how many, or a restless run
+    and its end), or None. A note left by a run that died is told by its free lock."""
+    note = active_file(routine["id"])
+    if not note.exists():
+        return None
+    lock_path = STATE / "locks" / f"{routine['id']}.lock"
+    try:
+        with open(lock_path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        note.unlink(missing_ok=True)  # nobody holds the constellation: the note is stale
+        return None
+    except BlockingIOError:
+        pass
+    except OSError:
+        return None
+    try:
+        return json.loads(note.read_text())
+    except ValueError:
+        return None
+
+
 BUCKET = "Issueless"  # the milestone that holds every open issue no other milestone claims
 REVIEW = "pulsar/review"  # the commit status that lets a pull request merge
 
@@ -1020,13 +1054,22 @@ def project_state(checkout, repo):
     issues = gh(checkout, f"{base}/issues?state=open&per_page=100")
     pulls = gh(checkout, f"{base}/pulls?state=open&per_page=100")
     routines = all_routines(repo)
-    runs = []
+    # A run of a constellation is one entry, with its agents' sessions inside it. A session
+    # somebody started by hand (`pulsar run <agent>`, `pulsar review`) is listed apart.
+    runs, sessions = [], []
     for routine in routines:
-        for run in run_dirs(routine["id"])[-10:]:
+        for run in run_dirs(routine["id"])[-RUNS_SHOWN:]:
             meta_file = run / "meta.json"
-            if meta_file.exists():
-                runs.append(json.loads(meta_file.read_text()))
+            if not meta_file.exists():
+                continue
+            meta = json.loads(meta_file.read_text())
+            if routine.get("constellation"):
+                runs.append(meta)
+            elif not meta.get("by"):
+                sessions.append({k: meta.get(k) for k in ("id", "started", "ended", "outcome", "summary", "cost_usd")})
     runs.sort(key=lambda m: m["started"], reverse=True)
+    sessions.sort(key=lambda m: m["started"], reverse=True)
+    budget = budget_of({"repo": repo}) if (STATE / "repos" / repo / "base").is_dir() else {}
     return {
         "repo": repo,
         "paused": pause_flag(repo).exists(),
@@ -1045,8 +1088,10 @@ def project_state(checkout, repo):
         ],
         "pulls": owner_marks(checkout, [pull_state(checkout, p) for p in pulls]),
         "merge": merge_policy(checkout),
-        "routines": [dict(r, last=last_meta(r["id"])) for r in routines],
-        "runs": runs[:15],
+        "routines": [dict(r, last=last_meta(r["id"]), next=next_start(r), active=active_now(r)) for r in routines],
+        "runs": runs[:RUNS_SHOWN],
+        "sessions": sessions[:8],
+        "cost": {"today_usd": spent_today(repo), "daily_usd": budget.get("daily_usd"), "run_usd": budget.get("run_usd")},
         "report": latest_report(routines),
     }
 

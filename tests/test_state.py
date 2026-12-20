@@ -72,6 +72,19 @@ class StateTest(unittest.TestCase):
             (run / "meta.json").write_text(json.dumps(
                 {"id": "demo-reporter", "started": f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T07:00:00", "outcome": "success", "summary": text[:500]}))
             (run / "result.json").write_text(json.dumps({"result": text}))
+        (state / "routines" / "demo-nightly.json").write_text(json.dumps(
+            {"id": "demo-nightly", "repo": "demo", "constellation": "nightly", "agents": ["planner", "builder"], "schedule": "daily", "enabled": True}))
+        (state / "runs" / "demo-nightly" / "20261219-010000").mkdir(parents=True)
+        (state / "runs" / "demo-nightly" / "20261219-010000" / "meta.json").write_text(json.dumps(
+            {"id": "demo-nightly", "started": "2026-12-19T01:00:00", "outcome": "success", "summary": "planner: success\nbuilder: success",
+             "run": {"mode": "restless", "run": 3, "until": "2026-12-20T08:00:00"}, "cost_usd": 4.2,
+             "sessions": [{"agent": "planner", "outcome": "success", "line": "queued 3", "cost_usd": 1.2},
+                          {"agent": "builder", "outcome": "success", "line": "opened #6", "cost_usd": 3.0}]}))
+        (state / "runs" / "demo-builder" / "20261219-011500").mkdir(parents=True)
+        (state / "runs" / "demo-builder" / "20261219-011500" / "meta.json").write_text(json.dumps(
+            {"id": "demo-builder", "started": "2026-12-19T01:15:00", "outcome": "success", "summary": "in the run", "by": "demo-nightly"}))
+        (state / "active").mkdir()
+        (state / "active" / "demo-nightly.json").write_text(json.dumps({"mode": "restless", "run": 4}))
         cls.gh_log = cls.tmp / "gh.log"
         cls.state = state
         env = dict(os.environ, PATH=f"{cls.tmp / 'bin'}:{os.environ['PATH']}", PULSAR_HOME=str(state),
@@ -98,7 +111,13 @@ class StateTest(unittest.TestCase):
         self.assertEqual(state["labels"]["ready-for-human"], "needs-human")  # meridian's own default
         self.assertEqual(state["labels"]["blocked"], "blocked")
         self.assertEqual(state["routines"][0]["last"]["outcome"], "success")
-        self.assertIn("opened #6", [run["summary"] for run in state["runs"]])
+        # a session started by hand is listed apart from the runs of a constellation
+        self.assertEqual([s["summary"] for s in state["sessions"] if s["id"] == "demo-builder"], ["opened #6"])
+        self.assertEqual([(r["id"], r["run"], [s["agent"] for s in r["sessions"]]) for r in state["runs"]],
+                         [("demo-nightly", {"mode": "restless", "run": 3, "until": "2026-12-20T08:00:00"}, ["planner", "builder"])])
+        self.assertEqual(state["cost"]["today_usd"], 0.0)
+        nightly = next(r for r in state["routines"] if r["id"] == "demo-nightly")
+        self.assertIsNone(nightly["active"], "nobody holds the lock, so the note is stale")
         # the report is the newest reporter message that says something, whole
         self.assertEqual(state["report"], {"written": "2026-12-18T07:00:00", "text": "Merged #4.\n\nMain is green."})
 

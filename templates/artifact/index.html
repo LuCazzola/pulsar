@@ -177,6 +177,19 @@ button.node { background: none; border: 0; padding: 0; color: inherit; font: inh
 .steps { display: flex; flex-wrap: wrap; gap: 6px; }
 .step { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; border-radius: 999px; padding: 2px 10px 2px 7px; background: var(--plain-bg); color: var(--muted); }
 .step.ok { background: var(--good-bg); color: var(--good); } .step.bad { background: var(--bad-bg); color: var(--bad); }
+.pass.held::before { background: var(--warn); } .pass.idle::before { background: var(--muted); }
+.step.held { background: var(--warn-bg); color: var(--warn); }
+.srow { display: flex; align-items: baseline; gap: 7px; font-size: 13px; line-height: 1.4; min-width: 0; }
+.srow svg { align-self: center; color: var(--muted); } .srow.ok svg { color: var(--good); } .srow.bad svg { color: var(--bad); } .srow.held svg { color: var(--warn); }
+.srow b { font: 600 13px var(--body); flex: none; } .srow span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.node.held .ball { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.tag.live { background: var(--accent); color: var(--panel); }
+.settings { display: flex; align-items: center; gap: 7px; white-space: nowrap; overflow-x: auto; font: 600 13px var(--body); background: var(--panel);
+            border-radius: 10px; padding: 9px 12px; scrollbar-width: none; }
+.settings::-webkit-scrollbar { display: none; } .settings i { font-style: normal; color: var(--muted); } .settings span { flex: none; }
+.milestone.bucket { border-style: dashed; } .ring.none { background: var(--plain-bg); }
+.ask.hold { background: var(--plain-bg); } .ask.hold .asktitle { color: var(--muted); } .ask.hold .go { color: var(--accent); }
+.ask code { font: 600 13px ui-monospace, monospace; background: var(--panel); border-radius: 5px; padding: 1px 5px; }
 .notice { background: var(--bad-bg); color: var(--bad); border-radius: 16px; padding: 16px; }
 .notice .detail { color: inherit; opacity: .8; }
 #notice:empty, #view[hidden] { display: none; }
@@ -206,15 +219,19 @@ button.node { background: none; border: 0; padding: 0; color: inherit; font: inh
   <div id="connector">Connector: checking…</div>
 </main>
 <script>
-// The state is written by the pulsar runner after each constellation pass, to column A of a
+// The state is written by the pulsar runner after each run of a constellation, to column A of a
 // Claude Sheet (a checksum, the number of pieces, the pieces). The page reads it through Claude Docs.
 // Everything in the state is data: it is only ever set as text.
 const OWNER = "__OWNER__", REPO = "__REPO__", SHEET = "__SHEET__";
 // The logo: a data URI put here when the page is created.
 const LOGO = "__LOGO__";
 const SERVER = "Claude Docs", SOURCE = "Claude Docs";
-const STATES = [["ready-for-human", "needs you", "warn"], ["changes-requested", "changes requested", "bad"],
+const STATES = [["ready-for-human", "needs you", "warn"], ["changes-requested", "changes requested", "bad"], ["blocked", "blocked", "plain"],
                 ["in-review", "in review", "plain"], ["in-progress", "in progress", "plain"], ["ready-for-agent", "ready", "good"]];
+// How a run or a session ended, in the words the page uses.
+const ENDED = { success: "OK", error: "failed", timeout: "timed out", "setup-failed": "setup failed", "preflight-failed": "did not start",
+                blocked: "blocked", budget: "stopped for the budget" };
+const ended = outcome => ENDED[outcome] || String(outcome || "");
 
 function h(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -260,7 +277,8 @@ async function stateFromSheet(mcp, fresh) {
   if (window.crypto && crypto.subtle) {
     text = null;
     for (const layout of layouts) if (layout && await sha(layout) === cell(1)) { text = layout; break; }
-    if (text === null) fail("The state in the sheet is damaged (its checksum does not match). The next run writes it again.");
+    if (text === null) fail("The state in the sheet is damaged (its checksum does not match). The next run writes it again. "
+      + `The sheet says ${count} pieces; ${filled.length} cells hold text, ${filled.join("").length} characters in all.`);
   }
   try { return JSON.parse(text); } catch (error) { fail("The state in the sheet is not readable."); }
 }
@@ -294,7 +312,7 @@ const ICONS = {
   clock: "M12 7v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z",
   merge: "M7 5v14M7 5a2 2 0 100-.01M7 19a2 2 0 100-.01M17 9a2 2 0 100-.01M17 9c0 4-4 4-10 5",
   loop: "M17 3l3 3-3 3M20 6H9a5 5 0 00-5 5M7 21l-3-3 3-3M4 18h11a5 5 0 005-5",
-  check: "M5 12.5l4.5 4.5L19 7.5", cross: "M6 6l12 12M18 6L6 18", dot: "M12 12h.01",
+  check: "M5 12.5l4.5 4.5L19 7.5", cross: "M6 6l12 12M18 6L6 18", dot: "M12 12h.01", hold: "M9 6v12M15 6v12",
 };
 function icon(name) {
   const svg = document.createElementNS(SVG, "svg");
@@ -319,8 +337,25 @@ function outcomes(summary) {
   return map;
 }
 const VERBS = { plan: "plans", code: "builds", review: "reviews" };
-const toneOf = outcome => !outcome ? "idle" : outcome === "success" ? "ok" : /nothing|skipped|paused|busy/.test(outcome) ? "idle" : "bad";
-const glyph = tone => icon(tone === "ok" ? "check" : tone === "bad" ? "cross" : "dot");
+// ok: it worked. held: it could not or may not work (blocked, the budget). bad: a fault.
+const toneOf = outcome => !outcome ? "idle" : outcome === "success" ? "ok" : /nothing|skipped|paused|busy/.test(outcome) ? "idle"
+  : /blocked|budget/.test(outcome) ? "held" : "bad";
+const glyph = tone => icon(tone === "ok" ? "check" : tone === "bad" ? "cross" : tone === "held" ? "hold" : "dot");
+const clock = iso => iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+const money = usd => "$" + Number(usd || 0).toFixed(2);
+// "Mon 2026-12-21 01:00:00 CET", as systemd writes a timer's next start, becomes "Mon 21 Dec, 01:00".
+function nextStart(text) {
+  const f = /^(\w{3}) \d{4}-(\d\d)-(\d\d) (\d\d:\d\d)/.exec(text || "");
+  return f ? `${f[1]} ${Number(f[3])} ${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[Number(f[2]) - 1]}, ${f[4]}` : "";
+}
+// What a constellation is doing now: "restless · run 3 · until 08:00", or "run 1 of 2".
+function doing(active) {
+  if (!active) return "";
+  if (active.mode === "restless") return `restless · run ${active.run}` + (active.until ? ` · until ${clock(active.until)}` : "");
+  return active.of > 1 ? `run ${active.run} of ${active.of}` : "running";
+}
+// "claude-opus-5-5" becomes "opus-5.5": short enough for one line on a phone.
+const shortModel = id => String(id || "").replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, "-$1.$2");
 
 const LOGO_OK = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+\/=]+$/;
 function mark(state) {
@@ -343,8 +378,10 @@ let tab = ["work", "agents"].includes(location.hash.slice(1)) ? location.hash.sl
 function render(state) {
   const labels = state.labels || {};
   const has = (issue, name) => (issue.labels || []).includes(labels[name] || name);
-  const issues = state.issues || [], pulls = state.pulls || [], runs = state.runs || [];
-  const milestones = (state.milestones || []).filter(m => m.state === "open");
+  const issues = state.issues || [], pulls = state.pulls || [], runs = state.runs || [], sessions = state.sessions || [];
+  const open = (state.milestones || []).filter(m => m.state === "open");
+  // "Issueless" holds the open issues no milestone claims: it is shown apart and has no progress.
+  const bucket = open.find(m => m.bucket), milestones = open.filter(m => !m.bucket);
   const stateOf = issue => STATES.find(([name]) => has(issue, name));
   const human = issues.filter(i => has(i, "ready-for-human"));
   const work = issues.filter(i => !human.includes(i) && stateOf(i));
@@ -354,39 +391,55 @@ function render(state) {
   const constellations = (state.routines || []).filter(r => r.constellation);
   const roles = Object.fromEntries((state.routines || []).filter(r => r.agent).map(r => [r.agent, r]));
   const passes = runs.filter(r => constellations.some(c => c.id === r.id));
-  const last = passes[0] || runs[0];
+  const last = passes[0];
+  const live = constellations.filter(c => c.active);
+  const restless = live.find(c => c.active.mode === "restless");
+  // Pull requests nothing moves but a person: approved and kept for the owner, or waiting for
+  // the reviewer while the agents are paused.
+  const forOwner = pulls.filter(p => p.waits === "owner"), forReview = pulls.filter(p => p.waits === "review");
+  const asks = human.length + forOwner.length;
 
   // Hero: the logo and one status.
   mark(state);
   const [dot, status] = state.paused ? ["dot warn", "Paused"]
-    : last && last.outcome !== "success" ? ["dot bad", "Last pass failed"]
+    : restless ? ["dot live", `Restless run: ${restless.constellation}, ${doing(restless.active).replace("restless · ", "").replaceAll(" · ", ", ")}`]
+    : live.length ? ["dot live", `Running now: ${live[0].constellation}` + (live[0].active.of > 1 ? `, ${doing(live[0].active)}` : "")]
+    : last && last.outcome !== "success" ? [toneOf(last.outcome) === "held" ? "dot warn" : "dot bad", "Last run " + ended(last.outcome)]
     : !constellations.length ? ["dot idle", "No constellation registered"]
-    : !last ? ["dot idle", "Waiting for the first pass"] : ["dot live", "Running on schedule"];
+    : !last ? ["dot idle", "Waiting for the first run"] : ["dot live", "Running on schedule"];
   document.getElementById("dot").className = dot;
   document.getElementById("status").textContent = status;
   document.getElementById("fresh").textContent = "Updated " + when(state.written);
 
   fill("figures",
-    figure(human.length ? "warn" : "", human.length, human.length === 1 ? "question for you" : "questions for you"),
+    figure(asks ? "warn" : "", asks, asks === 1 ? "thing waits for you" : "things wait for you"),
     figure("", total ? Math.round(100 * done / total) + "%" : "–", total ? `of the milestones, ${done} of ${total} tasks` : "no tasks planned yet"),
     figure("", count("in-progress") + count("in-review"), "tasks in progress"),
-    figure(last ? (last.outcome === "success" ? "good" : "bad") : "", last ? (last.outcome === "success" ? "OK" : "Failed") : "–",
-      last ? "last pass, " + when(last.started) : "no pass yet"));
+    figure(last ? ({ ok: "good", held: "warn" }[toneOf(last.outcome)] || "bad") : "", last ? ended(last.outcome).replace(/^./, c => c.toUpperCase()) : "–",
+      last ? "last run, " + when(last.started) : "no run yet"));
 
   // Today: what waits for the human, then the report as one panel for each part.
+  const waiting = (entry, action) => h("div", { class: "question" }, h("span", { class: "badge" }, "#" + entry.number), h("div", { class: "what" }, entry.title,
+    typeof entry.html_url === "string" && entry.html_url.startsWith("https://") ? h("a", { class: "go", href: entry.html_url }, action) : null));
   const report = state.report ? reportParts(state.report.text) : null;
   const today = [
-    human.length
-      ? h("section", { class: "ask" }, h("div", { class: "asktitle" }, human.length === 1 ? "One question waits for you" : `${human.length} questions wait for you`),
-          human.map(i => h("div", { class: "question" }, h("span", { class: "badge" }, "#" + i.number), h("div", { class: "what" }, i.title,
-            typeof i.html_url === "string" && i.html_url.startsWith("https://") ? h("a", { class: "go", href: i.html_url }, "Answer on GitHub →") : null))))
+    asks
+      ? h("section", { class: "ask" }, h("div", { class: "asktitle" }, asks === 1 ? "One thing waits for you" : `${asks} things wait for you`),
+          human.map(i => waiting(i, "Answer on GitHub →")),
+          forOwner.map(p => waiting(p, "Approved. Merge on GitHub →")))
       : h("section", { class: "calm" }, icon("check"), "Nothing waits for you."),
+    state.paused && forReview.length
+      ? h("section", { class: "ask hold" }, h("div", { class: "asktitle" }, forReview.length === 1 ? "Paused: one pull request cannot merge" : `Paused: ${forReview.length} pull requests cannot merge`),
+          h("p", { class: "detail" }, "A merge needs the reviewer's status, and the reviewer does not run during a pause. On the machine that runs the agents: ",
+            h("code", {}, "pulsar review <number>"), " reviews one now; ", h("code", {}, "pulsar resume"), " starts the agents again."),
+          forReview.map(p => waiting(p, "Open on GitHub →")))
+      : null,
     report
       ? h("section", { class: "block" }, h("header", {}, h("h3", {}, "Report"), h("span", { class: "side" }, when(state.report.written))),
           h("div", { class: "body" },
             report.lead ? h("p", { class: "lead" }, report.lead) : null,
             h("div", { class: "panels" }, report.sections
-              .filter(part => part.items.length && !(human.length && part.title.toLowerCase() === "waits for you"))
+              .filter(part => part.items.length && !(asks && part.title.toLowerCase() === "waits for you"))
               .map(part => h("div", { class: "panel " + (TONES[part.title.toLowerCase()] || "plain") },
                 h("div", { class: "paneltitle" }, part.title, h("span", {}, String(part.items.length))), part.items.map(item))))))
       : block("", "Report", 0, empty("No report yet. The reporter writes one after a day in which the agents did something.")),
@@ -395,7 +448,7 @@ function render(state) {
   // Work: milestones as rings, the path of a task with its numbers, then the tasks as cards.
   const stage = (label, n, tone) => h("div", { class: "stage " + tone }, h("b", {}, String(n)), h("span", {}, label));
   const working = [
-    block("", "Milestones", milestones.length, milestones.length
+    block("", "Milestones", milestones.length, [milestones.length
       ? h("div", { class: "body stack" }, milestones.map(m => {
           const d = m.closed_issues || 0, t = d + (m.open_issues || 0), share = t ? Math.round(100 * d / t) : 0;
           return h("div", { class: "milestone" },
@@ -403,16 +456,23 @@ function render(state) {
             h("div", { class: "what" }, h("b", {}, link(m.html_url, m.title)),
               h("div", { class: "detail" }, (t ? `${d} of ${t} tasks done` : "no tasks yet") + (m.due_on ? " · due " + new Date(m.due_on).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""))));
         }))
-      : empty("No open milestone. The agents have nothing to work toward.")),
+      : empty("No open milestone. The agents have nothing to work toward."),
+      bucket ? h("div", { class: "milestone bucket" }, h("div", { class: "ring none" }, h("span", {}, String(bucket.open_issues || 0))),
+        h("div", { class: "what" }, h("b", {}, link(bucket.html_url, bucket.title)),
+          h("div", { class: "detail" }, `${bucket.open_issues || 0} open issues outside the milestones. Worked after them; never closed.`))) : null]),
     block("", "Tasks", work.length, h("div", { class: "body stack" },
       h("div", { class: "stages" }, stage("ready", count("ready-for-agent"), "good"), h("i", {}), stage("building", count("in-progress"), "accent"),
         h("i", {}), stage("in review", count("in-review") + count("changes-requested"), "plain")),
+      count("blocked") ? h("div", { class: "detail" }, count("blocked") === 1 ? "1 task waits for another issue to close." : `${count("blocked")} tasks wait for another issue to close.`) : null,
       work.length ? work.map(i => { const [name, text, css] = stateOf(i);
         return h("div", { class: "task " + css + " s-" + name }, h("span", { class: "badge" }, "#" + i.number), h("span", { class: "what" }, link(i.html_url, i.title)), h("span", { class: "tag " + css }, text)); })
         : h("div", { class: "detail" }, "No task is queued."))),
     block("", "Pull requests", pulls.length, pulls.length
       ? h("div", { class: "body stack" }, pulls.map(p => h("div", { class: "task plain" }, h("span", { class: "badge" }, "#" + p.number), h("span", { class: "what" }, link(p.html_url, p.title)),
-          (p.labels || []).includes("ci") ? h("span", { class: "tag warn" }, "changes CI") : null)))
+          (p.labels || []).includes("ci") ? h("span", { class: "tag warn" }, "changes CI") : null,
+          p.waits === "owner" ? h("span", { class: "tag warn" }, "waits for you") : p.waits === "review" ? h("span", { class: "tag" }, "waits for review")
+            : p.checks === "failure" ? h("span", { class: "tag bad" }, "checks failed") : p.review === "failure" ? h("span", { class: "tag bad" }, "sent back")
+            : p.review === "success" ? h("span", { class: "tag good" }, "approved") : null)))
       : empty("No pull request is open.")),
   ];
 
@@ -428,14 +488,14 @@ function render(state) {
       a.about ? h("p", {}, a.about) : null,
       h("a", { class: "go", href: `https://github.com/${OWNER}/${REPO}/blob/HEAD/.skills/pulsar/agents/${encodeURIComponent(name)}.md` }, "Full instructions →"),
       may ? h("p", { class: "detail" }, may) : null,
-      h("div", { class: "facts" },
-        fact("Model", (a.model || "account default") + (a.effort ? ", " + a.effort + " effort" : "")),
-        method || a.method ? fact("Method", method || a.method) : null,
-        a.max_minutes ? fact("Time limit", a.max_minutes + " min") : null,
-        a.max_tasks ? fact("Tasks in a run", "up to " + a.max_tasks) : null));
+      // Method, model, effort and limits on one line that never wraps; it scrolls on a narrow phone.
+      h("div", { class: "settings", title: "method · model · effort · time limit · tasks in one session" },
+        [method || a.method, shortModel(a.model) || "account model", a.effort, a.max_minutes ? a.max_minutes + " min" : "", a.max_tasks ? a.max_tasks + (a.max_tasks === 1 ? " task" : " tasks") : ""]
+          .filter(Boolean).flatMap((text, k) => k ? [h("i", {}, "·"), h("span", {}, text)] : [h("span", {}, text)])));
   };
   const flow = r => {
     const [time, days] = schedule(r.schedule), result = outcomes(r.last && r.last.summary);
+    for (const s of (r.last && r.last.sessions) || []) result[s.agent] = /^nothing to do/i.test(s.line || "") ? "nothing" : s.outcome;
     const members = (r.agents || []).map(a => String(a).split(":"));
     if (!members.some(([name]) => name === picked[r.id])) picked[r.id] = members.length ? members[0][0] : "";
     const looped = (r.loop || []).map(String);
@@ -450,40 +510,65 @@ function render(state) {
     const chosen = members.find(([name]) => name === picked[r.id]);
     return h("div", { class: "constellation" },
       h("div", { class: "ctitle" }, h("b", {}, r.constellation),
-        r.last ? h("span", { class: "tag " + (r.last.outcome === "success" ? "good" : "bad") }, r.last.outcome === "success" ? "last run OK" : "last run failed") : h("span", { class: "tag" }, "never ran")),
+        r.active ? h("span", { class: "tag live" }, doing(r.active))
+          : r.last ? h("span", { class: "tag " + ({ ok: "good", held: "warn", idle: "" }[toneOf(r.last.outcome)] ?? "bad") }, "last run " + ended(r.last.outcome)) : h("span", { class: "tag" }, "never ran")),
       r.description ? h("p", { class: "cabout" }, r.description) : null,
       h("div", { class: "props" },
         fact("Starts", r.schedule ? `${time}, ${days}` : "by hand only"),
         fact("Merges into", r.target || "main"),
+        timed(r) && nextStart(r.next) ? fact("Next start", nextStart(r.next)) : null,
+        r.runs > 1 ? fact("Runs at each start", String(r.runs)) : null,
+        r.active && r.active.mode === "restless" && r.active.goal ? h("div", { class: "fact wide" }, h("span", {}, "Goal of the restless run"), h("b", {}, r.active.goal)) : null,
         looped.length > 1 ? h("div", { class: "fact wide" }, h("span", {}, icon("loop"), "Repeats"), h("b", {}, looped.join(" → ")),
           h("em", {}, `These agents run again while one of them finds work, up to ${r.max_rounds || 1} rounds in one run.`)) : null),
       h("div", { class: "flow" }, [edge("clock", time, days), ...steps, edge("merge", r.target || "main", "target")]
         .flatMap((n, k) => k ? [h("i", { class: "wire" }), n] : [n])),
       chosen ? setup(chosen[0], chosen[1]) : null);
   };
+  // A constellation is on when a timer starts it, off when only a person does.
+  const timed = r => Boolean(r.schedule) && r.enabled !== false;
+  const on = constellations.filter(timed), off = constellations.filter(r => !timed(r));
+  // One entry for each run of a constellation, with one line for each of its agents.
+  const entry = r => {
+    const list = r.sessions || String(r.summary || "").split("\n").map(l => /^([\w-]+): ([\w-]+)(?: \((.*)\))?/.exec(l.trim())).filter(Boolean)
+      .map(f => ({ agent: f[1], outcome: f[2], line: f[3] || "" }));
+    const tone = toneOf(r.outcome), which = r.run || {};
+    const label = which.mode === "restless" ? `restless · run ${which.run}` : which.of > 1 ? `run ${which.run} of ${which.of}` : "";
+    return h("div", { class: "pass " + tone },
+      h("div", { class: "passhead" }, h("b", {}, String(r.id || "").replace(state.repo + "-", "")), h("span", { class: "side" }, when(r.started))),
+      h("div", { class: "steps" }, label ? h("span", { class: "step" }, label) : null,
+        tone !== "ok" ? h("span", { class: "step " + tone }, glyph(tone), ended(r.outcome)) : null,
+        r.cost_usd ? h("span", { class: "step" }, money(r.cost_usd)) : null),
+      list.map(s => { const st = toneOf(/^nothing to do/i.test(s.line || "") ? "nothing" : s.outcome);
+        return h("div", { class: "srow " + st }, glyph(st), h("b", {}, s.agent), h("span", {}, s.line || (st === "idle" ? "nothing to do" : ended(s.outcome)))); }),
+      r.outcome === "preflight-failed" || r.outcome === "budget"
+        ? String(r.summary || "").split("\n").filter(l => r.outcome === "preflight-failed" || l.startsWith("budget:")).slice(0, 3).map(l => h("div", { class: "detail" }, l.replace(/^budget: /, ""))) : null);
+  };
+  const cost = state.cost || {};
   const agents = [
-    block("", "Constellations", constellations.length, constellations.length
-      ? h("div", { class: "body stack" }, constellations.map(flow))
-      : empty("No constellation is registered on the machine that runs the agents."),
+    block("", "On a timer", on.length, on.length
+      ? h("div", { class: "body stack" }, on.map(flow))
+      : empty(constellations.length ? "No constellation starts by itself." : "No constellation is registered on the machine that runs the agents."),
       "A constellation is a team of agents. A timer starts it, each agent starts when the one before it ends, and the work merges into one branch. Tap an agent to see its setup."),
-    block("", "Run history", 0, passes.length || runs.length
-      ? h("div", { class: "body timeline" }, (passes.length ? passes : runs).slice(0, 6).map(r => {
-          const lines = String(r.summary || "").split("\n").map(l => /^([\w-]+): ([\w-]+)(?: \((.*)\))?/.exec(l.trim())).filter(Boolean);
-          const failed = lines.filter(f => toneOf(f[2]) === "bad");
-          return h("div", { class: "pass " + (r.outcome === "success" ? "ok" : "bad") },
-            h("div", { class: "passhead" }, h("b", {}, String(r.id || "").replace(state.repo + "-", "")), h("span", { class: "side" }, when(r.started))),
-            lines.length ? h("div", { class: "steps" }, lines.map(f => { const tone = toneOf(f[2]);
-              return h("span", { class: "step " + tone }, glyph(tone), f[1] + (tone === "idle" ? ": nothing to do" : "")); })) : null,
-            failed.map(f => h("div", { class: "detail" }, `${f[1]} failed` + (f[3] ? `: ${f[3]}` : "."))));
-        }))
+    off.length ? block("", "By hand only", off.length, h("div", { class: "body stack" }, off.map(flow)),
+      "These have no timer. A person starts one, for a single run or for a restless run of some hours.") : null,
+    block("", "Runs", 0, passes.length
+      ? h("div", { class: "body timeline" }, passes.slice(0, 8).map(entry))
       : empty("No run yet."),
-      "One entry for each time a constellation ran, newest first. The marks say how each agent ended: done, failed, or nothing to do."),
+      "One entry for each run of a constellation, newest first, with what each agent did."
+        + (cost.today_usd || cost.daily_usd ? ` Today: ${money(cost.today_usd)}` + (cost.daily_usd ? ` of ${money(cost.daily_usd)}.` : ".") : "")),
+    sessions.length ? block("", "Single sessions", 0, h("div", { class: "body timeline" }, sessions.slice(0, 5).map(s => {
+        const tone = toneOf(s.outcome);
+        return h("div", { class: "pass " + tone },
+          h("div", { class: "passhead" }, h("b", {}, String(s.id || "").replace(state.repo + "-", "")), h("span", { class: "side" }, when(s.started))),
+          h("div", { class: "srow " + tone }, glyph(tone), h("span", {}, String(s.summary || "").split("\n")[0] || ended(s.outcome))));
+      })), "An agent that a person started alone, outside a run: a review of one pull request, a test of one agent.") : null,
   ];
 
   const areas = [["today", "Today", today], ["work", "Work", working], ["agents", "Agents", agents]];
   const pick = name => { tab = name; render(state); };
   fill("tabs", areas.map(([name, title]) => {
-    const button = h("button", { type: "button", role: "tab", "aria-selected": String(name === tab) }, title + (name === "today" && human.length ? ` (${human.length})` : ""));
+    const button = h("button", { type: "button", role: "tab", "aria-selected": String(name === tab) }, title + (name === "today" && asks ? ` (${asks})` : ""));
     button.addEventListener("click", () => pick(name));
     return button;
   }));
