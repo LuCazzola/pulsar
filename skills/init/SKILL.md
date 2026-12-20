@@ -20,7 +20,7 @@ Two cases change the steps below; read the one that applies first.
 
 **An older `.pulsar/` exists** (pulsar before 2026-12-20). Move it with `git mv .pulsar .skills/pulsar`, point the hook in `.claude/settings.json` at the new path, and go on as for an update.
 
-**`.skills/pulsar/` already exists.** This is an update, not a setup. Compare each installed file with its template and report three lists: the same, changed by the user, new or renamed in the templates. Replace only what the user picks; a file the user changed is shown as a diff and never overwritten silently. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. Skip the steps whose result is already in place. Finish with the `sync` skill once the change is merged.
+**`.skills/pulsar/` already exists.** This is an update, not a setup: do the section "Update" at the end of this file, and none of the numbered steps it does not name.
 
 ## 1. Preconditions
 
@@ -117,3 +117,21 @@ Write each milestone from the interview as `${CLAUDE_PLUGIN_ROOT}/skills/milesto
 ## 8. Commit and hand over
 
 Commit the new files on a branch named `claude/pulsar-init` and open a pull request (the default branch is now protected). Ask the user to merge it now and to say so. Then use the `sync` skill: it creates the timers. If the user merges it later, the timers appear at the next session opened in this repository, through the hook installed in step 4. `pulsar run <repo>-nightly-dev` starts a first run by hand.
+
+## Update
+
+For a repository where pulsar is already installed. Nothing is replaced without a yes, and a file the user changed is never overwritten unseen. The agents keep their timers during the update; pause them first (`pulsar pause`) when a run could start in the middle, and resume at the end.
+
+1. **Compare.** Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/compare.py"`, and read `${CLAUDE_PLUGIN_ROOT}/CHANGELOG.md` from the installed version up. Tell the user the installed version and the plugin's, then what is new in a few lines, then three lists:
+   - **The same**: a count.
+   - **Changed by the user**: `yours` (the template did not change: it stays) and `changed` (the template changed too).
+   - **New or changed in the templates**: `new` and `update` (the user never touched these).
+2. **Files.** Offer `new` and `update` together; on a yes, `compare.py --apply <path> …`. For each `changed` file show `compare.py --diff <path>` and let the user take the template, keep theirs, or merge the two by hand. `yours` stays. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. An agent file the user tuned (model, effort, limits) keeps those lines when the rest is taken from the template.
+3. **Rules.** `RULES.md` is compared row by row, and the rows under "Project rules" are the user's. For each row marked `update`, `new` or `changed`, show the installed row and the template's row together and replace or add it only on a yes.
+4. **Configuration.** Add each key that `config.toml` lacks, with the template's comment and default. Every new key is off or neutral by default; name the ones that change what the agents do and ask for each: `[merge]` (which pull requests the owner merges), `[budget]`, `[notify]`.
+5. **Shared files.** For `merge` on `.claude/settings.json`, add or correct the hooks the report lists and keep every other entry. For the section in `CLAUDE.md`, replace only that section.
+6. **The runner.** Run `"${CLAUDE_PLUGIN_ROOT}/bin/pulsar" install`. It replaces the installed runner; when `pulsar doctor` (step 8) said the installed copy differs from the plugin's and the user patched it by hand, say that the patch is lost and ask first.
+7. **Tokens and GitHub.** Item 4 of step 5 (a token per role) when the reviewer has no token of its own (`pulsar tokens` shows it). Create the milestone `Issueless` when it is missing (step 7). With meridian installed, create no state label: its own update does that. Without it, create the label of each state added since (`blocked`).
+8. **Check.** Run `pulsar doctor . --plugin "${CLAUDE_PLUGIN_ROOT}/bin/pulsar"`. Report each line that says FAIL with its fix, and fix what the user accepts. Do not call the update done while a line fails without the user's word that it may.
+9. **The page.** When `[report] sheet` is set, build the page again from `templates/artifact/index.html` with the same placeholders and publish it to the same artifact, then `pulsar publish`. Open it and look at it.
+10. **Finish.** Run `compare.py --stamp`. Commit on a branch, open a pull request, and after it merges run the `sync` skill. A restless run that is going reloads the new runner by itself at its next run. Report what was replaced, what was kept and what is left open.

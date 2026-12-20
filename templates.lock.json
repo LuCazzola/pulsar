@@ -1,0 +1,78 @@
+{
+ "0.0.1": {
+  "files": {
+   "pulsar/PROTOCOL.md": "bba20dd2d58f4cd3",
+   "pulsar/RECORD.md": "f862e706de219f73",
+   "pulsar/RULES.md": "42c350ed04b70165",
+   "pulsar/WRITING.md": "d6fd61d8cc393555",
+   "pulsar/agents/builder.md": "9eb8da4f9c001f7c",
+   "pulsar/agents/gardener.md": "785afe2e05638c4c",
+   "pulsar/agents/planner.md": "e93c401f7ac36948",
+   "pulsar/agents/reporter.md": "b1a06b2af2d53f0c",
+   "pulsar/agents/reviewer.md": "cebcb2ab7ec5138a",
+   "pulsar/config.toml": "0befe55dc9c7be3d",
+   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
+   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
+   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
+   "pulsar/constellations/nightly-dev.toml": "62c7e04bd4f9d054",
+   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
+   "pulsar/hooks/guard.py": "64090322bd4a91a0",
+   "pulsar/methods/elephant-goldfish.md": "17b4bad8fa46ee11",
+   "pulsar/methods/lion.md": "132e78723fe6e63a",
+   "CLAUDE.section.md": "2463a1683357dae1"
+  },
+  "rows": {
+   "pulsar/RULES.md": {
+    "1": "d3ab25f13b8243ce",
+    "2": "d0cc928833f06af3",
+    "3": "f53b5109e8586ce9",
+    "4": "9af5107ff3506e43",
+    "5": "3b27d0668fe60a12",
+    "6": "65ff85928d87547d",
+    "7": "f9c1e30db2c20d98",
+    "8": "4aafe9d7c17ff74d",
+    "9": "d73becf9cc40149d",
+    "10": "12ac56ce09e83154"
+   }
+  }
+ },
+ "0.1.0": {
+  "files": {
+   "pulsar/PROTOCOL.md": "af20bb93b2f16de2",
+   "pulsar/RECORD.md": "2f51176a050c02a5",
+   "pulsar/RULES.md": "ce7fcbdbba520fa9",
+   "pulsar/WRITING.md": "d6fd61d8cc393555",
+   "pulsar/agents/builder.md": "5a78e0b215b0610a",
+   "pulsar/agents/gardener.md": "38924c6ce6b6250c",
+   "pulsar/agents/planner.md": "dd5d5d75731c0af5",
+   "pulsar/agents/reporter.md": "3c105ae9a6873326",
+   "pulsar/agents/reviewer.md": "4d93035c275b9ecb",
+   "pulsar/config.toml": "5aa8165b5d96bec9",
+   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
+   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
+   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
+   "pulsar/constellations/nightly-dev.toml": "6618edeb01f67854",
+   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
+   "pulsar/hooks/guard.py": "8a5fc6d84a95dd52",
+   "pulsar/methods/elephant-goldfish.md": "3e42617fecd66c8a",
+   "pulsar/methods/lion.md": "132e78723fe6e63a",
+   "CLAUDE.section.md": "2463a1683357dae1"
+  },
+  "rows": {
+   "pulsar/RULES.md": {
+    "1": "d3ab25f13b8243ce",
+    "2": "d0cc928833f06af3",
+    "3": "f53b5109e8586ce9",
+    "4": "9af5107ff3506e43",
+    "5": "3b27d0668fe60a12",
+    "6": "65ff85928d87547d",
+    "7": "f9c1e30db2c20d98",
+    "8": "4aafe9d7c17ff74d",
+    "9": "d73becf9cc40149d",
+    "10": "12ac56ce09e83154",
+    "11": "6e93cd419631f784",
+    "12": "df83b130263b06cf"
+   }
+  }
+ }
+}

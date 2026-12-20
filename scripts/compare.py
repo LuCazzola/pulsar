@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Compare the plugin's templates with what a repository has installed, for `init` run on a
+repository that is already set up. Prints one line per file with its state, and changes
+nothing unless asked.
+
+  compare.py [repo]                  the report
+  compare.py [repo] --json           the same, for a program
+  compare.py [repo] --diff <path>    the installed file against its template
+  compare.py [repo] --apply <path>…  replace installed files with their templates
+  compare.py [repo] --stamp          record the plugin version in the repository's marker file
+  compare.py --record                (plugin maintenance) store this version's template hashes
+
+States:
+  same     the installed file is the template
+  new      the template has it, the repository does not
+  update   the installed file is the template of an earlier release: nobody changed it, replace it
+  yours    you changed it, and the template did not change since: leave it
+  changed  you changed it and the template changed too: read the diff, then decide
+  merge    a file the repository shares with other tools lacks a part the template has: add the part
+A file made of keyed rows or keys (the rule table, config.toml) is yours as a whole; its rows
+and keys are compared one by one instead. The page for the phone is not in the repository:
+`init` builds it again from the template.
+"""
+import argparse
+import difflib
+import hashlib
+import json
+import re
+import shutil
+import sys
+import tomllib
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parents[1]
+TEMPLATES = PLUGIN / "templates"
+LOCK = PLUGIN / "templates.lock.json"
+
+# ---- what this plugin installs, and where ---------------------------------------------
+MARKER = ".skills/pulsar/config.toml"           # holds `version = "<plugin version>"`
+TREES = {"pulsar": ".skills/pulsar"}            # template folder -> installed folder
+SINGLE = {}                                     # template file -> installed file
+BLOCKS = {"CLAUDE.section.md": ("CLAUDE.md", "## pulsar")}   # a section of a shared file, by its heading
+HOOKS = {"claude/settings.json": ".claude/settings.json"}    # a shared JSON file: only pulsar's hooks are compared
+ROWS = {"pulsar/RULES.md"}                      # tables compared row by row, by the number in the first cell
+KEYS = {"pulsar/config.toml"}                   # TOML compared key by key
+DATA = set()                                    # the repository's own content
+# ---------------------------------------------------------------------------------------
+
+ROW_ID = re.compile(r"^\|\s*`?([A-Za-z]+\d+|\d+)`?\s*\|")
+
+
+def digest(data):
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()[:16]
+
+
+def plugin_version():
+    return json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["version"]
+
+
+def template_files():
+    """Template path (from templates/) -> installed path (from the repository root)."""
+    files = dict(SINGLE)
+    for tree, target in TREES.items():
+        for path in sorted((TEMPLATES / tree).rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                rel = path.relative_to(TEMPLATES).as_posix()
+                files[rel] = f"{target}/{path.relative_to(TEMPLATES / tree).as_posix()}"
+    return files
+
+
+def rows_of(text):
+    """ID -> row, for a Markdown table whose first cell is an ID."""
+    return {m.group(1): line.strip() for line in text.splitlines() if (m := ROW_ID.match(line))}
+
+
+def flat(table, prefix=""):
+    out = {}
+    for key, value in table.items():
+        if isinstance(value, dict):
+            out.update(flat(value, f"{prefix}{key}."))
+        else:
+            out[f"{prefix}{key}"] = value
+    return out
+
+
+def snapshot():
+    """The hashes of this version's templates: whole files, and each row of the row files."""
+    files = {t: digest((TEMPLATES / t).read_bytes()) for t in list(template_files())}
+    files.update({t: digest(block_of((TEMPLATES / t).read_text(), heading)) for t, (_, heading) in BLOCKS.items()})
+    rows = {t: {i: digest(r) for i, r in rows_of((TEMPLATES / t).read_text()).items()} for t in sorted(ROWS)}
+    return {"files": files, "rows": rows}
+
+
+def load_lock():
+    return json.loads(LOCK.read_text()) if LOCK.exists() else {}
+
+
+def version_key(version):
+    return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def since(lock, installed):
+    """The releases a repository may have been installed from: its recorded one and later, or all."""
+    versions = sorted(lock, key=version_key)
+    if installed in lock:
+        versions = [v for v in versions if version_key(v) >= version_key(installed)]
+    return [lock[v] for v in versions]
+
+
+def installed_version(repo):
+    try:
+        return tomllib.loads((repo / MARKER).read_text()).get("version")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+
+
+def state_of(mine, now, earlier):
+    """`mine` and `now` are hashes; `earlier` the hashes this template had in the releases since."""
+    if mine is None:
+        return "new"
+    if mine == now:
+        return "same"
+    if mine in earlier:
+        return "update"
+    return "changed" if any(h != now for h in earlier) else "yours"
+
+
+def block_of(text, heading):
+    """The section that starts at `heading`, up to the next heading of the same level."""
+    lines = text.splitlines()
+    if heading not in lines:
+        return None
+    start = lines.index(heading)
+    level = heading.split(" ")[0]
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith(level + " ")), len(lines))
+    return "\n".join(lines[start:end]).strip() + "\n"
+
+
+def hooks_of(text):
+    """(event, matcher, command) for each hook in a settings file."""
+    try:
+        events = json.loads(text).get("hooks", {})
+    except ValueError:
+        return set()
+    return {(event, entry.get("matcher", ""), hook.get("command", ""))
+            for event, entries in events.items() for entry in entries for hook in entry.get("hooks", [])}
+
+
+def report(repo):
+    lock = load_lock()
+    installed = installed_version(repo)
+    releases = since(lock, installed)
+    now = snapshot()
+    out = {"installed": installed, "plugin": plugin_version(), "files": [], "rows": {}, "keys": {}}
+    for template, target in template_files().items():
+        path = repo / target
+        earlier = [r["files"][template] for r in releases if template in r["files"]]
+        if template in DATA:
+            state = "data" if path.exists() else "new"
+        elif template in ROWS | KEYS:
+            state = "yours" if path.exists() else "new"
+        else:
+            state = state_of(digest(path.read_bytes()) if path.is_file() else None, now["files"][template], earlier)
+        out["files"].append({"state": state, "path": target, "template": template})
+        if template in ROWS and path.exists():
+            mine, theirs = rows_of(path.read_text()), rows_of((TEMPLATES / template).read_text())
+            rows = []
+            for rid, row in theirs.items():
+                earlier_rows = [r["rows"][template][rid] for r in releases if rid in r["rows"].get(template, {})]
+                rows.append({"id": rid, "state": state_of(digest(mine[rid]) if rid in mine else None, digest(row), earlier_rows)})
+            rows += [{"id": rid, "state": "yours"} for rid in mine if rid not in theirs]
+            out["rows"][target] = rows
+        if template in KEYS and path.exists():
+            mine = flat(tomllib.loads(path.read_text()))
+            theirs = flat(tomllib.loads((TEMPLATES / template).read_text()))
+            out["keys"][target] = [key for key in theirs if key not in mine and key != "version"]
+    for template, (target, heading) in BLOCKS.items():
+        path = repo / target
+        mine = block_of(path.read_text(), heading) if path.is_file() else None
+        earlier = [r["files"][template] for r in releases if template in r["files"]]
+        state = state_of(digest(mine) if mine else None, now["files"][template], earlier)
+        out["files"].append({"state": state, "path": f"{target} (the section `{heading}`)", "template": template})
+    out["hooks"] = {}
+    for template, target in HOOKS.items():
+        path = repo / target
+        missing = sorted(hooks_of((TEMPLATES / template).read_text()) - (hooks_of(path.read_text()) if path.is_file() else set()))
+        out["files"].append({"state": "merge" if missing else "same", "path": target, "template": template})
+        if missing:
+            out["hooks"][target] = [{"event": e, "matcher": m, "command": c} for e, m, c in missing]
+    return out
+
+
+def print_report(result):
+    print(f"installed: {result['installed'] or 'no version recorded (set up before versions were recorded)'}"
+          f"    plugin: {result['plugin']}")
+    for entry in sorted(result["files"], key=lambda e: (e["state"] == "same", e["state"], e["path"])):
+        print(f"{entry['state']:8} {entry['path']}")
+    for target, rows in result["rows"].items():
+        moved = [r for r in rows if r["state"] not in ("same", "yours")]
+        if moved:
+            print(f"\nrows of {target} (compare each with the template before you replace it):")
+            for row in moved:
+                print(f"  {row['state']:8} {row['id']}")
+    for target, hooks in result.get("hooks", {}).items():
+        print(f"\nhooks the template has and {target} lacks (add each; keep the file's other entries):")
+        for hook in hooks:
+            print(f"  {hook['event']}  matcher: {hook['matcher'] or '(none)'}\n    {hook['command']}")
+    for target, keys in result["keys"].items():
+        if keys:
+            print(f"\nkeys the template has and {target} lacks:")
+            for key in keys:
+                print(f"  {key}")
+
+
+def resolve(repo, name):
+    """A template path for an installed path (or a template path) the user named."""
+    files = template_files()
+    for template, target in files.items():
+        if name in (template, target) or (repo / target).resolve() == (repo / name).resolve():
+            return template, repo / target
+    if any(name in (template, target) for template, target in HOOKS.items()) or name in BLOCKS or name == "CLAUDE.md":
+        sys.exit(f"compare: {name} is shared with other tools: edit the part the report names, do not replace the file")
+    sys.exit(f"compare: no template installs {name}")
+
+
+def stamp(repo):
+    marker = repo / MARKER
+    line = f'version = "{plugin_version()}"'
+    lines = marker.read_text().splitlines()
+    for i, existing in enumerate(lines):
+        if re.match(r"version\s*=", existing):
+            lines[i] = line + existing[existing.index("#") - 2:] if "#" in existing else line
+            break
+        if existing.strip() and not existing.lstrip().startswith("#"):
+            lines[i:i] = [line + "   # the plugin version that set up or last updated this repository", ""]
+            break
+    else:
+        lines.append(line)
+    marker.write_text("\n".join(lines) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("repo", nargs="?", default=".")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--diff", metavar="PATH")
+    parser.add_argument("--apply", nargs="+", metavar="PATH")
+    parser.add_argument("--stamp", action="store_true")
+    parser.add_argument("--record", action="store_true")
+    args = parser.parse_args()
+    repo = Path(args.repo).resolve()
+    if args.record:
+        lock = load_lock()
+        lock[plugin_version()] = snapshot()
+        LOCK.write_text(json.dumps(dict(sorted(lock.items(), key=lambda kv: version_key(kv[0]))), indent=1) + "\n")
+        return
+    if not (repo / MARKER).exists():
+        sys.exit(f"compare: {MARKER} not found in {repo}: nothing is installed here")
+    if args.diff:
+        template, path = resolve(repo, args.diff)
+        mine = path.read_text().splitlines(keepends=True) if path.is_file() else []
+        theirs = (TEMPLATES / template).read_text().splitlines(keepends=True)
+        sys.stdout.writelines(difflib.unified_diff(mine, theirs, f"installed/{path.relative_to(repo)}", f"template/{template}"))
+    elif args.apply:
+        for name in args.apply:
+            template, path = resolve(repo, name)
+            if template in ROWS | KEYS | DATA:
+                sys.exit(f"compare: {path.relative_to(repo)} holds this repository's own content; edit it, do not replace it")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(TEMPLATES / template, path)
+            print(f"replaced {path.relative_to(repo)}")
+    elif args.stamp:
+        stamp(repo)
+        print(f"{MARKER}: version = \"{plugin_version()}\"")
+    elif args.json:
+        print(json.dumps(report(repo), indent=1))
+    else:
+        print_report(report(repo))
+
+
+if __name__ == "__main__":
+    main()
