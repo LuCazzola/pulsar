@@ -17,6 +17,8 @@ Commands:
   pause|resume <repo>     stop or allow every run for a repository
   publish [repo]          send the state to the page for the phone
   tokens [repo]           show the token files the runner reads for a repository
+  waiting [repo]          list the pull requests that wait for a review or for the owner
+  review <pr> [repo]      run the reviewer once on one pull request, also when paused
 """
 import argparse
 import hashlib
@@ -958,6 +960,49 @@ def latest_report(routines):
     return newest
 
 
+def pull_state(checkout, p):
+    pull = {"number": p["number"], "title": p["title"], "html_url": p["html_url"],
+            "branch": p["head"]["ref"], "base": (p.get("base") or {}).get("ref", ""), "draft": p.get("draft", False),
+            "labels": [label["name"] for label in p["labels"]], "review": "", "checks": ""}
+    sha = p["head"].get("sha")
+    if sha:
+        try:
+            pull["review"], pull["checks"] = review_of(checkout, sha)
+        except RuntimeError:
+            pass
+    pull["waits"] = waits_for(pull)
+    return pull
+
+
+REVIEW = "pulsar/review"  # the commit status that lets a pull request merge
+
+
+def review_of(checkout, sha):
+    """(review, checks) of a head commit: the state of the review status ("" when nobody
+    posted one), and the CI checks as success, failure or pending."""
+    base = "repos/{owner}/{repo}"
+    status = gh(checkout, f"{base}/commits/{sha}/status") or {}
+    review = next((s.get("state", "") for s in status.get("statuses", []) if s.get("context") == REVIEW), "")
+    runs = (gh(checkout, f"{base}/commits/{sha}/check-runs") or {}).get("check_runs", [])
+    if any(run.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required") for run in runs):
+        checks = "failure"
+    else:
+        checks = "pending" if any(run.get("status") != "completed" for run in runs) else "success"
+    return review, checks
+
+
+def waits_for(pull):
+    """What an open pull request waits for: "review" when only the review status is missing,
+    "owner" when it is approved and left for the owner to merge, else ""."""
+    if pull.get("draft"):
+        return ""
+    if pull.get("review") in ("", "pending") and pull.get("checks") != "failure":
+        return "review"
+    if pull.get("review") == "success" and pull.get("owner"):
+        return "owner"
+    return ""
+
+
 def project_state(checkout, repo):
     base = "repos/{owner}/{repo}"
     milestones = gh(checkout, f"{base}/milestones?state=all&per_page=100")
@@ -986,12 +1031,7 @@ def project_state(checkout, repo):
              "milestone": (i.get("milestone") or {}).get("number")}
             for i in issues if "pull_request" not in i
         ],
-        "pulls": [
-            {"number": p["number"], "title": p["title"], "html_url": p["html_url"],
-             "branch": p["head"]["ref"], "draft": p.get("draft", False),
-             "labels": [label["name"] for label in p["labels"]]}
-            for p in pulls
-        ],
+        "pulls": [pull_state(checkout, p) for p in pulls],
         "routines": [dict(r, last=last_meta(r["id"])) for r in routines],
         "runs": runs[:15],
         "report": latest_report(routines),
@@ -1076,6 +1116,46 @@ def cmd_tokens(args):
     sys.exit(1 if problems else 0)
 
 
+def cmd_waiting(args):
+    """The pull requests nothing but a person or the reviewer can move. With the repository
+    paused, the reviewer does not run: `pulsar review <pr>` reviews one all the same."""
+    repo = args.repo or repo_here()
+    routines = all_routines(repo)
+    if not routines:
+        die(f"no routines for '{repo}'")
+    base = base_clone(repo, routines[0]["url"])
+    pulls = [pull_state(base, p) for p in gh(base, "repos/{owner}/{repo}/pulls?state=open&per_page=100")]
+    pulls = owner_marks(base, pulls)
+    waiting = [p for p in pulls if p["waits"]]
+    for pull in waiting:
+        what = "the reviewer" if pull["waits"] == "review" else "you, to merge it"
+        print(f"#{pull['number']:<5} waits for {what:18} {pull['title'][:60]}  {pull['html_url']}")
+    if not waiting:
+        print("no pull request waits")
+    elif pause_flag(repo).exists() and any(p["waits"] == "review" for p in waiting):
+        print(f"{repo} is paused, so the reviewer does not run and these cannot merge: "
+              "`pulsar review <pr>` reviews one now, `pulsar resume` starts the agents again")
+
+
+def owner_marks(checkout, pulls):
+    return pulls
+
+
+def cmd_review(args):
+    repo = args.repo or repo_here()
+    reviewers = [r for r in all_routines(repo) if r.get("agent") and r.get("can") == "review"]
+    if not reviewers:
+        die(f"'{repo}' has no agent that can review")
+    routine = fresh(reviewers[0])
+    if routine is None:
+        die("the reviewer is gone from the default branch")
+    meta = do_run(routine, even_paused=True,
+                  extra_prompt=f"Review pull request #{args.pr} and no other. Take no other work in this session.")
+    print(f"{routine['id']}: {meta['outcome']}" + (f"\n{meta['summary']}" if meta.get("summary") else ""))
+    publish_state(repo)
+    sys.exit(0 if meta["outcome"] == "success" else 1)
+
+
 def cmd_publish(args):
     repo = args.repo or repo_here()
     outcome = publish_state(repo)
@@ -1108,6 +1188,8 @@ def main():
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_tokens)
+    p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_waiting)
+    p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_review)
     args = parser.parse_args()
     args.fn(args)
 

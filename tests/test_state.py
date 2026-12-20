@@ -28,7 +28,15 @@ elif "/issues" in path:
     ]))
 elif "/pulls" in path:
     print(json.dumps([{"number": 6, "title": "A pull request", "html_url": "https://x/6",
-                       "head": {"ref": "claude/builder/issue-5"}, "labels": [{"name": "ci"}]}]))
+                       "head": {"ref": "claude/builder/issue-5", "sha": "aaa"}, "base": {"ref": "main"}, "labels": [{"name": "ci"}]},
+                      {"number": 7, "title": "Reviewed", "html_url": "https://x/7",
+                       "head": {"ref": "fix-typo", "sha": "bbb"}, "base": {"ref": "main"}, "labels": []},
+                      {"number": 8, "title": "Red", "html_url": "https://x/8",
+                       "head": {"ref": "claude/builder/issue-9", "sha": "ccc"}, "base": {"ref": "main"}, "labels": []}]))
+elif path.endswith("/status"):
+    print(json.dumps({"statuses": [{"context": "pulsar/review", "state": "success"}] if "/bbb/" in path else []}))
+elif path.endswith("/check-runs"):
+    print(json.dumps({"check_runs": [{"status": "completed", "conclusion": "failure" if "/ccc/" in path else "success"}]}))
 '''
 
 
@@ -76,6 +84,9 @@ class StateTest(unittest.TestCase):
         self.assertEqual([i["number"] for i in state["issues"]], [5])  # pull requests are filtered out
         self.assertEqual(state["issues"][0]["milestone"], 1)
         self.assertEqual(state["pulls"][0]["labels"], ["ci"])
+        # #6 has green checks and no review: it waits only for the reviewer. #7 is reviewed, #8 is red.
+        self.assertEqual([(p["number"], p["review"], p["checks"], p["waits"]) for p in state["pulls"]],
+                         [(6, "", "success", "review"), (7, "success", "success", ""), (8, "", "failure", "")])
         self.assertEqual(state["labels"]["ready-for-agent"], "afk")  # from meridian.toml
         self.assertEqual(state["labels"]["in-review"], "in-review")  # default: the state's own name
         self.assertEqual(state["labels"]["ready-for-human"], "needs-human")  # meridian's own default

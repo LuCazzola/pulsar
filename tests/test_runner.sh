@@ -93,6 +93,8 @@ ok "reviewer has the review role"   'grep -q "\"can\": \"review\"" "$PULSAR_HOME
 
 $R pause demo >/dev/null; : > "$TMP/args"
 ok "paused repo skips the session"  '$R run demo-builder 2>&1 | grep -q "paused" && [ ! -s "$TMP/args" ]'
+out="$($R review 7 2>&1)"
+ok "a review of one pull request runs during a pause" 'echo "$out" | grep -q "demo-reviewer: success" && grep -q "Review pull request #7 and no other" "$TMP/args" && grep -qx review "$TMP/can"'
 ok "paused restless run stops at once" '$R restless nightly-dev --hours 1 2>&1 | grep -q "repository is paused"'
 ok "sprint is gone"                 '! $R sprint demo --hours 1 >/dev/null 2>&1'
 $R resume demo >/dev/null
@@ -166,6 +168,7 @@ sed -i 's|^sheet = ""|sheet = "https://claude.ai/artifact/SHEET1"|' .skills/puls
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"
 ok "publish hands the state to a sheet" '$R publish | grep -q "published to the sheet" && grep -q "SHEET1" "$TMP/args.sheet" && grep -qx "opus" "$TMP/args.sheet"'
 ok "the session that writes the sheet keeps its connectors" 'grep -qx "unset" "$TMP/connectors.sheet"'
+ok "waiting says when no pull request waits" '$R waiting | grep -q "no pull request waits"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "
 import json,hashlib,sys
 rows=json.load(open(sys.argv[1])); pieces=[r[0][1:] for r in rows[2:] if r[0]]; text=\"\".join(pieces)
