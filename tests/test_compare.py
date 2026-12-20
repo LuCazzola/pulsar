@@ -89,6 +89,14 @@ class Compare(unittest.TestCase):
         self.assertEqual(result["keys"][".skills/pulsar/config.toml"], ["budget.daily_usd"])
         self.assertEqual({row["id"]: row["state"] for row in result["rows"][".skills/pulsar/RULES.md"]}, {"1": "same", "2": "same", "3": "new"})
 
+    def test_a_new_row_whose_number_the_repository_used_is_not_hidden(self):
+        rules = self.repo / ".skills/pulsar/RULES.md"
+        rules.write_text(rules.read_text() + "| 3 | No new dependency without the owner. | Reviewer |\n")
+        self.next_release()
+        _, result = self.states()
+        self.assertEqual({row["id"]: row["state"] for row in result["rows"][".skills/pulsar/RULES.md"]}["3"], "taken")
+        self.assertIn("taken    3", self.run_compare().stdout)
+
     def test_a_shared_settings_file_is_compared_by_its_hooks(self):
         states, _ = self.states()
         self.assertEqual(states[".claude/settings.json"], "same", "another tool's hook is not a difference")
