@@ -11,8 +11,14 @@ Faults found when the first repository moved from meridian to azimuth.
 - After `compare.py --stamp`, the next comparison counts from the recorded version. It took every release before, so it asked again about files already decided.
 - A timer no longer keeps the whole PATH of the session that made it. It gets the runner's folder, then that PATH without temporary folders, the plugin cache and the session folders of Claude Code. The next `sync` rewrites the units.
 
+**Changed, and needs a step on update**
+
+- The guard binds the agents, not you. A session you start yourself now works as it does without pulsar: your pushes, your merges and the files of `[protect] paths` pass. The guard asks for a yes in two cases only: an edit of one of pulsar's own files, and `pulsar approve`. `PULSAR_HUMAN=1` skips those questions; a session in `bypassPermissions` is refused there. Take the new `hooks/guard.py` in the update to get this.
+- In a repository that also has azimuth, update in this order: `pulsar install` from the updated plugin, then `/azimuth:init`, then `/pulsar:init`. The runner comes first because it must know the folder azimuth moves to.
+
 **New**
 
+- `pulsar approve <pr>` posts your own approval as the status `pulsar/review`, and says that the owner approved. Use it when no reviewer can run: a pause, or an update in progress. No agent session may run it.
 - The runner knows its version. A constellation does not start when the repository's pulsar files come from a later version than the runner, and the page says why. `pulsar doctor` has a line for it. `/pulsar:init` or `pulsar install` from the plugin replaces the runner.
 
 ## 0.1.0 (2026-12-21)

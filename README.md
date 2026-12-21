@@ -105,6 +105,7 @@ In a terminal, on the machine:
 | `pulsar logs <id>` | The last sessions of one |
 | `pulsar waiting` | The pull requests that only you or the reviewer can move |
 | `pulsar review <pr>` | Reviews one pull request now, even with the repo paused |
+| `pulsar approve <pr>` | Posts your own approval, so the pull request can merge with no reviewer. Nobody reviewed it for you |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every timer of a repo |
 | `pulsar doctor` | Checks the install item by item |
 | `pulsar tokens` | Prints the token file each role reads |

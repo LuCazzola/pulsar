@@ -9,7 +9,7 @@ Everything you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/W
 
 Request: $ARGUMENTS
 
-A **constellation** is a set of agents that run one after another, in a fixed order, under the repository's rules. It runs on a schedule, and `/pulsar:restless` runs it pass after pass. The files are protected: the guard hook blocks edits unless Claude Code was started with `PULSAR_HUMAN=1`. If an edit is blocked, tell the user to restart with that variable or to edit the file by hand, and stop.
+A **constellation** is a set of agents that run one after another, in a fixed order, under the repository's rules. It runs on a schedule, and `/pulsar:restless` runs it pass after pass. The files are protected: in a session the user started, the guard hook asks the user for a yes on each edit. Say before the first edit that these questions will come. If an edit is refused outright (an older guard, or a session that skips permission questions), tell the user to run `/pulsar:init` for the update, to restart with `PULSAR_HUMAN=1`, or to edit the file by hand, and stop.
 
 ## Constellation: `.skills/pulsar/constellations/<name>.toml`
 

@@ -182,6 +182,10 @@ sed -i 's/^push = false/push = true/' .skills/pulsar/config.toml && commit -am p
 : > "$TMP/args.sheet"; PULSAR_PREFLIGHT=on $R run demo-morning-report >/dev/null 2>&1
 ok "a start that fails the preflight sends a notice" 'grep -q "PushNotification" "$TMP/args.sheet" && grep -q "morning-report did not start" "$TMP/args.sheet" && grep -qx haiku "$TMP/args.sheet"'
 sed -i 's/^push = true/push = false/' .skills/pulsar/config.toml && commit -am nopush && git push -q origin main
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.calls"; case "$*" in *--input*) cat > "$STUB_OUT/gh.input";; esac; echo "{\\"title\\":\\"A change\\",\\"head\\":{\\"sha\\":\\"abc123\\"}}"\n' > "$TMP/bin/gh"
+ok "approve posts the owner's approval on the head commit" '$R approve 7 | grep -q "approved by the owner" && grep -q "statuses/abc123" "$TMP/gh.calls" && grep -q "pulsar/review" "$TMP/gh.input" && grep -q "Approved by the owner" "$TMP/gh.input"'
+ok "an agent session cannot approve" '! PULSAR_CAN=review $R approve 7 2>/dev/null'
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
 out="$($R doctor . --plugin "$ROOT/bin/pulsar" 2>&1)"; code=$?
 ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  the guard sees file edits, commands and connector tools" && echo "$out" | grep -q "^pass  timers in step"'
 ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  token files: no token file for code sessions" && echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'

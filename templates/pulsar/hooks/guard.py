@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """pulsar guard: a PreToolUse hook.
 
-Blocks (exit 2):
+In an agent session (the runner sets PULSAR_CAN) each case below is refused (exit 2).
+
+A session a person started works as it does in a repository without pulsar: the guard lets
+every case below pass, but two. An edit of one of pulsar's own files (the list PROTECTED) and
+`pulsar approve` change what the agents do or what merges, so the guard asks the person for
+a yes on that one action. In a session that shows no permission question
+(`bypassPermissions`) those two are refused.
+
+The cases:
   1. editing a protected file with a file-editing tool. Protected files are
      pulsar's own (below) plus `[protect] paths` in `.skills/pulsar/config.toml`,
      read as it is on the default branch so a session cannot shorten the list
@@ -21,9 +29,11 @@ Blocks (exit 2):
   7. a merge by the reviewer of a pull request the owner keeps: one into a branch
      of `[merge] owner_branches`, or one that touches a path of `[merge] owner_merges`
 
+  8. `pulsar approve`, which posts the owner's approval of a pull request
+
 The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
 unset in interactive sessions. Set PULSAR_HUMAN=1 in the environment Claude
-Code starts in to bypass the guard. The guard reads the text of a command, so it
+Code starts in to skip those two questions too. The guard reads the text of a command, so it
 catches drift, not intent. The hard boundaries are branch protection on GitHub,
 a token per role, and the runner starting agent sessions without connectors.
 """
@@ -130,16 +140,31 @@ def default_branch(root):
     return ref.split("/", 1)[1] if "/" in ref else "main"
 
 
+NO_QUESTIONS = False  # the session runs in a mode that shows no permission question: refuse instead
+
+
 def block(reason):
-    print(f"pulsar guard: {reason}", file=sys.stderr)
-    sys.exit(2)
+    """Refuse in an agent session. In a session a person started, ask that person: a session
+    with nobody to answer (`claude -p`) cannot say yes, so the action does not happen there."""
+    if os.environ.get("PULSAR_CAN") or NO_QUESTIONS:
+        print(f"pulsar guard: {reason}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "ask",
+        "permissionDecisionReason": f"pulsar guard: {reason} Say yes if you want this."}}))
+    sys.exit(0)
 
 
-def check_edit(root, tool_input):
+def check_edit(root, tool_input, can):
     path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
     if not path:
         return
     rel = os.path.relpath(os.path.realpath(os.path.join(root, path)), os.path.realpath(root))
+    if not can:  # a person's session: only pulsar's own files, which decide what the agents do
+        rel = rel.replace(os.sep, "/")
+        if any(rel == p or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED):
+            block(f"{rel} is one of pulsar's own files: it decides what the agents do.")
+        return
     if is_protected(root, rel):
         block(f"{rel} is a protected file (see .skills/pulsar/RULES.md).")
 
@@ -182,6 +207,8 @@ def check_push(root, command, can, cwd=""):
 
 def check_github(command, can, root="."):
     for part in re.split(r"[|;&\n]+", command):
+        if re.search(r"\bpulsar\s+approve\b", part):
+            block("`pulsar approve` is the owner's command; an agent session does not approve.")
         if re.search(r"\bgh\s+pr\s+merge\b", part) and can != "review":
             block("only the reviewer merges pull requests.")
         merged = re.search(r"/pulls/(\d+)/merge\b", part) or re.search(r"\bgh\s+pr\s+merge\s+(?:-\S+\s+)*#?(\d+)", part)
@@ -226,6 +253,8 @@ def main():
         event = json.load(sys.stdin)
     except ValueError:
         return
+    global NO_QUESTIONS
+    NO_QUESTIONS = event.get("permission_mode") == "bypassPermissions"
     root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
     can = os.environ.get("PULSAR_CAN", "")
     tool_input = event.get("tool_input") or {}
@@ -238,11 +267,15 @@ def main():
         return
     if tool == "Bash":
         command = tool_input.get("command", "")
+        if not can:  # a person's session: git and gh work as they do without pulsar
+            if re.search(r"\bpulsar\s+approve\b", command):
+                block("`pulsar approve` posts the owner's approval of a pull request, with no review.")
+            return
         check_push(root, command, can, event.get("cwd") or "")
         check_github(command, can, root)
         check_raw_api(command, can)
     else:
-        check_edit(root, tool_input)
+        check_edit(root, tool_input, can)
 
 
 def check_raw_api(command, can):

@@ -1331,6 +1331,23 @@ def cmd_review(args):
     sys.exit(0 if meta["outcome"] == "success" else 1)
 
 
+def cmd_approve(args):
+    """The owner's own approval: the status that lets a pull request merge, posted by the owner
+    and saying so. For when no reviewer can run (a pause, an update in progress) or the owner
+    has read the change."""
+    if os.environ.get("PULSAR_CAN"):
+        die("`pulsar approve` is the owner's command; an agent session does not approve")
+    here = Path.cwd()
+    try:
+        pull = gh(here, f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
+        gh(here, f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
+           {"state": "success", "context": REVIEW, "description": "Approved by the owner with `pulsar approve`"})
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+        die(f"could not approve pull request #{args.pr}: {str(error).splitlines()[0] if str(error) else 'no answer from gh'}")
+    print(f"#{args.pr} \"{pull.get('title', '')}\": {REVIEW} is posted as approved by the owner. "
+          f"Nobody reviewed it for you; merge it when its other checks pass.")
+
+
 def cmd_doctor(args):
     """Check the install of the repository at `path` against what this runner expects. One
     line per item: pass, FAIL (with the fix) or note. It changes nothing but the timers,
@@ -1486,6 +1503,7 @@ def main():
     p = sub.add_parser("doctor"); p.add_argument("path", nargs="?", default="."); p.add_argument("--plugin", default="", help="the plugin's bin/pulsar, to compare the installed copy with")
     p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_review)
+    p = sub.add_parser("approve"); p.add_argument("pr", type=int); p.set_defaults(fn=cmd_approve)
     args = parser.parse_args()
     args.fn(args)
 
