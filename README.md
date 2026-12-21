@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **This plugin moved.** It lives in [LuCazzola/skills](https://github.com/LuCazzola/skills/tree/main/pulsar), with the other two of the set.
+> **This plugin moved.** It lives in [LuCazzola/skills](https://github.com/LuCazzola/skills/tree/main/engineering/pulsar), with the other two of the set.
 > This repository gets no more updates. Install from the new one:
 >
 > ```
