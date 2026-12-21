@@ -196,7 +196,7 @@ The method follows Google's Elephant-Goldfish Model (github.com/google/elephant-
 
 ## Learned from a hand-built night runner
 
-PoseYdon ran on a single-script night runner before pulsar. A dry run of pulsar on a copy of it (2026-12-19) showed what that runner had and pulsar lacked. Adopted:
+The first repository ran on a single-script night runner before pulsar. A dry run of pulsar on a copy of it (2026-12-19) showed what that runner had and pulsar lacked. Adopted:
 
 - **Project-protected files.** `[protect] paths` in `config.toml`, enforced by the guard and read from the default branch, so a branch cannot shorten its own list. `config.toml` is itself protected: it decides the sandbox and the checks.
 - **The siblings' files.** The guard's `SIBLINGS` keeps agent sessions from the files of azimuth and parallax that decide what passes: their settings, their tools, azimuth's rules and git hook, parallax's dependencies. Not `mkdocs.yml`: `/parallax:sync` puts each new page in its nav. Pulsar names paths only; it depends on neither plugin. A person's session is not asked about them.
