@@ -34,8 +34,8 @@
 <style>
 :root {
   /* Layout: a hero that says what the page is about, four figures, then three areas
-     (Today, Work, Agents) behind tabs, one on screen at a time. On a wide screen the
-     blocks of the chosen area stand side by side, and constellations and runs go in rows. */
+     (Today, Work, Agents), one on screen at a time. On a phone they are tabs under the
+     figures. On a wide screen the header is a side bar with the areas as its menu. */
   /* The colours of the site: navy and gold. Light by default, dark when the device asks for it. */
   --bg: #f5f3ec; --panel: #ffffff; --ink: #0a1020; --muted: #5a6480; --line: #e4dfd2; --soft: #faf8f3;
   --accent: #8f5a00; --accent-bg: #fbefd4; --good: #15824a; --good-bg: #e2f5ea; --warn: #b4501a; --warn-bg: #fde8db;
@@ -112,15 +112,38 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
 .area.on { display: flex; }
 .area > h2 { display: none; font: 700 13px var(--display); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 4px 4px 0; }
 @media (min-width: 960px) {
-  body { padding: 28px 28px 64px; }
+  /* A wide screen: the header becomes a side bar that stays in place and holds the menu;
+     the chosen area fills the rest, under its title and the four figures. */
+  body { padding: 28px 32px 64px; }
+  main { max-width: 1400px; display: grid; grid-template-columns: 276px minmax(0, 1fr); gap: 22px 36px; align-items: start; }
+  .hero { grid-column: 1; grid-row: 1 / span 3; position: sticky; top: 28px; min-height: calc(100vh - 56px); padding: 22px 16px; gap: 22px; }
+  #notice, #view, #connector { grid-column: 2; }
+  .mark { width: 46px; height: 46px; border-radius: 13px; font-size: 20px; }
+  .id { gap: 12px; } h1 { font-size: 18px; }
+  .heroline { flex-direction: column; align-items: stretch; gap: 10px; }
+  .pill { border-radius: 14px; align-items: flex-start; padding: 10px 12px; } .pill .dot { margin-top: 6px; flex: none; }
+  #fresh { min-width: 0; flex: none; padding: 0 4px; } #reload { align-self: flex-start; }
+  .hero .tabs { display: flex; flex-direction: column; gap: 4px; background: none; border: 0; padding: 14px 0 0; box-shadow: none; border-radius: 0;
+                border-top: 1px solid var(--hero-line); position: relative; z-index: 1; }
+  .hero .tabs button { text-align: left; padding: 10px 14px; color: var(--hero-ink); opacity: .78; font-size: 15px; }
+  .hero .tabs button:hover { background: rgba(255,255,255,.08); opacity: 1; }
+  .hero .tabs button[aria-selected="true"] { opacity: 1; color: #0a1020; background: var(--gold); }
+  .hero .tabs { order: 1; } .hero .heroline { order: 2; margin-top: auto; }
   .figures { grid-template-columns: repeat(4, 1fr); }
-  /* The same three tabs as on a phone: one area on screen at a time, laid out across the width. */
-  .tabs { align-self: flex-start; width: 460px; }
-  .area.on { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; align-items: start; }
+  .area.on { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
   .area.agents.on { display: flex; align-items: stretch; }
-  .area.agents .stack { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); align-items: start; }
+  #view { gap: 24px; }
+  /* A constellation across the width: what it is on the left, its flow and the agent's setup on the right. */
   .area.agents .timeline { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px 24px; border-left: 0; margin-left: 0; }
   .area.agents .timeline .pass { border-left: 2px solid var(--line); padding-bottom: 4px; }
+}
+@media (min-width: 1240px) {
+  .area.today.on { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+  .area.today > :nth-child(2):last-child { grid-column: 1 / -1; }
+  .area.work.on { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .area.agents .constellation { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); gap: 36px; padding: 20px; align-items: start; }
+  .area.agents .wire { max-width: none; }
+  .area.agents .cflow { padding-top: 4px; }
 }
 
 /* Blocks */
@@ -173,6 +196,7 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2
 .task .badge, .panel .badge { background: var(--panel); }
 
 /* Agents */
+.cinfo, .cflow { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .constellation { border: 1px solid var(--line); background: var(--soft); border-radius: 14px; padding: 16px 10px 14px; display: flex; flex-direction: column; gap: 16px; }
 .ctitle { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; font-family: var(--display); }
 .props { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 2px; }
@@ -413,7 +437,14 @@ function block(kind, title, count, body, hint) {
 const empty = text => h("div", { class: "empty" }, text);
 const figure = (kind, value, label) => h("div", { class: "figure " + kind }, h("b", {}, String(value)), h("span", {}, label));
 const picked = {};  // the agent whose setup is open, for each constellation ("" when none is)
+// The menu: under the figures on a phone, in the side bar on a wide screen.
 const WIDE = matchMedia("(min-width: 960px)");
+function place() {
+  const tabs = document.getElementById("tabs");
+  if (WIDE.matches) document.querySelector(".hero").appendChild(tabs);
+  else document.getElementById("view").insertBefore(tabs, document.getElementById("areas"));
+}
+WIDE.addEventListener("change", place); place();
 let tab = ["work", "agents"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today";
 
 function render(state) {
@@ -540,9 +571,8 @@ function render(state) {
     const [time, days] = schedule(r.schedule), result = outcomes(r.last && r.last.summary);
     for (const s of (r.last && r.last.sessions) || []) result[s.agent] = /^nothing to do/i.test(s.line || "") ? "nothing" : s.outcome;
     const members = (r.agents || []).map(a => String(a).split(":"));
-    // On a phone the first agent's setup is open. On a wide screen every setup starts closed, so
-    // the constellations stay short and line up; a tap opens one, and a second tap closes it.
-    if (!(r.id in picked)) picked[r.id] = !WIDE.matches && members.length ? members[0][0] : "";
+    // The first agent's setup starts open. A tap opens another one; a tap on the open one closes it.
+    if (!(r.id in picked)) picked[r.id] = members.length ? members[0][0] : "";
     else if (picked[r.id] && !members.some(([name]) => name === picked[r.id])) picked[r.id] = "";
     const looped = (r.loop || []).map(String);
     const edge = (svg, name, note) => h("div", { class: "node edge" }, h("div", { class: "ball" }, icon(svg)), h("b", {}, name), h("span", {}, note));
@@ -554,7 +584,7 @@ function render(state) {
       return button;
     });
     const chosen = members.find(([name]) => name === picked[r.id]);
-    return h("div", { class: "constellation" },
+    return h("div", { class: "constellation" }, h("div", { class: "cinfo" },
       h("div", { class: "ctitle" }, h("b", {}, r.constellation),
         r.active ? h("span", { class: "tag live" }, doing(r.active))
           : r.last ? h("span", { class: "tag " + ({ ok: "good", held: "warn", idle: "" }[toneOf(r.last.outcome)] ?? "bad") }, "last run " + ended(r.last.outcome)) : h("span", { class: "tag" }, "never ran")),
@@ -567,10 +597,10 @@ function render(state) {
         h("div", { class: "fact wide" }, h("span", {}, "Merges into"), h("b", {}, r.target || "agents/pulsar/main")),
         r.active && r.active.mode === "restless" && r.active.goal ? h("div", { class: "fact wide" }, h("span", {}, "Goal of the restless run"), h("b", {}, r.active.goal)) : null,
         looped.length > 1 ? h("div", { class: "fact wide" }, h("span", {}, icon("loop"), "Repeats"), h("b", {}, looped.join(" → ")),
-          h("em", {}, `These agents run again while one of them finds work, up to ${r.max_rounds || 1} rounds in one run.`)) : null),
-      h("div", { class: "flow" }, [edge("clock", time, days), ...steps, edge("merge", ...branchEdge(r.target || "agents/pulsar/main"))]
+          h("em", {}, `These agents run again while one of them finds work, up to ${r.max_rounds || 1} rounds in one run.`)) : null)),
+      h("div", { class: "cflow" }, h("div", { class: "flow" }, [edge("clock", time, days), ...steps, edge("merge", ...branchEdge(r.target || "agents/pulsar/main"))]
         .flatMap((n, k) => k ? [h("i", { class: "wire" }), n] : [n])),
-      chosen ? setup(chosen[0], chosen[1]) : null);
+      chosen ? setup(chosen[0], chosen[1]) : null));
   };
   // A constellation is on when a timer starts it, off when only a person does.
   const timed = r => Boolean(r.schedule) && r.enabled !== false;

@@ -6,7 +6,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
-- The page on a wide screen. It had three columns of very different lengths. Now it has the same three tabs as on a phone, Today, Work and Agents, with one area on screen at a time. The blocks of that area stand side by side, and constellations and runs go in rows. An agent's setup starts closed there; a tap opens it and a second tap closes it. The page on a phone is the same as before.
+- The page on a wide screen. It had three columns of very different lengths. Now the header is a side bar that stays in place: the repository, the theme button, the menu (Today, Work, Agents) and the state of the agents. One area is on screen at a time, under the four figures. Today shows what waits for you beside the report, Work shows milestones, tasks and pull requests in three columns, and a constellation shows its facts beside its flow and the agent's setup. A tap on the open agent closes its setup. The page on a phone is the same as before.
 - In a narrow card, the tags of a task or a pull request go under its title. The title no longer breaks inside a word.
 - The phone page has a button for the light and the dark theme, in its header, as the website has. Without a choice the page follows the theme of the app or the device. The choice stays on that device. `/pulsar:init` builds the page again with it (step "The page").
 
