@@ -1,27 +1,23 @@
 <p align="center"><img src="assets/logo.svg" alt="Pulsar logo" width="110"></p>
 
-<h1 align="center">Your repo moves while you sleep.</h1>
+<h1 align="center">Pulsar</h1>
 
 <p align="center">
-You write the milestones. Scheduled Claude Code agents plan, build, review and merge,<br>
-on your own machine and your own plan.
-</p>
-
-<p align="center">
-<a href="https://lucazzola.github.io/pulsar/"><b>See the site</b></a> ·
-<a href="#start-tonight">Install</a> ·
-<a href="docs/design.md">Design</a> ·
-<a href="CHANGELOG.md">Changelog</a>
+<i><b>pulsar</b>, noun: a star that turns without stopping and sends out a beam<br>
+at intervals so regular that it can serve as a clock.</i>
 </p>
 
 <p align="center">
 <a href="https://lucazzola.github.io/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then merges it." width="860"></a>
 </p>
 
-> **pulsar**, *noun*: a star that turns without stopping and sends out a beam at intervals so
-> regular that it can serve as a clock.
+Pulsar is a Claude Code plugin. Scheduled agents plan, build, review and merge on your repo, on
+your own machine and your own plan. You write the milestones and answer their questions.
 
-## Start tonight
+**New here?** [The site](https://lucazzola.github.io/pulsar/) shows what it does. This page is
+the manual.
+
+## Install
 
 ```text
 /plugin marketplace add LuCazzola/pulsar
@@ -34,108 +30,104 @@ Then, in the repo the agents will work on:
 /pulsar:init
 ```
 
-It interviews you, installs the files, verifies the sandbox and builds the page for your phone.
+`init` interviews you, then changes three places. Read this list before you say yes.
 
-## Agents that work together are a constellation
+| Where | What changes |
+|---|---|
+| The repo | Everything lives in `.skills/pulsar/`. Outside it: two hooks in `.claude/settings.json` and a short block in `CLAUDE.md` |
+| GitHub | Branch protection, a label for each work state, your milestones. The default branch then takes changes only through a pull request, yours included |
+| Your machine | The runner, one systemd timer for each scheduled constellation, and a token file for each role. Only the reviewer's token can post the status that unlocks a merge |
 
-A constellation is a team of agents with an order, a schedule and a branch to merge into. It is
-one small file in your repo:
+No agent is scheduled before the sandbox is verified.
 
-```toml
-# .skills/pulsar/constellations/nightly-dev.toml
-agents     = ["planner", "builder", "reviewer"]
-loop       = ["builder", "reviewer"]
-max_rounds = 3
-schedule   = "*-*-* 01:00:00"
-```
+## A day with it
 
-Five come installed. Change them, or write your own.
+1. **Say what you want.** `/pulsar:milestone` asks until nothing is left open, then writes the
+   milestone on GitHub.
+2. **Go away.** At 01:00 the planner cuts the milestone into tasks. The builder takes one, opens
+   a pull request. The reviewer runs the checks again and merges, or sends it back.
+3. **Read one page.** At 07:00 the reporter writes what merged. The page `<repo>:Pulsar` in the
+   Claude app shows it, with what waits for you at the top.
+4. **Answer.** When only you can decide, the agent asks on the issue and takes other work. Answer
+   there, on GitHub.
 
-| Constellation | Agents | Starts |
-|---|---|---|
-| `nightly-dev` | planner, then builder and reviewer in a loop | 01:00, every day |
-| `morning-report` | reporter | 07:00, every day |
-| `midday-triage` | planner | 13:00, Monday to Friday |
-| `weekly-upkeep` | gardener, reviewer | Sunday, 05:00 |
-| `hotfix` | builder and reviewer in a loop | When you start it |
+In a hurry: `/pulsar:restless nightly-dev for 8 hours` runs the team without pause.
 
-Every agent is a file too: its model, its effort, its limits and its instructions. A **method**
-says how it works a task:
-
-- `lion`: one session does the whole task.
-- `elephant-goldfish`: one session keeps the plan and writes a brief. Fresh sessions each do one
-  job from the brief, and know nothing else.
-
-## Need a sprint? No problem
+## The files you own
 
 ```text
-/pulsar:restless nightly-dev for 8 hours, on the importer milestone
+.skills/pulsar/
+  config.toml        checks, sandbox, protected paths, merge policy, budget
+  constellations/    one file for each team: its agents, order, schedule, target branch
+  agents/            one file for each agent: model, effort, limits, instructions
+  methods/           how an agent works a task: lion, elephant-goldfish
+  RULES.md           what every agent obeys
+  PROTOCOL.md        how agents hand work to each other through issues and labels
+  hooks/             the guard that blocks what a role may not do
 ```
 
-A restless run starts the constellation again the moment it ends, until the time is up or nothing
-is left to do.
+Change them like code: on a branch, through a pull request. An agent cannot edit them.
 
-- **Out of usage on your plan?** The run waits for the limit to reset, then goes on.
-- **Out of the budget you set?** No new session starts, and the page says how much the run spent.
+The settings you are most likely to touch, all in `config.toml`:
 
-```toml
-# .skills/pulsar/config.toml
-[budget]
-daily_usd = 60
-run_usd   = 25
-```
-
-## All of it runs on your machine
-
-No server of ours, no daemon, no new account.
-
-| On your machine | The only things outside |
+| Key | Does |
 |---|---|
-| systemd timers, the runner (one Python file), a fresh clone for each run, the sandbox, the guard hook, your tokens, the run history | **Claude**: the model calls of each agent, on your plan. **GitHub**: your issues and pull requests. **The page**: a read-only view in the Claude app |
+| `[checks] test` | The command that must pass before a pull request opens and before it merges |
+| `[environment] setup` | A shell command run in the fresh clone before each session |
+| `[sandbox] allowed_domains` | The only hosts a session can reach |
+| `[protect] paths` | Files only you change |
+| `[merge] owner_merges`, `owner_branches` | Paths and branches you merge yourself. By default the reviewer merges what it approves |
+| `[budget] daily_usd`, `run_usd` | Past either limit no new session starts |
+| `[notify] push` | A notification on your phone when something waits for you. Off by default |
 
-Rules, agents and constellations are files committed in your repo. Read them, change them, review
-them like code.
+## Commands
 
-## Wake up to one page
-
-<p align="center">
-<img src="assets/page-today.png" alt="What waits for you, then the morning report" width="270">
-<img src="assets/page-runs.png" alt="One entry for each run, with a line for each agent" width="270">
-<img src="assets/page-work.png" alt="Milestones, tasks by state and pull requests" width="270">
-</p>
-
-The page `<repo>:Pulsar` lives in the Claude app on your phone and stays current by itself. A
-question or a pull request that needs you is at the top, with a link.
-
-## Safe to leave alone
-
-Each agent has one job. A hook blocks the rest: it is enforced, not asked in a prompt.
-
-| Role | May | Cannot |
-|---|---|---|
-| planner | write issues and labels | push code or merge |
-| builder | push a branch, open a pull request | merge, or touch `main` |
-| reviewer | run the checks again, then merge | review a change it wrote |
-
-- The sandbox is verified before the first timer.
-- `main` takes changes only through a pull request, yours included.
-- When only you can decide, the agent asks on the issue and takes other work.
-- A change that claims an effect shows it before and after.
-
-## The skills
+In Claude Code, in the repo:
 
 | Skill | When | Does |
 |---|---|---|
-| `pulsar:init` | Once, and again after a plugin update | Sets everything up. On an installed repo it shows what changed and applies only what you accept |
-| `pulsar:milestone` | You want something built | Asks until nothing is left open, then writes the milestone |
+| `pulsar:init` | Once, and again after a plugin update | Sets everything up, or updates it |
+| `pulsar:milestone` | You want something built | Writes a milestone with nothing left open |
 | `pulsar:restless` | You want it done now | Runs one constellation without pause for some hours |
 | `pulsar:constellation` | You change the team | Adds, edits or removes a constellation or an agent |
 | `pulsar:status` | You ask | Says what changed and what is blocked |
 | `pulsar:pause` | You want silence | Stops every agent of the repo, or starts them again |
-| `pulsar:sync` | By Claude, after a change merges | Makes the timers on your machine match the repo |
 
-On the machine, `pulsar doctor` checks an install item by item, and `pulsar tokens` prints the
-token file each role reads.
+Claude runs `pulsar:sync` by itself after a change to the team merges, so the timers match the
+repo.
+
+In a terminal, on the machine:
+
+| Command | Does |
+|---|---|
+| `pulsar list` | Every constellation on this machine, with its next start |
+| `pulsar run <id>` | Starts one now |
+| `pulsar logs <id>` | The last sessions of one |
+| `pulsar waiting` | The pull requests that only you or the reviewer can move |
+| `pulsar review <pr>` | Reviews one pull request now, even with the repo paused |
+| `pulsar pause`, `pulsar resume` | Stops and restarts every timer of a repo |
+| `pulsar doctor` | Checks the install item by item |
+| `pulsar tokens` | Prints the token file each role reads |
+
+## After a plugin update
+
+Run `/pulsar:init` again in the repo. It compares your files with the new templates, shows what
+changed, and replaces only what you accept. A file you changed is never overwritten unseen. Then
+it installs the new runner and runs `pulsar doctor`.
+
+## When something is wrong
+
+- **Nothing ran last night.** `pulsar doctor`, then `pulsar list`: a paused repo or an empty
+  token file is the usual cause.
+- **A run stopped early.** The page says why: nothing to do, the budget, the usage limit of your
+  plan, or a block outside the repo. `pulsar logs <id>` has the detail.
+- **An agent did something you do not want.** `/pulsar:pause`, then change the agent's file or
+  add a rule. Nothing reaches the default branch without a pull request, so it can be reverted.
+
+## Cost
+
+Every agent runs on Opus 5.5 at high effort by default. That is not cheap, so the planner keeps
+tasks large. Set `[budget]` before the first night, or lower the model in an agent's file.
 
 ## The set
 
@@ -150,6 +142,7 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 Version 0.1.0. One repo has run it with real timers and a real planner, builder and reviewer
 loop; 0.1.0 carries what that run found, and has not yet run a night itself. Expect faults.
+[CHANGELOG.md](CHANGELOG.md) lists the changes. [docs/design.md](docs/design.md) holds the design.
 
 ## Requirements
 
@@ -167,10 +160,8 @@ python3 tests/test_compare.py
 claude plugin validate .
 ```
 
-The site is on the branch `gh-pages`, which holds nothing else: GitHub Pages serves it from the
-root of that branch. `main` holds no site file. The screenshots in `assets/` are the phone page
-(`templates/artifact/index.html`) rendered with sample data; render them again when the page
-changes, and copy them to `gh-pages` too.
+The site is on the branch `gh-pages`, which holds nothing else. `main` holds no site file.
+`assets/site-hero.png` is a screenshot of the site's top; take it again when the site changes.
 
 ## License
 
