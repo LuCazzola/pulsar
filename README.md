@@ -142,7 +142,10 @@ Every agent acts as your GitHub user, so GitHub cannot tell an agent from you. T
 them:
 
 - **The guard** refuses what a role may not do. It reads the text of a command, so it stops
-  drift, not an agent that sets out to get around it.
+  drift, not an agent that sets out to get around it. It keeps agents from pulsar's files, the
+  tools of azimuth and parallax, your `[protect] paths`, and every file outside the working copy.
+- **The Bash sandbox** cannot write the files the guard protects, so a command cannot change
+  them either.
 - **The tokens.** Only the reviewer's token can post `pulsar/review`. A builder cannot pass its
   own review with the token it holds.
 - **Branch protection** on your default branch. Nothing reaches it without a pull request.

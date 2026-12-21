@@ -67,6 +67,7 @@ ok "bash sandbox is on"             'grep -q "\"failIfUnavailable\": true" "$TMP
 ok "runs in a fresh clone"          'grep -q "/runs/demo-builder/.*/work$" "$TMP/cwd" && [ -f "$(cat "$TMP/cwd")/.skills/pulsar/PROTOCOL.md" ]'
 ok "the working copy borrows no objects" '[ ! -s "$(cat "$TMP/cwd")/.git/objects/info/alternates" ] && git -C "$(cat "$TMP/cwd")" log -1 >/dev/null'
 ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\"\]" "$TMP/args"'
+ok "the sandbox cannot write the guarded files" 'grep -q "\"denyWrite\": \[\"$(cat "$TMP/cwd")/.skills/pulsar/RULES.md\"" "$TMP/args" && grep -q "$(cat "$TMP/cwd")/.skills/pulsar/hooks\"" "$TMP/args" && ! grep -q "denyWrite.*\.githooks" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
 ok "code session runs the setup"    '[ -s "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
 $R run demo-planner >/dev/null 2>&1

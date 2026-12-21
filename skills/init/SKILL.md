@@ -59,7 +59,7 @@ Ask only what the repository cannot tell you. Inspect it first (languages, manif
 
 - **Checks:** only without azimuth. Confirm the commands you found for test, lint and build, or ask for them. An empty repository has none yet.
 - **Project rules:** rules every agent must obey beyond the built-in ones. For each, agree on what enforces it (a check command, a hook pattern). A rule with no enforcement goes into the builder's agent file as guidance instead.
-- **Protected files:** what only the human changes, for `[protect] paths`. Propose the steering files, the CI workflows, and the files that decide what the checks run (test and lint configuration, tolerances); the user confirms the list.
+- **Protected files:** what only the human changes, for `[protect] paths`. Propose the steering files, the CI workflows, and the files that decide what the checks run (test and lint configuration, tolerances); the user confirms the list. Pulsar's own files, and the settings and tools of azimuth and parallax, are protected already: do not list them.
 - **Environment:** the command that builds a fresh clone, for `[environment] setup`. Run it once in a clean clone on this machine before writing it down: a lockfile for another platform fails here, not at 3 a.m. Ask whether a `plan` agent (the planner, the reporter) runs anything the setup provides; if so, set `setup_roles = ["plan", "code", "review"]`.
 - **Which pull requests the reviewer decides** (`[review] scope`). Ask it as a question, with the recommendation first:
   - `agents` (recommended): only the agents' own pull requests. The user's own merge with no review, through `.github/workflows/pulsar-owner.yml`, and pulsar stays out of the user's daily work.

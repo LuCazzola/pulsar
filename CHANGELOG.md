@@ -33,6 +33,9 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - A missing token for the reviewer alone is a FAIL in `pulsar doctor`, no longer a note: with one token for every role, a builder holds the token the reviewer approves with. `doctor` has one line for each token: whether it works, when it ends, whether it posts a commit status where it must not.
 - The page shows when each token ends, in Agents. A token that does not work, or ends within two weeks, waits for you on Today.
 - The setup tells a user on a machine with no screen (SSH) how to finish `gh auth refresh`: the device page on another device, and the code from the terminal.
+- A command could change what a file-editing tool may not, the guard itself included: the guard reads the text of a command, and a `sed -i` on `guard.py` turned it off for the rest of the session. The runner now gives the Bash sandbox of each session `denyWrite` for every file the guard protects, so the operating system refuses the write. Not run in a real sandbox yet.
+- The guard keeps agent sessions from the files of the sibling plugins that decide what passes: azimuth's `azimuth.toml`, `RULES.md`, `tools/` and `.githooks/`, and parallax's `parallax.toml`, `tools/`, `mkdocs.yml` and `requirements.txt`. The docs and azimuth's ideas stay open to agents. A person's own session is not asked about them.
+- An agent session edits no file outside its working copy but the temp folder. A file-editing tool could otherwise change Claude Code's own settings and hooks, for the agents and for the person.
 - The README says what holds the agents, and the two ways that stay open while every agent acts as your GitHub user.
 
 ## 0.1.1 (2026-12-21)

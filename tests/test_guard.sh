@@ -44,6 +44,15 @@ expect 2 "an agent cannot change the workflow that passes the owner's pull reque
 expect 2 "an agent cannot post the owner's approval" "$(bash_event 'pulsar approve 7')" PULSAR_CAN=review
 expect 2 "nobody pushes to a collection branch" "$(bash_event 'git push origin HEAD:agents/pulsar/main')" PULSAR_CAN=code
 expect 2 "an agent cannot delete a collection branch" "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/agents/pulsar/main')" PULSAR_CAN=review
+expect 2 "an agent cannot edit azimuth's tools" "$(edit_event .skills/azimuth/tools/check.py)" PULSAR_CAN=code
+expect 2 "an agent cannot edit parallax's tools" "$(edit_event docs/parallax/tools/check_docs.py)" PULSAR_CAN=code
+expect 2 "an agent cannot edit the git hooks" "$(edit_event .githooks/pre-push)" PULSAR_CAN=code
+expect 0 "an agent edits the docs and the ideas" "$(edit_event docs/parallax/pages/index.md)" PULSAR_CAN=code
+expect 0 "an agent edits azimuth's ideas" "$(edit_event .skills/azimuth/tickets/ideas.md)" PULSAR_CAN=code
+expect 0 "a person edits azimuth's tools with no question" "$(edit_event .skills/azimuth/tools/check.py)"
+expect 2 "an agent edits nothing outside the working copy" "$(edit_event "$HOME/.claude/settings.json")" PULSAR_CAN=code
+expect 0 "an agent may use the temp folder" "$(edit_event "$(python3 -c 'import tempfile; print(tempfile.gettempdir())')/notes.md")" PULSAR_CAN=code
+expect 0 "a person edits outside the working copy" "$(edit_event "$HOME/.claude/settings.json")"
 expect 0 "a branch made before the rename is still an agent's" "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/claude/builder/issue-1')" PULSAR_CAN=review
 expect 2 "planner cannot push"            "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=plan
 expect 2 "reviewer cannot push"           "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=review

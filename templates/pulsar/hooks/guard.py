@@ -11,8 +11,11 @@ a yes on that one action. In a session that shows no permission question
 
 The cases:
   1. editing a protected file with a file-editing tool. Protected files are
-     pulsar's own (below) plus `[protect] paths` in `.skills/pulsar/config.toml`,
-     read as it is on the default branch so a session cannot shorten the list
+     pulsar's own (below), the sibling plugins' tools and settings (SIBLINGS, for agent
+     sessions only), plus `[protect] paths` in `.skills/pulsar/config.toml`, read as it is
+     on the default branch so a session cannot shorten the list. In an agent session also
+     any file outside the working copy, but the temp folder. The runner denies the Bash
+     sandbox writes to the same files, so a command cannot change them either
   2. `git push` to the default branch, from a role that does not write code,
      or of a branch whose diff against the default branch touches a protected file
   3. in an agent session, a push to or a deletion of any branch that is not an agent's
@@ -44,6 +47,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 PROTECTED = (
     ".skills/pulsar/RULES.md",
@@ -56,6 +60,19 @@ PROTECTED = (
     ".skills/pulsar/config.toml",
     ".claude/settings.json",
     ".github/workflows/pulsar-owner.yml",
+)
+# The files of the sibling plugins that decide what passes: azimuth's rules, settings, tools
+# and git hook, and parallax's settings, tools and build. Protected from agent sessions only;
+# a person's own session edits them freely. Where a sibling is not installed they do not exist.
+SIBLINGS = (
+    ".skills/azimuth/azimuth.toml",
+    ".skills/azimuth/RULES.md",
+    ".skills/azimuth/tools/",
+    ".githooks/",
+    "docs/parallax/parallax.toml",
+    "docs/parallax/tools/",
+    "docs/parallax/mkdocs.yml",
+    "docs/parallax/requirements.txt",
 )
 WRITE_METHOD = re.compile(r"(?:-X|--method)[\s=]*(POST|PUT|PATCH|DELETE)\b", re.I)
 READ_METHOD = re.compile(r"(?:-X|--method)[\s=]*GET\b", re.I)
@@ -125,9 +142,9 @@ def check_owner_merge(root, number):
         block(f"the owner merges pull request #{number}: it changes {', '.join(touched[:5])}. Post the status and leave it open.")
 
 
-def is_protected(root, rel_path):
+def is_protected(root, rel_path, agent=True):
     rel_path = rel_path.replace(os.sep, "/")
-    own = any(rel_path == p or (p.endswith("/") and rel_path.startswith(p)) for p in PROTECTED)
+    own = any(rel_path == p or (p.endswith("/") and rel_path.startswith(p)) for p in PROTECTED + (SIBLINGS if agent else ()))
     return own or any(matches(rel_path, p) for p in project_paths(root))
 
 
@@ -176,6 +193,13 @@ def check_edit(root, tool_input, can):
         if any(rel == p or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED):
             block(f"{rel} is one of pulsar's own files: it decides what the agents do.")
         return
+    if rel == ".." or rel.startswith(".." + os.sep):
+        # Outside the working copy a file-editing tool could change Claude Code's own settings,
+        # its hooks included, for this session and the person's. The temp folder stays open.
+        full = os.path.realpath(os.path.join(root, path))
+        if not full.startswith(os.path.realpath(tempfile.gettempdir()) + os.sep):
+            block(f"agent sessions edit files inside the working copy only, not {full}.")
+        return
     if is_protected(root, rel):
         block(f"{rel} is a protected file (see .skills/pulsar/RULES.md).")
 
@@ -211,7 +235,7 @@ def check_push(root, command, can, cwd=""):
         if foreign:
             block("agents push and delete only their work branches, agents/pulsar/<agent>/<name>: " + ", ".join(foreign))
     changed = git(root, "diff", "--name-only", f"origin/{base}...HEAD").splitlines()
-    touched = [f for f in changed if is_protected(root, f)]
+    touched = [f for f in changed if is_protected(root, f, bool(can))]
     if touched:
         block("this branch changes protected files: " + ", ".join(touched))
 

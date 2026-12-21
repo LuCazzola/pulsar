@@ -182,6 +182,8 @@ The method follows Google's Elephant-Goldfish Model (github.com/google/elephant-
 PoseYdon ran on a single-script night runner before pulsar. A dry run of pulsar on a copy of it (2026-12-19) showed what that runner had and pulsar lacked. Adopted:
 
 - **Project-protected files.** `[protect] paths` in `config.toml`, enforced by the guard and read from the default branch, so a branch cannot shorten its own list. `config.toml` is itself protected: it decides the sandbox and the checks.
+- **The siblings' files.** The guard's `SIBLINGS` keeps agent sessions from the files of azimuth and parallax that decide what passes: their settings, their tools, azimuth's rules and git hook, parallax's build. Pulsar names paths only; it depends on neither plugin. A person's session is not asked about them.
+- **The same files in the Bash sandbox.** The guard sees file-editing tools and reads the text of commands. The runner reads `PROTECTED` and `SIBLINGS` from the working copy's guard, adds each `[protect]` path that names one path from the top, and gives the existing ones to the sandbox as `denyWrite`. A command then cannot change them, the guard included. An agent session also edits no file outside its working copy but the temp folder: a file-editing tool is not sandboxed, and could change Claude Code's own settings.
 - **Filesystem limits** for the sandbox (`deny_read`, `allow_read`, `allow_write`), for public repositories.
 - **Setup by role.** A `plan` session skips `[environment] setup`.
 - **A stop time in the prompt**, so a session records its work before the timeout.

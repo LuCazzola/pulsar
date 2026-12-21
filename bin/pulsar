@@ -23,6 +23,7 @@ Commands:
   verify [path]           run each check command in the sandbox of a run, in a copy of the checkout
 """
 import argparse
+import ast
 import hashlib
 import datetime as dt
 import fcntl
@@ -521,7 +522,31 @@ def run_setup(config, work, env, log):
     return result.returncode == 0
 
 
-def session_settings(config):
+def guarded_paths(work, config):
+    """The files the guard keeps from agents, as absolute paths that exist in this working copy:
+    pulsar's own, the siblings' and the `[protect] paths` that name one path from the top. The
+    Bash sandbox denies writes to them too, so a command cannot change what a file-editing tool
+    may not, the guard itself included. The lists are read from the working copy's guard, which
+    comes from the default branch."""
+    try:
+        tree = ast.parse((work / ".skills/pulsar/hooks/guard.py").read_text())
+    except (OSError, SyntaxError, ValueError):
+        return []
+    paths = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", "") for t in node.targets] in (["PROTECTED"], ["SIBLINGS"]):
+            try:
+                paths += [p for p in ast.literal_eval(node.value) if isinstance(p, str)]
+            except ValueError:
+                pass
+    # A name with no "/" or one folder name ending in "/" matches at any depth: no single path.
+    paths += [p for p in config.get("protect", {}).get("paths", [])
+              if isinstance(p, str) and "/" in p.rstrip("/") and not p.startswith(("/", "~")) and ".." not in p]
+    found = [work / p.rstrip("/") for p in dict.fromkeys(paths)]
+    return [str(p) for p in found if p.exists()]
+
+
+def session_settings(config, work=None):
     """The `--settings` of an agent session: the Bash sandbox from `[sandbox]`."""
     sandbox = config.get("sandbox", {})
     settings = {}
@@ -536,6 +561,9 @@ def session_settings(config):
         filesystem = {setting: sandbox[key] for key, setting in
                       (("allow_write", "allowWrite"), ("deny_read", "denyRead"), ("allow_read", "allowRead"))
                       if sandbox.get(key)}
+        guarded = guarded_paths(work, config) if work else []
+        if guarded:
+            filesystem["denyWrite"] = guarded
         if filesystem:
             settings["sandbox"]["filesystem"] = filesystem
     return settings
@@ -624,7 +652,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     if not resume and not run_setup(config, work, env, run_dir / "setup.log"):
         return finish("setup-failed")
 
-    settings = session_settings(config)
+    settings = session_settings(config, work)
     prompt = routine["prompt"]
     if routine.get("method"):
         prompt += f" Your method is .skills/pulsar/methods/{routine['method']}.md."
@@ -1839,7 +1867,7 @@ def cmd_verify(args):
                   "After all of them, answer with one line for each command and nothing else: "
                   "`PULSAR-CHECK <its number> <its exit code> <the last line of its output>`.\n\n" + listed)
         command = ["claude", "-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none",
-                   "--output-format", "json", "--model", "haiku", "--settings", json.dumps(session_settings(config))]
+                   "--output-format", "json", "--model", "haiku", "--settings", json.dumps(session_settings(config, work))]
         print(f"running {len(commands)} check(s) in the sandbox of a run; a slow check takes its time", flush=True)
         result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
         try:
