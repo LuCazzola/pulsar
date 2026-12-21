@@ -132,6 +132,10 @@ The settings that you are most likely to change. All are in `config.toml`, excep
 <td>Paths and branches that you merge yourself. By default, the reviewer merges what it approves</td>
 </tr>
 <tr>
+<td><code>[ci] check_minutes</code>, <code>runs_checks</code></td>
+<td>How long the full checks take, so that a session lets them finish. <code>pulsar verify</code> measures it. <code>runs_checks = true</code>: the CI on GitHub runs the same checks, and the reviewer takes its result</td>
+</tr>
+<tr>
 <td><code>[budget] daily_usd</code>, <code>run_usd</code></td>
 <td>When the cost passes either limit, no new session starts</td>
 </tr>

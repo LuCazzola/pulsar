@@ -16,7 +16,7 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUB_OUT/args"; pwd > "$STUB_OUT/cwd"
 echo "${ANTHROPIC_API_KEY:-unset}" > "$STUB_OUT/key"; echo "${PULSAR_CAN:-unset}" > "$STUB_OUT/can"
-echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "${GH_TOKEN:-unset}" > "$STUB_OUT/token.${PULSAR_CAN:-none}"
+echo "${BASH_MAX_TIMEOUT_MS:-unset}" > "$STUB_OUT/bashmax"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "${GH_TOKEN:-unset}" > "$STUB_OUT/token.${PULSAR_CAN:-none}"
 n=$(( $(cat "$STUB_OUT/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_OUT/calls"
 if [ $n -ge 5 ]; then msg="nothing to do"; else msg="did the thing"; fi
 if [ -s "$STUB_OUT/write-report" ]; then cat "$STUB_OUT/write-report" > .pulsar-run/report.md; msg="No docs need updating."; fi
@@ -70,6 +70,11 @@ ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PUL
 ok "the sandbox cannot write the guarded files" 'grep -q "\"denyWrite\": \[\"$(cat "$TMP/cwd")/.skills/pulsar/RULES.md\"" "$TMP/args" && grep -q "$(cat "$TMP/cwd")/.skills/pulsar/hooks\"" "$TMP/args" && ! grep -q "denyWrite.*\.githooks" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
 ok "code session runs the setup"    '[ -s "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
+ok "a shell command may run 10 minutes when nobody measured the checks" '[ "$(cat "$TMP/bashmax")" = 600000 ] && ! grep -q "full checks take about" "$TMP/args"'
+sed -i 's/^check_minutes = 0/check_minutes = 30/' .skills/pulsar/config.toml && commit -qam slow && git push -q origin main
+$R run demo-builder >/dev/null 2>&1
+ok "slow checks get a longer shell timeout, and the session is told" '[ "$(cat "$TMP/bashmax")" = 2700000 ] && grep -q "The full checks take about 30 minutes, and a shell command may run 45 minutes" "$TMP/args"'
+sed -i 's/^check_minutes = 30/check_minutes = 0/' .skills/pulsar/config.toml && commit -qam fast && git push -q origin main
 $R run demo-planner >/dev/null 2>&1
 ok "plan session skips the setup"   '[ ! -e "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
 $R run demo-builder >/dev/null 2>&1
@@ -241,13 +246,17 @@ import json,hashlib,sys
 rows=json.load(open(sys.argv[1])); pieces=[r[0][1:] for r in rows[2:] if r[0]]; text=\"\".join(pieces)
 assert rows[-1]==[None] and rows[0][0]==hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0])==len(pieces) and json.loads(text)[\"repo\"]==\"demo\"" "$PULSAR_HOME/publish/demo.json"'
 cp "$TMP/bin/claude" "$TMP/bin/claude.before"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; ls -a > "$STUB_OUT/verify.files"\necho %s\n' \
-  "'{\"result\":\"PULSAR-CHECK 1 0 fine\\nPULSAR-CHECK 2 3 boom\",\"is_error\":false}'" > "$TMP/bin/claude"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; ls -a > "$STUB_OUT/verify.files"; echo "$BASH_MAX_TIMEOUT_MS" > "$STUB_OUT/bashmax"\necho %s\n' \
+  "'{\"result\":\"PULSAR-CHECK 1 0 75 fine\\nPULSAR-CHECK 2 3 5 boom\",\"is_error\":false}'" > "$TMP/bin/claude"
 sed -i 's|^# test = .*|test = "true"\nlint = "false"|' .skills/pulsar/config.toml; echo draft > uncommitted.txt
 out="$($R verify . 2>&1)"; code=$?
 ok "verify runs the checks in the sandbox of a run" 'grep -q "\"failIfUnavailable\": true" "$TMP/args" && grep -qx haiku "$TMP/args" && grep -q "1. true" "$TMP/args" && grep -q "2. false" "$TMP/args"'
 ok "verify works on the checkout as it is, not yet committed" 'grep -qx uncommitted.txt "$TMP/verify.files"'
-ok "verify gives one line per check, and fails on one" 'echo "$out" | grep -q "^pass  true$" && echo "$out" | grep -q "^FAIL  false: exit 3, boom" && [ "$code" -ne 0 ]'
+ok "verify gives one line per check with its time, and fails on one" 'echo "$out" | grep -q "^pass  true (1 min 15 s)$" && echo "$out" | grep -q "^FAIL  false (0 min 5 s): exit 3, boom" && [ "$code" -ne 0 ]'
+ok "verify gives each check an hour" '[ "$(cat "$TMP/bashmax")" = 3600000 ] && grep -q "PULSAR-EXIT" "$TMP/args"'
+sed -i 's/PULSAR-CHECK 2 3 5 boom/PULSAR-CHECK 2 0 50 ok/' "$TMP/bin/claude"
+out="$($R verify . 2>&1)"
+ok "verify gives the total for check_minutes" 'echo "$out" | grep -q "the checks take 3 min in all: .\[ci\] check_minutes = 3. in .skills/pulsar/config.toml, where it is not set yet"'
 git checkout -q .skills/pulsar/config.toml; rm uncommitted.txt; mv "$TMP/bin/claude.before" "$TMP/bin/claude"
 sed -i 's/01:00:00/03:30:00/' .skills/pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
 $R run demo-nightly-dev >/dev/null 2>&1
@@ -323,8 +332,9 @@ git remote set-url origin https://github.com/acme/demo-app.git
 mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/ && cp "$ROOT/templates/claude/settings.json" .claude/
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main && $R sync . >/dev/null 2>&1
-sed -i "s|\"url\": \"[^\"]*\"|\"url\": \"https://github.com/acme/demo-app.git\"|" "$PULSAR_HOME"/routines/demo-app-*.json  # git gives the rewritten address
 cp "$PULSAR_CONFIG/demo-repo.app.env" "$PULSAR_CONFIG/demo-app.app.env"; (umask 077; cp "$TMP/app.pem" "$PULSAR_CONFIG/demo-app.app.pem")
+ok "sync gives no token warning when the agents have their app" '[ -z "$($R sync . 2>&1 >/dev/null)" ]'
+sed -i "s|\"url\": \"[^\"]*\"|\"url\": \"https://github.com/acme/demo-app.git\"|" "$PULSAR_HOME"/routines/demo-app-*.json  # git gives the rewritten address
 echo "GH_TOKEN=personal" > "$PULSAR_CONFIG/demo-app.env"; chmod 600 "$PULSAR_CONFIG/demo-app.env"
 cp "$TMP/bin/claude" "$TMP/bin/claude.before"
 cat > "$TMP/bin/claude" <<'EOF'

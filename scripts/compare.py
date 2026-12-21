@@ -29,6 +29,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -270,7 +271,13 @@ def main():
     repo = Path(args.repo).resolve()
     if args.record:
         lock = load_lock()
-        lock[plugin_version()] = snapshot()
+        version, now = plugin_version(), snapshot()
+        tag = f"{PLUGIN.name}-v{version}"
+        released = subprocess.run(["git", "-C", str(PLUGIN), "tag", "-l", tag], capture_output=True, text=True).stdout.strip()
+        if released and lock.get(version) not in (None, now):
+            sys.exit(f"compare: {version} is released (tag {tag}), and its hashes must stay those of the release. "
+                     "Raise the version in plugin.json first, then record")
+        lock[version] = now
         LOCK.write_text(json.dumps(dict(sorted(lock.items(), key=lambda kv: version_key(kv[0]))), indent=1) + "\n")
         return
     if not (repo / MARKER).exists():

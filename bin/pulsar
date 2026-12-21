@@ -25,6 +25,7 @@ Commands:
 """
 import argparse
 import ast
+import math
 import base64
 import hashlib
 import datetime as dt
@@ -798,6 +799,22 @@ def session_settings(config, work=None):
     return settings
 
 
+def check_minutes(config):
+    """How long the full checks take, from `[ci] check_minutes`; 0 when nobody measured it."""
+    try:
+        return max(0.0, float(config.get("ci", {}).get("check_minutes", 0) or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def bash_timeout_env(config, at_least=10):
+    """Claude Code stops a shell command after 2 minutes by default and 10 at most. The checks of
+    a repository can take longer, so a session may let one command run 1.5 times as long as
+    the checks take, and never less than `at_least` minutes."""
+    minutes = max(at_least, math.ceil(check_minutes(config) * 1.5))
+    return {"BASH_DEFAULT_TIMEOUT_MS": str(minutes * 60_000), "BASH_MAX_TIMEOUT_MS": str(minutes * 60_000)}
+
+
 def check_commands(work, config):
     """The commands an agent runs as its checks: azimuth's, or `[checks]` without azimuth."""
     if (work / ".skills/azimuth/azimuth.toml").exists():
@@ -883,6 +900,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         config = tomllib.loads(config_file.read_text())
 
     env = session_env(routine)
+    env.update(bash_timeout_env(config))
 
     if not resume and not run_setup(config, work, env, run_dir / "setup.log"):
         return finish("setup-failed")
@@ -918,6 +936,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     if identity:
         prompt += f" Your GitHub identity is `{identity['login']}`."
     prompt += f" This session is `{tag}`: write it in the header line of each record (`.skills/pulsar/RECORD.md`)."
+    if check_minutes(config) > 2:
+        prompt += (f" The full checks take about {check_minutes(config):g} minutes, and a shell command may run "
+                   f"{int(env['BASH_MAX_TIMEOUT_MS']) // 60_000} minutes: run them in the foreground, and only where "
+                   "the protocol asks for them.")
     command = [
         "claude", "-p", prompt,
         "--permission-mode", "auto",
@@ -1031,7 +1053,7 @@ def cmd_sync(args):
     url = sh("git", "remote", "get-url", "origin", cwd=checkout)
     repo_name = repo_slug(url)
     sync_repo(repo_name, url)
-    for problem in token_problems(repo_name):
+    for problem in [] if has_app(repo_name) else token_problems(repo_name):  # the app needs no token file
         print(f"warning: {problem}", file=sys.stderr)
 
 
@@ -2351,13 +2373,17 @@ def cmd_verify(args):
         if not commands:
             die("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth")
         env = session_env({"repo": repo, "can": "code", "agent": "verify"})
+        # Nobody knows yet how long the checks take: give each one an hour before it is stopped.
+        env.update(bash_timeout_env(config, at_least=60))
         if not run_setup(config, work, env, folder / "setup.log"):
             print(f"FAIL  setup: {config['environment']['setup']}\n" + (folder / "setup.log").read_text()[-1500:])
             sys.exit(1)
         listed = "\n".join(f"{n}. {c}" for n, c in enumerate(commands, 1))
-        prompt = ("Run each command below with the Bash tool, one at a time, as it is written. Change nothing. "
-                  "After all of them, answer with one line for each command and nothing else: "
-                  "`PULSAR-CHECK <its number> <its exit code> <the last line of its output>`.\n\n" + listed)
+        prompt = ("Run each command below with the Bash tool, one at a time, in the foreground, with the Bash tool's "
+                  "timeout at its maximum. Run it as `SECONDS=0; <the command>; echo \"PULSAR-EXIT $? $SECONDS\"`, "
+                  "and change nothing else. After all of them, answer with one line for each command and nothing else: "
+                  "`PULSAR-CHECK <its number> <its exit code> <its seconds> <the last line of its output before PULSAR-EXIT>`."
+                  "\n\n" + listed)
         command = ["claude", "-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none",
                    "--output-format", "json", "--model", "haiku", "--settings", json.dumps(session_settings(config, work))]
         print(f"running {len(commands)} check(s) in the sandbox of a run; a slow check takes its time", flush=True)
@@ -2367,13 +2393,19 @@ def cmd_verify(args):
         except ValueError:
             die("the session did not start: " + (result.stderr.strip() or result.stdout.strip())[-300:])
         found = {}
-        for match in re.finditer(r"PULSAR-CHECK (\d+) (-?\d+)\s*(.*)", answer):
-            found[int(match.group(1))] = (int(match.group(2)), match.group(3).strip())
-        failed = 0
+        for match in re.finditer(r"PULSAR-CHECK (\d+) (-?\d+) (\d+)\s*(.*)", answer):
+            found[int(match.group(1))] = (int(match.group(2)), int(match.group(3)), match.group(4).strip())
+        failed, total = 0, 0
         for n, check in enumerate(commands, 1):
-            code, last = found.get(n, (None, "no result"))
+            code, seconds, last = found.get(n, (None, 0, "no result"))
             failed += code != 0
-            print(f"{'pass' if code == 0 else 'FAIL'}  {check}" + ("" if code == 0 else f": exit {code}, {last}"[:300]))
+            total += seconds
+            took = f" ({seconds // 60} min {seconds % 60} s)"
+            print(f"{'pass' if code == 0 else 'FAIL'}  {check}{took}" + ("" if code == 0 else f": exit {code}, {last}"[:300]))
+        minutes = math.ceil(total / 60)
+        if not failed:
+            print(f"\nthe checks take {minutes} min in all: `[ci] check_minutes = {minutes}` in .skills/pulsar/config.toml"
+                  + ("" if check_minutes(config) else ", where it is not set yet"))
         print("\nall checks pass in the sandbox" if not failed else f"\n{failed} failed: open what the check needs "
               "(`allow_read`, `allowed_domains`) or point it at a folder in the working copy, then run this again")
         sys.exit(1 if failed else 0)

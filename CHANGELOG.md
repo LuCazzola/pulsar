@@ -7,6 +7,12 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **Fixed**
 
 - `pulsar install` says that the runner is already the newest when it is. It used to tell you to update the plugin as well.
+- A check that takes longer than 2 minutes now finishes. Claude Code stops a shell command after 2 minutes by default and 10 at most, and the runner did not raise that. `[ci] check_minutes` says how long the full checks take; a session may run one command 1.5 times as long, never less than 10 minutes, and its prompt says how long the checks take. `pulsar verify` gives each check an hour, prints how long each one took, and gives the total to write.
+- The reviewer waits for CI checks that are still running, every 5 minutes up to `[ci] wait_minutes` (45 by default). Past that it leaves the pull request to the next review session, with no status. Before, a check without a result could send a good pull request back.
+- With `[ci] runs_checks = true`, the reviewer takes the CI's result for the head commit and does not run the same checks a second time. When the commit has no CI run, it runs them itself.
+- `/pulsar:init` writes `[ci]` from `pulsar verify`, and, when the checks take more than 10 minutes, proposes the builder's and the reviewer's `max_minutes` and `max_tasks` for that time.
+- No comment in the files that pulsar installs is longer than three lines (azimuth's rule D3): the guard's list of the siblings' files, and the head of `pulsar-owner.yml`. Take both in the update.
+- `pulsar sync` no longer warns of missing token files when the agents have their GitHub App.
 - `pulsar doctor` says that `[identity] github_app` is missing on the default branch, and that the line passes once the pull request of `/pulsar:init` merges. `/pulsar:init` names such lines apart from the real faults.
 
 ## 0.1.6 (2026-12-21)
