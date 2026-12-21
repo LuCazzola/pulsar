@@ -99,9 +99,9 @@ them like code.
 ## Wake up to one page
 
 <p align="center">
-<img src="site/assets/page-today.png" alt="What waits for you, then the morning report" width="270">
-<img src="site/assets/page-runs.png" alt="One entry for each run, with a line for each agent" width="270">
-<img src="site/assets/page-work.png" alt="Milestones, tasks by state and pull requests" width="270">
+<img src="assets/page-today.png" alt="What waits for you, then the morning report" width="270">
+<img src="assets/page-runs.png" alt="One entry for each run, with a line for each agent" width="270">
+<img src="assets/page-work.png" alt="Milestones, tasks by state and pull requests" width="270">
 </p>
 
 The page `<repo>:Pulsar` lives in the Claude app on your phone and stays current by itself. A
@@ -167,9 +167,10 @@ python3 tests/test_compare.py
 claude plugin validate .
 ```
 
-The site is `site/index.html`, one static file. A push to `main` that changes `site/` publishes it
-with GitHub Pages. Its three screenshots are the phone page (`templates/artifact/index.html`)
-rendered with sample data; render them again when the page changes.
+The site is on the branch `gh-pages`, which holds nothing else: GitHub Pages serves it from the
+root of that branch. `main` holds no site file. The screenshots in `assets/` are the phone page
+(`templates/artifact/index.html`) rendered with sample data; render them again when the page
+changes, and copy them to `gh-pages` too.
 
 ## License
 
