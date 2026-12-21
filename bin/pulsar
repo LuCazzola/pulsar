@@ -36,7 +36,7 @@ import tomllib
 import uuid
 from pathlib import Path
 
-VERSION = "0.1.1"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.1.2"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
 USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"

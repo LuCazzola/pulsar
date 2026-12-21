@@ -146,7 +146,7 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 ## Status
 
-Version 0.1.1. One repo has run pulsar with real timers and a real planner, builder and reviewer
+Version 0.1.2. One repo has run pulsar with real timers and a real planner, builder and reviewer
 loop. This version carries what that run found. Its new parts have passed their tests and no real
 night yet: the collection branch `agents/pulsar/main`, the workflow for your own pull requests,
 the guard that leaves your sessions alone, and preferred milestones. Expect faults.

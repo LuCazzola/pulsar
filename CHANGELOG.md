@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.2 (2026-12-21)
+
+**New**
+
+- The phone page has a button for the light and the dark theme, in its header, as the website has. Without a choice the page follows the theme of the app or the device. The choice stays on that device. `/pulsar:init` builds the page again with it (step "The page").
+
 ## 0.1.1 (2026-12-21)
 
 Faults found when the first repository moved from meridian to azimuth.
