@@ -103,8 +103,11 @@ def version_key(version):
 def since(lock, installed):
     """The releases a repository may have been installed from: its recorded one and later, or all."""
     versions = sorted(lock, key=version_key)
-    if installed in lock and installed != "0.1.0":  # 0.1.0 was also a version before the numbers restarted: take every release
-        versions = [v for v in versions if version_key(v) >= version_key(installed)]
+    # The numbers restarted once. A release from before is under `0.0.0-<its number>`. A number
+    # used on both sides counts from the earlier one: more releases compared, none missed.
+    start = next((v for v in (f"0.0.0-{installed}", installed) if v in lock), None)
+    if start:
+        versions = [v for v in versions if version_key(v) >= version_key(start)]
     return [lock[v] for v in versions]
 
 

@@ -2,6 +2,19 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.1 (not released)
+
+Faults found when the first repository moved from meridian to azimuth.
+
+**Fixed**
+
+- After `compare.py --stamp`, the next comparison counts from the recorded version. It took every release before, so it asked again about files already decided.
+- A timer no longer keeps the whole PATH of the session that made it. It gets the runner's folder, then that PATH without temporary folders, the plugin cache and the session folders of Claude Code. The next `sync` rewrites the units.
+
+**New**
+
+- The runner knows its version. A constellation does not start when the repository's pulsar files come from a later version than the runner, and the page says why. `pulsar doctor` has a line for it. `/pulsar:init` or `pulsar install` from the plugin replaces the runner.
+
 ## 0.1.0 (2026-12-21)
 
 The first release from the single repository, `LuCazzola/skills`. The version numbers of the three plugins restart here.

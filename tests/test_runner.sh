@@ -43,6 +43,7 @@ ok "an agent has no timer of its own" '[ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-buil
 ok "timer has schedule and zone"    'grep -q "OnCalendar=\*-\*-\* 01:00:00 Europe/Rome" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "timer catches up missed runs"   'grep -q "Persistent=true" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "service runs the installed copy" 'grep -q "ExecStart=$PULSAR_HOME/bin/pulsar run demo-builder" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"'
+ok "a timer keeps no folder of one session or one plugin version" '(mkdir -p "$TMP/home/plugins/cache/p/1/bin"; PATH="$TMP/home/plugins/cache/p/1/bin:$PATH" $R sync . >/dev/null 2>&1; line="$(grep "^Environment=\"PATH=" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service")"; echo "$line" | grep -q "PATH=$PULSAR_HOME/bin" && ! echo "$line" | grep -q "plugins/cache" && ! echo "$line" | grep -q "$TMP/bin")'
 ok "sync warns when the token file is missing" '$R sync . 2>&1 >/dev/null | grep -q "warning: no token file for code sessions: $PULSAR_CONFIG/demo.env is missing"'
 ok "tokens names the file the runner reads" '$R tokens | head -1 | grep -q "^$PULSAR_CONFIG/demo.env " && ! $R tokens >/dev/null'
 mkdir -p "$PULSAR_CONFIG" && echo "GH_TOKEN=x" > "$PULSAR_CONFIG/demo.env" && chmod 644 "$PULSAR_CONFIG/demo.env"
@@ -163,6 +164,12 @@ ok "a token GitHub refuses stops the start" 'echo "$out" | grep -q "gh cannot re
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
 out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a constellation that passes the preflight starts" 'echo "$out" | grep -q "^reporter"'
+sed -i 's/^version = .*/version = "9.0.0"/' .skills/pulsar/config.toml && commit -am newer && git push -q origin main
+out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "pulsar files are version 9.0.0 and this runner is" && ! echo "$out" | grep -q "^reporter"'
+git revert --no-edit HEAD >/dev/null && git push -q origin main
+out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+ok "it starts again when the two agree" 'echo "$out" | grep -q "^reporter"'
 mv "$PULSAR_CONFIG" "$TMP/config.used"; mv "$TMP/bin/gh" "$TMP/bin/gh.used"
 ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists

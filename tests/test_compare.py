@@ -125,6 +125,10 @@ class Compare(unittest.TestCase):
         self.assertIn("verified", config["sandbox"])
         self.assertEqual(json.loads(self.run_compare("--json").stdout)["installed"], "0.1.0")
 
+    def test_the_runner_carries_the_plugin_version(self):
+        version = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["version"]
+        self.assertIn(f'VERSION = "{version}"', (ROOT / "bin/pulsar").read_text())
+
     def test_the_lock_holds_this_version_of_the_real_templates(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         import compare

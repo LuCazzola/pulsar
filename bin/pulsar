@@ -31,10 +31,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import uuid
 from pathlib import Path
 
+VERSION = "0.1.1"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
 USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
@@ -91,13 +93,50 @@ def all_routines(repo=None):
     return [r for r in routines if repo is None or r.get("repo") == repo]
 
 
+def unit_path():
+    """The PATH a timer gets: the runner's folder, then this session's PATH without the folders
+    that belong to one session or one plugin version. Those are a temporary folder, the plugin
+    cache, and a folder of Claude Code's own that does not hold `claude`. An update or a
+    cleanup removes them, and the timer would go on naming them."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
+    temporary = [Path(p).resolve() for p in {tempfile.gettempdir(), "/tmp", "/var/tmp", os.environ.get("XDG_RUNTIME_DIR", "")} if p]
+    kept = [str(INSTALLED.parent)]
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        folder = Path(entry).resolve() if entry else None
+        if not folder or not folder.is_dir() or str(folder) in kept or entry in kept:
+            continue
+        if any(folder == t or t in folder.parents for t in temporary) or "/plugins/cache/" in f"{folder}/":
+            continue
+        if (folder == home or home in folder.parents) and not (folder / "claude").exists():
+            continue
+        kept.append(entry)
+    return os.pathsep.join(kept)
+
+
+def version_key(version):
+    return [int(n) for n in re.findall(r"\d+", str(version))]
+
+
+def newer_files(base):
+    """A line when the repository's pulsar files come from a later plugin version than this
+    runner, else "". Such a runner can read a path or a setting that the files no longer use."""
+    try:
+        theirs = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("version")
+    except ValueError:
+        return ""
+    if theirs and version_key(theirs) > version_key(VERSION):
+        return (f"the repository's pulsar files are version {theirs} and this runner is {VERSION}: "
+                "run `/pulsar:init` in the repository, or `pulsar install` from the plugin")
+    return ""
+
+
 def save_routine(routine):
     """Write the routine file and its systemd units, then (re)start the timer."""
     rid = routine["id"]
     routine_path(rid).parent.mkdir(parents=True, exist_ok=True)
     routine_path(rid).write_text(json.dumps(routine, indent=2) + "\n")
     UNITS.mkdir(parents=True, exist_ok=True)
-    env = [f"PATH={os.environ.get('PATH', '')}"]
+    env = [f"PATH={unit_path()}"]
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         env.append(f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']}")
     env_lines = "\n".join(f'Environment="{e}"' for e in env)
@@ -262,6 +301,8 @@ def preflight(routine):
     base = STATE / "repos" / routine["repo"] / "base"
     if subprocess.run(["git", "-C", str(base), "rev-parse", "HEAD"], capture_output=True).returncode != 0:
         problems.append(f"git cannot read the clone {base}")
+    elif newer_files(base):
+        problems.append(newer_files(base))
     for tool in ("claude", "gh"):
         if not shutil.which(tool):
             problems.append(f"`{tool}` is not on the PATH of this run")
@@ -1319,6 +1360,8 @@ def cmd_doctor(args):
             "patch): `pulsar install` from the plugin replaces it, and a local patch is lost")
     for tool in ("claude", "git", "gh", "bwrap", "socat"):
         say(bool(shutil.which(tool)), f"`{tool}` on the PATH")
+    older = newer_files(base_clone(repo, url))
+    say(not older, "runner is as new as the repository's files", older)
     if USE_SYSTEMCTL:
         linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger", "--value"],
                                 capture_output=True, text=True).stdout.strip()
