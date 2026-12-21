@@ -34,8 +34,8 @@
 <style>
 :root {
   /* Layout: a hero that says what the page is about, four figures, then three areas
-     (Today, Work, Agents): tabs on a phone. On a wide screen Today and Work stand side by
-     side, and Agents runs below them at full width, its constellations and runs in rows. */
+     (Today, Work, Agents) behind tabs, one on screen at a time. On a wide screen the
+     blocks of the chosen area stand side by side, and constellations and runs go in rows. */
   /* The colours of the site: navy and gold. Light by default, dark when the device asks for it. */
   --bg: #f5f3ec; --panel: #ffffff; --ink: #0a1020; --muted: #5a6480; --line: #e4dfd2; --soft: #faf8f3;
   --accent: #8f5a00; --accent-bg: #fbefd4; --good: #15824a; --good-bg: #e2f5ea; --warn: #b4501a; --warn-bg: #fde8db;
@@ -114,15 +114,10 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
 @media (min-width: 960px) {
   body { padding: 28px 28px 64px; }
   .figures { grid-template-columns: repeat(4, 1fr); }
-  .tabs { display: none; }
-  .areas { display: grid; grid-template-columns: 5fr 7fr; gap: 32px 28px; align-items: start; }
-  .area { display: flex; } .area > h2 { display: block; }
-  /* Work: its blocks in two balanced columns, so no column ends long after its neighbour. */
-  .area.work { display: block; columns: 2; column-gap: 24px; }
-  .area.work > h2 { column-span: all; margin-bottom: 22px; }
-  .area.work > .block { break-inside: avoid; margin-bottom: 24px; }
-  /* Agents: below, at full width. Constellations and runs go in rows, not in one long column. */
-  .area.agents { grid-column: 1 / -1; }
+  /* The same three tabs as on a phone: one area on screen at a time, laid out across the width. */
+  .tabs { align-self: flex-start; width: 460px; }
+  .area.on { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; align-items: start; }
+  .area.agents.on { display: flex; align-items: stretch; }
   .area.agents .stack { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); align-items: start; }
   .area.agents .timeline { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px 24px; border-left: 0; margin-left: 0; }
   .area.agents .timeline .pass { border-left: 2px solid var(--line); padding-bottom: 4px; }
@@ -566,9 +561,10 @@ function render(state) {
       r.description ? h("p", { class: "cabout" }, r.description) : null,
       h("div", { class: "props" },
         fact("Starts", r.schedule ? `${time}, ${days}` : "by hand only"),
-        fact("Merges into", r.target || "agents/pulsar/main"),
         timed(r) && nextStart(r.next) ? fact("Next start", nextStart(r.next)) : null,
         r.runs > 1 ? fact("Runs at each start", String(r.runs)) : null,
+        // A branch name is long: it gets a line of its own, so it does not break inside a word.
+        h("div", { class: "fact wide" }, h("span", {}, "Merges into"), h("b", {}, r.target || "agents/pulsar/main")),
         r.active && r.active.mode === "restless" && r.active.goal ? h("div", { class: "fact wide" }, h("span", {}, "Goal of the restless run"), h("b", {}, r.active.goal)) : null,
         looped.length > 1 ? h("div", { class: "fact wide" }, h("span", {}, icon("loop"), "Repeats"), h("b", {}, looped.join(" → ")),
           h("em", {}, `These agents run again while one of them finds work, up to ${r.max_rounds || 1} rounds in one run.`)) : null),
