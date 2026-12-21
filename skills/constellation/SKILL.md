@@ -15,7 +15,7 @@ A **constellation** is a set of agents that run one after another, in a fixed or
 
 - `description`: one sentence, what it is for.
 - `agents`: the order of execution. `"builder:elephant-goldfish"` picks a method for this constellation only.
-- `target`: the branch its pull requests merge into. Omit it for the default branch. A constellation that develops a release line names that branch, which must exist. Agents can push and delete only their own `claude/` branches; every other branch, the target included, changes only through a pull request.
+- `target`: the collection branch its pull requests merge into. Omit it for `agents/pulsar/main`. A constellation for a release line names its own, such as `agents/pulsar/release-1.1`; the runner makes it from the default branch. A target outside `agents/pulsar/` must exist already. Agents push and delete only their work branches, `agents/pulsar/<agent>/<name>`; every other branch, the target included, changes only through a pull request. The runner opens the pull request from a collection branch into the default branch, and the user approves it.
 - `loop`, `max_rounds`: agents of `agents`, next to each other, that run again while one of them finds work, at most `max_rounds` times.
 - `runs`: how many runs follow one another at each start, 1 by default. It differs from `/pulsar:restless`, which repeats until a deadline.
 - `schedule`: a systemd calendar expression in the repository's time zone; check it with `systemd-analyze calendar "<expression>"`. Omit it for a constellation that runs only by hand or in a restless run.

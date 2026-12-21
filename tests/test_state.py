@@ -30,11 +30,11 @@ elif "/issues" in path:
     ]))
 elif "/pulls?" in path:
     print(json.dumps([{"number": 6, "title": "A pull request", "html_url": "https://x/6",
-                       "head": {"ref": "claude/builder/issue-5", "sha": "aaa"}, "base": {"ref": "main"}, "labels": [{"name": "ci"}]},
+                       "head": {"ref": "agents/pulsar/builder/issue-5", "sha": "aaa"}, "base": {"ref": "main"}, "labels": [{"name": "ci"}]},
                       {"number": 7, "title": "Reviewed", "html_url": "https://x/7",
                        "head": {"ref": "fix-typo", "sha": "bbb"}, "base": {"ref": "main"}, "labels": []},
                       {"number": 8, "title": "Red", "html_url": "https://x/8",
-                       "head": {"ref": "claude/builder/issue-9", "sha": "ccc"}, "base": {"ref": "main"}, "labels": []}]))
+                       "head": {"ref": "agents/pulsar/builder/issue-9", "sha": "ccc"}, "base": {"ref": "main"}, "labels": []}]))
 elif path.endswith("/files?per_page=100"):
     print(json.dumps([{"filename": ".github/workflows/ci.yml" if "/pulls/7/" in path else "src/a.py"}]))
 elif path.endswith("/status"):

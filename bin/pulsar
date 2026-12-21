@@ -212,6 +212,78 @@ def default_branch(clone):
     return ref.split("/", 1)[1]
 
 
+PREFIX = "agents/pulsar/"         # every branch of pulsar is under it
+COLLECT = PREFIX + "main"         # where the agents' pull requests merge, unless a constellation names another
+
+
+def collection(branch):
+    """A collection branch, `agents/pulsar/<name>`: the agents' pull requests merge into it, and
+    the owner merges it into the default branch. A work branch is one level down."""
+    return branch.startswith(PREFIX) and "/" not in branch[len(PREFIX):]
+
+
+def git_try(base, *args):
+    return subprocess.run(["git", *args], cwd=base, capture_output=True, text=True)
+
+
+def follow_default(base, target):
+    """Bring a collection branch in step with the default branch, which the owner works on.
+    It is made from the default branch when it does not exist, moved forward when it is only
+    behind, and given a merge commit when both moved. Returns "" or why it could not be done:
+    the two changed the same lines, and a person merges them."""
+    default = default_branch(base)
+    ours, theirs = f"origin/{target}", f"origin/{default}"
+    if git_try(base, "rev-parse", "--verify", "--quiet", ours).returncode != 0:
+        sha = theirs
+    elif git_try(base, "merge-base", "--is-ancestor", theirs, ours).returncode == 0:
+        return ""
+    elif git_try(base, "merge-base", "--is-ancestor", ours, theirs).returncode == 0:
+        sha = theirs
+    else:
+        tree = git_try(base, "merge-tree", "--write-tree", ours, theirs)
+        if tree.returncode != 0:
+            files = sorted({line.split("\t")[-1] for line in tree.stdout.splitlines()[1:] if "\t" in line})
+            return (f"`{target}` cannot take `{default}`: both changed {', '.join(files[:5]) or 'the same lines'}. "
+                    f"Merge `{default}` into `{target}` by hand and push it; the agents start again after that")
+        identity = [] if git_try(base, "config", "user.email").stdout.strip() else ["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"]
+        commit = git_try(base, *identity, "commit-tree", tree.stdout.split()[0], "-p", ours, "-p", theirs,
+                         "-m", f"Merge {default} into {target}")
+        if commit.returncode != 0:
+            return f"could not merge `{default}` into `{target}`: {commit.stderr.strip()[:160]}"
+        sha = commit.stdout.strip()
+    pushed = git_try(base, "push", "--quiet", "origin", f"{sha}:refs/heads/{target}")
+    if pushed.returncode != 0:
+        return f"could not push `{target}`: {(pushed.stderr.strip().splitlines() or ['no answer'])[-1][:160]}"
+    git_try(base, "fetch", "--quiet", "origin", f"+refs/heads/{target}:refs/remotes/origin/{target}")
+    return ""
+
+
+def open_collection_pulls(repo):
+    """Keep one pull request open for each collection branch that is ahead of the default
+    branch. The owner reads it and approves it: nothing reaches the default branch another way."""
+    routines = [r for r in all_routines(repo) if r.get("constellation") and collection(r.get("target", ""))]
+    if not routines:
+        return
+    try:
+        base = base_clone(repo, routines[0]["url"])
+        default = default_branch(base)
+        for target in sorted({r["target"] for r in routines}):
+            ahead = git_try(base, "rev-list", "--count", f"origin/{default}..origin/{target}").stdout.strip()
+            if not ahead.isdigit() or int(ahead) == 0:
+                continue
+            owner = gh(base, "repos/{owner}/{repo}")["owner"]["login"]
+            if gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=open&head={owner}:{target}&base={default}"):
+                continue
+            gh(base, "repos/{owner}/{repo}/pulls", "POST", {
+                "title": f"Agents' work: {target} into {default}", "head": target, "base": default,
+                "body": (f"The work the agents merged into `{target}` and that `{default}` does not have yet. "
+                         "Pulsar's reviewer approved each change on its own pull request.\n\n"
+                         "This pull request is yours. Read it, then run `pulsar approve <this number>` and merge it "
+                         "with a merge commit, so the two branches keep one history. It stays open and grows until you do.")})
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit):
+        pass  # the next pass tries again; a pass does not fail for it
+
+
 def read_at_default(base, path):
     result = subprocess.run(
         ["git", "show", f"origin/{default_branch(base)}:{path}"],
@@ -605,7 +677,11 @@ def sync_repo(repo_name, url):
         runs = int(spec.get("runs", 1))
         if runs < 1:
             die(f"{name}: `runs` must be 1 or more")
-        target = spec.get("target", "") or default_branch(base)
+        target = spec.get("target", "") or COLLECT
+        if collection(target):  # pulsar's own: made when missing, and kept in step with the default branch
+            problem = follow_default(base, target)
+            if problem:
+                die(f"{name}: {problem}")
         if not sh("git", "rev-parse", "--verify", "--quiet", f"origin/{target}", cwd=base, check=False):
             die(f"{name}: target branch '{target}' does not exist on the remote")
         if target in merge_policy(base)["owner_branches"]:
@@ -770,6 +846,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
         "cost_usd": round(sum(s["cost_usd"] or 0 for s in sessions), 2)}, indent=2) + "\n")
     if info.get("mode") != "restless":  # a restless run stays active between its passes
         active_file(routine["id"]).unlink(missing_ok=True)
+    open_collection_pulls(routine["repo"])
     publish_state(routine["repo"])
     LAST_BLOCKED[:] = blocked
     return worked, failed, False
@@ -1083,6 +1160,8 @@ def waits_for(pull):
     "owner" when it is approved and left for the owner to merge, else ""."""
     if pull.get("draft"):
         return ""
+    if collection(pull.get("branch", "")):  # the agents' work on its way to the default branch
+        return "owner"
     if pull.get("review") in ("", "pending") and pull.get("checks") != "failure":
         return "review"
     if pull.get("review") == "success" and pull.get("owner"):
@@ -1270,7 +1349,7 @@ def cmd_waiting(args):
     pulls = owner_marks(base, pulls)
     waiting = [p for p in pulls if p["waits"]]
     for pull in waiting:
-        what = "the reviewer" if pull["waits"] == "review" else "you, to merge it"
+        what = "the reviewer" if pull["waits"] == "review" else "you: approve, merge" if collection(pull["branch"]) else "you, to merge it"
         print(f"#{pull['number']:<5} waits for {what:18} {pull['title'][:60]}  {pull['html_url']}")
     if not waiting:
         print("no pull request waits")

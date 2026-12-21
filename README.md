@@ -45,10 +45,13 @@ No agent is scheduled before the sandbox is verified.
 1. **Say what you want.** `/pulsar:milestone` asks until nothing is left open, then writes the
    milestone on GitHub.
 2. **Go away.** At 01:00 the planner cuts the milestone into tasks. The builder takes one, opens
-   a pull request. The reviewer runs the checks again and merges, or sends it back.
+   a pull request. The reviewer runs the checks again and merges, or sends it back. All of it
+   lands on the branch `agents/pulsar/main`, never on your default branch.
 3. **Read one page.** At 07:00 the reporter writes what merged. The page `<repo>:Pulsar` in the
    Claude app shows it, with what waits for you at the top.
-4. **Answer.** When only you can decide, the agent asks on the issue and takes other work. Answer
+4. **Take the work.** One pull request brings `agents/pulsar/main` into your default branch. It
+   is always open when there is something new. Read it, `pulsar approve <pr>`, merge.
+5. **Answer.** When only you can decide, the agent asks on the issue and takes other work. Answer
    there, on GitHub.
 
 In a hurry: `/pulsar:restless nightly-dev for 8 hours` runs the team without pause.

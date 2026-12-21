@@ -12,8 +12,8 @@ First release what no longer waits: `python3 .skills/azimuth/tools/set_state.py 
 
 Then release what a cut session left behind. Look only at what nobody touched for an hour: another constellation may be at work.
 
-- An issue `in-progress` with no open pull request and no branch, or with a `claude/` branch that has no commit of its own: move it back to `ready-for-agent`, delete the empty branch (`gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`), and say so in one line on the issue.
-- A `claude/` branch with commits and no pull request stays: the builder finishes it.
+- An issue `in-progress` with no open pull request and no branch, or with an `agents/pulsar/` branch that has no commit of its own: move it back to `ready-for-agent`, delete the empty branch (`gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`), and say so in one line on the issue.
+- An `agents/pulsar/` branch with commits and no pull request stays: the builder finishes it.
 
 Loop, for the first open milestone in priority order:
 

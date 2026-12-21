@@ -88,7 +88,8 @@ rm -r "$PULSAR_CONFIG"
 ok "sync registers agents and constellations" '[ "$($R list | wc -l)" -eq 10 ]'
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a constellation runs its agents in order" '[ "$(echo "$out" | head -3 | cut -d" " -f1 | tr "\n" " ")" = "planner builder reviewer " ]'
-ok "prompt names the target"        'grep -q "Your target branch is main." "$TMP/args"'
+ok "prompt names the target"        'grep -q "Your target branch is agents/pulsar/main." "$TMP/args"'
+ok "sync makes the collection branch from the default branch" '[ "$(git ls-remote origin refs/heads/agents/pulsar/main | cut -f1)" = "$(git rev-parse origin/main)" ]'
 ok "a pass leaves a record"         '$R list | grep -q "demo-nightly-dev .*last: success"'
 ok "reviewer has the review role"   'grep -q "\"can\": \"review\"" "$PULSAR_HOME/routines/demo-reviewer.json"'
 
@@ -150,9 +151,20 @@ sed -i 's/^run_usd = .*/daily_usd = 0.05/' .skills/pulsar/config.toml && commit 
 out="$($R run demo-nightly-dev 2>&1)"
 ok "the day's budget stops every new session" 'echo "$out" | grep -q "today.s budget is spent" && ! echo "$out" | grep -q "^planner"'
 sed -i 's/^daily_usd = .*/# run_usd = 25/' .skills/pulsar/config.toml && commit -am nobudget && git push -q origin main
-sed -i 's/^owner_branches = .*/owner_branches = ["main"]/' .skills/pulsar/config.toml && commit -am owner && git push -q origin main
-ok "sync refuses a constellation that merges into an owner branch" '$R sync . 2>&1 | grep -q "its target .main. is an owner branch"'
-sed -i 's/^owner_branches = .*/owner_branches = []/' .skills/pulsar/config.toml && commit -am noowner && git push -q origin main && $R sync . >/dev/null
+sed -i 's|^owner_branches = .*|owner_branches = ["agents/pulsar/main"]|' .skills/pulsar/config.toml && commit -am owner && git push -q origin main
+ok "sync refuses a constellation that merges into an owner branch" '$R sync . 2>&1 | grep -q "its target .agents/pulsar/main. is an owner branch"'
+ok "the collection branch follows the default branch" '[ "$(git ls-remote origin refs/heads/agents/pulsar/main | cut -f1)" = "$(git rev-parse HEAD)" ]'
+# The agents merged work into the collection branch, and the owner changed the default branch.
+git fetch -q origin && git checkout -q -b side origin/agents/pulsar/main && echo agent > agent.txt && git add agent.txt && commit -m "agent work" && git push -q origin side:agents/pulsar/main && git checkout -q main
+echo owner > owner.txt && git add owner.txt && commit -m "owner work" && git push -q origin main
+sed -i 's|^owner_branches = .*|owner_branches = []|' .skills/pulsar/config.toml && commit -am noowner0 && git push -q origin main && $R sync . >/dev/null 2>&1
+git fetch -q origin
+ok "both moved: the collection branch gets a merge of the default branch" 'git merge-base --is-ancestor origin/main origin/agents/pulsar/main && git cat-file -e origin/agents/pulsar/main:agent.txt && git cat-file -e origin/agents/pulsar/main:owner.txt'
+git checkout -q side && echo theirs > owner.txt && git add owner.txt && git fetch -q origin && git reset -q --soft origin/agents/pulsar/main && echo theirs > owner.txt && commit -am "agent changes the same file" && git push -q origin side:agents/pulsar/main && git checkout -q main
+echo mine > owner.txt && commit -am "owner changes it too" && git push -q origin main
+ok "a conflict stops the sync and names the file" '$R sync . 2>&1 | grep -q "cannot take .main.: both changed owner.txt"'
+git push -q origin +main:agents/pulsar/main  # a person settled it
+$R sync . >/dev/null
 # The preflight: a constellation does not start when its sessions could not work.
 out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
 ok "a missing token file stops the start" 'echo "$out" | grep -q "not started: no token file for plan sessions" && [ "$code" -ne 0 ] && ! echo "$out" | grep -q "reporter"'
@@ -171,6 +183,11 @@ git revert --no-edit HEAD >/dev/null && git push -q origin main
 out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "it starts again when the two agree" 'echo "$out" | grep -q "^reporter"'
 mv "$PULSAR_CONFIG" "$TMP/config.used"; mv "$TMP/bin/gh" "$TMP/bin/gh.used"
+git checkout -q side && git fetch -q origin && git reset -q --hard origin/agents/pulsar/main && echo more > more.txt && git add more.txt && commit -m "more agent work" && git push -q origin side:agents/pulsar/main && git checkout -q main
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.pulls"; case "$*" in *--input*) cat >> "$STUB_OUT/gh.pulls"; echo "{}";; *pulls?state=open*) echo "[]";; *) echo "{\\"owner\\":{\\"login\\":\\"o\\"}}";; esac\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
+$R run demo-morning-report >/dev/null 2>&1
+ok "the runner opens the pull request that brings the agents' work to the default branch" 'grep -q "head=o:agents/pulsar/main&base=main" "$TMP/gh.pulls" && grep -q "\"head\": \"agents/pulsar/main\", \"base\": \"main\"" "$TMP/gh.pulls"'
+rm -f "$TMP/bin/gh"
 ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"

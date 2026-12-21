@@ -15,9 +15,11 @@ The cases:
      read as it is on the default branch so a session cannot shorten the list
   2. `git push` to the default branch, from a role that does not write code,
      or of a branch whose diff against the default branch touches a protected file
-  3. in an agent session, a push to or a deletion of any branch outside `claude/`
-     (every other branch is the human's), and a pull request whose base is not
-     the constellation's target branch (PULSAR_TARGET)
+  3. in an agent session, a push to or a deletion of any branch that is not an agent's
+     work branch, `agents/pulsar/<agent>/<name>` (every other branch is the human's, and
+     a collection branch such as `agents/pulsar/main` changes only by a merged pull
+     request), and a pull request whose base is not the constellation's target branch
+     (PULSAR_TARGET)
   4. GitHub API writes outside the session's role: merging and commit statuses
      are for `review`; closing a milestone is for `plan`; every other milestone
      write and all branch-protection writes are for the human
@@ -144,6 +146,14 @@ def default_branch(root):
 NO_QUESTIONS = False  # the session runs in a mode that shows no permission question: refuse instead
 
 
+def work_branch(name):
+    """An agent's own branch: `agents/pulsar/<agent>/<name>`. One level up, `agents/pulsar/<name>`
+    is a collection branch, which the agents' pull requests merge into: nobody pushes to it.
+    `claude/` is the prefix of installs made before, kept while their branches are open."""
+    name = name.strip("'\"").removeprefix("origin/")
+    return name.startswith("claude/") or (name.startswith("agents/pulsar/") and name.count("/") >= 3)
+
+
 def block(reason):
     """Refuse in an agent session. In a session a person started, ask that person: a session
     with nobody to answer (`claude -p`) cannot say yes, so the action does not happen there."""
@@ -197,9 +207,9 @@ def check_push(root, command, can, cwd=""):
         block(f"pushing to the default branch '{base}' is not allowed; open a pull request.")
     if can:  # an agent owns only the branches it makes; a deletion is a push too
         resolved = [current if t == "HEAD" else t for t in targets]
-        foreign = [t for t in resolved if not t.startswith("claude/")]
+        foreign = [t for t in resolved if not work_branch(t)]
         if foreign:
-            block("agents push and delete only branches under claude/: " + ", ".join(foreign))
+            block("agents push and delete only their work branches, agents/pulsar/<agent>/<name>: " + ", ".join(foreign))
     changed = git(root, "diff", "--name-only", f"origin/{base}...HEAD").splitlines()
     touched = [f for f in changed if is_protected(root, f)]
     if touched:
@@ -217,8 +227,8 @@ def check_github(command, can, root="."):
             check_owner_merge(root, merged.group(1))
         if can and re.search(r"\bgit\s+branch\s+(-\S*[dD]\S*|--delete)\b", part):
             names = [a for a in part.split("branch", 1)[1].split() if not a.startswith("-")]
-            if any(not n.startswith(("claude/", "origin/claude/")) for n in names):
-                block("agents delete only branches under claude/.")
+            if any(not work_branch(n) for n in names):
+                block("agents delete only their work branches, agents/pulsar/<agent>/<name>.")
         if not re.search(r"\bgh\s+api\b", part):
             continue
         is_write = bool(WRITE_METHOD.search(part)) or (
@@ -227,8 +237,8 @@ def check_github(command, can, root="."):
         if not is_write:
             continue
         ref = re.search(r"/git/refs/heads/(\S+)", part)
-        if can and ref and not ref.group(1).strip("'\"").startswith("claude/"):
-            block("agents change and delete only branches under claude/.")
+        if can and ref and not work_branch(ref.group(1)):
+            block("agents change and delete only their work branches, agents/pulsar/<agent>/<name>.")
         target = os.environ.get("PULSAR_TARGET", "")
         base = re.search(r"\bbase=['\"]?([^\s'\"]+)", part)
         if can and target and base and re.search(r"/pulls\b", part) and base.group(1) != target:

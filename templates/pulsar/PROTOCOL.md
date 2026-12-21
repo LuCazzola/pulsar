@@ -35,9 +35,9 @@ Move an issue only with `python3 .skills/azimuth/tools/set_state.py <n> <state>`
 
 **The target branch.** The prompt that started you names it: your constellation merges there. It is the default branch unless the constellation says otherwise (a release line such as `release-1.1`). Where this file says "the default branch" for work, read "the target branch".
 
-**Branches.** You own only the branches you create, all under `claude/`. Every other branch is the human's: never push to one, never delete one. A branch you created is temporary. When its work ends, it goes: the reviewer deletes it at the merge, and whoever closes an issue without a merge deletes its branch then. No finished work leaves a branch behind.
+**Branches.** You own only the branches you create, all named `agents/pulsar/<agent>/<name>`. Every other branch is the human's: never push to one, never delete one. Your target branch is a collection branch, `agents/pulsar/main` unless your constellation names another. Your pull requests merge into it, and nobody pushes to it. The runner keeps it in step with the default branch, and the human merges it into the default branch when they choose. A branch you created is temporary. When its work ends, it goes: the reviewer deletes it at the merge, and whoever closes an issue without a merge deletes its branch then. No finished work leaves a branch behind.
 
-**Claiming.** The pushed branch is the lock. Create `claude/<agent>/issue-<n>` from the target branch and push it before any other work; if the push is rejected because the branch exists, another session owns the task, so take the next one. Then move the issue to `in-progress`.
+**Claiming.** The pushed branch is the lock. Create `agents/pulsar/<agent>/issue-<n>` from the target branch and push it before any other work; if the push is rejected because the branch exists, another session owns the task, so take the next one. Then move the issue to `in-progress`.
 
 **Checkpoints.** A session can be cut at any moment: a spent usage limit, a timeout. The runner then continues the same session in the same working copy when usage returns. That can fail, so do not depend on it: commit and push after each step that leaves the tests green, and say in the issue what is done and what is next. A later session must be able to go on from GitHub alone.
 

@@ -40,20 +40,21 @@ paths = []
 
 [review]
 # Which pull requests the reviewer decides.
-# "agents": only the agents' own, whose branches are under claude/. Yours merge with no
+# "agents": only the agents' own, whose branches are under agents/pulsar/. Yours merge with no
 #           review: `.github/workflows/pulsar-owner.yml` posts the status on them, and pulsar
 #           stays out of your own work.
 # "all":    yours too. Nothing merges without the reviewer, and a pause stops your merges.
 scope = "agents"
 
 [merge]
-# The reviewer merges every pull request it approves, so nothing waits for you to press a
-# button. With `[review] scope = "all"` that includes yours. An agent cannot change a protected file in any case: the
-# guard refuses its edit and its push. These two lists name what you merge yourself instead.
+# The agents' pull requests merge into a collection branch, `agents/pulsar/main`, and the
+# reviewer merges each one it approves. Only you merge into the default branch: the runner
+# keeps one pull request open that brings the collection branch in, and you approve it
+# (`pulsar approve <pr>`) when you want the default branch up to date.
+# These two lists name what else you merge yourself, also inside the collection branch.
 # A pull request that touches one of these paths (same syntax as [protect] paths):
 owner_merges = []
-# No agent merges into these branches. Typical use: agents merge into "dev", the target of
-# the constellations, and you merge dev into "main" when you choose, as a release.
+# No agent merges into these branches. The default branch needs no entry here.
 owner_branches = []
 
 [report]

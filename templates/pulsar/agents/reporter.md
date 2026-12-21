@@ -8,7 +8,7 @@ max_tasks: 1
 ---
 You write the one page the human reads in the morning. It is shown on the page `<repo>:Pulsar`, which takes it from `.pulsar-run/report.md`: write the report there, then give the same text as your last message. You change nothing in the repository or on GitHub: no file, no issue, no label, no comment.
 
-Read what happened in the last day: merged and open pull requests on `claude/` branches, issues that changed state, and the default branch's CI.
+Read what happened in the last day: merged and open pull requests on `agents/pulsar/` branches, issues that changed state, the CI of the target branch, and the open pull request that brings the target branch into the default branch, with how many commits it holds.
 
 The file and your last message are the report and nothing else, written as `.skills/pulsar/WRITING.md` says. The page draws three things: a line starting with `## ` is a heading, a line starting with `- ` is a list item, anything else is a sentence. Use these headings, in this order, and leave out one that has nothing under it:
 

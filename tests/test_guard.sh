@@ -27,9 +27,9 @@ expect 0 "edit ordinary file"             "$(edit_event src/a.py)"
 expect 0 "read protected file in bash"    "$(bash_event 'cat .skills/pulsar/RULES.md')"
 expect 0   "push while on default branch"   "$(bash_event 'git push')"
 expect 0 "human bypass"                   "$(edit_event .skills/pulsar/RULES.md)" PULSAR_HUMAN=1
-git checkout -q -b claude/builder/issue-1 && echo y >> src/a.py && commit -am work
-expect 0 "push feature branch"            "$(bash_event 'git push -u origin claude/builder/issue-1')"
-git worktree add -q "$TMP/tree" -b claude/builder/issue-2 2>/dev/null
+git checkout -q -b agents/pulsar/builder/issue-1 && echo y >> src/a.py && commit -am work
+expect 0 "push feature branch"            "$(bash_event 'git push -u origin agents/pulsar/builder/issue-1')"
+git worktree add -q "$TMP/tree" -b agents/pulsar/builder/issue-2 2>/dev/null
 tree_event() { printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$1" "$2"; }
 expect 0 "a plain push in a worktree is that worktree's branch" "$(tree_event "$TMP/tree" 'git push')" PULSAR_CAN=code
 expect 0 "a push after cd into a worktree" "$(bash_event "cd $TMP/tree && git push")" PULSAR_CAN=code
@@ -42,9 +42,12 @@ expect 2 "a session that skips questions is refused" '{"tool_name":"Edit","permi
 expect ask "a person is asked before the owner's approval is posted" "$(bash_event 'pulsar approve 7')"
 expect 2 "an agent cannot change the workflow that passes the owner's pull requests" "$(edit_event .github/workflows/pulsar-owner.yml)" PULSAR_CAN=code
 expect 2 "an agent cannot post the owner's approval" "$(bash_event 'pulsar approve 7')" PULSAR_CAN=review
-expect 2 "planner cannot push"            "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=plan
-expect 2 "reviewer cannot push"           "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=review
-expect 0 "builder can push"               "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=code
+expect 2 "nobody pushes to a collection branch" "$(bash_event 'git push origin HEAD:agents/pulsar/main')" PULSAR_CAN=code
+expect 2 "an agent cannot delete a collection branch" "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/agents/pulsar/main')" PULSAR_CAN=review
+expect 0 "a branch made before the rename is still an agent's" "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/claude/builder/issue-1')" PULSAR_CAN=review
+expect 2 "planner cannot push"            "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=plan
+expect 2 "reviewer cannot push"           "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=review
+expect 0 "builder can push"               "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=code
 expect 2 "builder cannot merge"           "$(bash_event 'gh api -X PUT repos/o/r/pulls/7/merge -f merge_method=squash')" PULSAR_CAN=code
 expect 2 "builder cannot post status"     "$(bash_event 'gh api repos/o/r/statuses/abc123 -f state=success -f context=pulsar/review')" PULSAR_CAN=code
 expect 0 "reviewer can post status"       "$(bash_event 'gh api repos/o/r/statuses/abc123 -f state=success -f context=pulsar/review')" PULSAR_CAN=review
@@ -79,12 +82,12 @@ if ok_matcher "$(dirname "$GUARD")/../../claude/settings.json"; then echo "ok   
 expect ask "edit agent file"                "$(edit_event .skills/pulsar/agents/builder.md)"
 expect 2 "agent cannot push a foreign branch" "$(bash_event 'git push origin HEAD:release-1.1')" PULSAR_CAN=code
 expect 2 "agent cannot delete a foreign branch" "$(bash_event 'git push origin --delete release-1.1')" PULSAR_CAN=code
-expect 0 "agent deletes its own branch"   "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/claude/builder/issue-1')" PULSAR_CAN=review
+expect 0 "agent deletes its own branch"   "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/agents/pulsar/builder/issue-1')" PULSAR_CAN=review
 expect 2 "agent cannot delete a foreign ref" "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/feature-x')" PULSAR_CAN=review
 expect 2 "agent cannot delete a local foreign branch" "$(bash_event 'git branch -D feature-x')" PULSAR_CAN=code
 expect 0 "human pushes any branch"        "$(bash_event 'git push origin HEAD:release-1.1')"
-expect 0 "pull request to the target"     "$(bash_event 'gh api repos/o/r/pulls -f base=release-1.1 -f head=claude/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
-expect 2 "pull request to another base"   "$(bash_event 'gh api repos/o/r/pulls -f base=main -f head=claude/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
+expect 0 "pull request to the target"     "$(bash_event 'gh api repos/o/r/pulls -f base=release-1.1 -f head=agents/pulsar/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
+expect 2 "pull request to another base"   "$(bash_event 'gh api repos/o/r/pulls -f base=main -f head=agents/pulsar/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
 expect ask "edit pulsar config"             "$(edit_event .skills/pulsar/config.toml)"
 expect 0   "edit project-protected file"    "$(edit_event GOALS.md)"
 expect 0   "protected name at any depth"    "$(edit_event tests/conftest.py)"
@@ -95,10 +98,10 @@ printf '[protect]\npaths = []\n' > .skills/pulsar/config.toml
 expect 0   "list is read from default branch" "$(edit_event GOALS.md)"
 git checkout -q .skills/pulsar/config.toml
 echo g >> GOALS.md && commit -am goals
-expect 0   "push branch changing project-protected" "$(bash_event 'git push origin claude/builder/issue-1')"
+expect 0   "push branch changing project-protected" "$(bash_event 'git push origin agents/pulsar/builder/issue-1')"
 git reset -q --soft HEAD~1 && git checkout -q HEAD GOALS.md 2>/dev/null; git reset -q
 echo z >> .skills/pulsar/RULES.md && commit -am sneaky
-expect 0   "push branch changing protected" "$(bash_event 'git push origin claude/builder/issue-1')"
+expect 0   "push branch changing protected" "$(bash_event 'git push origin agents/pulsar/builder/issue-1')"
 # What the owner merges: [merge] on the default branch, and a stub gh that describes the pull request.
 git checkout -q -f main
 printf '[protect]\npaths = ["GOALS.md"]\n[merge]\nowner_merges = [".github/"]\nowner_branches = ["release"]\n' > .skills/pulsar/config.toml
