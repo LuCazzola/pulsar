@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## Unreleased
+
+**Fixed**
+
+- The Claude account of the agents is chosen, not taken from the last session that synced. A timer used to take `CLAUDE_CONFIG_DIR` from whatever session or terminal ran `sync`, and a session opened in the repository on another account moved every timer to it. Now each repository has one account, `~/.claude` by default. `pulsar account <folder>` sets another (such as `~/.claude-personal`), and every session of the repository uses it: the timers, `pulsar run`, `review`, `verify`, the page's sheet and the notifications. A sync from another account only notes it. A repository whose timers already named an account keeps it.
+- `pulsar doctor` checks that the agents' account is logged in. `/pulsar:init` asks which account the agents use, and says when this session's account is another.
+
 ## 0.1.7 (2026-12-21)
 
 What the first repository found while it moved to the agents' GitHub App, and checks that take longer than a few minutes.

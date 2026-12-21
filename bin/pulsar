@@ -16,6 +16,7 @@ Commands:
   remove <id>
   pause|resume <repo>     stop or allow every run for a repository
   publish [repo]          send the state to the page for the phone
+  account [folder]        show or set the Claude account (its configuration folder) of a repository's sessions
   tokens [repo]           show the token files the runner reads for a repository
   app [repo]              give the agents a GitHub identity of their own: the steps, then --save
   waiting [repo]          list the pull requests that wait for a review or for the owner
@@ -141,6 +142,51 @@ def newer_files(base):
     return ""
 
 
+DEFAULT_ACCOUNT = Path.home() / ".claude"
+
+
+def account_file(repo):
+    return STATE / "accounts" / repo
+
+
+def account_dir(repo):
+    """The Claude Code configuration folder, and so the Claude account, that a repository's
+    sessions use: set with `pulsar account`, else ~/.claude. A timer made before this knew the
+    account from the session that synced it; that account is kept."""
+    chosen = account_file(repo)
+    if chosen.is_file():
+        text = chosen.read_text().strip()
+        return DEFAULT_ACCOUNT if text == "default" else Path(text)
+    for unit in sorted(UNITS.glob(f"pulsar-{repo}-*.service")):
+        found = re.search(r'Environment="CLAUDE_CONFIG_DIR=([^"]+)"', unit.read_text())
+        if found:
+            set_account(repo, Path(found.group(1)))
+            return Path(found.group(1))
+    return DEFAULT_ACCOUNT
+
+
+def set_account(repo, folder):
+    account_file(repo).parent.mkdir(parents=True, exist_ok=True)
+    default = Path(folder).expanduser().resolve() == DEFAULT_ACCOUNT.resolve()
+    account_file(repo).write_text(("default" if default else str(folder)) + "\n")
+
+
+def with_account(env, repo):
+    """`env` for a Claude session of `repo`: its account, whatever session or terminal started
+    the runner. ~/.claude is Claude Code's default and is not named, because naming it moves
+    the global settings file from ~/.claude.json into the folder."""
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    folder = account_dir(repo)
+    if folder.resolve() != DEFAULT_ACCOUNT.resolve():
+        env["CLAUDE_CONFIG_DIR"] = str(folder)
+    return env
+
+
+def logged_in(folder):
+    """Whether the Claude Code configuration in `folder` holds a login. It reads no secret."""
+    return (Path(folder) / ".credentials.json").is_file()
+
+
 def save_routine(routine):
     """Write the routine file and its systemd units, then (re)start the timer."""
     rid = routine["id"]
@@ -148,8 +194,9 @@ def save_routine(routine):
     routine_path(rid).write_text(json.dumps(routine, indent=2) + "\n")
     UNITS.mkdir(parents=True, exist_ok=True)
     env = [f"PATH={unit_path()}"]
-    if os.environ.get("CLAUDE_CONFIG_DIR"):
-        env.append(f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']}")
+    account = with_account({}, routine["repo"]).get("CLAUDE_CONFIG_DIR")
+    if account:
+        env.append(f"CLAUDE_CONFIG_DIR={account}")
     env_lines = "\n".join(f'Environment="{e}"' for e in env)
     (UNITS / f"pulsar-{rid}.service").write_text(
         f"[Unit]\nDescription=pulsar routine {rid}\n\n"
@@ -651,6 +698,7 @@ def session_env(routine):
     # repository anyone can write the issue text an agent reads, and a connector acts outside
     # the repository's rules. The session that writes the page's sheet keeps its connectors.
     env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+    with_account(env, routine["repo"])
     # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
     # after it, so each role can hold a token with only the permissions that role needs. With
     # the agents' app, no file is read: the run gives the session the app's token (app_session).
@@ -1052,11 +1100,47 @@ def sync_quietly(repo_name, url):
     return ""
 
 
+def account_mismatch(repo):
+    """A line when this session or terminal uses another Claude account than the repository's runs."""
+    here = Path(os.environ.get("CLAUDE_CONFIG_DIR") or DEFAULT_ACCOUNT).expanduser()
+    runs = account_dir(repo)
+    if here.resolve() == runs.resolve():
+        return ""
+    return (f"this session uses the Claude account in {here}, and pulsar's runs for {repo} use the one in {runs}. "
+            f"Nothing changed. To move the runs: pulsar account {here}")
+
+
+def cmd_account(args):
+    """Show or set the Claude account that a repository's sessions use."""
+    repo = args.repo or repo_here()
+    if args.folder:
+        folder = Path(args.folder).expanduser().resolve()
+        if not folder.is_dir():
+            die(f"{folder} is not a folder: give the Claude Code configuration folder of the account, "
+                "the one its `CLAUDE_CONFIG_DIR` names (~/.claude by default)")
+        set_account(repo, folder)
+        for routine in all_routines(repo):
+            save_routine(routine)
+    folder = account_dir(repo)
+    print(f"{repo}: pulsar's sessions use the Claude account in {folder}"
+          + (" (Claude Code's default)" if folder.resolve() == DEFAULT_ACCOUNT.resolve() else ""))
+    print("pass  logged in" if logged_in(folder) else
+          f"FAIL  not logged in: run `CLAUDE_CONFIG_DIR={folder} claude` once and log in to the account the agents use")
+    others = sorted(p for p in Path.home().glob(".claude*") if p.is_dir() and p.resolve() != folder.resolve()
+                    and logged_in(p))
+    if others:
+        print("other accounts on this machine: " + ", ".join(str(p) for p in others)
+              + ". `pulsar account <folder>` moves the sessions to one")
+    sys.exit(0 if logged_in(folder) else 1)
+
+
 def cmd_sync(args):
     checkout = Path(args.path).resolve()
     url = sh("git", "remote", "get-url", "origin", cwd=checkout)
     repo_name = repo_slug(url)
     sync_repo(repo_name, url)
+    if account_mismatch(repo_name):
+        print(f"note: {account_mismatch(repo_name)}", file=sys.stderr)
     for problem in [] if has_app(repo_name) else token_problems(repo_name):  # the app needs no token file
         print(f"warning: {problem}", file=sys.stderr)
 
@@ -1737,7 +1821,7 @@ def to_sheet(repo, sheet, state):
         'container and engine, and payload {"kind":"applyEdits","base":<revision>,"edits":[{"kind":"writeCells",'
         '"sheet":<name>,"topLeft":"A1","rows":<the list from the file, copied exactly, character for character>}]}. '
         "Each inner list is one row with one cell: keep the rows as they are, never join two of them, and write `null` as an empty cell. Do nothing else. Reply with the one word `written`, or with the exact error.")
-    env = {key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}
+    env = with_account({key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}, repo)
     done = subprocess.run(["claude", "-p", prompt, "--model", "opus", "--permission-mode", "auto",
                            "--permission-prompts", "none", "--output-format", "json", "--name", f"pulsar/{repo}-state"],
                           cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
@@ -1755,7 +1839,7 @@ def notify(repo, text):
     prompt = ("Send one push notification to the user with the PushNotification tool (load it with ToolSearch if it "
               f"is not loaded). Its message is exactly this text, nothing added: {json.dumps(text)} "
               "Do nothing else. Reply with the one word `sent`, or with the exact error.")
-    env = {key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}
+    env = with_account({key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}, repo)
     folder = STATE / "publish"
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -2199,6 +2283,13 @@ def cmd_doctor(args):
             "patch): `pulsar install` from the plugin replaces it, and a local patch is lost")
     for tool in ("claude", "git", "gh", "bwrap", "socat"):
         say(bool(shutil.which(tool)), f"`{tool}` on the PATH")
+    account = account_dir(repo)
+    say(logged_in(account), "the agents' Claude account is logged in",
+        f"{account}; `pulsar account <folder>` changes it" if logged_in(account) else
+        f"{account} holds no login: run `CLAUDE_CONFIG_DIR={account} claude` once and log in, or choose another "
+        "account with `pulsar account <folder>`")
+    if account_mismatch(repo):
+        say(None, "this session's Claude account", account_mismatch(repo))
     link = command_link()
     say(True if link.is_symlink() and link.resolve() == INSTALLED.resolve() else None, "`pulsar` in a terminal",
         str(link) if link.is_symlink() else f"not linked: in a terminal, run {INSTALLED}")
@@ -2452,6 +2543,9 @@ def main():
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
     p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
+    p = sub.add_parser("account", help="the Claude account of a repository's sessions")
+    p.add_argument("folder", nargs="?", default="", help="its Claude Code configuration folder, such as ~/.claude-personal")
+    p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_account)
     p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default="")
     p.add_argument("--save", choices=sorted(TOKEN_KINDS), help="write a token file from hidden input, in your own terminal")
     p.set_defaults(fn=cmd_tokens)

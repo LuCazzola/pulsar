@@ -4,6 +4,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_CONFIG="$TMP/config" PULSAR_LINK_DIR="$TMP/localbin"
+unset CLAUDE_CONFIG_DIR  # the tests choose the Claude account themselves
 export PULSAR_PREFLIGHT=off  # the preflight has its own tests below; the others run without a token
 R="python3 $ROOT/bin/pulsar"
 fail=0
@@ -16,7 +17,7 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUB_OUT/args"; pwd > "$STUB_OUT/cwd"
 echo "${ANTHROPIC_API_KEY:-unset}" > "$STUB_OUT/key"; echo "${PULSAR_CAN:-unset}" > "$STUB_OUT/can"
-echo "${BASH_MAX_TIMEOUT_MS:-unset}" > "$STUB_OUT/bashmax"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "${GH_TOKEN:-unset}" > "$STUB_OUT/token.${PULSAR_CAN:-none}"
+echo "${CLAUDE_CONFIG_DIR:-unset}" > "$STUB_OUT/account"; echo "${BASH_MAX_TIMEOUT_MS:-unset}" > "$STUB_OUT/bashmax"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "${GH_TOKEN:-unset}" > "$STUB_OUT/token.${PULSAR_CAN:-none}"
 n=$(( $(cat "$STUB_OUT/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_OUT/calls"
 if [ $n -ge 5 ]; then msg="nothing to do"; else msg="did the thing"; fi
 if [ -s "$STUB_OUT/write-report" ]; then cat "$STUB_OUT/write-report" > .pulsar-run/report.md; msg="No docs need updating."; fi
@@ -45,6 +46,21 @@ ok "sync creates the constellation" 'echo "$out" | grep -q "create .*demo-nightl
 ok "an agent has no timer of its own" '[ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-builder.timer" ]'
 ok "timer has schedule and zone"    'grep -q "OnCalendar=\*-\*-\* 01:00:00 Europe/Rome" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "timer catches up missed runs"   'grep -q "Persistent=true" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
+# The Claude account: ~/.claude unless `pulsar account` sets another; never the syncing session's.
+mkdir -p "$TMP/acc/home/.claude" "$TMP/acc/home/.claude-personal" && touch "$TMP/acc/home/.claude-personal/.credentials.json"
+out="$(HOME="$TMP/acc/home" CLAUDE_CONFIG_DIR="$TMP/acc/home/.claude-personal" $R sync . 2>&1)"
+ok "a session on another account changes no timer, and is told" '! grep -q CLAUDE_CONFIG_DIR "$PULSAR_UNIT_DIR"/pulsar-demo-*.service && echo "$out" | grep -q "note: this session uses the Claude account in $TMP/acc/home/.claude-personal"'
+out="$(HOME="$TMP/acc/home" $R account)"; code=$?
+ok "account shows the default, its login, and the other accounts" 'echo "$out" | grep -q "use the Claude account in $TMP/acc/home/.claude (Claude Code.s default)" && echo "$out" | grep -q "FAIL  not logged in" && echo "$out" | grep -q "other accounts on this machine: $TMP/acc/home/.claude-personal" && [ "$code" -ne 0 ]'
+out="$(HOME="$TMP/acc/home" $R account "$TMP/acc/home/.claude-personal")"; code=$?
+ok "account moves the timers to the chosen account" 'grep -q "Environment=\"CLAUDE_CONFIG_DIR=$TMP/acc/home/.claude-personal\"" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service" && echo "$out" | grep -q "^pass  logged in" && [ "$code" -eq 0 ]'
+HOME="$TMP/acc/home" $R run demo-builder >/dev/null 2>&1
+ok "a session started by hand uses the repository's account" '[ "$(cat "$TMP/account")" = "$TMP/acc/home/.claude-personal" ]'
+ok "a sync from the default account keeps the chosen one" '(HOME="$TMP/acc/home" $R sync . >/dev/null 2>&1; grep -q "CLAUDE_CONFIG_DIR=$TMP/acc/home/.claude-personal" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service")'
+rm "$PULSAR_HOME/accounts/demo"
+ok "an account a timer already used is kept" 'HOME="$TMP/acc/home" $R account | head -1 | grep -q "use the Claude account in $TMP/acc/home/.claude-personal$" && [ -f "$PULSAR_HOME/accounts/demo" ]'
+HOME="$TMP/acc/home" $R account "$TMP/acc/home/.claude" >/dev/null 2>&1
+ok "the default account is not named in a timer" '! grep -q CLAUDE_CONFIG_DIR "$PULSAR_UNIT_DIR"/pulsar-demo-*.service'
 ok "service runs the installed copy" 'grep -q "ExecStart=$PULSAR_HOME/bin/pulsar run demo-builder" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"'
 ok "a timer keeps no folder of one session or one plugin version" '(mkdir -p "$TMP/home/plugins/cache/p/1/bin"; PATH="$TMP/home/plugins/cache/p/1/bin:$PATH" $R sync . >/dev/null 2>&1; line="$(grep "^Environment=\"PATH=" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service")"; echo "$line" | grep -q "PATH=$PULSAR_HOME/bin" && ! echo "$line" | grep -q "plugins/cache" && ! echo "$line" | grep -q "$TMP/bin")'
 ok "sync warns when the token file is missing" '$R sync . 2>&1 >/dev/null | grep -q "warning: no token file for code sessions: $PULSAR_CONFIG/demo.env is missing"'

@@ -263,6 +263,10 @@ that folder is not on your PATH, it prints the full path to use instead.
 <td>Saves the app's Client ID and key so that only you can read them, then tests them. Run it in your own terminal</td>
 </tr>
 <tr>
+<td><code>pulsar account [folder]</code></td>
+<td>The Claude account that the repo's sessions use, by its configuration folder: <code>~/.claude</code> by default, or another such as <code>~/.claude-personal</code>. A session on another account changes nothing</td>
+</tr>
+<tr>
 <td><code>pulsar tokens</code></td>
 <td>Without an app: the token file that each role reads, a link to GitHub's page for each token, and when each token ends</td>
 </tr>

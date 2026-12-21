@@ -72,7 +72,7 @@ One run:
 
 A constellation with `runs = N` does N runs at each start. Its record holds one entry for each agent session, the run's number and the cost; `[budget]` in `config.toml` stops a run or a day at a sum. A restless run starts its own file again when `pulsar install` replaced it, so a fix reaches a run that is going.
 
-Timers use `Persistent=true`, so a run missed while the machine was off fires at the next boot. Units capture `PATH` and `CLAUDE_CONFIG_DIR` at `sync` time.
+Timers use `Persistent=true`, so a run missed while the machine was off fires at the next boot. Units capture `PATH` at `sync` time. The Claude account is the repository's, set with `pulsar account` (`~/.claude` by default) and kept in the runner's state: every session of the repository uses it, whatever session or terminal starts the runner.
 
 ### Layer 2: project autonomy (`templates/`, `skills/`)
 

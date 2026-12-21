@@ -16,7 +16,7 @@ Arguments: $ARGUMENTS. The first is the constellation, the second the number of 
 3. Start it detached, from the repository's folder, so it outlives this session:
 
    ```bash
-   systemd-run --user --unit "pulsar-restless-<repo>-<constellation>" --working-directory="$PWD" --setenv=PATH="$PATH" --setenv=CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+   systemd-run --user --unit "pulsar-restless-<repo>-<constellation>" --working-directory="$PWD" --setenv=PATH="$PATH" \
      ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> [--goal "<goal>"] [--prefer "<milestone title>" ...]
    ```
 
