@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.6 (2026-12-21)
+
+**Fixed**
+
+- `pulsar install` in a terminal updates the runner. The command `pulsar` there is the installed copy, so it used to install itself again and still say "installed". It now takes the newest pulsar in Claude Code's plugin cache, and says which version it installed and from where. When the cache has no newer one, it says to update the plugin first.
+
 ## 0.1.5 (2026-12-21)
 
 Faults found while the first repository installed its GitHub App.

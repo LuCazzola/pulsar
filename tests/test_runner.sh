@@ -229,6 +229,11 @@ AGE="python3 $ROOT/hooks/runner_age.py"
 ok "session start is silent when the runner is the plugin's version" '[ -z "$(CLAUDE_PROJECT_DIR=. $AGE)" ]'
 sed -i 's/^VERSION = ".*"/VERSION = "0.0.1"/' "$PULSAR_HOME/bin/pulsar"
 ok "session start says when the timers run an older runner" 'CLAUDE_PROJECT_DIR=. $AGE | grep -q "systemMessage.*runner 0.0.1, and the plugin is" && [ -z "$(CLAUDE_PROJECT_DIR=. PULSAR_CAN=code $AGE)" ] && [ -z "$(CLAUDE_PROJECT_DIR=$TMP $AGE)" ]'
+mkdir -p "$TMP/cc/plugins/cache/market/pulsar/new/bin"; cp "$ROOT/bin/pulsar" "$TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"
+out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
+ok "install from the installed copy takes the newest plugin copy" 'cmp -s "$ROOT/bin/pulsar" "$PULSAR_HOME/bin/pulsar" && echo "$out" | grep -q "version .*, from $TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"'
+out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
+ok "install says when no newer plugin copy exists" 'echo "$out" | grep -q "no newer pulsar in Claude Code.s plugin cache"'
 $R install >/dev/null
 ok "waiting says when no pull request waits" '$R waiting | grep -q "no pull request waits"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "

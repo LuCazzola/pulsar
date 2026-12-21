@@ -46,7 +46,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.1.5"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.1.6"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
 USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
@@ -972,13 +972,33 @@ def command_link():
     return Path(os.environ.get("PULSAR_LINK_DIR") or Path.home() / ".local/bin") / "pulsar"
 
 
+def file_version(path):
+    match = re.search(r'^VERSION = "([^"]+)"', path.read_text(errors="replace"), re.M) if path.is_file() else None
+    return match.group(1) if match else ""
+
+
+def plugin_copies():
+    """The runners of the pulsar plugins that Claude Code keeps, newest version first."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    found = [(file_version(p), p) for p in (home / "plugins" / "cache").glob("*/pulsar/*/bin/pulsar")]
+    return sorted([f for f in found if f[0]], key=lambda f: version_key(f[0]), reverse=True)
+
+
 def cmd_install(_args):
     INSTALLED.parent.mkdir(parents=True, exist_ok=True)
     source = Path(__file__).resolve()
-    if source != INSTALLED:
+    if source == INSTALLED.resolve():
+        # Run from a terminal, `pulsar` is the installed copy itself: take the newest plugin copy.
+        copies = plugin_copies()
+        if copies and version_key(copies[0][0]) > version_key(VERSION):
+            source = copies[0][1].resolve()
+    if source != INSTALLED.resolve():
         shutil.copy2(source, INSTALLED)
     INSTALLED.chmod(0o755)
-    print(f"installed {INSTALLED}")
+    version = file_version(INSTALLED)
+    print(f"installed {INSTALLED}, version {version}" + (f", from {source}" if source != INSTALLED.resolve() else
+          ": no newer pulsar in Claude Code's plugin cache. Update the plugin first (`claude plugin update pulsar@<marketplace>`)"
+          if source == Path(__file__).resolve() else ""))
     # Only a Claude Code session has the plugin's bin folder on its PATH. A terminal finds the
     # command through a link in a folder of the person's PATH, or not at all.
     link = command_link()

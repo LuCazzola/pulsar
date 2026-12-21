@@ -313,5 +313,45 @@
     "12": "df83b130263b06cf"
    }
   }
+ },
+ "0.1.6": {
+  "files": {
+   "github/workflows/pulsar-owner.yml": "4e5f1f3d12a6a486",
+   "pulsar/PROTOCOL.md": "813ecdfc5523f152",
+   "pulsar/RECORD.md": "33259b8020dc6ca1",
+   "pulsar/RULES.md": "5157c2d637b3aab7",
+   "pulsar/WRITING.md": "d6fd61d8cc393555",
+   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
+   "pulsar/agents/gardener.md": "3623612ff9140112",
+   "pulsar/agents/planner.md": "ba16536bab0de109",
+   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
+   "pulsar/agents/reviewer.md": "b16b3339705b78ed",
+   "pulsar/config.toml": "27050be060290dc5",
+   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
+   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
+   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
+   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
+   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
+   "pulsar/hooks/guard.py": "b860c72d70a776f5",
+   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
+   "pulsar/methods/lion.md": "132e78723fe6e63a",
+   "CLAUDE.section.md": "2463a1683357dae1"
+  },
+  "rows": {
+   "pulsar/RULES.md": {
+    "1": "d3ab25f13b8243ce",
+    "2": "98bf431bed3e1272",
+    "3": "f53b5109e8586ce9",
+    "4": "9af5107ff3506e43",
+    "5": "3b27d0668fe60a12",
+    "6": "65ff85928d87547d",
+    "7": "f9c1e30db2c20d98",
+    "8": "1094862b2c9d49a4",
+    "9": "f44a1fb990199dad",
+    "10": "12ac56ce09e83154",
+    "11": "6e93cd419631f784",
+    "12": "df83b130263b06cf"
+   }
+  }
  }
 }
