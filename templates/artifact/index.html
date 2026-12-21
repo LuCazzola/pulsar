@@ -111,29 +111,39 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
 .area { display: none; flex-direction: column; gap: 26px; min-width: 0; }
 .area.on { display: flex; }
 .area > h2 { display: none; font: 700 13px var(--display); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 4px 4px 0; }
+.tabs .count { margin-left: 7px; font-size: 12px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); vertical-align: 1px; }
+#pagehead { display: none; }
 @media (min-width: 960px) {
-  /* A wide screen: the header becomes a side bar that stays in place and holds the menu;
-     the chosen area fills the rest, under its title and the four figures. */
-  body { padding: 28px 32px 64px; }
-  main { max-width: 1400px; display: grid; grid-template-columns: 276px minmax(0, 1fr); gap: 22px 36px; align-items: start; }
-  .hero { grid-column: 1; grid-row: 1 / span 3; position: sticky; top: 28px; min-height: calc(100vh - 56px); padding: 22px 16px; gap: 22px; }
-  #notice, #view, #connector { grid-column: 2; }
-  .mark { width: 46px; height: 46px; border-radius: 13px; font-size: 20px; }
-  .id { gap: 12px; } h1 { font-size: 18px; }
-  .heroline { flex-direction: column; align-items: stretch; gap: 10px; }
-  .pill { border-radius: 14px; align-items: flex-start; padding: 10px 12px; } .pill .dot { margin-top: 6px; flex: none; }
-  #fresh { min-width: 0; flex: none; padding: 0 4px; } #reload { align-self: flex-start; }
-  .hero .tabs { display: flex; flex-direction: column; gap: 4px; background: none; border: 0; padding: 14px 0 0; box-shadow: none; border-radius: 0;
-                border-top: 1px solid var(--hero-line); position: relative; z-index: 1; }
-  .hero .tabs button { text-align: left; padding: 10px 14px; color: var(--hero-ink); opacity: .78; font-size: 15px; }
-  .hero .tabs button:hover { background: rgba(255,255,255,.08); opacity: 1; }
-  .hero .tabs button[aria-selected="true"] { opacity: 1; color: #0a1020; background: var(--gold); }
-  .hero .tabs { order: 1; } .hero .heroline { order: 2; margin-top: auto; }
+  /* A wide screen is an app, not a long phone: a side bar at the left edge, in the colours of the
+     theme, holds the repository, the menu and the state of the agents. The chosen area fills the
+     rest, under its title and the four figures. */
+  body { padding: 0; }
+  main { max-width: none; margin: 0; display: grid; grid-template-columns: 268px minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 0; align-items: start; min-height: 100vh; }
+  .hero { --hero-ink: var(--ink); --hero-line: var(--line); grid-column: 1; grid-row: 1 / span 3; position: sticky; top: 0; height: 100vh; box-sizing: border-box;
+          background: var(--panel); border: 0; border-right: 1px solid var(--line); border-radius: 0; padding: 24px 16px 20px; gap: 20px; overflow-y: auto; }
+  .hero::after { display: none; }
+  .mark { width: 42px; height: 42px; border-radius: 12px; font-size: 19px; background: #fff; color: #0a1020; border: 1px solid var(--line); }
+  .id { gap: 12px; padding: 0 4px; } h1 { font-size: 17px; }
+  #theme { width: 34px; height: 34px; } #theme:hover { color: var(--accent); border-color: var(--accent); }
+  .hero .tabs { order: 1; display: flex; flex-direction: column; gap: 2px; background: none; border: 0; border-radius: 0; padding: 0; box-shadow: none; position: relative; z-index: 1; }
+  .hero .tabs::before { content: "Menu"; font: 700 11px var(--display); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); padding: 0 12px 8px; }
+  .hero .tabs button { display: flex; align-items: center; text-align: left; padding: 9px 12px; min-height: 42px; color: var(--muted); font-size: 15px; border-radius: 10px; cursor: pointer; }
+  .hero .tabs button:hover { background: var(--soft); color: var(--ink); }
+  .hero .tabs button[aria-selected="true"] { background: var(--accent-bg); color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .hero .tabs .count { margin-left: auto; }
+  .hero .heroline { order: 2; margin-top: auto; flex-direction: column; align-items: stretch; gap: 10px; border-top: 1px solid var(--line); padding-top: 16px; }
+  .pill { border-radius: 12px; align-items: flex-start; padding: 10px 12px; background: var(--soft); border: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+  .pill .dot { margin-top: 5px; flex: none; } .dot.idle { background: var(--muted); }
+  #fresh { min-width: 0; flex: none; padding: 0 4px; font-size: 12px; color: var(--muted); opacity: 1; }
+  #reload { background: var(--soft); border: 1px solid var(--line); color: var(--ink); cursor: pointer; } #reload:hover { border-color: var(--accent); color: var(--accent); }
+  #notice, #view, #connector { grid-column: 2; box-sizing: border-box; width: min(100%, 1280px); justify-self: center; padding: 0 40px; }
+  #notice { padding-top: 32px; } #view { padding-top: 36px; gap: 24px; } main > #connector { padding: 28px 44px 40px; }
+  #pagehead { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  #pagehead h2 { font: 700 30px/1.1 var(--display); letter-spacing: -.02em; margin: 0; }
+  #pagehead p { margin: 0; color: var(--muted); font-size: 15px; }
   .figures { grid-template-columns: repeat(4, 1fr); }
   .area.on { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
   .area.agents.on { display: flex; align-items: stretch; }
-  #view { gap: 24px; }
-  /* A constellation across the width: what it is on the left, its flow and the agent's setup on the right. */
   .area.agents .timeline { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px 24px; border-left: 0; margin-left: 0; }
   .area.agents .timeline .pass { border-left: 2px solid var(--line); padding-bottom: 4px; }
 }
@@ -141,6 +151,7 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
   .area.today.on { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
   .area.today > :nth-child(2):last-child { grid-column: 1 / -1; }
   .area.work.on { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* A constellation across the width: what it is on the left, its flow and the agent's setup on the right. */
   .area.agents .constellation { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); gap: 36px; padding: 20px; align-items: start; }
   .area.agents .wire { max-width: none; }
   .area.agents .cflow { padding-top: 4px; }
@@ -276,6 +287,7 @@ button.node { background: none; border: 0; padding: 0; color: inherit; font: inh
   </div>
   <div id="notice"></div>
   <div id="view" hidden>
+    <div id="pagehead"></div>
     <div class="figures" id="figures"></div>
     <div class="tabs" role="tablist" id="tabs"></div>
     <div class="areas" id="areas"></div>
@@ -642,10 +654,14 @@ function render(state) {
       })), "An agent that a person started alone, outside a run: a review of one pull request, a test of one agent.") : null,
   ];
 
-  const areas = [["today", "Today", today], ["work", "Work", working], ["agents", "Agents", agents]];
+  const areas = [["today", "Today", today, "What waits for you, and the last report."], ["work", "Work", working, "Milestones, tasks and pull requests."],
+                 ["agents", "Agents", agents, "The constellations, their agents and their runs."]];
+  // The title of the area on screen: shown on a wide screen, where the menu is in the side bar.
+  const [, heading, , about] = areas.find(([name]) => name === tab) || areas[0];
+  fill("pagehead", [h("h2", {}, heading), h("p", {}, about)]);
   const pick = name => { tab = name; render(state); };
   fill("tabs", areas.map(([name, title]) => {
-    const button = h("button", { type: "button", role: "tab", "aria-selected": String(name === tab) }, title + (name === "today" && asks ? ` (${asks})` : ""));
+    const button = h("button", { type: "button", role: "tab", "aria-selected": String(name === tab) }, title, name === "today" && asks ? h("span", { class: "count", title: "wait for you" }, String(asks)) : null);
     button.addEventListener("click", () => pick(name));
     return button;
   }));
