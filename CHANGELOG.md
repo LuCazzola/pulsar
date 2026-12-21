@@ -2,7 +2,9 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## Unreleased
+## 0.1.5 (2026-12-21)
+
+Faults found while the first repository installed its GitHub App.
 
 **Fixed**
 
