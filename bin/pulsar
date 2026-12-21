@@ -965,7 +965,11 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
             result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=err, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            return finish("timeout")
+            minutes, checks = routine.get("max_minutes", 120), check_minutes(config)
+            why = (f"the full checks take about {checks:g} min: give the agent more `max_minutes`, or fewer `max_tasks`, "
+                   f"in .skills/pulsar/agents/{agent}.md" if checks else
+                   "when the checks are slow, `pulsar verify` measures them for `[ci] check_minutes`")
+            return finish("timeout", summary=f"stopped at its limit of {minutes} min; {why}")
         finally:
             end_app()
     (run_dir / "result.json").write_text(result.stdout)
