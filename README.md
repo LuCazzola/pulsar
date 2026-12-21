@@ -365,7 +365,7 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 ## Status
 
-Version 0.1.6. One repo has run pulsar with real timers and a real planner, builder and reviewer
+Version 0.1.7. One repo has run pulsar with real timers and a real planner, builder and reviewer
 loop. Version 0.1.2 carried what its update to 0.1.1 found, the agents' own GitHub App, and a
 sandbox that keeps every secret from the sessions. Its new parts have passed their tests and no
 real night yet: the app ran against a stand-in for GitHub only. Expect faults.
