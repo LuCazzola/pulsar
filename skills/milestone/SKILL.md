@@ -17,7 +17,7 @@ Read what the repository can tell you, so that you ask the user only for decisio
 
 - the code the idea concerns, and its tests
 - the open and closed milestones with their issues: `gh api "repos/{owner}/{repo}/milestones?state=all"`
-- `.skills/pulsar/RULES.md`, and `.skills/meridian/` and `docs/parallax/` when they exist
+- `.skills/pulsar/RULES.md`, and `.skills/azimuth/` and `docs/parallax/` when they exist
 
 The milestone `Issueless` is pulsar's own: it holds the open issues no other milestone claims. Never edit, close or date it here, and never write a second one.
 

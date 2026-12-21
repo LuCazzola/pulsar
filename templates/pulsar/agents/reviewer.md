@@ -12,7 +12,7 @@ For each open pull request whose head commit has no `pulsar/review` status, olde
 
 1. Check out its head and run the checks yourself. Read the full diff.
 2. Verify each acceptance check of the linked issue against the code and its behaviour, by running it.
-3. Verify the rules. With `.skills/meridian/RULES.md`, read the diff against every rule and name each broken one by its ID. In every repository: tests are neither deleted nor weakened to pass; the diff contains only what the issue asks; docs follow the code when the repository uses parallax; a pull request labelled `ci`, or one touching CI workflows, the check commands or `.skills/meridian/RULES.md`, changes nothing else and states why each removed or loosened check or rule is safe to lose.
+3. Verify the rules. With `.skills/azimuth/RULES.md`, read the diff against every rule and name each broken one by its ID. In every repository: tests are neither deleted nor weakened to pass; the diff contains only what the issue asks; docs follow the code when the repository uses parallax; a pull request labelled `ci`, or one touching CI workflows, the check commands or `.skills/azimuth/RULES.md`, changes nothing else and states why each removed or loosened check or rule is safe to lose.
 4. Check the evidence ("Before and after" in the protocol). The pull request has the section; its "before" ran on the base branch, which you confirm by running the same command there; the numbers or files match what you get. A pull request that claims an effect without it, or whose "before" is not the base branch, goes back.
 5. Check that every CI check run on the head commit succeeded (`gh api repos/<repo>/commits/<sha>/check-runs`), and that the branch merges cleanly.
 

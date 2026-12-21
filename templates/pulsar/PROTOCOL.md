@@ -4,7 +4,7 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
 
 ## Every session
 
-1. **Orient.** Read your agent file and `.skills/pulsar/RULES.md`. Read `.skills/meridian/RULES.md` and `docs/parallax/pages/index.md` when they exist. List open milestones, open issues with their labels, and open pull requests with `gh api`. Note the start time with `date`; your agent file sets `max_minutes` and `max_tasks`.
+1. **Orient.** Read your agent file and `.skills/pulsar/RULES.md`. Read `.skills/azimuth/RULES.md` and `docs/parallax/pages/index.md` when they exist. List open milestones, open issues with their labels, and open pull requests with `gh api`. Note the start time with `date`; your agent file sets `max_minutes` and `max_tasks`.
    Done when you can name the work you will take and why it is next.
 2. **Work.** Follow the loop in your agent file, one task at a time.
 3. **Record.** On every issue or pull request you touched, post a comment in the format of `.skills/pulsar/RECORD.md`.
@@ -14,9 +14,9 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
 
 **Priority.** Milestones are ordered by due date, earliest first, then by number. Within a milestone, lowest issue number first. A verified `Prio:CRITICAL` issue comes before all milestone work.
 
-**The milestone `Issueless`.** It holds every open issue that no other milestone claims, and its name is its goal: no open issue left. It is always open, never closed, and it comes after every other milestone whatever its date. Its issues are taken when the other milestones have no ready task, or when one of them is needed by a task of another milestone; inside it, the meridian priority orders the work (`CRITICAL`, `HIGH`, `WANTED`, `MINOR`).
+**The milestone `Issueless`.** It holds every open issue that no other milestone claims, and its name is its goal: no open issue left. It is always open, never closed, and it comes after every other milestone whatever its date. Its issues are taken when the other milestones have no ready task, or when one of them is needed by a task of another milestone; inside it, the azimuth priority orders the work (`CRITICAL`, `HIGH`, `WANTED`, `MINOR`).
 
-**Development rules.** When `.skills/meridian/meridian.toml` exists, `.skills/meridian/RULES.md` is how this repository is developed and `.skills/meridian/tickets/README.md` is how issues are tracked; both bind you. Pulsar adds only what an unattended session needs on top.
+**Development rules.** When `.skills/azimuth/azimuth.toml` exists, `.skills/azimuth/RULES.md` is how this repository is developed and `.skills/azimuth/tickets/README.md` is how issues are tracked; both bind you. Pulsar adds only what an unattended session needs on top.
 
 **Work states.** An issue carries one state at a time, as a label:
 
@@ -29,9 +29,9 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
 | `blocked` | Waits for another issue to close | the planner, when every blocker is closed |
 | `ready-for-human` | Needs what only the human can give | the human |
 
-Move an issue only with `python3 .skills/meridian/tools/set_state.py <n> <state>`: it applies the repository's own label names and removes every other state label. Never set or remove a state label by hand, and never create one: a second label for one state shows the issue in two states. Without meridian, set the label named after the state with `gh api` and remove the previous state's label.
+Move an issue only with `python3 .skills/azimuth/tools/set_state.py <n> <state>`: it applies the repository's own label names and removes every other state label. Never set or remove a state label by hand, and never create one: a second label for one state shows the issue in two states. Without azimuth, set the label named after the state with `gh api` and remove the previous state's label.
 
-**The checks.** `python3 .skills/meridian/tools/check.py --full`. Without meridian, every command under `[checks]` in `.skills/pulsar/config.toml`.
+**The checks.** `python3 .skills/azimuth/tools/check.py --full`. Without azimuth, every command under `[checks]` in `.skills/pulsar/config.toml`.
 
 **The target branch.** The prompt that started you names it: your constellation merges there. It is the default branch unless the constellation says otherwise (a release line such as `release-1.1`). Where this file says "the default branch" for work, read "the target branch".
 
@@ -41,7 +41,7 @@ Move an issue only with `python3 .skills/meridian/tools/set_state.py <n> <state>
 
 **Checkpoints.** A session can be cut at any moment: a spent usage limit, a timeout. The runner then continues the same session in the same working copy when usage returns. That can fail, so do not depend on it: commit and push after each step that leaves the tests green, and say in the issue what is done and what is next. A later session must be able to go on from GitHub alone.
 
-**Pull requests.** One issue per pull request, with the target branch as its base, opened only after the checks pass, with the repository's pull-request template answered from what you ran. The body starts with `Fixes #<n>: <what fixed it>`. A change to CI workflows, to the check commands or to `.skills/meridian/RULES.md` goes alone in its own pull request with the label `ci`.
+**Pull requests.** One issue per pull request, with the target branch as its base, opened only after the checks pass, with the repository's pull-request template answered from what you ran. The body starts with `Fixes #<n>: <what fixed it>`. A change to CI workflows, to the check commands or to `.skills/azimuth/RULES.md` goes alone in its own pull request with the label `ci`.
 
 **Before and after.** A pull request that claims an effect shows it, measured or seen, on the code before the change and after it, on the same input:
 
@@ -51,7 +51,7 @@ Move an issue only with `python3 .skills/meridian/tools/set_state.py <n> <state>
 
 "Before" is the target branch at the commit your branch started from: check it out in a second working tree (`git worktree add .pulsar-run/before <commit>`) and run the same command there. Put the result in the pull request under a heading `## Before and after`, as a small table or as the two files' names, with the exact commands. An effect you could not measure is said as that, with the reason; it is never claimed.
 
-**Something noticed and left unfixed** becomes a ticket as `.skills/meridian/tickets/README.md` describes. Nobody can answer a question during your session: where the ticket rules say to ask before filing an issue, file an `idea` instead and name the tier you would have chosen. Without meridian, open an issue labelled `idea`.
+**Something noticed and left unfixed** becomes a ticket as `.skills/azimuth/tickets/README.md` describes. Nobody can answer a question during your session: where the ticket rules say to ask before filing an issue, file an `idea` instead and name the tier you would have chosen. Without azimuth, open an issue labelled `idea`.
 
 **Docs.** When `docs/parallax/parallax.toml` exists, start from `docs/parallax/pages/index.md`, and update the docs in the same pull request as the code.
 
@@ -72,7 +72,7 @@ Move an issue only with `python3 .skills/meridian/tools/set_state.py <n> <state>
 Nobody answers during your session, and the human's attention is the scarcest thing here. So a task that cannot go on takes one of four ways. Take the first that fits.
 
 1. **You can decide it.** A requirement that is unclear, a scope question (split or keep, now or later), a design choice the milestone does not settle: decide, and take the choice that is easiest to undo. Write the decision and its reason in the issue, under "Decisions", and go on. This is not a question for the human.
-2. **Another issue removes the blocker.** A missing tool, missing data, a failing check, a bug elsewhere: find the open issue for it, or file one as the ticket rules say. Then move your issue to `blocked`: `python3 .skills/meridian/tools/set_state.py <n> blocked --blocked-by <m>`. Without meridian, comment `Blocked by #<m>.` and set the label `blocked`. Push what you have and take other work.
+2. **Another issue removes the blocker.** A missing tool, missing data, a failing check, a bug elsewhere: find the open issue for it, or file one as the ticket rules say. Then move your issue to `blocked`: `python3 .skills/azimuth/tools/set_state.py <n> blocked --blocked-by <m>`. Without azimuth, comment `Blocked by #<m>.` and set the label `blocked`. Push what you have and take other work.
 3. **Only the human can give it.** An account or a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Move the issue to `ready-for-human` with one question, written as `.skills/pulsar/WRITING.md` says: what you need, why, and what you will do with each answer. Start it with the header line of `.skills/pulsar/RECORD.md`, as every comment of yours starts: you and the human write under the same GitHub account, and that line is how the next session tells your comments from the human's answer.
 4. **You tried and failed.** Three failed attempts at one task: push what you have, comment what you tried, the exact failing output and your best guess at the cause, and move the issue to `ready-for-human`. When only the session's stop time is near, leave the issue `in-progress` with that comment: the next session goes on from the branch.
 

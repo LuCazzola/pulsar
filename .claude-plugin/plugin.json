@@ -1,7 +1,7 @@
 {
   "name": "pulsar",
   "description": "Set up a repository so scheduled Claude Code agents advance it toward your milestones while you sleep.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Luca Cazzola"
   },

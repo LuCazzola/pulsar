@@ -16,6 +16,7 @@ States:
   update   the installed file is the template of an earlier release: nobody changed it, replace it
   yours    you changed it, and the template did not change since: leave it
   changed  you changed it and the template changed too: read the diff, then decide
+  taken    (a row) the template's new row has a number the repository gave to a rule of its own
   merge    a file the repository shares with other tools lacks a part the template has: add the part
 A file made of keyed rows or keys (the rule table, config.toml) is yours as a whole; its rows
 and keys are compared one by one instead. The page for the phone is not in the repository:
@@ -167,7 +168,10 @@ def report(repo):
             rows = []
             for rid, row in theirs.items():
                 earlier_rows = [r["rows"][template][rid] for r in releases if rid in r["rows"].get(template, {})]
-                rows.append({"id": rid, "state": state_of(digest(mine[rid]) if rid in mine else None, digest(row), earlier_rows)})
+                state = state_of(digest(mine[rid]) if rid in mine else None, digest(row), earlier_rows)
+                if state == "yours" and releases and rid not in releases[0]["rows"].get(template, {}):
+                    state = "taken"  # the row is new in the template, and the repository gave its number to a rule of its own
+                rows.append({"id": rid, "state": state})
             rows += [{"id": rid, "state": "yours"} for rid in mine if rid not in theirs]
             out["rows"][target] = rows
         if template in KEYS and path.exists():

@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.1 (2026-12-21)
+
+**Changed, and needs a step on update**
+
+- The plugin meridian is now named azimuth. Pulsar reads the rules, the checks and the label names from `.skills/azimuth/azimuth.toml`. In a repository still set up as meridian, run `/azimuth:init` first: it moves the folder. Until then pulsar works as it does without that plugin.
+
 ## 0.1.0 (2026-12-20)
 
 From the first repository that ran pulsar with real timers and restless runs.

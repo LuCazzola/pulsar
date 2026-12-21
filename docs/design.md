@@ -23,7 +23,7 @@ Scope: Claude Code only, Linux with systemd, a GitHub remote, a personal plan. P
 5. **Sandbox first.**
 6. **Small tasks, short prompts.** A task fits one session; the scheduled prompt is one line pointing to files.
 7. **Every loop has a brake.** Time and task budgets, a stuck procedure, a pause switch.
-8. **Use what exists.** systemd for timing, Claude Code's auto mode and sandbox for isolation, GitHub for tasks, meridian for development rules and tickets, parallax for docs.
+8. **Use what exists.** systemd for timing, Claude Code's auto mode and sandbox for isolation, GitHub for tasks, azimuth for development rules and tickets, parallax for docs.
 
 ## Two layers
 
@@ -82,7 +82,7 @@ Installed into the target repository by `/pulsar:init`:
   PROTOCOL.md       # what every session does, whatever its role
   RULES.md          # hard rules, each naming what enforces it
   RECORD.md         # format of the comment a session leaves on what it touched
-  config.toml       # environment setup, sandbox, time zone; checks only without meridian
+  config.toml       # environment setup, sandbox, time zone; checks only without azimuth
   agents/           # one file per agent
   constellations/   # which agents run together, in what order, when
   methods/          # how an agent does one task (lion, elephant-goldfish)
@@ -101,7 +101,7 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 | `code` | push branches, open pull requests | builder, gardener |
 | `review` | post the `pulsar/review` status, merge | reviewer |
 
-**Task flow.** Milestones are GitHub Milestones, ordered by due date. Tasks are issues moving through work states: `ready-for-agent` → `in-progress` → `in-review` → merged, with `changes-requested` and `ready-for-human` as side states. The states are meridian's; pulsar moves issues through them with meridian's `set_state.py`, and falls back to plain labels of the same names in a repository without meridian. The pushed branch `claude/<agent>/issue-<n>` is the claim lock, since a second push of the same new branch is rejected.
+**Task flow.** Milestones are GitHub Milestones, ordered by due date. Tasks are issues moving through work states: `ready-for-agent` → `in-progress` → `in-review` → merged, with `changes-requested` and `ready-for-human` as side states. The states are azimuth's; pulsar moves issues through them with azimuth's `set_state.py`, and falls back to plain labels of the same names in a repository without azimuth. The pushed branch `claude/<agent>/issue-<n>` is the claim lock, since a second push of the same new branch is rejected.
 
 - The **planner** keeps the first milestone stocked with small issues that carry acceptance checks, and triages tickets.
 - The **builder** reworks `changes-requested` issues first, then claims the next `ready` one.
@@ -188,20 +188,20 @@ Not adopted, and why: merging by auto-merge on CI checks alone (pulsar keeps an 
 
 ## Sibling plugins
 
-Pulsar is one of three independent plugins; the ownership table is in `../meridian/docs/design.md`. It uses the other two when their marker file is in the target repository and works without them.
+Pulsar is one of three independent plugins; the ownership table is in `../azimuth/docs/design.md`. It uses the other two when their marker file is in the target repository and works without them.
 
 | Marker | Plugin | Pulsar then |
 |---|---|---|
-| `.skills/meridian/meridian.toml` | meridian: development rules, checks, tickets, work states | binds agents to `.skills/meridian/RULES.md`; runs `check.py --full` as "the checks"; moves issues with `set_state.py`; files what agents notice as tickets; the reviewer names broken rules by ID; the page's state reads the label mapping |
+| `.skills/azimuth/azimuth.toml` | azimuth: development rules, checks, tickets, work states | binds agents to `.skills/azimuth/RULES.md`; runs `check.py --full` as "the checks"; moves issues with `set_state.py`; files what agents notice as tickets; the reviewer names broken rules by ID; the page's state reads the label mapping |
 | `docs/parallax/parallax.toml` | parallax: docs that follow the code | starts each session from the docs; requires docs to change in the same pull request as the code |
 
-Without meridian, pulsar uses `[checks]` from its own `config.toml` and labels named after the states. Pulsar's own `RULES.md` holds only what an unattended agent may not do.
+Without azimuth, pulsar uses `[checks]` from its own `config.toml` and labels named after the states. Pulsar's own `RULES.md` holds only what an unattended agent may not do.
 
-A ticket and a task are different things: a ticket records something noticed, a task is planned work with acceptance checks. The planner moves verified tickets to `ready-for-agent`; the gardener reproduces `needs-triage` tickets and prunes the ideas table. Where meridian would ask before filing a public issue, an unattended agent files an idea instead.
+A ticket and a task are different things: a ticket records something noticed, a task is planned work with acceptance checks. The planner moves verified tickets to `ready-for-agent`; the gardener reproduces `needs-triage` tickets and prunes the ideas table. Where azimuth would ask before filing a public issue, an unattended agent files an idea instead.
 
 ## Where the files live
 
-In a target repository pulsar keeps everything in `.skills/pulsar/`, and meridian in `.skills/meridian/` (both moved from `.pulsar/` and `.meridian/` on 2026-12-20). The plugins of the set share that one folder, so the root of a repository gains one entry, not one for each plugin. The name is a convention, not a dependency: each plugin still works alone. Parallax stays in `docs/parallax/`. What cannot move stays where its reader looks for it: `.claude/settings.json`, `CLAUDE.md`, `.github/`, `.githooks/`.
+In a target repository pulsar keeps everything in `.skills/pulsar/`, and azimuth in `.skills/azimuth/` (both moved from `.pulsar/` and `.meridian/` on 2026-12-20). The plugins of the set share that one folder, so the root of a repository gains one entry, not one for each plugin. The name is a convention, not a dependency: each plugin still works alone. Parallax stays in `docs/parallax/`. What cannot move stays where its reader looks for it: `.claude/settings.json`, `CLAUDE.md`, `.github/`, `.githooks/`.
 
 ## Order, loops and models
 
@@ -276,5 +276,5 @@ Checked against the Claude Code docs on 2026-12-19.
 
 - `claude -p` uses the subscription login unless `ANTHROPIC_API_KEY` is set. Auto mode is available on all plans and, with nobody to answer, denies what it blocks.
 - In a `-p` run in a folder never trusted, project hooks and `deny` rules load; project `allow` rules do not.
-- User-level plugins load in local `-p` runs, so parallax's and meridian's skills are available to agents. Agent files still point to files in the repository, never to skills, so a run works without the plugins.
+- User-level plugins load in local `-p` runs, so parallax's and azimuth's skills are available to agents. Agent files still point to files in the repository, never to skills, so a run works without the plugins.
 - Cloud scheduled tasks fire at most hourly, are created only from the web UI or `/schedule`, reject `gh pr` and `gh issue`, and do not load user-level plugins.

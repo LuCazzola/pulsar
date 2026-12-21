@@ -8,7 +8,7 @@ pulsar is a Claude Code plugin. Its skills set up a target repository so that sc
 
 ## Names
 
-The plugin is `pulsar` (formerly `restless`; the working directory and the GitHub repository may still carry the old name). It is one of three independent plugins: parallax (documentation), meridian (development rules and tickets; its repository is `../meridian`, with the shared ownership table in `../meridian/docs/design.md`) and pulsar (autonomy). No plugin may depend on another; they meet through marker files in the target repository.
+The plugin is `pulsar` (formerly `restless`; the working directory and the GitHub repository may still carry the old name). It is one of three independent plugins: parallax (documentation), azimuth (development rules and tickets; its repository is `../azimuth`, with the shared ownership table in `../azimuth/docs/design.md`) and pulsar (autonomy). No plugin may depend on another; they meet through marker files in the target repository.
 
 ## Language
 
@@ -44,13 +44,14 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 - Nobody runs `sync` by hand, and nothing polls. It runs on a change: at the start of every run (`fresh`, `sync_quietly`), from the `SessionStart` hook in `templates/claude/settings.json`, and from the model-invoked `sync` skill after a merge. Keep it so; never add a step the human must remember.
 - `/pulsar:init` on an installed repository is an update: `scripts/compare.py` tells a file nobody touched from one the user changed, by the hashes in `templates.lock.json`, and init applies only what the user accepts. A template that moves or is renamed needs an entry there.
 - A constellation start passes a preflight first (`preflight`), and `pulsar doctor` checks a whole install. A new thing an install needs gets a line in both.
+- The public site is on the branch `gh-pages`, alone: `index.html` (one static file with inline styles, no build step, no dependency) and its `assets/`. GitHub Pages serves that branch from its root, and a push to it publishes. Keep `main` free of site files. `assets/site-hero.png` in the README is a screenshot of the site's top. The README is the manual, not a copy of the site: what init changes, the files, the settings, the commands, what to do when something is wrong. Render the site and look at it at phone, tablet and desktop width before you push a change to it.
 - There is no local dashboard (removed 2026-12-20). The phone page is the only screen, and it only shows.
-- In a target repository pulsar's files live in `.skills/pulsar/` (from `templates/pulsar/`), and meridian's in `.skills/meridian/`: one shared folder for the set. Parallax stays in `docs/parallax/`.
+- In a target repository pulsar's files live in `.skills/pulsar/` (from `templates/pulsar/`), and azimuth's in `.skills/azimuth/`: one shared folder for the set. Parallax stays in `docs/parallax/`.
 - A skill exists only for something a person invokes when they need it, or something the model invokes to force a behaviour. Anything a run needs lives in `templates/`, never in a skill.
 - Text a person reads follows `templates/pulsar/WRITING.md` (ASD-STE100, relaxed: exact before simple): agents' output, every skill's words to the user, and the pages. No wall of text.
 - Target repositories must be self-contained: runs happen in a fresh, never-trusted clone, so anything needed at run time lives in `templates/` and gets committed to the target repository. Skills are for setup and configuration only.
 - Roles (`can: plan | code | review`) are enforced by `templates/pulsar/hooks/guard.py`, which reads `PULSAR_CAN` set by the runner. A new capability needs a guard rule and a test in `tests/test_guard.sh`, not only prose in an agent file.
 - The merge gate is the commit status `pulsar/review`, because agents share the user's GitHub identity and cannot approve their own pull requests.
-- Work states, check commands and development rules are meridian's. Templates use them when the target repository has `.skills/meridian/meridian.toml` and fall back to labels of the same names and to `[checks]` in `.skills/pulsar/config.toml`. Do not define a development rule or a new work state here.
+- Work states, check commands and development rules are azimuth's. Templates use them when the target repository has `.skills/azimuth/azimuth.toml` and fall back to labels of the same names and to `[checks]` in `.skills/pulsar/config.toml`. Do not define a development rule or a new work state here.
 - Parallax (docs) is used when the target repository has `docs/parallax/parallax.toml`. Pulsar must keep working without either sibling.
 - Claude Code only, Linux with systemd, personal plan. Do not design for other coding agents or for cloud-only features.

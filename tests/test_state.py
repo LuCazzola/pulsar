@@ -55,8 +55,8 @@ class StateTest(unittest.TestCase):
         checkout = cls.tmp / "checkout"
         subprocess.run(["git", "init", "-q", str(checkout)], check=True)
         subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", "https://example.com/o/Demo.git"], check=True)
-        (checkout / ".skills/meridian").mkdir(parents=True)
-        (checkout / ".skills/meridian" / "meridian.toml").write_text('[labels]\nready-for-agent = "afk"\n')
+        (checkout / ".skills/azimuth").mkdir(parents=True)
+        (checkout / ".skills/azimuth" / "azimuth.toml").write_text('[labels]\nready-for-agent = "afk"\n')
         state = cls.tmp / "state"
         (state / "routines").mkdir(parents=True)
         (state / "routines" / "demo-builder.json").write_text(json.dumps(
@@ -106,9 +106,9 @@ class StateTest(unittest.TestCase):
         self.assertEqual([(p["number"], p["review"], p["checks"], p["waits"]) for p in state["pulls"]],
                          [(6, "", "success", "review"), (7, "success", "success", ""), (8, "", "failure", "")])
         self.assertEqual(state["merge"], {"owner_merges": [], "owner_branches": []})
-        self.assertEqual(state["labels"]["ready-for-agent"], "afk")  # from meridian.toml
+        self.assertEqual(state["labels"]["ready-for-agent"], "afk")  # from azimuth.toml
         self.assertEqual(state["labels"]["in-review"], "in-review")  # default: the state's own name
-        self.assertEqual(state["labels"]["ready-for-human"], "needs-human")  # meridian's own default
+        self.assertEqual(state["labels"]["ready-for-human"], "needs-human")  # azimuth's own default
         self.assertEqual(state["labels"]["blocked"], "blocked")
         self.assertEqual(state["routines"][0]["last"]["outcome"], "success")
         # a session started by hand is listed apart from the runs of a constellation

@@ -33,16 +33,16 @@ Stop and say what is missing if either fails.
 
 Pulsar works alone, and works better beside two independent plugins. Check for each, recommend it when its skill is available and its marker is absent, and wait for the user's choice:
 
-- **meridian** (`.skills/meridian/meridian.toml`, set up with `/meridian:init`): development rules, the check commands, tickets and work states. With it, agents follow `.skills/meridian/RULES.md` and run `.skills/meridian/tools/check.py`; `[checks]` in `.skills/pulsar/config.toml` stays empty.
+- **azimuth** (`.skills/azimuth/azimuth.toml`, set up with `/azimuth:init`): development rules, the check commands, tickets and work states. With it, agents follow `.skills/azimuth/RULES.md` and run `.skills/azimuth/tools/check.py`; `[checks]` in `.skills/pulsar/config.toml` stays empty.
 - **parallax** (`docs/parallax/parallax.toml`, set up with `/parallax:init`): docs that follow the code. With it, agents start every session from its pages and keep them current.
 
-With meridian present, read `[tickets] auto_file_issues` in `.skills/meridian/meridian.toml` and tell the user that where it says to ask first, unattended agents file an idea instead of an issue.
+With azimuth present, read `[tickets] auto_file_issues` in `.skills/azimuth/azimuth.toml` and tell the user that where it says to ask first, unattended agents file an idea instead of an issue.
 
 ## 3. Interview
 
 Ask only what the repository cannot tell you. Inspect it first (languages, manifests, existing CI, tests), then ask in one round:
 
-- **Checks:** only without meridian. Confirm the commands you found for test, lint and build, or ask for them. An empty repository has none yet.
+- **Checks:** only without azimuth. Confirm the commands you found for test, lint and build, or ask for them. An empty repository has none yet.
 - **Project rules:** rules every agent must obey beyond the built-in ones. For each, agree on what enforces it (a check command, a hook pattern). A rule with no enforcement goes into the builder's agent file as guidance instead.
 - **Protected files:** what only the human changes, for `[protect] paths`. Propose the steering files, the CI workflows, and the files that decide what the checks run (test and lint configuration, tolerances); the user confirms the list.
 - **Environment:** the command that builds a fresh clone, for `[environment] setup`. Run it once in a clean clone on this machine before writing it down: a lockfile for another platform fails here, not at 3 a.m. Ask whether a `plan` agent (the planner, the reporter) runs anything the setup provides; if so, set `setup_roles = ["plan", "code", "review"]`.
@@ -85,9 +85,9 @@ Agents run on this machine as headless sessions in auto mode. Every item must pa
    Each file has mode 600 and one line `GH_TOKEN=<token>`. Never read or print a file's contents; `pulsar tokens` checks that they exist and are private. The remote must be HTTPS with `gh auth setup-git` in place so `git push` uses the same token. Without the files, sessions fall back to the user's full GitHub login, which fails this item, and the preflight refuses to start a constellation.
 5. **Branch protection.** The default branch requires a pull request, requires the status check `pulsar/review`, and applies to administrators (`enforce_admins`), because agents push with the user's own GitHub identity. Read the current state with `gh api repos/{owner}/{repo}/branches/<default>/protection`. If it is missing, show the exact change and apply it only after the user agrees. Applying it also stops the user from pushing to the default branch directly; say so. Say this too: from now on nothing merges without the reviewer's status, so while pulsar is paused the user's own pull requests cannot merge either. `pulsar waiting` lists them, and `pulsar review <pr>` reviews one during a pause.
 6. **Guard hook.** The check at the end of step 4 passed.
-7. **Labels.** Create the label `ci` (`gh api repos/{owner}/{repo}/labels`). The work-state labels depend on meridian:
-   - **With meridian:** create none. Meridian owns the states and may give a state another label name (`[labels]` in `.skills/meridian/meridian.toml`); a second label for the same state would show an issue in two states. Run `python3 .skills/meridian/tools/set_state.py --stray`: it lists state labels the mapping does not use. Offer to delete each, after moving its issues with `set_state.py`.
-   - **Without meridian:** one label per work state: `ready-for-agent`, `in-progress`, `in-review`, `changes-requested`, `blocked`, `ready-for-human`.
+7. **Labels.** Create the label `ci` (`gh api repos/{owner}/{repo}/labels`). The work-state labels depend on azimuth:
+   - **With azimuth:** create none. Azimuth owns the states and may give a state another label name (`[labels]` in `.skills/azimuth/azimuth.toml`); a second label for the same state would show an issue in two states. Run `python3 .skills/azimuth/tools/set_state.py --stray`: it lists state labels the mapping does not use. Offer to delete each, after moving its issues with `set_state.py`.
+   - **Without azimuth:** one label per work state: `ready-for-agent`, `in-progress`, `in-review`, `changes-requested`, `blocked`, `ready-for-human`.
 
 When all pass, set `[sandbox] verified` to today's date. If any fails, leave it empty and tell the user what remains.
 
@@ -127,11 +127,11 @@ For a repository where pulsar is already installed. Nothing is replaced without 
    - **Changed by the user**: `yours` (the template did not change: it stays) and `changed` (the template changed too).
    - **New or changed in the templates**: `new` and `update` (the user never touched these).
 2. **Files.** Offer `new` and `update` together; on a yes, `compare.py --apply <path> …`. For each `changed` file show `compare.py --diff <path>` and let the user take the template, keep theirs, or merge the two by hand. `yours` stays. A constellation renamed in the templates is offered as a rename of the user's file, keeping its schedule. An agent file the user tuned (model, effort, limits) keeps those lines when the rest is taken from the template.
-3. **Rules.** `RULES.md` is compared row by row, and the rows under "Project rules" are the user's. For each row marked `update`, `new` or `changed`, show the installed row and the template's row together and replace or add it only on a yes.
+3. **Rules.** `RULES.md` is compared row by row, and the rows under "Project rules" are the user's. For each row marked `update`, `new` or `changed`, show the installed row and the template's row together and replace or add it only on a yes. A row marked `taken` is a new rule of pulsar whose number the user gave to a rule of their own: on a yes, move the user's rule to the next free number, change every mention of its old number in the repository, and add pulsar's row under its own number.
 4. **Configuration.** Add each key that `config.toml` lacks, with the template's comment and default. Every new key is off or neutral by default; name the ones that change what the agents do and ask for each: `[merge]` (which pull requests the owner merges), `[budget]`, `[notify]`.
 5. **Shared files.** For `merge` on `.claude/settings.json`, add or correct the hooks the report lists and keep every other entry. For the section in `CLAUDE.md`, replace only that section.
 6. **The runner.** Run `"${CLAUDE_PLUGIN_ROOT}/bin/pulsar" install`. It replaces the installed runner; when `pulsar doctor` (step 8) said the installed copy differs from the plugin's and the user patched it by hand, say that the patch is lost and ask first.
-7. **Tokens and GitHub.** Item 4 of step 5 (a token per role) when the reviewer has no token of its own (`pulsar tokens` shows it). Create the milestone `Issueless` when it is missing (step 7). With meridian installed, create no state label: its own update does that. Without it, create the label of each state added since (`blocked`).
+7. **Tokens and GitHub.** Item 4 of step 5 (a token per role) when the reviewer has no token of its own (`pulsar tokens` shows it). Create the milestone `Issueless` when it is missing (step 7). With azimuth installed, create no state label: its own update does that. Without it, create the label of each state added since (`blocked`).
 8. **Check.** Run `pulsar doctor . --plugin "${CLAUDE_PLUGIN_ROOT}/bin/pulsar"`. Report each line that says FAIL with its fix, and fix what the user accepts. Do not call the update done while a line fails without the user's word that it may.
 9. **The page.** When `[report] sheet` is set, build the page again from `templates/artifact/index.html` with the same placeholders and publish it to the same artifact, then `pulsar publish`. Open it and look at it.
 10. **Finish.** Run `compare.py --stamp`. Commit on a branch, open a pull request, and after it merges run the `sync` skill. A restless run that is going reloads the new runner by itself at its next run. Report what was replaced, what was kept and what is left open.

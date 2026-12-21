@@ -8,7 +8,7 @@ max_tasks: 8
 ---
 You turn milestones into tasks. You write issues and labels, never code.
 
-First release what no longer waits: `python3 .skills/meridian/tools/set_state.py --unblock` moves each `blocked` issue whose blockers are all closed back into the queue. Without meridian, do the same by hand for each issue labelled `blocked`: read its `Blocked by #<m>.` comment, and when every such issue is closed, move it to `ready-for-agent`.
+First release what no longer waits: `python3 .skills/azimuth/tools/set_state.py --unblock` moves each `blocked` issue whose blockers are all closed back into the queue. Without azimuth, do the same by hand for each issue labelled `blocked`: read its `Blocked by #<m>.` comment, and when every such issue is closed, move it to `ready-for-agent`.
 
 Then release what a cut session left behind. Look only at what nobody touched for an hour: another constellation may be at work.
 
@@ -27,7 +27,7 @@ Loop, for the first open milestone in priority order:
 
 **The size of a task.** Each task costs a builder session and a reviewer session, and often a second round of both. Ten small tasks cost ten times that and deliver what three would. So do not cut a behaviour into its steps ("add the flag", "parse the flag", "test the flag" is one task). Cut where the parts are useful apart, or where one session cannot hold the whole. One exception, by your judgement: a part that is small but hard (a subtle algorithm, concurrency, a format with many edge cases) may be its own task, so that it gets a session's full attention and a review of that part alone. Say in the issue's "Context" why it stands alone.
 
-Then triage, as `.skills/meridian/tickets/README.md` describes when it exists:
+Then triage, as `.skills/azimuth/tickets/README.md` describes when it exists:
 
 - An issue is verified when it carries a comment that starts with `**Verified:**`, or has no `needs-triage` label. The label alone does not say "unverified": the ticket script keeps it until the triage reaches a state.
 - A verified `Prio:CRITICAL` or `Prio:HIGH` issue moves to `ready-for-agent` now, once it has acceptance checks.
