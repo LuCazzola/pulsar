@@ -2,6 +2,16 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.3 (2026-12-21)
+
+**Fixed**
+
+- `/pulsar:init` protects `agents/pulsar/main` after the first sync, in step 8. Before, it tried in step 5, when the branch does not exist yet, and GitHub answered 404. `/pulsar:constellation` offers the same protection for a new collection branch when the agents have their app.
+- The guard leaves `docs/parallax/mkdocs.yml` open to agents again: `/parallax:sync` adds each new page to its nav.
+- An update offers the agents' app once, with the reason, to a repository that still uses personal tokens.
+- `/pulsar:init` checks that `openssl` is on the PATH when the agents use their app.
+- The README lists every command, the workflow, the labels and `Issueless` that `init` adds, and its tables fill the page.
+
 ## 0.1.2 (2026-12-21)
 
 **New**

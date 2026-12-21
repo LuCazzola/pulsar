@@ -1,6 +1,6 @@
 # pulsar: design
 
-Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Not yet done: a real run of 0.1.0, 0.1.1 or 0.1.2, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
+Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Version 0.1.3 makes the skills agree with it. Not yet done: a real run of 0.1.0 to 0.1.3, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
 
 ## What it is
 
