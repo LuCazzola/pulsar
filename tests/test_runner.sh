@@ -233,7 +233,7 @@ mkdir -p "$TMP/cc/plugins/cache/market/pulsar/new/bin"; cp "$ROOT/bin/pulsar" "$
 out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
 ok "install from the installed copy takes the newest plugin copy" 'cmp -s "$ROOT/bin/pulsar" "$PULSAR_HOME/bin/pulsar" && echo "$out" | grep -q "version .*, from $TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"'
 out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
-ok "install says when no newer plugin copy exists" 'echo "$out" | grep -q "no newer pulsar in Claude Code.s plugin cache"'
+ok "install says that the runner is the newest" 'echo "$out" | grep -q "version .*, the newest in Claude Code.s plugin cache$" && ! echo "$out" | grep -qi "update"'
 $R install >/dev/null
 ok "waiting says when no pull request waits" '$R waiting | grep -q "no pull request waits"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "

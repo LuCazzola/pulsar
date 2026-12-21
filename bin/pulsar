@@ -997,8 +997,7 @@ def cmd_install(_args):
     INSTALLED.chmod(0o755)
     version = file_version(INSTALLED)
     print(f"installed {INSTALLED}, version {version}" + (f", from {source}" if source != INSTALLED.resolve() else
-          ": no newer pulsar in Claude Code's plugin cache. Update the plugin first (`claude plugin update pulsar@<marketplace>`)"
-          if source == Path(__file__).resolve() else ""))
+          ", the newest in Claude Code's plugin cache"))
     # Only a Claude Code session has the plugin's bin folder on its PATH. A terminal finds the
     # command through a link in a folder of the person's PATH, or not at all.
     link = command_link()

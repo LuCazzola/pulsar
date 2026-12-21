@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## Unreleased
+
+**Fixed**
+
+- `pulsar install` says that the runner is already the newest when it is. It used to tell you to update the plugin as well.
+
 ## 0.1.6 (2026-12-21)
 
 **Fixed**
