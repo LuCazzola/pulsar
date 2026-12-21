@@ -2266,8 +2266,9 @@ def cmd_doctor(args):
             slug_now = ""
         say(bool(named) and named == slug_now, "the owner's workflow knows the agents' app",
             f"`[identity] github_app = \"{slug_now}\"`" if named == slug_now and named else
-            f"set `[identity] github_app = \"{slug_now or '<the app>'}\"` in .skills/pulsar/config.toml (`/pulsar:init`); "
-            "until then the workflow passes a pull request of the agents on a branch outside agents/pulsar/")
+            f"the default branch on GitHub has no `[identity] github_app = \"{slug_now or '<the app>'}\"` in "
+            ".skills/pulsar/config.toml yet. `/pulsar:init` writes it in a pull request, and this line passes once that "
+            "merges. Until then the workflow passes a pull request of the agents on a branch outside agents/pulsar/")
         for target in sorted({r.get("target") for r in all_routines(repo) if collection(r.get("target") or "")} or {COLLECT}):
             guard = api(f"branches/{target}/protection")
             checks = (guard.get("required_status_checks") or {}) if isinstance(guard, dict) else {}

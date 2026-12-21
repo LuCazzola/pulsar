@@ -7,6 +7,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **Fixed**
 
 - `pulsar install` says that the runner is already the newest when it is. It used to tell you to update the plugin as well.
+- `pulsar doctor` says that `[identity] github_app` is missing on the default branch, and that the line passes once the pull request of `/pulsar:init` merges. `/pulsar:init` names such lines apart from the real faults.
 
 ## 0.1.6 (2026-12-21)
 
