@@ -1,6 +1,6 @@
 # pulsar: design
 
-Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Not yet done: a real run of 0.1.0 itself; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
+Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Not yet done: a real run of 0.1.0 or 0.1.1; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
 
 ## What it is
 
@@ -270,7 +270,7 @@ docs/design.md
 ## Next
 
 1. Get bubblewrap working on the development machine, then run a real session with the Bash sandbox on, including `git push` and `gh` with a scoped token.
-2. Update the first repository to 0.1.0 with `/pulsar:init`, and run one night on it.
+2. Update the first repository to 0.1.1 with `/pulsar:init`, and run one night on it: the collection branch, the pull request the runner opens, and the workflow for the owner's pull requests have run in tests only.
 3. The guard reads the text of a command. A check that reads what a command does (the pushed commits, the API call made) would close what text matching cannot.
 4. Parallel builders in a sprint.
 5. A precheck that skips a session when its agent has nothing to do, to save subscription usage.

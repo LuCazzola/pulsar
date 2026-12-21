@@ -35,7 +35,7 @@ Then, in the repo the agents will work on:
 | Where | What changes |
 |---|---|
 | The repo | Everything lives in `.skills/pulsar/`. Outside it: two hooks in `.claude/settings.json` and a short block in `CLAUDE.md` |
-| GitHub | Branch protection, a label for each work state, your milestones. The default branch then takes changes only through a pull request, yours included |
+| GitHub | Branch protection, a label for each work state, your milestones, and the branch `agents/pulsar/main`, where the agents' work lands. The default branch then takes changes only through a pull request. Yours pass by themselves; the agents' work reaches it only when you approve |
 | Your machine | The runner, one systemd timer for each scheduled constellation, and a token file for each role. Only the reviewer's token can post the status that unlocks a merge |
 
 No agent is scheduled before the sandbox is verified.
@@ -146,8 +146,10 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 ## Status
 
-Version 0.1.0. One repo has run it with real timers and a real planner, builder and reviewer
-loop; this version carries what that run found, and has not yet run a night itself. Expect faults.
+Version 0.1.1. One repo has run pulsar with real timers and a real planner, builder and reviewer
+loop. This version carries what that run found. Its new parts have passed their tests and no real
+night yet: the collection branch `agents/pulsar/main`, the workflow for your own pull requests,
+the guard that leaves your sessions alone, and preferred milestones. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes. [docs/design.md](docs/design.md) holds the design.
 
 ## Requirements

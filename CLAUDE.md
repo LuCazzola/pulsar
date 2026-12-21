@@ -16,7 +16,7 @@ Everything in this repository is written in English: code, docs, skills, templat
 
 ## Current state
 
-All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. The phone page (2026-12-19) was seen in the Claude app through the sheet route, with stand-in data. Version 0.1.0 (2026-12-20) carries the faults and requests of the first repository that ran pulsar for real; `CHANGELOG.md` lists them. Version 0.1.0 itself has not run a night: its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests only. `docs/design.md` has the "Next" list.
+All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. The phone page (2026-12-19) was seen in the Claude app through the sheet route, with stand-in data. Version 0.1.0 (2026-12-20) carries the faults and requests of the first repository that ran pulsar for real; `CHANGELOG.md` lists them. Version 0.1.0 itself has not run a night: its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests only. Version 0.1.1 (2026-12-21) carries what the move of that repository to azimuth found, and keeps pulsar out of the owner's own work: the collection branch, the workflow for the owner's pull requests, the guard that asks a person only about pulsar's own files, `pulsar approve`, preferred milestones. None of these has run a real night. `docs/design.md` has the "Next" list.
 
 ## Commands
 

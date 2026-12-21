@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## 0.1.1 (not released)
+## 0.1.1 (2026-12-21)
 
 Faults found when the first repository moved from meridian to azimuth.
 
