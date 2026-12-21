@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Pulsar logo: a star with two beams and a ring that shows it never stops turning">
+  <defs>
+    <linearGradient id="p-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b2250"/><stop offset="1" stop-color="#0b0e24"/></linearGradient>
+    <radialGradient id="p-glow"><stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="p-b1" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="92" y2="12"><stop offset="0" stop-color="#5eb0ff"/><stop offset="1" stop-color="#5eb0ff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="p-b2" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="28" y2="108"><stop offset="0" stop-color="#ffb84d"/><stop offset="1" stop-color="#ffb84d" stop-opacity="0"/></linearGradient>
+    <clipPath id="p-clip"><rect width="120" height="120" rx="27"/></clipPath>
+  </defs>
+  <rect width="120" height="120" rx="27" fill="url(#p-bg)"/>
+  <rect x=".75" y=".75" width="118.5" height="118.5" rx="26.25" fill="none" stroke="#ffffff" stroke-opacity=".16" stroke-width="1.5"/>
+  <g clip-path="url(#p-clip)">
+    <circle cx="22" cy="24" r="1.1" fill="#f4f6ff" opacity="0.5"/>
+    <circle cx="98" cy="88" r="1.2" fill="#f4f6ff" opacity="0.5"/>
+    <circle cx="100" cy="40" r="0.9" fill="#f4f6ff" opacity="0.35"/>
+    <circle cx="18" cy="70" r="0.9" fill="#f4f6ff" opacity="0.35"/>
+    <circle cx="40" cy="14" r="0.8" fill="#f4f6ff" opacity="0.3"/>
+    <circle cx="84" cy="104" r="0.8" fill="#f4f6ff" opacity="0.3"/>
+    <polygon points="65.4,56.4 113.8,7.0 88.9,-9.7 61.3,53.6" fill="url(#p-b1)"/>
+    <polygon points="54.6,63.6 6.2,113.0 31.1,129.7 58.7,66.4" fill="url(#p-b2)"/>
+    <g transform="rotate(34 60 60)" fill="none" stroke="#f4f6ff" stroke-linecap="round">
+      <path d="M 96 60 A 36 13 0 0 1 24 60" stroke-width="2.6" opacity=".95"/>
+      <path d="M 24 60 A 36 13 0 0 1 96 60" stroke-width="2.6" opacity=".28" stroke-dasharray="1 6"/>
+      <path d="M 31 66.5 L 23.5 59.5 L 33.5 57" stroke-width="2.6" stroke-linejoin="round" opacity=".95"/>
+    </g>
+    <circle cx="60" cy="60" r="21" fill="url(#p-glow)"/>
+    <circle cx="60" cy="60" r="8.5" fill="#f4f6ff"/>
+  </g>
+</svg>
