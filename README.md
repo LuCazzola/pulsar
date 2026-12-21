@@ -290,7 +290,20 @@ timers still run an older runner, a session that you open in the repo tells you.
 ## What holds the agents
 
 **The recommended way: the agents' own GitHub App** (`pulsar app`). The agents act as
-`<app>[bot]`, not as you.
+`<app>[bot]`, not as you. `/pulsar:init` offers it and guides you through it:
+
+1. Run `pulsar app` in a terminal, in the repo's folder. It prints the steps and, at the end, a
+   link to GitHub's page for a new app, with the name and the permissions filled in.
+2. In the browser, create the app. It needs no webhook and no client secret.
+3. On the app's page, under "Credentials" and "Key pairs", press "New key". Your browser
+   downloads the app's private key, a `.pem` file.
+4. Install the app on this repo only.
+5. In your own terminal, not in a Claude session, run
+   `pulsar app --save --key <the full path of the .pem file>` and give the Client ID. Pulsar
+   copies the key to `~/.config/pulsar/<repo>.app.pem`, readable by you only, and tests the app.
+6. Delete the downloaded `.pem` file. Pulsar uses only its own copy.
+
+With the app:
 
 - Each session gets a token that lasts one hour. It works on this repo alone, with only the
   permissions of the session's role.
@@ -345,7 +358,7 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 ## Status
 
-Version 0.1.3. One repo has run pulsar with real timers and a real planner, builder and reviewer
+Version 0.1.4. One repo has run pulsar with real timers and a real planner, builder and reviewer
 loop. Version 0.1.2 carried what its update to 0.1.1 found, the agents' own GitHub App, and a
 sandbox that keeps every secret from the sessions. Its new parts have passed their tests and no
 real night yet: the app ran against a stand-in for GitHub only. Expect faults.

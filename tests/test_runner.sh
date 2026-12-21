@@ -297,8 +297,8 @@ export PULSAR_GITHUB_API="http://127.0.0.1:$(cat "$TMP/fake/port")"
 printf '#!/usr/bin/env bash\necho User\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
 cd "$TMP/tok"
 out="$($R app)"
-ok "app gives GitHub's page for a new app, filled in" 'echo "$out" | grep -q "https://github.com/settings/apps/new?name=pulsar-acme-demo-repo&.*public=false&contents=write&issues=write&pull_requests=write&statuses=write&checks=read&actions=read$" && ! echo "$out" | grep -q "workflows\|administration"'
-ok "app gives the steps, the key never in the chat" 'echo "$out" | grep -q "Only select repositories\", then acme/Demo-Repo" && echo "$out" | grep -q "pulsar app --save --key" && echo "$out" | grep -q "scp"'
+ok "app gives GitHub's page for a new app, filled in" 'echo "$out" | grep -q "^https://github.com/settings/apps/new?name=pulsar-acme-demo-repo&.*public=false&webhook_active=false&contents=write&issues=write&pull_requests=write&statuses=write&checks=read&actions=read$" && ! echo "$out" | grep -q "workflows\|administration" && echo "$out" | grep -q "Webhook URL stays empty"'
+ok "app gives the steps, the key never in the chat" 'echo "$out" | grep -q "then acme/Demo-Repo, then \"Install\"" && echo "$out" | grep -q "pulsar app --save --key" && echo "$out" | grep -q "Delete the downloaded .pem file" && echo "$out" | grep -q "scp"'
 git remote set-url origin https://github.com/a-long-owner-name/a-very-long-repository-name.git
 ok "an app name stays within 34 characters" '$R app | grep -o "new?name=[^&]*" | awk -F= "length(\$2) > 34 {bad=1} END {exit bad}"'
 git remote set-url origin https://github.com/acme/Demo-Repo.git

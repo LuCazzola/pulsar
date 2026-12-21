@@ -2,6 +2,17 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.4 (2026-12-21)
+
+Faults found while the first repository made its GitHub App.
+
+**Fixed**
+
+- The link of `pulsar app` turns the webhook off. Before, GitHub left "Active" ticked and asked for a Webhook URL that the agents do not need.
+- The steps of `pulsar app` say where the private key is now: "Credentials", then "Key pairs", then "New key". GitHub moved it from the app's first page.
+- The steps are split between the browser and your own terminal, and the link stands alone at the end. They say where pulsar keeps its copy of the key (`~/.config/pulsar/<repo>.app.pem`), that you delete the downloaded file afterwards, and that the app needs no webhook and no client secret.
+- `/pulsar:init` and the README give the same facts before you start.
+
 ## 0.1.3 (2026-12-21)
 
 **Fixed**
