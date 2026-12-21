@@ -112,7 +112,8 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
 .area.on { display: flex; }
 .area > h2 { display: none; font: 700 13px var(--display); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 4px 4px 0; }
 .tabs .count { margin-left: 7px; font-size: 12px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); vertical-align: 1px; }
-#pagehead { display: none; }
+#pagehead, .subnav { display: none; }
+.area > section { scroll-margin-top: 24px; } .constellation { scroll-margin-top: 24px; }
 @media (min-width: 960px) {
   /* A wide screen is an app, not a long phone: a side bar at the left edge, in the colours of the
      theme, holds the repository, the menu and the state of the agents. The chosen area fills the
@@ -131,6 +132,11 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
   .hero .tabs button:hover { background: var(--soft); color: var(--ink); }
   .hero .tabs button[aria-selected="true"] { background: var(--accent-bg); color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
   .hero .tabs .count { margin-left: auto; }
+  /* Under the chosen area: its sections, and under a section the constellations in it. A click goes there. */
+  .hero .subnav { display: flex; flex-direction: column; margin: 2px 0 8px 18px; padding-left: 10px; border-left: 1px solid var(--line); }
+  .hero .tabs .subnav button { min-height: 32px; padding: 5px 10px; font-size: 14px; font-weight: 500; border-radius: 8px; gap: 8px; }
+  .hero .tabs .subnav button.deep { min-height: 28px; padding: 3px 10px 3px 22px; font-size: 13px; font-weight: 400; }
+  .hero .tabs .subnav i { margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted); }
   .hero .heroline { order: 2; margin-top: auto; flex-direction: column; align-items: stretch; gap: 10px; border-top: 1px solid var(--line); padding-top: 16px; }
   .pill { border-radius: 12px; align-items: flex-start; padding: 10px 12px; background: var(--soft); border: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
   .pill .dot { margin-top: 5px; flex: none; } .dot.idle { background: var(--muted); }
@@ -209,7 +215,12 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2
 /* Agents */
 .cinfo, .cflow { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .constellation { border: 1px solid var(--line); background: var(--soft); border-radius: 14px; padding: 16px 10px 14px; display: flex; flex-direction: column; gap: 16px; }
-.ctitle { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; font-family: var(--display); }
+.cname { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.cdot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-sizing: border-box; border: 2px solid var(--muted); }
+.cdot.on, .cdot.run { background: var(--good); border-color: var(--good); } .cdot.held { background: var(--warn); border-color: var(--warn); }
+@media (prefers-reduced-motion: no-preference) { .cdot.run { animation: beat 2.4s ease-out infinite; } }
+.cname b { white-space: nowrap; }
+.ctitle { gap: 6px 10px; flex-wrap: wrap; display: flex; justify-content: space-between; align-items: center; padding: 0 4px; font-family: var(--display); }
 .props { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 2px; }
 .props .fact { background: var(--panel); border: 1px solid var(--line); }
 .fact.wide { grid-column: 1 / -1; }
@@ -579,6 +590,7 @@ function render(state) {
   };
   // The end of a flow: a short name that fits under the icon. The full name is in "Merges into".
   const branchEdge = branch => branch.startsWith("agents/pulsar/") ? [branch.slice("agents/pulsar/".length), "agents' branch"] : [branch, "target"];
+  const MODES = { run: "At work now", on: "Its timer is on", held: "Its timer is on, but the agents are paused", off: "No timer: a person starts it" };
   const flow = r => {
     const [time, days] = schedule(r.schedule), result = outcomes(r.last && r.last.summary);
     for (const s of (r.last && r.last.sessions) || []) result[s.agent] = /^nothing to do/i.test(s.line || "") ? "nothing" : s.outcome;
@@ -587,6 +599,8 @@ function render(state) {
     if (!(r.id in picked)) picked[r.id] = members.length ? members[0][0] : "";
     else if (picked[r.id] && !members.some(([name]) => name === picked[r.id])) picked[r.id] = "";
     const looped = (r.loop || []).map(String);
+    // The dot before the name: is this constellation at work, will its timer start it, or neither.
+    const mode = r.active ? "run" : timed(r) ? (state.paused ? "held" : "on") : "off";
     const edge = (svg, name, note) => h("div", { class: "node edge" }, h("div", { class: "ball" }, icon(svg)), h("b", {}, name), h("span", {}, note));
     const steps = members.map(([name]) => {
       const tone = r.last ? toneOf(result[name]) : "idle";
@@ -597,12 +611,12 @@ function render(state) {
     });
     const chosen = members.find(([name]) => name === picked[r.id]);
     return h("div", { class: "constellation" }, h("div", { class: "cinfo" },
-      h("div", { class: "ctitle" }, h("b", {}, r.constellation),
+      h("div", { class: "ctitle" }, h("span", { class: "cname" }, h("i", { class: "cdot " + mode, title: MODES[mode] }), h("b", {}, r.constellation)),
         r.active ? h("span", { class: "tag live" }, doing(r.active))
           : r.last ? h("span", { class: "tag " + ({ ok: "good", held: "warn", idle: "" }[toneOf(r.last.outcome)] ?? "bad") }, "last run " + ended(r.last.outcome)) : h("span", { class: "tag" }, "never ran")),
       r.description ? h("p", { class: "cabout" }, r.description) : null,
       h("div", { class: "props" },
-        fact("Starts", r.schedule ? `${time}, ${days}` : "by hand only"),
+        fact("Starts", r.schedule ? `${time}, ${days}` + (mode === "off" ? " · timer off" : mode === "held" ? " · paused" : "") : "by hand only"),
         timed(r) && nextStart(r.next) ? fact("Next start", nextStart(r.next)) : null,
         r.runs > 1 ? fact("Runs at each start", String(r.runs)) : null,
         // A branch name is long: it gets a line of its own, so it does not break inside a word.
@@ -638,9 +652,9 @@ function render(state) {
     block("", "On a timer", on.length, on.length
       ? h("div", { class: "body stack" }, on.map(flow))
       : empty(constellations.length ? "No constellation starts by itself." : "No constellation is registered on the machine that runs the agents."),
-      "A constellation is a team of agents. A timer starts it, each agent starts when the one before it ends, and the work merges into one branch. Tap an agent to see its setup."),
+      "A constellation is a team of agents. A timer starts it, each agent starts when the one before it ends, and the work merges into one branch. A green dot: the timer is on. A dot that beats: at work now. Tap an agent to see its setup."),
     off.length ? block("", "By hand only", off.length, h("div", { class: "body stack" }, off.map(flow)),
-      "These have no timer. A person starts one, for a single run or for a restless run of some hours.") : null,
+      "These have no timer, or their timer is off: the hollow dot. A person starts one, for a single run or for a restless run of some hours.") : null,
     block("", "Runs", 0, passes.length
       ? h("div", { class: "body timeline" }, passes.slice(0, 8).map(entry))
       : empty("No run yet."),
@@ -666,6 +680,22 @@ function render(state) {
     return button;
   }));
   fill("areas", areas.map(([name, title, blocks]) => h("div", { class: "area " + name + (name === tab ? " on" : "") }, h("h2", {}, title), blocks)));
+  // The sections of the area on screen, listed under it in the menu of the side bar.
+  const sub = h("div", { class: "subnav" });
+  const go = (label, target, deep, note) => {
+    const button = h("button", { type: "button", class: deep ? "deep" : "" }, h("span", {}, label), note ? h("i", {}, note) : null);
+    button.addEventListener("click", () => target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }));
+    sub.append(button);
+  };
+  for (const part of document.querySelectorAll("#areas .area.on > section")) {
+    const title = part.querySelector("h3"), count = part.querySelector("header .count");
+    const label = title ? title.textContent : part.classList.contains("hold") ? "Paused" : part.classList.contains("ask") ? "Waits for you" : "";
+    if (!label) continue;
+    go(label, part, false, count ? count.textContent : part.classList.contains("ask") && !part.classList.contains("hold") ? String(asks) : "");
+    for (const c of part.querySelectorAll(".constellation")) go(c.querySelector(".ctitle b").textContent, c, true);
+  }
+  const chosen = document.querySelector('#tabs > button[aria-selected="true"]');
+  if (chosen && sub.children.length > 1) chosen.after(sub);
   document.getElementById("view").hidden = false;
   // Point each setup card at its agent in the flow above it.
   for (const card of document.querySelectorAll(".constellation")) {
