@@ -25,6 +25,7 @@
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", apply);
   window.pulsarTheme = function () {
     chosen = light() ? "dark" : "light";
+    root.classList.add("theming"); setTimeout(function () { root.classList.remove("theming"); }, 320);
     try { localStorage.setItem("pulsar-theme", chosen); } catch (e) {}
     apply();
   };
@@ -113,6 +114,20 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
 .area > h2 { display: none; font: 700 13px var(--display); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 4px 4px 0; }
 .tabs .count { margin-left: 7px; font-size: 12px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); vertical-align: 1px; }
 #pagehead, .subnav { display: none; }
+/* Motion: a thing that comes on screen rises into place, a thing that leaves fades first. Only what
+   the person just changed moves; a reload of the state moves nothing. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  @keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+  @keyframes fade { to { opacity: 0; transform: translateY(4px); } }
+  .area.enter > section, #pagehead.enter > *, .pass.enter { animation: rise .32s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 45ms); }
+  .area.enter > section:nth-of-type(2) { --i: 1; } .area.enter > section:nth-of-type(3) { --i: 2; } .area.enter > section:nth-of-type(4) { --i: 3; }
+  .subnav.enter button { animation: drop .24s ease both; animation-delay: calc(var(--i, 0) * 28ms); }
+  .setup.enter { animation: drop .24s ease both; }
+  .leave { animation: fade .13s ease both; pointer-events: none; }
+  .theming, .theming * { transition: background-color .28s ease, color .28s ease, border-color .28s ease !important; }
+  .tabs button, .more, #reload, #theme, .node .ball { transition: background-color .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease; }
+}
 .area > section { scroll-margin-top: 24px; } .constellation { scroll-margin-top: 24px; }
 @media (min-width: 960px) {
   /* A wide screen is an app, not a long phone: a side bar at the left edge, in the colours of the
@@ -462,6 +477,16 @@ function block(kind, title, count, body, hint) {
 }
 const empty = text => h("div", { class: "empty" }, text);
 const figure = (kind, value, label) => h("div", { class: "figure " + kind }, h("b", {}, String(value)), h("span", {}, label));
+// What the person just changed, so that only it moves in the next render.
+let entering = {};
+const CALM = matchMedia("(prefers-reduced-motion: reduce)");
+// Lets the given elements fade, then goes on.
+function leave(elements, then) {
+  const list = [...elements].filter(Boolean);
+  if (CALM.matches || !list.length) return then();
+  list.forEach(e => e.classList.add("leave"));
+  setTimeout(then, 130);
+}
 let allRuns = false;  // the list of runs shows the last 3 until the person asks for more
 const picked = {};  // the agent whose setup is open, for each constellation ("" when none is)
 // The menu: under the figures on a phone, in the side bar on a wide screen.
@@ -580,9 +605,9 @@ function render(state) {
   const ROLES = { plan: ["can plan", "May write issues and labels. Cannot push code or merge."], code: ["can code", "May push branches and open pull requests. Cannot merge."],
                   review: ["can review", "May approve and merge pull requests. Cannot push code."] };
   const fact = (label, value) => h("div", { class: "fact" }, h("span", {}, label), h("b", {}, value));
-  const setup = (name, method) => {
+  const setup = (name, method, fresh) => {
     const a = roles[name] || {}, [role, may] = ROLES[a.can] || ["Agent", ""];
-    return h("div", { class: "setup" },
+    return h("div", { class: "setup" + (fresh ? " enter" : "") },
       h("div", { class: "setuphead" }, h("b", {}, name), h("span", { class: "tag" }, role)),
       a.about ? h("p", {}, a.about) : null,
       h("a", { class: "go", href: `https://github.com/${OWNER}/${REPO}/blob/HEAD/.skills/pulsar/agents/${encodeURIComponent(name)}.md` }, "Full instructions →"),
@@ -610,7 +635,8 @@ function render(state) {
       const tone = r.last ? toneOf(result[name]) : "idle";
       const button = h("button", { type: "button", class: "node " + tone + (picked[r.id] === name ? " open" : ""), "aria-pressed": String(picked[r.id] === name) },
         h("div", { class: "ball" }, glyph(tone), looped.length > 1 && looped.includes(name) ? h("i", { class: "again" }, icon("loop")) : null), h("b", {}, name), h("span", {}, VERBS[(roles[name] || {}).can] || "runs"));
-      button.addEventListener("click", () => { picked[r.id] = picked[r.id] === name ? "" : name; render(state); });
+      button.addEventListener("click", () => leave([button.closest(".constellation").querySelector(".setup")],
+        () => { picked[r.id] = picked[r.id] === name ? "" : name; entering = { setup: r.id }; render(state); }));
       return button;
     });
     const chosen = members.find(([name]) => name === picked[r.id]);
@@ -630,7 +656,7 @@ function render(state) {
           h("em", {}, `These agents run again while one of them finds work, up to ${r.max_rounds || 1} rounds in one run.`)) : null)),
       h("div", { class: "cflow" }, h("div", { class: "flow" }, [edge("clock", time, days), ...steps, edge("merge", ...branchEdge(r.target || "agents/pulsar/main"))]
         .flatMap((n, k) => k ? [h("i", { class: "wire" }), n] : [n])),
-      chosen ? setup(chosen[0], chosen[1]) : null));
+      chosen ? setup(chosen[0], chosen[1], entering.setup === r.id) : null));
   };
   // A constellation is on when a timer starts it, off when only a person does.
   const timed = r => Boolean(r.schedule) && r.enabled !== false;
@@ -661,8 +687,9 @@ function render(state) {
     off.length ? block("", "By hand only", off.length, h("div", { class: "body stack" }, off.map(flow)),
       "These have no timer, or their timer is off: the hollow dot. A person starts one, for a single run or for a restless run of some hours.") : null,
     block("", "Runs", 0, passes.length
-      ? h("div", { class: "body" }, h("div", { class: "timeline" }, passes.slice(0, allRuns ? 8 : 3).map(entry)),
-          passes.length > 3 ? more(allRuns ? "Show the last 3 only" : `Show ${Math.min(passes.length, 8) - 3} more`, () => { allRuns = !allRuns; render(state); }) : null)
+      ? h("div", { class: "body" }, h("div", { class: "timeline" }, passes.slice(0, allRuns ? 8 : 3).map((r, k) => { const e = entry(r);
+            if (entering.runs && k >= 3) { e.classList.add("enter"); e.style.setProperty("--i", k - 3); } return e; })),
+          passes.length > 3 ? more(allRuns ? "Show the last 3 only" : `Show ${Math.min(passes.length, 8) - 3} more`, () => leave(allRuns ? [...document.querySelectorAll(".area.agents .timeline .pass")].slice(3, 8) : [], () => { allRuns = !allRuns; entering = { runs: allRuns }; render(state); })) : null)
       : empty("No run yet."),
       "One entry for each run of a constellation, newest first, with what each agent did."
         + (cost.today_usd || cost.daily_usd ? ` Today: ${money(cost.today_usd)}` + (cost.daily_usd ? ` of ${money(cost.daily_usd)}.` : ".") : "")),
@@ -679,19 +706,21 @@ function render(state) {
   // The title of the area on screen: shown on a wide screen, where the menu is in the side bar.
   const [, heading, , about] = areas.find(([name]) => name === tab) || areas[0];
   fill("pagehead", [h("h2", {}, heading), h("p", {}, about)]);
-  const pick = name => { tab = name; render(state); };
+  const pick = name => { if (name === tab) return;
+    leave([...document.querySelectorAll("#areas .area.on > section, #tabs .subnav")], () => { tab = name; entering = { tab: true }; render(state); }); };
   fill("tabs", areas.map(([name, title]) => {
     const button = h("button", { type: "button", role: "tab", "aria-selected": String(name === tab) }, title, name === "today" && asks ? h("span", { class: "count", title: "wait for you" }, String(asks)) : null);
     button.addEventListener("click", () => pick(name));
     return button;
   }));
-  fill("areas", areas.map(([name, title, blocks]) => h("div", { class: "area " + name + (name === tab ? " on" : "") }, h("h2", {}, title), blocks)));
+  fill("areas", areas.map(([name, title, blocks]) => h("div", { class: "area " + name + (name === tab ? " on" : "") + (entering.tab ? " enter" : "") }, h("h2", {}, title), blocks)));
   // The sections of the area on screen, listed under it in the menu of the side bar.
-  const sub = h("div", { class: "subnav" });
+  const sub = h("div", { class: "subnav" + (entering.tab ? " enter" : "") });
+  document.getElementById("pagehead").classList.toggle("enter", Boolean(entering.tab));
   const go = (label, target, deep, note) => {
     const button = h("button", { type: "button", class: deep ? "deep" : "" }, h("span", {}, label), note ? h("i", {}, note) : null);
     button.addEventListener("click", () => target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }));
-    sub.append(button);
+    button.style.setProperty("--i", sub.children.length); sub.append(button);
   };
   for (const part of document.querySelectorAll("#areas .area.on > section")) {
     const title = part.querySelector("h3"), count = part.querySelector("header .count");
@@ -702,6 +731,7 @@ function render(state) {
   }
   const chosen = document.querySelector('#tabs > button[aria-selected="true"]');
   if (chosen && sub.children.length > 1) chosen.after(sub);
+  entering = {};
   document.getElementById("view").hidden = false;
   // Point each setup card at its agent in the flow above it.
   for (const card of document.querySelectorAll(".constellation")) {

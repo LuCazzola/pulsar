@@ -11,6 +11,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - A dot before the name of a constellation says its state: green when its timer is on, beating when it is at work now, orange when the agents are paused, hollow when only a person starts it. A constellation whose timer is off says so beside its schedule.
 - The facts of a constellation (starts, next start, runs per start, merges into) are short lines with no boxes. They take about half the height.
 - Runs shows the last 3 runs, in one column. A button shows up to 8.
+- Motion. An area, the sections in the side bar, an agent's setup and the extra runs rise into place when they come on screen, and fade when they leave. A change of theme is soft. Only what the person just changed moves; a reload of the state moves nothing. With "reduce motion" set on the device, nothing moves.
 - In a narrow card, the tags of a task or a pull request go under its title. The title no longer breaks inside a word.
 - The phone page has a button for the light and the dark theme, in its header, as the website has. Without a choice the page follows the theme of the app or the device. The choice stays on that device. `/pulsar:init` builds the page again with it (step "The page").
 
