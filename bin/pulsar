@@ -5,7 +5,7 @@ A routine is a named, scheduled, headless Claude Code session bound to a
 repository. systemd user timers do the scheduling; this script does one run.
 
 Commands:
-  install                 copy this script to a stable path for systemd units
+  install                 copy this script to a stable path for systemd units, and link `pulsar` in ~/.local/bin
   sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
   add                     register a routine by hand (any prompt, any repository)
   run <id>                run a routine now
@@ -20,6 +20,7 @@ Commands:
   waiting [repo]          list the pull requests that wait for a review or for the owner
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
   doctor [path]           check an install against what this runner expects, item by item
+  verify [path]           run each check command in the sandbox of a run, in a copy of the checkout
 """
 import argparse
 import hashlib
@@ -419,6 +420,45 @@ def refuse_start(routine, problems):
         notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} did not start: {problems[0][:150]}")
 
 
+def run_setup(config, work, env, log):
+    """Run `[environment] setup` in the working copy when this role needs it. False when it failed."""
+    environment = config.get("environment", {})
+    setup = environment.get("setup")
+    # A session that only plans reads the code and does not need it built.
+    if not setup or env["PULSAR_CAN"] not in environment.get("setup_roles", ["code", "review"]):
+        return True
+    result = subprocess.run(setup, shell=True, cwd=work, env=env, capture_output=True, text=True)
+    log.write_text(result.stdout + result.stderr)
+    return result.returncode == 0
+
+
+def session_settings(config):
+    """The `--settings` of an agent session: the Bash sandbox from `[sandbox]`."""
+    sandbox = config.get("sandbox", {})
+    settings = {}
+    if sandbox.get("bash_sandbox", True):
+        settings["sandbox"] = {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": True,
+            "network": {"allowedDomains": sandbox.get("allowed_domains", [])},
+        }
+        filesystem = {setting: sandbox[key] for key, setting in
+                      (("allow_write", "allowWrite"), ("deny_read", "denyRead"), ("allow_read", "allowRead"))
+                      if sandbox.get(key)}
+        if filesystem:
+            settings["sandbox"]["filesystem"] = filesystem
+    return settings
+
+
+def check_commands(work, config):
+    """The commands an agent runs as its checks: azimuth's, or `[checks]` without azimuth."""
+    if (work / ".skills/azimuth/azimuth.toml").exists():
+        return ["python3 .skills/azimuth/tools/check.py --full"]
+    return [str(c) for c in config.get("checks", {}).values() if str(c).strip()]
+
+
 def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     """Run one session of a routine and return its record. `by` is the constellation whose
     run started it; a session started by hand has none."""
@@ -492,30 +532,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
 
     env = session_env(routine)
 
-    environment = config.get("environment", {})
-    setup = environment.get("setup")
-    # A session that only plans reads the code and does not need it built.
-    if setup and not resume and env["PULSAR_CAN"] in environment.get("setup_roles", ["code", "review"]):
-        result = subprocess.run(setup, shell=True, cwd=work, env=env, capture_output=True, text=True)
-        (run_dir / "setup.log").write_text(result.stdout + result.stderr)
-        if result.returncode != 0:
-            return finish("setup-failed")
+    if not resume and not run_setup(config, work, env, run_dir / "setup.log"):
+        return finish("setup-failed")
 
-    sandbox = config.get("sandbox", {})
-    settings = {}
-    if sandbox.get("bash_sandbox", True):
-        settings["sandbox"] = {
-            "enabled": True,
-            "failIfUnavailable": True,
-            "allowUnsandboxedCommands": False,
-            "autoAllowBashIfSandboxed": True,
-            "network": {"allowedDomains": sandbox.get("allowed_domains", [])},
-        }
-        filesystem = {setting: sandbox[key] for key, setting in
-                      (("allow_write", "allowWrite"), ("deny_read", "denyRead"), ("allow_read", "allowRead"))
-                      if sandbox.get(key)}
-        if filesystem:
-            settings["sandbox"]["filesystem"] = filesystem
+    settings = session_settings(config)
     prompt = routine["prompt"]
     if routine.get("method"):
         prompt += f" Your method is .skills/pulsar/methods/{routine['method']}.md."
@@ -573,6 +593,11 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
 
 # --- commands -------------------------------------------------------------
 
+def command_link():
+    """Where `pulsar install` puts the command `pulsar` for the person's own terminal."""
+    return Path(os.environ.get("PULSAR_LINK_DIR") or Path.home() / ".local/bin") / "pulsar"
+
+
 def cmd_install(_args):
     INSTALLED.parent.mkdir(parents=True, exist_ok=True)
     source = Path(__file__).resolve()
@@ -580,6 +605,21 @@ def cmd_install(_args):
         shutil.copy2(source, INSTALLED)
     INSTALLED.chmod(0o755)
     print(f"installed {INSTALLED}")
+    # Only a Claude Code session has the plugin's bin folder on its PATH. A terminal finds the
+    # command through a link in a folder of the person's PATH, or not at all.
+    link = command_link()
+    on_path = str(link.parent) in [str(Path(p).expanduser()) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    if link.is_symlink() and link.resolve() == INSTALLED.resolve():
+        print(f"the command `pulsar` in a terminal is {link}")
+    elif link.exists() or link.is_symlink():
+        print(f"{link} is another file, so it stays. In a terminal, run {INSTALLED}")
+    elif on_path:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(INSTALLED)
+        print(f"the command `pulsar` in a terminal is {link}")
+    else:
+        print(f"{link.parent} is not on the PATH, so a terminal does not find `pulsar`. Run {INSTALLED}, "
+              f"or add {link.parent} to the PATH and run `pulsar install` again")
 
 
 def sync_quietly(repo_name, url):
@@ -677,7 +717,10 @@ def sync_repo(repo_name, url):
         runs = int(spec.get("runs", 1))
         if runs < 1:
             die(f"{name}: `runs` must be 1 or more")
-        target = spec.get("target", "") or COLLECT
+        # Files from before 0.1.1 know only `claude/` branches that merge into the default branch.
+        # Until the update that brings the collection branch is merged, the agents keep doing so.
+        target = spec.get("target", "") or (COLLECT if version_key(config.get("version", "0")) >= [0, 1, 1]
+                                            else default_branch(base))
         if collection(target):  # pulsar's own: made when missing, and kept in step with the default branch
             problem = follow_default(base, target)
             if problem:
@@ -1444,6 +1487,27 @@ def cmd_approve(args):
           f"Nobody reviewed it for you; merge it when its other checks pass.")
 
 
+# Folders a session must not see: other projects run what is in them outside any sandbox, or
+# they hold credentials. Opening one of them, or a folder above one, fails `doctor`.
+SHUT = ("~/.local/share/pulsar", "~/.local/share/uv/tools", "~/.local/share/uv/credentials", "~/.local/bin", "~/.config/pulsar")
+
+
+def opens_tools(path):
+    def norm(p):
+        return os.path.normpath(os.path.expanduser(p.replace("$HOME", "~")))
+    mine = norm(path)
+    return any(mine == norm(s) or norm(s).startswith(mine.rstrip("/") + "/") or mine.startswith(norm(s) + "/") for s in SHUT)
+
+
+def gh_scopes():
+    """The scopes of the `gh` login, or None when gh does not list them (a fine-grained token)."""
+    status = subprocess.run(["gh", "auth", "status", "-h", "github.com"], capture_output=True, text=True)
+    for line in (status.stdout + status.stderr).splitlines():
+        if "Token scopes:" in line:
+            return set(re.findall(r"'([^']+)'", line)) or {s.strip() for s in line.split(":", 1)[1].split(",") if s.strip()}
+    return None
+
+
 def cmd_doctor(args):
     """Check the install of the repository at `path` against what this runner expects. One
     line per item: pass, FAIL (with the fix) or note. It changes nothing but the timers,
@@ -1473,6 +1537,14 @@ def cmd_doctor(args):
             "patch): `pulsar install` from the plugin replaces it, and a local patch is lost")
     for tool in ("claude", "git", "gh", "bwrap", "socat"):
         say(bool(shutil.which(tool)), f"`{tool}` on the PATH")
+    link = command_link()
+    say(True if link.is_symlink() and link.resolve() == INSTALLED.resolve() else None, "`pulsar` in a terminal",
+        str(link) if link.is_symlink() else f"not linked: in a terminal, run {INSTALLED}")
+    scopes = gh_scopes() if shutil.which("gh") else None
+    if scopes is not None:
+        say("workflow" in scopes, "the gh login can push a workflow file",
+            "" if "workflow" in scopes else "GitHub refuses a push of .github/workflows/ without the scope `workflow`: "
+            "run `gh auth refresh -h github.com -s workflow` in a terminal")
     older = newer_files(base_clone(repo, url))
     say(not older, "runner is as new as the repository's files", older)
     if USE_SYSTEMCTL:
@@ -1499,8 +1571,9 @@ def cmd_doctor(args):
     say("github.com" in domains and "api.github.com" in domains, "network allows GitHub", ", ".join(domains))
     say(True if sandbox.get("deny_read") else None, "home folder hidden from sessions",
         ", ".join(sandbox.get("deny_read", [])) or "`deny_read` is empty; set it on a public repository")
-    opened = [p for p in sandbox.get("allow_read", []) + sandbox.get("allow_write", []) if "share/pulsar" in p or "uv/tools" in p or ".local/bin" in p]
-    say(not opened, "no tool folder is opened to sessions", ", ".join(opened) + ": take these out; a working copy stands alone" if opened else "")
+    opened = [p for p in sandbox.get("allow_read", []) + sandbox.get("allow_write", []) if opens_tools(p)]
+    say(not opened, "no tool folder is opened to sessions", ", ".join(opened) + ": take these out; a working copy stands alone. "
+        "A Python that uv installed needs ~/.local/share/uv/python, and only that" if opened else "")
     setup_roles = config.get("environment", {}).get("setup_roles", ["code", "review"])
     say(None, "roles that run the setup", ", ".join(setup_roles))
     try:
@@ -1572,8 +1645,65 @@ def cmd_doctor(args):
     sys.exit(1 if failed else 0)
 
 
+def cmd_verify(args):
+    """Run each check command as an agent would: in a copy of this checkout, with the setup and
+    the Bash sandbox of a run. One line for each result. `/pulsar:init` runs it before it
+    writes `[sandbox] verified`, also before the files are committed."""
+    checkout = Path(args.path).resolve()
+    url = sh("git", "remote", "get-url", "origin", cwd=checkout)
+    repo = repo_slug(url)
+    folder = Path(tempfile.mkdtemp(prefix="pulsar-verify-"))
+    work = folder / "work"
+    try:
+        # The checkout as it is now: its commits, then the files changed or added since.
+        sh("git", "clone", "--quiet", "--no-hardlinks", str(checkout), str(work))
+        changed = sh("git", "ls-files", "-z", "--modified", "--others", "--exclude-standard", cwd=checkout, check=False)
+        for name in filter(None, changed.split("\0")):
+            source, copy = checkout / name, work / name
+            if source.is_file():
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, copy)
+            elif copy.exists():
+                copy.unlink()
+        config_file = work / ".skills/pulsar/config.toml"
+        config = tomllib.loads(config_file.read_text()) if config_file.is_file() else {}
+        commands = check_commands(work, config)
+        if not commands:
+            die("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth")
+        env = session_env({"repo": repo, "can": "code", "agent": "verify"})
+        if not run_setup(config, work, env, folder / "setup.log"):
+            print(f"FAIL  setup: {config['environment']['setup']}\n" + (folder / "setup.log").read_text()[-1500:])
+            sys.exit(1)
+        listed = "\n".join(f"{n}. {c}" for n, c in enumerate(commands, 1))
+        prompt = ("Run each command below with the Bash tool, one at a time, as it is written. Change nothing. "
+                  "After all of them, answer with one line for each command and nothing else: "
+                  "`PULSAR-CHECK <its number> <its exit code> <the last line of its output>`.\n\n" + listed)
+        command = ["claude", "-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none",
+                   "--output-format", "json", "--model", "haiku", "--settings", json.dumps(session_settings(config))]
+        print(f"running {len(commands)} check(s) in the sandbox of a run; a slow check takes its time", flush=True)
+        result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        try:
+            answer = json.loads(result.stdout).get("result") or ""
+        except ValueError:
+            die("the session did not start: " + (result.stderr.strip() or result.stdout.strip())[-300:])
+        found = {}
+        for match in re.finditer(r"PULSAR-CHECK (\d+) (-?\d+)\s*(.*)", answer):
+            found[int(match.group(1))] = (int(match.group(2)), match.group(3).strip())
+        failed = 0
+        for n, check in enumerate(commands, 1):
+            code, last = found.get(n, (None, "no result"))
+            failed += code != 0
+            print(f"{'pass' if code == 0 else 'FAIL'}  {check}" + ("" if code == 0 else f": exit {code}, {last}"[:300]))
+        print("\nall checks pass in the sandbox" if not failed else f"\n{failed} failed: open what the check needs "
+              "(`allow_read`, `allowed_domains`) or point it at a folder in the working copy, then run this again")
+        sys.exit(1 if failed else 0)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def cmd_publish(args):
     repo = args.repo or repo_here()
+    print(f"{repo}: writing the state to the sheet. A Claude session does it: two or three minutes.", flush=True)
     outcome = publish_state(repo)
     print(f"{repo}: state {outcome}")
     sys.exit(1 if outcome.startswith("failed") else 0)
@@ -1604,6 +1734,7 @@ def main():
     p = sub.add_parser("remove"); p.add_argument("id"); p.set_defaults(fn=cmd_remove)
     for name in ("pause", "resume"):
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
+    p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_tokens)
     p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_waiting)

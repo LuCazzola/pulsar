@@ -3,7 +3,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
-export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_CONFIG="$TMP/config"
+export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_CONFIG="$TMP/config" PULSAR_LINK_DIR="$TMP/localbin"
 export PULSAR_PREFLIGHT=off  # the preflight has its own tests below; the others run without a token
 R="python3 $ROOT/bin/pulsar"
 fail=0
@@ -34,8 +34,11 @@ sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-de
 sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
-$R install >/dev/null
+out="$(PATH="$TMP/elsewhere:$PATH" $R install)"
 ok "install copies the runner"      '[ -x "$PULSAR_HOME/bin/pulsar" ]'
+ok "install off the PATH gives the full path" 'echo "$out" | grep -q "is not on the PATH.*Run $PULSAR_HOME/bin/pulsar" && [ ! -e "$TMP/localbin/pulsar" ]'
+mkdir -p "$TMP/localbin"; out="$(PATH="$TMP/localbin:$PATH" $R install)"
+ok "install links the command into a folder of the PATH" '[ "$(readlink "$TMP/localbin/pulsar")" = "$PULSAR_HOME/bin/pulsar" ] && echo "$out" | grep -q "in a terminal is $TMP/localbin/pulsar"'
 out="$($R sync . 2>&1)"
 ok "sync creates the builder"       'echo "$out" | grep -q "create .*demo-builder"'
 ok "sync creates the constellation" 'echo "$out" | grep -q "create .*demo-nightly-dev "'
@@ -210,14 +213,32 @@ ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the
 ok "doctor names the missing workflow for the owner's pull requests" 'echo "$out" | grep -q "^FAIL  the owner.s pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch"'
 ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  token files: no token file for code sessions" && echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
 ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
+sed -i 's|^# allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
+ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no tool folder is opened to sessions: ~/.local/share/uv: .*uv/python, and only that"'
+git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
+ok "doctor passes the folder of uv's Pythons" 'sed -i "s|^# allow_read = .*|allow_read = [\"~/.local/share/uv/python\"]|" .skills/pulsar/config.toml && commit -qam uvpy && git push -q origin main && $R doctor . 2>&1 | grep -q "^pass  no tool folder"'
+git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 echo "# patched" >> "$PULSAR_HOME/bin/pulsar"
 ok "doctor finds a runner that differs from the plugin" '$R doctor . --plugin "$ROOT/bin/pulsar" 2>&1 | grep -q "^FAIL  runner is the plugin.s: the installed copy differs"'
+AGE="python3 $ROOT/hooks/runner_age.py"
+ok "session start is silent when the runner is the plugin's version" '[ -z "$(CLAUDE_PROJECT_DIR=. $AGE)" ]'
+sed -i 's/^VERSION = ".*"/VERSION = "0.0.1"/' "$PULSAR_HOME/bin/pulsar"
+ok "session start says when the timers run an older runner" 'CLAUDE_PROJECT_DIR=. $AGE | grep -q "systemMessage.*runner 0.0.1, and the plugin is" && [ -z "$(CLAUDE_PROJECT_DIR=. PULSAR_CAN=code $AGE)" ] && [ -z "$(CLAUDE_PROJECT_DIR=$TMP $AGE)" ]'
 $R install >/dev/null
 ok "waiting says when no pull request waits" '$R waiting | grep -q "no pull request waits"'
 ok "the sheet rows carry a checksum and the state" 'python3 -c "
 import json,hashlib,sys
 rows=json.load(open(sys.argv[1])); pieces=[r[0][1:] for r in rows[2:] if r[0]]; text=\"\".join(pieces)
 assert rows[-1]==[None] and rows[0][0]==hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0])==len(pieces) and json.loads(text)[\"repo\"]==\"demo\"" "$PULSAR_HOME/publish/demo.json"'
+cp "$TMP/bin/claude" "$TMP/bin/claude.before"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; ls -a > "$STUB_OUT/verify.files"\necho %s\n' \
+  "'{\"result\":\"PULSAR-CHECK 1 0 fine\\nPULSAR-CHECK 2 3 boom\",\"is_error\":false}'" > "$TMP/bin/claude"
+sed -i 's|^# test = .*|test = "true"\nlint = "false"|' .skills/pulsar/config.toml; echo draft > uncommitted.txt
+out="$($R verify . 2>&1)"; code=$?
+ok "verify runs the checks in the sandbox of a run" 'grep -q "\"failIfUnavailable\": true" "$TMP/args" && grep -qx haiku "$TMP/args" && grep -q "1. true" "$TMP/args" && grep -q "2. false" "$TMP/args"'
+ok "verify works on the checkout as it is, not yet committed" 'grep -qx uncommitted.txt "$TMP/verify.files"'
+ok "verify gives one line per check, and fails on one" 'echo "$out" | grep -q "^pass  true$" && echo "$out" | grep -q "^FAIL  false: exit 3, boom" && [ "$code" -ne 0 ]'
+git checkout -q .skills/pulsar/config.toml; rm uncommitted.txt; mv "$TMP/bin/claude.before" "$TMP/bin/claude"
 sed -i 's/01:00:00/03:30:00/' .skills/pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
 $R run demo-nightly-dev >/dev/null 2>&1
 ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
@@ -234,4 +255,15 @@ sed -i 's/^verified = .*/verified = "x"/' .skills/pulsar/config.toml && git rm -
 ok "sync refuses a constellation with a missing agent" '$R sync . 2>&1 | grep -q "no agent .reporter."'
 git rm -q .skills/pulsar/constellations/morning-report.toml && commit -am drop2 && git push -q origin main
 ok "sync removes what was deleted"  '$R sync . 2>&1 | grep -q "remove .*demo-morning-report$" && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-morning-report.timer" ]'
+
+# Files from before 0.1.1, on the default branch: an update is open, and not merged yet.
+cd "$TMP" && git init -q --bare -b main old.git && git clone -q old.git old 2>/dev/null && cd old && git checkout -q -b main
+mkdir -p .skills/pulsar && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/
+sed -i 's/^version = .*/version = "0.1.0"/; s/^verified = ""/verified = "2026-12-19"/' .skills/pulsar/config.toml
+git add -A && commit -m init && git push -q origin main
+$R sync . >/dev/null 2>&1
+ok "files older than 0.1.1 get no collection branch" '[ -z "$(git ls-remote origin refs/heads/agents/pulsar/main)" ] && grep -q "\"target\": \"main\"" "$PULSAR_HOME/routines/old-nightly-dev.json"'
+sed -i 's/^version = .*/version = "0.1.1"/' .skills/pulsar/config.toml && commit -am update && git push -q origin main
+$R sync . >/dev/null 2>&1
+ok "the merged update makes it" '[ -n "$(git ls-remote origin refs/heads/agents/pulsar/main)" ]'
 exit $fail

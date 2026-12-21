@@ -18,6 +18,16 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **Fixed**
 
 - After `compare.py --stamp`, a file left old was called `yours`, and a later template change made it `changed`. Now the comparison looks in every release. A file left old at the last update is `behind`: named in one line, offered again only when the template changes.
+- The setup checks the scope `workflow` of the `gh` login in its first step. GitHub refused the push of `pulsar-owner.yml` at the last step without it. `pulsar doctor` has a line for it.
+- `pulsar verify` runs each check command as a run does: a copy of the checkout as it is, the setup, the Bash sandbox of a run. One line per check. `init` runs it before it writes `[sandbox] verified`; a session no longer builds the check by hand.
+- `pulsar install` links the command `pulsar` into `~/.local/bin` when that folder is on the PATH. Before, `pulsar approve <pr>` in a terminal said "command not found". When it cannot link, it prints the full path.
+- `pulsar publish` says at once that the write takes two or three minutes. It printed nothing for over two minutes, and `init` said "at once".
+- `init` shows the person's own steps in one list at the start (done, needed now, needed later), and again at each stop. When something is refused, it says who refused it: GitHub, or pulsar's guard.
+- The rule table in `RULES.md` had an empty line, and rule 12 showed as plain text.
+- `pulsar doctor` fails a sandbox that opens a folder above a tool folder or a credentials folder, such as `~/.local/share/uv`. A Python that uv installed needs `~/.local/share/uv/python`, and only that.
+- `init` fills the files first and installs the guard's hook last, so the guard does not ask for a yes on each file of the setup.
+- The runner makes the collection branch only when the default branch has pulsar files of 0.1.1 or later. Before that merge, the agents merge into the default branch as the old files say.
+- A session opened in a repository with pulsar says in one line when the timers run an older runner than the plugin.
 
 ## 0.1.1 (2026-12-21)
 

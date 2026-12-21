@@ -101,7 +101,8 @@ In Claude Code, in the repo:
 Claude runs `pulsar:sync` by itself after a change to the team merges, so the timers match the
 repo.
 
-In a terminal, on the machine:
+In a terminal, on the machine. `pulsar install` links the command into `~/.local/bin`; when that
+folder is not on your PATH, it prints the full path to use instead.
 
 | Command | Does |
 |---|---|
@@ -113,18 +114,22 @@ In a terminal, on the machine:
 | `pulsar approve <pr>` | Posts your own approval, so the pull request can merge with no reviewer. Nobody reviewed it for you |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every timer of a repo |
 | `pulsar doctor` | Checks the install item by item |
+| `pulsar verify` | Runs each check command in the sandbox of a run, one line per result |
 | `pulsar tokens` | Prints the token file each role reads |
 
 ## After a plugin update
 
 Run `/pulsar:init` again in the repo. It compares your files with the new templates, shows what
 changed, and replaces only what you accept. A file you changed is never overwritten unseen. Then
-it installs the new runner and runs `pulsar doctor`.
+it installs the new runner and runs `pulsar doctor`. A session opened in the repo says so when
+the timers still run an older runner.
 
 ## When something is wrong
 
 - **Nothing ran last night.** `pulsar doctor`, then `pulsar list`: a paused repo or an empty
   token file is the usual cause.
+- **A push of `.github/workflows/` is refused.** The `gh` login lacks the scope `workflow`:
+  `gh auth refresh -h github.com -s workflow`.
 - **A run stopped early.** The page says why: nothing to do, the budget, the usage limit of your
   plan, or a block outside the repo. `pulsar logs <id>` has the detail.
 - **An agent did something you do not want.** `/pulsar:pause`, then change the agent's file or
