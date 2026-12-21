@@ -16,6 +16,8 @@ Faults found when the first repository moved from meridian to azimuth.
 - The guard binds the agents, not you. A session you start yourself now works as it does without pulsar: your pushes, your merges and the files of `[protect] paths` pass. The guard asks for a yes in two cases only: an edit of one of pulsar's own files, and `pulsar approve`. `PULSAR_HUMAN=1` skips those questions; a session in `bypassPermissions` is refused there. Take the new `hooks/guard.py` in the update to get this.
 - In a repository that also has azimuth, update in this order: `pulsar install` from the updated plugin, then `/azimuth:init`, then `/pulsar:init`. The runner comes first because it must know the folder azimuth moves to.
 
+- `[review] scope` says which pull requests the reviewer decides. The new default, `"agents"`, is the agents' own only: yours merge with no review, also during a pause. `.github/workflows/pulsar-owner.yml` posts the status on them. A repository set up before this behaves as `"all"` until `/pulsar:init` asks you; with `"all"` nothing changes.
+
 **New**
 
 - `pulsar approve <pr>` posts your own approval as the status `pulsar/review`, and says that the owner approved. Use it when no reviewer can run: a pause, or an update in progress. No agent session may run it.

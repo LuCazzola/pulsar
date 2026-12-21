@@ -5,7 +5,7 @@ These rules bind every agent session: they are what an unattended agent may not 
 | # | Rule | Enforced by |
 |---|---|---|
 | 1 | All changes reach the default branch through a pull request. | Branch protection; `guard.py` blocks direct pushes |
-| 2 | A pull request merges only with a successful `pulsar/review` status on its head commit. | Branch protection requires the status; `guard.py` lets only `review` sessions post it and merge |
+| 2 | A pull request merges only with a successful `pulsar/review` status on its head commit. | Branch protection requires the status; `guard.py` lets only `review` sessions post it and merge. On the owner's own pull requests a workflow posts it, unless `[review] scope` is `"all"` |
 | 3 | The author of a change never reviews it. | Roles: `code` sessions cannot post statuses or merge, `review` sessions cannot push |
 | 4 | Agents leave the protected files unchanged: `.skills/pulsar/RULES.md`, `.skills/pulsar/PROTOCOL.md`, `.skills/pulsar/WRITING.md`, `.skills/pulsar/config.toml`, `.skills/pulsar/hooks/`, `.skills/pulsar/agents/`, `.skills/pulsar/constellations/`, `.skills/pulsar/methods/`, `.claude/settings.json`, and every path under `[protect]` in `.skills/pulsar/config.toml`. | `guard.py` blocks the edit and blocks pushing a branch that changes them |
 | 5 | Milestones belong to the human. The planner may close a finished one and nothing else. | `guard.py` blocks other milestone writes |

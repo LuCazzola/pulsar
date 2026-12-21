@@ -39,7 +39,7 @@ LOCK = PLUGIN / "templates.lock.json"
 # ---- what this plugin installs, and where ---------------------------------------------
 MARKER = ".skills/pulsar/config.toml"           # holds `version = "<plugin version>"`
 TREES = {"pulsar": ".skills/pulsar"}            # template folder -> installed folder
-SINGLE = {}                                     # template file -> installed file
+SINGLE = {"github/workflows/pulsar-owner.yml": ".github/workflows/pulsar-owner.yml"}   # template file -> installed file
 BLOCKS = {"CLAUDE.section.md": ("CLAUDE.md", "## pulsar")}   # a section of a shared file, by its heading
 HOOKS = {"claude/settings.json": ".claude/settings.json"}    # a shared JSON file: only pulsar's hooks are compared
 ROWS = {"pulsar/RULES.md"}                      # tables compared row by row, by the number in the first cell
@@ -60,7 +60,7 @@ def plugin_version():
 
 def template_files():
     """Template path (from templates/) -> installed path (from the repository root)."""
-    files = dict(SINGLE)
+    files = {template: target for template, target in SINGLE.items() if (TEMPLATES / template).is_file()}
     for tree, target in TREES.items():
         for path in sorted((TEMPLATES / tree).rglob("*")):
             if path.is_file() and "__pycache__" not in path.parts:

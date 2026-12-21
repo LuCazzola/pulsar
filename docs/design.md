@@ -116,6 +116,8 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 
 **Merge gate.** Agents commit with the user's GitHub identity, and GitHub does not let a user approve their own pull request. The gate is therefore a required commit status, `pulsar/review`, which only a `review` session may post. Branch protection requires it and applies to administrators.
 
+**The owner's own work.** Pulsar is for work that can go on alone; it must not get in the way of the owner's day. `[review] scope` says which pull requests the reviewer decides. With `"agents"`, the default, those are the pull requests from branches under `claude/`. GitHub cannot require a status for some pull requests only, so `.github/workflows/pulsar-owner.yml` posts the status on every other pull request of the repository. It runs on `pull_request_target`, from the base branch, so a pull request cannot change the rule that judges it; the guard protects the file and keeps agents on `claude/` branches. With `"all"` the workflow does nothing and the reviewer decides every pull request. In the owner's own session the guard passes everything but an edit of pulsar's own files and `pulsar approve`.
+
 **CI/CD.** Agents own it: the planner's first issue in a repository without CI is to set it up. A change to CI or to `[checks]` goes alone in a pull request labelled `ci`, and the reviewer must be given a reason for every loosened check. This is weaker than a human gate; the page marks `ci` pull requests so the human can catch a bad one afterwards.
 
 **Records.** Each session comments on the issues and pull requests it touched, in the `RECORD.md` format, and the runner keeps the session summary locally. There are no journal files in the repository.

@@ -76,6 +76,7 @@ The settings you are most likely to touch, all in `config.toml`:
 | `[environment] setup` | A shell command run in the fresh clone before each session |
 | `[sandbox] allowed_domains` | The only hosts a session can reach |
 | `[protect] paths` | Files only you change |
+| `[review] scope` | `"agents"` (default): the reviewer decides only the agents' pull requests, and yours merge as in any repo. `"all"`: yours wait for the reviewer too |
 | `[merge] owner_merges`, `owner_branches` | Paths and branches you merge yourself. By default the reviewer merges what it approves |
 | `[budget] daily_usd`, `run_usd` | Past either limit no new session starts |
 | `[notify] push` | A notification on your phone when something waits for you. Off by default |

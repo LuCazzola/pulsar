@@ -1429,6 +1429,15 @@ def cmd_doctor(args):
         say(bool(protection.get("required_pull_request_reviews") is not None or protection.get("required_status_checks")),
             f"{branch} takes changes through pull requests")
         say(bool((protection.get("enforce_admins") or {}).get("enabled")), f"protection of {branch} binds administrators too")
+    scope = config.get("review", {}).get("scope")
+    workflow = read_at_default(base, ".github/workflows/pulsar-owner.yml")
+    if scope == "all" or (scope is None and not workflow):
+        say(None, "the reviewer decides every pull request, the owner's too",
+            '`[review] scope = "all"`' if scope else "`[review] scope` is not set: `/pulsar:init` asks which pull requests the reviewer decides")
+    else:
+        say(bool(workflow), "the owner's pull requests merge without the reviewer",
+            "" if workflow else ".github/workflows/pulsar-owner.yml is not on the default branch, so the owner's pull requests wait "
+            'for a status nobody posts: `/pulsar:init` installs it, or set `[review] scope = "all"`')
     labels = api("labels?per_page=100")
     names = {label.get("name") for label in labels} if isinstance(labels, list) else set()
     wanted = {"ci"} | (set() if (base / ".skills/azimuth/azimuth.toml").exists() or read_at_default(base, ".skills/azimuth/azimuth.toml")

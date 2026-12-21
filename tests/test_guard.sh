@@ -40,6 +40,7 @@ expect 0   "push feature to default branch" "$(bash_event 'git add -A && git pus
 expect 2 "an agent session is refused where a person is asked" "$(edit_event .skills/pulsar/RULES.md)" PULSAR_CAN=code
 expect 2 "a session that skips questions is refused" '{"tool_name":"Edit","permission_mode":"bypassPermissions","tool_input":{"file_path":".skills/pulsar/RULES.md"}}'
 expect ask "a person is asked before the owner's approval is posted" "$(bash_event 'pulsar approve 7')"
+expect 2 "an agent cannot change the workflow that passes the owner's pull requests" "$(edit_event .github/workflows/pulsar-owner.yml)" PULSAR_CAN=code
 expect 2 "an agent cannot post the owner's approval" "$(bash_event 'pulsar approve 7')" PULSAR_CAN=review
 expect 2 "planner cannot push"            "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=plan
 expect 2 "reviewer cannot push"           "$(bash_event 'git push origin claude/builder/issue-1')" PULSAR_CAN=review

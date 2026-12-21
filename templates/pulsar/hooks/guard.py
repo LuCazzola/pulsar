@@ -53,6 +53,7 @@ PROTECTED = (
     ".skills/pulsar/methods/",
     ".skills/pulsar/config.toml",
     ".claude/settings.json",
+    ".github/workflows/pulsar-owner.yml",
 )
 WRITE_METHOD = re.compile(r"(?:-X|--method)[\s=]*(POST|PUT|PATCH|DELETE)\b", re.I)
 READ_METHOD = re.compile(r"(?:-X|--method)[\s=]*GET\b", re.I)

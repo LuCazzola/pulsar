@@ -188,6 +188,7 @@ ok "an agent session cannot approve" '! PULSAR_CAN=review $R approve 7 2>/dev/nu
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
 out="$($R doctor . --plugin "$ROOT/bin/pulsar" 2>&1)"; code=$?
 ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  the guard sees file edits, commands and connector tools" && echo "$out" | grep -q "^pass  timers in step"'
+ok "doctor names the missing workflow for the owner's pull requests" 'echo "$out" | grep -q "^FAIL  the owner.s pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch"'
 ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  token files: no token file for code sessions" && echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
 ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
 echo "# patched" >> "$PULSAR_HOME/bin/pulsar"

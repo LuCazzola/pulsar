@@ -38,9 +38,17 @@ verified = ""
 # Good candidates: steering files, CI workflows, test and lint configuration.
 paths = []
 
+[review]
+# Which pull requests the reviewer decides.
+# "agents": only the agents' own, whose branches are under claude/. Yours merge with no
+#           review: `.github/workflows/pulsar-owner.yml` posts the status on them, and pulsar
+#           stays out of your own work.
+# "all":    yours too. Nothing merges without the reviewer, and a pause stops your merges.
+scope = "agents"
+
 [merge]
-# By default the reviewer merges every pull request it approves, yours included, so nothing
-# waits for you to press a button. An agent cannot change a protected file in any case: the
+# The reviewer merges every pull request it approves, so nothing waits for you to press a
+# button. With `[review] scope = "all"` that includes yours. An agent cannot change a protected file in any case: the
 # guard refuses its edit and its push. These two lists name what you merge yourself instead.
 # A pull request that touches one of these paths (same syntax as [protect] paths):
 owner_merges = []
