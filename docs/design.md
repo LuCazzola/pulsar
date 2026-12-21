@@ -115,7 +115,7 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 
 **Before and after.** A pull request that claims an effect shows it on the base branch and on its own branch, on the same input (rule 12). The reviewer repeats the "before"; the reporter puts both values in the daily report.
 
-**Merge gate.** Agents commit with the user's GitHub identity, and GitHub does not let a user approve their own pull request. The gate is therefore a required commit status, `pulsar/review`, which only a `review` session may post. Branch protection requires it and applies to administrators.
+**Merge gate.** Without an app, agents commit with the user's GitHub identity, and GitHub does not let a user approve their own pull request. The gate is therefore a required commit status, `pulsar/review`, which only a `review` session may post: with the agents' app GitHub refuses it to any other role's token, without it the guard and the token per role do. Branch protection requires it and applies to administrators.
 
 **The owner's own work.** Pulsar is for work that can go on alone; it must not get in the way of the owner's day. `[review] scope` says which pull requests the reviewer decides. With `"agents"`, the default, those are the pull requests from branches under `agents/pulsar/`. GitHub cannot require a status for some pull requests only, so `.github/workflows/pulsar-owner.yml` posts the status on every other pull request of the repository. It runs on `pull_request_target`, from the base branch, so a pull request cannot change the rule that judges it; the guard protects the file and keeps agents on their own branches. With `"all"` the workflow does nothing and the reviewer decides every pull request. In the owner's own session the guard passes everything but an edit of pulsar's own files and `pulsar approve`.
 
@@ -147,16 +147,17 @@ Decision (2026-12-21): one GitHub App for each repository, made by the owner wit
 | Fresh clone per run | Agents touching the human's working copy |
 | Auto mode, no prompts | Actions Claude Code's classifier judges risky |
 | Bash sandbox (bubblewrap) | Shell writes outside the clone; network beyond `allowed_domains` |
-| Scoped GitHub token | Reaching any other repository |
+| The agents' GitHub App, or a scoped token | Reaching any other repository; with the app, a role's token doing what the role may not (a status, a push to `agents/pulsar/main`) |
+| Permission rules for the file tools | Reading or editing the key, the tokens, the runner's state and the owner's credentials with Read or Edit |
 | Guard hook | Edits to protected files; pushes and GitHub writes outside the session's role |
 | Branch protection | Anything reaching the default branch without the review status |
 
 Known limits:
 
-- The Bash sandbox covers shell commands, not Claude Code's own Edit and Write tools, and its docs say it is not a security boundary. A container is the stronger option and is not built.
+- The Bash sandbox covers shell commands, not Claude Code's own file tools: permission rules deny those the secrets, and the guard keeps their edits inside the working copy. The sandbox's docs say it is not a security boundary. A container is the stronger option and is not built.
 - On Ubuntu, AppArmor blocks bubblewrap until its profile is installed. With `failIfUnavailable` the session refuses to start instead of running unprotected.
-- The guard hook reads command text, so it catches drift, not a determined adversary. Branch protection is the hard boundary.
-- `git push` and `gh` from inside the Bash sandbox with a scoped token have not been exercised yet.
+- The guard hook reads command text, so it catches drift, not a determined adversary. Branch protection is the hard boundary, and with the app GitHub's own permissions too.
+- `git push` and `gh` from inside the Bash sandbox, with a scoped token or with the app's token in `GH_CONFIG_DIR`, have not been exercised yet.
 
 ## Constellations and methods
 
@@ -198,7 +199,7 @@ The method follows Google's Elephant-Goldfish Model (github.com/google/elephant-
 PoseYdon ran on a single-script night runner before pulsar. A dry run of pulsar on a copy of it (2026-12-19) showed what that runner had and pulsar lacked. Adopted:
 
 - **Project-protected files.** `[protect] paths` in `config.toml`, enforced by the guard and read from the default branch, so a branch cannot shorten its own list. `config.toml` is itself protected: it decides the sandbox and the checks.
-- **The siblings' files.** The guard's `SIBLINGS` keeps agent sessions from the files of azimuth and parallax that decide what passes: their settings, their tools, azimuth's rules and git hook, parallax's build. Pulsar names paths only; it depends on neither plugin. A person's session is not asked about them.
+- **The siblings' files.** The guard's `SIBLINGS` keeps agent sessions from the files of azimuth and parallax that decide what passes: their settings, their tools, azimuth's rules and git hook, parallax's dependencies. Not `mkdocs.yml`: `/parallax:sync` puts each new page in its nav. Pulsar names paths only; it depends on neither plugin. A person's session is not asked about them.
 - **The same files in the Bash sandbox.** The guard sees file-editing tools and reads the text of commands. The runner reads `PROTECTED` and `SIBLINGS` from the working copy's guard, adds each `[protect]` path that names one path from the top, and gives the existing ones to the sandbox as `denyWrite`. A command then cannot change them, the guard included. An agent session also edits no file outside its working copy but the temp folder: a file-editing tool is not sandboxed, and could change Claude Code's own settings.
 - **Filesystem limits** for the sandbox (`deny_read`, `allow_read`, `allow_write`), for public repositories.
 - **Setup by role.** A `plan` session skips `[environment] setup`.
@@ -280,7 +281,7 @@ skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_state.py, test_compare.py
+tests/                      # test_guard.sh, test_runner.sh, test_state.py, test_compare.py; fake_github.py stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
 ```

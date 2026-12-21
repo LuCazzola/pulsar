@@ -36,7 +36,7 @@ Then, in the repo the agents will work on:
 |---|---|
 | The repo | Everything lives in `.skills/pulsar/`. Outside it: two hooks in `.claude/settings.json` and a short block in `CLAUDE.md` |
 | GitHub | Branch protection, a label for each work state, your milestones, and the branch `agents/pulsar/main`, where the agents' work lands. The default branch then takes changes only through a pull request. Yours pass by themselves; the agents' work reaches it only when you approve |
-| Your machine | The runner, one systemd timer for each scheduled constellation, and a token file for each role. Only the reviewer's token can post the status that unlocks a merge |
+| Your machine | The runner, one systemd timer for each scheduled constellation, and the agents' GitHub App key (or a token file for each role). Only the reviewer's token can post the status that unlocks a merge |
 
 No agent is scheduled before the sandbox is verified.
 
@@ -199,6 +199,7 @@ real night yet: the app ran against a stand-in for GitHub only. Expect faults.
 - Claude Code, on a personal plan
 - Linux with systemd
 - Python 3.11+, `git`, `gh`, `bubblewrap` and `socat`
+- `openssl`, for the agents' GitHub App
 
 ## Development
 

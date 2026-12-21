@@ -40,8 +40,10 @@ The cases:
 The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
 unset in interactive sessions. Set PULSAR_HUMAN=1 in the environment Claude
 Code starts in to skip those two questions too. The guard reads the text of a command, so it
-catches drift, not intent. The hard boundaries are branch protection on GitHub,
-a token per role, and the runner starting agent sessions without connectors.
+catches drift, not intent. The hard boundaries are branch protection on GitHub, the
+agents' own GitHub App with a token per session and role (or a personal token per role),
+the Bash sandbox and permission rules that keep secrets from the session, and the runner
+starting agent sessions without connectors.
 """
 import json
 import os
@@ -63,7 +65,8 @@ PROTECTED = (
     ".github/workflows/pulsar-owner.yml",
 )
 # The files of the sibling plugins that decide what passes: azimuth's rules, settings, tools
-# and git hook, and parallax's settings, tools and build. Protected from agent sessions only;
+# and git hook, and parallax's settings, tools and dependencies. Not `mkdocs.yml`: its nav gets
+# each new page, and the docs are the agents' work. Protected from agent sessions only;
 # a person's own session edits them freely. Where a sibling is not installed they do not exist.
 SIBLINGS = (
     ".skills/azimuth/azimuth.toml",
@@ -72,7 +75,6 @@ SIBLINGS = (
     ".githooks/",
     "docs/parallax/parallax.toml",
     "docs/parallax/tools/",
-    "docs/parallax/mkdocs.yml",
     "docs/parallax/requirements.txt",
 )
 WRITE_METHOD = re.compile(r"(?:-X|--method)[\s=]*(POST|PUT|PATCH|DELETE)\b", re.I)
