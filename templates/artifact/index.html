@@ -150,8 +150,7 @@ h1 { font: 700 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; lett
   .figures { grid-template-columns: repeat(4, 1fr); }
   .area.on { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
   .area.agents.on { display: flex; align-items: stretch; }
-  .area.agents .timeline { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px 24px; border-left: 0; margin-left: 0; }
-  .area.agents .timeline .pass { border-left: 2px solid var(--line); padding-bottom: 4px; }
+  .area.agents .timeline { max-width: 820px; }
 }
 @media (min-width: 1240px) {
   .area.today.on { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
@@ -178,6 +177,8 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2
 .tag { font: 600 12px var(--body); border-radius: 999px; padding: 3px 10px; white-space: nowrap; background: var(--plain-bg); color: var(--muted); }
 .tag.good { background: var(--good-bg); color: var(--good); } .tag.warn { background: var(--warn-bg); color: var(--warn); } .tag.bad { background: var(--bad-bg); color: var(--bad); }
 .empty { color: var(--muted); font-size: 14px; }
+.more { align-self: flex-start; border: 1px solid var(--line); background: var(--soft); color: var(--accent); font-weight: 600; font-size: 14px; border-radius: 999px; padding: 8px 16px; min-height: 38px; cursor: pointer; }
+.more:hover { border-color: var(--accent); }
 .hint { margin: -8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 
 /* Today */
@@ -221,9 +222,11 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2
 @media (prefers-reduced-motion: no-preference) { .cdot.run { animation: beat 2.4s ease-out infinite; } }
 .cname b { white-space: nowrap; }
 .ctitle { gap: 6px 10px; flex-wrap: wrap; display: flex; justify-content: space-between; align-items: center; padding: 0 4px; font-family: var(--display); }
-.props { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 2px; }
-.props .fact { background: var(--panel); border: 1px solid var(--line); }
-.fact.wide { grid-column: 1 / -1; }
+/* The facts of a constellation: one short line each, the name at the left, with no box. */
+.props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0 4px; padding-top: 12px; border-top: 1px solid var(--line); align-items: baseline; }
+.props .fact { display: contents; }
+.props .fact span { font-size: 11px; white-space: nowrap; } .props .fact b { font-size: 13.5px; }
+.props .fact em { grid-column: 2; margin-top: -3px; }
 .fact span { display: flex; align-items: center; gap: 5px; } .fact span svg { color: var(--accent); font-size: 13px; }
 .fact em { font-style: normal; font-size: 12px; line-height: 1.4; color: var(--muted); margin-top: 2px; }
 .ball { position: relative; }
@@ -253,7 +256,7 @@ button.node { background: none; border: 0; padding: 0; color: inherit; font: inh
 .node.idle .ball { border-color: var(--line); border-style: dashed; }
 .node.edge .ball { background: var(--panel); color: var(--accent); border-color: var(--accent); border-radius: 12px; }
 .wire { flex: 1 1 8px; min-width: 6px; max-width: 28px; height: 2px; background: var(--line); margin-top: 18px; }
-.timeline { gap: 0; border-left: 2px solid var(--line); margin-left: 6px; }
+.timeline { display: flex; flex-direction: column; gap: 0; border-left: 2px solid var(--line); margin-left: 6px; }
 .pass { position: relative; padding: 0 0 18px 18px; display: flex; flex-direction: column; gap: 8px; }
 .pass:last-child { padding-bottom: 0; }
 .pass::before { content: ""; position: absolute; left: -7px; top: 5px; width: 12px; height: 12px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px var(--panel); }
@@ -459,6 +462,7 @@ function block(kind, title, count, body, hint) {
 }
 const empty = text => h("div", { class: "empty" }, text);
 const figure = (kind, value, label) => h("div", { class: "figure " + kind }, h("b", {}, String(value)), h("span", {}, label));
+let allRuns = false;  // the list of runs shows the last 3 until the person asks for more
 const picked = {};  // the agent whose setup is open, for each constellation ("" when none is)
 // The menu: under the figures on a phone, in the side bar on a wide screen.
 const WIDE = matchMedia("(min-width: 960px)");
@@ -618,10 +622,10 @@ function render(state) {
       h("div", { class: "props" },
         fact("Starts", r.schedule ? `${time}, ${days}` + (mode === "off" ? " · timer off" : mode === "held" ? " · paused" : "") : "by hand only"),
         timed(r) && nextStart(r.next) ? fact("Next start", nextStart(r.next)) : null,
-        r.runs > 1 ? fact("Runs at each start", String(r.runs)) : null,
+        r.runs > 1 ? fact("Runs per start", String(r.runs)) : null,
         // A branch name is long: it gets a line of its own, so it does not break inside a word.
         h("div", { class: "fact wide" }, h("span", {}, "Merges into"), h("b", {}, r.target || "agents/pulsar/main")),
-        r.active && r.active.mode === "restless" && r.active.goal ? h("div", { class: "fact wide" }, h("span", {}, "Goal of the restless run"), h("b", {}, r.active.goal)) : null,
+        r.active && r.active.mode === "restless" && r.active.goal ? h("div", { class: "fact wide" }, h("span", {}, "Restless goal"), h("b", {}, r.active.goal)) : null,
         looped.length > 1 ? h("div", { class: "fact wide" }, h("span", {}, icon("loop"), "Repeats"), h("b", {}, looped.join(" → ")),
           h("em", {}, `These agents run again while one of them finds work, up to ${r.max_rounds || 1} rounds in one run.`)) : null)),
       h("div", { class: "cflow" }, h("div", { class: "flow" }, [edge("clock", time, days), ...steps, edge("merge", ...branchEdge(r.target || "agents/pulsar/main"))]
@@ -648,6 +652,7 @@ function render(state) {
         ? String(r.summary || "").split("\n").filter(l => r.outcome === "preflight-failed" || l.startsWith("budget:")).slice(0, 3).map(l => h("div", { class: "detail" }, l.replace(/^budget: /, ""))) : null);
   };
   const cost = state.cost || {};
+  const more = (text, act) => { const b = h("button", { type: "button", class: "more" }, text); b.addEventListener("click", act); return b; };
   const agents = [
     block("", "On a timer", on.length, on.length
       ? h("div", { class: "body stack" }, on.map(flow))
@@ -656,7 +661,8 @@ function render(state) {
     off.length ? block("", "By hand only", off.length, h("div", { class: "body stack" }, off.map(flow)),
       "These have no timer, or their timer is off: the hollow dot. A person starts one, for a single run or for a restless run of some hours.") : null,
     block("", "Runs", 0, passes.length
-      ? h("div", { class: "body timeline" }, passes.slice(0, 8).map(entry))
+      ? h("div", { class: "body" }, h("div", { class: "timeline" }, passes.slice(0, allRuns ? 8 : 3).map(entry)),
+          passes.length > 3 ? more(allRuns ? "Show the last 3 only" : `Show ${Math.min(passes.length, 8) - 3} more`, () => { allRuns = !allRuns; render(state); }) : null)
       : empty("No run yet."),
       "One entry for each run of a constellation, newest first, with what each agent did."
         + (cost.today_usd || cost.daily_usd ? ` Today: ${money(cost.today_usd)}` + (cost.daily_usd ? ` of ${money(cost.daily_usd)}.` : ".") : "")),
