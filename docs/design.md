@@ -40,7 +40,7 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 | `sync [path]` | Follows a repository: derives routines from `.skills/pulsar/` on the pushed default branch and writes one systemd user service and timer for each constellation. Refuses while the sandbox is unverified. |
 | `add` | Registers a routine by hand for any prompt and repository. |
 | `run <id>` | One run, now. |
-| `restless <constellation> --hours N [--goal G] [--repo R]` | Runs one constellation pass after pass until the deadline or until every agent reports nothing to do. Waits out failed sessions such as a spent usage limit. The repository is the current folder's. |
+| `restless <constellation> --hours N [--goal G] [--prefer M ...] [--repo R]` | Runs one constellation pass after pass until the deadline or until every agent reports nothing to do. Waits out failed sessions such as a spent usage limit. The repository is the current folder's. |
 | `list`, `logs <id>` | Routines with last result; run history. |
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |

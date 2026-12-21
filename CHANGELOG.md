@@ -22,6 +22,7 @@ Faults found when the first repository moved from meridian to azimuth.
 
 **New**
 
+- Preferred milestones. `prefer = ["<milestone title>"]` in a constellation file names the milestones it moves first, and `pulsar restless <constellation> --prefer "<title>"` does it for one run. It is a preference, not a rule: repairs and review rounds keep their place, and the agents take other work when those milestones are done or have nothing ready.
 - `pulsar approve <pr>` posts your own approval as the status `pulsar/review`, and says that the owner approved. Use it when no reviewer can run: a pause, or an update in progress. No agent session may run it.
 - The runner knows its version. A constellation does not start when the repository's pulsar files come from a later version than the runner, and the page says why. `pulsar doctor` has a line for it. `/pulsar:init` or `pulsar install` from the plugin replaces the runner.
 

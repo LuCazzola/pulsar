@@ -105,6 +105,8 @@ out="$($R restless nightly-dev --hours 1 --goal "ship login" 2>&1)"
 ok "restless needs a constellation" '! $R restless --hours 1 >/dev/null 2>&1'
 ok "restless takes the repository from the folder" 'echo "$out" | head -1 | grep -q "pass 1 planner"'
 ok "restless passes the goal"       'grep -q "Goal of this run: ship login" "$TMP/args"'
+$R restless nightly-dev --hours 1 --prefer "Login works" --prefer "Faster start" >/dev/null 2>&1
+ok "restless names the preferred milestones, as a preference" 'grep -q "prefers progress on these milestones in this run: Login works; Faster start. This is a preference, not a rule" "$TMP/args"'
 ok "restless loops while work is done" 'echo "$out" | grep -q "pass 2 reviewer"'
 ok "restless stops when all are idle" 'echo "$out" | tail -1 | grep -q "every agent reports nothing to do" && ! echo "$out" | grep -q "pass 4"'
 # A restless run goes on as the updated runner: the stub changes the runner's file during pass 1.

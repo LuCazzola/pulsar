@@ -689,7 +689,8 @@ def sync_repo(repo_name, url):
                 "give the constellation another target, or take the branch off the list")
         wanted[rid] = {"id": rid, "repo": repo_name, "url": url, "constellation": Path(name).stem,
                        "description": spec.get("description", ""), "agents": members, "loop": loop, "max_rounds": max_rounds if loop else 1,
-                       "schedule": schedule, "target": target, "runs": runs}
+                       "schedule": schedule, "target": target, "runs": runs,
+                       "prefer": [str(m) for m in spec.get("prefer", [])]}
     existing = {r["id"]: r for r in all_routines(repo_name) if r.get("agent") or r.get("constellation")}
     for rid, routine in wanted.items():
         old = existing.get(rid)
@@ -783,6 +784,17 @@ def set_active(rid, **info):
     """What a constellation is doing now, for the page: which run of how many, or until when."""
     active_file(rid).parent.mkdir(parents=True, exist_ok=True)
     active_file(rid).write_text(json.dumps(info))
+
+
+def preference(milestones):
+    """The words that tell a session which milestones the owner would like to see move. A
+    preference only: it changes which task is taken first, never whether one is taken."""
+    names = [str(m).strip() for m in milestones or [] if str(m).strip()]
+    if not names:
+        return ""
+    return ("The owner prefers progress on these milestones in this run: " + "; ".join(names) + ". "
+            "This is a preference, not a rule (see \"Preferences\" in the protocol): where the order of work leaves you "
+            "a choice, take what serves one of them first. When they have nothing ready, or they are done, take other work as usual.")
 
 
 def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
@@ -903,7 +915,8 @@ def cmd_run(args):
                 routine = fresh(routine)
                 if routine is None:
                     break
-            worked, failed, paused = run_pass(routine, label=f"run {number} of {total} " if total > 1 else "",
+            worked, failed, paused = run_pass(routine, extra_prompt=preference(routine.get("prefer")),
+                                              label=f"run {number} of {total} " if total > 1 else "",
                                               info={"mode": "start", "run": number, "of": total})
             if failed or paused or not worked or OVER_BUDGET:
                 break
@@ -938,6 +951,9 @@ def cmd_restless(args):
         held = pass_lock(routine["id"], wait=True)
     deadline = dt.datetime.fromisoformat(args.until) if args.until else dt.datetime.now() + dt.timedelta(hours=args.hours)
     extra = f"Goal of this run: {args.goal}. Prefer tasks that serve it." if args.goal else ""
+    # `--prefer` names milestones for this run alone; without it the constellation's own list holds.
+    def preferred(routine):
+        return " ".join(filter(None, [extra, preference(args.prefer or routine.get("prefer"))]))
     cycle, failures = args.cycle, 0
     import atexit
     atexit.register(lambda: active_file(routine["id"]).unlink(missing_ok=True))
@@ -950,7 +966,8 @@ def cmd_restless(args):
             print("the runner was updated: the restless run goes on with the new one", flush=True)
             sys.stdout.flush()
             os.execv(sys.executable, [sys.executable, str(me), "restless", args.constellation, "--repo", repo,
-                                      "--until", deadline.isoformat(), "--goal", args.goal, "--cycle", str(cycle)])
+                                      "--until", deadline.isoformat(), "--goal", args.goal, "--cycle", str(cycle)]
+                     + [part for m in args.prefer for part in ("--prefer", m)])
         cycle += 1
         try:
             current = fresh(routine)
@@ -962,7 +979,7 @@ def cmd_restless(args):
                 print("restless stopped: the constellation is gone from the default branch")
                 return
             routine = current
-            worked, failed, paused = run_pass(routine, extra_prompt=extra, deadline=deadline, label=f"pass {cycle} ",
+            worked, failed, paused = run_pass(routine, extra_prompt=preferred(routine), deadline=deadline, label=f"pass {cycle} ",
                                               info={"mode": "restless", "run": cycle, "until": deadline.isoformat(timespec="seconds"),
                                                     "goal": args.goal})
         if paused:
@@ -1575,6 +1592,8 @@ def main():
     p = sub.add_parser("restless")
     p.add_argument("constellation"); p.add_argument("--hours", type=float)
     p.add_argument("--repo", default=""); p.add_argument("--goal", default="")
+    p.add_argument("--prefer", action="append", default=[], metavar="MILESTONE",
+                   help="a milestone to move first in this run; repeat for more. A preference, not a rule")
     # Set by the runner itself, when it goes on as an updated copy of this file.
     p.add_argument("--until", default="", help=argparse.SUPPRESS); p.add_argument("--cycle", type=int, default=0, help=argparse.SUPPRESS)
     p.set_defaults(fn=cmd_restless)

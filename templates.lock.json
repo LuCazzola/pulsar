@@ -117,7 +117,7 @@
  "0.1.1": {
   "files": {
    "github/workflows/pulsar-owner.yml": "e9c6943781d77fd2",
-   "pulsar/PROTOCOL.md": "ade5e2d3dc01df53",
+   "pulsar/PROTOCOL.md": "95195473de11e7d5",
    "pulsar/RECORD.md": "2f51176a050c02a5",
    "pulsar/RULES.md": "73a0d87a0a2c0a51",
    "pulsar/WRITING.md": "d6fd61d8cc393555",
@@ -130,7 +130,7 @@
    "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
    "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
    "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "5076167938e89378",
+   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
    "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
    "pulsar/hooks/guard.py": "c656dc61af95002a",
    "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
