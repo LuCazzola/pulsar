@@ -10,6 +10,7 @@ The first release from the single repository, `LuCazzola/skills`. The version nu
 
 - Install from the new marketplace: `/plugin marketplace add LuCazzola/skills`, then `/plugin install pulsar@lucazzola`. Remove the plugin installed from the old repository.
 - The plugin meridian is now named azimuth. Pulsar reads the rules, the checks and the label names from `.skills/azimuth/azimuth.toml`. In a repository still set up as meridian, run `/azimuth:init` first: it moves the folder. Until then pulsar works as it does without that plugin.
+- The phone page has the colours of the site, navy and gold, in a light and a dark form. It follows the device. An installed page keeps its old colours until `/pulsar:init` writes the page again.
 - A repository set up before this release updates as before: `/pulsar:init` compares it with every earlier template.
 
 ## Before the single repository
