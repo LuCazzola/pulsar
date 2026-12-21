@@ -143,7 +143,11 @@ the timers still run an older runner.
 With their own GitHub App (`pulsar app`), the agents act as `<app>[bot]`, not as you. Each session
 gets a token of one hour, for this repository alone, with only its role's permissions. GitHub
 itself then refuses a builder that posts `pulsar/review` or pushes to `agents/pulsar/main`, and
-your workflow gives no status to a pull request of the bot. Their commits carry the agent's name.
+your workflow gives no status to a pull request of the bot.
+
+Each session says who it is: its commits and comments name the agent, the constellation, the
+day, the run and the round, such as `pulsar-builder (nightly-dev 2026-12-21 01:00, run 1 of 1,
+round 2)`. With or without an app.
 
 Without an app, every agent acts as your GitHub user, so GitHub cannot tell an agent from you.
 Three things hold them:

@@ -126,6 +126,7 @@ printf 'loop = ["builder", "reviewer"]\nmax_rounds = 3\n' >> .skills/pulsar/cons
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a loop runs its agents again while there is work" '[ "$(echo "$out" | grep -c "^builder")" -eq 3 ] && [ "$(echo "$out" | grep -c "^planner")" -eq 1 ]'
 ok "an agent gets its model and effort" 'grep -qx "claude-opus-5-5" "$TMP/args" && grep -qx "high" "$TMP/args"'
+ok "a session knows its constellation, day, run and round" 'grep -q "This session is .nightly-dev 20[0-9-]* [0-9:]*, run 1 of 1, round 3.: write it in the header line" "$TMP/args"'
 sed -i 's/^loop = .*/loop = ["reviewer", "planner"]/' .skills/pulsar/constellations/nightly-dev.toml && commit -am badloop && git push -q origin main
 ok "sync refuses a loop that is not a run of the agents" '$R sync . 2>&1 | grep -q "loop. must name agents"'
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml && commit -am noloop && git push -q origin main && $R sync . >/dev/null
@@ -246,6 +247,7 @@ git checkout -q .skills/pulsar/config.toml; rm uncommitted.txt; mv "$TMP/bin/cla
 sed -i 's/01:00:00/03:30:00/' .skills/pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
 $R run demo-nightly-dev >/dev/null 2>&1
 ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
+ok "the session's tag is in its record" 'grep -q "\"session\": \"nightly-dev 20[0-9-]* [0-9:]*, run 1 of 1, round 1\"" "$(ls -d "$PULSAR_HOME"/runs/demo-reviewer/*/ | tail -1)meta.json"'
 out="$(flock -n "$PULSAR_HOME/locks/demo-nightly-dev.lock" $R run demo-nightly-dev 2>&1)"; code=$?
 ok "a pass is skipped while its constellation runs" 'echo "$out" | grep -q "skipped, this constellation is already running" && [ "$code" -eq 0 ] && ! echo "$out" | grep -q planner'
 out="$(flock -n "$PULSAR_HOME/locks/demo-builder.lock" $R run demo-nightly-dev 2>&1)"; code=$?
@@ -334,7 +336,7 @@ out="$(STUB_SLEEP=2.5 PULSAR_RENEW_SECONDS=1 SSH_AUTH_SOCK=/tmp/agent.sock GIT_A
 ok "a token left by a killed run of the routine is removed" '[ ! -e "$PULSAR_HOME/runs/demo-app-builder/old/work/.pulsar-run/gh" ]'
 ok "a run as the app succeeds" 'echo "$out" | grep -q "demo-app-builder: success"'
 ok "the session gets the app's token in a gh configuration, never the personal one" 'grep -qx "token=unset" "$TMP/app.env" && grep -q "oauth_token: ghs-read-" "$TMP/app.hosts.1" && grep -q "user: pulsar-acme-demo\[bot\]" "$TMP/app.hosts.1" && grep -q "^dir=.*/work/.pulsar-run/gh$" "$TMP/app.env"'
-ok "commits carry the agent's name and the bot's address" 'grep -qx "author=pulsar-builder <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'
+ok "commits carry the agent's name, the session and the bot's address" 'grep -qx "author=pulsar-builder (by hand 20[0-9-]* [0-9:]*) <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'
 ok "git asks gh, and none of the person's helpers" 'grep -qx "helpers=|!gh auth git-credential|" "$TMP/app.env"'
 ok "the session is told who it is on GitHub" 'grep -q "Your GitHub identity is .pulsar-acme-demo\[bot\]." "$TMP/app.args"'
 ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.ssh\"\]" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\"\]" "$TMP/app.args"'

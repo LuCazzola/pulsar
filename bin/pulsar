@@ -564,9 +564,7 @@ def app_session(repo, url, role, work, env):
                 "DBUS_SESSION_BUS_ADDRESS", "GIT_SSH_COMMAND"):
         env.pop(key, None)
     env["GH_CONFIG_DIR"] = str(folder)
-    agent = env.get("PULSAR_AGENT") or role
-    env.update(GIT_AUTHOR_NAME=f"pulsar-{agent}", GIT_COMMITTER_NAME=f"pulsar-{agent}",
-               GIT_AUTHOR_EMAIL=identity["email"], GIT_COMMITTER_EMAIL=identity["email"])
+    env.update(GIT_AUTHOR_EMAIL=identity["email"], GIT_COMMITTER_EMAIL=identity["email"])
     # git asks gh, and gh reads GH_CONFIG_DIR: the helpers of the person's own git config are
     # dropped for this working copy, so a push never goes out with the owner's credentials.
     owner, name = github_name(url)
@@ -807,9 +805,10 @@ def check_commands(work, config):
     return [str(c) for c in config.get("checks", {}).values() if str(c).strip()]
 
 
-def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
+def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, tag=""):
     """Run one session of a routine and return its record. `by` is the constellation whose
-    run started it; a session started by hand has none."""
+    run started it; a session started by hand has none. `tag` says which session it is
+    (session_tag); a session started by hand is tagged so."""
     rid = routine["id"]
     if pause_flag(routine["repo"]).exists() and not even_paused:
         return {"id": rid, "outcome": "paused"}
@@ -826,7 +825,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     while run_dir.exists():  # two runs within the same second
         run_dir = run_dir.with_name(run_dir.name + "x")
     run_dir.mkdir(parents=True)
-    meta = {"id": rid, "started": started.isoformat(timespec="seconds"), "outcome": "error"}
+    tag = tag or f"by hand {started:%Y-%m-%d %H:%M}"
+    meta = {"id": rid, "started": started.isoformat(timespec="seconds"), "outcome": "error", "session": tag}
     if by:
         meta["by"] = by
 
@@ -901,6 +901,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
             return finish("preflight-failed", summary=f"the agents' GitHub App: {error}")
     else:
         identity, end_app = None, lambda: None
+    # Every commit names the agent and the session: on GitHub, `git log` and a blame lead back
+    # to the constellation, the day, the run and the round, and from there to this run's logs.
+    agent = routine.get("agent") or rid
+    env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = f"pulsar-{agent} ({tag})"
     prompt = routine["prompt"]
     if routine.get("method"):
         prompt += f" Your method is .skills/pulsar/methods/{routine['method']}.md."
@@ -913,6 +917,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
                   "Do not start the task again.")
     if identity:
         prompt += f" Your GitHub identity is `{identity['login']}`."
+    prompt += f" This session is `{tag}`: write it in the header line of each record (`.skills/pulsar/RECORD.md`)."
     command = [
         "claude", "-p", prompt,
         "--permission-mode", "auto",
@@ -1209,6 +1214,15 @@ def preference(milestones):
             "a choice, take what serves one of them first. When they have nothing ready, or they are done, take other work as usual.")
 
 
+def session_tag(constellation, started, info, round_):
+    """Which session this is, in words: the constellation, the start of its run, which run of
+    how many, which round. It goes on every commit and every record of the session, so a change
+    on GitHub leads back to the run that made it (and to its logs, in meta.json)."""
+    run = (f"restless run {info.get('run')}" if info.get("mode") == "restless"
+           else f"run {info.get('run', 1)} of {info.get('of', 1)}")
+    return f"{constellation} {started:%Y-%m-%d %H:%M}, {run}, round {round_}"
+
+
 def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     """One pass of a constellation (on the page: one run): each agent once, in order, one after
     the other. An agent that another constellation runs at this moment is skipped as `busy`.
@@ -1236,7 +1250,8 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
                 OVER_BUDGET[:] = [stop]
                 found_work = False
                 break
-            meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"])
+            meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"],
+                          tag=session_tag(routine.get("constellation") or routine["id"], started, info, rounds))
             first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
             lines.append(f"{step['agent']}: {meta['outcome']}" + (f" ({first_line})" if first_line else ""))
             if meta["outcome"] not in ("paused", "busy"):
