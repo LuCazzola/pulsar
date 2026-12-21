@@ -45,6 +45,7 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |
 | `publish [repo]` | Sends the project state to the page for the phone. |
+| `app [repo] [--save] [--key <file>]` | The agents' own GitHub App: prints GitHub's page for a new app, filled in from the URL, and the steps; `--save` stores its Client ID and key with mode 600, in a person's terminal only, and tests the key, the installation and a token for each role. With an app, it runs the tests. |
 | `tokens [repo] [--save <kind>]` | Prints the token file each role reads, the GitHub page that makes each token (filled in from the URL), when each one ends, and what is wrong. `--save` (agents, review, code or plan) writes one from hidden input with mode 600, in a person's terminal only, and checks it with GitHub. |
 | `waiting [repo]` | Lists the open pull requests and what each waits for: the reviewer, the checks or the owner. |
 | `review <pr> [repo]` | Runs the reviewer once on one pull request, also during a pause. |
@@ -121,6 +122,21 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 **CI/CD.** Agents own it: the planner's first issue in a repository without CI is to set it up. A change to CI or to `[checks]` goes alone in a pull request labelled `ci`, and the reviewer must be given a reason for every loosened check. This is weaker than a human gate; the page marks `ci` pull requests so the human can catch a bad one afterwards.
 
 **Records.** Each session comments on the issues and pull requests it touched, in the `RECORD.md` format, and the runner keeps the session summary locally. There are no journal files in the repository.
+
+## The agents' identity on GitHub
+
+Decision (2026-12-21): one GitHub App for each repository, made by the owner with `pulsar app`. No second GitHub account. Personal tokens stay the fallback for an owner who wants no app.
+
+- **Why.** With personal tokens every agent is the owner on GitHub. The owner's workflow can then tell the owner from an agent only by the branch name, which the agent chooses, and the collection branch cannot be protected. Only the guard, which reads command text, holds those ways shut. With an app, GitHub names the author and the sender, and refuses what a token may not do.
+- **Tokens.** The runner signs a JWT (RS256, `iss` the Client ID, ten minutes at most) with `openssl`, finds the installation on the repository, and asks for a token limited to the repository and the role: `ROLE_PERMISSIONS` in `bin/pulsar`. Only `review` writes commit statuses. No role gets workflow files or administration.
+- **Renewal.** A token ends after an hour and a session can run longer. An environment variable cannot change in a running session, so the token goes in a gh configuration in `.pulsar-run/gh` (`GH_CONFIG_DIR`), and a thread of the runner writes a new one every 45 minutes. The folder is removed when the session ends. `GH_TOKEN` is not set.
+- **git.** The working copy's origin is the repository's https address, and its credential helpers are reset to `gh auth git-credential`, which reads the session's configuration. A rewrite in the owner's git config that would send the push elsewhere (an `insteadOf` to SSH) stops the run: the push would leave with the owner's key.
+- **Names.** Commits carry `pulsar-<agent>` and the bot's address, `<id>+<app>[bot]@users.noreply.github.com`. The prompt tells the session its login.
+- **Hidden from the session.** The sandbox denies reads of `~/.config/pulsar` (the key and the token files) and of `~/.config/gh` (the owner's login). The guard refuses a command that names `GH_CONFIG_DIR`.
+- **Who is the owner.** `[identity] github_app` in `config.toml` names the app. The owner's workflow gives no status to a pull request whose author or sender is `<app>[bot]`. Rule 8 takes issues by the owner and by that bot as work, no other bot's.
+- **The collection branch.** With an app, `init` offers to protect `agents/pulsar/main`: a pull request and `pulsar/review` required, administrators not bound, because the runner brings the default branch in with the owner's login.
+- **What stays on the owner's login.** The runner's own work: sync, the collection branch and its pull request, the page.
+- **Not checked on GitHub yet:** see "Next". The app's flow ran against `tests/fake_github.py` only.
 
 ## Sandbox
 
@@ -274,7 +290,7 @@ docs/design.md
 1. Get bubblewrap working on the development machine, then run a real session with the Bash sandbox on, including `git push` and `gh` with a scoped token.
 2. Update the first repository to 0.1.1 with `/pulsar:init`, and run one night on it: the collection branch, the pull request the runner opens, and the workflow for the owner's pull requests have run in tests only.
 3. The guard reads the text of a command. A check that reads what a command does (the pushed commits, the API call made) would close what text matching cannot.
-4. An identity of the agents' own (a GitHub App or a machine account). Every agent acts as the owner's GitHub user, so the workflow tells the owner from an agent by the branch name, which the agent chooses, and the collection branch cannot be protected without stopping the runner's sync. With an identity of their own, the workflow reads the author of a pull request and branch rules name who may push.
+4. Run the agents' GitHub App for real: an installation token with `gh` and `git push` inside the sandbox, a pull request of the bot that starts the CI, a session longer than an hour, the protection of `agents/pulsar/main` with the owner's sync still passing. All of it ran against a stand-in for GitHub only.
 5. Parallel builders in a sprint.
 6. A precheck that skips a session when its agent has nothing to do, to save subscription usage.
 7. Optional: container isolation; a cloud backend on scheduled tasks.

@@ -115,6 +115,8 @@ folder is not on your PATH, it prints the full path to use instead.
 | `pulsar pause`, `pulsar resume` | Stops and restarts every timer of a repo |
 | `pulsar doctor` | Checks the install item by item |
 | `pulsar verify` | Runs each check command in the sandbox of a run, one line per result |
+| `pulsar app` | Gives the agents a GitHub identity of their own: a link to GitHub's page for a new app, filled in, and the steps. With an app, checks it |
+| `pulsar app --save --key <file>` | Saves the app's Client ID and key, readable by you only, and tests them. Run it in your own terminal |
 | `pulsar tokens` | Prints the token file each role reads, a link to GitHub's page for each token, and when each one ends |
 | `pulsar tokens --save agents` | Saves a token from hidden input, readable by you only, and checks it. Run it in your own terminal; `--save review` for the reviewer's |
 
@@ -138,8 +140,13 @@ the timers still run an older runner.
 
 ## What holds the agents
 
-Every agent acts as your GitHub user, so GitHub cannot tell an agent from you. Three things hold
-them:
+With their own GitHub App (`pulsar app`), the agents act as `<app>[bot]`, not as you. Each session
+gets a token of one hour, for this repository alone, with only its role's permissions. GitHub
+itself then refuses a builder that posts `pulsar/review` or pushes to `agents/pulsar/main`, and
+your workflow gives no status to a pull request of the bot. Their commits carry the agent's name.
+
+Without an app, every agent acts as your GitHub user, so GitHub cannot tell an agent from you.
+Three things hold them:
 
 - **The guard** refuses what a role may not do. It reads the text of a command, so it stops
   drift, not an agent that sets out to get around it. It keeps agents from pulsar's files, the
@@ -159,8 +166,7 @@ Two ways stay open to an agent that gets around the guard:
   An agent can push to it. Your approval of its pull request still stands before your default
   branch.
 
-An identity of the agents' own (a GitHub App or a machine account) would close both. It is not
-built yet.
+The agents' own GitHub App closes both. `/pulsar:init` offers it first.
 
 ## Cost
 

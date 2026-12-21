@@ -28,8 +28,8 @@ The cases:
      write and all branch-protection writes are for the human
   5. in an agent session, any connector (MCP) tool call: a connector acts outside
      every rule here
-  6. in an agent session, a command that names `api.github.com`, `GH_TOKEN` or
-     `GITHUB_TOKEN`, or runs `gh auth token`: GitHub is reached through `gh` and
+  6. in an agent session, a command that names `api.github.com`, `GH_TOKEN`,
+     `GITHUB_TOKEN` or `GH_CONFIG_DIR`, or runs `gh auth token`: GitHub is reached through `gh` and
      `git`, never with the token directly
   7. a merge by the reviewer of a pull request the owner keeps: one into a branch
      of `[merge] owner_branches`, or one that touches a path of `[merge] owner_merges`
@@ -316,7 +316,7 @@ def main():
 def check_raw_api(command, can):
     """The rules above read `gh` and `git` commands. An agent that reached GitHub's API another
     way (curl, a script) would pass them, so an agent session reaches it only through `gh`."""
-    if can and re.search(r"api\.github\.com|GH_TOKEN|GITHUB_TOKEN|\bgh\s+auth\s+token\b", command):
+    if can and re.search(r"api\.github\.com|GH_TOKEN|GITHUB_TOKEN|GH_CONFIG_DIR|\bgh\s+auth\s+token\b", command):
         block("agent sessions reach GitHub only through gh and git, never with the token directly.")
 
 
