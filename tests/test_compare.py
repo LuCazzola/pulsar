@@ -125,6 +125,15 @@ class Compare(unittest.TestCase):
         self.assertIn("verified", config["sandbox"])
         self.assertEqual(json.loads(self.run_compare("--json").stdout)["installed"], "0.1.0")
 
+    def test_after_stamp_a_file_left_old_is_behind_and_never_yours(self):
+        self.next_release()
+        self.run_compare("--stamp")  # nothing applied
+        states, _ = self.states()
+        self.assertEqual(states[".skills/pulsar/PROTOCOL.md"], "behind")
+        self.assertEqual(states["CLAUDE.md (the section `## pulsar`)"], "behind")
+        self.release("0.1.1", {"pulsar/PROTOCOL.md": "v3\n"})
+        self.assertEqual(self.states()[0][".skills/pulsar/PROTOCOL.md"], "update")
+
     def test_the_runner_carries_the_plugin_version(self):
         version = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["version"]
         self.assertIn(f'VERSION = "{version}"', (ROOT / "bin/pulsar").read_text())
