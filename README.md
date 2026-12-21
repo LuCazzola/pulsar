@@ -8,13 +8,13 @@ at intervals so regular that it can serve as a clock.</i>
 </p>
 
 <p align="center">
-<a href="https://lucazzola.github.io/skills/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then merges it." width="860"></a>
+<a href="https://lucazzola.github.io/skills/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then merges it." width="860"></a>
 </p>
 
 Pulsar is a Claude Code plugin. Scheduled agents plan, build, review and merge on your repo, on
 your own machine and your own plan. You write the milestones and answer their questions.
 
-**New here?** [The site](https://lucazzola.github.io/skills/) shows what it does. This page is
+**New here?** [The site](https://lucazzola.github.io/skills/pulsar/) shows what it does. This page is
 the manual.
 
 ## Install
