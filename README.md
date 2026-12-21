@@ -8,20 +8,20 @@ at intervals so regular that it can serve as a clock.</i>
 </p>
 
 <p align="center">
-<a href="https://lucazzola.github.io/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then merges it." width="860"></a>
+<a href="https://lucazzola.github.io/skills/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then merges it." width="860"></a>
 </p>
 
 Pulsar is a Claude Code plugin. Scheduled agents plan, build, review and merge on your repo, on
 your own machine and your own plan. You write the milestones and answer their questions.
 
-**New here?** [The site](https://lucazzola.github.io/pulsar/) shows what it does. This page is
+**New here?** [The site](https://lucazzola.github.io/skills/) shows what it does. This page is
 the manual.
 
 ## Install
 
 ```text
-/plugin marketplace add LuCazzola/pulsar
-/plugin install pulsar@pulsar
+/plugin marketplace add LuCazzola/skills
+/plugin install pulsar@lucazzola
 ```
 
 Then, in the repo the agents will work on:
@@ -133,15 +133,15 @@ tasks large. Set `[budget]` before the first night, or lower the model in an age
 
 Pulsar is one of three plugins. Each works alone, and they use each other when a repo has them.
 
-- [parallax](https://github.com/LuCazzola/parallax): docs that follow the code. Agents start from
+- [parallax](../parallax/README.md): docs that follow the code. Agents start from
   them and keep them current.
-- [azimuth](https://github.com/LuCazzola/azimuth): development rules and tickets. Agents obey
+- [azimuth](../azimuth/README.md): development rules and tickets. Agents obey
   its rules and use its work states.
 
 ## Status
 
 Version 0.1.0. One repo has run it with real timers and a real planner, builder and reviewer
-loop; 0.1.0 carries what that run found, and has not yet run a night itself. Expect faults.
+loop; this version carries what that run found, and has not yet run a night itself. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes. [docs/design.md](docs/design.md) holds the design.
 
 ## Requirements

@@ -2,13 +2,21 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## 0.1.1 (2026-12-21)
+## 0.1.0 (2026-12-21)
+
+The first release from the single repository, `LuCazzola/skills`. The version numbers of the three plugins restart here.
 
 **Changed, and needs a step on update**
 
+- Install from the new marketplace: `/plugin marketplace add LuCazzola/skills`, then `/plugin install pulsar@lucazzola`. Remove the plugin installed from the old repository.
 - The plugin meridian is now named azimuth. Pulsar reads the rules, the checks and the label names from `.skills/azimuth/azimuth.toml`. In a repository still set up as meridian, run `/azimuth:init` first: it moves the folder. Until then pulsar works as it does without that plugin.
+- A repository set up before this release updates as before: `/pulsar:init` compares it with every earlier template.
 
-## 0.1.0 (2026-12-20)
+## Before the single repository
+
+These releases came from the plugin's own repository, under the numbers shown.
+
+### 0.1.0 (2026-12-20)
 
 From the first repository that ran pulsar with real timers and restless runs.
 
@@ -45,6 +53,6 @@ From the first repository that ran pulsar with real timers and restless runs.
 - The page showed a pause without saying that it stops merges.
 - `environment.setup_roles` and the sandbox's cache folders are explained where they are set.
 
-## 0.0.1
+### 0.0.1
 
 The first version.
