@@ -1,3 +1,12 @@
+> [!IMPORTANT]
+> **This plugin moved.** It lives in [LuCazzola/skills](https://github.com/LuCazzola/skills/tree/main/pulsar), with the other two of the set.
+> This repository gets no more updates. Install from the new one:
+>
+> ```
+> /plugin marketplace add LuCazzola/skills
+> /plugin install pulsar@lucazzola
+> ```
+
 <p align="center"><img src="assets/logo.svg" alt="Pulsar logo" width="110"></p>
 
 <h1 align="center">Pulsar</h1>
