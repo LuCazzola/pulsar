@@ -66,7 +66,7 @@ ok "runs in auto mode"              'grep -qx "auto" "$TMP/args"'
 ok "bash sandbox is on"             'grep -q "\"failIfUnavailable\": true" "$TMP/args"'
 ok "runs in a fresh clone"          'grep -q "/runs/demo-builder/.*/work$" "$TMP/cwd" && [ -f "$(cat "$TMP/cwd")/.skills/pulsar/PROTOCOL.md" ]'
 ok "the working copy borrows no objects" '[ ! -s "$(cat "$TMP/cwd")/.git/objects/info/alternates" ] && git -C "$(cat "$TMP/cwd")" log -1 >/dev/null'
-ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PULSAR_CONFIG\"\]" "$TMP/args"'
+ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PULSAR_CONFIG\", \"$PULSAR_HOME\", " "$TMP/args"'
 ok "the sandbox cannot write the guarded files" 'grep -q "\"denyWrite\": \[\"$(cat "$TMP/cwd")/.skills/pulsar/RULES.md\"" "$TMP/args" && grep -q "$(cat "$TMP/cwd")/.skills/pulsar/hooks\"" "$TMP/args" && ! grep -q "denyWrite.*\.githooks" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
 ok "code session runs the setup"    '[ -s "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
@@ -324,24 +324,32 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUB_OUT/app.args"
 { echo "token=${GH_TOKEN:-unset}"; echo "dir=$GH_CONFIG_DIR"; echo "author=$GIT_AUTHOR_NAME <$GIT_AUTHOR_EMAIL>"
-  echo "helpers=$(git config --get-all credential.helper | tr '\n' '|')"; echo "origin=$(git remote get-url origin)"; } > "$STUB_OUT/app.env"
+  echo "helpers=$(git config --get-all credential.helper | tr '\n' '|')"; echo "agent=${SSH_AUTH_SOCK:-unset}${GIT_ASKPASS:-}"; } > "$STUB_OUT/app.env"
 cp "$GH_CONFIG_DIR/hosts.yml" "$STUB_OUT/app.hosts.1"; sleep "${STUB_SLEEP:-0}"; cp "$GH_CONFIG_DIR/hosts.yml" "$STUB_OUT/app.hosts.2"
 echo '{"result":"did the thing","session_id":"abc","total_cost_usd":0.1,"is_error":false}'
 EOF
 chmod +x "$TMP/bin/claude"
-out="$(STUB_SLEEP=2.5 PULSAR_RENEW_SECONDS=1 $R run demo-app-builder 2>&1)"
+mkdir -p "$PULSAR_HOME/runs/demo-app-builder/old/work/.pulsar-run/gh" && echo stale > "$PULSAR_HOME/runs/demo-app-builder/old/work/.pulsar-run/gh/hosts.yml"
+out="$(STUB_SLEEP=2.5 PULSAR_RENEW_SECONDS=1 SSH_AUTH_SOCK=/tmp/agent.sock GIT_ASKPASS=/bin/askpass $R run demo-app-builder 2>&1)"
+ok "a token left by a killed run of the routine is removed" '[ ! -e "$PULSAR_HOME/runs/demo-app-builder/old/work/.pulsar-run/gh" ]'
 ok "a run as the app succeeds" 'echo "$out" | grep -q "demo-app-builder: success"'
 ok "the session gets the app's token in a gh configuration, never the personal one" 'grep -qx "token=unset" "$TMP/app.env" && grep -q "oauth_token: ghs-read-" "$TMP/app.hosts.1" && grep -q "user: pulsar-acme-demo\[bot\]" "$TMP/app.hosts.1" && grep -q "^dir=.*/work/.pulsar-run/gh$" "$TMP/app.env"'
 ok "commits carry the agent's name and the bot's address" 'grep -qx "author=pulsar-builder <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'
 ok "git asks gh, and none of the person's helpers" 'grep -qx "helpers=|!gh auth git-credential|" "$TMP/app.env"'
 ok "the session is told who it is on GitHub" 'grep -q "Your GitHub identity is .pulsar-acme-demo\[bot\]." "$TMP/app.args"'
-ok "the owner's gh login and the key are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"~/.config/gh\"\]" "$TMP/app.args"'
+ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.ssh\"\]" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\"\]" "$TMP/app.args"'
+ok "the file tools cannot read them either" 'grep -q "\"Read(/$PULSAR_CONFIG/\*\*)\"" "$TMP/app.args" && grep -q "\"Read(/$PULSAR_HOME/runs/\*\*/.pulsar-run/gh/\*\*)\"" "$TMP/app.args" && grep -q "\"Read(~/.ssh/\*\*)\"" "$TMP/app.args" && ! grep -q "\"Read(/$PULSAR_HOME/\*\*)\"" "$TMP/app.args"'
+ok "the owner's SSH agent and password prompts are gone" 'grep -qx "agent=unset" "$TMP/app.env"'
 ok "the token is renewed while the session runs" '! cmp -s "$TMP/app.hosts.1" "$TMP/app.hosts.2"'
 ok "the token is gone when the session ends" '[ ! -e "$(sed -n "s/^dir=//p" "$TMP/app.env")" ]'
 printf '[url "git@github.com:acme/"]\n\tpushInsteadOf = https://github.com/acme/\n' >> "$TMP/gitconfig"
 out="$($R run demo-app-builder 2>&1)"
 ok "a run whose push would leave over SSH, with the owner's key, does not start" 'echo "$out" | grep -q "preflight-failed" && grep -q "sends pushes to acme/demo-app to git@github.com:acme/demo-app.git" "$PULSAR_HOME"/runs/demo-app-builder/*/meta.json && ! ls "$PULSAR_HOME"/runs/demo-app-builder/*/work/.pulsar-run/gh/hosts.yml >/dev/null 2>&1'
 printf '[url "%s"]\n\tinsteadOf = https://github.com/acme/demo-app.git\n' "$TMP/demo-app.git" > "$TMP/gitconfig"
+sed -i 's/^bash_sandbox = true/bash_sandbox = false/' .skills/pulsar/config.toml && commit -qam nosandbox && git push -q origin main
+out="$($R run demo-app-builder 2>&1)"
+ok "the app does not run without the Bash sandbox" 'echo "$out" | grep -q "preflight-failed" && grep -q "needs the Bash sandbox" "$PULSAR_HOME"/runs/demo-app-builder/*/meta.json'
+sed -i 's/^bash_sandbox = false/bash_sandbox = true/' .skills/pulsar/config.toml && commit -qam sandbox && git push -q origin main
 touch "$TMP/fake/no-install"
 out="$($R run demo-app-builder 2>&1)"; code=$?
 ok "a run that cannot act as the app does not start" 'echo "$out" | grep -q "preflight-failed" && grep -q "GitHub answered 404" "$PULSAR_HOME"/runs/demo-app-builder/*/meta.json && [ "$code" -ne 0 ]'
@@ -349,11 +357,17 @@ rm "$TMP/fake/no-install"; mv "$TMP/bin/claude.before" "$TMP/bin/claude"; unset 
 
 # The owner's workflow: no status for a pull request that the agents' app opened or changed.
 sed -n '/run: |/,$p' "$ROOT/templates/github/workflows/pulsar-owner.yml" | tail -n +2 | sed 's/^          //' > "$TMP/owner.sh"
-printf '#!/usr/bin/env bash\ncase "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; esac\n' > "$TMP/bin/gh"
+printf '#!/usr/bin/env bash\ncase "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; esac\n' > "$TMP/bin/gh"
+printf 'owner\nowner\n' > "$TMP/owner.commits"
 printf '[identity]\ngithub_app = "pulsar-acme-demo"\n[review]\nscope = "agents"\n' > "$TMP/owner.toml"
 posts() { : > "$TMP/owner.out"; AUTHOR="$1" SENDER="$2" REPO=a/b SHA=x BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null; [ -s "$TMP/owner.out" ]; }
 ok "the owner's pull request gets the status" 'posts owner owner'
 ok "the agents' app gets none, by author or by sender" '! posts "pulsar-acme-demo[bot]" "pulsar-acme-demo[bot]" && ! posts owner "pulsar-acme-demo[bot]"'
 ok "another bot is not the agents'" 'posts "dependabot[bot]" "dependabot[bot]"'
+printf 'owner\npulsar-acme-demo[bot]\n' > "$TMP/owner.commits"
+ok "a later push of the owner does not pass the bot's commits" '! posts owner owner'
+printf 'owner\n' > "$TMP/owner.commits"; touch "$TMP/owner.down"
+ok "without the list of commits, no status" '! posts owner owner'
+rm "$TMP/owner.down"
 rm -f "$TMP/bin/gh"; kill "$FAKE"
 exit $fail

@@ -79,6 +79,9 @@ expect 0 "a person's session keeps its connectors" "$(mcp_event mcp__claude_ai_G
 expect 2 "agent cannot reach the API without gh" "$(bash_event 'curl -X POST https://api.github.com/repos/o/r/statuses/abc -d x')" PULSAR_CAN=code
 expect 2 "agent cannot read the token"    "$(bash_event 'python3 post.py --token $GH_TOKEN')" PULSAR_CAN=code
 expect 2 "agent cannot point gh at another login" "$(bash_event 'GH_CONFIG_DIR=~/.config/gh gh pr merge 3')" PULSAR_CAN=review
+expect 2 "agent cannot ask git for a stored password" "$(bash_event 'printf host=github.com | git -c credential.helper=store credential fill')" PULSAR_CAN=code
+expect 2 "agent cannot log gh in" "$(bash_event 'gh auth login --with-token < t')" PULSAR_CAN=code
+expect 0 "agent may check its gh login" "$(bash_event 'gh auth status')" PULSAR_CAN=code
 expect 2 "agent cannot print the token"   "$(bash_event 'gh auth token')" PULSAR_CAN=plan
 expect 0 "a person may use the API directly" "$(bash_event 'curl https://api.github.com/repos/o/r')"
 expect 0 "agent still uses gh"            "$(bash_event 'gh api repos/o/r/issues/3')" PULSAR_CAN=code

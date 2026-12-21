@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -558,7 +559,9 @@ def app_session(repo, url, role, work, env):
     that stops the renewal. Raises AppError when no token can be had."""
     identity = app_identity(repo)
     folder = work / SCRATCH / "gh"
-    for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
+    # The owner's other ways to GitHub go too: the SSH agent, password prompts, the keyring.
+    for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS",
+                "DBUS_SESSION_BUS_ADDRESS", "GIT_SSH_COMMAND"):
         env.pop(key, None)
     env["GH_CONFIG_DIR"] = str(folder)
     agent = env.get("PULSAR_AGENT") or role
@@ -573,25 +576,31 @@ def app_session(repo, url, role, work, env):
     # A rewrite in the person's git config (`url.<x>.insteadOf`, `pushInsteadOf`) could send the
     # push over SSH, with the owner's key: then the session would not act as the app at all.
     pushed_to = sh("git", "-C", str(work), "remote", "get-url", "--push", "origin", check=False)
+    # A local folder carries no credentials: the tests stand one in for GitHub.
     if not (pushed_to.startswith("https://github.com/") or Path(pushed_to).is_dir()):
         raise AppError(f"your git config sends pushes to {owner}/{name} to {pushed_to}, so they would leave with "
                        "your own credentials: remove that `insteadOf` rewrite for https://github.com/")
     # The token is written last, so a run refused above leaves none on disk.
     write_gh_config(folder, app_token(repo, url, role), identity["login"])
-    stop = threading.Event()
+    stop, writing = threading.Event(), threading.Lock()
 
     def renew():
         while not stop.wait(RENEW_SECONDS):
             try:
-                write_gh_config(folder, app_token(repo, url, role), identity["login"])
+                token = app_token(repo, url, role)
             except AppError:
-                pass  # the old token holds a while; the next try may pass
+                continue  # the old token holds a while; the next try may pass
+            with writing:  # a token asked for while the session ended is never written
+                if stop.is_set():
+                    return
+                write_gh_config(folder, token, identity["login"])
 
     threading.Thread(target=renew, daemon=True).start()
 
     def end():
-        stop.set()
-        shutil.rmtree(folder, ignore_errors=True)
+        with writing:
+            stop.set()
+            shutil.rmtree(folder, ignore_errors=True)
     return identity, end
 
 
@@ -752,10 +761,24 @@ def guarded_paths(work, config):
     return [str(p) for p in found if p.exists()]
 
 
+# What no agent session reads, with any tool: the token files and the app's key, the owner's
+# own credentials, and the runner's state (other sessions' working copies, with their tokens,
+# and the cache clones). A session's own working copy is opened again below.
+def hidden_paths():
+    return [str(SECRETS), str(STATE), "~/.config/gh", "~/.git-credentials", "~/.ssh"]
+
+
 def session_settings(config, work=None):
-    """The `--settings` of an agent session: the Bash sandbox from `[sandbox]`."""
+    """The `--settings` of an agent session: the Bash sandbox from `[sandbox]`, and the same
+    secrets denied to the file-reading tools, which the Bash sandbox does not cover."""
     sandbox = config.get("sandbox", {})
-    settings = {}
+    hidden = hidden_paths()
+    # For the file tools a deny wins over every allow, so the state is denied in parts: the
+    # cache clones and every session's token, not the working copies. `//` starts an absolute
+    # path in a permission rule, `~/` the home folder.
+    rules = [f"/{SECRETS}/**", f"/{STATE}/repos/**", f"/{STATE}/runs/**/{SCRATCH}/gh/**",
+             "~/.config/gh/**", "~/.git-credentials", "~/.ssh/**"]
+    settings = {"permissions": {"deny": [f"{tool}({rule})" for rule in rules for tool in ("Read", "Edit")]}}
     if sandbox.get("bash_sandbox", True):
         settings["sandbox"] = {
             "enabled": True,
@@ -767,8 +790,9 @@ def session_settings(config, work=None):
         filesystem = {setting: sandbox[key] for key, setting in
                       (("allow_write", "allowWrite"), ("deny_read", "denyRead"), ("allow_read", "allowRead"))
                       if sandbox.get(key)}
-        # The token files and the app's key are the runner's: no session reads them.
-        filesystem["denyRead"] = list(dict.fromkeys(filesystem.get("denyRead", []) + [str(SECRETS)]))
+        filesystem["denyRead"] = list(dict.fromkeys(filesystem.get("denyRead", []) + hidden))
+        if work:  # inside the runner's state, the session's own working copy stays readable
+            filesystem["allowRead"] = list(dict.fromkeys(filesystem.get("allowRead", []) + [str(work)]))
         guarded = guarded_paths(work, config) if work else []
         if guarded:
             filesystem["denyWrite"] = guarded
@@ -813,6 +837,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     if resume and not (Path(resume["work"]).is_dir() and resume["attempts"] < MAX_RESUMES):
         resume = None
     session_id = resume["session_id"] if resume else str(uuid.uuid4())
+    # A run killed mid-session can leave its token behind. The lock says no session of this
+    # routine runs now, so any token in its working copies is stale.
+    for old in run_dirs(rid):
+        shutil.rmtree(old / "work" / SCRATCH / "gh", ignore_errors=True)
     work = Path(resume["work"]) if resume else run_dir / "work"
 
     def finish(outcome, **extra):
@@ -862,15 +890,15 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
     settings = session_settings(config, work)
     if has_app(routine["repo"]):
         # The app's token for this role, renewed while the session runs. Nothing falls back to
-        # the owner's login: a run that cannot act as the app does not start.
+        # the owner's login: a run that cannot act as the app does not start. Without the Bash
+        # sandbox a command could read the app's key, so such a run does not start either.
+        if not settings.get("sandbox"):
+            return finish("preflight-failed", summary="the agents' GitHub App needs the Bash sandbox "
+                          "(`[sandbox] bash_sandbox = true`): without it a command can read the app's key")
         try:
             identity, end_app = app_session(routine["repo"], routine["url"], env["PULSAR_CAN"], work, env)
         except (AppError, KeyError, OSError) as error:
             return finish("preflight-failed", summary=f"the agents' GitHub App: {error}")
-        if settings.get("sandbox"):
-            # The owner's gh login stays out of reach; the session's own is in GH_CONFIG_DIR.
-            filesystem = settings["sandbox"]["filesystem"]
-            filesystem["denyRead"] = list(dict.fromkeys(filesystem["denyRead"] + ["~/.config/gh"]))
     else:
         identity, end_app = None, lambda: None
     prompt = routine["prompt"]
@@ -878,13 +906,13 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
         prompt += f" Your method is .skills/pulsar/methods/{routine['method']}.md."
     if routine.get("target"):
         prompt += f" Your target branch is {routine['target']}."
-    if identity:
-        prompt += f" Your GitHub identity is `{identity['login']}`."
     prompt += f"\n\n{extra_prompt}" if extra_prompt else ""
     if resume:
         prompt = ("This session was cut off before it finished, and it now continues in the same working copy. "
                   "Run `git status` and check what is already pushed, then go on from where you stopped. "
                   "Do not start the task again.")
+    if identity:
+        prompt += f" Your GitHub identity is `{identity['login']}`."
     command = [
         "claude", "-p", prompt,
         "--permission-mode", "auto",
@@ -2104,7 +2132,10 @@ def cmd_doctor(args):
         for ok, item, detail in app_checks(repo, url):
             say(ok, item, detail)
         owner, name = github_name(url)
-        rewritten = sh("git", "ls-remote", "--get-url", f"https://github.com/{owner}/{name}.git", check=False)
+        with tempfile.TemporaryDirectory() as probe:  # where git would push, after insteadOf and pushInsteadOf
+            sh("git", "init", "-q", probe)
+            sh("git", "-C", probe, "remote", "add", "origin", f"https://github.com/{owner}/{name}.git")
+            rewritten = sh("git", "-C", probe, "remote", "get-url", "--push", "origin", check=False)
         say(rewritten.startswith("https://github.com/"), "the agents push over https, as the app",
             "" if rewritten.startswith("https://github.com/") else f"your git config rewrites https://github.com/ to "
             f"{rewritten}, so a push would leave with your own credentials and runs refuse to start: remove that `insteadOf`")
@@ -2239,7 +2270,8 @@ def cmd_verify(args):
     checkout = Path(args.path).resolve()
     url = sh("git", "remote", "get-url", "origin", cwd=checkout)
     repo = repo_slug(url)
-    folder = Path(tempfile.mkdtemp(prefix="pulsar-verify-"))
+    (STATE / "verify").mkdir(parents=True, exist_ok=True)  # inside the state, as a run is
+    folder = Path(tempfile.mkdtemp(prefix="pulsar-verify-", dir=STATE / "verify"))
     work = folder / "work"
     try:
         # The checkout as it is now: its commits, then the files changed or added since.
@@ -2336,6 +2368,8 @@ def main():
     p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_review)
     p = sub.add_parser("approve"); p.add_argument("pr", type=int); p.set_defaults(fn=cmd_approve)
     args = parser.parse_args()
+    # systemd stops a run with SIGTERM: as an exit, so cleanup (the app's token) still runs.
+    signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
     args.fn(args)
 
 
