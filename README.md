@@ -54,7 +54,7 @@ No agent is scheduled before the sandbox is verified.
 5. **Answer.** When only you can decide, the agent asks on the issue and takes other work. Answer
    there, on GitHub.
 
-In a hurry: `/pulsar:restless nightly-dev for 8 hours` runs the team without pause.
+In a hurry: `/pulsar:restless nightly-dev 8 "prefer the login milestone"` runs the team for 8 hours without pause. The text in quotes is optional: a goal, or the milestones you want to move first.
 
 ## The files you own
 
