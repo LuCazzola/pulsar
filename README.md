@@ -189,9 +189,9 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 ## Status
 
 Version 0.1.2. One repo has run pulsar with real timers and a real planner, builder and reviewer
-loop. This version carries what that run found. Its new parts have passed their tests and no real
-night yet: the collection branch `agents/pulsar/main`, the workflow for your own pull requests,
-the guard that leaves your sessions alone, and preferred milestones. Expect faults.
+loop. This version carries what its update to 0.1.1 found, the agents' own GitHub App, and a
+sandbox that keeps every secret from the sessions. Its new parts have passed their tests and no
+real night yet: the app ran against a stand-in for GitHub only. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes. [docs/design.md](docs/design.md) holds the design.
 
 ## Requirements
