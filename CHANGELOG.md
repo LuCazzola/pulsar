@@ -17,6 +17,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `/pulsar:init` writes `[ci]` from `pulsar verify`, and, when the checks take more than 10 minutes, proposes the builder's and the reviewer's `max_minutes` and `max_tasks` for that time.
 - No comment in the files that pulsar installs is longer than three lines (azimuth's rule D3): the guard's list of the siblings' files, and the head of `pulsar-owner.yml`. Take both in the update.
 - `pulsar sync` no longer warns of missing token files when the agents have their GitHub App.
+- On a phone, the head of the page `<repo>:Pulsar` follows the light and dark theme. It stayed navy in the light theme. `/pulsar:init` publishes the page again in the update.
 - `pulsar doctor` says that `[identity] github_app` is missing on the default branch, and that the line passes once the pull request of `/pulsar:init` merges. `/pulsar:init` names such lines apart from the real faults.
 
 ## 0.1.6 (2026-12-21)
