@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## Unreleased
+
+**Fixed**
+
+- `pulsar app` says which step is missing when the app is not installed on the repository, instead of GitHub's bare 404.
+- `pulsar app` and `pulsar tokens` read the remote's URL as written in the repository. A `url.<base>.insteadOf` rule in the git configuration no longer hides the GitHub name.
+
 ## 0.1.4 (2026-12-21)
 
 Faults found while the first repository made its GitHub App.

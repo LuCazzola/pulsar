@@ -1837,7 +1837,14 @@ def app_checks(repo, url):
         extra = sorted(set(app.get("permissions") or {}) & {"workflows", "administration"})
         out.append((not extra, "the app cannot change workflow files or settings",
                     "" if not extra else f"it has {', '.join(extra)}: take them away in the app's settings"))
-        installation = github_call(f"/repos/{owner}/{name}/installation", jwt)
+        try:
+            installation = github_call(f"/repos/{owner}/{name}/installation", jwt)
+        except AppError as error:
+            if " 404 " not in f" {error} ":
+                raise
+            return out + [(False, f"installed on {owner}/{name}",
+                           "not yet. On the app's page on GitHub press \"Install App\", then \"Install\", choose "
+                           f"\"Only select repositories\" and {owner}/{name}. Then run `pulsar app` again")]
         out.append((True, f"installed on {owner}/{name}",
                     "on all repositories of the account; each token is still for this one alone"
                     if installation.get("repository_selection") == "all" else ""))
@@ -1966,7 +1973,8 @@ def cmd_app(args):
 
 
 def repo_url(repo):
-    here = sh("git", "remote", "get-url", "origin", check=False)
+    # The URL as written, not as `insteadOf` rewrites it: the app and the tokens need the GitHub name.
+    here = sh("git", "config", "--get", "remote.origin.url", check=False)
     if here and repo_slug(here) == repo:
         return here
     routines = all_routines(repo)

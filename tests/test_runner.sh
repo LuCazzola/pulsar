@@ -355,6 +355,8 @@ sed -i 's/^bash_sandbox = false/bash_sandbox = true/' .skills/pulsar/config.toml
 touch "$TMP/fake/no-install"
 out="$($R run demo-app-builder 2>&1)"; code=$?
 ok "a run that cannot act as the app does not start" 'echo "$out" | grep -q "preflight-failed" && grep -q "GitHub answered 404" "$PULSAR_HOME"/runs/demo-app-builder/*/meta.json && [ "$code" -ne 0 ]'
+out="$($R app demo-app 2>&1)"
+ok "an app not installed on the repo says which step is missing" 'echo "$out" | grep -q "FAIL  installed on acme/demo-app: not yet. On the app.s page on GitHub press \"Install App\""'
 rm "$TMP/fake/no-install"; mv "$TMP/bin/claude.before" "$TMP/bin/claude"; unset GIT_CONFIG_GLOBAL
 
 # The owner's workflow: no status for a pull request that the agents' app opened or changed.
