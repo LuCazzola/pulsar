@@ -115,7 +115,8 @@ folder is not on your PATH, it prints the full path to use instead.
 | `pulsar pause`, `pulsar resume` | Stops and restarts every timer of a repo |
 | `pulsar doctor` | Checks the install item by item |
 | `pulsar verify` | Runs each check command in the sandbox of a run, one line per result |
-| `pulsar tokens` | Prints the token file each role reads |
+| `pulsar tokens` | Prints the token file each role reads, a link to GitHub's page for each token, and when each one ends |
+| `pulsar tokens --save agents` | Saves a token from hidden input, readable by you only, and checks it. Run it in your own terminal; `--save review` for the reviewer's |
 
 ## After a plugin update
 
@@ -134,6 +135,29 @@ the timers still run an older runner.
   plan, or a block outside the repo. `pulsar logs <id>` has the detail.
 - **An agent did something you do not want.** `/pulsar:pause`, then change the agent's file or
   add a rule. Nothing reaches the default branch without a pull request, so it can be reverted.
+
+## What holds the agents
+
+Every agent acts as your GitHub user, so GitHub cannot tell an agent from you. Three things hold
+them:
+
+- **The guard** refuses what a role may not do. It reads the text of a command, so it stops
+  drift, not an agent that sets out to get around it.
+- **The tokens.** Only the reviewer's token can post `pulsar/review`. A builder cannot pass its
+  own review with the token it holds.
+- **Branch protection** on your default branch. Nothing reaches it without a pull request.
+
+Two ways stay open to an agent that gets around the guard:
+
+- With `[review] scope = "agents"`, the workflow passes every pull request whose branch is not
+  under `agents/pulsar/`. An agent that pushes a branch with another name gets the status. Only
+  the guard holds this way shut.
+- `agents/pulsar/main` has no branch protection, because the runner pushes to it at each sync.
+  An agent can push to it. Your approval of its pull request still stands before your default
+  branch.
+
+An identity of the agents' own (a GitHub App or a machine account) would close both. It is not
+built yet.
 
 ## Cost
 

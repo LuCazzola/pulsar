@@ -348,6 +348,7 @@ function h(tag, attrs, ...children) {
 }
 const fill = (id, ...children) => document.getElementById(id).replaceChildren(...children.flat());
 const when = iso => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+const day = date => new Date(date + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const link = (url, text) => typeof url === "string" && url.startsWith("https://")
   ? h("a", { href: url }, text) : h("span", {}, text);
 
@@ -521,7 +522,13 @@ function render(state) {
   // Pull requests nothing moves but a person: approved and kept for the owner, or waiting for
   // the reviewer while the agents are paused.
   const forOwner = pulls.filter(p => p.waits === "owner"), forReview = pulls.filter(p => p.waits === "review");
-  const asks = human.length + forOwner.length;
+  // A token that does not work, or ends within two weeks, waits for the owner too: without it the agents stop.
+  const tokens = state.tokens || [];
+  const daysLeft = t => t.ends ? Math.ceil((new Date(t.ends + "T00:00:00") - Date.now()) / 864e5) : null;
+  const tokenText = t => !t.reads ? "does not work" : !t.ends ? "never ends" : daysLeft(t) < 0 ? "ended on " + day(t.ends)
+    : "ends on " + day(t.ends) + (daysLeft(t) <= 14 ? `, in ${daysLeft(t)} ${daysLeft(t) === 1 ? "day" : "days"}` : "");
+  const tokenDue = tokens.filter(t => !t.reads || (daysLeft(t) !== null && daysLeft(t) <= 14));
+  const asks = human.length + forOwner.length + tokenDue.length;
 
   // Hero: the logo and one status.
   mark(state);
@@ -550,7 +557,9 @@ function render(state) {
     asks
       ? h("section", { class: "ask" }, h("div", { class: "asktitle" }, asks === 1 ? "One thing waits for you" : `${asks} things wait for you`),
           human.map(i => waiting(i, "Answer on GitHub →")),
-          forOwner.map(p => waiting(p, "Approved. Merge on GitHub →")))
+          forOwner.map(p => waiting(p, "Approved. Merge on GitHub →")),
+          tokenDue.map(t => h("div", { class: "question" }, h("span", { class: "badge" }, "token"), h("div", { class: "what" }, `The token for ${t.who} ${tokenText(t)}.`,
+            h("p", { class: "detail" }, "Make a new one. On the machine that runs the agents: ", h("code", {}, "pulsar tokens"))))))
       : h("section", { class: "calm" }, icon("check"), "Nothing waits for you."),
     state.paused && forReview.length
       ? h("section", { class: "ask hold" }, h("div", { class: "asktitle" }, forReview.length === 1 ? "Paused: one pull request cannot merge" : `Paused: ${forReview.length} pull requests cannot merge`),
@@ -686,6 +695,9 @@ function render(state) {
       "A constellation is a team of agents. A timer starts it, each agent starts when the one before it ends, and the work merges into one branch. A green dot: the timer is on. A dot that beats: at work now. Tap an agent to see its setup."),
     off.length ? block("", "By hand only", off.length, h("div", { class: "body stack" }, off.map(flow)),
       "These have no timer, or their timer is off: the hollow dot. A person starts one, for a single run or for a restless run of some hours.") : null,
+    tokens.length ? block("", "Tokens", tokens.length, h("div", { class: "body stack" }, tokens.map(t => h("div", { class: "task plain" }, h("span", { class: "what" }, t.who),
+        h("span", { class: "tag " + (!t.reads || daysLeft(t) < 0 ? "bad" : daysLeft(t) !== null && daysLeft(t) <= 14 ? "warn" : "") }, tokenText(t))))),
+      "The GitHub tokens the agents use, and when each one ends. Only the reviewer's token can post the status that lets a pull request merge.") : null,
     block("", "Runs", 0, passes.length
       ? h("div", { class: "body" }, h("div", { class: "timeline" }, passes.slice(0, allRuns ? 8 : 3).map((r, k) => { const e = entry(r);
             if (entering.runs && k >= 3) { e.classList.add("enter"); e.style.setProperty("--i", k - 3); } return e; })),

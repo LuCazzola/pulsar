@@ -28,6 +28,12 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `init` fills the files first and installs the guard's hook last, so the guard does not ask for a yes on each file of the setup.
 - The runner makes the collection branch only when the default branch has pulsar files of 0.1.1 or later. Before that merge, the agents merge into the default branch as the old files say.
 - A session opened in a repository with pulsar says in one line when the timers run an older runner than the plugin.
+- `pulsar tokens` gives a link to GitHub's page for each token, filled in with a name (`<repo>-pulsar-agents`, `<repo>-pulsar-review`), an end in 90 days and the permissions, and the steps in order. The user had to find out alone what to make, and where.
+- `pulsar tokens --save agents|review` writes a token file from hidden input, with mode 600, and refuses to run in a Claude session, so a token never goes through the chat. Then it asks GitHub whether the token reads the repository, when it ends, and whether it can post a commit status: the token for every role must not, the reviewer's must.
+- A missing token for the reviewer alone is a FAIL in `pulsar doctor`, no longer a note: with one token for every role, a builder holds the token the reviewer approves with. `doctor` has one line for each token: whether it works, when it ends, whether it posts a commit status where it must not.
+- The page shows when each token ends, in Agents. A token that does not work, or ends within two weeks, waits for you on Today.
+- The setup tells a user on a machine with no screen (SSH) how to finish `gh auth refresh`: the device page on another device, and the code from the terminal.
+- The README says what holds the agents, and the two ways that stay open while every agent acts as your GitHub user.
 
 ## 0.1.1 (2026-12-21)
 

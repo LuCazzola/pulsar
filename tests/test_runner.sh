@@ -52,7 +52,9 @@ ok "tokens names the file the runner reads" '$R tokens | head -1 | grep -q "^$PU
 mkdir -p "$PULSAR_CONFIG" && echo "GH_TOKEN=x" > "$PULSAR_CONFIG/demo.env" && chmod 644 "$PULSAR_CONFIG/demo.env"
 ok "a token file others can read is a problem" '$R tokens | grep -q "can be read by other users"'
 chmod 600 "$PULSAR_CONFIG/demo.env"
-ok "a private token file passes"    '$R tokens >/dev/null && [ -z "$($R sync . 2>&1 >/dev/null)" ]'
+ok "a missing reviewer token is a problem" '$R tokens | grep -q "problem: no token for the reviewer alone"'
+(umask 077; echo "GH_TOKEN=y" > "$PULSAR_CONFIG/demo.review.env")
+ok "private token files pass"       '$R tokens >/dev/null && [ -z "$($R sync . 2>&1 >/dev/null)" ]'
 rm -r "$PULSAR_CONFIG"
 ok "second sync is unchanged"       '$R sync . 2>&1 | grep -q "unchanged .*demo-builder"'
 
@@ -212,6 +214,7 @@ out="$($R doctor . --plugin "$ROOT/bin/pulsar" 2>&1)"; code=$?
 ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  the guard sees file edits, commands and connector tools" && echo "$out" | grep -q "^pass  timers in step"'
 ok "doctor names the missing workflow for the owner's pull requests" 'echo "$out" | grep -q "^FAIL  the owner.s pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch"'
 ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  token files: no token file for code sessions" && echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
+ok "doctor fails a missing reviewer token" 'echo "$out" | grep -q "^FAIL  a token for the reviewer alone: .*pulsar tokens"'
 ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
 sed -i 's|^# allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
 ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no tool folder is opened to sessions: ~/.local/share/uv: .*uv/python, and only that"'
@@ -266,4 +269,20 @@ ok "files older than 0.1.1 get no collection branch" '[ -z "$(git ls-remote orig
 sed -i 's/^version = .*/version = "0.1.1"/' .skills/pulsar/config.toml && commit -am update && git push -q origin main
 $R sync . >/dev/null 2>&1
 ok "the merged update makes it" '[ -n "$(git ls-remote origin refs/heads/agents/pulsar/main)" ]'
+# Tokens: links filled in for the repository, and a file written from hidden input.
+cd "$TMP" && git init -q tok && cd tok && git remote add origin https://github.com/acme/Demo-Repo.git
+out="$($R tokens)"
+ok "tokens gives the page for each token, named after the repository" 'echo "$out" | grep -q "new?name=demo-repo-pulsar-agents&.*target_name=acme&expires_in=90&contents=write&issues=write&pull_requests=write$" && echo "$out" | grep -q "name=demo-repo-pulsar-review&.*&statuses=write$" && echo "$out" | grep -q "Only select repositories\", then acme/Demo-Repo"'
+git remote set-url origin https://github.com/acme/a-very-long-repository-name-for-the-limit.git
+ok "a token name stays within 40 characters" '$R tokens | grep -o "name=[^&]*" | sed "s/name=//" | awk "length > 40 {bad=1} END {exit bad}"'
+git remote set-url origin https://github.com/acme/Demo-Repo.git
+ok "save refuses inside a Claude session" '! (echo t | CLAUDECODE=1 $R tokens --save review 2>&1) | grep -q saved && [ ! -e "$PULSAR_CONFIG/demo-repo.review.env" ]'
+printf '#!/usr/bin/env bash\ncase "$*" in *statuses*) echo "gh: No commit found for SHA (HTTP $STATUS_ANSWER)" >&2; exit 1;; *-i*) printf "HTTP/2.0 200 OK\\nGithub-Authentication-Token-Expiration: 2027-03-01 10:00:00 UTC\\n\\n{}\\n";; esac\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
+out="$(echo tok-1 | env -u CLAUDECODE STATUS_ANSWER=403 $R tokens --save agents)"; code=$?
+ok "save writes a private file and checks the token" '[ "$(stat -c %a "$PULSAR_CONFIG/demo-repo.env")" = 600 ] && grep -qx "GH_TOKEN=tok-1" "$PULSAR_CONFIG/demo-repo.env" && echo "$out" | grep -q "ends: 2027-03-01" && echo "$out" | grep -q "posts a commit status: no" && [ "$code" -eq 0 ]'
+out="$(echo tok-2 | env -u CLAUDECODE STATUS_ANSWER=422 $R tokens --save agents)"; code=$?
+ok "the token for every role must not post a commit status" 'echo "$out" | grep -q "problem: it can post a commit status" && [ "$code" -ne 0 ]'
+out="$(echo tok-3 | env -u CLAUDECODE STATUS_ANSWER=403 $R tokens --save review)"; code=$?
+ok "the reviewer's token must post one" 'echo "$out" | grep -q "problem: it cannot post a commit status" && [ "$code" -ne 0 ]'
+rm -f "$TMP/bin/gh"
 exit $fail

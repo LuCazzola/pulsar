@@ -45,7 +45,7 @@ Native alternatives were checked and set aside: cloud scheduled tasks run on Ant
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |
 | `publish [repo]` | Sends the project state to the page for the phone. |
-| `tokens [repo]` | Prints the token file each role reads, and what is missing or not private. |
+| `tokens [repo] [--save <kind>]` | Prints the token file each role reads, the GitHub page that makes each token (filled in from the URL), when each one ends, and what is wrong. `--save` (agents, review, code or plan) writes one from hidden input with mode 600, in a person's terminal only, and checks it with GitHub. |
 | `waiting [repo]` | Lists the open pull requests and what each waits for: the reviewer, the checks or the owner. |
 | `review <pr> [repo]` | Runs the reviewer once on one pull request, also during a pause. |
 | `doctor [path]` | Checks an install item by item: runner, tools, tokens, sandbox, guard matcher, branch protection, labels, timers, the page's state. |
@@ -272,9 +272,10 @@ docs/design.md
 1. Get bubblewrap working on the development machine, then run a real session with the Bash sandbox on, including `git push` and `gh` with a scoped token.
 2. Update the first repository to 0.1.1 with `/pulsar:init`, and run one night on it: the collection branch, the pull request the runner opens, and the workflow for the owner's pull requests have run in tests only.
 3. The guard reads the text of a command. A check that reads what a command does (the pushed commits, the API call made) would close what text matching cannot.
-4. Parallel builders in a sprint.
-5. A precheck that skips a session when its agent has nothing to do, to save subscription usage.
-6. Optional: container isolation; a cloud backend on scheduled tasks.
+4. An identity of the agents' own (a GitHub App or a machine account). Every agent acts as the owner's GitHub user, so the workflow tells the owner from an agent by the branch name, which the agent chooses, and the collection branch cannot be protected without stopping the runner's sync. With an identity of their own, the workflow reads the author of a pull request and branch rules name who may push.
+5. Parallel builders in a sprint.
+6. A precheck that skips a session when its agent has nothing to do, to save subscription usage.
+7. Optional: container isolation; a cloud backend on scheduled tasks.
 
 ## Platform facts
 

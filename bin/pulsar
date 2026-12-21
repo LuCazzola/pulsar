@@ -330,6 +330,95 @@ def token_problems(repo, role=None):
     return list(dict.fromkeys(problems))
 
 
+# The token for every role posts no commit status: only the reviewer's own token posts
+# `pulsar/review`, so a builder cannot pass its own review with the token it holds.
+TOKEN_KINDS = {"agents": "every role", "code": "code sessions", "plan": "plan sessions", "review": "the reviewer"}
+
+
+def token_file(repo, kind):
+    return token_files(repo, "code")[0] if kind == "agents" else token_files(repo, kind)[1]
+
+
+def github_name(url):
+    """(owner, name) of a GitHub remote, or ("", "") for another host."""
+    match = re.search(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/*$", url or "")
+    return match.groups() if match else ("", "")
+
+
+def token_page(owner, name, kind):
+    """GitHub's page for a new fine-grained token, filled in from the URL: a name that says
+    whose token it is (40 characters at most), 90 days, the permissions. GitHub takes no
+    parameter for the repository, so the person picks it on the page."""
+    title = f"{slug(name)[:40 - len(f'-pulsar-{kind}')].rstrip('-')}-pulsar-{kind}"
+    about = "pulsar+reviewer" if kind == "review" else f"pulsar+{kind}"
+    perms = "contents=write&issues=write&pull_requests=write" + ("&statuses=write" if kind == "review" else "")
+    return (f"https://github.com/settings/personal-access-tokens/new?name={title}&description={about}"
+            f"&target_name={owner}&expires_in=90&{perms}")
+
+
+def token_value(path):
+    for line in path.read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() in ("GH_TOKEN", "GITHUB_TOKEN") and value.strip():
+            return value.strip().strip("\"'")
+    return ""
+
+
+def token_check(owner, name, token, probe=True):
+    """What GitHub says of a token; nothing changes. `reads`: it reads the repository. `ends`:
+    the day it ends, "" when it never does. `statuses`: whether it may post a commit status,
+    None when unclear or not probed. The probe posts to a commit that does not exist: GitHub
+    answers 422 to a token that may post one, 403 or 404 to a token that may not."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")}
+    env["GH_TOKEN"] = token
+    read = subprocess.run(["gh", "api", "-i", f"repos/{owner}/{name}"], env=env, capture_output=True, text=True)
+    out = {"reads": read.returncode == 0, "ends": "", "statuses": None, "error": ""}
+    if read.returncode != 0:
+        out["error"] = ((read.stderr.strip() or read.stdout.strip()).splitlines() or ["no answer"])[-1][:160]
+    for line in read.stdout.splitlines():
+        if not line.strip():
+            break  # the headers end at the first empty line
+        if line.lower().startswith("github-authentication-token-expiration:"):
+            out["ends"] = line.split(":", 1)[1].strip()[:10]
+    if out["reads"] and probe:
+        post = subprocess.run(["gh", "api", "-X", "POST", f"repos/{owner}/{name}/statuses/{'0' * 40}",
+                               "-f", "state=success", "-f", "context=pulsar/probe"], env=env, capture_output=True, text=True)
+        answer = post.stderr + post.stdout
+        out["statuses"] = True if "HTTP 422" in answer else False if re.search(r"HTTP 40[34]", answer) else None
+    return out
+
+
+def days_left(ends):
+    try:
+        return (dt.date.fromisoformat(ends) - dt.date.today()).days
+    except ValueError:
+        return None
+
+
+def token_states(repo, url, probe=True):
+    """One entry for each token file of a repository: the kind, who reads it, what GitHub says."""
+    owner, name = github_name(url)
+    if not owner or not shutil.which("gh"):
+        return []
+    return [dict(token_check(owner, name, token_value(token_file(repo, kind)), probe), kind=kind, who=who)
+            for kind, who in TOKEN_KINDS.items() if token_file(repo, kind).is_file()]
+
+
+def token_faults(state):
+    """What is wrong with one entry of token_states, one line each."""
+    faults = [] if state["reads"] else [f"it cannot read the repository: {state['error']}"]
+    if state["kind"] == "review" and state["statuses"] is False:
+        faults.append("it cannot post a commit status, so the reviewer cannot pass a pull request: "
+                      "make it again with Commit statuses: Read and write")
+    if state["kind"] != "review" and state["statuses"] is True:
+        faults.append("it can post a commit status, so an agent with it can pass its own review: "
+                      "make it again without Commit statuses")
+    left = days_left(state["ends"])
+    if left is not None and left < 0:
+        faults.append(f"it ended on {state['ends']}")
+    return faults
+
+
 def run_dirs(rid):
     return sorted(p for p in (STATE / "runs" / rid).glob("*") if p.is_dir())
 
@@ -1377,6 +1466,8 @@ def publish_state(repo):
         if not report.get("sheet"):
             return "off"
         state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        # When each token ends, so the phone shows it before the agents stop. No file path leaves the machine.
+        state["tokens"] = [{k: t[k] for k in ("who", "ends", "reads")} for t in token_states(repo, routines[0]["url"], probe=False)]
         for routine in state["routines"]:
             routine.pop("url", None); routine.pop("prompt", None)
         to_sheet(repo, report["sheet"], state)
@@ -1388,13 +1479,76 @@ def publish_state(repo):
 def cmd_tokens(args):
     """The names are the runner's, so the file a person creates is the file a session reads."""
     repo = args.repo or repo_here()
-    print(f"{token_files(repo, 'code')[0]}    every role, unless a role has its own file")
-    for role in ROLES:
-        print(f"{token_files(repo, role)[1]}    {role} sessions only (optional)")
+    url = repo_url(repo)
+    if args.save:
+        sys.exit(save_token(repo, args.save, url))
+    print(f"{token_file(repo, 'agents')}    every role, unless a role has its own file")
+    print(f"{token_file(repo, 'review')}    the reviewer (needed: the only token that posts {REVIEW})")
+    for role in ("code", "plan"):
+        print(f"{token_file(repo, role)}    {role} sessions only (optional)")
+    owner, name = github_name(url)
+    if owner:
+        print(f"\nMake the two tokens on GitHub, about a minute each:\n"
+              f"1. Open this link. It fills in the name, the end (90 days) and the permissions:\n"
+              f"   {token_page(owner, name, 'agents')}\n"
+              f"2. Under \"Repository access\", choose \"Only select repositories\", then {owner}/{name}.\n"
+              f"3. Press \"Generate token\" and copy the token.\n"
+              f"4. In your own terminal, not in a Claude session, run `pulsar tokens --save agents` and paste it. "
+              f"The input is hidden.\n"
+              f"Then the same for the reviewer, with `--save review`:\n"
+              f"   {token_page(owner, name, 'review')}")
     problems = token_problems(repo)
+    if not token_file(repo, "review").is_file():
+        problems.append(f"no token for the reviewer alone: {token_file(repo, 'review')} is missing")
+    for state in token_states(repo, url):
+        left = days_left(state["ends"])
+        print(f"{state['who']}: " + (f"ends on {state['ends']}" + (f", in {left} days" if left is not None and 0 <= left <= 14 else "")
+                                     if state["ends"] else "never ends"))
+        problems += [f"the token for {state['who']}: {fault}" for fault in token_faults(state)]
     for problem in problems:
         print(f"problem: {problem}")
     sys.exit(1 if problems else 0)
+
+
+def repo_url(repo):
+    here = sh("git", "remote", "get-url", "origin", check=False)
+    if here and repo_slug(here) == repo:
+        return here
+    routines = all_routines(repo)
+    return routines[0]["url"] if routines else ""
+
+
+def save_token(repo, kind, url):
+    """Write a token file with mode 600 from hidden input, then ask GitHub about the token.
+    Only in a person's terminal: a token typed into a Claude session goes through the chat."""
+    if os.environ.get("CLAUDECODE"):
+        die("run `pulsar tokens --save` in your own terminal, not in a Claude session: a token must never pass through the chat")
+    path = token_file(repo, kind)
+    if sys.stdin.isatty():
+        import getpass
+        token = getpass.getpass(f"Paste the token for {TOKEN_KINDS[kind]} (the input is hidden): ").strip()
+    else:
+        token = sys.stdin.readline().strip()
+    if not token:
+        die("no token given; nothing was written")
+    SECRETS.mkdir(parents=True, exist_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+        handle.write(f"GH_TOKEN={token}\n")
+    os.chmod(path, 0o600)
+    print(f"saved {path}, readable by you only")
+    owner, name = github_name(url)
+    if not owner or not shutil.which("gh"):
+        print("not checked: no GitHub repository or no `gh` here")
+        return 0
+    state = dict(token_check(owner, name, token), kind=kind)
+    print(f"reads {owner}/{name}: " + ("yes" if state["reads"] else "no"))
+    print("ends: " + (state["ends"] or "never"))
+    if state["reads"]:
+        print("posts a commit status: " + {True: "yes", False: "no", None: "not known"}[state["statuses"]])
+    faults = token_faults(state)
+    for fault in faults:
+        print(f"problem: {fault}")
+    return 1 if faults else 0
 
 
 def cmd_waiting(args):
@@ -1554,9 +1708,15 @@ def cmd_doctor(args):
     # The token files
     problems = token_problems(repo)
     say(not problems, "token files", "; ".join(problems) if problems else f"{token_files(repo, 'code')[0]} and role files are private")
-    own = token_files(repo, "review")[1].is_file()
-    say(True if own else None, "a token for the reviewer alone",
-        "" if own else f"every role reads one token; put the one with commit statuses in {token_files(repo, 'review')[1]}")
+    own = token_file(repo, "review").is_file()
+    say(own, "a token for the reviewer alone",
+        "" if own else f"every role reads one token, and with it a builder can post {REVIEW}: "
+        "`pulsar tokens` gives the links and the steps")
+    for state in token_states(repo, url):
+        faults, left = token_faults(state), days_left(state["ends"])
+        ends = f"ends on {state['ends']}" if state["ends"] else "never ends"
+        say(False if faults else None if left is not None and left <= 14 else True,
+            f"the token for {state['who']}", "; ".join(faults) or ends + ("; make a new one: `pulsar tokens`" if left is not None and left <= 14 else ""))
     # The files on the default branch
     base = base_clone(repo, url)
     try:
@@ -1736,7 +1896,9 @@ def main():
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
     p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
-    p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_tokens)
+    p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default="")
+    p.add_argument("--save", choices=sorted(TOKEN_KINDS), help="write a token file from hidden input, in your own terminal")
+    p.set_defaults(fn=cmd_tokens)
     p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_waiting)
     p = sub.add_parser("doctor"); p.add_argument("path", nargs="?", default="."); p.add_argument("--plugin", default="", help="the plugin's bin/pulsar, to compare the installed copy with")
     p.set_defaults(fn=cmd_doctor)
