@@ -1,0 +1,69 @@
+// The two star maps: all constellations over the page, and one constellation with its agents.
+import {h} from './dom.js';
+import {cap, cut, place, schedule} from './logic.js';
+
+const BLUE = '#5eb0ff', AMBER = '#ffb84d', WHITE = '#f4f6ff', PALE = '#cdd4f3', GREY = '#8d97cc';
+const path = p => 'M' + p.map(q => q.join(' ')).join('L');
+const key = go => e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+const text = (x, y, size, fill, s, bold) => h('text', {x, y, 'text-anchor': 'middle', fill, 'font-size': size, 'font-weight': bold && 600}, s);
+
+export const mark = () => h('svg', {viewBox: '0 0 120 120', 'aria-hidden': 'true'},
+  h('defs', null, [['u', 92, 12, BLUE], ['v', 28, 108, AMBER]].map(([id, x2, y2, c]) =>
+    h('linearGradient', {id, gradientUnits: 'userSpaceOnUse', x1: 60, y1: 60, x2, y2}, h('stop', {'stop-color': c}), h('stop', {offset: 1, 'stop-color': c, 'stop-opacity': 0})))),
+  h('path', {d: 'M65 56 114 7 89-10 61 54z', fill: 'url(#u)'}), h('path', {d: 'M55 64 6 113 31 130 59 66z', fill: 'url(#v)'}),
+  h('g', {transform: 'rotate(34 60 60)', fill: 'none', stroke: WHITE, 'stroke-width': 4}, h('path', {d: 'M96 60A36 13 0 0 1 24 60'})),
+  h('circle', {cx: 60, cy: 60, r: 10, fill: WHITE}));
+
+export const thinking = () => h('svg', {class: 'think', viewBox: '0 0 120 80', 'aria-hidden': 'true'},
+  h('circle', {class: 'pulse', cx: 60, cy: 40, r: 14, fill: AMBER}), h('circle', {cx: 60, cy: 40, r: 8, fill: AMBER}));
+
+// Five constellations have the places of the design. More of them go in rows of three below.
+const PLACES = [[.5, 84, 1.25], [.17, 44, .9], [.83, 44, .9], [.19, 152, .9], [.81, 152, .9]];
+const spot = i => PLACES[i] ?? [[.17, .5, .83][(i - 5) % 3], 244 + 92 * Math.floor((i - 5) / 3), .9];
+function shape(n, i) {
+  if (n <= 1) return [[0, 0]];
+  if (n === 2) return i % 2 ? [[-22, 6], [22, -8]] : [[-22, -8], [22, 8]];
+  if (n === 3) return [[-34, 8], [0, -16], [34, 10]];
+  return Array.from({length: Math.min(n, 7)}, (_, k) => [-38 + 76 * k / (Math.min(n, 7) - 1), k % 2 ? -14 : 8]);
+}
+
+export function trace(list, W, go) {
+  const n = list.length, H = n > 5 ? 224 + 92 * Math.ceil((n - 5) / 3) : n > 3 ? 224 : 150;
+  return h('svg', {id: 'trace', role: 'group', 'aria-label': 'Constellations', viewBox: `0 0 ${W} ${H}`, height: H},
+    Array.from({length: Math.round(H / 6.6)}, (_, i) => h('circle', {cx: (i * 73.7 + 19) % W, cy: (i * 47.3 + 11) % (H - 4), r: i % 4 ? .8 : 1.4, fill: WHITE, opacity: .35})),
+    list.map((c, i) => {
+      const [fx, cy, k] = spot(i), cx = fx * W, live = !!c.running, lit = live || (c.on && !c.by_hand), col = live ? AMBER : lit ? BLUE : GREY;
+      const at = shape(c.agents.length, i).map(([x, y]) => [cx + x * k, cy + y * k]), when = schedule(c.schedule);
+      const word = live ? 'at work' : c.by_hand ? 'by hand' : !c.on ? 'off' : when ? when.time + place(c.timezone) : 'on';
+      return h('g', {key: c.id, tabindex: 0, role: 'link', 'aria-label': `${cap(c.id)}, ${word}`, onclick: () => go(c.id), onkeydown: key(() => go(c.id))},
+        h('path', {d: path(at), fill: 'none', stroke: col, 'stroke-width': 2, 'stroke-dasharray': lit ? null : '2 5', opacity: lit ? null : .7}),
+        at.map(([x, y]) => [live && h('circle', {class: 'pulse', cx: x, cy: y, r: 9, fill: col}), live && h('circle', {cx: x, cy: y, r: 15, fill: col, 'fill-opacity': .25}), h('circle', {cx: x, cy: y, r: live ? 7 : 5, fill: col})]),
+        text(cx, cy + 36 * k, live ? 16 : 14, WHITE, cut(cap(c.id), i ? 15 : 18), 1), text(cx, cy + 36 * k + 17, 13, live ? col : PALE, cut(word, 18)),
+        h('rect', {class: 'box', x: cx - 52, y: cy - 30, width: 104, height: 92, rx: 12, fill: 'transparent'}));
+    }));
+}
+
+// One constellation: its agents in their order, three in a row, and the loop between those that work in rounds.
+const YS = [74, 44, 70, 40], DUST = [[14, 16], [92, 14], [204, 22], [300, 30], [22, 112], [132, 116], [246, 104], [308, 96]];
+export function map(c, ci, width, label, chosen, pick) {
+  const n = c.agents.length, rows = Math.max(1, Math.ceil(n / 3)), W = Math.min(560, Math.max(320, width - 24)), mid = W / 2;
+  const at = c.agents.map((_, i) => {
+    const row = Math.floor(i / 3), inRow = Math.min(3, n - row * 3), k = i % 3;
+    return [inRow < 2 ? mid : 46 + (W - 92) * k / (inRow - 1), YS[(k + ci + row) % 4] + row * 118];
+  });
+  const lit = !!c.running || (c.on && !c.by_hand), ends = c.loop.map(id => c.agents.findIndex(a => a.id === id)).filter(i => i >= 0);
+  const [p, q] = [at[Math.min(...ends)], at[Math.max(...ends)]];
+  return h('svg', {viewBox: `-12 -4 ${W + 24} ${18 + 118 * rows}`, role: 'group', 'aria-label': `Agents of ${cap(c.id)}`},
+    Array.from({length: rows}, (_, r) => DUST.map(([x, y], i) => h('circle', {cx: x / 320 * W, cy: y + r * 118, r: i % 3 ? 1 : 1.6, fill: WHITE, opacity: .4}))),
+    at.length > 1 && h('path', {d: path(at), fill: 'none', stroke: BLUE, 'stroke-width': 1.5, 'stroke-dasharray': lit ? null : '2 6'}),
+    ends.length > 1 && h('path', {d: `M${q[0]} ${q[1] - 12}C${q[0] - 20} ${q[1] - 52} ${p[0] + 20} ${p[1] - 52} ${p[0]} ${p[1] - 14}`, fill: 'none', stroke: AMBER, 'stroke-width': 1.5, 'stroke-dasharray': '4 4'}),
+    c.agents.map((a, i) => {
+      const [x, y] = at[i], live = c.running?.agent === a.id, on = chosen === a.id, what = label(a), go = () => pick(a.id);
+      return h('g', {key: a.id, tabindex: 0, role: 'button', 'aria-expanded': String(on), 'aria-label': `${cap(a.id)}: ${what}${live ? ', at work' : ''}`, onclick: go, onkeydown: key(go)},
+        live && h('circle', {class: 'pulse', cx: x, cy: y, r: 13, fill: AMBER}),
+        h('circle', {class: 'halo', cx: x, cy: y, r: live ? 17 : 13, fill: live ? AMBER : BLUE, 'fill-opacity': live ? .35 : lit ? .22 : .08, stroke: on ? WHITE : null, 'stroke-width': on ? 1.5 : null}),
+        h('circle', {cx: x, cy: y, r: 6, fill: live ? AMBER : lit ? WHITE : GREY}),
+        text(x, y + 31, 14, WHITE, cut(cap(a.id), 14), 1), text(x, y + 47, 13, PALE, cut(what, 17)),
+        h('rect', {x: x - 46, y: y - 22, width: 92, height: 74, fill: 'transparent'}));
+    }));
+}
