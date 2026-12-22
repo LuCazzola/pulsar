@@ -148,6 +148,10 @@ The settings that you are most likely to change. All are in `config.toml`, excep
 <td>How long the full checks take, so that a session lets them finish. <code>pulsar verify</code> measures it. <code>runs_checks = true</code>: the CI on GitHub runs the same checks, and the reviewer takes its result</td>
 </tr>
 <tr>
+<td><code>[limits] free_gb</code>, <code>run_gb</code></td>
+<td>Room on the disk, in GB, below which no session starts (5), and the most that one run may hold (no limit)</td>
+</tr>
+<tr>
 <td><code>[budget] daily_usd</code>, <code>run_usd</code></td>
 <td>When the cost passes either limit, no new session starts</td>
 </tr>
@@ -245,6 +249,10 @@ that folder is not on your PATH, it prints the full path to use instead.
 <tr>
 <td><code>pulsar issues</code>, <code>pulsar pulls</code></td>
 <td>The open issues that the agents may take, and whose each open pull request is</td>
+</tr>
+<tr>
+<td><code>pulsar milestone create &lt;file&gt;</code></td>
+<td>Writes a milestone, and refuses one with a gap. <code>edit &lt;number&gt; &lt;file&gt;</code> changes one, <code>--check</code> only says what is missing. <code>/pulsar:milestone</code> uses it</td>
 </tr>
 <tr>
 <td><code>pulsar waiting</code></td>

@@ -150,7 +150,12 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 - **Whose a pull request is.** `pull_kind()`: the head must be in this repository, by repository id, and the app must have opened it when there is one. The branch name alone proves nothing.
 - **The session guard.** `session-guard`, a hook the runner passes beside `login-guard`, holds what needs GitHub's answer or a memory of the session. It is in the runner, not in the repository's `guard.py`, so it holds in every repository from `pulsar install` on, with older templates too, and the repository cannot change it. Its notes (`session.json`, `guard.json`) are beside the working copy, where the sandbox does not let a command write.
 - **What it reads.** The text of a command: a number or a commit id in a shell variable is refused, because it cannot be checked.
+- **What else it holds.** The evidence of a pull request, `max_tasks` of a `code` session (issues moved to `in-progress` or `in-review`), the model and effort of a subagent (Claude Code gives them to the hook in `tool_input`), the header line without an app, and the disk. The reviewer's and the planner's `max_tasks` stay text: their work is spent before a hook could refuse it.
 - **Not covered:** an agent's own raw list of issues; a commit of a fork reached by another address than `pull/<n>/head`; an edit of the owner's text by somebody with write access.
+
+## The disk
+
+An agent can fill a disk with copies and their environments. `[limits] free_gb` stops a start, and in a session half of it stops every command that writes more, so the agent deletes what it made and goes on. The session is not killed: that would lose work. `run_gb` does the same for one run, measured every two minutes, so one long command can pass it. After a run, `drop_big_folders()` deletes only folders that git ignores, over 200 MB, and only when each repository inside has everything pushed. Copies outside the run's folder, in `/tmp`, are not measured; the floor still counts them.
 
 ## Sandbox
 

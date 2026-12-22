@@ -111,6 +111,9 @@ class Fake(unittest.TestCase):
             with self.subTest(command):
                 self.assertIn(word, self.ask(command))
 
+    def calls(self, start):
+        return [line for line in (self.fake / "log").read_text().splitlines() if line.startswith(start)]
+
     def show(self, *args):
         return subprocess.run([sys.executable, str(RUNNER), *args], cwd=self.work, capture_output=True, text=True,
                               env=dict(self.env, PULSAR_SESSION=str(self.run_dir / "session.json"), PULSAR_CAN="plan"))
@@ -294,6 +297,150 @@ class Forks(Fake):
         self.assertEqual(self.pulsar.waits_for({"kind": "fork", "branch": "agents/pulsar/main", "review": ""}), "")
 
 
+class Session(Fake):
+    """What the guard holds for one session: its tasks, its pull request's text, its subagents, the disk."""
+
+    def test_a_session_takes_no_more_than_its_tasks(self):
+        self.session(max_tasks=2)
+        self.serve({f"{R}/issues/{n}": issue(n, OWNER) for n in (5, 7, 8)})
+        move = "python3 .skills/azimuth/tools/set_state.py {} {}"
+        self.passes("git push origin agents/pulsar/builder/issue-5", move.format(5, "in-progress"), move.format(5, "in-review"),
+                    move.format(7, "in-progress"))
+        self.refuses("took its 2 task(s) (max_tasks): #5, #7", "git push origin agents/pulsar/builder/issue-8", move.format(8, "in-progress"))
+        self.passes("git push origin agents/pulsar/builder/issue-7", move.format(8, "ready-for-agent"))
+        self.session(max_tasks=1, can="plan")
+        self.passes(move.format(5, "in-progress"), move.format(7, "in-progress"))
+
+    def test_a_pull_request_shows_its_effect_or_says_that_it_claims_none(self):
+        (self.work / "bad.md").write_text("Fixes #5: faster now")
+        (self.work / "good.md").write_text("Fixes #5: faster\n\n## Before and after\n\n4.1 s, 1.3 s")
+        (self.work / "none.json").write_text(json.dumps({"title": "x", "body": "Fixes #5: names\n\nNo effect claimed: a rename."}))
+        (self.work / "stranger.md").write_text("Fixes #6: x\n\nNo effect claimed: docs.")
+        start = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=agents/pulsar/builder/issue-5 -f title=x "
+        self.refuses("## Before and after", start + "-F body=@bad.md", "gh pr create --title x --body-file bad.md", "gh pr create --fill",
+                     start + "-F body=@not-there.md")
+        self.passes(start + "-F body=@good.md", "gh pr create --body-file good.md", "gh api repos/acme/demo/pulls --input none.json",
+                    "cat > new.md <<EOF\n## Before and after\n1 s, 2 s\nEOF\n" + start + "-F body=@new.md", "gh api repos/acme/demo/pulls?state=open")
+        self.refuses("#6 was opened by mallory", start + "-F body=@stranger.md")
+
+    def test_without_an_app_a_comment_needs_the_header_line(self):
+        say = "gh api repos/acme/demo/issues/5/comments -f body='{}'"
+        self.passes(say.format("done"))
+        self.session(app="")
+        self.refuses("pulsar record", say.format("done"), "gh issue comment 5 --body done")
+        self.passes(say.format("**builder** · now · 01:00 done"))
+
+    def test_record_writes_the_comment_from_its_fields(self):
+        done = self.show("record", "5", "--done", "added the flag", "--left", "the docs")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        sent = self.calls("POST")[0]
+        self.assertIn("**builder** \\u00b7 nightly-dev 2026-12-22 01:00, run 1 of 1, round 1 \\u00b7 ", sent)
+        self.assertIn("- **Done:** added the flag\\n- **Left:** the docs\\n- **Blocked by:** nothing", sent)
+        self.assertNotEqual(self.show("record", "5").returncode, 0)
+        self.assertIn("would notify", self.show("record", "5", "--done", "ask @alice").stderr)
+
+    def test_a_subagent_names_its_model_and_stays_within_the_effort(self):
+        self.session(effort="high")
+        def start(**given):
+            return self.ask("", tool_name="Agent", tool_input=dict({"prompt": "x"}, **given))
+        self.assertIn("name the `model`", start())
+        self.assertIn("fresh one", start(subagent_type="fork", model="opus"))
+        self.assertIn("at most yours", start(model="opus", effort="max"))
+        self.assertEqual(start(model="haiku") + start(model="opus", effort="high"), "")
+
+    def test_a_full_disk_stops_what_writes_more(self):
+        self.session(free_gb=10**9)
+        self.refuses("free some first", "uv sync", "git worktree add ../b HEAD", "ls && make build", "git clone https://github.com/acme/demo x")
+        self.passes("rm -r .venv", "git add a && git commit -m x", "python3 .skills/azimuth/tools/set_state.py 6 blocked --blocked-by 5")
+        self.session(run_gb=20)
+        self.passes("make build")
+        (self.run_dir / "size").write_text("33.10")
+        self.refuses("this run uses 33.1 GB, and `[limits] run_gb` is 20", "make build")
+
+    def test_the_owners_commands_are_refused(self):
+        self.refuses("the owner's command", "pulsar milestone create m.md", "PULSAR_CAN= pulsar resume")
+        self.passes("pulsar issues; pulsar record 5 --done x")
+
+
+class Disk(Fake):
+    def ignored(self, name, size=2):
+        folder = self.work / name
+        folder.mkdir(parents=True)
+        (folder / "big").write_bytes(b"x" * size * 1_000_000)
+        return folder
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, self.pulsar, "BIG_FOLDER_MB", self.pulsar.BIG_FOLDER_MB)
+        self.pulsar.BIG_FOLDER_MB = 1
+        (self.work / ".gitignore").write_text(".venv/\n.pulsar-run/\nsmall/\nlinked\n")
+
+    def test_only_large_ignored_folders_go(self):
+        self.ignored(".venv"), self.ignored("new-work"), self.ignored("small", size=0), self.ignored(".pulsar-run/copy")
+        outside = self.run_dir / "data"
+        outside.mkdir()
+        (outside / "big").write_bytes(b"x" * 2_000_000)
+        (self.work / "linked").symlink_to(outside)
+        (self.work / ".pulsar-run/report.md").write_text("report")
+        self.assertEqual(sorted(self.pulsar.drop_big_folders(self.work)), [".pulsar-run/copy", ".venv"])
+        self.assertTrue((self.work / "new-work/big").exists() and (self.work / "small").exists() and (outside / "big").exists()
+                        and (self.work / ".pulsar-run/report.md").exists())
+
+    def test_a_copy_with_work_that_is_not_pushed_stays(self):
+        copy = self.ignored(".pulsar-run/copy")
+        git(copy, "init", "-q")
+        git(copy, "commit", "-q", "--allow-empty", "-m", "not pushed")
+        (copy / ".gitignore").write_text("*")
+        self.assertEqual(self.pulsar.drop_big_folders(self.work), [])
+        remote = self.run_dir / "r.git"
+        git(self.run_dir, "init", "-q", "--bare", str(remote))
+        git(copy, "remote", "add", "origin", str(remote))
+        git(copy, "push", "-q", "origin", "HEAD")
+        self.assertEqual(self.pulsar.drop_big_folders(self.work), [".pulsar-run/copy"])
+
+    def test_no_session_starts_below_the_floor(self):
+        self.assertEqual(self.pulsar.disk_problem({"limits": {"free_gb": 0}}), "")
+        self.assertIn("`[limits] free_gb` is 1e+09", self.pulsar.disk_problem({"limits": {"free_gb": 10**9}}))
+
+
+class Milestones(Fake):
+    GOOD = "# Login works\nDue: 2099-03-01\n\nA user can log in.\n\n## Done when\n- `pytest tests/login` passes\n\n## In scope\n- The form\n"
+
+    def milestone(self, text, *args, **env):
+        (self.work / "m.md").write_text(text)
+        return subprocess.run([sys.executable, str(RUNNER), "milestone", *(args or ("create",)), "m.md"], cwd=self.work,
+                              env=dict(self.env, **env), capture_output=True, text=True)
+
+    def test_a_complete_one_is_created_due_at_noon(self):
+        self.serve({f"POST {R}/milestones": {"html_url": "https://x/m/3"}})
+        done = self.milestone(self.GOOD)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        sent = json.loads(self.calls("POST")[0].split(" ", 2)[2])
+        self.assertEqual((sent["title"], sent["due_on"]), ("Login works", "2099-03-01T12:00:00Z"))
+        self.assertTrue(sent["description"].startswith("A user can log in."))
+
+    def test_each_gap_is_named_and_nothing_is_written(self):
+        for text, gap in ((self.GOOD.replace("A user can log in.", ""), "the outcome is missing"),
+                          (self.GOOD.replace("- `pytest tests/login` passes", "- <command>"), "`## Done when` is missing or empty"),
+                          (self.GOOD.replace("## In scope\n- The form", ""), "`## In scope` is missing or empty"),
+                          (self.GOOD.replace("2099-03-01", "next week"), "the due date is a day"),
+                          (self.GOOD.replace("2099", "2020"), "in the past"), (self.GOOD.replace("Login works", "Issueless"), "pulsar's own"),
+                          ("no title", "the first line is the title")):
+            with self.subTest(gap):
+                done = self.milestone(text)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(gap, done.stderr)
+        self.assertNotEqual(self.milestone(self.GOOD, PULSAR_CAN="plan").returncode, 0)
+        self.assertEqual(self.calls("POST"), [])
+
+    def test_an_edit_keeps_the_date_when_the_file_has_none(self):
+        self.serve({f"{R}/milestones/3": {"title": "Login"}, f"PATCH {R}/milestones/3": {"html_url": "https://x/m/3"},
+                    f"{R}/milestones/4": {"title": "Issueless"}})
+        self.assertEqual(self.milestone(self.GOOD.replace("Due: 2099-03-01\n", ""), "edit", "3").returncode, 0)
+        self.assertNotIn("due_on", self.calls("PATCH")[0])
+        self.assertIn("never edited", self.milestone(self.GOOD, "edit", "4").stderr)
+
+
 def git(folder, *args):
     subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
 
@@ -329,9 +476,6 @@ class Installed(Fake):
         git(self.checkout, "commit", "-q", "--allow-empty", "-m", "config")
         git(self.checkout, "push", "-q", "origin", "main")
         self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
-
-    def calls(self, start):
-        return [line for line in (self.fake / "log").read_text().splitlines() if line.startswith(start)]
 
 
 class Merges(Installed):

@@ -22,6 +22,8 @@ Commands:
   issue <n>               show an issue or pull request, with the text of trusted people only
   issues                  list the open issues that trusted people opened
   pulls                   list the open pull requests and whose each one is
+  record <n>              post a session's comment on an issue or pull request, header line included
+  milestone create|edit   write a milestone from a file, refused while something is missing in it
   waiting [repo]          list the pull requests that wait for a review or for the owner
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
   doctor [path]           check an install against what this runner expects, item by item
@@ -691,6 +693,7 @@ def status_probe(owner, name, token):
 SESSION_FILE = "session.json"  # beside the working copy: what the runner knows of a session, out of its reach
 # What each standing may do. Roles for other people, if they come, are decided here alone.
 MAY = {"answer": ("owner", "person"), "queue": ("owner", "person", "agents")}
+TAKE_STATES = ("in-progress", "in-review")  # the states a `code` session moves its own task to
 QUEUE_STATES = ("ready-for-agent", "in-progress")  # the states that make an issue the agents' work
 # How a comment of an agent, or of azimuth's scripts for it, starts. It never makes a text
 # trusted: it only says that a text under the login the agents share with the owner is no answer.
@@ -959,6 +962,16 @@ def gh_words(words, *names):
     return None if at is None else words[at + 1 + len(names):]
 
 
+HEADER = re.compile(r"\*\*[\w .-]+\*\* · ")
+EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# What a person runs, never an agent.
+OWNER_COMMANDS = ("milestone", "approve", "app", "tokens", "account", "pause", "resume", "run", "restless", "enable", "disable",
+                  "remove", "add", "install", "review", "sync")
+# With the disk almost full, a session may still look, delete, commit, push and record.
+SMALL_COMMANDS = ("rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git", "pulsar")
+
+
 def file_text(name, cwd):
     """The text of a file a command names, or "" when it cannot be read (not written yet, `-`)."""
     try:
@@ -1045,11 +1058,17 @@ class Guard:
     # -- the commands
 
     def bash(self, command, cwd):
-        for words in simple_commands(command):
+        self.line = command
+        commands = simple_commands(command)
+        self.room(commands)
+        for words in commands:
+            for i, word in enumerate(words[:-1]):
+                if word.split("/")[-1] == "pulsar" and words[i + 1] in OWNER_COMMANDS:
+                    raise Refused(f"`pulsar {words[i + 1]}` is the owner's command")
             call = gh_call(words)
             if call:
                 self.api(*call, cwd)
-            self.gh_verbs(words)
+            self.gh_verbs(words, cwd)
             self.states(words)
             self.push(words, cwd, command)
             for word in words:
@@ -1057,9 +1076,55 @@ class Guard:
                 if found and any(w.split("/")[-1] == "git" for w in words):
                     self.pull(found.group(1), "fetching it")
 
-    def queue_labels(self):
+    def room(self, commands):
+        """Little room left on the disk, or a run over `[limits] run_gb`: nothing that writes more."""
+        free, floor = shutil.disk_usage(self.work).free / 1e9, self.session.get("free_gb", 0) / 2
+        used, limit = 0.0, self.session.get("run_gb", 0)
+        if limit:
+            used = float(file_text("size", self.work.parent) or 0)
+        why = (f"the disk has {free:.1f} GB free" if free < floor else
+               f"this run uses {used:.1f} GB, and `[limits] run_gb` is {limit:g}" if limit and used > limit else "")
+        if not why:
+            return
+        for words in commands:
+            grows = words[0] == "git" and ("clone" in words or "worktree" in words and "add" in words)
+            if grows or not (words[0].split("/")[-1] in SMALL_COMMANDS or any(w.endswith("set_state.py") for w in words)):
+                raise Refused(f"{why}: free some first. Remove what you made and no longer need, such as a second working tree "
+                              "(`git worktree remove --force <folder>`) or its environment (`rm -r <folder>`), then go on. "
+                              "Commit and push your work before that")
+
+    def task(self, number, taken):
+        """Count the tasks of a `code` session, and refuse one past `max_tasks`."""
+        number, most, tasks = str(number).strip("'\"#"), self.session.get("max_tasks"), self.memory.setdefault("tasks", [])
+        if self.session.get("can") != "code" or not most or number in tasks:
+            return
+        if len(tasks) >= most:
+            raise Refused(f"this session took its {most} task(s) (max_tasks): {', '.join('#' + t for t in tasks)}. Finish those, "
+                          f"write your report and end. The next session takes #{number}")
+        if taken:
+            tasks.append(number)
+
+    def pull_body(self, body):
+        """The text of a pull request an agent opens: its evidence, and whose issue it fixes."""
+        if self.session.get("can") != "code":
+            return
+        if not EVIDENCE.search(body):
+            raise Refused("the pull request does not show its effect. Add a section `## Before and after`, with both values or files "
+                          "and the commands (PROTOCOL.md says how), or the line `No effect claimed: <why>`. "
+                          "Write the text to a file first, then pass it with `-F body=@<file>`")
+        for number in re.findall(r"\bFixes #(\d+)", body):
+            self.trusted_issue(number, "claiming an issue")
+
+    def comment_body(self, body):
+        """Without an app the agents write under the owner's login: a comment with no header line
+        would read as the owner's own answer."""
+        if not self.session.get("app") and not HEADER.search(body):
+            raise Refused("without the header line this comment reads as the owner's own. "
+                          "`pulsar record <n> --done \"...\" --left \"...\"` writes it, and `--text <file>` adds a longer text")
+
+    def queue_labels(self, states=QUEUE_STATES):
         labels = self.session.get("labels", {})
-        return {labels.get(s, s) for s in QUEUE_STATES} | set(QUEUE_STATES)
+        return {labels.get(s, s) for s in states} | set(states)
 
     def api(self, method, path, fields, given, cwd):
         if re.match(r"graphql\b", path):
@@ -1081,6 +1146,13 @@ class Guard:
             # A body that cannot be read here counts as one that queues: the author is then checked.
             if queued or given and (not text or any(label in text for label in self.queue_labels())):
                 self.trusted_issue(issue.group(1), "queueing an issue")
+            if any(label in value for label in self.queue_labels(TAKE_STATES) for _, value in fields):
+                self.task(issue.group(1), True)
+        body = self.line + "\n" + "".join(file_text(v[1:], cwd) for _, v in fields if v.startswith("@")) + (file_text(given, cwd) if given else "")
+        if re.match(r"pulls(\?|$)", tail) and method == "POST":
+            self.pull_body(body)
+        if re.match(r"issues/[^/?]+/comments(\?|$)", tail) and method == "POST":
+            self.comment_body(body)
         merge = re.match(r"pulls/([^/?]+)/(merge|reviews)\b", tail)
         if merge:
             self.pull(merge.group(1), "merging or reviewing it")
@@ -1088,7 +1160,12 @@ class Guard:
         if status:
             self.status(status.group(1))
 
-    def gh_verbs(self, words):
+    def gh_verbs(self, words, cwd):
+        for noun, verb in (("pr", "create"), ("issue", "comment"), ("pr", "comment")):
+            rest = gh_words(words, noun, verb)
+            if rest is not None:
+                body = self.line + "\n" + "".join(file_text(f, cwd) for f in option(rest, "-F", "--body-file"))
+                self.pull_body(body) if verb == "create" else self.comment_body(body)
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
             if view is not None:
@@ -1100,6 +1177,8 @@ class Guard:
         if edit is not None and any(set(v.split(",")) & self.queue_labels() for v in option(edit, "--add-label")):
             for number in [w for w in edit if w.lstrip("#").isdigit()] or [first_number(edit)]:
                 self.trusted_issue(number, "queueing an issue")
+        if edit is not None and any(set(v.split(",")) & self.queue_labels(TAKE_STATES) for v in option(edit, "--add-label")):
+            self.task(first_number(edit), True)
         for verb, doing in (("checkout", "fetching it"), ("merge", "merging it"), ("review", "reviewing it")):
             rest = gh_words(words, "pr", verb)
             if rest is not None:
@@ -1122,6 +1201,9 @@ class Guard:
         if state:
             numbers = [w for w in given if w not in QUEUE_STATES]
             self.trusted_issue(numbers[0] if numbers else "", "queueing an issue")
+        taken = next((w for w in given if w in TAKE_STATES), None)
+        if taken:
+            self.task(next((w for w in given if w not in TAKE_STATES), ""), True)
 
     def push(self, words, cwd, command):
         """A pushed branch `issue-<n>` is the claim of issue n."""
@@ -1135,7 +1217,18 @@ class Guard:
         for branch in branches:
             found = re.search(r"/issue-([^/]+)$", branch.strip("'\""))
             if found:
-                self.trusted_issue(re.sub(r"^(\d+)[-_].*", r"\1", found.group(1)), "claiming an issue")
+                number = re.sub(r"^(\d+)[-_].*", r"\1", found.group(1))
+                self.trusted_issue(number, "claiming an issue")
+                self.task(number, False)
+
+    def subagent(self, given):
+        """A subagent names its own model, and thinks no harder than the session that starts it."""
+        if not given.get("model") or given.get("subagent_type") == "fork":
+            raise Refused("name the `model` of each subagent, by how hard its job is: `haiku` mechanical, `sonnet` ordinary, `opus` hard "
+                          "(`.skills/pulsar/methods/elephant-goldfish.md`). A fork takes yours, so start a fresh one")
+        mine, asked = self.session.get("effort"), given.get("effort")
+        if mine in EFFORTS and asked in EFFORTS and EFFORTS.index(asked) > EFFORTS.index(mine):
+            raise Refused(f"a subagent's `effort` is at most yours, `{mine}`: leave it out or lower it")
 
 
 def session_refusal(event, work):
@@ -1146,6 +1239,8 @@ def session_refusal(event, work):
     try:
         if tool == "Bash":
             guard.bash(given.get("command", ""), cwd if Path(cwd).is_dir() else work)
+        elif tool in ("Agent", "Task"):
+            guard.subagent(given)
     except Refused as reason:
         return str(reason)
     finally:
@@ -1171,8 +1266,176 @@ def write_session(work, routine, config, tag, app):
     note = Path(work).parent / SESSION_FILE
     note.write_text(json.dumps({
         "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
-        "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work)}))
+        "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work),
+        "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), **limits_of(config)}))
     return note
+
+
+# --- the disk --------------------------------------------------------------
+
+BIG_FOLDER_MB = 200  # a git-ignored folder of a finished run larger than this goes at once
+
+
+def limits_of(config):
+    """`[limits]`: free_gb, the room on the disk below which no session starts; run_gb, the most
+    that one run's folder may hold, 0 for no limit."""
+    given = config.get("limits", {})
+    def number(key, default):
+        try:
+            return max(0.0, float(given.get(key, default)))
+        except (TypeError, ValueError):
+            return default
+    return {"free_gb": number("free_gb", 5.0), "run_gb": number("run_gb", 0.0)}
+
+
+def disk_problem(config):
+    """Why no session may start for the disk, or ""."""
+    folder = STATE if STATE.is_dir() else STATE.parent
+    free, floor = shutil.disk_usage(folder if folder.is_dir() else Path.home()).free / 1e9, limits_of(config)["free_gb"]
+    return "" if free >= floor else (f"the disk has {free:.1f} GB free, and `[limits] free_gb` is {floor:g}: make room, "
+                                     f"such as old working copies in {STATE / 'runs'}")
+
+
+def folder_kb(folder):
+    done = subprocess.run(["du", "-sk", str(folder)], capture_output=True, text=True)  # a file that goes meanwhile is no fault
+    return int(done.stdout.split()[0]) if done.stdout.strip() else 0
+
+
+def watch_size(folder, limit):
+    """Measure a run's folder while its session runs, for the session guard. Returns the end."""
+    stop = threading.Event()
+    if not limit:
+        return stop.set
+
+    def measure():
+        while not stop.is_set():
+            (folder / "size").write_text(f"{folder_kb(folder) / 1e6:.2f}")
+            stop.wait(SIZE_SECONDS)
+    threading.Thread(target=measure, daemon=True).start()
+    return stop.set
+
+
+SIZE_SECONDS = float(os.environ.get("PULSAR_SIZE_SECONDS") or 120)
+
+
+def all_pushed(folder):
+    """Whether every git repository in `folder` has nothing uncommitted, stashed or unpushed."""
+    found = subprocess.run(["find", str(folder), "-name", ".git", "-prune", "-print"], capture_output=True, text=True)
+    if found.returncode != 0:
+        return False
+    for name in found.stdout.splitlines():
+        repo = Path(name).parent
+        for question in (("status", "--porcelain"), ("stash", "list"), ("log", "-1", "--format=%h", "HEAD", "--branches", "--not", "--remotes")):
+            answer = git_try(repo, *question)
+            if answer.returncode != 0 or answer.stdout.strip():
+                return False
+    return True
+
+
+def drop_big_folders(work):
+    """Delete the large folders that git ignores (an environment, a second working tree) from a
+    finished run. Tracked and new files stay, and so does a folder that holds a repository with
+    work that is not pushed. Returns the names."""
+    gone = []
+    listed = git_try(work, "status", "--porcelain", "-z", "--ignored")
+    for entry in listed.stdout.split("\0") if listed.returncode == 0 else []:
+        folder = Path(work) / entry[3:]
+        if not entry.startswith("!! ") or not entry.endswith("/") or folder.is_symlink():
+            continue
+        parts = [folder] if folder.name != SCRATCH else [p for p in folder.iterdir() if p.is_dir() and not p.is_symlink()]
+        for part in parts:
+            if folder_kb(part) > BIG_FOLDER_MB * 1000 and all_pushed(part):
+                shutil.rmtree(part, ignore_errors=True)
+                gone.append(str(part.relative_to(work)))
+    return gone
+
+
+# --- records and milestones ------------------------------------------------
+
+def record_text(note, done, left, blocked, text, now):
+    """A session's comment in the format of RECORD.md."""
+    lines = [f"**{note['agent']}** · {note['tag']} · {now:%Y-%m-%d %H:%M}", ""]
+    if text:
+        lines += [text.strip(), ""]
+    if done:
+        lines += [f"- **Done:** {done}", f"- **Left:** {left or 'nothing'}", f"- **Blocked by:** {blocked or 'nothing'}"]
+    return "\n".join(lines).strip() + "\n"
+
+
+def cmd_record(args):
+    """Post a session's comment. The agent, the session and the time are the runner's."""
+    note_file = os.environ.get("PULSAR_SESSION")
+    if not note_file:
+        die("`pulsar record` writes an agent session's comment, and this is not one")
+    text = Path(args.text).read_text() if args.text else ""
+    if not args.done and not text.strip():
+        die("say what changed with --done \"...\", or give a text with --text <file>")
+    named = re.search(r"(?<![\w/.`])@[A-Za-z0-9][\w-]*", re.sub(r"```.*?```|`[^`]*`", "", f"{args.done} {args.left} {args.blocked_by} {text}", flags=re.S))
+    if named:
+        die(f"`{named.group(0)}` would notify a person: write the name without the @, or in backquotes")
+    body = record_text(json.loads(Path(note_file).read_text()), args.done, args.left, args.blocked_by, text, dt.datetime.now())
+    try:
+        gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/issues/{args.number}/comments", "POST", {"body": body})
+    except (RuntimeError, ValueError, OSError) as error:
+        die(f"could not comment on #{args.number}: {(str(error).splitlines() or ['no answer'])[0]}")
+    print(f"commented on #{args.number}")
+
+
+def read_milestone(text):
+    """(title, description, due, faults) of a milestone file: `# title`, an optional line
+    `Due: YYYY-MM-DD` (or `Due: none`), then the description. `due` is None without the line."""
+    faults, due = [], None
+    title = re.match(r"\s*# +(.+)\n?", text)
+    rest = text[title.end():] if title else text
+    if not title:
+        faults.append("the first line is the title: `# <the outcome in a few words>`")
+    line = re.search(r"^Due:[ \t]*(.*)\n?", rest, re.M)
+    if line:
+        rest, due = rest[:line.start()] + rest[line.end():], line.group(1).strip()
+        try:
+            if due.lower() == "none":
+                due = ""
+            elif dt.date.fromisoformat(due) < dt.date.today():
+                faults.append(f"the due date {due} is in the past")
+        except ValueError:
+            faults.append(f"the due date is a day, `Due: YYYY-MM-DD`, not `{due}`")
+    outcome, *sections = re.split(r"^## +", rest, flags=re.M)
+    if not outcome.strip() or outcome.strip().startswith("<"):
+        faults.append("the outcome is missing: one sentence after the title says what is true when it is done")
+    parts = {part.partition("\n")[0].strip().lower(): part.partition("\n")[2] for part in sections}
+    for name, why in (("done when", "a command or a result that a person can see, for each proof"), ("in scope", "each behaviour it delivers")):
+        items = [i for i in re.findall(r"^[-*] +(.*)", parts.get(name, ""), re.M) if i.strip() and not re.fullmatch(r"<.*>", i.strip())]
+        if not items:
+            faults.append(f"`## {name.capitalize()}` is missing or empty: list {why}")
+    return (title.group(1).strip() if title else ""), rest.strip(), due, faults
+
+
+def cmd_milestone(args):
+    """Create or edit a milestone from a file. A gap in it is a question at night, so it is refused here."""
+    if os.environ.get("PULSAR_CAN"):
+        die("milestones are the owner's; an agent session writes none")
+    title, description, due, faults = read_milestone(Path(args.file).read_text())
+    if title.lower() == BUCKET.lower():
+        faults.append(f"`{BUCKET}` is pulsar's own milestone: it is never written here")
+    if faults:
+        die("nothing was written. The milestone needs:\n" + "\n".join(f"- {fault}" for fault in faults))
+    data = {"title": title, "description": description}
+    if due is not None:
+        data["due_on"] = f"{due}T12:00:00Z" if due else None  # noon: GitHub stores midnight as the day before
+    if args.check:
+        print(f"complete: \"{title}\"" + (f", due {due}" if due else ", no due date"))
+        return
+    here, path = Path.cwd(), "repos/{owner}/{repo}/milestones"
+    try:
+        if args.action == "edit":
+            if (gh(here, f"{path}/{args.number}").get("title") or "").lower() == BUCKET.lower():
+                die(f"milestone {args.number} is `{BUCKET}`, pulsar's own: it is never edited")
+            made = gh(here, f"{path}/{args.number}", "PATCH", data)
+        else:
+            made = gh(here, path, "POST", {k: v for k, v in data.items() if v is not None})
+    except (RuntimeError, ValueError, OSError) as error:
+        die(f"GitHub did not take the milestone: {(str(error).splitlines() or ['no answer'])[0]}")
+    print(f"{'edited' if args.action == 'edit' else 'created'} \"{title}\": {made.get('html_url', '')}")
 
 
 def run_dirs(rid):
@@ -1226,6 +1489,10 @@ def preflight(routine):
         problems.append(f"git cannot read the clone {base}")
     elif newer_files(base):
         problems.append(newer_files(base))
+    try:
+        problems += filter(None, [disk_problem(tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or ""))])
+    except (ValueError, SystemExit):
+        pass  # the sync says what is wrong with the file
     for tool in ("claude", "gh"):
         if not shutil.which(tool):
             problems.append(f"`{tool}` is not on the PATH of this run")
@@ -1325,7 +1592,7 @@ def login_guard(work):
     def hook(name):
         return [{"type": "command", "command": shlex.join([sys.executable, str(Path(__file__).resolve()), name, str(work)])}]
     return {"PreToolUse": [{"matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash", "hooks": hook("login-guard")},
-                           {"matcher": "Bash", "hooks": hook("session-guard")}]}
+                           {"matcher": "Bash|Agent|Task", "hooks": hook("session-guard")}]}
 
 
 def login_refusal(event, work):
@@ -1463,8 +1730,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
             resume_file.parent.mkdir(parents=True, exist_ok=True)
             resume_file.write_text(json.dumps({"work": str(work), "session_id": session_id,
                                                "attempts": (resume["attempts"] + 1 if resume else 0)}))
-        else:
+        elif not (outcome == "preflight-failed" and resume):  # a cut session that could not start yet stays to be resumed
             resume_file.unlink(missing_ok=True)
+            if work.is_dir():
+                meta["dropped"] = drop_big_folders(work)
         keep = {work.parent}
         (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         for old in run_dirs(rid)[:-KEEP_RUN_DIRS]:  # keep records, drop old working copies
@@ -1499,6 +1768,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     env = session_env(routine)
     env.update(bash_timeout_env(config))
 
+    if disk_problem(config):
+        return finish("preflight-failed", summary=disk_problem(config))
     if not resume and not run_setup(config, work, env, run_dir / "setup.log"):
         return finish("setup-failed")
 
@@ -1560,6 +1831,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     # The session is told when it ends, so it can stop cleanly instead of being cut off.
     ends = dt.datetime.now() + dt.timedelta(seconds=timeout - GRACE_MINUTES * 60)
     command[2] = prompt + f"\n\nThis session is stopped at {ends:%H:%M}; finish and record before then."
+    end_watch = watch_size(work.parent, limits_of(config)["run_gb"])
     with open(run_dir / "stderr.log", "w") as err:
         try:
             result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
@@ -1572,6 +1844,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
             return finish("timeout", summary=f"stopped at its limit of {minutes} min; {why}")
         finally:
             end_app()
+            end_watch()
     (run_dir / "result.json").write_text(result.stdout)
     try:
         out = json.loads(result.stdout)
@@ -3281,6 +3554,17 @@ def main():
     p.add_argument("number", type=int); p.set_defaults(fn=cmd_issue)
     sub.add_parser("issues", help="the open issues that trusted people opened").set_defaults(fn=cmd_issues)
     sub.add_parser("pulls", help="the open pull requests, and whose each one is").set_defaults(fn=cmd_pulls)
+    p = sub.add_parser("record", help="post a session's comment on an issue or pull request")
+    p.add_argument("number", type=int); p.add_argument("--done", default=""); p.add_argument("--left", default="")
+    p.add_argument("--blocked-by", default=""); p.add_argument("--text", default="", metavar="FILE", help="a question or findings, put first")
+    p.set_defaults(fn=cmd_record)
+    p = sub.add_parser("milestone", help="write a milestone from a file: `# title`, `Due: YYYY-MM-DD`, the description")
+    actions = p.add_subparsers(dest="action", required=True)
+    for action in ("create", "edit"):
+        q = actions.add_parser(action)
+        if action == "edit":
+            q.add_argument("number", type=int)
+        q.add_argument("file"); q.add_argument("--check", action="store_true", help="only say what is missing"); q.set_defaults(fn=cmd_milestone)
     p = sub.add_parser("session-guard"); p.add_argument("work"); p.set_defaults(fn=cmd_session_guard)  # a hook, not for a person
     p = sub.add_parser("login-guard"); p.add_argument("work"); p.set_defaults(fn=cmd_login_guard)  # a hook, not for a person
     args = parser.parse_args()

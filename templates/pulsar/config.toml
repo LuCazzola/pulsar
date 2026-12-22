@@ -103,6 +103,14 @@ push = false
 # daily_usd = 60     # all the repository's agent sessions since midnight
 # run_usd = 25       # one run of a constellation
 
+[limits]
+# Room on the disk, in GB, below which no session starts. Below half of it, a session that runs
+# may only look, delete, commit and push.
+free_gb = 5
+# The most that one run may hold on the disk: its working copy and every copy made in it.
+# 0 means no limit.
+run_gb = 0
+
 [schedule]
 # Schedules in agent files are systemd calendar expressions in this time zone.
 timezone = ""

@@ -184,6 +184,14 @@ REAL_GIT="$(command -v git)"; printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] &
 touch "$TMP/fetch-fails"; out="$(PULSAR_FETCH_RETRIES=0 $R sync . 2>&1)"
 ok "a fetch that fails once is tried again" 'echo "$out" | grep -q "unchanged .*demo-builder" && [ ! -e "$TMP/fetch-fails" ]'
 rm "$TMP/bin/git"
+# The disk: no session starts below the floor, and a finished run keeps no large folder that git ignores.
+sed -i 's/^free_gb = .*/free_gb = 900000000/' .skills/pulsar/config.toml && commit -am disk && git push -q origin main; : > "$TMP/args"
+out="$($R run demo-builder 2>&1)"
+ok "no session starts on a full disk" 'echo "$out" | grep -q "preflight-failed" && $R logs demo-builder -n 1 | grep -q "GB free, and .\[limits\] free_gb. is" && [ ! -s "$TMP/args" ]'
+sed -i 's/^free_gb = .*/free_gb = 0/; s|^setup = .*|setup = "mkdir -p .venv \&\& echo .venv/ >> .git/info/exclude \&\& fallocate -l 210M .venv/big"|' .skills/pulsar/config.toml && commit -am big && git push -q origin main
+$R run demo-builder >/dev/null 2>&1
+ok "a finished run keeps no large ignored folder" '[ ! -e "$(cat "$TMP/cwd")/.venv" ] && [ -f "$(cat "$TMP/cwd")/.skills/pulsar/RULES.md" ]'
+git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null; sed -i 's/^free_gb = .*/free_gb = 0/' .skills/pulsar/config.toml && commit -am smalldisk && git push -q origin main
 # A budget stops new sessions: each stub session costs $0.10.
 sed -i 's/^# run_usd = .*/run_usd = 0.15/' .skills/pulsar/config.toml && commit -am budget && git push -q origin main
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"

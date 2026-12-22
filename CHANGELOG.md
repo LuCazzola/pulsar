@@ -4,7 +4,19 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## 0.1.10 (2026-12-22)
 
-Software now holds what only text held before. The first part: who wrote it.
+Software now holds what only text held before: who wrote a text, what a pull request shows, how much a session takes.
+
+**New**
+
+- `pulsar milestone create|edit <file>` writes a milestone. It refuses one with no outcome, no "Done when" or no scope, and names each gap. The due date goes out at noon, so GitHub keeps the day.
+- `pulsar record <n>` posts an agent's comment from its fields, with the header line.
+- The hook `session-guard` also holds these rules. Each refusal says how to do it right.
+  - A pull request of an agent has the section "Before and after", or a line `No effect claimed: <why>`.
+  - A `code` session takes at most `max_tasks` issues.
+  - Each subagent names its model, and gets no more effort than the session.
+  - Without the agents' app, a comment has the header line. Without the line it would read as yours.
+- `[limits]` guards the disk. No session starts with less than `free_gb` free (5 by default). Below half of that, a running session may only look, delete, commit and push. `run_gb` limits what one run holds; it is off by default.
+- When a run ends, its folders over 200 MB that git ignores are deleted, such as `.venv`. Files that are not committed stay, and so does a copy with work that is not pushed.
 
 **Fixed**
 
@@ -23,7 +35,7 @@ Software now holds what only text held before. The first part: who wrote it.
 
 **The update needs**
 
-- `pulsar install`, then `/pulsar:init` for the agents' new texts and `[trust]`. The hook works at once, also with the older texts: its refusals say which command to use.
+- `pulsar install`, then `/pulsar:init` for the agents' new texts and `[trust]`. The hook works at once, also with the older texts: its refusals say which command to use. An agent may lose a call or two to them until its texts are updated.
 - With the agents' app: a pull request that the agents opened before the app existed counts as yours. Merge it or close it yourself.
 - Run `pulsar doctor`. When it fails the source of `pulsar/review`, run the command it prints.
 
