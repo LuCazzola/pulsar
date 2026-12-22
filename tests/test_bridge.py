@@ -162,7 +162,7 @@ class Out(Bridge):
         self.look()
         state = self.state()
         self.assertEqual(set(state), {"v", "written", "repo", "runner", "paused", "available", "asks", "constellations", "milestones", "tasks", "merged", "runs",
-                                      "talks", "results"})
+                                      "report", "talks", "results"})
         self.assertEqual((state["v"], state["repo"], state["paused"], state["runner"]), (1, FULL, False, self.pulsar.VERSION))
         self.assertRegex(state["written"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         night = state["constellations"][0]
@@ -235,14 +235,6 @@ class Out(Bridge):
         self.assertEqual(self.result(names[0]), (True, "Paused. A session that runs now ends its work."))
         self.assertEqual(self.box("rev-list", "--count", "main"), "1")
 
-    def test_a_later_version_can_put_files_beside_the_state(self):
-        self.look()
-        box = self.statebox.StateBox(STATE_REPO)
-        head = box.fetch()
-        box.replace(head, box.files(head), {f"{FULL}/media/a.png": b"\x89PNG"})
-        self.look(force=True)
-        self.assertEqual(self.box("cat-file", "-s", f"main:{FULL}/media/a.png"), "4")
-
     def test_another_repositorys_state_and_requests_stay(self):
         self.look()
         self.put("acme/other/state.json", "{}")
@@ -270,7 +262,8 @@ class In(Bridge):
     def test_the_fixed_list_and_its_keys(self):
         good = dict(v=1, id="0" * 8 + "-0000-0000-0000-" + "0" * 12, made="2026-12-22T00:00:00Z")
         talk = {"talk": str(uuid.uuid4())}
-        for do, keys in (("pause", {}), ("resume", {}), ("answer", {"ask": "issue-5", "value": "yes"}), ("run-once", {"constellation": "nightly"}),
+        for do, keys in (("pause", {}), ("resume", {}), ("answer", {"ask": "issue-5", "value": "yes"}), ("ask-about", {"item": "pull-8", "text": "Why?", "at": 3.2}),
+                         ("ask-about", {"item": "issue-5", "text": "Why?", "at": None}), ("run-once", {"constellation": "nightly"}),
                          ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
                          ("restless", {"constellation": "nightly", "hours": 168, "prefer": None}), ("stop", {"constellation": "nightly"}),
@@ -299,6 +292,9 @@ class In(Bridge):
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "model", "value": "--dangerous"}),
                          ("answer", {"ask": "issue-5", "value": "x" * 4001}), ("answer", {"ask": "issue-0", "value": "x"}), ("answer", {"ask": "issue-5/x", "value": "x"}),
                          ("answer", {"ask": "issue-5", "value": " "}), ("answer", {"ask": "issue-5", "value": None}),
+                         ("ask-about", {"item": "merge-5", "text": "x", "at": None}), ("ask-about", {"item": "pull-5/x", "text": "x", "at": None}),
+                         ("ask-about", {"item": "pull-5", "text": " ", "at": None}), ("ask-about", {"item": "pull-5", "text": "x", "at": True}),
+                         ("ask-about", {"item": "pull-5", "text": "x", "at": -1}), ("ask-about", {"item": "pull-5", "text": "x", "at": float("nan")}),
                          ("milestone-due", {"number": 3, "due": "2099-02-31"}), ("milestone-due", {"number": True, "due": ""}),
                          ("talk-start", {"talk": "../../x", "about": "new", "wish": "x"}), ("talk-start", {"talk": str(uuid.uuid4()), "about": "old", "wish": "x"})):
             with self.subTest(f"{do} {keys}"), self.assertRaises(self.inbox.No):

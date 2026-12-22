@@ -105,12 +105,13 @@ that you want to move first.
   constellations/    one file for each team: its agents, order, schedule, target branch
   agents/            one file for each agent: model, effort, limits, instructions
   methods/           how an agent works a task: lion, elephant-goldfish
+  SHOW.md            what deserves a picture here, and the command that makes it (yours, optional)
   RULES.md           what every agent obeys
   PROTOCOL.md        how agents hand work to each other through issues and labels
   hooks/             the guard that blocks what a role may not do
 ```
 
-Change them like code: on a branch, through a pull request. The guard does not let an agent edit
+Change them like code: on a branch, through a pull request. But for `SHOW.md`, the guard does not let an agent edit
 them.
 
 The settings that you are most likely to change. All are in `config.toml`, except `prefer`:
@@ -297,7 +298,7 @@ that folder is not on your PATH, it prints the full path to use instead.
 </tr>
 <tr>
 <td><code>pulsar page</code></td>
-<td>Connects this computer with the control page. It asks before it makes the private repository <code>pulsar-state</code>, checks each step, and names the one step that you do in the browser. <code>--address &lt;url&gt;</code> says where your page is, <code>--off</code> takes the repo off it</td>
+<td>Connects this computer with the control page. It asks before it makes the private repository <code>pulsar-state</code>, checks each step, and names the one step that you do in the browser. <code>--address &lt;url&gt;</code> says where your page is, <code>--off</code> takes the repo off it. Its report of the last 24 hours needs no setup</td>
 </tr>
 <tr>
 <td><code>pulsar stop &lt;constellation&gt;</code></td>

@@ -11,8 +11,8 @@ import json
 import re
 
 from . import core
+from . import about, state, talks
 from . import ask as asks
-from . import state, talks
 from .statebox import BoxError
 
 LARGEST = 20_000  # bytes of one request
@@ -68,6 +68,7 @@ SHAPES = {
     "talk-start": {"talk": TALK, "about": lambda v: v == "new" or ISSUE(v) or matching(r"[1-9]\d{0,8}")(v), "wish": text(2000)},
     "talk-answer": {"talk": TALK, "count": number(0, 1000), "value": text(4000)},
     "talk-create": {"talk": TALK}, "talk-cancel": {"talk": TALK},
+    "ask-about": {"item": matching(r"(issue|pull)-[1-9]\d{0,8}"), "text": text(4000), "at": or_none(lambda v: type(v) in (int, float) and 0 <= v <= 86400)},
 }
 
 
@@ -282,8 +283,23 @@ class Actions:
             raise No(f"#{n} has an answer already.")
         asks.post_answer(base, n, given["value"].strip(), self.login, self.policy)
         state.save(state.folder(self.repo) / "planner.json", {"since": dt.datetime.now().timestamp()})
-        return f"Your answer is on #{n}. " + ("The planner takes it when you resume pulsar." if core.pause_flag(self.repo).exists()
-                                              else "The planner takes it in a few minutes.")
+        return f"Your answer is on #{n}. " + self.soon()
+
+    def ask_about(self, given):
+        """The person's question about something in the report, as a comment there. An agent replies."""
+        kind, _, n = given["item"].partition("-")
+        about_it = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/{'pulls' if kind == 'pull' else 'issues'}/{n}")
+        ours = core.pull_kind(about_it, self.policy) == "agent" if kind == "pull" else core.may(about_it.get("user"), self.policy, "queue")
+        if not ours:
+            raise No(f"#{n} is not the agents' work.")
+        asks.post_as_person(self.base(), n, about.question_text(given["text"].strip(), given["at"], self.login), self.policy)
+        about.note(self.repo, int(n), True, dt.datetime.now().timestamp())
+        state.save(state.folder(self.repo) / "planner.json", {"since": dt.datetime.now().timestamp()})
+        self.github = True
+        return f"Your question is on #{n}. " + self.soon()
+
+    def soon(self):
+        return "The planner takes it when you resume pulsar." if core.pause_flag(self.repo).exists() else "The planner takes it in a few minutes."
 
     def merge(self, n, value):
         """Approve and merge the agents' collection pull request, at the commit the person saw."""

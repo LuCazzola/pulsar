@@ -113,6 +113,7 @@ import pulsar_core  # noqa: E402
 from pulsar_core import bridge, connectors, package  # noqa: E402
 
 bridge.core.bind(globals())
+from pulsar_core.bridge.plain import person_line, sentence_faults  # noqa: E402
 from pulsar_core.connectors import ConnectorError, TimedOut  # noqa: E402
 
 if pulsar_core.VERSION != VERSION:
@@ -849,6 +850,7 @@ def issue_text(checkout, number, policy):
         comments += [dict(c, said="review", created_at=c.get("submitted_at")) for c in gh_all(checkout, f"{base}/pulls/{number}/reviews")
                      if (c.get("body") or "").strip()]
     comments.sort(key=lambda c: c.get("created_at") or "")
+    from pulsar_core.bridge import about
     left, answer = [], []
     for comment in comments:
         who, login = standing(comment.get("user"), policy), (comment.get("user") or {}).get("login", "nobody")
@@ -857,12 +859,14 @@ def issue_text(checkout, number, policy):
             continue
         record = is_record(comment, policy)
         if record:
-            answer = []
-        elif may(comment["user"], policy, "answer"):
+            answer = answer if about.read(about.REPLY, comment.get("body")) is not None else []
+        elif may(comment["user"], policy, "answer") and not about.is_question(comment, policy):
             answer.append(f"{comment.get('created_at')} by {login}")
         lines += ["", f"--- {comment['said']} by {'an agent' if record else login + ' (' + who + ')'}, {comment.get('created_at')}",
                   (comment.get("body") or "").strip()]
     lines += ["", "=== The human's answer since the agents' last comment: " + ("; ".join(answer) or "none")]
+    if about.last_word(comments, policy) == "person":
+        lines.append(f"=== The human asked something about this, and no agent replied yet: `pulsar reply {number} --text \"...\"`")
     if left:
         lines.append(f"=== Left out: {len(left)} comment(s) by people who are not trusted: {', '.join(sorted(set(left)))}. "
                      "They answer nothing and ask for nothing here.")
@@ -994,6 +998,8 @@ HOW_TO_ASK = ("a person is asked with `pulsar ask <issue> --text \"<one short qu
               "or `--choice \"<option>\" \"<its effect>\"` two to four times, "
               "or neither for a free answer. `--best <n>` recommends one. It also moves the issue to `ready-for-human`")
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
+HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
+                      "Now the line")
 # What a person runs, never an agent.
 OWNER_COMMANDS = ("milestone", "approve", "app", "tokens", "account", "pause", "resume", "run", "restless", "enable", "disable", "set",
                   "remove", "add", "install", "review", "sync", "stop", "page", "publish")
@@ -1091,6 +1097,10 @@ class Guard:
         self.line = command
         commands = simple_commands(command)
         self.room(commands)
+        for words in commands:
+            for i, word in enumerate(words[:-1]):
+                if word.split("/")[-1] == "pulsar" and words[i + 1] == "reply" and first_number(words[i + 2:]).isdigit():
+                    self.memory.setdefault("replied", []).append(int(first_number(words[i + 2:])))
         for start, text in re.findall(r"^([^\n]*<<-?\s*['\"]?\w+[^\n]*)\n(.*?)\n\s*\w+\s*$", command, re.S | re.M):
             if re.search(r">\s*['\"]?\S*\.pulsar-run/report\.md", start):
                 self.report(text)
@@ -1147,6 +1157,9 @@ class Guard:
             raise Refused("the pull request does not show its effect. Add a section `## Before and after`, with both values or files "
                           "and the commands (PROTOCOL.md says how), or the line `No effect claimed: <why>`. "
                           "Write the text to a file first, then pass it with `-F body=@<file>`")
+        line = person_line(text) or person_line(body)
+        if sentence_faults(line):
+            raise Refused(f"{HOW_FOR_THE_PERSON} {'; it '.join(sentence_faults(line))}")
         for number in re.findall(r"\bFixes #(\d+)", body):
             self.trusted_issue(number, "claiming an issue")
         self.written("pull request", text)
@@ -1166,8 +1179,14 @@ class Guard:
             self.report(given["content"])
 
     def report(self, text):
-        if not text.lower().lstrip().startswith("blocked:"):  # that one carries an exact error
-            self.written("report", text)
+        if text.lower().lstrip().startswith("blocked:"):  # that one carries an exact error
+            return
+        left = [n for n in self.session.get("questions", []) if n not in self.memory.get("replied", [])]
+        if left and self.memory.get("reminded", 0) < 2:
+            self.memory["reminded"] = self.memory.get("reminded", 0) + 1
+            raise Refused(f"the human asked something about {', '.join(f'#{n}' for n in left)}, and it has no reply yet. "
+                          "Read it with `pulsar issue <n>`, and answer with `pulsar reply <n> --text \"...\"`. Then write the report")
+        self.written("report", text)
 
     def comment_body(self, body):
         """Without an app the agents write under the owner's login: a comment with no header line
@@ -1330,7 +1349,7 @@ def cmd_session_guard(args):
         agent.refuse(f"pulsar: {reason}.")
 
 
-def write_session(work, routine, config, tag, app):
+def write_session(work, routine, config, tag, app, questions=()):
     """What the guard and `pulsar issue` need to know of a session, written where it cannot write.
     `app` is the login the session acts as, "" without one."""
     people, named = trust_settings(config)
@@ -1338,7 +1357,8 @@ def write_session(work, routine, config, tag, app):
     note.write_text(json.dumps({
         "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
         "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work),
-        "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), **limits_of(config)}))
+        "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
+        **limits_of(config)}))
     return note
 
 
@@ -1849,6 +1869,31 @@ def check_commands(work, config):
     return [str(c) for c in config.get("checks", {}).values() if str(c).strip()]
 
 
+def session_did(routine, work, by):
+    """What the control page's report needs of a session that ended: the tasks it took, from the
+    guard's memory beside the working copy, and what it showed, checked again. Never a fault of the run."""
+    from pulsar_core.bridge import page, show
+    if not work.is_dir() or not page.page_on(routine["repo"]):
+        return {}
+    out = {}
+    try:
+        note = work.parent / "guard.json"
+        tasks = json.loads(note.read_text()).get("tasks", []) if note.is_file() else []
+        out["tasks"] = [int(n) for n in tasks if n.isdigit()]
+        name = json.loads(routine_path(by).read_text()).get("constellation", "") if by else ""
+        shown, refused = show.collect(routine["repo"], work, slug(name) if name else "")
+        out.update({"shown": shown} if shown else {}, **({"not_shown": refused[:5]} if refused else {}))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        out["not_shown"] = [str(error)[:200]]
+    return out
+
+
+def questions_for(routine):
+    """The numbers where a person's question waits, for the planner's session alone."""
+    from pulsar_core.bridge import about, talks
+    return about.waiting(routine["repo"]) if routine.get("can") == "plan" and talks.planner_of(routine["repo"]).get("id") == routine["id"] else []
+
+
 def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, tag=""):
     """Run one session of a routine and return its record. `by` is the constellation whose
     run started it; a session started by hand has none. `tag` says which session it is
@@ -1892,6 +1937,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     work = Path(resume["work"]) if resume else run_dir / "work"
 
     def finish(outcome, **extra):
+        meta.update(session_did(routine, work, by))
         meta.update(outcome=outcome, ended=dt.datetime.now().isoformat(timespec="seconds"), **extra)
         if outcome in ("error", "timeout", "cut") and work.is_dir() and not extra.pop("lost", False):
             resume_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1959,7 +2005,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
             return finish("preflight-failed", summary=f"the agents' GitHub App: {error}")
     else:
         identity, end_app = None, lambda: None
-    env["PULSAR_SESSION"] = str(write_session(work, routine, config, tag, identity["login"] if identity else ""))
+    asked = questions_for(routine)
+    env["PULSAR_SESSION"] = str(write_session(work, routine, config, tag, identity["login"] if identity else "", asked))
     env["PATH"] = os.pathsep.join([str(ME.parent), env.get("PATH", "")])
     # Every commit names the agent and the session: on GitHub, `git log` and a blame lead back
     # to the constellation, the day, the run and the round, and from there to this run's logs.
@@ -1975,6 +2022,9 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         prompt = ("This session was cut off before it finished, and it now continues in the same working copy. "
                   "Run `git status` and check what is already pushed, then go on from where you stopped. "
                   "Do not start the task again.")
+    if asked:
+        prompt += (f" First of all: the human asked something about {', '.join(f'#{n}' for n in asked)}. Read it with `pulsar issue <n>`, "
+                   "look at the work it is about, and answer with `pulsar reply <n> --text \"...\"`.")
     if identity:
         prompt += f" Your GitHub identity is `{identity['login']}`."
     prompt += f" This session is `{tag}`: write it in the header line of each record (`.skills/pulsar/RECORD.md`)."
@@ -4314,13 +4364,23 @@ def main():
     p.add_argument("number", type=int); p.set_defaults(fn=cmd_issue)
     sub.add_parser("issues", help="the open issues that trusted people opened").set_defaults(fn=cmd_issues)
     sub.add_parser("pulls", help="the open pull requests, and whose each one is").set_defaults(fn=cmd_pulls)
-    from pulsar_core.bridge import ask, page, talks
+    from pulsar_core.bridge import about, ask, page, show, talks
     p = sub.add_parser("ask", help="ask a person one short question on an issue (for an agent session)")
     p.add_argument("number", type=int); p.add_argument("--text", required=True, metavar="QUESTION", help="one question of 20 words at most")
     p.add_argument("--yes-no", nargs="*", metavar="EFFECT", help="what follows from a yes, and what follows from a no")
     p.add_argument("--choice", action="append", nargs="+", metavar=("OPTION", "EFFECT"), help="an option and what follows from it; 2 to 4 of them")
     p.add_argument("--best", type=int, metavar="N", help="the answer you recommend, counted from 1 (for --yes-no: 1 is yes)")
     p.add_argument("--context", default="", metavar="FILE", help="40 to 120 words: what you try to do, what you found or tried, what happens until the answer; - reads stdin"); p.set_defaults(fn=ask.cmd_ask)
+    p = sub.add_parser("show", help="show a person a picture, a video or a chart with a task (for an agent session)",
+                       description="One for each task: the control page shows the last one. A question that you ask later on the same issue carries it too.")
+    p.add_argument("file", nargs="?", default="", help=f"png, jpg, webp, gif, mp4 or webm, from the working copy, {show.FILE_MB} MB at most")
+    p.add_argument("--before", default="", metavar="FILE", help="the same picture before the change")
+    p.add_argument("--chart", default="", metavar="FILE", help='numbers that the page draws: {"type": "line" or "bar", "unit": "s", "x": ["Mon", "Tue"], '
+                   '"series": [{"name": "a", "values": [1, 2], "main": true}]}')
+    p.add_argument("--title", required=True, help=f"{show.TITLE_WORDS} words at most"); p.add_argument("--text", required=True, help="one plain sentence: what the person sees in it")
+    p.add_argument("--task", type=int, required=True, metavar="N", help="the issue"); p.set_defaults(fn=show.cmd_show)
+    p = sub.add_parser("reply", help="reply to a person's question about the report (for an agent session)")
+    p.add_argument("number", type=int); p.add_argument("--text", required=True, help=f"{about.REPLY_WORDS} words at most"); p.set_defaults(fn=about.cmd_reply)
     p = sub.add_parser("stop", help="end a run after its present session"); p.add_argument("constellation")
     p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_stop)
     p = sub.add_parser("page", help="set up the control page for the repository of this folder")

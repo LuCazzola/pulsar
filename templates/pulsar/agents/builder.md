@@ -23,4 +23,5 @@ For each task:
 - A choice the issue leaves open is yours: decide, record it in the issue under "Decisions", and build. A tool or data the task needs and the working copy lacks makes the issue `blocked` by the issue that provides it, never a question to the human ("Stuck" in the protocol).
 - Make the smallest change that meets the acceptance checks. Anything else you notice becomes a ticket.
 - Measure before and after, as the protocol says ("Before and after"), and put it in the pull request.
+- When a picture, a clip or a chart tells the person more than words do, hand it over with `pulsar show` (`--help` says how). `.skills/pulsar/SHOW.md` says which results deserve one here, and which command makes it.
 - Run the checks yourself, then open the pull request and move the issue to `in-review`.

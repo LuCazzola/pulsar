@@ -13,6 +13,11 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - A merge happens only at the commit that the page showed, with green checks.
 - `pulsar ask <issue>`: an agent asks you one short question. It has its context, and says what follows from each answer. So you can answer from the page alone, with one tap. It is the agents' only way to ask. The planner takes your answer in a few minutes, not in the night.
 - A milestone can be made or changed on the page, in an interview. The session can only read. It runs on your plan.
+- The page's report says what each constellation did in the last 24 hours, one item for each task. No model takes part, so it costs nothing.
+  - Its sentence comes from the pull request: a builder writes a line `For the person: <one plain sentence>`. Without the line, the pull request is refused. The merge question uses it too.
+  - You can ask about an item, and about a moment in a video. The planner replies in a few minutes.
+- `pulsar show`: an agent shows you a picture, a video, a picture before and after, or a chart. Only a real picture or video from the project goes to your private repository: 8 MB each, 20 for each session, 7 days.
+- `.skills/pulsar/SHOW.md` is yours: it says which results deserve a picture, and which command makes it. It is optional. Pulsar never changes it.
 - `pulsar stop <constellation>` ends a run after its present session.
 - `pulsar available` tells what is installed and configured on this computer: coding agents, their models and accounts, the timer. What is not ready is named with the one step that repairs it. `--json` is for the control page.
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
@@ -34,7 +39,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 - `pulsar install`.
 - The new `.skills/pulsar/hooks/guard.py`, which `/pulsar:init` offers.
-- The new `PROTOCOL.md`, `RECORD.md`, `WRITING.md` and `agents/planner.md`: they name `pulsar ask`. With the old ones, an agent is refused once and told the new way.
+- The new `PROTOCOL.md`, `RECORD.md`, `WRITING.md`, `agents/planner.md` and `agents/builder.md`: they name `pulsar ask`, `pulsar show` and the line for the person. With the old ones, an agent is refused once and told the new way.
 - `pulsar page` on each computer that should serve the page. Without it, everything goes on as before.
 
 ## 0.1.11 (2026-12-22)

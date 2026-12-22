@@ -43,7 +43,7 @@ Move an issue only with `python3 .skills/azimuth/tools/set_state.py <n> <state>`
 
 **Checkpoints.** A session can be cut at any moment: a spent usage limit, a timeout. The runner then continues the same session in the same working copy when usage returns. That can fail, so do not depend on it: commit and push after each step that leaves the tests green, and say in the issue what is done and what is next. A later session must be able to go on from GitHub alone.
 
-**Pull requests.** One issue per pull request, with the target branch as its base, opened only after the checks pass, with the repository's pull-request template answered from what you ran. The body starts with `Fixes #<n>: <what fixed it>`. A change to CI workflows, to the check commands or to `.skills/azimuth/RULES.md` goes alone in its own pull request with the label `ci`.
+**Pull requests.** One issue per pull request, with the target branch as its base, opened only after the checks pass, with the repository's pull-request template answered from what you ran. The body starts with `Fixes #<n>: <what fixed it>`, and has a line `For the person: <one plain sentence>`. A change to CI workflows, to the check commands or to `.skills/azimuth/RULES.md` goes alone in its own pull request with the label `ci`.
 
 **Before and after.** A pull request that claims an effect shows it, measured or seen, on the code before the change and after it, on the same input:
 

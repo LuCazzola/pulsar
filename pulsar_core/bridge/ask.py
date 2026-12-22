@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import core
+from . import about, core, show
 from .plain import cut, plain_text
 
 KINDS = ("yes-no", "choice", "text")
@@ -131,9 +131,7 @@ def paragraphs(text):
 
 
 def ask_block(ask):
-    """The part of the comment that a program reads: no text in it can end the HTML comment."""
-    text = json.dumps(ask, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("--", "\\u002d\\u002d")
-    return f"<!-- pulsar-ask {text} -->"
+    return about.block("ask", ask)
 
 
 def ask_text(ask):
@@ -151,7 +149,10 @@ def read_ask(body):
         ask = json.loads(found.group(1)) if found else None
     except ValueError:
         return None
-    return clean(ask) if ask and not ask_faults(ask) else None
+    media = ask.pop("media", "") if isinstance(ask, dict) else ""
+    if not ask or ask_faults(ask):
+        return None
+    return dict(clean(ask), **({"media": media} if isinstance(media, str) and re.fullmatch(r"[0-9a-f]{16}", media) else {}))
 
 
 def prose(text):
@@ -186,12 +187,14 @@ def waiting_ask(issue, comments, policy):
     ask, answered = None, False
     for comment in sorted(comments, key=lambda c: c.get("created_at") or ""):
         if core.is_record(comment, policy):
+            if about.read(about.REPLY, comment.get("body")) is not None:
+                continue  # it replies to a question of the person, and asks nothing
             found, link = read_ask(comment.get("body")), {"asked": comment.get("created_at") or "", "url": comment.get("html_url") or ""}
             if found:
                 ask, answered = dict(found, **link, typed=True), False
             elif not (ask and ask["typed"]):  # a later record does not take a typed question away
                 ask, answered = dict(free_question(issue, comment.get("body")), **link, typed=False), False
-        elif core.may(comment.get("user"), policy, "answer"):
+        elif core.may(comment.get("user"), policy, "answer") and not about.is_question(comment, policy):
             ask, answered = None, True
     if answered:
         return None
@@ -241,8 +244,9 @@ def cmd_ask(args):
         issue, comments, policy = core.gh(here, path), core.gh_all(here, f"{path}/comments"), core.policy_of(here)
         if not core.may(issue.get("user"), policy, "queue"):
             core.die(f"#{args.number} was opened by somebody who is not trusted: leave it to the human as it is")
-        now = waiting_ask(issue, comments, policy)
-        if not now or any(now[key] != ask[key] for key in ask):  # the same question again only moves the issue
+        now, media = waiting_ask(issue, comments, policy), show.attach(Path(note).parent / "work", args.number)
+        ask.update({"media": media} if media else {})
+        if not now or any(now.get(key) != ask[key] for key in ask):  # the same question again only moves the issue
             core.gh(here, f"{path}/comments", "POST", {"body": core.record_text(session, "", "", "", ask_text(ask), dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         core.die(f"could not ask on #{args.number}: {(str(error).splitlines() or ['no answer'])[0]}")
@@ -253,13 +257,16 @@ def cmd_ask(args):
     print(f"asked on #{args.number}. It waits for the human: take other work")
 
 
-def post_answer(checkout, number, value, login, policy):
-    """The person's answer as a comment, with the person's own `gh` login on this computer and never
+def post_as_person(checkout, number, body, policy):
+    """The person's words as a comment, with the person's own `gh` login on this computer and never
     as the agents' app. GitHub's author data then says who wrote it, and `standing()` decides as for
-    any comment. The text also names who answered on the page. It never starts as a record does."""
+    any comment. The text also names who wrote on the page. It never starts as a record does."""
     me = core.gh(checkout, "user")
     if not core.may(me, policy, "answer"):  # checked before the comment: afterwards it would stay as noise
         raise RuntimeError(f"the `gh` login of this computer, {me.get('login')}, is not trusted in this repository, so the agents "
-                           "do not take its comment as an answer. Name it in `[trust] people` of config.toml")
-    core.gh(checkout, f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "POST",
-            {"body": f"Answer: {value}\n\n<sub>Answered by `{login}` on pulsar's control page.</sub>"})
+                           "do not take its comment as the person's. Name it in `[trust] people` of config.toml")
+    core.gh(checkout, f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "POST", {"body": body})
+
+
+def post_answer(checkout, number, value, login, policy):
+    post_as_person(checkout, number, f"Answer: {value}\n\n<sub>Answered by `{login}` on pulsar's control page.</sub>", policy)

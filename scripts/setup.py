@@ -1066,7 +1066,7 @@ def guard_works(s):
 def gate_files(s):
     if s.installed():
         return "on the default branch"
-    missing = [p for p in s.templates() if s.read(p) is None]
+    missing = [p for p, t in s.templates().items() if s.read(p) is None and t not in compare.DATA]
     if missing:
         raise Stop(f"{len(missing)} files are missing, such as {missing[0]}")
     for path in s.SHARED:

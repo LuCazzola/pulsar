@@ -8,12 +8,13 @@ import re
 import sys
 import time
 
-from . import core, inbox, state, talks
+from . import core, inbox, show, state, talks
 from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, page_on, page_setup, setup_file
 
 ALIVE_SECONDS = 8 * 60       # state.json is written again after this time, changed or not: the page shows the last sign of life
 TALK_SECONDS = float(os.environ.get("PULSAR_TALK_LOOK") or 5)
 PLANNER_QUIET = float(os.environ.get("PULSAR_PLANNER_QUIET") or 60)  # several answers in a row start one planner
+SEND_BYTES = 24_000_000  # of new pictures in one commit, so that a slow line does not hold the state up
 TIMER = "page"
 STATE_REPO = "pulsar-state"  # the page looks for this name, in the account of its token
 
@@ -105,6 +106,7 @@ class Look:
             self.memory["head"] = head
             self.memory["again"] = self.left(repos, files)
         near = False
+        self.memory["more"] = False
         for repo in repos:
             near = talks.tend(repo, url_of(repo)) or near
             planner_soon(repo)
@@ -112,7 +114,7 @@ class Look:
         if sha is not None:  # an etag of a commit that was replaced meanwhile says nothing
             self.memory["etag"] = etag if self.memory.get("head") == sha else ""
         self.keep()
-        return near or self.memory.get("again", False)
+        return near or self.memory.get("again", False) or self.memory["more"]
 
     def left(self, repos, files):
         """Whether a request still waits: it came during the write, or GitHub does not name its sender yet."""
@@ -122,32 +124,55 @@ class Look:
     def keep(self):
         state.save(self.file, self.memory)
 
+    def new_files(self, files, media):
+        """({path: bytes} of the pictures that the state names and the repository lacks, whether more are left)."""
+        new, room = {}, SEND_BYTES
+        for path, here in ((p, h) for named in media.values() for p, h in sorted(named.items())):
+            if path in files or not here.is_file():
+                continue
+            if new and here.stat().st_size > room:
+                return new, True
+            new[path] = here.read_bytes()
+            room -= len(new[path])
+        return new, False
+
     def write(self, repos, fresh, force):
         """state.json of each repository that changed, in one commit, with the handled requests gone."""
-        due = force or time.time() - self.memory.get("written", 0) > ALIVE_SECONDS
-        built, marks = {}, dict(self.memory.get("marks", {}))
+        due = force or self.memory.pop("short", False) or time.time() - self.memory.get("written", 0) > ALIVE_SECONDS
+        for repo in repos if due else ():
+            show.prune(repo)
+        built, marks, media = {}, dict(self.memory.get("marks", {})), {}
         for repo in repos:
             full = full_of(url_of(repo))
             data = state.build(repo, full, github_part(repo, url_of(repo), force or fresh.get(repo, False)), talks.shown(repo))
             mark = digest(data)
             if due or marks.get(repo) != mark:
                 built[full], marks[repo] = data, mark
+                media[full] = {f"{full}/media/{name}": show.store(repo) / name for name in show.named_in(data)}
         gone = set(self.memory.get("delete", []))
         if not built and not gone:
             return
         stamp = state.utc()
         changes = {f"{full}/state.json": json.dumps(dict(data, written=stamp), ensure_ascii=False).encode() for full, data in built.items()}
+        pictures = True
         for _ in range(6):
             head = self.box.fetch()
             files = self.box.files(head)
+            new, left = self.new_files(files, media) if pictures else ({}, False)
+            old = [path for full, named in media.items() for path in files if path.startswith(f"{full}/media/") and path not in named]
             try:
-                commit = self.box.replace(head, files, {**changes, **{path: None for path in gone if path in files}})
+                commit = self.box.replace(head, files, {**changes, **new, **{path: None for path in [*gone, *old] if path in files}})
                 break
             except Moved:
                 continue  # a request came in between: read again, and keep it
+            except BoxError:
+                if not new:
+                    raise
+                pictures = False  # the state is worth more than its pictures: they go with a later one
         else:
             raise BoxError("the state repository moves all the time: the next look writes")
         waits = self.left(repos, files)
+        self.memory.update(short=left, more=left)  # the rest goes with the next look, at once
         self.memory.update(head=commit, written=time.time(), marks=marks, delete=[], again=waits)
         self.keep()
 

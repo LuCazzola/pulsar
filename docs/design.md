@@ -87,6 +87,7 @@ Installed into the target repository by `/pulsar:init`:
   agents/           # one file per agent
   constellations/   # which agents run together, in what order, when
   methods/          # how an agent does one task (lion, elephant-goldfish)
+  SHOW.md           # the repository's own: what deserves a picture, and the command that makes it
   hooks/guard.py    # the enforcement hook
 .claude/settings.json   # registers the hook
 CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
@@ -178,13 +179,25 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 - **Who writes the state: the person's own `gh` login on this computer.** It does the runner's other work already, so there is no new secret. A session cannot use it: the sandbox hides it. The tokens of the agents' app name the project's repository alone. `pulsar page` and `pulsar doctor` ask GitHub with each token whether it reads the state repository, and it must not.
 - **Who sent a request.** The author of a commit is only text. GitHub's activity list names the login that pushed, and `standing()` decides on that login. The request must be the one new file of its commit. What GitHub does not name yet waits; after a while it is refused.
 - **A question gets a decision.** The person must be able to answer from the page alone. So `pulsar ask` refuses a question without a context of 40 to 120 words, an option without its effect, a second question, a long one, or one that names no choice. The context of a merge comes from data: the titles of the merged pull requests in it, checks and review. An old question gets the text of its comment or its issue.
-- **Room for more files.** The writer takes any file under `<owner>/<repo>/media/` beside state.json. Nothing uses it yet.
 - **What a request can do** is a fixed list with exact keys. An id is noted before it runs, so a crash never runs it twice. After 24 hours a request is dropped.
 - **An answer is the person's own comment**, sent with that `gh` login, never as the app. `standing()` then takes it like any other comment. When the login is not trusted, nothing is sent.
 - **A merge** is checked again: the agents' pull request into the default branch, the commit that the page showed, green checks. GitHub gets the same commit, and refuses another one.
 - **A look each minute** by a timer, each 5 seconds during an interview. An unchanged branch costs no request of GitHub's limit (ETag). The state is written again at least each 10 minutes, so the page can tell that the computer is off.
 - **A milestone talk** is one session of the planner's coding agent, resumed for each answer. It gets a copy of the default branch with no git data, no GitHub login, and tools that read files only. A guard keeps it in that copy. Software checks each answer: one short question, or a whole draft. A wrong form goes back once. The person's words go in as JSON data. Limits: 3 open talks, 40 questions, 7 minutes for each answer, 24 hours of silence.
 - **The runner creates the milestone** with the function of `pulsar milestone create`, after the person's yes. The session creates nothing.
+
+### Pictures, the report, and a question about it
+
+- **`pulsar show`** is an agent's only way to show a picture, a video or a chart. The session writes into `.pulsar-run/show/` in its own working copy. It cannot reach the state repository, nor what the runner keeps.
+- **The runner checks again after the session**, because a session can write anything into that folder. It opens each file by a handle, without following a link, and reads it once. It walks the file's structure to the last byte: a text behind a picture's first bytes is no picture. It computes the name from the bytes, and checks keys, words, size, count and the chart's form.
+- **What it does not stop:** a session can draw a text into a picture. The file goes to the person's own private repository only, where the session's comments could say the same.
+- **What goes up** is what state.json names, and nothing else: the last one of each task in the report, and those of open questions. The runner keeps them for 7 days, 300 MB for a repository at most. New files go up in parts of 24 MB, and a failure never holds the state up. GitHub can keep the objects of a replaced commit for some time: nobody finds them without their hash.
+- **A video must play.** An MP4 with a codec that no browser plays is refused, because the page would show it black.
+- **The report is data**, built with no model: pull requests, issues, runs, and what was shown. Its sentence is the line `For the person:` that the builder writes in its pull request. The session guard refuses a pull request without it. The merge question uses the same line. A pull request without it, such as an older one, shows its title.
+- **Which constellation did a task:** the guard's memory of a session names the tasks it took. Else the record on the issue, else the agent in the branch's name. A task that no constellation of this computer runs is left out.
+- **A question carries what was shown** with its issue in the same session. `pulsar ask` finds it, so an agent cannot forget it. The page has it after the session.
+- **`ask-about`** becomes the person's comment, with a mark. So it is not taken for the answer to a question of the agents. The runner starts the planner and gives it the numbers. `pulsar reply` writes the answer. The session guard sends a report back, twice at most, while a question has no reply.
+- **`SHOW.md` is the repository's.** Pulsar gives the frame and names no kind of project. No update or setup replaces the file. It is not protected: it goes through a pull request like code.
 
 **What a stolen page token can do.** GitHub names the token's owner as the sender, so the runner cannot tell the thief from the person. The thief can do all that the page can:
 

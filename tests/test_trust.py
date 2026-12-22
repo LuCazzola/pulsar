@@ -19,6 +19,7 @@ ALICE = {"login": "Alice", "id": 2, "type": "User"}
 MALLORY = {"login": "mallory", "id": 66, "type": "User"}
 R = "/repos/acme/demo"
 SHA, OTHER = "a" * 40, "b" * 40
+PERSON = "For the person: The list opens faster."
 
 
 def comment(user, body, at, id_=1):
@@ -313,15 +314,29 @@ class Session(Fake):
 
     def test_a_pull_request_shows_its_effect_or_says_that_it_claims_none(self):
         (self.work / "bad.md").write_text("Fixes #5: faster now")
-        (self.work / "good.md").write_text("Fixes #5: faster\n\n## Before and after\n\n4.1 s, 1.3 s")
-        (self.work / "none.json").write_text(json.dumps({"title": "x", "body": "Fixes #5: names\n\nNo effect claimed: a rename."}))
-        (self.work / "stranger.md").write_text("Fixes #6: x\n\nNo effect claimed: docs.")
+        (self.work / "good.md").write_text(f"Fixes #5: faster\n\n{PERSON}\n\n## Before and after\n\n4.1 s, 1.3 s")
+        (self.work / "none.json").write_text(json.dumps({"title": "x", "body": f"Fixes #5: names\n\n{PERSON}\n\nNo effect claimed: a rename."}))
+        (self.work / "stranger.md").write_text(f"Fixes #6: x\n\n{PERSON}\n\nNo effect claimed: docs.")
         start = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=agents/pulsar/builder/issue-5 -f title=x "
         self.refuses("## Before and after", start + "-F body=@bad.md", "gh pr create --title x --body-file bad.md", "gh pr create --fill",
                      start + "-F body=@not-there.md")
         self.passes(start + "-F body=@good.md", "gh pr create --body-file good.md", "gh api repos/acme/demo/pulls --input none.json",
-                    "cat > new.md <<EOF\n## Before and after\n1 s, 2 s\nEOF\n" + start + "-F body=@new.md", "gh api repos/acme/demo/pulls?state=open")
+                    f"cat > new.md <<EOF\n{PERSON}\n## Before and after\n1 s, 2 s\nEOF\n" + start + "-F body=@new.md", "gh api repos/acme/demo/pulls?state=open")
         self.refuses("#6 was opened by mallory", start + "-F body=@stranger.md")
+
+    def test_a_pull_request_says_in_one_line_what_it_means_for_the_person(self):
+        start = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=agents/pulsar/builder/issue-5 -f title=x -F body=@pr.md"
+        for line, why in (("", "is missing"), ("For the person:", "is missing"), ("for the person: `load()` caches now.", "no code"), ("For the person: Closes #5.", "no code"),
+                          ("For the person: See src/app/list.py for it.", "no code"), ("For the person: It is faster. It also saves.", "one sentence"),
+                          ("For the person:" + " word" * 21 + ".", "21 words")):
+            (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{line}\n\nNo effect claimed: docs.")
+            self.refuses(why, start, start)
+        for line in (PERSON, "- **For the person:** The list opens faster", "for the person: Search and/or filter in 1.5 s, not 4."):
+            (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{line}\n\nNo effect claimed: docs.")
+            self.passes(start)
+        self.session(can="review")
+        (self.work / "pr.md").write_text("x")
+        self.passes(start)
 
     def test_without_an_app_a_comment_needs_the_header_line(self):
         say = "gh api repos/acme/demo/issues/5/comments -f body='{}'"
@@ -341,7 +356,7 @@ class Session(Fake):
 
     def test_a_text_for_the_human_is_sent_back_twice_at_most(self):
         long = "This one sentence " + "goes on and " * 9 + "ends."
-        (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{long}\n\nNo effect claimed: docs.")
+        (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{PERSON}\n\n{long}\n\nNo effect claimed: docs.")
         (self.work / "ask.md").write_text(long)
         opens = "gh api repos/acme/demo/pulls -f head=x -F body=@pr.md"
         for _ in range(2):

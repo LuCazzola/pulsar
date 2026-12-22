@@ -6,7 +6,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import core
+from . import about, core, report, show
 from .ask import waiting_ask
 from .plain import cut, plain_text, words_of
 
@@ -68,10 +68,10 @@ def labels_at(base):
     return {state: named.get(state) or core.AZIMUTH_DEFAULTS.get(state, state) for state in core.WORK_STATES}
 
 
-def collection_pulls(base, policy):
+def collection_pulls(base, policy, opened=None):
     """The open pull requests that bring the agents' work into the default branch."""
     default = core.default_branch(base)
-    return [p for p in core.gh_all(base, "repos/{owner}/{repo}/pulls?state=open")
+    return [p for p in (core.gh_all(base, "repos/{owner}/{repo}/pulls?state=open") if opened is None else opened)
             if core.pull_kind(p, policy) == "collection" and p["base"]["ref"] == default]
 
 
@@ -90,7 +90,7 @@ def merge_ask(base, listed, declined, policy):
     context = [f"The agents finished {count} change{'s' * (count != 1)} since your last merge into {main}." if count else
                f"The agents' branch has {pull.get('commits') or 0} commits in {pull.get('changed_files') or 0} files that {main} does not have."]
     if changes:
-        names = [plain_text(p["title"]).rstrip(".") for p in changes]
+        names = [(report.in_a_line(p) or plain_text(p["title"])).rstrip(".") for p in changes]
         shown = []
         while names and sum(len(n.split()) for n in shown) + len(names[0].split()) <= 70:
             shown.append(names.pop(0))
@@ -110,21 +110,28 @@ def read_github(repo, url):
     policy, labels, path = core.policy_of(base, config_at(base)), labels_at(base), "repos/{owner}/{repo}"
     issues = [i for i in core.gh_all(base, f"{path}/issues?state=open") if "pull_request" not in i]
     names = {label: state for state, label in labels.items()}
-    asks, tasks = [], []
+    asks, tasks, moved = [], [], []
     for issue in issues:
         state = next((names[label["name"]] for label in issue.get("labels", []) if label["name"] in names), None)
         if not state:
             continue
         trusted = core.may(issue.get("user"), policy, "queue")
         title = issue["title"] if trusted else "(opened by somebody who is not trusted)"
+        by = ""
         tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or ""})
         if state == "ready-for-human":
             comments = core.gh_all(base, f"{path}/issues/{issue['number']}/comments") if issue.get("comments", 1) else []
             ask = waiting_ask(dict(issue, title=title, body=issue.get("body") if trusted else ""), comments, policy)
+            by = report.by_whom(comments, policy)
             if ask:
-                asks.append(dict(ask, id=f"issue-{issue['number']}", asked=iso(ask["asked"]) or "", head="", media=None))
+                asks.append(dict(ask, id=f"issue-{issue['number']}", asked=iso(ask["asked"]) or "", head="", media=ask.get("media")))
+            else:
+                state = None  # answered: it waits for the planner, not for the person
+        if trusted:
+            moved.append((issue, state, by))
     declined = load(folder(repo) / "declined.json", {})
-    asks += filter(None, [merge_ask(base, pull, declined, policy) for pull in collection_pulls(base, policy)])
+    opened = core.gh_all(base, f"{path}/pulls?state=open")
+    asks += filter(None, [merge_ask(base, pull, declined, policy) for pull in collection_pulls(base, policy, opened)])
     milestones = []
     for m in core.gh_all(base, f"{path}/milestones?state=open"):
         if (m.get("title") or "").strip().lower() == core.BUCKET.lower():
@@ -134,13 +141,25 @@ def read_github(repo, url):
                            "done": m.get("closed_issues") or 0, "total": (m.get("closed_issues") or 0) + (m.get("open_issues") or 0),
                            "due": (m.get("due_on") or "")[:10], "url": m.get("html_url") or ""})
     milestones.sort(key=lambda m: (m["due"] or "9999", m["number"]))
-    closed = core.gh(base, f"{path}/pulls?state=closed&sort=updated&direction=desc&per_page=50") or []
+    closed = core.gh(base, f"{path}/pulls?state=closed&sort=updated&direction=desc&per_page=100") or []
     merged = sorted([{"number": p["number"], "title": cut(p["title"], LINE_CHARS), "when": iso(p["merged_at"]), "url": p.get("html_url") or ""}
                      for p in closed if p.get("merged_at")], key=lambda p: p["when"], reverse=True)[:MERGED_SHOWN]
     methods = [Path(m).stem for m in core.sh("git", "ls-tree", "--name-only", f"origin/{core.default_branch(base)}", ".skills/pulsar/methods/",
                                              cwd=base).splitlines() if m.endswith(".md")]
     asks.sort(key=lambda a: a["asked"])
-    return {"asks": asks, "milestones": milestones, "tasks": tasks[:TASKS_SHOWN], "merged": merged, "methods": methods,
+    asked = about.notes(repo)
+    work = report.candidates(moved, opened, closed, policy, asked)
+    for number, known in asked.items():
+        try:
+            comments = core.gh_all(base, f"{path}/issues/{number}/comments")
+        except RuntimeError:
+            continue  # one that is gone does not hold the state up
+        if known["open"] and about.last_word(comments, policy) == "agent":
+            about.note(repo, number, False)
+        for item in [i for i in work if number in (i["number"], i["issue"])]:
+            item["say"] = sorted(item["say"] + [dict(s, when=iso(s["when"]) or "") for s in about.said(comments, policy)], key=lambda s: s["when"])
+            item["when"] = max([item["when"], *[s["when"] for s in item["say"]]], key=report.moment)
+    return {"asks": asks, "milestones": milestones, "tasks": tasks[:TASKS_SHOWN], "merged": merged, "methods": methods, "work": work,
             "timezone": config_at(base).get("schedule", {}).get("timezone", "")}
 
 
@@ -225,7 +244,7 @@ def constellations_of(repo, routines, github):
     return out
 
 
-EMPTY = {"asks": [], "milestones": [], "tasks": [], "merged": [], "methods": [], "timezone": ""}
+EMPTY = {"asks": [], "milestones": [], "tasks": [], "merged": [], "methods": [], "work": [], "timezone": ""}
 
 
 def available(repo):
@@ -240,8 +259,9 @@ def available(repo):
 
 def build(repo, full, github, talks):
     """The whole of state.json but `written`, so that two equal states compare equal."""
-    routines = core.all_routines(repo)
+    routines, media = core.all_routines(repo), show.index(repo)
     return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
-            "available": available(repo), "asks": github["asks"],
+            "available": available(repo), "asks": [dict(a, media=show.medium(media, a["media"])) for a in github["asks"]],
             "constellations": constellations_of(repo, routines, github), "milestones": github["milestones"], "tasks": github["tasks"],
-            "merged": github["merged"], "runs": runs_of(routines), "talks": talks, "results": load(folder(repo) / "results.json", [])}
+            "merged": github["merged"], "runs": runs_of(routines),
+            "report": report.build(routines, github.get("work", []), media, load, run_line), "talks": talks, "results": load(folder(repo) / "results.json", [])}

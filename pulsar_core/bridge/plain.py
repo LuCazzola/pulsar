@@ -20,6 +20,33 @@ def cut(text, most):
     return text if len(text) <= most else text[:most].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
 
 
+# A pull request says in one line what it means for the person. The report and the merge question use it.
+PERSON_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]{0,2}For the person:[*_]{0,2}[ \t]*(.*?)[ \t]*$", re.M | re.I)
+# What only somebody who followed the work can read.
+INSIDE = re.compile(r"`|https?://|#\d|\w\(\)|[^\W_]_[^\W_]|\w/[\w./-]*\.\w")
+
+
+def sentence_faults(text):
+    """What is wrong with one plain sentence for a person who did not follow the work."""
+    if not isinstance(text, str) or not text.strip():
+        return ["is missing"]
+    faults = []
+    if len(text) > 200 or re.search(r"[\x00-\x1f\x7f]", text):
+        faults.append("is one line of 200 characters at most")
+    if len(text.split()) > PLAIN_WORDS:
+        faults.append(f"has {len(text.split())} words, {PLAIN_WORDS} at most")
+    if re.search(r"[.!?]\s+\S", text.strip()):
+        faults.append("is one sentence, not more")
+    if INSIDE.search(text):
+        faults.append("holds no code, path, link or number of an issue: say what changes for the person")
+    return faults
+
+
+def person_line(body):
+    """The sentence for the person in the text of a pull request, or "". As it was written, for the check."""
+    return next((line for line in PERSON_LINE.findall((body or "").replace("\r\n", "\n")) if line), "")
+
+
 def words_faults(short, plain):
     """What is wrong with the two lines of a milestone file, one line each."""
     faults = []
