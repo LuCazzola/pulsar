@@ -40,7 +40,8 @@ The cases:
 The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
 unset in interactive sessions. Set PULSAR_HUMAN=1 in the environment Claude
 Code starts in to skip those two questions too. The guard reads the text of a command, so it
-catches drift, not intent. The hard boundaries are branch protection on GitHub, the
+catches drift, not intent. It leaves out text that does not run: a here-document that goes to a
+file, a message, a search pattern. What it cannot tell, it takes as a command that runs. The hard boundaries are branch protection on GitHub, the
 agents' own GitHub App with a token per session and role (or a personal token per role),
 the Bash sandbox and permission rules that keep secrets from the session, and the runner
 starting agent sessions without connectors.
@@ -144,6 +145,332 @@ def check_owner_merge(root, number):
         block(f"the owner merges pull request #{number}: it changes {', '.join(touched[:5])}. Post the status and leave it open.")
 
 
+# --- which part of a command runs ---------------------------------------------------------------
+#
+# A command can hold text that never runs: a here-document that `cat` writes to a file, a commit
+# message, a pattern for grep. The checks below read only what runs. What this cannot read, it
+# hands over whole, so a doubt still refuses or asks.
+
+SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "ash", "fish"}
+RUNNERS = {"eval", "ssh", "su", "xargs", "parallel", "watch"}  # they run their arguments or their input
+PRINTS = {"echo", "printf", "cat", "tee", "grep", "egrep", "fgrep", "rg", "head", "tail", "sort", "uniq", "wc", "tr", "cut", "diff",
+          "cmp", "ls", "stat", "jq", "less", "nl", "mkdir", "touch", "rm", "cp", "mv", "ln", "chmod", "cd", "pwd", "true", "false",
+          "test", "[", "[[", "sleep", "date"}  # they run neither
+LEADS = {"command", "time", "nohup", "exec", "builtin", "setsid", "if", "then", "elif", "else", "while", "until", "do", "!", "{"}
+CODE = re.compile(r"(python|perl|ruby|node|php)[\d.]*")
+STARTS_PROGRAMS = re.compile(r"system|subprocess|popen|exec|spawn|`|Kernel|%x", re.I)
+ASSIGN = re.compile(r"\w+\+?=")
+APPROVE = re.compile(r"(\bpulsar|\$\S*)[\"']?\s+[\"']?approve\b")
+
+
+class Unsure(Exception):
+    """The command has a form that this does not read."""
+
+
+class Part:
+    """One simple command: its words without their quotes, and the text it gets as input."""
+    def __init__(self):
+        self.words, self.input, self.writes, self.grouped = [], [], [], False
+
+
+def quoted_end(text, at):
+    """The index after the quoted text that starts at `at`."""
+    mark, at = text[at], at + 1
+    while at < len(text) and text[at] != mark:
+        if mark == '"' and text.startswith("$(", at):
+            at = paren_end(text, at + 1)
+            continue
+        at += 2 if text[at] == "\\" and mark != "'" else 1
+    if at >= len(text):
+        raise Unsure
+    return at + 1
+
+
+def heredoc_end(text, at, name, tabs):
+    """(body, index after its last line) of the here-document whose body starts at `at`."""
+    lines = []
+    while at < len(text):
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        line = text[at:end]
+        at = end + 1
+        if (line.lstrip("\t") if tabs else line) == name:
+            return "\n".join(lines), min(at, len(text))
+        lines.append(line)
+    return "\n".join(lines), len(text)
+
+
+def paren_end(text, at):
+    """The index after the `)` that closes the `(` at `at`."""
+    depth, waiting = 0, []
+    while at < len(text):
+        c = text[at]
+        if c == "\\":
+            at += 2
+            continue
+        if c in "'\"`":
+            at = quoted_end(text, at)
+            continue
+        found = re.match(r"<<(-?)[ \t]*(['\"]?)([\w.-]+)\2", text[at:]) if text.startswith("<<", at) and not text.startswith("<<<", at) else None
+        if found:
+            waiting.append((found.group(3), bool(found.group(1))))
+            at += found.end()
+            continue
+        if text.startswith("<<<", at):
+            at += 3
+            continue
+        at += 1
+        if c == "\n":
+            for name, tabs in waiting:
+                _, at = heredoc_end(text, at, name, tabs)
+            waiting = []
+        depth += (c == "(") - (c == ")")
+        if depth == 0 and c == ")":
+            return at
+    raise Unsure
+
+
+def inner_commands(text):
+    """The commands in `$(...)` and backquotes of a text that the shell expands."""
+    found, at = [], 0
+    while at < len(text):
+        if text[at] == "\\":
+            at += 2
+        elif text.startswith("$(", at):
+            end = paren_end(text, at + 1)
+            found.append(text[at + 2:end - 1])
+            at = end
+        elif text[at] == "`":
+            end = quoted_end(text, at)
+            found.append(text[at + 1:end - 1])
+            at = end
+        else:
+            at += 1
+    return found
+
+
+def pipelines(text):
+    """([[Part, ...] for each pipeline], [the commands inside it that run first])."""
+    lines, inner, part, line = [], [], Part(), []
+    word, quoted, want, waiting, at = None, False, "", [], 0
+
+    def end_word():
+        nonlocal word, quoted, want
+        if word is None:
+            return
+        if want == "<<<":
+            part.input.append(word)
+        elif want.startswith("<<"):
+            waiting.append((part, word, want == "<<-", quoted))
+        elif want.startswith(">"):
+            part.writes.append(word)
+        elif not want:
+            part.words.append(word)
+        word, quoted, want = None, False, ""
+
+    def end_part(piped=False):
+        nonlocal part, line
+        end_word()
+        part.grouped = piped and (not part.words or part.words[0] in ("}", "done", "fi", "esac"))
+        if part.words or part.input or part.grouped:
+            line.append(part)
+        part = Part()
+        if not piped and line:
+            lines.append(line)
+            line = []
+
+    while at < len(text):
+        c = text[at]
+        if c == "\\":
+            if text[at + 1:at + 2] != "\n":
+                word, quoted = (word or "") + text[at + 1:at + 2], True
+            at += 2
+        elif c == "'":
+            end = quoted_end(text, at)
+            if word is not None and word.endswith("$") and "\\" in text[at:end]:
+                raise Unsure  # $'...' can spell any text
+            word, quoted, at = (word or "") + text[at + 1:end - 1], True, end
+        elif c == '"':
+            end = quoted_end(text, at)
+            inside = text[at + 1:end - 1]
+            inner += inner_commands(inside)
+            word, quoted, at = (word or "") + re.sub(r'\\(["\\$`])', r"\1", inside), True, end
+        elif text.startswith("$(", at):
+            end = paren_end(text, at + 1)
+            inner.append(text[at + 2:end - 1])
+            word, at = (word or "") + "$()", end
+        elif c == "`":
+            end = quoted_end(text, at)
+            inner.append(text[at + 1:end - 1])
+            word, at = (word or "") + "$()", end
+        elif c in "<>" and text[at + 1:at + 2] == "(":
+            raise Unsure  # one command reads the output of another as a file
+        elif c in "<>":
+            if word is not None and word.isdigit():
+                word = None
+            end_word()
+            want = next(o for o in ("<<<", "<<-", "<<", ">>", ">|", ">&", "<&", "<>", "<", ">") if text.startswith(o, at))
+            at += len(want)
+            want = "<" if want in (">&", "<&", "<>") else want
+        elif c == "#" and word is None:
+            end = text.find("\n", at)
+            at = len(text) if end < 0 else end
+        elif c == "\n":
+            end_part()
+            at += 1
+            for owner, name, tabs, plain in waiting:
+                body, at = heredoc_end(text, at, name, tabs)
+                owner.input.append(body)
+                inner += [] if plain else inner_commands(body)
+            waiting = []
+        elif c == "&" and text[at + 1:at + 2] == ">":
+            end_word()
+            at += 1
+        elif c == "|" and text[at + 1:at + 2] != "|":
+            end_part(piped=True)
+            at += 2 if text[at + 1:at + 2] == "&" else 1
+        elif c in ";&|()":
+            end_part()
+            at += 1
+            if c == ")" and re.match(r"[ \t]*\|(?!\|)", text[at:]):
+                part.grouped = True  # its output goes on into the pipe
+        elif c in " \t":
+            end_word()
+            at += 1
+        else:
+            word, at = (word or "") + c, at + 1
+    end_part()
+    return lines, inner
+
+
+def program(words):
+    """(name of the program, its arguments); the name is "" when it cannot be told."""
+    words = list(words)
+    while words and (ASSIGN.match(words[0]) or words[0] in LEADS or words[:2] == ["uv", "run"]):
+        words = words[2:] if words[0] == "uv" else words[1:]
+    if words and words[0] == "timeout" and len(words) > 2 and re.fullmatch(r"[\d.]+[smhd]?", words[1]):
+        return program(words[2:])
+    if not words or words[0].startswith(("-", "$")):
+        return "", words
+    return words[0].split("/")[-1], words[1:]
+
+
+def subcommand(args, with_value):
+    """The arguments from the subcommand on, without the options before it."""
+    args = list(args)
+    while args and args[0].startswith("-"):
+        args = args[2:] if args[0] in with_value else args[1:]
+    return args
+
+
+def without_texts(args):
+    """gh's arguments with every message, title and body taken out: they are text for a reader."""
+    out, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        if arg in ("-b", "--body", "-t", "--title", "--subject", "--notes"):
+            skip = True
+            continue
+        out.append(re.sub(r"(?s)^(body|title|description)=.*", r"\1=", arg))
+    return out
+
+
+def running(text, depth=0):
+    """The commands of `text` that run or may run, as [(name of the program, text)]. Raises Unsure."""
+    if depth > 5:
+        raise Unsure
+    lines, inner = pipelines(text)
+    out = [found for command in inner for found in running(command, depth + 1)]
+    parts = [part for line in lines for part in line]
+    called = [program(part.words) for part in parts]
+    by_name = [(name, args) for name, args in called if name in SHELLS | {"source", ".", "chmod", ""} or CODE.fullmatch(name)]
+    by_name += [(part.words[0].split("/")[-1], []) for part in parts if part.words and "/" in part.words[0]]
+
+    def used_later(written):
+        """Whether a file that this command writes may be run by it too."""
+        names = {w.split("/")[-1] for w in written}
+        return bool(names) and any(name in names or any(a.split("/")[-1] in names for a in args) for name, args in by_name)
+
+    for line in lines:
+        reach = False  # whether what stands before a pipe may be run after it
+        for part in reversed(line):
+            name, args = program(part.words)
+            data = [*args, *part.input]
+            joined = " ".join(part.words)
+            if part.grouped and reach:
+                raise Unsure
+            if name in SHELLS:
+                inline = next((i for i, a in enumerate(args) if re.fullmatch(r"-[a-zA-Z]*c", a)), None)
+                script = [a for a in args if not a.startswith("-") and not a.startswith("/dev/")]
+                if inline is not None:
+                    out += running(" ".join(args[inline + 1:inline + 2]), depth + 1)
+                    out.append(("", " ".join(args[inline + 2:])))
+                hungry = inline is not None or not script or "-s" in args
+                out += [found for body in part.input if hungry for found in running(body, depth + 1)]
+                reach = hungry
+            elif name in RUNNERS:
+                out += running(" ".join(args), depth + 1) + [("", " ".join(args))]
+                out += [found for body in part.input for found in running(body, depth + 1)]
+                reach = True
+            elif CODE.fullmatch(name):
+                inline = next((i for i, a in enumerate(args) if a in ("-c", "-e", "-r")), None)
+                script = [a for a in args if not a.startswith("-")]
+                code = args[inline + 1:inline + 2] if inline is not None else [] if script else part.input
+                out += [("", re.sub(r"[\"',\[\]()\s]+", " ", c)) for c in code if STARTS_PROGRAMS.search(c)]
+                if inline is None and script:  # `python3 .../pulsar <arguments>`
+                    out += running_words(args[args.index(script[0]):])
+                reach = inline is None and not script
+            elif name in PRINTS or name == "find" and not any(a.startswith(("-exec", "-ok")) for a in args) \
+                    or name == "sed" and args[:1] == ["-n"] and re.fullmatch(r"[^;{}\n]*p", " ".join(args[1:2])):
+                if reach or used_later(part.writes + (args if name == "tee" else [])):
+                    out += [("", d) for d in data] + [("", " ".join(args))]
+                    out += [found for d in [*data, " ".join(args)] for found in running(d, depth + 1)]
+                reach = reach and name in ("cat", "tee", "head", "tail", "grep", "egrep", "fgrep", "rg", "sort", "uniq", "tr", "cut", "nl", "jq")
+            elif name in ("git", "gh", "pulsar"):
+                out += running_words([name, *args])
+                reach = False
+            elif not name and all(ASSIGN.match(w) for w in part.words):
+                if any(p.words and any(w.startswith("$") for w in p.words[:1]) for p in parts):
+                    out.append(("", joined.split("=", 1)[-1]))  # a variable that is run as a command
+            else:
+                out += [("", joined)] + [("", body) for body in part.input]
+                reach = True
+    return out
+
+
+def running_words(words):
+    """A call of git, gh or pulsar without the text it carries; any other program as it is."""
+    name, args = words[0].split("/")[-1], words[1:]
+    if name == "pulsar":
+        return [("pulsar", " ".join(["pulsar", *subcommand(args, ())[:1]]))]
+    if name == "git":
+        rest = subcommand(args, ("-C", "-c", "--git-dir", "--work-tree", "--namespace"))
+        before = args[:len(args) - len(rest)]
+        if any("alias." in a for a in before) or rest[:1] == ["config"] or {"--exec", "-x", "foreach", "run"} & set(rest[:4]):
+            return [("", " ".join(words))]
+        return [("git", " ".join(["git", *before, *rest]))] if rest[:1] in (["push"], ["branch"]) else []
+    if name == "gh":
+        rest = subcommand(args, ("-R", "--repo"))
+        if rest[:1] == ["api"] or rest[:2] == ["pr", "merge"]:
+            return [("gh", " ".join(["gh", *without_texts(rest)]))]
+        return [("", " ".join(words))] if rest[:1] in (["alias"], ["extension"]) else []
+    return [("", " ".join(words))]
+
+
+def commands_of(command):
+    """What of a Bash command runs. What cannot be read is taken as it stands, text included."""
+    try:
+        return running(command)
+    except (Unsure, IndexError, RecursionError):
+        return [("", command)]
+
+
+def approves(command):
+    return any(name not in ("git", "gh") and APPROVE.search(text) for name, text in commands_of(command))
+
+
 def is_protected(root, rel_path, agent=True):
     rel_path = rel_path.replace(os.sep, "/")
     own = any(rel_path == p or (p.endswith("/") and rel_path.startswith(p)) for p in PROTECTED + (SIBLINGS if agent else ()))
@@ -216,13 +543,17 @@ def push_folder(root, cwd, command):
     return folder if git(folder, "rev-parse", "--git-dir") else root
 
 
-def check_push(root, command, can, cwd=""):
-    if not re.search(r"\bgit\b[^|;&]*\bpush\b", command):
-        return
+def check_push(root, whole, can, cwd=""):
+    for name, command in commands_of(whole):
+        if name in ("", "git") and re.search(r"\bgit\b[^|;&]*\bpush\b", command):
+            check_one_push(root, whole, command, can, cwd)
+
+
+def check_one_push(root, whole, command, can, cwd):
     if can and can != "code":
         block(f"a '{can}' session does not push code.")
     base = default_branch(root)
-    root = push_folder(root, cwd, command)
+    root = push_folder(root, cwd, command if re.search(r"\bgit\s+-C\b", command) else whole)
     current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
     push_args = re.split(r"\bpush\b", command[re.search(r"\bgit\b[^|;&]*\bpush\b", command).start():], maxsplit=1)[1]
     push_args = re.split(r"[|;&]", push_args, maxsplit=1)[0].split()
@@ -243,9 +574,9 @@ def check_push(root, command, can, cwd=""):
 
 
 def check_github(command, can, root="."):
-    for part in re.split(r"[|;&\n]+", command):
-        if re.search(r"\bpulsar\s+approve\b", part):
-            block("`pulsar approve` is the owner's command; an agent session does not approve.")
+    if approves(command):
+        block("`pulsar approve` is the owner's command; an agent session does not approve.")
+    for part in [part for _, text in commands_of(command) for part in re.split(r"[|;&\n]+", text)]:
         if re.search(r"\bgh\s+pr\s+merge\b", part) and can != "review":
             block("only the reviewer merges pull requests.")
         merged = re.search(r"/pulls/(\d+)/merge\b", part) or re.search(r"\bgh\s+pr\s+merge\s+(?:-\S+\s+)*#?(\d+)", part)
@@ -305,7 +636,7 @@ def main():
     if tool == "Bash":
         command = tool_input.get("command", "")
         if not can:  # a person's session: git and gh work as they do without pulsar
-            if re.search(r"\bpulsar\s+approve\b", command):
+            if approves(command):
                 block("`pulsar approve` posts the owner's approval of a pull request, with no review.")
             return
         check_push(root, command, can, event.get("cwd") or "")
