@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Tests that the runner is installed and updated as one thing: python3 tests/test_package.py"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT))
+import pulsar_core  # noqa: E402
+from pulsar_core import package  # noqa: E402
+
+
+class Package(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home, self.installed = self.tmp / "home", self.tmp / "state/bin/pulsar"
+        self.home.mkdir()
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "PULSAR_HOME": str(self.tmp / "state"),
+                    "PULSAR_UNIT_DIR": str(self.tmp / "units"), "PULSAR_CONFIG": str(self.tmp / "config"),
+                    "PULSAR_LINK_DIR": str(self.tmp / "links"), "PULSAR_NO_SYSTEMCTL": "1"}
+
+    def copy(self, name, version="", note=""):
+        """A plugin copy, as the coding agent's plugin cache keeps it."""
+        root = self.home / ".claude/plugins/cache/market/pulsar" / name
+        for part in package.files(ROOT):
+            (root / part).parent.mkdir(parents=True, exist_ok=True)
+            text = (ROOT / part).read_text()
+            if version:
+                text = re.sub(r'^VERSION = "[^"]+"', f'VERSION = "{version}"', text, flags=re.M)
+            (root / part).write_text(text + (note if part.startswith("pulsar_core/__init__") else ""))
+        return root
+
+    def pulsar(self, *args, runner=None, **more):
+        return subprocess.run([sys.executable, str(runner or self.installed), *args], env=self.env | more,
+                              capture_output=True, text=True, cwd=self.tmp)
+
+    def test_install_makes_one_link_to_a_whole_copy(self):
+        done = self.pulsar("install", runner=ROOT / "bin/pulsar")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.installed.is_symlink())
+        self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed))
+        self.assertTrue(os.access(self.installed, os.X_OK))
+        self.assertEqual(self.pulsar("list").returncode, 0)
+        self.assertFalse(package.install(ROOT, self.installed), "a second install changes nothing")
+
+    def test_a_runner_without_its_package_is_not_installed(self):
+        package.install(ROOT, self.installed)
+        before = os.readlink(self.installed)
+        part = self.copy("part")
+        shutil.rmtree(part / "pulsar_core")
+        with self.assertRaises(OSError):
+            package.install(part, self.installed)
+        self.assertEqual(os.readlink(self.installed), before)
+
+    def test_every_file_counts_in_the_comparison(self):
+        other = self.copy("other", note="# changed\n")
+        self.assertFalse(package.same(ROOT / "bin/pulsar", other / "bin/pulsar"))
+        self.assertEqual((ROOT / "bin/pulsar").read_bytes(), (other / "bin/pulsar").read_bytes())
+        self.assertEqual(package.digest(self.tmp / "nothing"), "")
+
+    def test_update_from_an_install_of_one_file(self):
+        # Until 0.1.11 `pulsar install`, run from a terminal, copied the plugin's bin/pulsar alone.
+        whole = self.copy("0.2.0")
+        self.installed.parent.mkdir(parents=True)
+        shutil.copy2(whole / "bin/pulsar", self.installed)
+        done = self.pulsar("list")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.installed.is_symlink())
+        self.assertTrue(package.same(whole / "bin/pulsar", self.installed))
+
+    def test_the_hook_of_a_running_session_survives_that_update(self):
+        whole = self.copy("0.2.0")
+        self.installed.parent.mkdir(parents=True)
+        shutil.copy2(whole / "bin/pulsar", self.installed)
+        work = self.tmp / "state/runs/x/1/work"
+        work.mkdir(parents=True)
+        for command, code in (("git status", 0), ("cat ../gh/hosts.yml", 2)):
+            call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(work)}
+            done = subprocess.run([sys.executable, str(self.installed), "login-guard", str(work)], env=self.env,
+                                  input=json.dumps(call), capture_output=True, text=True)
+            self.assertEqual(done.returncode, code, done.stderr)
+
+    def test_one_file_with_no_plugin_copy_says_what_to_do(self):
+        self.copy("0.2.0", version="0.2.9")  # another version: not the one this file belongs to
+        self.installed.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / "bin/pulsar", self.installed)
+        done = self.pulsar("list")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("run `pulsar install` from the plugin", done.stderr)
+
+    def test_a_first_install_over_one_file(self):
+        self.installed.parent.mkdir(parents=True)
+        self.installed.write_text('VERSION = "0.1.11"\n')
+        package.install(ROOT, self.installed)
+        self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed))
+
+    def test_half_an_update_does_not_run(self):
+        mixed = self.copy("mixed")
+        (mixed / "pulsar_core/__init__.py").write_text('VERSION = "9.9.9"\n')
+        done = self.pulsar("list", runner=mixed / "bin/pulsar")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("pulsar_core/ is 9.9.9", done.stderr)
+
+    def test_a_reader_never_sees_a_mix(self):
+        one, two = self.copy("one", "1.0.0"), self.copy("two", "2.0.0")
+        package.install(one, self.installed)
+        look = ("import re,sys\nfrom pathlib import Path\nfrom time import time\nend=time()+3\n"
+                "while time()<end:\n"
+                "  root=Path(sys.argv[1]).resolve().parents[1]\n"
+                "  seen={re.search(r'^VERSION = \"([^\"]+)',(root/f).read_text(),re.M).group(1) for f in ('bin/pulsar','pulsar_core/__init__.py')}\n"
+                "  assert len(seen)==1, seen\n")
+        reader = subprocess.Popen([sys.executable, "-c", look, str(self.installed)], stderr=subprocess.PIPE, text=True)
+        ran = []
+        while reader.poll() is None:
+            for root in (two, one):
+                package.install(root, self.installed)
+            ran.append(self.pulsar("list").returncode)
+        self.assertEqual(reader.returncode, 0, reader.stderr.read())
+        reader.stderr.close()
+        self.assertEqual(set(ran), {0})
+
+    def test_a_changed_installed_copy_is_replaced(self):
+        package.install(ROOT, self.installed)
+        with open(self.installed, "a") as file:
+            file.write("# patched\n")
+        self.assertFalse(package.same(ROOT / "bin/pulsar", self.installed))
+        self.assertTrue(package.install(ROOT, self.installed))
+        self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed))
+
+    def test_only_the_last_versions_stay(self):
+        for n in range(6):
+            package.install(self.copy(f"v{n}", f"1.0.{n}"), self.installed)
+            time.sleep(0.02)
+        left = sorted(p.name.split("-")[0] for p in (self.tmp / "state/bin/versions").iterdir())
+        self.assertEqual(left, ["1.0.3", "1.0.4", "1.0.5"])
+
+    def test_the_package_and_the_runner_have_one_version(self):
+        self.assertIn(f'\nVERSION = "{pulsar_core.VERSION}"', (ROOT / "bin/pulsar").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

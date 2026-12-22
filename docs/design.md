@@ -33,7 +33,7 @@ Scope: Claude Code only, Linux with systemd, a GitHub remote, a personal plan. P
 
 Native alternatives were checked and set aside: cloud scheduled tasks run on Anthropic's machines; their self-hosted runner is for Team and Enterprise organisations; Desktop scheduled tasks need the desktop app open and are unconfirmed on the Linux beta; `/loop` needs an open session.
 
-`bin/pulsar` is one Python file using only the standard library. `pulsar install` copies it to `~/.local/share/pulsar/bin/` so systemd units have a stable path.
+The runner is `bin/pulsar` with the folder `pulsar_core/` beside it, using only the standard library. `pulsar install` copies both to `~/.local/share/pulsar/bin/versions/<version>-<hash>/` and then moves one link, `~/.local/share/pulsar/bin/pulsar`, onto the copy. Timers, hooks and sessions name the link, so they have a stable path and never see half an update. The last three versions stay. An older runner is one file and copies one file: the new `bin/pulsar` then finds the plugin's copy it came from, and installs the rest.
 
 | Command | Does |
 |---|---|

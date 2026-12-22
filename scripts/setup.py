@@ -983,7 +983,7 @@ def gate_sandbox(_s):
 def gate_runner(_s):
     if not P.INSTALLED.is_file():
         raise Stop("the runner is not installed")
-    if P.INSTALLED.read_bytes() != Path(P.__file__).read_bytes():
+    if not P.package.same(P.INSTALLED, P.__file__):
         raise Stop(f"{P.INSTALLED} is version {P.file_version(P.INSTALLED) or 'unknown'}, and the plugin is {P.VERSION}")
     return f"{P.VERSION}, {P.INSTALLED}"
 

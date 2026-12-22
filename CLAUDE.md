@@ -26,6 +26,7 @@ All planned pieces are written and unit-tested. A dry run on a copy of a real re
 - `python3 tests/test_state.py` tests the project state for the phone page with a stub `gh`.
 - `bash tests/test_runner.sh 2>/dev/null | grep -v "^ok"` shows only the runner tests that fail.
 - `python3 tests/test_setup.py` tests `pulsar setup` from facts to the last gate, with stand-ins for GitHub, Claude and systemd (about two minutes).
+- `python3 tests/test_package.py` tests that the runner is installed and updated whole, also from a version of one file.
 - `python3 tests/test_compare.py` tests the update path (`scripts/compare.py`).
 - `python3 scripts/compare.py --record` stores the template hashes of this version in `templates.lock.json`. Run it after any change to `templates/` and before a release; `test_compare.py` fails until you do.
 - `claude plugin validate .` validates the plugin.
@@ -37,7 +38,7 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 ## Architecture in short
 
 - Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; systemd user timers do the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules, the page for the phone.
-- The runner is one Python file using only the standard library. Keep it that way.
+- The runner is `bin/pulsar` and the folder `pulsar_core/` beside it, using only the standard library. They are one program: `pulsar_core/package.py` installs, compares and replaces them together, by moving one link. Put new code in `bin/pulsar`, or in `pulsar_core/` when a connector needs it. Name the runner to a hook or a session as `ME`, never as `__file__`.
 - `pulsar setup` is `scripts/setup.py`, also standard library only. A step of the setup is a gate in `GATES`: a check that measures the real state, never a note that it was done, and a test that passes and one that refuses. `/pulsar:init` holds only what needs a conversation. Prefer a good default that the plan shows over a question.
 - The scheduled unit is the constellation (`templates/pulsar/constellations/`): agents in a fixed order, a schedule, a merge target. An agent runs only as a member of one. `pulsar restless <constellation>` runs it pass after pass. A method (`templates/pulsar/methods/`) is how an agent does one task.
 - The agents of a constellation run one after the other, never in parallel. `loop` names agents that run again while one of them finds work, up to `max_rounds`; `cmd_sync` refuses a loop that is not a run of `agents` in order.

@@ -2,6 +2,16 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.2.0 (unreleased)
+
+**Changed**
+
+- The runner is `bin/pulsar` and the folder `pulsar_core/`. `pulsar install` replaces both in one step, so a session that runs never sees half an update. The installed path stays the same.
+
+**The update needs**
+
+- `pulsar install`. Nothing changes in your repository's files but the version.
+
 ## 0.1.11 (2026-12-22)
 
 Setup is a program now, and asks for one yes.

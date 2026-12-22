@@ -6,7 +6,7 @@ repository. systemd user timers do the scheduling; this script does one run.
 
 Commands:
   setup [step]            set up the repository of this folder: a plan, one yes, then gates that measure each step
-  install                 copy this script to a stable path for systemd units, and link `pulsar` in ~/.local/bin
+  install                 copy the runner to a stable path for systemd units, and link `pulsar` in ~/.local/bin
   sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
   add                     register a routine by hand (any prompt, any repository)
   run <id>                run a routine now
@@ -60,11 +60,11 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.1.11"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.2.0"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
 USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
-INSTALLED = STATE / "bin" / "pulsar"
+INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the token files
 KEEP_RUN_DIRS = 3
 SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's notes, and its report
@@ -79,6 +79,47 @@ BACKOFF = [int(s) for s in os.environ.get("PULSAR_BACKOFF", "300,600,900").split
 
 def die(message):
     sys.exit(f"pulsar: {message}")
+
+
+# --- the package beside this file -------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[1]  # holds this version alone: an update makes another folder
+
+
+def complete():
+    """The `pulsar install` of a version before 0.2 copies this file alone. The plugin's copy that it
+    took the file from has the package too: install that whole one, and start again as it."""
+    me = Path(__file__).resolve()
+    if __name__ != "__main__" or me != INSTALLED.resolve():
+        raise ImportError(f"{ROOT} has no pulsar_core/: bin/pulsar and pulsar_core/ belong together")
+    homes = [Path(os.environ["CLAUDE_CONFIG_DIR"])] if os.environ.get("CLAUDE_CONFIG_DIR") else []
+    for home in [*homes, *sorted(Path.home().glob(".claude*"))]:
+        for copy in sorted(home.glob("plugins/cache/*/pulsar/*/bin/pulsar")):
+            if (copy.parents[1] / "pulsar_core/package.py").is_file() and copy.read_bytes() == me.read_bytes():
+                sys.path.insert(0, str(copy.resolve().parents[1]))
+                from pulsar_core import package
+                package.install(copy.resolve().parents[1], INSTALLED)
+                os.execv(sys.executable, [sys.executable, str(INSTALLED), *sys.argv[1:]])
+    die(f"{me} is only a part of the runner {VERSION}: run `pulsar install` from the plugin's bin folder")
+
+
+if not (ROOT / "pulsar_core/__init__.py").is_file():
+    complete()
+sys.path.insert(0, str(ROOT))
+import pulsar_core  # noqa: E402
+from pulsar_core import package  # noqa: E402
+
+if pulsar_core.VERSION != VERSION:
+    # An update moved the link while Python read this file. The next start gets one version whole.
+    if __name__ != "__main__" or os.environ.get("PULSAR_STARTED_AGAIN"):
+        raise ImportError(f"bin/pulsar is version {VERSION} and pulsar_core/ is {pulsar_core.VERSION}")
+    os.environ["PULSAR_STARTED_AGAIN"] = "1"
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+os.environ.pop("PULSAR_STARTED_AGAIN", None)
+
+# What a hook, a session and a timer call. The installed runner is named by its stable path, so a
+# session that is running goes on with the next version.
+ME = INSTALLED if ROOT.parent == INSTALLED.parent.resolve() / "versions" else Path(__file__).resolve()
 
 
 def sh(*args, cwd=None, check=True):
@@ -1679,7 +1720,7 @@ def login_guard(work):
     """The hook that keeps a session's tools off the GitHub logins. A `Read` deny rule cannot do
     it: Claude Code adds those rules to the Bash sandbox, and `gh` then cannot read its login."""
     def hook(name):
-        return [{"type": "command", "command": shlex.join([sys.executable, str(Path(__file__).resolve()), name, str(work)])}]
+        return [{"type": "command", "command": shlex.join([sys.executable, str(ME), name, str(work)])}]
     return {"PreToolUse": [{"matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash", "hooks": hook("login-guard")},
                            {"matcher": "Bash|Write|Agent|Task", "hooks": hook("session-guard")}]}
 
@@ -1742,7 +1783,9 @@ def session_settings(config, work=None):
         filesystem["denyRead"] = list(dict.fromkeys(filesystem.get("denyRead", []) + hidden))
         if work:  # inside the runner's state, the session's own working copy and login stay readable
             # and so do the runner itself (`pulsar issue`) and the note of who is trusted
-            own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(Path(__file__).resolve().parent)]
+            own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(ME.parent)]
+            if ME != INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
+                own.append(str(ROOT / "pulsar_core"))
             filesystem["allowRead"] = list(dict.fromkeys(filesystem.get("allowRead", []) + own))
         guarded = guarded_paths(work, config) if work else []
         if guarded:
@@ -1877,7 +1920,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     else:
         identity, end_app = None, lambda: None
     env["PULSAR_SESSION"] = str(write_session(work, routine, config, tag, identity["login"] if identity else ""))
-    env["PATH"] = os.pathsep.join([str(Path(__file__).resolve().parent), env.get("PATH", "")])
+    env["PATH"] = os.pathsep.join([str(ME.parent), env.get("PATH", "")])
     # Every commit names the agent and the session: on GitHub, `git log` and a blame lead back
     # to the constellation, the day, the run and the round, and from there to this run's logs.
     agent = routine.get("agent") or rid
@@ -1895,7 +1938,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     if identity:
         prompt += f" Your GitHub identity is `{identity['login']}`."
     prompt += f" This session is `{tag}`: write it in the header line of each record (`.skills/pulsar/RECORD.md`)."
-    prompt += f" The command `pulsar` is {Path(__file__).resolve()}, when the shell does not find it."
+    prompt += f" The command `pulsar` is {ME}, when the shell does not find it."
     if check_minutes(config) > 2:
         prompt += (f" The full checks take about {check_minutes(config):g} minutes, and a shell command may run "
                    f"{int(env['BASH_MAX_TIMEOUT_MS']) // 60_000} minutes: run them in the foreground, and only where "
@@ -1979,18 +2022,20 @@ def plugin_copies():
 
 
 def cmd_install(_args):
-    INSTALLED.parent.mkdir(parents=True, exist_ok=True)
     source = Path(__file__).resolve()
-    if source == INSTALLED.resolve():
+    if ME == INSTALLED:
         # Run from a terminal, `pulsar` is the installed copy itself: take the newest plugin copy.
         copies = plugin_copies()
         if copies and version_key(copies[0][0]) > version_key(VERSION):
             source = copies[0][1].resolve()
-    if source != INSTALLED.resolve():
-        shutil.copy2(source, INSTALLED)
-    INSTALLED.chmod(0o755)
+    taken = source != Path(__file__).resolve() or ME != INSTALLED
+    if taken:
+        try:
+            package.install(package.root_of(source), INSTALLED)
+        except OSError as error:
+            die(f"nothing is installed: {error}")
     version = file_version(INSTALLED)
-    print(f"installed {INSTALLED}, version {version}" + (f", from {source}" if source != INSTALLED.resolve() else
+    print(f"installed {INSTALLED}, version {version}" + (f", from {source}" if taken else
           ", the newest in Claude Code's plugin cache"))
     # Only a Claude Code session has the plugin's bin folder on its PATH. A terminal finds the
     # command through a link in a folder of the person's PATH, or not at all.
@@ -2024,7 +2069,7 @@ def setup_unfinished(repo, config):
 def cmd_setup(argv):
     """`pulsar setup` is in the plugin's scripts/setup.py, beside the templates it installs. The
     installed copy of the runner has neither, so it hands over to the newest plugin copy."""
-    program = Path(__file__).resolve().parents[1] / "scripts/setup.py"
+    program = ROOT / "scripts/setup.py"
     if not program.is_file():
         copies = [path for _, path in plugin_copies() if (path.parents[1] / "scripts/setup.py").is_file()]
         if not copies:
@@ -2802,6 +2847,7 @@ def cmd_restless(args):
     routine = load_routine(f"{repo}-{slug(args.constellation)}")
     if not routine.get("constellation"):
         die(f"'{args.constellation}' is not a constellation of '{repo}'")
+    code = package.digest(ROOT)  # before any wait: the update can come during it
     problems = preflight(routine) if not args.until else []
     if problems:
         refuse_start(routine, problems)
@@ -2819,15 +2865,13 @@ def cmd_restless(args):
     cycle, failures = args.cycle, 0
     import atexit
     atexit.register(lambda: active_file(routine["id"]).unlink(missing_ok=True))
-    me = Path(__file__).resolve()
-    code = me.read_bytes()
     while dt.datetime.now() < deadline:
-        # A run of many hours must not keep the runner it started with: when the installed
-        # file changed (`pulsar install` after an update), go on as the new one, between passes.
-        if me.read_bytes() != code:
+        # A run of many hours must not keep the runner it started with: when any file of the installed
+        # one changed (`pulsar install` after an update), go on as the new one, between passes.
+        if package.digest(package.root_of(ME)) != code:
             print("the runner was updated: the restless run goes on with the new one", flush=True)
             sys.stdout.flush()
-            os.execv(sys.executable, [sys.executable, str(me), "restless", args.constellation, "--repo", repo,
+            os.execv(sys.executable, [sys.executable, str(ME), "restless", args.constellation, "--repo", repo,
                                       "--until", deadline.isoformat(), "--goal", args.goal, "--cycle", str(cycle)]
                      + [part for m in args.prefer for part in ("--prefer", m)])
         cycle += 1
@@ -3715,7 +3759,7 @@ def cmd_doctor(args):
     # The runner
     say(INSTALLED.is_file(), "runner installed", str(INSTALLED) if INSTALLED.is_file() else "run `pulsar install` from the plugin")
     if args.plugin and INSTALLED.is_file():
-        same = Path(args.plugin).read_bytes() == INSTALLED.read_bytes()
+        same = package.same(args.plugin, INSTALLED)
         say(same, "runner is the plugin's", "" if same else "the installed copy differs from the plugin's (an older version, or a local "
             "patch): `pulsar install` from the plugin replaces it, and a local patch is lost")
     for tool in ("claude", "git", "gh", "bwrap", "socat"):
@@ -3932,7 +3976,7 @@ def login_test(repo, url, work, config):
                  ("`gh` reads the pull requests", f"gh api 'repos/{owner}/{name}/pulls?per_page=1' --silent"),
                  ("`git` reads the repository", "git ls-remote origin HEAD"),
                  ("`git` may push a work branch (a dry run)", f"git push --dry-run origin HEAD:refs/heads/{PREFIX}verify/login"),
-                 ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(Path(__file__).resolve()))} pulls")]
+                 ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(ME))} pulls")]
         (scratch / "login.sh").write_text("".join(
             f"if said=$({command} 2>&1); then echo {shlex.quote('pass|' + item + '|')}; else echo {shlex.quote('FAIL|' + item + '|')}"
             f"\"$(echo \"$said\" | tail -n 1)\"; fi >> {SCRATCH}/login.txt\n" for item, command in steps))

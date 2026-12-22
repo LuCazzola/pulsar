@@ -144,11 +144,11 @@ $R restless nightly-dev --hours 1 --prefer "Login works" --prefer "Faster start"
 ok "restless names the preferred milestones, as a preference" 'grep -q "prefers progress on these milestones in this run: Login works; Faster start. This is a preference, not a rule" "$TMP/args"'
 ok "restless loops while work is done" 'echo "$out" | grep -q "pass 2 reviewer"'
 ok "restless stops when all are idle" 'echo "$out" | tail -1 | grep -q "every agent reports nothing to do" && ! echo "$out" | grep -q "pass 4"'
-# A restless run goes on as the updated runner: the stub changes the runner's file during pass 1.
-mkdir -p "$TMP/copy" && cp "$ROOT/bin/pulsar" "$TMP/copy/pulsar"
-mv "$TMP/bin/claude" "$TMP/bin/claude.plain"; printf '#!/usr/bin/env bash\nif [ -s "$STUB_OUT/update-runner" ]; then : > "$STUB_OUT/update-runner"; echo "# updated" >> "$STUB_OUT/copy/pulsar"; fi\nexec "$STUB_OUT/bin/claude.plain" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
+# A restless run goes on as the updated runner: the stub changes a file of its package during pass 1.
+mkdir -p "$TMP/copy/bin" && cp "$ROOT/bin/pulsar" "$TMP/copy/bin/pulsar" && cp -r "$ROOT/pulsar_core" "$TMP/copy/"
+mv "$TMP/bin/claude" "$TMP/bin/claude.plain"; printf '#!/usr/bin/env bash\nif [ -s "$STUB_OUT/update-runner" ]; then : > "$STUB_OUT/update-runner"; echo "# updated" >> "$STUB_OUT/copy/pulsar_core/package.py"; fi\nexec "$STUB_OUT/bin/claude.plain" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 echo 0 > "$TMP/calls"; echo yes > "$TMP/update-runner"
-out="$(python3 "$TMP/copy/pulsar" restless morning-report --repo demo --hours 1 2>&1)"
+out="$(python3 "$TMP/copy/bin/pulsar" restless morning-report --repo demo --hours 1 2>&1)"
 ok "a restless run goes on as the updated runner" 'echo "$out" | grep -q "the runner was updated" && echo "$out" | grep -q "pass 2 reporter" && [ "$(echo "$out" | grep -c "pass 1 reporter")" -eq 1 ]'
 mv "$TMP/bin/claude.plain" "$TMP/bin/claude"
 printf 'loop = ["builder", "reviewer"]\nmax_rounds = 3\n' >> .skills/pulsar/constellations/nightly-dev.toml && commit -am loop && git push -q origin main && $R sync . >/dev/null
@@ -273,9 +273,9 @@ echo "# patched" >> "$PULSAR_HOME/bin/pulsar"
 ok "doctor finds a runner that differs from the plugin" '$R doctor . --plugin "$ROOT/bin/pulsar" 2>&1 | grep -q "^FAIL  runner is the plugin.s: the installed copy differs"'
 AGE="python3 $ROOT/hooks/runner_age.py"
 ok "session start is silent when the runner is the plugin's version" '[ -z "$(CLAUDE_PROJECT_DIR=. $AGE)" ]'
-sed -i 's/^VERSION = ".*"/VERSION = "0.0.1"/' "$PULSAR_HOME/bin/pulsar"
+sed -i --follow-symlinks 's/^VERSION = "[^"]*"/VERSION = "0.0.1"/' "$PULSAR_HOME/bin/pulsar" "$(dirname "$(readlink -f "$PULSAR_HOME/bin/pulsar")")/../pulsar_core/__init__.py"
 ok "session start says when the timers run an older runner" 'CLAUDE_PROJECT_DIR=. $AGE | grep -q "systemMessage.*runner 0.0.1, and the plugin is" && [ -z "$(CLAUDE_PROJECT_DIR=. PULSAR_CAN=code $AGE)" ] && [ -z "$(CLAUDE_PROJECT_DIR=$TMP $AGE)" ]'
-mkdir -p "$TMP/cc/plugins/cache/market/pulsar/new/bin"; cp "$ROOT/bin/pulsar" "$TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"
+mkdir -p "$TMP/cc/plugins/cache/market/pulsar/new/bin"; cp "$ROOT/bin/pulsar" "$TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"; cp -r "$ROOT/pulsar_core" "$TMP/cc/plugins/cache/market/pulsar/new/"
 out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
 ok "install from the installed copy takes the newest plugin copy" 'cmp -s "$ROOT/bin/pulsar" "$PULSAR_HOME/bin/pulsar" && echo "$out" | grep -q "version .*, from $TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"'
 out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
@@ -396,7 +396,7 @@ ok "the session gets the app's token in a gh configuration, never the personal o
 ok "commits carry the agent's name, the session and the bot's address" 'grep -qx "author=pulsar-builder (by hand 20[0-9-]* [0-9:]*) <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'
 ok "git asks gh, and none of the person's helpers" 'grep -qx "helpers=|!gh auth git-credential|" "$TMP/app.env"'
 ok "the session is told who it is on GitHub" 'grep -q "Your GitHub identity is .pulsar-acme-demo\[bot\]." "$TMP/app.args"'
-ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.ssh\"\]" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/session.json\", \"$ROOT/bin\"\]" "$TMP/app.args"'
+ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.ssh\"\]" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/session.json\", \"$ROOT/bin\", \"$ROOT/pulsar_core\"\]" "$TMP/app.args"'
 ok "the session guard is a hook of the session, and knows who is trusted" 'grep -q "session-guard $PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work" "$TMP/app.args" && grep -q "\"app\": \"pulsar-acme-demo\[bot\]\"" "$PULSAR_HOME"/runs/demo-app-builder/*/session.json'
 ok "the file tools cannot read them either" 'grep -q "\"Read(/$PULSAR_CONFIG/\*\*)\"" "$TMP/app.args" && ! grep -q "Read(/$PULSAR_HOME/runs" "$TMP/app.args" && grep -q "\"Read(~/.ssh/\*\*)\"" "$TMP/app.args" && ! grep -q "\"Read(/$PULSAR_HOME/\*\*)\"" "$TMP/app.args"'
 ok "no login is inside a working copy, where a search or a commit could take it" '[ -z "$(find "$PULSAR_HOME"/runs/*/*/work -name hosts.yml 2>/dev/null)" ]'
