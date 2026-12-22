@@ -18,6 +18,14 @@ questions.
 **New here?** [The site](https://lucazzola.github.io/skills/pulsar/) shows what pulsar does. This
 page is the manual.
 
+## The one hard rule
+
+**Agents advance the repo on their own branch. You decide what reaches yours.**
+
+- The agents merge into `agents/pulsar/main`, never into your default branch.
+- One pull request carries their work to your branch. It waits until you approve it.
+- What must hold is held by a hook, a role or branch protection, not asked for in a prompt.
+
 ## Install
 
 ```text
