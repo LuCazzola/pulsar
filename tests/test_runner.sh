@@ -221,21 +221,24 @@ ok "a conflict stops the sync and names the file" '$R sync . 2>&1 | grep -q "can
 git push -q origin +main:agents/pulsar/main  # a person settled it
 $R sync . >/dev/null
 # The preflight: a constellation does not start when its sessions could not work.
-out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+ok "a coding agent with no login starts nothing, and the login step is named" 'echo "$out" | grep -q "^not started: Claude Code: no login in $TMP/acc/home/.claude. Run in a terminal, and log in: "'
+touch "$TMP/acc/home/.claude/.credentials.json"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
 ok "a missing token file stops the start" 'echo "$out" | grep -q "not started: no token file for plan sessions" && [ "$code" -ne 0 ] && ! echo "$out" | grep -q "reporter"'
 ok "the refusal is in the run history" '$R logs demo-morning-report -n 1 | grep -q "preflight-failed"'
 mkdir -p "$PULSAR_CONFIG" && echo "GH_TOKEN=t" > "$PULSAR_CONFIG/demo.env" && chmod 600 "$PULSAR_CONFIG/demo.env"
 printf '#!/usr/bin/env bash\necho "HTTP 401: Bad credentials" >&2; exit 1\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
-out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a token GitHub refuses stops the start" 'echo "$out" | grep -q "gh cannot read the repository with the token of plan sessions: HTTP 401"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
-out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a constellation that passes the preflight starts" 'echo "$out" | grep -q "^reporter"'
 sed -i 's/^version = .*/version = "9.0.0"/' .skills/pulsar/config.toml && commit -am newer && git push -q origin main
-out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "pulsar files are version 9.0.0 and this runner is" && ! echo "$out" | grep -q "^reporter"'
 git revert --no-edit HEAD >/dev/null && git push -q origin main
-out="$(PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "it starts again when the two agree" 'echo "$out" | grep -q "^reporter"'
 mv "$PULSAR_CONFIG" "$TMP/config.used"; mv "$TMP/bin/gh" "$TMP/bin/gh.used"
 git checkout -q side && git fetch -q origin && git reset -q --hard origin/agents/pulsar/main && echo more > more.txt && git add more.txt && commit -m "more agent work" && git push -q origin side:agents/pulsar/main && git checkout -q main

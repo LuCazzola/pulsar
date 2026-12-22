@@ -94,17 +94,7 @@ def write(path, text):
     os.replace(part, path)
 
 
-# --- this computer: every call to the system's service manager and sandbox that setup makes ---
-
-def linger():
-    if not P.USE_SYSTEMCTL:
-        return True
-    return run("loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger", "--value").stdout.strip() == "yes"
-
-
-def turn_on_linger():
-    run("loginctl", "enable-linger")
-
+# --- this computer ---
 
 def calendar_problem(schedule):
     try:
@@ -114,10 +104,9 @@ def calendar_problem(schedule):
     return ""
 
 
-def sandbox_problem():
-    """Whether bubblewrap can make a sandbox here: the smallest one. `verify` tries the real one."""
-    probe = run("bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user", "--unshare-net", "true")
-    return "" if probe.returncode == 0 else last_line(probe)
+def the_agent():
+    """The coding agent that a new setup uses. `pulsar set <constellation>.<agent>.harness` changes it later."""
+    return P.connectors.agent()
 
 
 def time_zone():
@@ -417,11 +406,12 @@ class Setup:
         account = P.account_file(self.repo)
         if account.is_file():
             told = account.read_text().strip()
-            account = str(P.DEFAULT_ACCOUNT) if told == "default" else told
+            account = str(the_agent().default_account()) if told == "default" else told
             sources["account"] = "set with `pulsar account`"
         else:
-            account = os.environ.get("CLAUDE_CONFIG_DIR") or str(P.DEFAULT_ACCOUNT)
-            sources["account"] = "this session's account"
+            here, ready = the_agent().session_account(), the_agent().accounts()
+            account = str(here if here in ready or not ready else ready[0])
+            sources["account"] = "this session's account" if Path(account) == here else "an account with a login; this session's has none"
         people = []
         if (about.get("owner") or {}).get("type") == "Organization":
             me = json.loads(run("gh", "api", "user").stdout or "{}").get("login")
@@ -479,11 +469,12 @@ class Setup:
                            "you_are_admin": (about.get("permissions") or {}).get("admin"),
                            "protection": protection, "open_issues": count("issues") if about else None,
                            "open_milestones": count("milestones") if about else None, "source": "git and GitHub"},
-            "computer": {"tools": {t: bool(shutil.which(t)) for t in ("claude", *PACKAGES)},
-                         "sandbox": sandbox_problem() or "works" if shutil.which("bwrap") else "bwrap is missing",
-                         "linger": linger() if shutil.which("loginctl") or not P.USE_SYSTEMCTL else False,
+            "computer": {"tools": {t: bool(shutil.which(t)) for t in (the_agent().program, *PACKAGES)},
+                         "sandbox": the_agent().sandbox_problem() or "works" if shutil.which("bwrap") else "bwrap is missing",
+                         "linger": P.connectors.timer().outlives_login(),
                          "gh_can_push_workflows": None if scopes is None else "workflow" in scopes,
-                         "claude_accounts": [str(p) for p in sorted(Path.home().glob(".claude*")) if p.is_dir() and P.logged_in(p)],
+                         "accounts": [str(p) for p in the_agent().accounts()],
+                         **P.on_this_computer(Path(answers["account"]).expanduser()),
                          "runner": P.file_version(P.INSTALLED) or "not installed", "source": "this computer"},
             "existing": {"pulsar": have.group(1) if have else "old .pulsar folder" if (self.root / ".pulsar").is_dir() else None,
                          **self.siblings(), "setup": "finished" if self.record.get("ready") else
@@ -573,11 +564,11 @@ class Setup:
         say(f"- starts, {a['timezone']}: {'; '.join(starts) or 'none'}")
         say(f"- by hand only: {', '.join(n for n, s in a['schedules'].items() if s == '') or 'none'}")
         say(f"- builder's method: {a['method']}")
-        say(f"- Claude account: {a['account']}{source('account')}")
+        say(f"- {the_agent().account_word}: {a['account']}{source('account')}")
         say("- GitHub identity: " + ("their own GitHub App" if a["identity"] == "app" else "your personal tokens, one for each role"))
         say("\nOn this computer")
         say(f"- install the runner {P.VERSION} in {P.INSTALLED}")
-        say(f"- run the checks once in the sandbox, with your Claude plan; then make {len(starts)} timers")
+        say(f"- run the checks once in the sandbox, on your {the_agent().name} plan; then make {len(starts)} timers")
         say("- let the timers run while you are logged out (linger)")
         say("\nNothing changes in the repository: it has pulsar already" if self.installed()
             else f"\nIn the repository, on the new branch `{BRANCH}`")
@@ -611,7 +602,7 @@ class Setup:
     # the yes
 
     def accept(self, number, allow, asked=False):
-        """Take a plan as accepted. In a Claude session the yes is the answer to the question that the
+        """Take a plan as accepted. In a coding agent's session the yes is the answer to the question that the
         plugin's hook shows; in a terminal the program asks. A caller with neither is refused."""
         try:
             plan = json.loads((self.folder / "plans" / f"{number}.json").read_text())
@@ -622,7 +613,7 @@ class Setup:
         fresh, _ = self.plan(plan["answers"])
         if fresh != number:
             P.die(f"something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one")
-        if os.environ.get("CLAUDECODE"):
+        if P.in_agent_session():
             note = self.folder / "plans" / f"{number}.asked"
             try:
                 shown = json.loads(note.read_text())
@@ -632,7 +623,7 @@ class Setup:
                 good = False
             if not good:
                 P.die("no question was shown to the person for this plan, so nothing changed. The plugin's hook shows it "
-                      "when this command runs by itself in the Bash tool. Or the person runs, in a terminal:\n"
+                      f"when this command runs by itself in {the_agent().shell_tool}. Or the person runs, in a terminal:\n"
                       f"cd {shlex.quote(str(self.root))} && {P.INSTALLED if P.INSTALLED.is_file() else Path(P.__file__).resolve()} "
                       f"setup apply --plan {number} --allow {','.join(allow)}")
         elif not asked:
@@ -699,7 +690,7 @@ class Setup:
             present = {(event, entry.get("matcher", ""), hook.get("command", ""))
                        for event, entries in hooks.items() for entry in entries for hook in entry.get("hooks", [])}
         except (ValueError, AttributeError, TypeError) as error:
-            raise Stop(f"{path} cannot be read as Claude Code settings: {error}. Correct it; it is not changed", "you") from None
+            raise Stop(f"{path} cannot be read as {the_agent().name} settings: {error}. Correct it; it is not changed", "you") from None
         missing = [(event, entry) for event, entries in template["hooks"].items() for entry in entries
                    if any((event, entry.get("matcher", ""), h["command"]) not in present for h in entry["hooks"])]
         if not missing:
@@ -784,8 +775,8 @@ def value_problems(a, root):
     out += [f"sandbox.allowed_domains: {d} is no host name. Give a name such as pypi.org, with no address or path" for d in domains
             if not re.fullmatch(r"(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*", d)]
     out += [f"sandbox.allowed_domains: {d} is missing, and no agent works without it" for d in ("github.com", "api.github.com") if d not in domains]
-    secret = [*P.hidden_paths(), "~/.claude", "~/.aws", "~/.gnupg", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc",
-              *map(str, Path.home().glob(".claude*"))]
+    secret = [*P.hidden_paths(), "~/.aws", "~/.gnupg", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc",
+              *(str(folder) for agent in P.connectors.AGENTS.values() for folder in agent.private_folders())]
     for key in ("allow_read", "allow_write"):
         for path in a["sandbox"][key]:
             if not re.match(r"[~/]", path) or ".." in Path(path).parts:
@@ -820,7 +811,7 @@ def value_problems(a, root):
         out.append("schedules: keep one constellation, or no agent ever runs")
     account = Path(a["account"]).expanduser()
     if not account.is_dir():
-        out.append(f"account: {a['account']} is not a folder. Give the Claude Code configuration folder, ~/.claude by default")
+        out.append(f"account: {a['account']} is not a folder. Give the {the_agent().name} configuration folder, {the_agent().default_account()} by default")
     return out
 
 
@@ -936,18 +927,20 @@ def protection_body(now, source, admins):
 # makes it so; then the check runs again. `needs` names the gates without which it is not tried.
 
 def gate_tools(s):
-    missing = [t for t in ("claude", "git", "gh", "bwrap", "socat", "openssl") if not shutil.which(t)]
+    agent = the_agent()
+    tools = [agent.program, "git", "gh", *agent.sandbox_tools, "openssl"]
+    missing = [t for t in tools if not shutil.which(t)]
     fixes = []
     packages = [PACKAGES[t] for t in missing if t in PACKAGES]
     if packages:
         fixes.append("sudo apt install " + " ".join(packages) if shutil.which("apt") else "install " + ", ".join(packages))
-    if "claude" in missing:
-        fixes.append("install Claude Code: https://code.claude.com/docs/en/setup")
+    if agent.program in missing:
+        fixes.append(agent.state(agent.default_account()).reason)
     hidden = [] if s.installed() else hidden_tools(s.record["answers"])
     fixes += [f"sudo install -m 755 {Path(h).expanduser().resolve()} /usr/local/bin/   (the sandbox hides {h})" for h in hidden]
     if fixes:
         raise Stop("; ".join(fixes), "you")
-    return "claude, git, gh, bwrap, socat, openssl"
+    return ", ".join(tools)
 
 
 def gate_github(s):
@@ -974,7 +967,7 @@ def gate_github(s):
 
 
 def gate_sandbox(_s):
-    problem = sandbox_problem()
+    problem = the_agent().sandbox_problem()
     if problem:
         raise Stop(f"bubblewrap cannot make a sandbox: {problem}. On Ubuntu, run in a terminal:\n{APPARMOR}", "you")
     return "bubblewrap makes one"
@@ -1005,8 +998,12 @@ def gate_account(s):
         if not P.account_file(s.repo).is_file() or P.account_dir(s.repo).resolve() != want.resolve():
             raise Stop(f"the sessions do not use {want} yet")
     folder = P.account_dir(s.repo)
-    if not P.logged_in(folder):
-        raise Stop(f"no login in {folder}. Run in a terminal, and log in: CLAUDE_CONFIG_DIR={folder} claude", "you")
+    agent = the_agent()
+    if not agent.logged_in(folder):
+        raise Stop(f"no login in {folder}. {agent.login_step(folder)}", "you")
+    state = agent.state(folder, sandbox=False)  # the sandbox has its own gate
+    if not state.ready:
+        raise Stop(state.reason, "you")
     return str(folder)
 
 
@@ -1016,8 +1013,9 @@ def do_account(s):
 
 
 def gate_linger(_s):
-    if not linger():
-        raise Stop("the timers stop when you log out. Run in a terminal: loginctl enable-linger", "you")
+    timer = P.connectors.timer()
+    if not timer.outlives_login():
+        raise Stop(f"the timers stop when you log out. In a terminal, {timer.outlive_step}", "you")
     return "the timers run while you are logged out"
 
 
@@ -1391,7 +1389,7 @@ def gate_timers(s):
     names = P.sh("git", "ls-tree", "--name-only", f"origin/{s.default()}", ".skills/pulsar/constellations/", cwd=s.fetch()).splitlines()
     missing = [Path(n).stem for n in names if n.endswith(".toml") and Path(n).stem not in have]
     missing += [r["id"] for r in P.all_routines(s.repo) if r.get("constellation") and r.get("schedule")
-                and not (P.UNITS / f"pulsar-{r['id']}.timer").is_file()]
+                and not P.connectors.timer().has(r["id"])]
     if missing:
         raise Stop("no timer for " + ", ".join(missing))
     return f"{len(have)} constellations"
@@ -1419,7 +1417,7 @@ GATES = (
     ("sandbox", gate_sandbox, None, "", ("tools",)),
     ("runner", gate_runner, do_runner, "", ()),
     ("account", gate_account, do_account, "", ()),
-    ("linger", gate_linger, lambda _s: turn_on_linger(), "", ()),
+    ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), "", ()),
     ("branch", gate_branch, do_branch, "", ("github",)),
     ("files", gate_files, do_files, "", ("branch",)),
     ("labels", gate_labels, do_labels, "labels", ("github",)),
@@ -1547,7 +1545,7 @@ def main(runner, argv):
         elif args.allow:
             P.die("--allow needs --plan: the yes is for one plan")
         elif not s.record.get("accepted"):
-            if args.step == "apply" or os.environ.get("CLAUDECODE") or not sys.stdin.isatty():
+            if args.step == "apply" or P.in_agent_session() or not sys.stdin.isatty():
                 P.die("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command")
             number, _ = s.plan({})
             s.accept(number, list(ACTIONS))

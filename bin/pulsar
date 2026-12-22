@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""pulsar: local routines for Claude Code.
+"""pulsar: local routines for coding agents.
 
-A routine is a named, scheduled, headless Claude Code session bound to a
-repository. systemd user timers do the scheduling; this script does one run.
+A routine is a named, scheduled session of a coding agent, with nobody at the keyboard, bound to a
+repository. The system's timer does the scheduling; this script does one run. It knows no coding
+agent and no system itself: pulsar_core/connectors/ does.
 
 Commands:
   setup [step]            set up the repository of this folder: a plan, one yes, then gates that measure each step
-  install                 copy the runner to a stable path for systemd units, and link `pulsar` in ~/.local/bin
+  install                 copy the runner to a stable path for the timers, and link `pulsar` in ~/.local/bin
   sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
   add                     register a routine by hand (any prompt, any repository)
   run <id>                run a routine now
@@ -17,7 +18,8 @@ Commands:
   remove <id>
   pause|resume <repo>     stop or allow every run for a repository
   publish [repo]          send the state to the page for the phone
-  account [folder]        show or set the Claude account (its configuration folder) of a repository's sessions
+  available [--json]      what is installed and configured on this computer: coding agents, their models, timers
+  account [folder]        show or set the account (its configuration folder) of a repository's sessions
   tokens [repo]           show the token files the runner reads for a repository
   app [repo]              give the agents a GitHub identity of their own: the steps, then --save
   issue <n>               show an issue or pull request, with the text of trusted people only
@@ -62,15 +64,12 @@ from pathlib import Path
 
 VERSION = "0.2.0"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
-UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
-USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the token files
 KEEP_RUN_DIRS = 3
 SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's notes, and its report
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
 GRACE_MINUTES = 5
-BACKGROUND_CUT = "Background tasks still running"  # Claude Code's line in stderr when it stops them
 LOGIN = "gh"  # beside the working copy, never in it: a session's GitHub login, for as long as it runs
 # Waits after a failed session in restless mode, in seconds: a spent usage limit comes back with time.
 FETCH_RETRIES = [int(s) for s in os.environ.get("PULSAR_FETCH_RETRIES", "2,5").split(",") if s]  # waits, in seconds
@@ -92,8 +91,9 @@ def complete():
     me = Path(__file__).resolve()
     if __name__ != "__main__" or me != INSTALLED.resolve():
         raise ImportError(f"{ROOT} has no pulsar_core/: bin/pulsar and pulsar_core/ belong together")
-    homes = [Path(os.environ["CLAUDE_CONFIG_DIR"])] if os.environ.get("CLAUDE_CONFIG_DIR") else []
-    for home in [*homes, *sorted(Path.home().glob(".claude*"))]:
+    # No connector is here yet to ask, so this looks where any coding agent keeps its plugins.
+    homes = [Path(value) for key, value in os.environ.items() if key.endswith("_CONFIG_DIR") and value]
+    for home in [*homes, *sorted(p for p in Path.home().glob(".*") if (p / "plugins/cache").is_dir())]:
         for copy in sorted(home.glob("plugins/cache/*/pulsar/*/bin/pulsar")):
             if (copy.parents[1] / "pulsar_core/package.py").is_file() and copy.read_bytes() == me.read_bytes():
                 sys.path.insert(0, str(copy.resolve().parents[1]))
@@ -107,7 +107,8 @@ if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
 import pulsar_core  # noqa: E402
-from pulsar_core import package  # noqa: E402
+from pulsar_core import connectors, package  # noqa: E402
+from pulsar_core.connectors import ConnectorError, TimedOut  # noqa: E402
 
 if pulsar_core.VERSION != VERSION:
     # An update moved the link while Python read this file. The next start gets one version whole.
@@ -129,9 +130,22 @@ def sh(*args, cwd=None, check=True):
     return result.stdout.strip()
 
 
-def systemctl(*args):
-    if USE_SYSTEMCTL:
-        sh("systemctl", "--user", *args)
+def agent_of(step=None):
+    """The connector of the coding agent that runs this step: `harness` in the agent's file, or as
+    `pulsar set` changed it on this machine."""
+    return connectors.agent((step or {}).get("harness", ""))
+
+
+def agents_of(repo):
+    """The connectors that the agents of a repository use, the default one when it has none yet."""
+    used = {step.get("harness", "") for routine in all_routines(repo) if routine.get("constellation")
+            for step in (in_constellation(m, routine["constellation"]) for m in members(routine))}
+    return [connectors.agent(id_) for id_ in sorted(used)] or [connectors.agent()]
+
+
+def in_agent_session():
+    """Whether this command runs inside a coding agent's session, whose chat would keep a secret."""
+    return any(agent.in_session() for agent in connectors.AGENTS.values())
 
 
 def slug(text):
@@ -162,19 +176,15 @@ def all_routines(repo=None):
 
 def unit_path():
     """The PATH a timer gets: the runner's folder, then this session's PATH without the folders
-    that belong to one session or one plugin version. Those are a temporary folder, the plugin
-    cache, and a folder of Claude Code's own that does not hold `claude`. An update or a
-    cleanup removes them, and the timer would go on naming them."""
-    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
+    that belong to one session or one version of a program. An update or a cleanup removes them,
+    and the timer would go on naming them."""
     temporary = [Path(p).resolve() for p in {tempfile.gettempdir(), "/tmp", "/var/tmp", os.environ.get("XDG_RUNTIME_DIR", "")} if p]
     kept = [str(INSTALLED.parent)]
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         folder = Path(entry).resolve() if entry else None
         if not folder or not folder.is_dir() or str(folder) in kept or entry in kept:
             continue
-        if any(folder == t or t in folder.parents for t in temporary) or "/plugins/cache/" in f"{folder}/":
-            continue
-        if (folder == home or home in folder.parents) and not (folder / "claude").exists():
+        if any(folder == t or t in folder.parents for t in temporary) or any(a.own_folder(folder) for a in connectors.AGENTS.values()):
             continue
         kept.append(entry)
     return os.pathsep.join(kept)
@@ -197,97 +207,55 @@ def newer_files(base):
     return ""
 
 
-DEFAULT_ACCOUNT = Path.home() / ".claude"
+def account_file(repo, agent=None):
+    """The note of the account that a repository's sessions use, one for each coding agent."""
+    agent = agent or connectors.agent()
+    return STATE / "accounts" / (repo if agent.id == connectors.DEFAULT_AGENT else f"{repo}.{agent.id}")
 
 
-def account_file(repo):
-    return STATE / "accounts" / repo
-
-
-def account_dir(repo):
-    """The Claude Code configuration folder, and so the Claude account, that a repository's
-    sessions use: set with `pulsar account`, else ~/.claude. A timer made before this knew the
+def account_dir(repo, agent=None):
+    """The configuration folder, and so the account, that a repository's sessions use: set with
+    `pulsar account`, else the coding agent's own default. A timer made before this knew the
     account from the session that synced it; that account is kept."""
-    chosen = account_file(repo)
+    agent = agent or connectors.agent()
+    chosen = account_file(repo, agent)
     if chosen.is_file():
         text = chosen.read_text().strip()
-        return DEFAULT_ACCOUNT if text == "default" else Path(text)
-    for unit in sorted(UNITS.glob(f"pulsar-{repo}-*.service")):
-        found = re.search(r'Environment="CLAUDE_CONFIG_DIR=([^"]+)"', unit.read_text())
+        return agent.default_account() if text == "default" else Path(text)
+    for env in connectors.timer().environments(f"{repo}-"):
+        found = agent.account_from_env(env)
         if found:
-            set_account(repo, Path(found.group(1)))
-            return Path(found.group(1))
-    return DEFAULT_ACCOUNT
+            set_account(repo, found, agent)
+            return found
+    return agent.default_account()
 
 
-def set_account(repo, folder):
-    account_file(repo).parent.mkdir(parents=True, exist_ok=True)
-    default = Path(folder).expanduser().resolve() == DEFAULT_ACCOUNT.resolve()
-    account_file(repo).write_text(("default" if default else str(folder)) + "\n")
-
-
-def with_account(env, repo):
-    """`env` for a Claude session of `repo`: its account, whatever session or terminal started
-    the runner. ~/.claude is Claude Code's default and is not named, because naming it moves
-    the global settings file from ~/.claude.json into the folder."""
-    env.pop("CLAUDE_CONFIG_DIR", None)
-    folder = account_dir(repo)
-    if folder.resolve() != DEFAULT_ACCOUNT.resolve():
-        env["CLAUDE_CONFIG_DIR"] = str(folder)
-    return env
-
-
-def logged_in(folder):
-    """Whether the Claude Code configuration in `folder` holds a login. It reads no secret."""
-    return (Path(folder) / ".credentials.json").is_file()
+def set_account(repo, folder, agent=None):
+    agent = agent or connectors.agent()
+    note = account_file(repo, agent)
+    note.parent.mkdir(parents=True, exist_ok=True)
+    default = Path(folder).expanduser().resolve() == agent.default_account().resolve()
+    note.write_text(("default" if default else str(folder)) + "\n")
 
 
 def save_routine(routine):
-    """Write the routine file and its systemd units, then (re)start the timer."""
-    rid = routine["id"]
+    """Write the routine file and what starts it, then (re)start the timer."""
+    rid, agent = routine["id"], agent_of(routine)
     routine_path(rid).parent.mkdir(parents=True, exist_ok=True)
     routine_path(rid).write_text(json.dumps(routine, indent=2) + "\n")
-    UNITS.mkdir(parents=True, exist_ok=True)
-    env = [f"PATH={unit_path()}"]
-    account = with_account({}, routine["repo"]).get("CLAUDE_CONFIG_DIR")
-    if account:
-        env.append(f"CLAUDE_CONFIG_DIR={account}")
-    env_lines = "\n".join(f'Environment="{e}"' for e in env)
-    (UNITS / f"pulsar-{rid}.service").write_text(
-        f"[Unit]\nDescription=pulsar routine {rid}\n\n"
-        f"[Service]\nType=oneshot\n{env_lines}\n"
-        f"ExecStart={INSTALLED} run {rid}\n"
-    )
-    timer = UNITS / f"pulsar-{rid}.timer"
-    if routine.get("schedule"):
-        timer.write_text(
-            f"[Unit]\nDescription=pulsar timer {rid}\n\n"
-            f"[Timer]\nOnCalendar={routine['schedule']}\nPersistent=true\n\n"
-            f"[Install]\nWantedBy=timers.target\n"
-        )
-        systemctl("daemon-reload")
-        systemctl("enable" if routine.get("enabled", True) else "disable", "--now", timer.name)
-    else:
-        timer.unlink(missing_ok=True)
-        systemctl("daemon-reload")
+    env = {"PATH": unit_path(), **agent.account_env(account_dir(routine["repo"], agent))}
+    connectors.timer().install(rid, [INSTALLED, "run", rid], env, routine.get("schedule"), routine.get("enabled", True))
 
 
 def delete_routine(rid):
-    timer = f"pulsar-{rid}.timer"
-    if (UNITS / timer).exists() and USE_SYSTEMCTL:
-        sh("systemctl", "--user", "disable", "--now", timer, check=False)
-    for name in (timer, f"pulsar-{rid}.service"):
-        (UNITS / name).unlink(missing_ok=True)
+    connectors.timer().remove(rid)
     routine_path(rid).unlink(missing_ok=True)
-    systemctl("daemon-reload")
 
 
 def check_schedule(schedule):
-    result = subprocess.run(
-        ["systemd-analyze", "calendar", schedule], capture_output=True, text=True
-    )
-    if result.returncode != 0:
-        die(f"'{schedule}' is not a systemd calendar expression: {result.stderr.strip()}")
+    problem = connectors.timer().schedule_problem(schedule)
+    if problem:
+        die(problem)
 
 
 def pause_flag(repo):
@@ -822,7 +790,7 @@ def is_record(comment, policy):
 
 def work_ref(name):
     """An agent's own branch, as in the guard."""
-    return name.startswith("claude/") or (name.startswith(PREFIX) and "/" in name[len(PREFIX):])
+    return name.startswith(tuple(p for a in connectors.AGENTS.values() for p in a.branch_prefixes)) or (name.startswith(PREFIX) and "/" in name[len(PREFIX):])
 
 
 def pull_kind(pull, policy):
@@ -1011,7 +979,6 @@ def gh_words(words, *names):
 
 HEADER = re.compile(r"\*\*[\w .-]+\*\* · ")
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # What a person runs, never an agent.
 OWNER_COMMANDS = ("milestone", "approve", "app", "tokens", "account", "pause", "resume", "run", "restless", "enable", "disable", "set",
                   "remove", "add", "install", "review", "sync")
@@ -1036,7 +1003,8 @@ def first_number(words):
 class Guard:
     """One look of the session guard at a tool call, with the session's memory."""
 
-    def __init__(self, work):
+    def __init__(self, work, efforts=()):
+        self.efforts = list(efforts)  # of the coding agent, lowest first
         self.work = Path(work)
         self.session = json.loads((self.work.parent / SESSION_FILE).read_text())
         self.memory_file = self.work.parent / "guard.json"
@@ -1180,8 +1148,8 @@ class Guard:
 
     def file(self, given, cwd):
         """The report, written with a file tool."""
-        if (Path(cwd) / given.get("file_path", "")).resolve() == (self.work / SCRATCH / "report.md").resolve():
-            self.report(given.get("content", ""))
+        if any((Path(cwd) / name).resolve() == (self.work / SCRATCH / "report.md").resolve() for name in given["paths"]):
+            self.report(given["content"])
 
     def report(self, text):
         if not text.lower().lstrip().startswith("blocked:"):  # that one carries an exact error
@@ -1303,26 +1271,25 @@ class Guard:
 
     def subagent(self, given):
         """A subagent names its own model, and thinks no harder than the session that starts it."""
-        if not given.get("model") or given.get("subagent_type") == "fork":
+        if not given["model"] or given["fork"]:
             raise Refused("name the `model` of each subagent, by how hard its job is: `haiku` mechanical, `sonnet` ordinary, `opus` hard "
                           "(`.skills/pulsar/methods/elephant-goldfish.md`). A fork takes yours, so start a fresh one")
-        mine, asked = self.session.get("effort"), given.get("effort")
-        if mine in EFFORTS and asked in EFFORTS and EFFORTS.index(asked) > EFFORTS.index(mine):
+        mine, asked, efforts = self.session.get("effort"), given["effort"], self.efforts
+        if mine in efforts and asked in efforts and efforts.index(asked) > efforts.index(mine):
             raise Refused(f"a subagent's `effort` is at most yours, `{mine}`: leave it out or lower it")
 
 
-def session_refusal(event, work):
+def session_refusal(call, work, agent):
     """Why a tool call of an agent session may not run, or None."""
-    tool, given = event.get("tool_name", ""), event.get("tool_input") or {}
-    cwd = event.get("cwd") or work
-    guard = Guard(work)
+    cwd = call["cwd"] or work
+    guard = Guard(work, agent.efforts())
     try:
-        if tool == "Bash":
-            guard.bash(given.get("command", ""), cwd if Path(cwd).is_dir() else work)
-        elif tool == "Write":
-            guard.file(given, cwd)
-        elif tool in ("Agent", "Task"):
-            guard.subagent(given)
+        if call["kind"] == "command":
+            guard.bash(call["command"], cwd if Path(cwd).is_dir() else work)
+        elif call["kind"] == "write":
+            guard.file(call, cwd)
+        elif call["kind"] == "subagent":
+            guard.subagent(call)
     except Refused as reason:
         return str(reason)
     finally:
@@ -1331,14 +1298,14 @@ def session_refusal(event, work):
 
 
 def cmd_session_guard(args):
-    """Run by Claude Code before a tool call of an agent session. What cannot be checked is refused."""
+    """Run by the coding agent before a tool call of an agent session. What cannot be checked is refused."""
+    agent = connectors.agent(args.harness)
     try:
-        reason = session_refusal(json.load(sys.stdin), args.work)
+        reason = session_refusal(agent.read_call(sys.stdin.read()), args.work, agent)
     except Exception as error:
         reason = f"this call could not be checked, so it does not run: {(str(error).splitlines() or ['no answer'])[0][:200]}. Try it once more"
     if reason:
-        print(f"pulsar: {reason}.", file=sys.stderr)
-        sys.exit(2)
+        agent.refuse(f"pulsar: {reason}.")
 
 
 def write_session(work, routine, config, tag, app):
@@ -1577,21 +1544,12 @@ def last_meta(rid):
 
 
 def session_env(routine):
-    """The environment of an agent session: its role, its token, no connectors."""
+    """The environment of an agent session: its role, its token, its account, no key for API billing."""
     env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)  # an API key would take billing off the subscription
     env.pop("PULSAR_HUMAN", None)
     env["PULSAR_AGENT"] = routine.get("agent", "")
     env["PULSAR_CAN"] = routine.get("can", "code")
     env["PULSAR_TARGET"] = routine.get("target", "")
-    # An agent session gets no claude.ai connector (mail, files, GitHub...): on a public
-    # repository anyone can write the issue text an agent reads, and a connector acts outside
-    # the repository's rules. The session that writes the page's sheet keeps its connectors.
-    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
-    # Claude Code stops the background tasks of a print session 10 minutes after its last turn: a
-    # session that waits for a subagent would end in the middle. Every caller has its own limit.
-    env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
-    with_account(env, routine["repo"])
     # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
     # after it, so each role can hold a token with only the permissions that role needs. With
     # the agents' app, no file is read: the run gives the session the app's token (app_session).
@@ -1601,7 +1559,8 @@ def session_env(routine):
                 if "=" in line and not line.lstrip().startswith("#"):
                     key, value = line.split("=", 1)
                     env[key.strip()] = value.strip().strip("\"'")
-    return env
+    agent = agent_of(routine)
+    return agent.environment(env, account_dir(routine["repo"], agent))  # last: a token file brings no key either
 
 
 def preflight(routine):
@@ -1615,13 +1574,28 @@ def preflight(routine):
         problems.append(f"git cannot read the clone {base}")
     elif newer_files(base):
         problems.append(newer_files(base))
+    config = {}
     try:
-        problems += filter(None, [disk_problem(tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or ""))])
+        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+        problems += filter(None, [disk_problem(config)])
     except (ValueError, SystemExit):
         pass  # the sync says what is wrong with the file
-    for tool in ("claude", "gh"):
-        if not shutil.which(tool):
-            problems.append(f"`{tool}` is not on the PATH of this run")
+    asked = set()
+    for step in members(routine):
+        step = in_constellation(step, routine.get("constellation"))
+        problem = harness_problem(step, config.get("budget", {}))
+        if problem or step.get("harness", "") in asked:
+            problems += filter(None, [problem])
+            continue
+        asked.add(step.get("harness", ""))
+        agent = agent_of(step)
+        if not shutil.which(agent.program):
+            problems.append(f"`{agent.program}` is not on the PATH of this run")
+            continue
+        state = agent.state(account_dir(routine["repo"], agent), env=session_env(step), sandbox=config.get("sandbox", {}).get("bash_sandbox", True))
+        problems += [] if state.ready else [f"{agent.name}: {state.reason}"]
+    if not shutil.which("gh"):
+        problems.append("`gh` is not on the PATH of this run")
     if has_app(routine["repo"]):
         if not shutil.which("openssl"):
             problems.append("`openssl` is not on the PATH of this run: the agents' app signs with it")
@@ -1644,6 +1618,26 @@ def preflight(routine):
             reason = (answer.stderr.strip() or answer.stdout.strip()).splitlines()[-1:] or ["no answer"]
             problems.append(f"gh cannot read the repository with the token of {role} sessions: {reason[0][:160]}")
     return list(dict.fromkeys(problems))
+
+
+def harness_problem(step, budget=None):
+    """Why this step's coding agent may not run it, "" when it may. An agent whose connector does
+    not hold every rule does not start: there is no weaker mode."""
+    who = step.get("agent") or step["id"]
+    try:
+        agent = agent_of(step)
+    except ConnectorError as error:
+        return f"{who}: {error}"
+    missing = connectors.missing(agent)
+    if missing:
+        return f"{who}: {agent.name} does not hold what pulsar needs: {'; '.join(missing)}"
+    if step.get("model") and not agent.knows_model(step["model"]):
+        return f"{who}: {agent.name} has no model '{step['model']}'"
+    if step.get("effort") and step["effort"] not in agent.efforts():
+        return f"{who}: {agent.name} has no effort '{step['effort']}', only {', '.join(agent.efforts()) or 'none'}"
+    if budget and not agent.tells_cost:
+        return f"{who}: {agent.name} does not tell what a session costs, so the repository's `[budget]` cannot hold"
+    return ""
 
 
 def refuse_start(routine, problems):
@@ -1716,82 +1710,57 @@ def hidden_paths():
     return [str(SECRETS), str(STATE), "~/.config/gh", "~/.git-credentials", "~/.ssh"]
 
 
-def login_guard(work):
-    """The hook that keeps a session's tools off the GitHub logins. A `Read` deny rule cannot do
-    it: Claude Code adds those rules to the Bash sandbox, and `gh` then cannot read its login."""
-    def hook(name):
-        return [{"type": "command", "command": shlex.join([sys.executable, str(ME), name, str(work)])}]
-    return {"PreToolUse": [{"matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash", "hooks": hook("login-guard")},
-                           {"matcher": "Bash|Write|Agent|Task", "hooks": hook("session-guard")}]}
+def session_guards(work, agent):
+    """The guards of a session. The first keeps its tools off the GitHub logins; the second holds
+    the rules that need GitHub's answer or a memory of the session."""
+    named = [] if agent.id == connectors.DEFAULT_AGENT else ["--harness", agent.id]
+    return [connectors.Guard([sys.executable, ME, name, work, *named], kinds) for name, kinds in (
+        ("login-guard", ("read", "edit", "search", "command")), ("session-guard", ("command", "write", "subagent")))]
 
 
-def login_refusal(event, work):
+def login_refusal(call, work):
     """Why a tool call may not run, or None. In the runner's state a file tool reaches its own
     working copy only, and no command names the login. It stops slips, not a disguised command:
     the login itself is short-lived and holds one role on one repository."""
-    tool, given = event.get("tool_name", ""), event.get("tool_input") or {}
-    if tool == "Bash":
-        named = re.search(rf"hosts\.ya?ml|(\.\./+|/runs/\S*/){LOGIN}(?![\w.-])", given.get("command", ""))
+    if call["kind"] == "command":
+        named = re.search(rf"hosts\.ya?ml|(\.\./+|/runs/\S*/){LOGIN}(?![\w.-])", call["command"])
         return "this command names the session's GitHub login: use `gh` and `git`, which read it themselves." if named else None
-    state, own, cwd = STATE.resolve(), Path(work).resolve(), Path(event.get("cwd") or work)
-    asked = [given[key] for key in ("file_path", "notebook_path", "path") if given.get(key)] or [str(cwd)]
-    if tool == "Glob" and given.get("pattern", "").startswith(("/", "~", "..")):
-        asked.append(re.split(r"[*?\[{]", given["pattern"])[0])
+    state, own, cwd = STATE.resolve(), Path(work).resolve(), Path(call["cwd"] or work)
+    asked = list(call["paths"]) or [str(cwd)]
+    if call["pattern"].startswith(("/", "~", "..")):
+        asked.append(re.split(r"[*?\[{]", call["pattern"])[0])
     for name in asked:
         target = (cwd / Path(name).expanduser()).resolve()
         inside = target.is_relative_to(state) and not target.is_relative_to(own)
-        if inside or (tool in ("Grep", "Glob") and state.is_relative_to(target)):
+        if inside or (call["kind"] == "search" and state.is_relative_to(target)):
             return "the runner's state holds the sessions' GitHub logins: stay in your working copy."
     return None
 
 
 def cmd_login_guard(args):
-    """Run by Claude Code before a tool call of an agent session. A fault refuses the call."""
+    """Run by the coding agent before a tool call of an agent session. A fault refuses the call."""
+    agent = connectors.agent(args.harness)
     try:
-        reason = login_refusal(json.load(sys.stdin), args.work)
+        reason = login_refusal(agent.read_call(sys.stdin.read()), args.work)
     except Exception as error:
         reason = f"the check of the GitHub login failed: {error}"
     if reason:
-        print(f"pulsar: {reason}", file=sys.stderr)
-        sys.exit(2)
+        agent.refuse(f"pulsar: {reason}")
 
 
-def session_settings(config, work=None):
-    """The `--settings` of an agent session: the Bash sandbox from `[sandbox]`, and the same
-    secrets denied to the file-reading tools, which the Bash sandbox does not cover."""
+def session_policy(config, work, agent):
+    """What an agent session may reach, from `[sandbox]`. The connector makes its settings from it."""
     sandbox = config.get("sandbox", {})
-    hidden = hidden_paths()
-    # For the file tools a deny wins over every allow, and the Bash sandbox takes these rules too:
-    # none may cover what a command of the session needs (its login: see `login_guard`).
-    # `//` starts an absolute path in a permission rule, `~/` the home folder.
-    rules = [f"/{SECRETS}/**", f"/{STATE}/repos/**",
-             "~/.config/gh/**", "~/.git-credentials", "~/.ssh/**"]
-    settings = {"permissions": {"deny": [f"{tool}({rule})" for rule in rules for tool in ("Read", "Edit")]}}
-    if work:
-        settings["hooks"] = login_guard(work)
-    if sandbox.get("bash_sandbox", True):
-        settings["sandbox"] = {
-            "enabled": True,
-            "failIfUnavailable": True,
-            "allowUnsandboxedCommands": False,
-            "autoAllowBashIfSandboxed": True,
-            "network": {"allowedDomains": sandbox.get("allowed_domains", [])},
-        }
-        filesystem = {setting: sandbox[key] for key, setting in
-                      (("allow_write", "allowWrite"), ("deny_read", "denyRead"), ("allow_read", "allowRead"))
-                      if sandbox.get(key)}
-        filesystem["denyRead"] = list(dict.fromkeys(filesystem.get("denyRead", []) + hidden))
-        if work:  # inside the runner's state, the session's own working copy and login stay readable
-            # and so do the runner itself (`pulsar issue`) and the note of who is trusted
-            own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(ME.parent)]
-            if ME != INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
-                own.append(str(ROOT / "pulsar_core"))
-            filesystem["allowRead"] = list(dict.fromkeys(filesystem.get("allowRead", []) + own))
-        guarded = guarded_paths(work, config) if work else []
-        if guarded:
-            filesystem["denyWrite"] = guarded
-        settings["sandbox"]["filesystem"] = filesystem
-    return settings
+    # Inside the runner's state, the session's own working copy and login stay readable, and so do
+    # the runner itself (`pulsar issue`) and the note of who is trusted.
+    own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(ME.parent)]
+    if ME != INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
+        own.append(str(ROOT / "pulsar_core"))
+    return connectors.Policy(
+        sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=sandbox.get("allow_write", []),
+        deny_read=list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths())),
+        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)), deny_write=guarded_paths(work, config),
+        private=[f"{SECRETS}/", f"{STATE}/repos/", "~/.config/gh/", "~/.git-credentials", "~/.ssh/"], guards=session_guards(work, agent))
 
 
 def check_minutes(config):
@@ -1802,12 +1771,10 @@ def check_minutes(config):
         return 0.0
 
 
-def bash_timeout_env(config, at_least=10):
-    """Claude Code stops a shell command after 2 minutes by default and 10 at most. The checks of
-    a repository can take longer, so a session may let one command run 1.5 times as long as
-    the checks take, and never less than `at_least` minutes."""
-    minutes = max(at_least, math.ceil(check_minutes(config) * 1.5))
-    return {"BASH_DEFAULT_TIMEOUT_MS": str(minutes * 60_000), "BASH_MAX_TIMEOUT_MS": str(minutes * 60_000)}
+def command_minutes(config, at_least=10):
+    """How long one shell command of a session may take. The checks of a repository can be slow, so
+    1.5 times as long as they take, and never less than `at_least` minutes."""
+    return max(at_least, math.ceil(check_minutes(config) * 1.5))
 
 
 def check_commands(work, config):
@@ -1846,6 +1813,9 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     # run of this routine: same working copy, same conversation. This note is its memory.
     resume_file = STATE / "resume" / f"{rid}.json"
     resume = json.loads(resume_file.read_text()) if resume_file.exists() else None
+    harness = routine.get("harness", "")
+    if resume and resume.get("harness", "") != harness:  # another coding agent cannot go on with its conversation
+        resume = None
     if resume and not (Path(resume["work"]).is_dir() and resume["attempts"] < MAX_RESUMES):
         resume = None
     session_id = resume["session_id"] if resume else str(uuid.uuid4())
@@ -1861,7 +1831,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         if outcome in ("error", "timeout", "cut") and work.is_dir() and not extra.pop("lost", False):
             resume_file.parent.mkdir(parents=True, exist_ok=True)
             resume_file.write_text(json.dumps({"work": str(work), "session_id": session_id,
-                                               "attempts": (resume["attempts"] + 1 if resume else 0)}))
+                                               "attempts": (resume["attempts"] + 1 if resume else 0),
+                                               **({"harness": harness} if harness else {})}))
         elif not (outcome == "preflight-failed" and resume):  # a cut session that could not start yet stays to be resumed
             resume_file.unlink(missing_ok=True)
             if work.is_dir():
@@ -1873,6 +1844,11 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
                 shutil.rmtree(old / "work", ignore_errors=True)
         lock.close()
         return meta
+
+    problem = harness_problem(routine)
+    if problem:
+        return finish("preflight-failed", summary=problem)
+    agent_program = agent_of(routine)
 
     # A fresh working copy per run. It copies its objects from the cache clone and then stands
     # alone (--dissociate): the sandbox hides the cache clone from the session (`deny_read`), and
@@ -1897,20 +1873,19 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     if config_file.exists():
         config = tomllib.loads(config_file.read_text())
 
-    env = session_env(routine)
-    env.update(bash_timeout_env(config))
+    env, minutes = session_env(routine), command_minutes(config)
 
     if disk_problem(config):
         return finish("preflight-failed", summary=disk_problem(config))
     if not resume and not run_setup(config, work, env, run_dir / "setup.log"):
         return finish("setup-failed")
 
-    settings = session_settings(config, work)
+    policy = session_policy(config, work, agent_program)
     if has_app(routine["repo"]):
         # The app's token for this role, renewed while the session runs. Nothing falls back to
         # the owner's login: a run that cannot act as the app does not start. Without the Bash
         # sandbox a command could read the app's key, so such a run does not start either.
-        if not settings.get("sandbox"):
+        if not policy.sandbox:
             return finish("preflight-failed", summary="the agents' GitHub App needs the Bash sandbox "
                           "(`[sandbox] bash_sandbox = true`): without it a command can read the app's key")
         try:
@@ -1941,65 +1916,49 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     prompt += f" The command `pulsar` is {ME}, when the shell does not find it."
     if check_minutes(config) > 2:
         prompt += (f" The full checks take about {check_minutes(config):g} minutes, and a shell command may run "
-                   f"{int(env['BASH_MAX_TIMEOUT_MS']) // 60_000} minutes: run them in the foreground, and only where "
+                   f"{minutes} minutes: run them in the foreground, and only where "
                    "the protocol asks for them.")
-    command = [
-        "claude", "-p", prompt,
-        "--permission-mode", "auto",
-        "--permission-prompts", "none",
-        "--output-format", "json",
-        "--name", f"pulsar/{rid}",
-        "--settings", json.dumps(settings),
-    ]
-    command += ["--resume", session_id] if resume else ["--session-id", session_id]
-    if routine.get("model"):
-        command += ["--model", routine["model"]]
-    if routine.get("effort"):
-        command += ["--effort", routine["effort"]]
     timeout = (routine.get("max_minutes", 120) + GRACE_MINUTES) * 60
     if deadline:
         remaining = (deadline - dt.datetime.now()).total_seconds()
         timeout = max(60, min(timeout, remaining + GRACE_MINUTES * 60))
     # The session is told when it ends, so it can stop cleanly instead of being cut off.
     ends = dt.datetime.now() + dt.timedelta(seconds=timeout - GRACE_MINUTES * 60)
-    command[2] = prompt + f"\n\nThis session is stopped at {ends:%H:%M}; finish and record before then."
+    prompt += f"\n\nThis session is stopped at {ends:%H:%M}; finish and record before then."
     end_watch = watch_size(work.parent, limits_of(config)["run_gb"])
-    with open(run_dir / "stderr.log", "w") as err:
-        try:
-            result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=err, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            minutes, checks = routine.get("max_minutes", 120), check_minutes(config)
-            why = (f"the full checks take about {checks:g} min: give the agent more `max_minutes`, or fewer `max_tasks`, "
-                   f"in .skills/pulsar/agents/{agent}.md" if checks else
-                   "when the checks are slow, `pulsar verify` measures them for `[ci] check_minutes`")
-            return finish("timeout", summary=f"stopped at its limit of {minutes} min; {why}")
-        finally:
-            end_app()
-            end_watch()
-    (run_dir / "result.json").write_text(result.stdout)
     try:
-        out = json.loads(result.stdout)
-    except ValueError:  # no JSON result: the session never started; say why
-        reason = (run_dir / "stderr.log").read_text().strip()[:500]
+        result = agent_program.run(connectors.Session(
+            prompt, work, env, account_dir(routine["repo"], agent_program), id=session_id, resume=bool(resume), name=f"pulsar/{rid}",
+            model=routine.get("model", ""), effort=routine.get("effort", ""), policy=policy, limit=timeout,
+            command_minutes=minutes, errors=run_dir / "stderr.log"))
+    except ConnectorError as error:
+        return finish("preflight-failed", summary=str(error))
+    except TimedOut:
+        checks = check_minutes(config)
+        why = (f"the full checks take about {checks:g} min: give the agent more `max_minutes`, or fewer `max_tasks`, "
+               f"in .skills/pulsar/agents/{agent}.md" if checks else
+               "when the checks are slow, `pulsar verify` measures them for `[ci] check_minutes`")
+        return finish("timeout", summary=f"stopped at its limit of {routine.get('max_minutes', 120)} min; {why}")
+    finally:
+        end_app()
+        end_watch()
+    (run_dir / "result.json").write_text(result.raw)
+    limit = {"limit": True} if result.limit else {}
+    if not result.started:
         # A resumed session that does not even start cannot be taken up again: start fresh next time.
-        return finish("error", exit_code=result.returncode, summary=reason, lost=bool(resume))
-    failed = result.returncode != 0 or out.get("is_error")
+        return finish("error", exit_code=result.exit_code, summary=result.error[:500], lost=bool(resume), **limit)
     report = report_file.read_text().strip() if report_file.is_file() else ""
-    report = report or (out.get("result") or "").strip()
+    report = report or result.text
     (run_dir / "report.md").write_text(report + "\n")
-    # Claude Code ended the session while its background task still ran. It reports no error, but
-    # the task is not done: the next run of this agent takes the same conversation up again.
-    if not failed and BACKGROUND_CUT in (run_dir / "stderr.log").read_text(errors="replace"):
-        return finish("cut", exit_code=result.returncode, session_id=out.get("session_id") or session_id,
-                      cost_usd=out.get("total_cost_usd"),
-                      summary="cut: Claude Code stopped a background task the session waited for; the next run goes on with it")
+    told = {"exit_code": result.exit_code, "session_id": result.session_id or session_id, "cost_usd": result.cost_usd}
+    # It reports no error, but the task is not done: the next run of this agent takes the same
+    # conversation up again.
+    if result.cut:
+        return finish("cut", **told, summary=f"cut: {result.cut}; the next run goes on with it")
     # A session that could not work says so in its first line (`blocked: <why>`). It is not a
     # success: nothing was done, and the reason is something a person or another issue removes.
-    blocked = not failed and report.lower().startswith("blocked:")
-    return finish("error" if failed else "blocked" if blocked else "success", exit_code=result.returncode,
-                  session_id=out.get("session_id") or session_id, cost_usd=out.get("total_cost_usd"),
-                  summary=report[:500])
+    blocked = not result.failed and report.lower().startswith("blocked:")
+    return finish("error" if result.failed else "blocked" if blocked else "success", **told, summary=report[:500], **limit)
 
 
 # --- commands -------------------------------------------------------------
@@ -2015,9 +1974,8 @@ def file_version(path):
 
 
 def plugin_copies():
-    """The runners of the pulsar plugins that Claude Code keeps, newest version first."""
-    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    found = [(file_version(p), p) for p in (home / "plugins" / "cache").glob("*/pulsar/*/bin/pulsar")]
+    """The runners of the pulsar plugins that the coding agents keep, newest version first."""
+    found = [(file_version(p), p) for agent in connectors.AGENTS.values() for p in agent.plugin_copies()]
     return sorted([f for f in found if f[0]], key=lambda f: version_key(f[0]), reverse=True)
 
 
@@ -2036,8 +1994,8 @@ def cmd_install(_args):
             die(f"nothing is installed: {error}")
     version = file_version(INSTALLED)
     print(f"installed {INSTALLED}, version {version}" + (f", from {source}" if taken else
-          ", the newest in Claude Code's plugin cache"))
-    # Only a Claude Code session has the plugin's bin folder on its PATH. A terminal finds the
+          f", the newest in {connectors.agent().name}'s plugin cache"))
+    # Only a coding agent's session has the plugin's bin folder on its PATH. A terminal finds the
     # command through a link in a folder of the person's PATH, or not at all.
     link = command_link()
     on_path = str(link.parent) in [str(Path(p).expanduser()) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
@@ -2073,8 +2031,8 @@ def cmd_setup(argv):
     if not program.is_file():
         copies = [path for _, path in plugin_copies() if (path.parents[1] / "scripts/setup.py").is_file()]
         if not copies:
-            die("the pulsar plugin with the setup program is not installed for this Claude account: "
-                "run `/plugin install pulsar@lucazzola` in Claude Code")
+            die("the pulsar plugin with the setup program is not installed for this account: "
+                f"run `/plugin install pulsar@lucazzola` in {connectors.agent().name}")
         os.execv(sys.executable, [sys.executable, str(copies[0]), "setup", *argv])
     import importlib.util
     spec = importlib.util.spec_from_file_location("pulsar_setup", program)
@@ -2091,41 +2049,42 @@ def sync_quietly(repo_name, url):
             sync_repo(repo_name, url)
     except SystemExit as stop:
         return str(stop.code)
+    except ConnectorError as error:
+        return str(error)
     return ""
 
 
-def account_mismatch(repo):
-    """A line when this session or terminal uses another Claude account than the repository's runs."""
-    here = Path(os.environ.get("CLAUDE_CONFIG_DIR") or DEFAULT_ACCOUNT).expanduser()
-    runs = account_dir(repo)
+def account_mismatch(repo, agent=None):
+    """A line when this session or terminal uses another account than the repository's runs."""
+    agent = agent or connectors.agent()
+    here, runs = agent.session_account(), account_dir(repo, agent)
     if here.resolve() == runs.resolve():
         return ""
-    return (f"this session uses the Claude account in {here}, and pulsar's runs for {repo} use the one in {runs}. "
+    return (f"this session uses the {agent.account_word} in {here}, and pulsar's runs for {repo} use the one in {runs}. "
             f"Nothing changed. To move the runs: pulsar account {here}")
 
 
 def cmd_account(args):
-    """Show or set the Claude account that a repository's sessions use."""
+    """Show or set the account that a repository's sessions use."""
     repo = args.repo or repo_here()
+    agent = connectors.agent(args.harness)
     if args.folder:
         folder = Path(args.folder).expanduser().resolve()
         if not folder.is_dir():
-            die(f"{folder} is not a folder: give the Claude Code configuration folder of the account, "
-                "the one its `CLAUDE_CONFIG_DIR` names (~/.claude by default)")
-        set_account(repo, folder)
+            die(f"{folder} is not a folder: give the {agent.name} configuration folder of the account "
+                f"({agent.default_account()} by default)")
+        set_account(repo, folder, agent)
         for routine in all_routines(repo):
             save_routine(routine)
-    folder = account_dir(repo)
-    print(f"{repo}: pulsar's sessions use the Claude account in {folder}"
-          + (" (Claude Code's default)" if folder.resolve() == DEFAULT_ACCOUNT.resolve() else ""))
-    print("pass  logged in" if logged_in(folder) else
-          f"FAIL  not logged in: run `CLAUDE_CONFIG_DIR={folder} claude` once and log in to the account the agents use")
-    others = sorted(p for p in Path.home().glob(".claude*") if p.is_dir() and p.resolve() != folder.resolve()
-                    and logged_in(p))
+    folder = account_dir(repo, agent)
+    print(f"{repo}: pulsar's sessions use the {agent.account_word} in {folder}"
+          + (f" ({agent.name}'s default)" if folder.resolve() == agent.default_account().resolve() else ""))
+    print("pass  logged in" if agent.logged_in(folder) else f"FAIL  not logged in. {agent.login_step(folder)}")
+    others = [p for p in agent.accounts() if p.resolve() != folder.resolve()]
     if others:
         print("other accounts on this machine: " + ", ".join(str(p) for p in others)
               + ". `pulsar account <folder>` moves the sessions to one")
-    sys.exit(0 if logged_in(folder) else 1)
+    sys.exit(0 if agent.logged_in(folder) else 1)
 
 
 def cmd_sync(args):
@@ -2143,7 +2102,7 @@ def cmd_sync(args):
 # rule that keeps the agents safe (review, protected paths, sandbox, trusted people, what a role may
 # do), is the repository's: it changes through a pull request that people can see.
 # [agents.<name>] holds everywhere; [constellations.<name>.agents.<name>] in that constellation only, and wins.
-AGENT_KEYS = ("model", "effort", "method", "max_minutes", "max_tasks")
+AGENT_KEYS = ("harness", "model", "effort", "method", "max_minutes", "max_tasks")
 CONSTELLATION_KEYS = ("schedule", "enabled", "max_rounds", "runs", "prefer")
 
 
@@ -2198,7 +2157,10 @@ def local_problem(keys, key, value):
     elif key == "prefer":
         good, what = isinstance(value, list) and all(isinstance(v, str) for v in value), "a list of milestone titles"
     elif key == "effort":
-        good, what = value in EFFORTS, "one of " + ", ".join(EFFORTS)
+        efforts = list(dict.fromkeys(e for a in connectors.AGENTS.values() for e in a.efforts()))
+        good, what = value in efforts, "one of " + ", ".join(efforts)
+    elif key == "harness":
+        good, what = value in connectors.AGENTS, "one of " + ", ".join(connectors.AGENTS)
     elif key == "method":
         good, what = isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][\w-]*", value), "the name of a file in .skills/pulsar/methods/, without `.md`"
     elif key == "model":
@@ -2283,7 +2245,10 @@ def settings_list(repo):
             for key in AGENT_KEYS:
                 source = "constellation" if key in own else "agent" if key in given["agents"].get(agent, {}) else "repository"
                 theirs = step[key] if key == "method" and step.get("named_method") else step.get("local", {}).get(key, step.get(key))
-                line = {"setting": f"{name}.{agent}.{key}", "value": now.get(key), "repository": theirs, "from": source}
+                value = now.get(key)
+                if key == "harness":  # an agent file without the key means the default one
+                    value, theirs = value or connectors.DEFAULT_AGENT, theirs or connectors.DEFAULT_AGENT
+                line = {"setting": f"{name}.{agent}.{key}", "value": value, "repository": theirs, "from": source}
                 if line not in out:
                     out.append(line)
     return out
@@ -2377,12 +2342,15 @@ def set_local(args):
     if problem:
         die(problem)
     held = pass_lock(f"{repo}.settings", wait=True)  # one change at a time
+    also = harness_choice(repo, routines, slug(name), [slug(m) for m in middle], key, value) if keys is AGENT_KEYS else {}
     before = change_local(repo, table, key, value)
+    for other, new in also.items():
+        change_local(repo, table, other, new)
     try:
         sync_repo(repo, routine["url"])
-    except SystemExit as stop:
+    except (SystemExit, ConnectorError) as stop:
         write_whole(local_file(repo), before) if before else local_file(repo).unlink(missing_ok=True)
-        die(f"nothing changed, {args.setting} stays as it was: {str(stop.code).removeprefix('pulsar: ')}")
+        die(f"nothing changed, {args.setting} stays as it was: {str(getattr(stop, 'code', stop)).removeprefix('pulsar: ')}")
     finally:
         held.close()
     setting = ".".join([slug(name), *map(slug, middle), key])
@@ -2390,12 +2358,104 @@ def set_local(args):
         now = load_routine(routine["id"])
         line = {"setting": setting, "value": now.get(key), "repository": now.get("local", {}).get(key, now.get(key)),
                 "from": "agent" if key in now.get("local", {}) else "repository"}
+        if key == "harness":
+            line.update({k: line[k] or connectors.DEFAULT_AGENT for k in ("value", "repository")})
     else:
         line = next(s for s in settings_list(repo) if s["setting"] == setting)
     holds = "from the next session" if keys is AGENT_KEYS else "from the next start" if key in ("schedule", "enabled", "runs") else "from the next pass"
     print(f"{setting} is {json.dumps(line['value'], ensure_ascii=False)}, "
           + ("the repository's value" if line["from"] == "repository" else "on this machine only") + f". It holds {holds}")
-    return {"repo": repo, **line}
+    for other, new in also.items():
+        print(f"its {other} is now {json.dumps(new) if new else 'the repository' + chr(39) + 's'}: {line['value']} does not have the one it had")
+    return {"repo": repo, **line, **({"also": also} if also else {})}
+
+
+def harness_choice(repo, routines, name, middle, key, value):
+    """Checks a change of `harness`, `model` or `effort` against the coding agent that will run the
+    agent: it must be ready on this computer and have that model and effort. A new coding agent that
+    does not have the present model or effort gets others: returns those, None for the repository's own."""
+    if key not in ("harness", "model", "effort"):
+        return {}
+    given = local_settings(repo)
+    step = routines[f"{repo}-{middle[0] if middle else name}"]
+    file = {k: step.get("local", {}).get(k, step.get(k, "")) for k in ("harness", "model", "effort")}  # the repository's own values
+    wide = given["agents"].get(slug(step["agent"]), {})
+    here = given["constellations"].get(name, {}).get("agents", {}).get(middle[0], {}) if middle else wide
+    under = {**file, **wide} if middle else file  # what holds when this place says nothing
+    now = {**under, **here}
+    chosen = (value or under["harness"]) if key == "harness" else now["harness"]
+    agent = connectors.agent(chosen)
+    if key != "harness":
+        good = value is None or (agent.knows_model(value) if key == "model" else value in agent.efforts())
+        if not good:
+            has = [m for m, _, _ in agent.models(account_dir(repo, agent))] if key == "model" else agent.efforts()
+            die(f"{agent.name} has no {key} '{value}'. It has {', '.join(has) or 'none'}")
+        return {}
+    missing = connectors.missing(agent)
+    if missing:
+        die(f"{agent.name} does not hold what pulsar needs: {'; '.join(missing)}")
+    if value is not None:
+        state = agent.state(account_dir(repo, agent))
+        if not state.ready:
+            die(f"{agent.name} is not ready: {state.reason}")
+    fits = {"model": lambda m: not m or agent.knows_model(m), "effort": lambda e: not e or e in agent.efforts()}
+    other = {"model": agent.model_for(now["model"]), "effort": agent.efforts()[-1] if agent.efforts() else ""}
+    return {k: None if fits[k](under[k]) else other[k] for k in ("model", "effort") if not fits[k](now[k])}
+
+
+def on_this_computer(account=None):
+    """What the connectors find here: what is installed, and what is configured. `account` is the one to
+    look at with the default coding agent, instead of its own default."""
+    agents, timers = [], []
+    for id_, agent in connectors.AGENTS.items():
+        folder = account if account and id_ == connectors.DEFAULT_AGENT else agent.default_account()
+        state, lacks = agent.state(folder), connectors.missing(agent)
+        if lacks:
+            state.configured, state.why_not, state.fix = False, f"it does not hold what pulsar needs: {'; '.join(lacks)}", "Use another coding agent"
+        agents.append({"id": id_, "name": agent.name, "installed": state.installed, "version": state.version, "configured": state.configured,
+                       "ready": state.ready, "why_not": state.reason, "unchecked": state.unchecked if state.installed else [],
+                       "models": [{"id": m, "name": name, "checked": checked} for m, name, checked in agent.models(folder)] if state.ready else [],
+                       "efforts": agent.efforts()[::-1] if state.ready else [],
+                       "accounts": [{"id": "a" + hashlib.sha256(str(p).encode()).hexdigest()[:8], "name": agent.account_name(p)} for p in agent.accounts()]})
+    for id_, timer in connectors.TIMERS.items():
+        state = timer.state()
+        timers.append({"id": id_, "name": timer.name, "installed": state.installed, "version": state.version, "configured": state.configured,
+                       "ready": state.ready, "why_not": state.reason})
+    return {"agents": agents, "timers": timers}
+
+
+def available(repo=""):
+    """`available` of the state that the control page reads: the page's keys only."""
+    found = on_this_computer(account_dir(repo) if repo else None)
+    return {"agents": [{**{k: a[k] for k in ("id", "name", "ready", "why_not", "efforts")},
+                        "models": [{"id": m["id"], "name": m["name"]} for m in a["models"]]} for a in found["agents"]],
+            "accounts": [account for a in found["agents"] for account in a["accounts"]]}
+
+
+def cmd_available(args):
+    """What is installed and configured on this computer, and the one step that repairs what is not."""
+    if args.repo:
+        repo = args.repo
+    else:
+        origin = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+        repo = repo_slug(origin) if origin else ""
+    if args.json and not args.details:
+        print(json.dumps(available(repo), ensure_ascii=False, indent=2))
+        return
+    found = on_this_computer(account_dir(repo) if repo else None)
+    if args.json:
+        print(json.dumps(found, ensure_ascii=False, indent=2))
+        return
+    for item in found["agents"] + found["timers"]:
+        print(f"{'ready' if item['ready'] else 'NOT READY'}  {item['name']}" + (f" {item['version']}" if item["version"] else "")
+              + (f": {item['why_not']}" if item["why_not"] else ""))
+        if item.get("models"):
+            print(f"  models: {', '.join(m['id'] + ('' if m['checked'] else ' (not checked)') for m in item['models'])}")
+            print(f"  efforts: {', '.join(item['efforts'])}")
+        if item.get("accounts"):
+            print(f"  accounts with a login: {', '.join(a['name'] for a in item['accounts'])}")
+        for line in item.get("unchecked", []):
+            print(f"  not checked: {line}")
 
 
 def sync_repo(repo_name, url):
@@ -2428,6 +2488,8 @@ def sync_repo(repo_name, url):
         can = meta.get("can", "code")
         if can not in ("code", "review", "plan"):
             die(f"{name}: `can` must be code, review or plan, not '{can}'")
+        if meta.get("harness", connectors.DEFAULT_AGENT) not in connectors.AGENTS:
+            die(f"{name}: `harness` is one of {', '.join(connectors.AGENTS)}, not '{meta['harness']}'")
         wanted[f"{repo_name}-{slug(agent)}"] = {
             "id": f"{repo_name}-{slug(agent)}",
             "repo": repo_name,
@@ -2441,6 +2503,7 @@ def sync_repo(repo_name, url):
             "effort": meta.get("effort", ""),
             "max_minutes": int(meta.get("max_minutes", 120)),
             "max_tasks": int(meta.get("max_tasks", 1)),
+            **({"harness": meta["harness"]} if meta.get("harness") else {}),
             # What the agent is for, in its own first sentence: shown to the human, never run.
             "about": re.split(r"(?<=[.!?])\s", " ".join(body.split()), maxsplit=1)[0][:200],
         }
@@ -2473,7 +2536,7 @@ def sync_repo(repo_name, url):
         runs = int(spec.get("runs", 1))
         if runs < 1:
             die(f"{name}: `runs` must be 1 or more")
-        # Files from before 0.1.1 know only `claude/` branches that merge into the default branch.
+        # Files from before 0.1.1 know no collection branch: their work branches merge into the default branch.
         # Until the update that brings the collection branch is merged, the agents keep doing so.
         target = spec.get("target", "") or (COLLECT if version_key(config.get("version", "0")) >= [0, 1, 1]
                                             else default_branch(base))
@@ -2568,7 +2631,7 @@ def budget_of(routine):
 
 
 def over_budget(routine, run_cost):
-    """The reason no further session may start, or "". Costs are what Claude Code reports for a
+    """The reason no further session may start, or "". Costs are what the coding agent reports for a
     session; on a subscription they are the price the same use would have by the token."""
     budget = budget_of(routine)
     daily, per_run = budget.get("daily_usd"), budget.get("run_usd")
@@ -3127,12 +3190,8 @@ RUNS_SHOWN = 12  # the runs of each constellation, and of the repository, that r
 
 
 def next_start(routine):
-    """When the routine's timer fires next, as systemd says it; "" without a timer."""
-    if not (USE_SYSTEMCTL and routine.get("schedule") and routine.get("enabled", True)):
-        return ""
-    answer = subprocess.run(["systemctl", "--user", "show", f"pulsar-{routine['id']}.timer",
-                             "-p", "NextElapseUSecRealtime", "--value"], capture_output=True, text=True)
-    return answer.stdout.strip() if answer.returncode == 0 else ""
+    """When the routine's timer fires next, as the system says it; "" without a timer."""
+    return connectors.timer().next_start(routine["id"]) if routine.get("schedule") and routine.get("enabled", True) else ""
 
 
 def active_now(routine):
@@ -3242,10 +3301,9 @@ SHEET_CHUNK = 1500
 
 
 def to_sheet(repo, sheet, state):
-    """Column A of a Claude Sheet: a checksum, the number of pieces, then the state in pieces.
+    """Column A of the page's sheet: a checksum, the number of pieces, then the state in pieces.
 
-    The runner cannot reach Claude Docs, so a short session copies the
-    cells. The page checks the checksum, so a wrong copy shows as an error, never as wrong data."""
+    The runner cannot reach the sheet, so a short session of the coding agent copies the cells. The page checks the checksum, so a wrong copy shows as an error, never as wrong data."""
     text = json.dumps(state, separators=(",", ":"))
     pieces, start = [], 0
     while start < len(text):
@@ -3260,44 +3318,18 @@ def to_sheet(repo, sheet, state):
     rows = folder / f"{repo}.json"
     rows.write_text(json.dumps([[hashlib.sha256(text.encode()).hexdigest()], [str(len(pieces))]] + [["'" + p] for p in pieces]
                                + [[None]] * 12))  # blank rows clear what a longer, older state left
-    prompt = (
-        "Write cells to a Claude Sheet with the Claude Docs connector (its tools `read` and `update`; load them with "
-        f"ToolSearch). Read no guide. 1) Read the file {rows}: it holds a JSON list of rows. 2) Call read with ref "
-        f'{{"object":"project","id":"{sheet}"}} and take the id of files[0].content as NODE and the doc\'s id as DOC. '
-        '3) Call read with ref {"object":"node","id":NODE}, container {"kind":"project","id":DOC}, engine "workbook", '
-        'payload {"kind":"readSheets"}; take `revision` and the first sheet\'s name. 4) Call update with the same ref, '
-        'container and engine, and payload {"kind":"applyEdits","base":<revision>,"edits":[{"kind":"writeCells",'
-        '"sheet":<name>,"topLeft":"A1","rows":<the list from the file, copied exactly, character for character>}]}. '
-        "Each inner list is one row with one cell: keep the rows as they are, never join two of them, and write `null` as an empty cell. Do nothing else. Reply with the one word `written`, or with the exact error.")
-    env = with_account({key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}, repo)
-    done = subprocess.run(["claude", "-p", prompt, "--model", "opus", "--permission-mode", "auto",
-                           "--permission-prompts", "none", "--output-format", "json", "--name", f"pulsar/{repo}-state"],
-                          cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
-    try:
-        answer = str(json.loads(done.stdout).get("result", ""))
-    except ValueError:
-        answer = done.stderr.strip() or "no answer"
-    if "written" not in answer.lower():
-        raise RuntimeError(f"sheet: {answer[:200]}")
+    agent = connectors.agent()
+    agent.write_sheet(rows, sheet, folder, account_dir(repo, agent), f"pulsar/{repo}-state")
 
 
 def notify(repo, text):
-    """A push notification to the owner's phone, through the Claude app: one short session
-    that calls the PushNotification tool. Returns "" or why it was not sent; never raises."""
-    prompt = ("Send one push notification to the user with the PushNotification tool (load it with ToolSearch if it "
-              f"is not loaded). Its message is exactly this text, nothing added: {json.dumps(text)} "
-              "Do nothing else. Reply with the one word `sent`, or with the exact error.")
-    env = with_account({key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}, repo)
-    folder = STATE / "publish"
+    """A push notification to the owner's phone. Returns "" or why it was not sent; never raises."""
+    folder, agent = STATE / "publish", connectors.agent()
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        done = subprocess.run(["claude", "-p", prompt, "--model", "haiku", "--permission-mode", "auto",
-                               "--permission-prompts", "none", "--output-format", "json", "--name", f"pulsar/{repo}-notice"],
-                              cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
-        answer = str(json.loads(done.stdout).get("result", ""))
-    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
-        answer = str(error) or "no answer"
-    return "" if "sent" in answer.lower() else answer[:200]
+        return agent.notify(text, folder, account_dir(repo, agent), f"pulsar/{repo}-notice")
+    except (ConnectorError, TimedOut, OSError) as error:
+        return str(error) or "no answer"
 
 
 def notices(repo, state):
@@ -3318,7 +3350,7 @@ def notices(repo, state):
 def publish_state(repo):
     """Put the project state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
 
-    Off unless `[report] sheet` in the default branch's config names a Claude Sheet. With
+    Off unless `[report] sheet` in the default branch's config names a sheet. With
     `[notify] push = true` it also sends one notification for what newly waits for the owner.
     Returns a one-line outcome and never raises: a failed publish must not fail a run."""
     try:
@@ -3365,7 +3397,7 @@ def cmd_tokens(args):
               f"   {token_page(owner, name, 'agents')}\n"
               f"2. Under \"Repository access\", choose \"Only select repositories\", then {owner}/{name}.\n"
               f"3. Press \"Generate token\" and copy the token.\n"
-              f"4. In your own terminal, not in a Claude session, run `pulsar tokens --save agents` and paste it. "
+              f"4. In your own terminal, not in a session of a coding agent, run `pulsar tokens --save agents` and paste it. "
               f"The input is hidden.\n"
               f"Then the same for the reviewer, with `--save review`:\n"
               f"   {token_page(owner, name, 'review')}")
@@ -3464,9 +3496,9 @@ def read_hidden_key():
 
 def save_app(repo, url, key_path):
     """Write the app's client ID and key with mode 600, then test them. Only in a person's
-    terminal: a key pasted into a Claude session goes through the chat."""
-    if os.environ.get("CLAUDECODE"):
-        die("run `pulsar app --save` in your own terminal, not in a Claude session: the key must never pass through the chat")
+    terminal: a key pasted into a session goes through the chat."""
+    if in_agent_session():
+        die("run `pulsar app --save` in your own terminal, not in a session of a coding agent: the key must never pass through the chat")
     if sys.stdin.isatty():
         client = input("The app's Client ID: ").strip()
     else:
@@ -3534,7 +3566,7 @@ def cmd_app(args):
           f"6. In the left sidebar, press \"Install App\", then \"Install\". Choose \"Only select\n"
           f"   repositories\", then {owner}/{name}, then \"Install\".\n"
           f"\n"
-          f"In your own terminal on this machine, not in a Claude session:\n"
+          f"In your own terminal on this machine, not in a session of a coding agent:\n"
           f"7. Run: pulsar app --save --key <the downloaded .pem file>\n"
           f"   Give the Client ID when it asks. Pulsar copies the key to {key},\n"
           f"   readable by you only, and tests the app.\n"
@@ -3560,9 +3592,9 @@ def repo_url(repo):
 
 def save_token(repo, kind, url):
     """Write a token file with mode 600 from hidden input, then ask GitHub about the token.
-    Only in a person's terminal: a token typed into a Claude session goes through the chat."""
-    if os.environ.get("CLAUDECODE"):
-        die("run `pulsar tokens --save` in your own terminal, not in a Claude session: a token must never pass through the chat")
+    Only in a person's terminal: a token typed into a session goes through the chat."""
+    if in_agent_session():
+        die("run `pulsar tokens --save` in your own terminal, not in a session of a coding agent: a token must never pass through the chat")
     path = token_file(repo, kind)
     if sys.stdin.isatty():
         import getpass
@@ -3762,15 +3794,18 @@ def cmd_doctor(args):
         same = package.same(args.plugin, INSTALLED)
         say(same, "runner is the plugin's", "" if same else "the installed copy differs from the plugin's (an older version, or a local "
             "patch): `pulsar install` from the plugin replaces it, and a local patch is lost")
-    for tool in ("claude", "git", "gh", "bwrap", "socat"):
+    agents = agents_of(repo)
+    for tool in dict.fromkeys([*(a.program for a in agents), "git", "gh", *(tool for a in agents for tool in a.sandbox_tools)]):
         say(bool(shutil.which(tool)), f"`{tool}` on the PATH")
-    account = account_dir(repo)
-    say(logged_in(account), "the agents' Claude account is logged in",
-        f"{account}; `pulsar account <folder>` changes it" if logged_in(account) else
-        f"{account} holds no login: run `CLAUDE_CONFIG_DIR={account} claude` once and log in, or choose another "
-        "account with `pulsar account <folder>`")
-    if account_mismatch(repo):
-        say(None, "this session's Claude account", account_mismatch(repo))
+    for agent in agents:
+        account = account_dir(repo, agent)
+        say(agent.logged_in(account), f"the agents' {agent.account_word} is logged in",
+            f"{account}; `pulsar account <folder>` changes it" if agent.logged_in(account) else
+            f"{account} holds no login. {agent.login_step(account)}. Or choose another account with `pulsar account <folder>`")
+        lacks = connectors.missing(agent)
+        say(not lacks, f"{agent.name} holds every rule that pulsar needs", "; ".join(lacks))
+        if account_mismatch(repo, agent):
+            say(None, f"this session's {agent.account_word}", account_mismatch(repo, agent))
     link = command_link()
     say(True if link.is_symlink() and link.resolve() == INSTALLED.resolve() else None, "`pulsar` in a terminal",
         str(link) if link.is_symlink() else f"not linked: in a terminal, run {INSTALLED}")
@@ -3781,10 +3816,9 @@ def cmd_doctor(args):
             "run `gh auth refresh -h github.com -s workflow` in a terminal")
     older = newer_files(base_clone(repo, url))
     say(not older, "runner is as new as the repository's files", older)
-    if USE_SYSTEMCTL:
-        linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger", "--value"],
-                                capture_output=True, text=True).stdout.strip()
-        say(linger == "yes", "timers outlive the login (linger)", "" if linger == "yes" else "run `loginctl enable-linger`")
+    timer = connectors.timer()
+    lasts = timer.outlives_login()
+    say(lasts, "timers outlive the login", "" if lasts else timer.outlive_step)
     # The agents' identity on GitHub: their own app, or the owner's personal tokens
     if has_app(repo):
         for ok, item, detail in app_checks(repo, url):
@@ -3833,15 +3867,9 @@ def cmd_doctor(args):
         "A Python that uv installed needs ~/.local/share/uv/python, and only that" if opened else "")
     setup_roles = config.get("environment", {}).get("setup_roles", ["code", "review"])
     say(None, "roles that run the setup", ", ".join(setup_roles))
-    try:
-        settings = json.loads(read_at_default(base, ".claude/settings.json") or "{}")
-        matchers = [entry.get("matcher", "") for entry in settings.get("hooks", {}).get("PreToolUse", [])
-                    if "guard.py" in json.dumps(entry)]
-    except ValueError:
-        matchers = []
-    covers = any(all(re.fullmatch(m, tool) for tool in ("Bash", "Edit", "Write", "mcp__x__y")) for m in matchers)
-    say(covers, "the guard sees file edits, commands and connector tools",
-        "" if covers else "the PreToolUse matcher in .claude/settings.json must be `Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*`")
+    for agent in agents:
+        uncovered = agent.repository_guard(lambda path: read_at_default(base, path))
+        say(not uncovered, "the guard sees file edits, commands and connector tools", uncovered)
     say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
     # Who is trusted
     people = config.get("trust", {}).get("people", [])
@@ -3951,18 +3979,18 @@ def cmd_doctor(args):
     sys.exit(1 if failed else 0)
 
 
-def login_test(repo, url, work, config):
+def login_test(repo, url, work, config, agent):
     """Start a real, short session with the settings of a run, and see whether the login works
     inside its sandbox: `gh` reads the repository, `git` may push. The push is a dry run, so
     nothing changes on GitHub. The commands write their own results, so no model reports them.
     Returns (ok, item, detail) lines."""
     owner, name = github_name(url)
-    routine = {"id": "verify", "repo": repo, "url": url, "agent": "verify", "can": "code"}
+    routine = {"id": "verify", "repo": repo, "url": url, "agent": "verify", "can": "code", "harness": agent.id}
     env, end = session_env(routine), lambda: None
-    settings, identity = session_settings(config, work), None
+    policy, identity = session_policy(config, work, agent), None
     try:
         if has_app(repo):
-            if not settings.get("sandbox"):
+            if not policy.sandbox:
                 return [(False, "the login works inside a session", "the agents' GitHub App needs `[sandbox] bash_sandbox = true`")]
             identity, end = app_session(repo, url, "code", work, env)
         else:
@@ -3980,20 +4008,15 @@ def login_test(repo, url, work, config):
         (scratch / "login.sh").write_text("".join(
             f"if said=$({command} 2>&1); then echo {shlex.quote('pass|' + item + '|')}; else echo {shlex.quote('FAIL|' + item + '|')}"
             f"\"$(echo \"$said\" | tail -n 1)\"; fi >> {SCRATCH}/login.txt\n" for item, command in steps))
-        command = ["claude", "-p", f"Run this one command with the Bash tool: bash {SCRATCH}/login.sh\nThen answer with the one word done. "
-                   "Do nothing else, also when it fails.", "--permission-mode", "auto", "--permission-prompts", "none",
-                   "--output-format", "json", "--model", "haiku", "--settings", json.dumps(settings)]
-        done = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+        done = agent.run(connectors.Session(
+            f"Run this one command with {agent.shell_tool}: bash {SCRATCH}/login.sh\nThen answer with the one word done. Do nothing else, also when it fails.",
+            work, env, account_dir(repo, agent), model=agent.small_model, policy=policy, limit=600))
         lines = [line.split("|", 2) for line in results.read_text().splitlines()] if results.is_file() else []
         if len(lines) != len(steps):
-            try:
-                said = str(json.loads(done.stdout).get("result"))
-            except ValueError:
-                said = done.stderr.strip() or done.stdout.strip()
-            return [(False, "the login works inside a session", f"the session did not run the test: {said[-300:]}")]
+            return [(False, "the login works inside a session", f"the session did not run the test: {(done.text or done.error)[-300:]}")]
         return [(word == "pass", f"in a session, {item}", detail[:200]) for word, item, detail in lines]
-    except (AppError, KeyError, OSError, subprocess.TimeoutExpired) as error:
-        return [(False, "the login works inside a session", str(error)[:300])]
+    except (AppError, ConnectorError, TimedOut, KeyError, OSError) as error:
+        return [(False, "the login works inside a session", (str(error) or "it did not end in 10 minutes")[:300])]
     finally:
         end()
 
@@ -4004,7 +4027,7 @@ def show_login_test(repo, url, work, config):
         print("note  the login inside a session: not tested, the remote is not on GitHub")
         return 0
     print("testing the GitHub login inside a short session, with the settings of a run", flush=True)
-    lines = login_test(repo, url, work, config)
+    lines = [line for agent in agents_of(repo) for line in login_test(repo, url, work, config, agent)]
     for ok, item, detail in lines:
         print(f"{'pass' if ok else 'FAIL'}  {item}" + (f": {detail}" if detail else ""))
     return sum(not ok for ok, _, _ in lines)
@@ -4039,33 +4062,31 @@ def cmd_verify(args):
         commands = check_commands(work, config)
         if not commands:
             die("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth")
-        env = session_env({"repo": repo, "can": "code", "agent": "verify"})
+        agent = agents_of(repo)[0]
+        env = session_env({"repo": repo, "can": "code", "agent": "verify", "harness": agent.id})
         # Nobody knows yet how long the checks take: give each one an hour before it is stopped.
-        env.update(bash_timeout_env(config, at_least=60))
+        minutes = command_minutes(config, at_least=60)
         if not run_setup(config, work, env, folder / "setup.log"):
             print(f"FAIL  setup: {config['environment']['setup']}\n" + (folder / "setup.log").read_text()[-1500:])
             sys.exit(1)
         write_session(work, {"id": "verify"}, config, "verify", "")
         listed = "\n".join(f"{n}. {c}" for n, c in enumerate(commands, 1))
-        prompt = ("Run each command below with the Bash tool, one at a time, in the foreground, with the Bash tool's "
+        prompt = (f"Run each command below with {agent.shell_tool}, one at a time, in the foreground, with that tool's "
                   "timeout at its maximum. Run it as `SECONDS=0; <the command>; echo \"PULSAR-EXIT $? $SECONDS\"`, "
                   "and change nothing else. After all of them, answer with one line for each command and nothing else: "
                   "`PULSAR-CHECK <its number> <its exit code> <its seconds> <the last line of its output before PULSAR-EXIT>`."
                   "\n\n" + listed)
-        command = ["claude", "-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none",
-                   "--output-format", "json", "--model", "haiku", "--settings", json.dumps(session_settings(config, work))]
         print(f"running {len(commands)} check(s) in the sandbox of a run; a slow check takes its time", flush=True)
-        limit = len(commands) * int(env["BASH_MAX_TIMEOUT_MS"]) // 1000 + 600
+        limit = len(commands) * minutes * 60 + 600
         try:
-            result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit)
-        except subprocess.TimeoutExpired:
+            result = agent.run(connectors.Session(prompt, work, env, account_dir(repo, agent), model=agent.small_model,
+                                                  policy=session_policy(config, work, agent), limit=limit, command_minutes=minutes))
+        except TimedOut:
             die(f"the checks did not end in {limit // 60} minutes")
-        try:
-            answer = json.loads(result.stdout).get("result") or ""
-        except ValueError:
-            die("the session did not start: " + (result.stderr.strip() or result.stdout.strip())[-300:])
+        if not result.started:
+            die("the session did not start: " + result.error[-300:])
         found = {}
-        for match in re.finditer(r"PULSAR-CHECK (\d+) (-?\d+) (\d+)\s*(.*)", answer):
+        for match in re.finditer(r"PULSAR-CHECK (\d+) (-?\d+) (\d+)\s*(.*)", result.text):
             found[int(match.group(1))] = (int(match.group(2)), int(match.group(3)), match.group(4).strip())
         failed, total = 0, 0
         for n, check in enumerate(commands, 1):
@@ -4088,7 +4109,7 @@ def cmd_verify(args):
 
 def cmd_publish(args):
     repo = args.repo or repo_here()
-    print(f"{repo}: writing the state to the sheet. A Claude session does it: two or three minutes.", flush=True)
+    print(f"{repo}: writing the state to the sheet. A short session does it: two or three minutes.", flush=True)
     outcome = publish_state(repo)
     print(f"{repo}: state {outcome}")
     sys.exit(1 if outcome.startswith("failed") else 0)
@@ -4125,9 +4146,13 @@ def main():
     p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default=".")
     p.add_argument("--login", action="store_true", help="only test the GitHub login inside a session"); p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
-    p = sub.add_parser("account", help="the Claude account of a repository's sessions")
-    p.add_argument("folder", nargs="?", default="", help="its Claude Code configuration folder, such as ~/.claude-personal")
-    p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_account)
+    p = sub.add_parser("account", help="the account of a repository's sessions")
+    p.add_argument("folder", nargs="?", default="", help="its configuration folder")
+    p.add_argument("--repo", default=""); p.add_argument("--harness", default="", help="the coding agent, when it is not the default one"); p.set_defaults(fn=cmd_account)
+    p = sub.add_parser("available", help="the coding agents and timers that are installed and configured on this computer")
+    p.add_argument("--json", action="store_true", help="for another program: what the control page reads")
+    p.add_argument("--details", action="store_true", help="with --json: also what is installed, its version, and what was not checked")
+    p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_available)
     p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default="")
     p.add_argument("--save", choices=sorted(TOKEN_KINDS), help="write a token file from hidden input, in your own terminal")
     p.set_defaults(fn=cmd_tokens)
@@ -4164,12 +4189,15 @@ def main():
         if action == "edit":
             q.add_argument("number", type=int)
         q.add_argument("file"); q.add_argument("--check", action="store_true", help="only say what is missing"); q.set_defaults(fn=cmd_milestone)
-    p = sub.add_parser("session-guard"); p.add_argument("work"); p.set_defaults(fn=cmd_session_guard)  # a hook, not for a person
-    p = sub.add_parser("login-guard"); p.add_argument("work"); p.set_defaults(fn=cmd_login_guard)  # a hook, not for a person
+    p = sub.add_parser("session-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=cmd_session_guard)  # a hook, not for a person
+    p = sub.add_parser("login-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=cmd_login_guard)  # a hook, not for a person
     args = parser.parse_args()
-    # systemd stops a run with SIGTERM: as an exit, so cleanup (the app's token) still runs.
+    # The system stops a run with SIGTERM: as an exit, so cleanup (the app's token) still runs.
     signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
-    args.fn(args)
+    try:
+        args.fn(args)
+    except ConnectorError as error:
+        die(error)
 
 
 if __name__ == "__main__":
