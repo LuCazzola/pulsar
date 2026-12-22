@@ -370,7 +370,7 @@ class Reading(Case):
         self.assertGreater(reads[1], reads[0] * 2)
 
     def test_typing_survives_a_new_state(self):
-        page, github = self.signed(GitHub(me__app=state(asks=[{**state()["asks"][0], "kind": "text"}])))
+        page, github = self.signed(GitHub(me__app=state(asks=[{**state()["asks"][0], "kind": "text", "options": []}])))
         page.type("textarea", "half an ans")
         github.change(paused=True)
         page.says("Paused")
@@ -573,6 +573,12 @@ class Reporting(Case):
             page.says(words)
         self.assertEqual(page.js("document.querySelectorAll('.res :is(img, video, svg)').length"), 0)
 
+    def test_a_runner_without_reports(self):
+        page, _ = self.signed(GitHub(me__app={k: v for k, v in state().items() if k != "report"}))
+        self.tab(page, "report")
+        page.says("No report yet.")
+        self.assertNotIn("did not run", page.text())
+
     def test_a_day_without_runs(self):
         page, _ = self.signed()
         self.tab(page, "report")
@@ -759,6 +765,17 @@ class Steering(Case):
         self.tab(page, "stars")
         page.says("Builder writes the parser. #4")
         self.assertEqual(page.js("document.querySelectorAll('.map .pulse').length"), 1)
+
+    def test_a_switch_says_its_state_without_colour_too(self):
+        page, _ = self.signed()
+        self.tab(page, "stars")
+        look = "(b => [b.getAttribute('aria-checked'), getComputedStyle(b).backgroundColor, getComputedStyle(b, '::before').left])(document.querySelector('.sw'))"
+        page.wait(f"{look}[2] === '28px'")
+        self.assertEqual(page.js(look)[:2], ["true", "rgb(255, 184, 77)"])
+        page.press("Nightly timer")
+        page.wait(f"{look}[2] === '4px'")
+        self.assertEqual(page.js(look)[0], "false")
+        self.assertNotEqual(page.js(look)[1], "rgb(255, 184, 77)")
 
     def test_a_star_of_the_sky_leads_to_its_constellation(self):
         page, _ = self.signed()

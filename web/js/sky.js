@@ -63,7 +63,7 @@ export function map(c, ci, width, label, chosen, pick) {
         live && h('circle', {class: 'pulse', cx: x, cy: y, r: 13, fill: AMBER}),
         h('circle', {class: 'halo', cx: x, cy: y, r: live ? 17 : 13, fill: live ? AMBER : BLUE, 'fill-opacity': live ? .35 : lit ? .22 : .08, stroke: on ? WHITE : null, 'stroke-width': on ? 1.5 : null}),
         h('circle', {cx: x, cy: y, r: 6, fill: live ? AMBER : lit ? WHITE : GREY}),
-        text(x, y + 31, 14, WHITE, cut(cap(a.id), 13), 1), text(x, y + 47, 13, PALE, cut(what, 16)),
+        text(x, y + 31, 14, WHITE, cut(cap(a.id), 13), 1), text(x, y + 47, 13, lit || c.by_hand ? PALE : '#eef0fb', cut(what, 16)),
         h('rect', {x: x - 46, y: y - 22, width: 92, height: 74, fill: 'transparent'}));
     }));
 }

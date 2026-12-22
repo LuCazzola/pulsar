@@ -70,7 +70,7 @@ export function media(m) {
 }
 
 // The two answers of a yes or no. The agent's words may stand on a button only if they say the same as the button does.
-const two = (a, yes, no) => [[yes, /^yes\b/i], [no, /^(no|not)\b/i]].map(([[name, value], fits], k) => {
+const two = (a, yes, no) => (a.kind === 'merge' ? [[yes, /^yes\b.*\bmerge\b/i], [no, /^not now\b/i]] : [[yes, /^yes\b/i], [no, /^no\b/i]]).map(([[name, value], fits], k) => {
   const o = a.options[k];
   return value && {text: o && fits.test(o.text) ? o.text : name, effect: o?.effect ?? '', value, best: a.best === k};
 }).filter(Boolean);
@@ -120,11 +120,11 @@ function constellation(app, view, act, c, ci) {
   const say = c.soon ? h('span', {class: 'live'}, c.soon) : r?.stopping ? h('span', {class: 'live'}, 'Stops after this session') : r?.restless_until ? h('span', {class: 'live'}, `Restless until ${moment(r.restless_until)}`)
     : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
   const busy = c.soon || r, rests = ui.rest === c.id && !busy && !view.paused, edits = ui.time === c.id && !c.by_hand;
-  return h('article', {class: 'map', key: c.id, id: `star-${ci}`},
+  return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.id, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !c.on, `${name} is ${c.on ? 'off' : 'on'}`)})),
     map(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), agent?.id, id => { ui.agent = agent?.id === id ? null : [c.id, id]; act.redo(); }),
-    r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, /\/(\d+)$/.test(r.url) ? `#${/\d+$/.exec(r.url)[0]}` : 'See it')),
+    h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, /\/(\d+)$/.test(r.url) && !r.does.includes(`#${/\d+$/.exec(r.url)[0]}`) ? `#${/\d+$/.exec(r.url)[0]}` : 'See it')),
     h('p', {class: 'when'}, say),
     agent && panel(view, act, c, agent, kit(agent)),
     rests && h('div', {class: 'pan'}, h('b', null, 'Work without a pause for'),
@@ -136,7 +136,7 @@ function constellation(app, view, act, c, ci) {
       r && !r.stopping && press('Stop after this session', () => act.stop(c)),
       !busy && !rests && !view.paused && [c.loop.length > 0 && press('Restless', () => { ui.rest = c.id; act.redo(); }), press('Run once', () => act.once(c))],
       !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.id; act.redo(); }, null, {'aria-expanded': String(edits)})),
-    edits && times(act, c, when, name));
+    edits && times(act, c, when, name)));
 }
 
 function times(act, c, when, name) {
@@ -168,6 +168,7 @@ function panel(view, act, c, a, kit) {
 // --- Report: what each constellation did in the last day.
 const ENDS = {merged: 'Merged', 'in-review': 'In review', waits: 'Waits for you', 'in-progress': 'In progress', stopped: 'Stopped'};
 export function report(app, view, act) {
+  if (!view.report) return h('div', {class: 'one', key: 'none'}, h('h2', {tabindex: -1}, 'No report yet.'), h('p', {class: 'dim'}, 'It comes when pulsar on your computer is updated.'));
   const quiet = view.constellations.filter(c => !view.report.some(p => p.constellation === c.id));
   return [h('h2', {class: 'rh', tabindex: -1, key: 'rh'}, 'Last 24 hours'),
     view.report.map(p => [h('section', {class: 'proc', key: `p ${p.constellation}`}, h('h3', null, cap(p.constellation)), h('p', {class: 'dim'}, p.line)), p.items.map(i => result(app, act, i))]),

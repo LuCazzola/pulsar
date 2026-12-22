@@ -67,7 +67,8 @@ export function read(raw) {
       return {id: str(t.id), about: str(t.about), wish: str(t.wish), status: str(t.status), count: num(t.count), ask: some(t.ask) ? ask(t.ask) : null, why: str(t.why),
         draft: some(d) ? {short: str(d.short), plain: str(d.plain), done_when: strs(d.done_when), due: str(d.due, 10), tasks: num(d.tasks)} : null};
     }).filter(t => t.id),
-    report: list(raw.report, p => (p = obj(p), {constellation: str(p.constellation), line: str(p.line),
+    // Null: this runner writes no report. An empty list: nothing ran.
+    report: !Array.isArray(raw.report) ? null : list(raw.report, p => (p = obj(p), {constellation: str(p.constellation), line: str(p.line),
       items: list(p.items, i => (i = obj(i), {id: str(i.id), title: str(i.title), text: str(i.text), state: str(i.state), number: num(i.number), url: str(i.url), media: media(i.media),
         say: list(i.say, s => (s = obj(s), {who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
     results: list(raw.results, r => (r = obj(r), {id: str(r.id), ok: r.ok === true, text: str(r.text)})),
@@ -126,7 +127,7 @@ export function ahead(state, waiting) {
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
-    if (b.do === 'ask-about') s.report.flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
+    if (b.do === 'ask-about') (s.report ?? []).flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
     if (b.do === 'talk-create' || b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
   }
   return s;
