@@ -1,6 +1,7 @@
 // What the page knows about the data, without the page: reading the state, requests, times and words.
 export const VERSION = 1;
 export const HOLD = 5e3, SILENT = 3 * 60e3, OLD = 20 * 60e3, ENDED = 24 * 36e5;
+export const IDLE = 15 * 60e3, SOON = 10, LIFE = 90 * 864e5;
 
 // --- Reading state.json. It is data from outside: each field gets its type, and nothing else passes.
 // Control and direction characters go too: they can make a text read as another one.
@@ -78,7 +79,11 @@ export function read(raw) {
 }
 
 // --- Requests. `phase`: held (Undo is possible), sending, sent, silent (no answer), unsent (did not reach GitHub), failed (refused).
-export const request = (what, keys = {}, now = Date.now()) => ({v: VERSION, id: crypto.randomUUID(), made: new Date(now).toISOString(), do: what, ...keys});
+export function request(what, keys = {}, now = Date.now()) {
+  // The page never merges. The only answer about a merge is "not now".
+  if (what === 'answer' && /^merge/.test(keys.ask) && keys.value !== 'no') throw new Error('a merge happens on GitHub');
+  return {v: VERSION, id: crypto.randomUUID(), made: new Date(now).toISOString(), do: what, ...keys};
+}
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 export const slot = b => [b.do === 'resume' ? 'pause' : b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
@@ -173,6 +178,12 @@ export function place(zone, here = Intl.DateTimeFormat().resolvedOptions().timeZ
   try { return at(zone) === at(here) ? '' : ` (${zone.split('/').pop().replaceAll('_', ' ')})`; } catch { return ''; }
 }
 
+// Days until the sign-in ends. Without a date from the computer, a token made by the link lives 90 days from its first use here, at most.
+export function daysLeft({ends, since}, now = Date.now()) {
+  const end = goodDate(ends) && !isNaN(Date.parse(ends)) ? Date.parse(ends) : since + LIFE;
+  return Math.max(0, Math.ceil((end - now) / 864e5));
+}
+
 // --- Words.
 export const second = at => `${at.toFixed(1)} s`;
 const moments = at => at == null ? '' : `At ${second(at)}: `;
@@ -181,4 +192,6 @@ export const hours = n => `${n} hour${n === 1 ? '' : 's'}`;
 const COUNT = ['Nothing', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 export const headline = n => `${COUNT[n] ?? n} ${n === 0 ? 'needs' : n === 1 ? 'thing needs' : 'things need'} you`;
 export const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+// The pull request behind a question about a merge: 0 for any other question.
+export const pull = a => Number(/^merge-([1-9]\d{0,8})$/.exec(a.id)?.[1] ?? 0);
 export const short = repo => repo.split('/').pop();

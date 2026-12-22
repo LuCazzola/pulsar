@@ -1,8 +1,9 @@
-// The page's life: signing in, reading the state, holding and sending requests, and drawing.
+// The page's life: signing in, the PIN, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect} from './github.js';
-import {ahead, cut, date, hours, HOLD, read, request, settle, slot} from './logic.js';
+import {ahead, cut, date, hours, HOLD, IDLE, pull, read, request, settle, slot} from './logic.js';
 import {tend} from './media.js';
+import * as vault from './vault.js';
 import * as views from './views.js';
 
 const FAST = 5e3, SLOW = 20e3, LOOK = 10 * 60e3;
@@ -10,19 +11,16 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const app = {
   phase: 'load', trouble: '', client: null, repos: [], repo: '', state: null, etag: null, waiting: [], done: '', said: '',
   demo: params.has('demo'),
-  // Pages of one origin share the browser's storage. These addresses often hold other pages too, so the token stays in memory there.
+  // `fresh`: a sign-in that came and has no PIN yet. `key`: from the PIN, for what this device keeps. `merging`: pull requests that the person opened to merge.
+  fresh: null, key: null, ends: {}, busy: false, sure: false, merging: [],
+  // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
   shared: location.pathname.replace(/[^/]*$/, '') !== '/' || location.hostname.endsWith('.github.io') && document.documentElement.dataset.own !== location.hostname,
-  keep: false, looked: 0, width: 320, route: {tab: 'now', rest: []},
+  looked: 0, width: 320, route: {tab: 'now', rest: []},
   ui: {cur: 0, write: null, pick: null, text: {}, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null},
 };
 
-// --- What this browser keeps: the token, the chosen project, and the requests with no answer yet.
-const store = {
-  get(name) { try { return localStorage.getItem(`pulsar.${name}`); } catch { return null; } },
-  set(name, value) { if (app.keep && !app.demo) try { localStorage.setItem(`pulsar.${name}`, value); } catch { /* no storage: the page forgets on close */ } },
-  clear() { try { Object.keys(localStorage).filter(k => k.startsWith('pulsar.')).forEach(k => localStorage.removeItem(k)); } catch { /* nothing was kept */ } },
-};
-const save = () => store.set('waiting', JSON.stringify(app.waiting.map(({timer, ...p}) => p)));
+// --- What this device keeps, under the PIN: the chosen project, the requests with no answer yet, and half-written texts.
+const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, text: app.ui.text});
 
 // --- Drawing.
 let focus = '', queued = false;
@@ -41,8 +39,8 @@ function paint() {
   const n = view ? views.needs(view).length : 0;
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
-    h('main', {class: 'in'}, view && views.stopped(view), view && views.notes(app, act),
-      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : app.phase === 'sign' ? views.sign(app, act) : views.wait(app, act),
+    h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act),
+      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'pin', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
       views.foot(app, act)),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)));
   const {client, repo} = app;
@@ -63,7 +61,7 @@ async function poll() {
       const repos = await client.projects();
       if (mine !== turn) return;
       app.repos = repos; app.looked = Date.now();
-      if (!repos.includes(app.repo)) { app.repo = repos.includes(store.get('repo')) ? store.get('repo') : repos[0] ?? ''; app.state = app.etag = null; }
+      if (!repos.includes(app.repo)) { app.repo = repos.includes(app.wanted) ? app.wanted : repos[0] ?? ''; app.state = app.etag = null; }
     }
     if (!app.repo) app.phase = 'empty';
     else {
@@ -76,7 +74,7 @@ async function poll() {
     next(open() ? FAST : SLOW);
   } catch (e) {
     if (mine !== turn) return;
-    if (e.kind === 'token') return forget('The token is wrong, or it has ended. Make a new one.');
+    if (e.kind === 'token') return forget(OVER);
     if (e.kind === 'missing') app.looked = 0;
     if (e.kind === 'version') { app.state = null; app.etag = null; }
     app.trouble = e.kind ?? 'github';
@@ -90,6 +88,7 @@ async function poll() {
 function check() {
   const {left, over} = settle(app.state, app.waiting.filter(p => p.repo === app.repo));
   app.waiting = [...app.waiting.filter(p => p.repo !== app.repo), ...left];
+  app.merging = app.merging.filter(m => Date.now() - m.at < 7 * 864e5);
   const said = over.filter(p => !p.quiet).at(-1);
   if (said) say(said.text || 'Done.');
   save();
@@ -114,7 +113,7 @@ function send(p, last) {
   p.phase = 'sending'; delete p.back;
   const {client} = app, go = async () => {
     try { await client.send(p.repo, p.body, last); p.phase = 'sent'; p.at = Date.now(); next(1500); } catch (e) {
-      if (e.kind === 'token') return forget('The token is wrong, or it has ended. Make a new one.');
+      if (e.kind === 'token' && client === app.client) return forget(OVER);
       p.phase = 'unsent'; p.text = e.kind ?? 'github';
     }
     save(); draw();
@@ -124,51 +123,129 @@ function send(p, last) {
 }
 const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(p => send(p, true)));
 
-// --- Signing in and out.
-async function start(token, keep) {
-  app.phase = 'load'; app.said = ''; draw();
-  try { app.client = app.demo ? await (await import('./demo.js')).connect(params.get('demo')) : await connect(token); } catch (e) {
-    if (e.kind === 'token') return forget('The token is wrong, or it has ended. Make a new one.');
-    app.phase = 'trouble'; app.trouble = e.kind ?? 'github'; app.token = token; app.keep = keep;
-    clearTimeout(clock); clock = setTimeout(() => start(token, keep), Math.max(e.wait ?? 0, SLOW));
-    return draw();
+// --- Signing in and out. The token is in memory while the page is open and unlocked, and nowhere else in the clear.
+const OVER = 'The sign-in is wrong, or it has ended. Run “pulsar page” on your computer, and scan the new code.';
+let retry = null;
+
+// A sign-in that is new here: whose it is comes first, then a PIN. What this device had stays until the new PIN is set.
+async function arrive(fresh) {
+  quiet();
+  Object.assign(app, {phase: 'load', fresh, said: ''}); draw();
+  const mine = turn;
+  try { const client = await connect(fresh.token, true); if (mine !== turn) return; fresh.client = client; } catch (e) {
+    if (mine !== turn) return;
+    if (e.kind === 'token') return refuse(OVER);
+    if (e.kind === 'wide') return refuse('This token opens other private repositories too, so the page does not take it. Delete it on GitHub, and make one for pulsar-state alone.');
+    return trouble(e, () => arrive(fresh));
   }
-  app.keep = keep; app.token = null;
-  if (!app.demo) {
-    if (keep) app.waiting = kept(); else store.clear();
-    store.set('token', token);
-  }
-  app.waiting.filter(p => p.phase === 'held' || p.phase === 'sending').forEach(p => { p.phase = 'held'; send(p); });
-  poll();
+  if (app.shared) return begin(fresh);
+  app.phase = 'pin'; draw('input[name=pin]');
 }
-function kept() {
-  try { return JSON.parse(store.get('waiting') ?? '[]').filter(p => p?.body?.id && p.repo && typeof p.label === 'string'); } catch { return []; }
+function trouble(e, again) {
+  app.phase = 'trouble'; app.trouble = e.kind ?? 'github'; retry = again;
+  clearTimeout(clock); clock = setTimeout(again, Math.max(e.wait ?? 0, SLOW));
+  draw();
 }
-function forget(said = '') {
-  clearTimeout(clock); turn++;
+// Forgets what is in memory. What the device keeps stays.
+function quiet() {
+  clearTimeout(clock); turn++; retry = null;
   app.waiting.forEach(p => clearTimeout(p.timer));
-  store.clear();
-  Object.assign(app, {phase: 'sign', client: null, token: null, state: null, etag: null, repo: '', repos: [], waiting: [], looked: 0, trouble: '', said, done: '', keep: false});
-  app.ui.text = {};
-  history.replaceState(null, '', location.pathname + location.search);
-  draw('h2');
+  Object.assign(app, {client: null, fresh: null, key: null, ends: {}, state: null, etag: null, repo: '', wanted: '', repos: [], waiting: [], merging: [], looked: 0, trouble: '', done: '', busy: false, sure: false, copied: false});
+  Object.assign(app.ui, {cur: 0, write: null, pick: null, text: {}, agent: null, rest: null, time: null, about: null});
 }
+function refuse(said = '') { quiet(); app.said = said; app.phase = vault.there() ? 'lock' : 'sign'; draw(app.phase === 'lock' ? 'input[name=pin]' : 'h2'); }
+function begin({client, ends, since}) {
+  Object.assign(app, {client, ends: {ends, since}, fresh: null, phase: 'load', said: ''}); used = Date.now();
+  app.waiting.filter(p => p.phase === 'held' || p.phase === 'sending').forEach(p => { p.phase = 'held'; send(p); });
+  draw(); poll();
+}
+async function unlocked({key, secret}) {
+  const mine = ++turn;
+  Object.assign(app, {phase: 'load', said: '', key}); draw();
+  try {
+    const client = await connect(secret.token), was = await vault.kept(key);
+    if (mine !== turn) return;
+    app.waiting = (Array.isArray(was.waiting) ? was.waiting : []).filter(p => p?.body?.id && p.repo && typeof p.label === 'string');
+    app.merging = Array.isArray(was.merging) ? was.merging : [];
+    app.wanted = was.repo; Object.assign(app.ui.text, was.text);
+    begin({...secret, client});
+  } catch (e) {
+    if (mine !== turn) return;
+    if (e.kind === 'token') return forget(OVER);
+    trouble(e, () => unlocked({key, secret}));
+  }
+}
+function lock() {
+  if (app.demo || !(app.client || app.key || app.fresh || retry)) return;
+  const last = [save(), flush()];
+  refuse(); wipe(last);
+}
+// The browser keeps the address with which this tab was opened, for the page's own scripts, until the next load. So the tab loads again.
+function wipe(last = []) {
+  if (performance.getEntriesByType('navigation').some(e => e.name.includes('github_pat_'))) Promise.allSettled(last).then(() => location.reload());
+}
+function forget(said = '') { vault.clear(); refuse(said); history.replaceState(null, '', location.pathname + location.search); }
+
+// Nobody touched the page for 15 minutes: it locks. A device that slept locks when it wakes up, before it shows anything.
+let used = Date.now();
+const idle = () => Date.now() - used > IDLE && !!(app.client || app.key || app.fresh || retry) && !app.demo && (lock(), true);
+const touch = () => { if (!idle()) used = Date.now(); };
+['pointerdown', 'keydown', 'scroll', 'touchmove'].forEach(name => addEventListener(name, touch, {capture: true, passive: true}));
+setInterval(idle, 5e3);
 
 // --- What the person can do.
 const act = app.act = {
   redo: to => draw(to),
   go(to) { location.hash = to; },
-  retry() { app.looked = 0; app.phase = 'load'; draw(); if (app.client) poll(); else start(app.token, app.keep); },
-  sign(text, keep) {
-    const token = text.trim();
-    if (!/^github_pat_\w{20,}$/.test(token)) {
-      app.said = !token ? 'Paste the token first.' : /^gh[a-z]_/.test(token) ? 'That token can open too much. Make one with the button below.' : 'That is not a complete token. It starts with github_pat_.';
+  retry() { app.looked = 0; app.phase = 'load'; draw(); if (app.client) poll(); else retry?.(); },
+  // By hand: the token alone, or all that the page copied for the app on the home screen.
+  sign(text) {
+    text = text.trim();
+    const m = /^(?:https:\/\/\S+#t=)?(github_pat_\w{20,240})(?:&e=(\d{4}-\d\d-\d\d))?$/.exec(text);
+    if (!m) {
+      app.said = !text ? 'Paste the token first.' : /^gh[a-z]_/.test(text) ? 'That token can open too much. Make one with the link below.' : 'That is not a complete token. It starts with github_pat_.';
       return draw('input[name=token]');
     }
-    start(token, keep);
+    navigator.clipboard?.writeText('').catch(() => {});  // the next app must not find it there
+    arrive({token: m[1], ends: m[2] ?? ''});
   },
-  async leave() { await flush(); forget(); },
-  repo(repo) { app.repo = repo; app.state = app.etag = null; app.phase = 'load'; Object.assign(app.ui, {cur: 0, write: null, pick: null, agent: null, rest: null, time: null, about: null}); store.set('repo', repo); draw(); poll(); },
+  copy() { navigator.clipboard.writeText(app.fresh.token + (app.fresh.ends && `&e=${app.fresh.ends}`)).then(() => { app.copied = true; draw(); }, () => {}); },
+  async choose(pin, again) {
+    const {fresh} = app;
+    if (app.busy || !fresh?.client) return;
+    app.said = vault.weak(pin) || (pin !== again ? 'The two PINs are not the same.' : '');
+    if (app.said) return draw('input[name=pin]');
+    app.busy = true; draw();
+    fresh.since = Date.now();
+    const mine = turn, {token, ends, since} = fresh;
+    let key = null;
+    try { key = await vault.make(pin, {token, ends, since}); } catch { /* this browser keeps nothing: the sign-in lasts until the page closes */ }
+    if (mine !== turn) return;
+    app.busy = false; app.key = key; begin(fresh);
+  },
+  async unlock(pin) {
+    if (app.busy) return;
+    if (!/^\d{8,}$/.test(pin)) { app.said = 'Your PIN has 8 digits or more.'; return draw('input[name=pin]'); }
+    app.busy = true; app.said = ''; draw();
+    const mine = turn, got = await vault.open(pin);
+    if (mine !== turn) return;
+    app.busy = false;
+    if (got.key) return unlocked(got);
+    if (!got.left) return forget('Ten wrong PINs. The sign-in is deleted from this device. Run “pulsar page” on your computer.');
+    app.said = `That is not the PIN. ${got.left === 1 ? 'One try is' : `${got.left} tries are`} left, then this device forgets the sign-in.`;
+    draw('input[name=pin]');
+  },
+  back: () => refuse(),
+  lock,
+  async leave() { if (vault.there() && !app.sure) { app.sure = true; return draw(); } if (app.client) await flush(); forget(); wipe(); },
+  opened(a, n) {
+    app.merging = [...app.merging.filter(m => m.repo !== app.repo || m.number !== n), {repo: app.repo, number: n, head: a.head, title: a.title, at: Date.now()}];
+    app.client.opened?.(n); save();
+    setTimeout(draw);  // after the browser has followed the link
+  },
+  later(a) { ask('answer', {ask: a.id, value: 'no'}, 'Not now'); draw('h2'); },
+  merged(m) { app.merging = app.merging.filter(x => x !== m); save(); draw('h2'); },
+  repo(repo) { app.repo = repo; app.state = app.etag = null; app.phase = 'load'; Object.assign(app.ui, {cur: 0, write: null, pick: null, agent: null, rest: null, time: null, about: null}); save(); draw(); poll(); },
   star(id) { act.go('stars'); requestAnimationFrame(() => requestAnimationFrame(() => { const i = app.state.constellations.findIndex(c => c.id === id); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); })); },
   undo(p) { clearTimeout(p.timer); app.waiting = app.waiting.filter(x => x !== p); p.back?.(); save(); draw('h2'); },
   again(p) { p.phase = 'held'; send(p); },
@@ -208,7 +285,11 @@ const act = app.act = {
 };
 
 // --- Start.
-addEventListener('hashchange', () => { app.ui.write = app.ui.pick = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : ''); });
+addEventListener('hashchange', () => {
+  const came = pulsarSignIn();  // the code was scanned while the page was open
+  if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return arrive(came); }
+  app.ui.write = app.ui.pick = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
+});
 addEventListener('resize', () => draw());
 addEventListener('online', () => { if (app.client) poll(); });
 addEventListener('keydown', e => {
@@ -217,11 +298,11 @@ addEventListener('keydown', e => {
 });
 // Who leaves the page has done with it: what still waits goes out now, or it could stay behind.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { clearTimeout(clock); turn++; flush(); } else if (app.client) poll();
+  if (document.hidden) { if (app.client) { clearTimeout(clock); turn++; } save(); flush(); } else if (!idle() && app.client) poll();
 });
 addEventListener('pagehide', flush);
+addEventListener('pageshow', idle);
 
-if (window.top !== window.self) { app.phase = 'framed'; draw(); } else if (app.demo) start('', false); else {
-  const token = store.get('token');
-  if (token) start(token, true); else { app.phase = 'sign'; draw(); }
-}
+const came = pulsarSignIn();
+if (window.top !== window.self) { app.phase = 'framed'; draw(); } else if (app.demo) import('./demo.js').then(d => d.connect(params.get('demo'))).then(client => begin({client}));
+else if (came) arrive(came); else refuse();
