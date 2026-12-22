@@ -99,6 +99,7 @@ main{padding-bottom:110px}
 .mrow b{font:700 19px/1.3 var(--big)}
 .bar{display:block;height:10px;border-radius:5px;background:var(--soft);overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;background:var(--blue)}
+.back a{display:inline-block;padding:18px 0 8px}
 .mile h2{font-size:28px;margin:6px 0 10px}.mile>p{font-size:18px}
 .mile .far{margin:18px 0}
 .mile ul{padding-left:20px;margin:8px 0 20px}.mile li{margin:6px 0}

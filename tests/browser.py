@@ -15,13 +15,21 @@ CHROME = os.environ.get("CHROME") or next(filter(None, map(shutil.which, (
 
 
 def serve(root):
-    """Serves `root` at / and the same files at /sub/path/. Returns the address."""
+    """Serves `root` at / and the same files at /sub/path/. /frame is another page, with the page inside it. Returns the address."""
     class Files(http.server.SimpleHTTPRequestHandler):
         extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript",
                           ".webmanifest": "application/manifest+json", ".woff2": "font/woff2"}
 
         def __init__(self, *args):
             super().__init__(*args, directory=str(root))
+
+        def do_GET(self):
+            if self.path != "/frame":
+                return super().do_GET()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b'<h1>Another page</h1><iframe src="/index.html"></iframe>')
 
         def translate_path(self, path):
             return super().translate_path(path.replace("/sub/path/", "/", 1))

@@ -308,6 +308,16 @@ Why this way (tested 2026-12-19):
 - A second route was built and removed on 2026-12-20: `state.json` on a branch `pulsar-state`, read by the page through the GitHub connector. It cost no session and could not be copied wrong. But the connector answered "404 Not Found" on the owner's private repositories whatever access it was given, so it served public repositories only, and two routes meant a choice at setup. One route for every repository won.
 - A Claude Doc rewritten by the reporter was tried and dropped: a wall of text, and less than the page shows.
 
+## The control page
+
+Since 0.2.0, `web/` is the page that shows and also steers. It takes the place of the read-only page above. [control-page.md](control-page.md) says how to host it.
+
+- **No server.** Page and computer meet in one small private repository on GitHub, `pulsar-state`. The page reads `state.json`, and writes one file for each request.
+- **A pasted token, not a login button.** GitHub's web login needs a client secret, and a page cannot keep one. Its device login gives no cross-origin answer to a page. The API itself speaks to a page, so a fine-grained token works: one repository, Contents only.
+- **An origin of its own.** Browser storage is shared by all pages of one origin. Where other pages are likely (a sub-path, `github.io`), the token stays in memory, and requests found in the storage are not sent. A page of the same origin that wants to do harm still has other ways, so the docs ask for an own origin.
+- **One question at a time.** The first screen shows one ask. A graph of the runs, folded constellations and long texts were tried in the design and dropped.
+- **The effect shows at once.** The page lays its open requests over the state it read. A refused one falls away, and the page says why.
+
 ## No local dashboard
 
 A local page with controls (`pulsar dashboard`) was built first and removed on 2026-12-20. The page for the phone shows the same state, and each control had a better home: `/pulsar:milestone` for milestones, `/pulsar:pause`, `pulsar run` and `pulsar disable` for the agents, GitHub for a task or an answer. Controls, if they come, belong on the phone page.
@@ -329,14 +339,16 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 ```
 .claude-plugin/plugin.json
 bin/pulsar
+web/                        # the control page: plain files for any static host; docs/control-page.md
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
 scripts/setup.py            # `pulsar setup`: facts, plan, apply, and the gates
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
+tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_page.py (with browser.py); fake_github.py (and fake_gh.py) stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
+docs/control-page.md
 ```
 
 ## Next

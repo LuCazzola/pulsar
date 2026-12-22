@@ -188,6 +188,12 @@ class Logic(Case):
         got = self.run_js("return import('/js/dom.js').then(d => ['https://github.com/a/b', 'http://github.com/a', 'javascript:alert(1)', 'https://github.com.evil.example/', 'https://github.com@evil.example/', '//evil.example', 'data:text/html,x', ''].map(d.safe))")
         self.assertEqual(got, ["https://github.com/a/b", "", "", "", "", "", "", ""])
 
+    def test_the_builder_itself_refuses_another_address_and_a_text_as_a_handler(self):
+        got = self.run_js("""return import('/js/dom.js').then(({h, show}) => { const at = document.createElement('div');
+            show(at, h('a', {href: 'javascript:alert(1)'}, 'x'), h('a', {href: 'https://evil.example/'}, 'x'), h('a', {href: '#work/7'}, 'x'), h('b', {onclick: 'alert(1)'}, '<i>x</i>'));
+            return [...at.children].map(e => e.outerHTML); })""")
+        self.assertEqual(got, ["<a>x</a>", "<a>x</a>", '<a href="#work/7">x</a>', "<b>&lt;i&gt;x&lt;/i&gt;</b>"])
+
     def test_a_request_is_silent_after_three_minutes_and_over_after_a_day(self):
         code = "const s = l.read({v: 1, results: []}), n = Date.now(), p = at => ({body: {id: 'x', do: 'pause'}, phase: 'sent', at: n - at}); return [179e3, 181e3, 864e5 + 1e3].map(a => l.settle(s, [p(a)], n).left.map(x => x.phase))"
         self.assertEqual(self.run_js(code), [["sent"], ["silent"], []])
@@ -315,9 +321,9 @@ class Troubles(Case):
         page.wait("!document.body.innerText.includes('Last seen')")
 
     def test_a_page_in_a_frame_shows_nothing(self):
-        page = self.open()
-        page.js("""new Promise(done => { const f = document.createElement('iframe'); f.id = 'f'; f.onload = done; f.src = '/index.html'; document.body.append(f); })""")
-        self.assertIsNone(page.js("document.getElementById('f').contentDocument?.querySelector('input') ?? null"))
+        page = self.open("/frame")
+        page.wait("document.querySelector('iframe').contentDocument.body.innerText.includes('Open this page alone')")
+        self.assertFalse(page.js("!!document.querySelector('iframe').contentDocument.querySelector('input')"))
 
 
 class Reading(Case):
@@ -441,7 +447,8 @@ class Asking(Case):
         page.js("window.skip = 185e3")
         page.says("The computer did not answer.")
         page.press("Send again")
-        page.wait("!document.querySelector('.note')")
+        page.js("new Promise(done => setTimeout(done, 9000))")
+        self.assertFalse(page.js("!!document.querySelector('.note')"))
         self.assertEqual(len(github.requests), 1)  # the same id again: GitHub has it already
 
     def test_a_conflict_is_tried_again(self):
@@ -465,6 +472,9 @@ class Asking(Case):
         page.press("Yes")
         page.js("window.away = true; document.dispatchEvent(new Event('visibilitychange'))")
         self.sent(page, github)
+        before = github.reads
+        page.js("new Promise(done => setTimeout(done, 2500))")
+        self.assertEqual(github.reads, before)  # still hidden: nothing is read for the result
 
     def test_a_request_survives_a_new_load(self):
         page, github = self.signed()
@@ -615,6 +625,12 @@ class Talking(Case):
         page.says("The plan has no room.")
         page.press("Stop this interview")
         self.assertEqual(self.sent(page, github), {"do": "talk-cancel", "talk": "t1"})
+
+    def test_a_finished_interview_is_not_in_the_list(self):
+        page, _ = self.signed(GitHub(me__app=state(talks=[self.talk(id="t1", status="done", wish="Old wish"), self.talk(id="t2", status="thinking", wish="New wish")])))
+        self.tab(page, "work")
+        page.says("New wish")
+        self.assertNotIn("Old wish", page.text())
 
     def test_a_milestone_opens_changes_and_moves(self):
         page, github = self.signed()

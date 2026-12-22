@@ -147,7 +147,7 @@ function panel(view, act, c, a, kit) {
 // --- Work: the milestones first, the rest folded under them.
 const bar = m => h('span', {class: 'bar'}, h('i', {'width%': m.total ? Math.min(100, m.done / m.total * 100) : 0}));
 const far = m => m.total ? `${m.done} of ${m.total} tasks done` : 'Not started';
-const back = (to, text) => h('a', {href: `#${to}`, class: 'txt'}, text);
+const back = (to, text) => h('p', {class: 'back'}, h('a', {href: `#${to}`}, text));
 
 export function work(app, view, act) {
   const [what, id] = app.route.rest, m = view.milestones.find(x => String(x.number) === what);
@@ -156,7 +156,7 @@ export function work(app, view, act) {
   if (m) return milestone(view, act, m);
   return [
     h('div', {class: 'hd', key: 'hd'}, h('h2', {tabindex: -1}, 'Milestones'), press('New', () => act.go('work/new'), 'go')),
-    view.talks.map(t => h('button', {type: 'button', class: 'mrow', key: t.id, onclick: () => act.go(`work/talk/${t.id}`)}, h('b', null, cut(t.wish || 'Interview', 90)),
+    view.talks.filter(t => t.status !== 'done').map(t => h('button', {type: 'button', class: 'mrow', key: t.id, onclick: () => act.go(`work/talk/${t.id}`)}, h('b', null, cut(t.wish || 'Interview', 90)),
       h('span', {class: 'live'}, {asking: 'The planner has a question', draft: 'The draft waits for your yes', failed: 'The interview stopped'}[t.status] ?? 'The planner thinks'))),
     view.milestones.map(x => h('button', {type: 'button', class: 'mrow', key: `m${x.number}`, onclick: () => act.go(`work/${x.number}`)}, h('b', null, x.short), x.plain && h('span', null, x.plain), bar(x),
       h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`))),
@@ -165,7 +165,7 @@ export function work(app, view, act) {
 }
 
 function milestone(view, act, m) {
-  const open = view.talks.find(t => t.about === String(m.number));
+  const open = view.talks.find(t => t.about === String(m.number) && t.status !== 'done');
   return h('div', {class: 'mile', key: `m${m.number}`}, back('work', 'All milestones'), h('h2', {tabindex: -1}, m.short), h('p', null, m.plain),
     h('div', {class: 'far'}, bar(m), h('small', null, far(m))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],

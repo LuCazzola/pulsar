@@ -26,6 +26,7 @@ All planned pieces are written and unit-tested. A dry run on a copy of a real re
 - `python3 tests/test_state.py` tests the project state for the phone page with a stub `gh`.
 - `bash tests/test_runner.sh 2>/dev/null | grep -v "^ok"` shows only the runner tests that fail.
 - `python3 tests/test_setup.py` tests `pulsar setup` from facts to the last gate, with stand-ins for GitHub, Claude and systemd (about two minutes).
+- `python3 tests/test_page.py` tests the control page (`web/`) in a headless Chrome, against a GitHub inside the test (about two minutes). `--shots <folder>` also writes a picture of each screen.
 - `python3 tests/test_compare.py` tests the update path (`scripts/compare.py`).
 - `python3 scripts/compare.py --record` stores the template hashes of this version in `templates.lock.json`. Run it after any change to `templates/` and before a release; `test_compare.py` fails until you do.
 - `claude plugin validate .` validates the plugin.
@@ -48,7 +49,8 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 - `/pulsar:init` on an installed repository is an update: `scripts/compare.py` tells a file nobody touched from one the user changed, by the hashes in `templates.lock.json`, and init applies only what the user accepts. A template that moves or is renamed needs an entry there.
 - A constellation start passes a preflight first (`preflight`), and `pulsar doctor` checks a whole install. A new thing an install needs gets a line in both.
 - The public site is on the branch `gh-pages`, alone: `index.html` (one static file with inline styles, no build step, no dependency) and its `assets/`. GitHub Pages serves that branch from its root, and a push to it publishes. Keep `main` free of site files. `assets/site-hero.png` in the README is a screenshot of the site's top. The README is the manual, not a copy of the site: what init changes, the files, the settings, the commands, what to do when something is wrong. Render the site and look at it at phone, tablet and desktop width before you push a change to it.
-- There is no local dashboard (removed 2026-12-20). The phone page is the only screen, and it only shows.
+- There is no local dashboard (removed 2026-12-20). The screen is the control page, `web/`: plain modules, no build. `js/logic.js` reads the state and shows each request's effect ahead of its result, `js/views.js` draws, `js/github.js` is the only way out. Data becomes elements only through `h()` in `js/dom.js`, which makes text nodes; a link goes through `safe()`. The page names no coding agent: models, efforts and harnesses come from the state.
+- The control page and the runner share one contract (state.json and requests). A change of a field is a change on both sides.
 - In a target repository pulsar's files live in `.skills/pulsar/` (from `templates/pulsar/`), and azimuth's in `.skills/azimuth/`: one shared folder for the set. Parallax stays in `docs/parallax/`.
 - A skill exists only for something a person invokes when they need it, or something the model invokes to force a behaviour. Anything a run needs lives in `templates/`, never in a skill.
 - Text a person reads follows `templates/pulsar/WRITING.md` (ASD-STE100, relaxed: exact before simple): agents' output, every skill's words to the user, and the pages. No wall of text.

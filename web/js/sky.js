@@ -38,7 +38,7 @@ export function trace(list, W, go) {
       return h('g', {key: c.id, tabindex: 0, role: 'link', 'aria-label': `${cap(c.id)}, ${word}`, onclick: () => go(c.id), onkeydown: key(() => go(c.id))},
         h('path', {d: path(at), fill: 'none', stroke: col, 'stroke-width': 2, 'stroke-dasharray': lit ? null : '2 5', opacity: lit ? null : .7}),
         at.map(([x, y]) => [live && h('circle', {class: 'pulse', cx: x, cy: y, r: 9, fill: col}), live && h('circle', {cx: x, cy: y, r: 15, fill: col, 'fill-opacity': .25}), h('circle', {cx: x, cy: y, r: live ? 7 : 5, fill: col})]),
-        text(cx, cy + 36 * k, live ? 16 : 14, WHITE, cut(cap(c.id), i ? 15 : 18), 1), text(cx, cy + 36 * k + 17, 13, live ? col : PALE, cut(word, 18)),
+        text(cx, cy + 36 * k, live ? 16 : 14, WHITE, cut(cap(c.id), i > 4 ? 13 : i ? 15 : 18), 1), text(cx, cy + 36 * k + 17, 13, live ? col : PALE, cut(word, 18)),
         h('rect', {class: 'box', x: cx - 52, y: cy - 30, width: 104, height: 92, rx: 12, fill: 'transparent'}));
     }));
 }
@@ -63,7 +63,7 @@ export function map(c, ci, width, label, chosen, pick) {
         live && h('circle', {class: 'pulse', cx: x, cy: y, r: 13, fill: AMBER}),
         h('circle', {class: 'halo', cx: x, cy: y, r: live ? 17 : 13, fill: live ? AMBER : BLUE, 'fill-opacity': live ? .35 : lit ? .22 : .08, stroke: on ? WHITE : null, 'stroke-width': on ? 1.5 : null}),
         h('circle', {cx: x, cy: y, r: 6, fill: live ? AMBER : lit ? WHITE : GREY}),
-        text(x, y + 31, 14, WHITE, cut(cap(a.id), 14), 1), text(x, y + 47, 13, PALE, cut(what, 17)),
+        text(x, y + 31, 14, WHITE, cut(cap(a.id), 13), 1), text(x, y + 47, 13, PALE, cut(what, 16)),
         h('rect', {x: x - 46, y: y - 22, width: 92, height: 74, fill: 'transparent'}));
     }));
 }
