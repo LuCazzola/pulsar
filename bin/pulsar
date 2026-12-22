@@ -5,6 +5,7 @@ A routine is a named, scheduled, headless Claude Code session bound to a
 repository. systemd user timers do the scheduling; this script does one run.
 
 Commands:
+  setup [step]            set up the repository of this folder: a plan, one yes, then gates that measure each step
   install                 copy this script to a stable path for systemd units, and link `pulsar` in ~/.local/bin
   sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
   add                     register a routine by hand (any prompt, any repository)
@@ -59,7 +60,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.1.10"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.1.11"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
 USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
@@ -2008,6 +2009,35 @@ def cmd_install(_args):
               f"or add {link.parent} to the PATH and run `pulsar install` again")
 
 
+def setup_unfinished(repo, config):
+    """Whether the first timers of a repository would start before `pulsar setup` measured every
+    gate on this computer: the date in config.toml comes with the files, and anybody can write it.
+    A repository that has its timers here, or files from before 0.1.11, goes on as it was."""
+    if version_key(config.get("version", "0")) < [0, 1, 11] or any(r.get("constellation") for r in all_routines(repo)):
+        return False
+    try:
+        return not json.loads((STATE / "setup" / f"{repo}.json").read_text()).get("ready")
+    except (OSError, ValueError):
+        return True
+
+
+def cmd_setup(argv):
+    """`pulsar setup` is in the plugin's scripts/setup.py, beside the templates it installs. The
+    installed copy of the runner has neither, so it hands over to the newest plugin copy."""
+    program = Path(__file__).resolve().parents[1] / "scripts/setup.py"
+    if not program.is_file():
+        copies = [path for _, path in plugin_copies() if (path.parents[1] / "scripts/setup.py").is_file()]
+        if not copies:
+            die("the pulsar plugin with the setup program is not installed for this Claude account: "
+                "run `/plugin install pulsar@lucazzola` in Claude Code")
+        os.execv(sys.executable, [sys.executable, str(copies[0]), "setup", *argv])
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pulsar_setup", program)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sys.exit(module.main(sys.modules[__name__], argv))
+
+
 def sync_quietly(repo_name, url):
     """Sync with nobody watching: returns "" or the reason it could not be done."""
     import contextlib, io
@@ -2334,6 +2364,8 @@ def sync_repo(repo_name, url):
         die(f".skills/pulsar/config.toml on the default branch is not valid TOML: {error}")
     if not config.get("sandbox", {}).get("verified"):
         die("sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first")
+    if setup_unfinished(repo_name, config):
+        die("the setup is not finished on this computer, so no agent starts here: run `pulsar setup` in the repository")
     timezone = config.get("schedule", {}).get("timezone", "")
     def zoned(schedule):
         return schedule if not schedule or not timezone or re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule) else f"{schedule} {timezone}"
@@ -3664,7 +3696,7 @@ def cmd_doctor(args):
     line per item: pass, FAIL (with the fix) or note. It changes nothing but the timers,
     which it brings in step as every run does."""
     checkout = Path(args.path).resolve()
-    url = sh("git", "remote", "get-url", "origin", cwd=checkout)
+    url = sh("git", "config", "--get", "remote.origin.url", cwd=checkout)  # as written, not as `insteadOf` rewrites it
     repo = repo_slug(url)
     failed = []
 
@@ -3718,8 +3750,9 @@ def cmd_doctor(args):
             sh("git", "init", "-q", probe)
             sh("git", "-C", probe, "remote", "add", "origin", f"https://github.com/{owner}/{name}.git")
             rewritten = sh("git", "-C", probe, "remote", "get-url", "--push", "origin", check=False)
-        say(rewritten.startswith("https://github.com/"), "the agents push over https, as the app",
-            "" if rewritten.startswith("https://github.com/") else f"your git config rewrites https://github.com/ to "
+        direct = rewritten.startswith("https://github.com/") or Path(rewritten).is_dir()  # a folder: the tests, as in app_session
+        say(direct, "the agents push over https, as the app",
+            "" if direct else f"your git config rewrites https://github.com/ to "
             f"{rewritten}, so a push would leave with your own credentials and runs refuse to start: remove that `insteadOf`")
     else:
         say(None, "the agents act as you on GitHub", "`pulsar app` gives them an identity of their own, so GitHub itself "
@@ -4018,8 +4051,11 @@ def cmd_publish(args):
 
 
 def main():
+    if sys.argv[1:2] == ["setup"]:  # it has its own options
+        cmd_setup(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="pulsar", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("setup", help="set up the repository of this folder: `pulsar setup --help`")
     sub.add_parser("install").set_defaults(fn=cmd_install)
     p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_sync)
     p = sub.add_parser("add")

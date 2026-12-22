@@ -2,6 +2,31 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.11 (2026-12-22)
+
+Setup is a program now, and asks for one yes.
+
+**New**
+
+- `pulsar setup` finds the values, shows one plan, and does it after your yes. Before, a model followed a text of 187 lines, with nine interview questions and about eight more on the way.
+  - `facts` prints what it found, as JSON, and changes nothing. `plan` checks the answers and prints the exact changes. `apply` does them. `status` measures every gate.
+  - A step counts as done only when its check passes. A setup that stops goes on with `pulsar setup apply`. A second run changes nothing.
+  - An unknown key, a wrong schedule, a missing program, or a folder of tools or keys opened to the sandbox is refused, with the fix.
+  - `CLAUDE.md` and `.claude/settings.json` get pulsar's part. Everything else in them stays.
+  - What reaches GitHub needs its name in `--allow`: `labels`, `push`, `pr`, `protect`. In a Claude session, a hook of the plugin shows you the plan and asks.
+- Branch protection keeps the settings that were there, and comes after you merge the setup. You need no `pulsar approve` for that pull request.
+
+**Changed**
+
+- `pulsar sync` makes the first timers of a repository only when every gate of the setup passed on this computer. An install with timers here, or with files from before 0.1.11, goes on as it was. A second computer runs `pulsar setup` once.
+- The home folder is hidden from the sandbox on private repositories too, in a new setup.
+- Setup makes no page for the phone. A replacement comes later. A page that exists goes on working.
+- `pulsar doctor` reads the GitHub address as you wrote it, also when your git config rewrites it.
+
+**The update needs**
+
+- `pulsar install`. Nothing changes in your repository's files but the version and one comment.
+
 ## 0.1.10 (2026-12-22)
 
 Software now holds what only text held before: who wrote a text, what a pull request shows, how much a session takes.

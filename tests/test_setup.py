@@ -1,0 +1,662 @@
+#!/usr/bin/env python3
+"""Tests `pulsar setup` from facts to the last gate: a throwaway repository, home and GitHub, and
+stand-ins for claude, gh, bwrap, systemctl and loginctl. Nothing of the real computer is written."""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PULSAR = ROOT / "bin/pulsar"
+NAME = "repos/acme/demo"
+STUBS = {
+    "claude": """#!/usr/bin/env python3
+import json, os, re, sys, time
+from pathlib import Path
+fake = Path(os.environ["FAKE"])
+prompt = sys.argv[sys.argv.index("-p") + 1]
+if "/login.sh" in prompt:  # the test of the login: run its script, as a session does
+    if not (fake / "login-fails").exists(): os.system("bash .pulsar-run/login.sh")
+    print(json.dumps({"result": "done"})); sys.exit()
+with open(fake / "claude.log", "a") as log: log.write("session\\n")
+if (fake / "hang").exists(): time.sleep(60)
+code = 1 if (fake / "checks-fail").exists() else 0
+seconds = int((fake / "seconds").read_text()) if (fake / "seconds").exists() else 61
+print(json.dumps({"result": "\\n".join(f"PULSAR-CHECK {n} {code} {seconds} done" for n in re.findall(r"(?m)^(\\d+)\\. ", prompt.split("\\n\\n")[-1]))}))
+""",
+    "gh": f"""#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") echo "  - Token scopes: $(cat "$FAKE/scopes")"; exit 0;;
+  "api user") echo '{{"login": "me"}}'; exit 0;;
+esac
+exec {sys.executable} {ROOT}/tests/fake_gh.py "$@"
+""",
+    "bwrap": '#!/usr/bin/env bash\n[ ! -e "$FAKE/no-sandbox" ] || { echo "setting up uid map: Permission denied" >&2; exit 1; }\n',
+    "loginctl": '#!/usr/bin/env bash\ncase "$1" in enable-linger) [ -e "$FAKE/no-linger" ] || touch "$FAKE/linger";; *) [ -e "$FAKE/linger" ] && echo yes || echo no;; esac\n',
+    "systemctl": '#!/usr/bin/env bash\necho "$*" >> "$FAKE/systemctl.log"\n',
+    "systemd-analyze": '#!/usr/bin/env bash\ncase "$2" in *:*:*) exit 0;; *) echo "Failed to parse calendar specification" >&2; exit 1;; esac\n',
+    "socat": "#!/usr/bin/env bash\n",
+    "make": "#!/usr/bin/env bash\n",
+}
+
+
+class GitHub(BaseHTTPRequestHandler):
+    """One repository, acme/demo, that keeps what is written to it; and the agents' app."""
+    def log_message(self, *_):
+        pass
+
+    def handle_any(self):
+        state = self.server.state
+        length = int(self.headers.get("Content-Length") or 0)
+        data = json.loads(self.rfile.read(length)) if length else None
+        path, _, query = self.path.strip("/").partition("?")
+        if self.command != "GET" and "/statuses/" not in path and "access_tokens" not in path:
+            state["writes"].append(f"{self.command} {path}")
+        code, answer = self.route(state, path, query, data, self.headers.get("Authorization", ""))
+        body = json.dumps(answer).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = do_PATCH = handle_any
+
+    def route(self, state, path, query, data, auth):
+        if path == "app":
+            return 200, {"id": 6001, "slug": "pulsar-acme-demo", "permissions": {"contents": "write"}}
+        if path == f"{NAME}/installation":
+            return 200, {"id": 7, "repository_selection": "selected"}
+        if path.endswith("/access_tokens"):
+            return 201, {"token": "ghs-" + data["permissions"]["statuses"]}
+        if path.startswith("users/"):
+            return 200, {"id": 4242}
+        if "/statuses/" in path:
+            return (422, {"message": "No commit found"}) if "ghs-write" in auth else (403, {"message": "Not accessible"})
+        if path == NAME:
+            return 200, state["repo"]
+        kind = path.removeprefix(NAME + "/")
+        if kind.startswith("branches/"):
+            branch = kind.removeprefix("branches/").removesuffix("/protection")
+            if state["free_plan"]:
+                return 403, {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}
+            if self.command == "PUT":
+                state["protection"][branch] = self.stored(data)
+            found = state["protection"].get(branch)
+            return (200, found) if found else (404, {"message": "Branch not protected"})
+        if kind in ("labels", "milestones", "pulls", "issues"):
+            if self.command == "POST":
+                number = len(state[kind]) + 1
+                if kind == "pulls":
+                    data.update(head={"ref": data["head"], "sha": "0" * 40, "repo": {"full_name": "acme/demo"}}, base={"ref": data["base"]},
+                                user={"login": "acme", "type": "User", "id": 1})
+                state[kind].append({**data, "number": number, "state": "open", "html_url": f"https://github.com/acme/demo/pull/{number}"})
+                return 201, state[kind][-1]
+            if re.search(r"(^|&)page=[2-9]", query):
+                return 200, []
+            wanted = re.search(r"state=(open|closed)", query)
+            return 200, [i for i in state[kind] if not wanted or i["state"] == wanted.group(1)]
+        return 404, {"message": "Not Found"}
+
+    @staticmethod
+    def stored(body):
+        """What GitHub answers later for a protection that was sent."""
+        status = body["required_status_checks"]
+        checks = [{"context": c["context"], "app_id": None if c["app_id"] == -1 else c["app_id"]} for c in status["checks"]]
+        out = {"required_status_checks": {"strict": status["strict"], "checks": checks, "contexts": [c["context"] for c in checks]},
+               "enforce_admins": {"enabled": body["enforce_admins"]}}
+        if body["required_pull_request_reviews"] is not None:
+            out["required_pull_request_reviews"] = body["required_pull_request_reviews"]
+        out.update({k: {"enabled": v} for k, v in body.items() if isinstance(v, bool) and k != "enforce_admins"})
+        return out
+
+
+class SetupTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pulsar-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home, self.fake, self.repo, self.bare = (self.tmp / n for n in ("home", "fake", "checkout", "demo.git"))
+        (self.home / ".claude").mkdir(parents=True)
+        (self.home / ".claude/.credentials.json").write_text("{}")
+        self.fake.mkdir()
+        (self.fake / "scopes").write_text("'repo', 'workflow'")
+        for name, text in STUBS.items():
+            (self.fake / name).write_text(text)
+            (self.fake / name).chmod(0o755)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), GitHub)
+        self.server.state = self.github = {
+            "repo": {"default_branch": "main", "private": False, "owner": {"login": "acme", "type": "User", "id": 1},
+                     "full_name": "acme/demo", "permissions": {"admin": True}, "open_issues_count": 0},
+            "labels": [], "milestones": [], "pulls": [], "issues": [], "protection": {}, "writes": [], "free_plan": False}
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        (self.tmp / "gitconfig").write_text(
+            f'[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n'
+            f'[url "{self.bare}"]\n\tinsteadOf = https://github.com/acme/demo.git\n')
+        self.env = {
+            "HOME": str(self.home), "PATH": f"{self.fake}:/usr/bin:/bin", "FAKE": str(self.fake), "USER": "test",
+            "PULSAR_HOME": str(self.home / "state"), "PULSAR_UNIT_DIR": str(self.home / "units"),
+            "PULSAR_CONFIG": str(self.home / "secrets"), "PULSAR_LINK_DIR": str(self.home / "bin"),
+            "PULSAR_GITHUB_API": f"http://127.0.0.1:{self.server.server_address[1]}", "PULSAR_FETCH_RETRIES": "0",
+            "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1", "CLAUDECODE": "1"}
+        self.git("init", "-q", "--bare", "-b", "main", self.bare, cwd=self.tmp)
+        self.git("init", "-q", self.repo, cwd=self.tmp)
+        self.git("remote", "add", "origin", "https://github.com/acme/demo.git")
+        self.put("Makefile", "test:\n\ttrue\n")
+        self.commit("first")
+
+    # helpers
+
+    def put(self, name, text):
+        (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / name).write_text(text)
+
+    def git(self, *args, cwd=None):
+        done = subprocess.run(["git", *map(str, args)], cwd=cwd or self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        self.git("push", "-q", "origin", "HEAD:main")
+
+    def setup_(self, *args, **env):
+        done = subprocess.run([sys.executable, PULSAR, "setup", *args], cwd=self.repo, env={**self.env, **env},
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertNotIn("Traceback", done.stderr)
+        return done
+
+    def plan(self, answers=None):
+        extra = []
+        if answers is not None:
+            (self.tmp / "answers.json").write_text(json.dumps(answers))
+            extra = ["--answers", str(self.tmp / "answers.json")]
+        return self.setup_("plan", *extra)
+
+    def number(self, answers=None):
+        shown = self.plan(answers)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        return re.search(r"--plan (\w+)", shown.stdout).group(1)
+
+    def hook(self, command, mode="default", **env):
+        """The plugin's hook as Claude Code runs it: the shell line of hooks.json."""
+        line = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "permission_mode": mode})
+        done = subprocess.run(["sh", "-c", line], input=event, env={**self.env, "CLAUDE_PLUGIN_ROOT": str(ROOT), **env},
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout else None
+
+    def yes(self, answers=None, allow="labels,push,pr,protect"):
+        """The plan, the question of the hook, a yes, and the first apply."""
+        number = self.number(answers)
+        self.assertEqual(self.hook(f"pulsar setup apply --plan {number} --allow {allow}")["permissionDecision"], "ask")
+        return self.setup_("apply", "--plan", number, "--allow", allow)
+
+    def make_app(self):
+        secrets = self.home / "secrets"
+        secrets.mkdir(exist_ok=True)
+        (secrets / "demo.app.env").write_text("CLIENT_ID=Iv1\n")
+        subprocess.run(["openssl", "genrsa", "-out", secrets / "demo.app.pem", "2048"], check=True, capture_output=True)
+
+    def merge(self):
+        self.git("push", "-q", "origin", "refs/heads/pulsar-init:refs/heads/main")
+        for pull in self.github["pulls"]:
+            pull.update(state="closed", merged_at="now")
+
+    def gates(self):
+        return {r["gate"]: r for r in json.loads(self.setup_("status", "--json").stdout)}
+
+    def gate_says(self, gate, state, words):
+        result = self.gates()[gate]
+        self.assertEqual(result["state"], state, result)
+        self.assertIn(words, result["detail"])
+
+    def to_pull(self, answers=None):
+        self.make_app()
+        done = self.yes(answers)
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        self.assertIn("you   merge", done.stdout)
+        return done
+
+    def config(self):
+        return tomllib.loads((self.repo / ".skills/pulsar/config.toml").read_text())
+
+    def sessions(self):
+        log = self.fake / "claude.log"
+        return log.read_text().count("session") if log.exists() else 0
+
+    def tree(self):
+        """Everything setup could touch: the repository, its branches, the timers, GitHub."""
+        files = {str(p.relative_to(self.tmp)): p.read_bytes()
+                 for base in (self.repo, self.home / "state/routines", self.home / "units") if base.exists()
+                 for p in base.rglob("*") if p.is_file() and ".git/" not in str(p) and "__pycache__" not in str(p)}
+        return files, self.git("for-each-ref", cwd=self.bare), list(self.github["writes"]), json.dumps(self.github["protection"])
+
+    # from start to end
+
+    def test_a_fresh_repository_reaches_all_gates_with_one_yes(self):
+        first = self.yes()
+        self.assertEqual(first.returncode, 3, first.stdout + first.stderr)
+        self.assertIn("you   identity", first.stdout)
+        self.assertFalse(self.github["pulls"])
+        self.make_app()
+        second = self.setup_("apply")
+        self.assertIn("you   merge", second.stdout, second.stdout + second.stderr)
+        self.assertEqual(second.returncode, 3)
+        self.assertEqual(self.github["protection"], {}, "nothing is protected before the merge, so the merge needs no approval")
+        self.assertFalse((self.home / "units").exists(), "no timer before every gate")
+        self.merge()
+        third = self.setup_("apply")
+        self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+        self.assertIn("All gates pass", third.stdout)
+        config = tomllib.loads(self.git("show", "main:.skills/pulsar/config.toml", cwd=self.bare))
+        self.assertEqual(config["checks"], {"test": "make test"})
+        self.assertEqual((config["identity"]["github_app"], config["ci"]["check_minutes"], config["report"]["sheet"]), ("pulsar-acme-demo", 2, ""))
+        self.assertTrue(config["sandbox"]["verified"])
+        self.assertTrue((self.home / "units/pulsar-demo-nightly-dev.timer").is_file())
+        protection = self.github["protection"]
+        self.assertEqual(protection["main"]["required_status_checks"]["checks"], [{"context": "pulsar/review", "app_id": None}])
+        self.assertEqual(protection["agents/pulsar/main"]["required_status_checks"]["checks"], [{"context": "pulsar/review", "app_id": 6001}])
+        self.assertEqual((protection["main"]["enforce_admins"], protection["agents/pulsar/main"]["enforce_admins"]), ({"enabled": True}, {"enabled": False}))
+        before = self.tree()
+        again = self.setup_("apply")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertEqual(self.tree(), before, "a second run changes nothing")
+        self.assertEqual(self.sessions(), 1, "the checks ran once")
+
+    def test_a_run_that_stops_between_two_files_goes_on(self):
+        """One file cannot be written in the middle: what was written stays, and the next run ends the work."""
+        self.make_app()
+        blocker = self.fake / "stopped"
+        # This `git switch` also leaves a folder that nothing can be written in.
+        (self.fake / "git").write_text(f'#!/usr/bin/env bash\n/usr/bin/git "$@"; code=$?\nif [ "$1" = switch ] && [ ! -e {blocker} ]; then '
+                                       f'mkdir -p .skills/pulsar/methods; chmod 555 .skills/pulsar/methods; touch {blocker}; fi\nexit $code\n')
+        (self.fake / "git").chmod(0o755)
+        first = self.yes()
+        self.assertEqual(first.returncode, 1, first.stdout)
+        self.assertIn("FAIL  files", first.stdout)
+        self.assertTrue((self.repo / ".skills/pulsar/config.toml").is_file())
+        self.assertFalse(self.github["pulls"])
+        (self.repo / ".skills/pulsar/methods").chmod(0o755)
+        second = self.setup_("apply")
+        self.assertIn("you   merge", second.stdout, second.stdout + second.stderr)
+        self.assertEqual(len(self.github["pulls"]), 1)
+
+    def test_a_run_killed_in_the_checks_goes_on(self):
+        self.make_app()
+        (self.fake / "hang").touch()
+        number = self.number()
+        self.hook(f"pulsar setup apply --plan {number} --allow labels,push,pr,protect")
+        # A session of its own, so the kill reaches this run and nothing else.
+        child = subprocess.Popen([sys.executable, PULSAR, "setup", "apply", "--plan", number, "--allow", "labels,push,pr,protect"], cwd=self.repo,
+                                 env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        end = time.time() + 40
+        while not self.sessions() and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual(os.getpgid(child.pid), child.pid)
+        os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+        self.assertEqual(self.sessions(), 1)
+        self.assertEqual(self.config()["sandbox"]["verified"], "")
+        self.assertFalse(self.github["pulls"])
+        (self.fake / "hang").unlink()
+        done = self.setup_("apply")
+        self.assertIn("you   merge", done.stdout, done.stdout + done.stderr)
+        self.assertEqual(len(self.github["labels"]), 7, "a label is made once")
+        self.assertEqual(len(self.github["pulls"]), 1)
+
+    def test_the_persons_files_stay(self):
+        self.put("CLAUDE.md", "# My rules\n\nBe kind.\n")
+        mine = {"permissions": {"allow": ["Bash(ls:*)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}]}}
+        self.put(".claude/settings.json", json.dumps(mine))
+        self.put(".skills/pulsar/RECORD.md", "my own\n")
+        self.commit("mine")
+        self.to_pull()
+        text = (self.repo / "CLAUDE.md").read_text()
+        self.assertTrue(text.startswith("# My rules\n\nBe kind.\n\n## pulsar\n"))
+        settings = json.loads((self.repo / ".claude/settings.json").read_text())
+        self.assertEqual(settings["permissions"], mine["permissions"])
+        self.assertEqual(settings["hooks"]["PreToolUse"][0], mine["hooks"]["PreToolUse"][0])
+        self.assertEqual(len(settings["hooks"]["PreToolUse"]), 2)
+        self.assertEqual((self.repo / ".skills/pulsar/RECORD.md").read_text(), "my own\n")
+
+    # the yes
+
+    def test_no_yes_nothing_changes(self):
+        number = self.number()
+        before = self.tree()
+        self.assertIn("no question was shown to the person", self.setup_("apply", "--plan", number, "--allow", "push").stderr)
+        self.assertIn("a person must say yes", self.setup_("apply", "--plan", number, CLAUDECODE="").stderr)
+        self.assertIn("no plan was accepted", self.setup_("apply").stderr)
+        self.assertEqual(self.tree(), before)
+
+    def test_the_question_counts_once_for_its_own_plan_and_list(self):
+        number = self.number()
+        asked = self.hook(f"pulsar setup apply --plan {number} --allow labels")
+        self.assertIn("On GitHub, each with its name", asked["permissionDecisionReason"], "the person reads the program's text")
+        self.assertIn("no question", self.setup_("apply", "--plan", number, "--allow", "labels,push").stderr)
+        self.hook(f"pulsar setup apply --plan {number} --allow labels")
+        self.assertEqual(self.setup_("apply", "--plan", number, "--allow", "labels").returncode, 3)
+        self.assertIn("no question", self.setup_("apply", "--plan", number, "--allow", "labels").stderr)
+
+    def test_the_hook_refuses_what_it_cannot_show(self):
+        command = f"pulsar setup apply --plan {self.number()} --allow push"
+        self.assertEqual(self.hook(command, mode="bypassPermissions")["permissionDecision"], "deny")
+        self.assertEqual(self.hook(command, PULSAR_CAN="code")["permissionDecision"], "deny")
+        self.assertEqual(self.hook("pulsar setup apply --plan 0123456789 --allow push")["permissionDecision"], "deny")
+        self.assertEqual(self.hook(command + f"; {command}")["permissionDecision"], "deny")
+        self.assertIsNone(self.hook("pulsar setup apply"), "going on needs no new yes")
+        self.assertIsNone(self.hook("git status"))
+
+    def test_an_agent_session_does_not_run_setup(self):
+        self.assertIn("the owner's", self.setup_("facts", PULSAR_CAN="code").stderr)
+
+    def test_a_plan_that_no_longer_holds_is_refused(self):
+        number = self.number()
+        self.hook(f"pulsar setup apply --plan {number} --allow protect")
+        self.github["protection"]["main"] = GitHub.stored({"required_status_checks": {"strict": True, "checks": [{"context": "ci", "app_id": -1}]},
+                                                           "enforce_admins": False, "required_pull_request_reviews": None})
+        self.assertIn("something changed", self.setup_("apply", "--plan", number, "--allow", "protect").stderr)
+
+    def test_an_action_that_is_not_allowed_waits(self):
+        self.make_app()
+        done = self.yes(allow="labels")
+        self.assertIn("you   push: not in --allow", done.stdout)
+        self.assertEqual(self.git("branch", "--format=%(refname:short)", cwd=self.bare), "main")
+        self.assertNotIn("POST repos/acme/demo/pulls", self.github["writes"])
+
+    # the answers
+
+    def refused(self, answers, *said):
+        before = self.tree()
+        done = self.plan(answers)
+        self.assertNotEqual(done.returncode, 0)
+        for words in said:
+            self.assertIn(words, done.stderr)
+        self.assertEqual(self.tree(), before)
+
+    def test_answers_are_refused_with_the_fix(self):
+        self.refused({"cheks": {}}, "cheks: unknown. Use checks")
+        self.refused({"sandbox": {"alow_read": []}}, "sandbox.alow_read: unknown")
+        self.refused({"ci": {"runs_checks": "yes"}}, "ci.runs_checks: must be true or false")
+        self.refused({"schedules": {"nightly-dev": "at night"}}, "not a systemd calendar expression", "*-*-* 01:00:00")
+        self.refused({"schedules": {"night": "*-*-* 01:00:00"}}, "schedules.night: unknown")
+        self.refused({"checks": {"test": "no-such-tool -q"}}, "`no-such-tool` is not on this computer")
+        self.refused({"checks": {"test": "./missing.sh"}}, "there is no ./missing.sh")
+        self.refused({"checks": {"test": "make test\nrm x"}}, "one line")
+        self.refused({"checks": {}}, "name one command")
+        self.refused({"sandbox": {"allow_write": ["~/.local/bin"]}}, "opens a folder of tools or keys")
+        self.refused({"sandbox": {"allow_read": ["~"]}}, "opens a folder of tools or keys")
+        self.refused({"sandbox": {"allow_read": ["~/.ssh/id"]}}, "opens a login or a key")
+        self.refused({"sandbox": {"allow_read": ["~/.claude"]}}, "opens a login or a key")
+        self.refused({"sandbox": {"allowed_domains": ["https://pypi.org/x"]}}, "is no host name", "github.com is missing")
+        self.refused({"trust": {"people": ["a b"]}, "timezone": "Mars/Base", "identity": "me"},
+                     "is no GitHub login", "is no time zone", "not one of app, tokens")
+
+    def test_answers_reach_the_files(self):
+        done = self.yes({"checks": {"test": "make test", "lint": "make -n test"}, "method": "elephant-goldfish", "timezone": "Europe/Paris",
+                         "schedules": {"hotfix": False, "weekly-upkeep": "", "nightly-dev": "*-*-* 23:30:00"}, "protect": {"paths": ["GOALS.md"]}})
+        self.assertIn("pass  files", done.stdout, done.stdout + done.stderr)
+        config = self.config()
+        self.assertEqual((config["checks"], config["protect"]["paths"], config["schedule"]["timezone"]),
+                         ({"test": "make test", "lint": "make -n test"}, ["GOALS.md"], "Europe/Paris"))
+        folder = self.repo / ".skills/pulsar/constellations"
+        self.assertFalse((folder / "hotfix.toml").exists())
+        self.assertNotIn("schedule", tomllib.loads((folder / "weekly-upkeep.toml").read_text()))
+        self.assertEqual(tomllib.loads((folder / "nightly-dev.toml").read_text())["schedule"], "*-*-* 23:30:00")
+        self.assertIn("\nmethod: elephant-goldfish\n", (self.repo / ".skills/pulsar/agents/builder.md").read_text())
+        self.assertIn("# Bash commands run in Claude Code's sandbox", (self.repo / ".skills/pulsar/config.toml").read_text())
+        # A second yes with other answers changes the same files.
+        self.yes({"checks": {"test": "make test"}, "schedules": {"nightly-dev": "*-*-* 02:00:00"}})
+        self.assertEqual(self.config()["checks"], {"test": "make test"})
+        self.assertEqual(tomllib.loads((folder / "nightly-dev.toml").read_text())["schedule"], "*-*-* 02:00:00")
+
+    # facts
+
+    def test_facts_change_nothing_and_read_the_ci(self):
+        self.put(".github/workflows/ci.yml", "on: push\njobs:\n  a:\n    steps:\n      - run: pip install pytest\n      - name: x\n        run: |\n"
+                 "          make test\n          echo ${{ x }}\n      - run: ruff check\n")
+        self.put("requirements.txt", "pytest\nruff\n")
+        self.commit("ci")
+        self.github["repo"]["owner"]["type"] = "Organization"
+        facts = json.loads(self.setup_("facts").stdout)
+        self.assertEqual(facts["proposed"]["checks"], {"test": "make test", "lint": ".venv/bin/ruff check"})
+        self.assertIn("ci.yml", facts["sources"]["checks"])
+        self.assertIn("pypi.org", facts["proposed"]["sandbox"]["allowed_domains"])
+        self.assertEqual(facts["proposed"]["sandbox"]["deny_read"], ["~"])
+        self.assertEqual(facts["proposed"]["trust"]["people"], ["me"])
+        self.assertEqual(facts["proposed"]["protect"]["paths"], [".github/workflows/"])
+        self.assertEqual((facts["repository"]["protection"], facts["existing"]["pulsar"], facts["look"]), ("none", None, []))
+        self.assertFalse((self.home / "state").exists())
+        self.assertEqual(self.github["writes"], [])
+
+    def test_a_repository_with_no_checks_says_so(self):
+        self.git("rm", "-q", "Makefile")
+        self.put("README.md", "x\n")
+        self.commit("bare")
+        facts = json.loads(self.setup_("facts").stdout)
+        self.assertEqual(facts["look"][0]["key"], "checks")
+        self.assertIn("No test command was found", self.plan().stdout)
+
+    def test_a_check_that_cannot_run_here_is_named_by_facts(self):
+        self.put("Cargo.toml", "[package]\n")
+        self.env["PATH"] = str(self.fake) + ":" + str(self.few())
+        look = json.loads(self.setup_("facts").stdout)["look"]
+        self.assertIn("`cargo` is not on this computer", look[0]["why"])
+
+    # each gate, refusing
+
+    def test_gates_of_the_computer(self):
+        self.yes()
+        gates = self.gates()
+        for gate in ("tools", "github", "sandbox", "runner", "account", "linger", "branch", "files", "labels"):
+            self.assertEqual(gates[gate]["state"], "pass", gate)
+        (self.fake / "no-sandbox").touch()
+        self.gate_says("sandbox", "you", "sudo systemctl reload apparmor")
+        (self.fake / "scopes").write_text("'repo'")
+        self.gate_says("github", "you", "gh auth refresh -h github.com -s workflow")
+        self.github["repo"]["permissions"]["admin"] = False
+        self.gate_says("github", "you", "no administrator")
+        (self.home / ".claude/.credentials.json").unlink()
+        self.gate_says("account", "you", "no login in")
+        (self.fake / "linger").unlink()
+        self.gate_says("linger", "you", "loginctl enable-linger")
+        (self.fake / "no-linger").touch()
+        self.assertIn("you   linger", self.setup_("apply").stdout)
+        (self.home / "state/bin/pulsar").write_text('VERSION = "0.0.1"\n')
+        self.gate_says("runner", "todo", "is version 0.0.1")
+        (self.home / "state/bin/pulsar").write_text('VERSION = "99.0.0"\n')
+        self.assertIn("newer than this plugin", self.setup_("apply").stdout)
+        self.assertEqual((self.home / "state/bin/pulsar").read_text(), 'VERSION = "99.0.0"\n')
+
+    def few(self):
+        """A folder with the few real programs the tests need, for a PATH without the others."""
+        folder = self.tmp / "few"
+        folder.mkdir()
+        for tool in ("git", "env", "bash", "cat", "python3", "openssl"):
+            (folder / tool).symlink_to(shutil.which(tool))
+        return folder
+
+    def test_a_git_config_that_would_push_as_the_person(self):
+        self.yes()
+        with open(self.tmp / "gitconfig", "a") as config:
+            config.write('[url "git@github.com:"]\n\tpushInsteadOf = https://github.com/\n')
+        self.gate_says("github", "you", "insteadOf")
+
+    def test_a_missing_tool(self):
+        self.yes()
+        (self.fake / "socat").unlink()
+        self.env["PATH"] = f"{self.fake}:{self.few()}"
+        self.gate_says("tools", "you", "socat")
+
+    def test_a_program_that_the_sandbox_hides(self):
+        (self.home / ".local/bin").mkdir(parents=True)
+        (self.home / ".local/bin/mytool").write_text("#!/bin/sh\n")
+        (self.home / ".local/bin/mytool").chmod(0o755)
+        self.env["PATH"] += f":{self.home}/.local/bin"
+        self.yes({"checks": {"test": "mytool check"}})
+        self.gate_says("tools", "you", "the sandbox hides ~/.local/bin/mytool")
+
+    def test_a_free_plan_with_no_protection_is_refused_at_the_plan(self):
+        self.github["free_plan"] = True
+        self.assertIn("no branch protection to a private repository", self.plan().stderr)
+
+    def test_changes_of_the_person_stop_the_branch_and_the_commit(self):
+        self.put("mine.txt", "x")
+        done = self.yes()
+        self.assertIn("you   branch: the checkout has changes", done.stdout)
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+        (self.repo / "mine.txt").unlink()
+        self.setup_("apply")
+        self.put("mine.txt", "x")
+        self.gate_says("branch", "you", "files that are not pulsar's are changed: mine.txt")
+        (self.repo / "mine.txt").unlink()
+        self.put("CLAUDE.md", "my note\n\n" + (self.repo / "CLAUDE.md").read_text())
+        self.make_app()
+        self.assertIn("you   commit: CLAUDE.md has a change that is not pulsar's", self.setup_("apply").stdout)
+
+    def test_settings_that_cannot_be_read_stop_the_files(self):
+        self.put(".claude/settings.json", "{ not json")
+        self.commit("bad")
+        done = self.yes()
+        self.assertIn("you   files: .claude/settings.json cannot be read", done.stdout)
+        self.assertEqual((self.repo / ".claude/settings.json").read_text(), "{ not json")
+        self.assertFalse((self.repo / ".skills").exists())
+
+    def test_a_guard_that_lets_an_edit_pass_fails_the_files(self):
+        self.yes()
+        self.put(".skills/pulsar/hooks/guard.py", "pass\n")
+        self.gate_says("files", "todo", "the guard does not refuse")
+
+    def test_checks_that_fail_keep_the_setup_open(self):
+        self.make_app()
+        (self.fake / "checks-fail").touch()
+        done = self.yes()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("FAIL  verify", done.stdout)
+        self.assertIn("make test", done.stdout)
+        self.assertEqual(self.config()["sandbox"]["verified"], "")
+        self.assertFalse(self.github["pulls"])
+
+    def test_a_login_that_fails_in_a_session_keeps_the_setup_open(self):
+        self.make_app()
+        (self.fake / "login-fails").touch()
+        done = self.yes()
+        self.assertIn("FAIL  the login works inside a session", done.stdout)
+        self.assertEqual(self.config()["sandbox"]["verified"], "")
+
+    def test_a_change_of_the_sandbox_after_the_check_runs_it_again(self):
+        self.to_pull()
+        self.yes({"sandbox": {"allowed_domains": ["github.com", "api.github.com", "example.org"]}})
+        self.assertEqual(self.sessions(), 2)
+        self.assertIn("example.org", self.git("show", "pulsar-init:.skills/pulsar/config.toml", cwd=self.bare))
+
+    def test_long_checks_give_longer_sessions(self):
+        (self.fake / "seconds").write_text("2400")
+        self.to_pull()
+        self.assertIn("\nmax_minutes: 180\nmax_tasks: 1\n", (self.repo / ".skills/pulsar/agents/builder.md").read_text())
+        self.assertIn("\nmax_minutes: 110\n", (self.repo / ".skills/pulsar/agents/reviewer.md").read_text())
+
+    def test_tokens_in_place_of_the_app(self):
+        self.assertIn("you   identity: no token file", self.yes({"identity": "tokens"}).stdout)
+
+    def test_a_pull_request_the_person_closed_is_not_opened_again(self):
+        self.to_pull()
+        self.github["pulls"][0].update(state="closed", merged_at=None)
+        self.assertIn("you   pull request: you closed", self.setup_("apply").stdout)
+        self.assertEqual(len(self.github["pulls"]), 1)
+
+    def test_protection_keeps_what_was_there(self):
+        self.github["protection"]["main"] = {
+            "required_status_checks": {"strict": True, "contexts": ["ci"], "checks": [{"context": "ci", "app_id": 15368}]},
+            "enforce_admins": {"enabled": False}, "required_linear_history": {"enabled": True},
+            "required_pull_request_reviews": {"required_approving_review_count": 1, "dismiss_stale_reviews": True}}
+        self.to_pull()
+        self.merge()
+        done = self.setup_("apply")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        now = self.github["protection"]["main"]
+        self.assertEqual(now["required_status_checks"], {"strict": True, "contexts": ["ci", "pulsar/review"], "checks": [
+            {"context": "ci", "app_id": 15368}, {"context": "pulsar/review", "app_id": None}]})
+        self.assertEqual(now["required_pull_request_reviews"], {"required_approving_review_count": 1, "dismiss_stale_reviews": True})
+        self.assertTrue(now["required_linear_history"]["enabled"] and now["enforce_admins"]["enabled"])
+
+    def test_protection_that_changed_since_the_yes_asks_again(self):
+        self.to_pull()
+        self.merge()
+        self.github["protection"]["main"] = {"required_status_checks": {"strict": True, "checks": [{"context": "new", "app_id": None}]},
+                                             "enforce_admins": {"enabled": False}}
+        done = self.setup_("apply")
+        self.assertIn("you   protection: the protection of main is not what you saw", done.stdout)
+        self.assertFalse((self.home / "units").exists())
+
+    def test_no_timer_starts_from_a_date_somebody_wrote(self):
+        self.to_pull()
+        self.merge()
+        done = subprocess.run([sys.executable, PULSAR, "sync", "."], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertIn("the setup is not finished on this computer", done.stderr)
+        self.assertFalse((self.home / "units").exists())
+
+    def test_a_plan_for_a_second_computer_shows_the_repositorys_values(self):
+        self.to_pull({"checks": {"test": "make test", "lint": "make lint"}})
+        self.merge()
+        shutil.rmtree(self.home / "state")
+        text = self.plan().stdout
+        self.assertIn("- check lint: make lint", text)
+        self.assertIn("Nothing changes in the repository", text)
+
+    def test_a_second_computer_verifies_for_itself(self):
+        self.to_pull()
+        self.merge()
+        self.assertEqual(self.setup_("apply").returncode, 0)
+        shutil.rmtree(self.home / "state")
+        shutil.rmtree(self.home / "units")
+        self.git("switch", "-q", "main")
+        self.git("branch", "-D", "pulsar-init")
+        before = self.git("for-each-ref", cwd=self.bare)
+        done = self.yes()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.sessions(), 2)
+        self.assertEqual(self.git("for-each-ref", cwd=self.bare), before)
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+
+    def test_what_breaks_later_is_seen_and_mended(self):
+        self.to_pull()
+        self.merge()
+        self.assertEqual(self.setup_("apply").returncode, 0)
+        self.github["protection"].pop("agents/pulsar/main")
+        self.gate_says("protection", "todo", "agents/pulsar/main has no protection")
+        self.assertEqual(self.setup_("apply").returncode, 0, "the yes still covers the same change")
+        self.github["labels"].clear()
+        self.gate_says("labels", "todo", "labels are missing")
+
+    def test_a_doctor_fault_fails_the_last_gate(self):
+        self.to_pull()
+        config = self.repo / ".skills/pulsar/config.toml"
+        config.write_text(config.read_text().replace('"github.com", ', ""))
+        self.git("commit", "-qam", "off")
+        self.merge()
+        done = self.setup_("apply")
+        self.assertIn("FAIL  health", done.stdout)
+        self.assertIn("network allows GitHub", done.stdout)
+
+    def test_an_older_install_is_an_update(self):
+        self.put(".skills/pulsar/config.toml", 'version = "0.1.5"\n[sandbox]\nverified = "2026-01-01"\n')
+        self.commit("old")
+        self.assertIn("`/pulsar:init` updates it", self.plan().stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

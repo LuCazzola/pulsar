@@ -1,6 +1,6 @@
 # pulsar configuration for this repository
 
-version = "0.1.10"   # the plugin version that set up or last updated this repository
+version = "0.1.11"   # the plugin version that set up or last updated this repository
 
 [checks]
 # Used only when the repository has no .skills/azimuth/azimuth.toml, which otherwise defines the checks.
@@ -40,7 +40,7 @@ allowed_domains = ["github.com", "api.github.com"]
 # allow_write = ["~/.cache/uv"]
 # Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
 # other projects run what is in it. Point such a tool at a folder in the working copy.
-# Filled in by /pulsar:init. `pulsar sync` refuses to schedule while this is empty.
+# `pulsar setup` writes the date when the checks passed in the sandbox. While it is empty, no agent starts.
 verified = ""
 
 [protect]

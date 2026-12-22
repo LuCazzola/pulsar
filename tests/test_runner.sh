@@ -35,6 +35,11 @@ sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-de
 sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
+# `pulsar setup` leaves this note when all its gates pass (tests/test_setup.py); without it, no first timer.
+out="$($R sync . 2>&1)"
+ok "no first timer before the setup is finished here" 'echo "$out" | grep -q "the setup is not finished on this computer" && [ ! -d "$PULSAR_UNIT_DIR" ]'
+mkdir -p "$PULSAR_HOME/setup"; for name in demo demo-app; do echo '{"ready": "2026-12-19"}' > "$PULSAR_HOME/setup/$name.json"; done
+
 out="$(PATH="$TMP/elsewhere:$PATH" $R install)"
 ok "install copies the runner"      '[ -x "$PULSAR_HOME/bin/pulsar" ]'
 ok "install off the PATH gives the full path" 'echo "$out" | grep -q "is not on the PATH.*Run $PULSAR_HOME/bin/pulsar" && [ ! -e "$TMP/localbin/pulsar" ]'

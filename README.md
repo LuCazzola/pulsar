@@ -39,7 +39,17 @@ Then, in the repo the agents will work on:
 /pulsar:init
 ```
 
-`init` asks you some questions, then changes three places. Read this list before you say yes.
+It finds the values itself, shows you one plan, and asks for one yes. Then the program `pulsar setup`
+does the work and measures each step. Your part:
+
+1. Say yes to the plan.
+2. Make the agents' GitHub App in the browser, and save its key in your terminal.
+3. Merge the pull request that the setup opens.
+
+A computer that lacks a tool or a login adds a command for you to run. The setup prints it exactly.
+Without a Claude session, run `pulsar setup` in a terminal: the same plan, the same one yes.
+
+The setup changes three places. The plan shows each change before your yes.
 
 <table>
 <tr>
@@ -60,11 +70,14 @@ Then, in the repo the agents will work on:
 </tr>
 </table>
 
-No timer is made before the sandbox is verified.
+No timer is made before every gate passes on this computer: the checks and the GitHub login ran in a
+real session, the pull request is merged, and the branches are protected. A date written into
+`config.toml` by hand starts nothing. A setup that stops goes on with `pulsar setup apply`, and
+`pulsar setup status` shows every gate.
 
 ## A day with it
 
-The times are the defaults of the shipped constellations. You set your own in `init`.
+The times are the defaults of the shipped constellations. Change them with `pulsar set`, or in the plan of the setup.
 
 1. **Say what you want.** `/pulsar:milestone` asks questions until nothing is left open. Then it
    writes the milestone on GitHub.
@@ -259,6 +272,10 @@ that folder is not on your PATH, it prints the full path to use instead.
 <td>Changes a setting on this machine only, with no pull request. <code>pulsar set nightly.enabled off</code> stops a constellation's timer, <code>pulsar set nightly.builder.model opus</code> changes an agent in that constellation, and <code>pulsar set builder.model opus</code> changes it in all. The more exact one wins. <code>--unset</code> returns to the repository's value, no argument lists what is set, and <code>--json</code> answers another program. An agent has <code>model</code>, <code>effort</code>, <code>method</code>, <code>max_minutes</code>, <code>max_tasks</code>; a constellation has <code>schedule</code>, <code>enabled</code>, <code>max_rounds</code>, <code>runs</code>, <code>prefer</code></td>
 </tr>
 <tr>
+<td><code>pulsar setup</code></td>
+<td>Sets up the repo of this folder: a plan, one yes, then gates that measure each step. <code>facts</code>, <code>plan</code>, <code>apply</code> and <code>status</code> are its steps</td>
+</tr>
+<tr>
 <td><code>pulsar status</code></td>
 <td>The settings the agents run with now, and the settings that wait in an open pull request</td>
 </tr>
@@ -356,8 +373,8 @@ With the app:
   permissions of the session's role.
 - GitHub itself refuses a builder that posts `pulsar/review` or pushes to `agents/pulsar/main`.
 - Your workflow gives no status to a pull request of the bot.
-- With protection on `agents/pulsar/main`, no agent can push to it. `init` offers this
-  protection after the first sync.
+- With protection on `agents/pulsar/main`, no agent can push to it. The setup sets this
+  protection after your merge.
 
 **Each session says who it is,** with or without an app. Its commits and its records name the
 agent, the constellation, the day, the run and the round. For example: `pulsar-builder
@@ -422,7 +439,7 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 ## Status
 
-Version 0.1.10. One repo has run pulsar with real timers and a real planner, builder and reviewer
+Version 0.1.11. One repo has run pulsar with real timers and a real planner, builder and reviewer
 loop. Version 0.1.2 carried what its update to 0.1.1 found, the agents' own GitHub App, and a
 sandbox that keeps every secret from the sessions. Its new parts have passed their tests and no
 real night yet: the app ran against a stand-in for GitHub only. Expect faults.

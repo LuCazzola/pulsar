@@ -1,6 +1,6 @@
 # pulsar: design
 
-Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Versions 0.1.3 to 0.1.8 make the skills, and the steps of `pulsar app`, agree with it. Version 0.1.9 repairs the app's login, which the first real run with it found hidden from `gh`. Version 0.1.10 moves rules from the agents' texts into software; the session guard has run in tests only. Not yet done: a real run of 0.1.0 to 0.1.8, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
+Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Versions 0.1.3 to 0.1.8 make the skills, and the steps of `pulsar app`, agree with it. Version 0.1.9 repairs the app's login, which the first real run with it found hidden from `gh`. Version 0.1.10 moves rules from the agents' texts into software; the session guard has run in tests only. Version 0.1.11 makes the setup a program; it has run in tests only. Not yet done: a real run of 0.1.0 to 0.1.8, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
 
 ## What it is
 
@@ -136,7 +136,7 @@ Decision (2026-12-21): one GitHub App for each repository, made by the owner wit
 - **Names.** GitHub gives one login to the whole app, and a token has no name. So each session says which one it is in what it writes: `session_tag()`, such as `nightly-dev 2026-12-21 01:00, run 1 of 1, round 2` (`by hand <date>` for a session started by hand). Commits carry `pulsar-<agent> (<tag>)` as author and committer, with the bot's address `<id>+<app>[bot]@users.noreply.github.com` (the owner's own address without an app). The header line of each record carries the tag too, and `meta.json` of the run keeps it, so a commit or a comment leads back to the run's logs. The prompt tells the session its login and its tag.
 - **Hidden from the session, with or without an app.** `hidden_paths()`: the token files and the app's key (`~/.config/pulsar`), the runner's state (`~/.local/share/pulsar`: other sessions' working copies with their tokens, the cache clones), the owner's gh login, `~/.git-credentials` and `~/.ssh`. The Bash sandbox denies reads of them and opens the session's own working copy and login again. The file-reading tools are outside the Bash sandbox, so permission rules deny `Read` and `Edit` of the same paths; there a deny wins over every allow, so of the state only the cache clones are denied. Claude Code adds these rules to the Bash sandbox, so none may cover the session's own login: `gh` could not read it (0.1.2 to 0.1.8). A hook that the runner passes, `login-guard`, holds that part: in the state a file tool reaches its own working copy only, and no command may name the login. It stops slips, not a disguised command; the token's one hour, one role and one repository, and the allowed domains, limit the rest. With an app, a run without the Bash sandbox does not start, and the session gets no SSH agent, password prompt or keyring (`SSH_AUTH_SOCK`, `GIT_ASKPASS`, `SSH_ASKPASS`, `DBUS_SESSION_BUS_ADDRESS`, `GIT_SSH_COMMAND`). The guard refuses a command that names `GH_CONFIG_DIR` or a git `credential`, and `gh auth` that reads, changes or adds a login. `pulsar verify` runs under the state folder too, so it proves the same sandbox.
 - **Who is the owner.** `[identity] github_app` in `config.toml` names the app. The owner's workflow gives no status to a pull request whose author or sender is `<app>[bot]`, or with a commit that GitHub links to the bot; without the list of commits it posts none. A commit's author is text an agent can write, so the last test catches mistakes, not intent: the guard keeps agents off the owner's branches. Rule 8 takes issues by the owner and by that bot as work, no other bot's.
-- **The collection branch.** With an app, `init` offers to protect `agents/pulsar/main`: a pull request and `pulsar/review` from the app's own id required, administrators not bound, because the runner brings the default branch in with the owner's login.
+- **The collection branch.** With an app, the setup protects `agents/pulsar/main`: a pull request and `pulsar/review` from the app's own id required, administrators not bound, because the runner brings the default branch in with the owner's login.
 - **What stays on the owner's login.** The runner's own work: sync, the collection branch and its pull request, the page.
 - **Not checked on GitHub yet:** see "Next". The app's flow ran against `tests/fake_github.py` only.
 
@@ -165,9 +165,34 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 
 An agent can fill a disk with copies and their environments. `[limits] free_gb` stops a start, and in a session half of it stops every command that writes more, so the agent deletes what it made and goes on. The session is not killed: that would lose work. `run_gb` does the same for one run, measured every two minutes, so one long command can pass it. After a run, `drop_big_folders()` deletes only folders that git ignores, over 200 MB, and only when each repository inside has everything pushed. Copies outside the run's folder, in `/tmp`, are not measured; the floor still counts them.
 
+## Setup
+
+Setup was a text that a model followed. Now a program does everything that must not go wrong, and the skill is the conversation around it.
+
+- **The program** (`scripts/setup.py`, loaded by `pulsar setup`) finds the values, writes, checks and refuses. It is in the plugin, not in the runner: it needs the templates, and no scheduled run needs it. The installed runner hands over to the newest plugin copy.
+- **The skill** settles what the program could not find, shows the plan, and explains a fault. It never edits a timer, a token, a protection or the config.
+- **The person** says yes once, makes the app, merges the pull request, and writes the first milestone.
+
+**Gates.** `GATES` lists them in order. Each has a check that measures the real state at every run, and most have an action that makes it so. Nothing records that a step is done. Two things are remembered, in `~/.local/share/pulsar/setup/<repo>.json`: what the person accepted, and that `pulsar verify` passed for these exact checks, setup, sandbox and identity. A new need of an install gets a gate here, and a line in `doctor`.
+
+**The start.** `[sandbox] verified` is written in one place, after every gate before it passes. The date alone starts nothing: `sync` makes the first timers of a repository only when the gates passed on this computer (`setup_unfinished`). An install from before 0.1.11 goes on as it was.
+
+**Protection comes after the merge** of the setup's pull request. Before the merge it would block that very pull request, and the person would need one more command. No agent can start in between.
+
+**The one yes.** What reaches GitHub (labels, push, pull request, protection) needs its name in `--allow`, for one plan. The plan's number is made from its content, so another plan needs another yes.
+
+- In a Claude session the plugin's hook shows the program's own text and asks. The program refuses a plan for which no question was shown. In a terminal the program asks.
+- It holds against a model that takes "ok" for a yes, that shortens the plan, or that adds an action. It also holds when the plugin's hook is absent.
+- It does not hold against a session that sets out to deceive: one that writes the hook's note itself, or that passes for a terminal. Such a session can also call `gh` directly.
+- A changed branch protection on GitHub makes the yes for it void.
+
+**Claude Code and the system** are called from few places: the service manager, the sandbox probe and the calendar in one block of `scripts/setup.py`, the rest through the runner's functions.
+
+**Not built:** `pulsar upgrade`. An update is still the text in the skill.
+
 ## Sandbox
 
-`init` verifies every item and only then sets `[sandbox] verified`:
+`pulsar setup` runs the checks and the login in real sessions, and only then writes `[sandbox] verified`:
 
 | Layer | Stops |
 |---|---|
@@ -266,7 +291,7 @@ In a target repository pulsar keeps everything in `.skills/pulsar/`, and azimuth
 
 The human must be able to check the project from a phone. The page `<repo>:Pulsar` does it: an artifact in the user's Claude account (`templates/artifact/index.html`), opened in the Claude app. It opens with the repository's logo and one status, then four figures, then three areas: Today (what waits for the human, the report), Work (milestones, queue, pull requests) and Agents (constellations, last passes). The areas are tabs on a phone and columns on a wide screen.
 
-The runner feeds the page by itself: after each constellation pass (`pulsar publish` by hand) it writes the project state to a Claude Sheet in the user's account, named by `[report] sheet`. `/pulsar:init` creates the sheet and the page. It is the same for a public and a private repository, and nothing goes to GitHub.
+The runner feeds the page by itself: after each constellation pass (`pulsar publish` by hand) it writes the project state to a Claude Sheet in the user's account, named by `[report] sheet`. Setup makes no page since 0.1.11: a replacement comes later, and a page that exists goes on working. It is the same for a public and a private repository, and nothing goes to GitHub.
 
 - The sheet holds, in column A: a SHA-256 checksum, the number of pieces, then the state as JSON in pieces.
 - The runner cannot reach Claude Docs, so it starts one short session that copies the cells.
@@ -291,7 +316,7 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 
 | Skill | Purpose |
 |---|---|
-| `/pulsar:init` | Sibling-plugin check, interview, install files, verify the sandbox, create milestones, open the pull request. |
+| `/pulsar:init` | The conversation around `pulsar setup`: settle what it could not find, show its plan, pass on what waits for the person. It also updates an older install. |
 | `/pulsar:milestone` | Interview the user about an outcome, then create or edit a milestone the planner can work from without a question. |
 | `/pulsar:constellation` | Add, edit or remove a constellation, an agent or a method. |
 | `/pulsar:sync` | Invoked by the model after a change to `.skills/pulsar/` merges: makes the timers match. |
@@ -306,9 +331,10 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 bin/pulsar
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
+scripts/setup.py            # `pulsar setup`: facts, plan, apply, and the gates
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
+tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
 ```

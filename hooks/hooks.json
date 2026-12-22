@@ -7,6 +7,14 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "event=$(cat); case \"$event\" in *setup*apply*--plan*) printf '%s' \"$event\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/setup_consent.py\";; esac", "timeout": 10 }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
