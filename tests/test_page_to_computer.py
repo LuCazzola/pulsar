@@ -17,6 +17,23 @@ try:
 except ImportError:
     browser = None
 WEB, TOKEN = T.ROOT / "web", "github_pat_" + "x1" * 20
+# A picture or a short video that the browser itself makes, as base64.
+DRAW = """(async type => {
+  const c = document.createElement('canvas'), g = c.getContext('2d'), wait = ms => new Promise(r => setTimeout(r, ms * window.speed));
+  c.width = 64; c.height = 48;
+  const draw = n => { g.fillStyle = `rgb(${n * 20 %% 255}, 90, 200)`; g.fillRect(0, 0, 64, 48); };
+  draw(0);
+  let blob = await new Promise(r => c.toBlob(r, type));
+  if (type.startsWith('video')) {
+    const m = new MediaRecorder(c.captureStream(20), {mimeType: type}), parts = [];
+    m.ondataavailable = e => parts.push(e.data);
+    m.start();
+    for (let n = 0; n < 30; n++) { draw(n); await wait(40); }
+    await new Promise(r => { m.onstop = r; m.stop(); });
+    blob = new Blob(parts);
+  }
+  return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+})('%s')"""
 OPEN = {"Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "ETag"}
 
 
@@ -88,6 +105,58 @@ class PageToComputer(T.Talks):
         page.press("Nightly timer")
         self.answered(page, "nightly is off.")
         self.assertFalse(self.state()["constellations"][0]["on"])
+
+    def test_a_report_with_each_medium_and_a_question_about_a_moment(self):
+        from pulsar_core.bridge import show
+        page, folder = self.signed(), self.work / ".pulsar-run/show"
+        made = {kind: page.js(DRAW % kind) for kind in ("video/webm", "image/png", "image/webp")}
+        folder.mkdir(parents=True)
+        items = ((7, {"kind": "video", "file": "video/webm"}), (8, {"kind": "compare", "before": "image/png", "after": "image/webp"}), (9, {"kind": "image", "file": "image/webp"}),
+                 (10, {"kind": "chart", "chart": {"type": "bar", "unit": "s", "x": ["old", "new"], "series": [{"name": "time", "values": [4.0, 1.5]}]}}),
+                 (5, {"kind": "image", "file": "image/png"}))
+        for n, (task, medium) in enumerate(items):  # as `pulsar show` leaves it, then the runner's own check
+            for key, kind in medium.items():
+                if key != "chart" and kind in made:
+                    data = T.base64.b64decode(made[kind])
+                    medium[key] = show.checked(data, kind)
+                    (folder / medium[key]).write_bytes(data)
+            item = dict({"task": task, "title": f"Result {task}", "text": f"You see number {task}."}, **medium)
+            (folder / f"{10**15 + n}-{show.id_of(item)}.json").write_text(json.dumps(item))
+        asked = show.attach(self.work, 5)
+        self.assertEqual(show.collect("demo", self.work, "nightly"), (5, []))
+        now = T.dt.datetime.now(T.dt.timezone.utc).isoformat(timespec="seconds")
+        done = T.pull(30, T.BOT, ref="agents/pulsar/builder/issue-7", state="closed", merged_at=now, title="feat: x",
+                      body="Fixes #7: x\n\nFor the person: The boat moves with the water.")
+        issues = [T.issue(5, T.OWNER, labels=[{"name": "ready-for-human"}], updated_at=now),
+                  *[T.issue(n, T.BOT, labels=[{"name": "in-progress"}], updated_at=now) for n in (8, 9, 10)]]
+        question = T.comment(T.BOT, T.question(best=0).replace("pulsar-ask {", f'pulsar-ask {{"media": "{asked}", '), "01:00")
+        world = {f"{T.R}/issues": issues, f"{T.R}/pulls": [done], f"{T.R}/pulls/30": done}
+        self.world([question], **world, **{f"{T.R}/issues/30/comments": []})
+        self.look(force=True)
+        page.says("May I add a package?")
+        page.wait("document.querySelector('.one .med img')?.naturalWidth === 64")
+        page.js("location.hash = 'report'")
+        for words in ("The boat moves with the water.", "One change merged. One task waits for you. Three tasks in progress.", "Result 8", "You see number 10."):
+            page.says(words)
+        page.wait("document.querySelector('video')?.videoWidth === 64")
+        for wanted in ("img[alt^='Before: Result 8']", "img[alt^='After: Result 8']", "img[alt^='Result 9']"):
+            page.js(f'document.querySelector("{wanted}").scrollIntoView()')
+            page.wait(f'document.querySelector("{wanted}").naturalWidth === 64')
+        self.assertTrue(page.js("!!document.querySelector('.cw svg')"))
+        self.assertNotIn("did not load", page.js("[...document.querySelectorAll('.med')].filter(e => e.dataset.state !== 'here').map(e => e.innerText).join()"))
+        page.js("document.querySelector('video').scrollIntoView()")
+        page.wait("document.querySelector('video').currentTime > .2")
+        page.press("Ask about it: X")
+        page.type("#answer", "Is this too fast?")
+        page.press("Send")
+        self.answered(page, "Your question is on #30.")
+        body = json.loads(self.calls(f"POST {T.R}/issues/30/comments")[0].split(" ", 2)[2])["body"]
+        self.assertRegex(body, r"^Question: At \d+\.\d s: Is this too fast\?\n")
+        self.world([question], **world, **{f"{T.R}/issues/30/comments": [
+            T.comment(T.OWNER, body, "01:00"), T.comment(T.BOT, "**planner** · nightly 2026-12-22 02:00 · x\n\nNo.\n\n" + T.reply_block("No. It is as fast as the water."), "02:00")]})
+        self.look(force=True)
+        page.says("No. It is as fast as the water.")
+        self.assertEqual(page.errors, [])
 
     def test_a_talk_from_the_wish_to_the_milestone(self):
         self.says(T.ASK, T.DRAFT)

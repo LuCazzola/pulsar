@@ -90,7 +90,7 @@ def merge_ask(base, listed, declined, policy):
     context = [f"The agents finished {count} change{'s' * (count != 1)} since your last merge into {main}." if count else
                f"The agents' branch has {pull.get('commits') or 0} commits in {pull.get('changed_files') or 0} files that {main} does not have."]
     if changes:
-        names = [(report.in_a_line(p) or plain_text(p["title"])).rstrip(".") for p in changes]
+        names = [(report.in_a_line(p) or report.title_of(p)).rstrip(".") for p in changes]
         shown = []
         while names and sum(len(n.split()) for n in shown) + len(names[0].split()) <= 70:
             shown.append(names.pop(0))

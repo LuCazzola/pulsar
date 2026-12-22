@@ -46,15 +46,21 @@ def in_a_line(pull):
     return cut(plain_text(person_line(pull.get("body"))), 200)
 
 
+def title_of(thing):
+    """The title of an issue or a pull request, without the mark of a kind of commit (`fix(x): `)."""
+    title = re.sub(r"^(feat|fix|docs|refactor|perf|tests?|build|ci|chore|style|revert)(\([^)]*\))?!?: *(?=\S)", "", plain_text(thing.get("title") or ""))
+    return cut(title[:1].upper() + title[1:], 160)
+
+
 def of_pull(pull, state):
     agent = re.match(r"agents/pulsar/([\w-]+)/", pull["head"]["ref"])
-    return {"id": f"pull-{pull['number']}", "number": pull["number"], "issue": fixes(pull), "title": cut(plain_text(pull.get("title") or ""), 160),
+    return {"id": f"pull-{pull['number']}", "number": pull["number"], "issue": fixes(pull), "title": title_of(pull),
             "text": in_a_line(pull), "state": state, "when": pull.get("merged_at") or pull.get("updated_at") or "", "url": pull.get("html_url") or "",
             "agent": agent.group(1) if agent else "", "by": "", "say": []}
 
 
 def of_issue(issue, state, by):
-    return {"id": f"issue-{issue['number']}", "number": issue["number"], "issue": issue["number"], "title": cut(plain_text(issue["title"]), 160), "text": "",
+    return {"id": f"issue-{issue['number']}", "number": issue["number"], "issue": issue["number"], "title": title_of(issue), "text": "",
             "state": state, "when": issue.get("updated_at") or "", "url": issue.get("html_url") or "", "agent": "", "by": by, "say": []}
 
 

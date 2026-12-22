@@ -91,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def answer(self, code, data):
-        body = json.dumps(data).encode()
+        body = data if isinstance(data, bytes) else json.dumps(data).encode()
         tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
         if code == 200 and self.headers.get("If-None-Match") == tag:
             self.send_response(304)
@@ -128,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
             return 200, {"tree": [{"path": p} for p in git("ls-tree", "-r", "--name-only", "refs/heads/main").splitlines()]}
         if path.startswith(f"{STATE_REPO}/contents/") and self.command == "GET":  # as the page asks for it: the file itself
             file = subprocess.run(["git", "-C", str(STATE), "show", f"refs/heads/main:{path.removeprefix(f'{STATE_REPO}/contents/')}"], capture_output=True)
-            return (404, {"message": "Not Found"}) if file.returncode else (200, json.loads(file.stdout))
+            return (404, {"message": "Not Found"}) if file.returncode else (200, file.stdout if "/media/" in path else json.loads(file.stdout))
         if path.startswith(f"{STATE_REPO}/contents/") and self.command == "PUT":
             return 201, {"commit": {"sha": put_file(user, path.removeprefix(f"{STATE_REPO}/contents/"), data)}}
         return 404, {"message": "Not Found"}

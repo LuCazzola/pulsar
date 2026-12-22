@@ -422,6 +422,11 @@ def question(**ask):
         {"kind": "yes-no", "title": "May I add a package?", "context": CONTEXT, "options": EFFECTS}, **ask)))
 
 
+def reply_block(text):
+    from pulsar_core.bridge.about import block
+    return block("reply", {"text": text})
+
+
 class Answers(Bridge):
     def test_a_question_shows_until_a_trusted_person_answers(self):
         ask = question(best=0)

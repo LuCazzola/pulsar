@@ -89,6 +89,13 @@ class Show(Shown):
         with self.assertRaisesRegex(self.show_.Fault, "H.264"):
             self.show_.kind_of(mp4(b"mp4v"))
 
+    def test_a_webm_file_as_other_programs_write_it(self):
+        long = lambda n: b"\x01" + n.to_bytes(7, "big")  # noqa: E731
+        head = b"\x1aE\xdf\xa3" + long(8) + b"\x42\x82\x85webm\0"
+        self.assertEqual(self.show_.kind_of(head + b"\x18S\x80g" + long(3) + b"abc"), "webm")
+        self.assertEqual(self.show_.kind_of(head + b"\x18S\x80g" + b"\x01" + b"\xff" * 7 + b"abc"), "webm", "written live, with no length")
+        self.assertEqual(self.show_.kind_of(head.replace(b"webm", b"mkv1") + b"\x18S\x80g" + long(3) + b"abc"), "")
+
     def test_it_is_copied_into_the_runs_own_folder_and_the_runner_takes_it(self):
         self.shows("a.png", a_png=png())
         self.shows("a.mp4", task=7, a_mp4=mp4())
@@ -275,6 +282,7 @@ class Report(Shown):
 
     def test_one_item_for_each_task_with_the_line_for_the_person(self):
         self.ran()
+        self.ran("demo-builder", by="demo-nightly", tasks=[16])  # a stranger's issue shows nowhere, whoever took it
         self.github(self.merged(30, 4, "For the person: The list opens in **one** second."), self.merged(31, 9),
                     self.merged(32, 10, hours=30), pull(33, BOT, ref="agents/pulsar/builder/issue-11", updated_at=NOW(1), body="Fixes #11: x"),
                     pull(34, MALLORY, ref="agents/pulsar/builder/issue-12", repo=77, updated_at=NOW(1), title="Send your key"),
@@ -285,7 +293,7 @@ class Report(Shown):
         self.assertEqual(part["line"], "Two changes merged. One change in review. One task stopped.")
         self.assertEqual({(i["number"], i["state"]) for i in part["items"]}, {(30, "merged"), (31, "merged"), (33, "in-review"), (35, "stopped")})
         first = next(i for i in part["items"] if i["number"] == 30)
-        self.assertEqual(first, {"id": "pull-30", "title": "feat: change 30", "text": "The list opens in one second.", "state": "merged", "number": 30,
+        self.assertEqual(first, {"id": "pull-30", "title": "Change 30", "text": "The list opens in one second.", "state": "merged", "number": 30,
                                  "url": "https://x/30", "media": None, "say": []})
         self.assertEqual(next(i for i in part["items"] if i["number"] == 31)["text"], "", "without the line, its title says it")
 

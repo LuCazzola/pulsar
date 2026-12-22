@@ -73,7 +73,7 @@ def webm(data):
         value = int.from_bytes(data[at:at + length], "big") & ((1 << 7 * length) - 1)
         return at + length, None if value == (1 << 7 * length) - 1 else value
     at, long = size(4)
-    if long is None or b"\x42\x82\x84webm" not in data[at:at + long] or data[at + long:at + long + 4] != b"\x18S\x80g":
+    if long is None or not re.search(rb"\x42\x82[\x84-\x88]webm", data[at:at + long]) or data[at + long:at + long + 4] != b"\x18S\x80g":
         return False
     at, long = size(at + long + 4)
     return long is None or at + long == len(data)  # a stream that was written live names no length

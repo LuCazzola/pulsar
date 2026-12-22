@@ -152,7 +152,7 @@ def read_ask(body):
     media = ask.pop("media", "") if isinstance(ask, dict) else ""
     if not ask or ask_faults(ask):
         return None
-    return dict(clean(ask), **({"media": media} if isinstance(media, str) and re.fullmatch(r"[0-9a-f]{16}", media) else {}))
+    return dict(clean(ask), **({"media": media} if isinstance(media, str) and media else {}))
 
 
 def prose(text):
