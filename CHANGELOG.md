@@ -18,6 +18,7 @@ Setup is a program now, and asks for one yes.
 
 **Changed**
 
+- `/pulsar:milestone` interviews until no decision is open. The next question comes from your last answer. It looks up the facts itself, and still asks one question in each message.
 - `pulsar sync` makes the first timers of a repository only when every gate of the setup passed on this computer. An install with timers here, or with files from before 0.1.11, goes on as it was. A second computer runs `pulsar setup` once.
 - The home folder is hidden from the sandbox on private repositories too, in a new setup.
 - Setup makes no page for the phone. A replacement comes later. A page that exists goes on working.

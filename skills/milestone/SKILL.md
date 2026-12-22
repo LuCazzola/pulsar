@@ -25,14 +25,17 @@ A fact you can look up is never a question. With a number as the request, read t
 
 ## 2. Interview
 
-**One question in each message.** Take the first line of the table that is not settled, ask its one question, and wait for the answer. Never send a list of questions, and never the table itself.
+Interview the person relentlessly, until you both mean the same thing. See the milestone as a **tree**: each decision opens the decisions that hang off it. Follow one branch to its end, then take the next.
+
+**One question in each message.** Ask the question that the most other open decisions depend on, and wait for the answer. Never send a list of questions, and never the table itself.
 
 - Ask with the question dialog (the tool `AskUserQuestion`) when this session has it: one question for each call, two to four answers, your recommended one first and marked as such. Without it, write the question, then your recommended answer on a line of its own that "yes" accepts.
 - A message holds the question, the reason in one sentence when it is not plain, and nothing else. At most 60 words. No summary of what is settled so far.
-- Start with the outcome. An answer often settles more than one line: check the table after each, and skip what is settled.
-- Decide small things yourself, and show them in step 4. Most milestones need three to six questions.
+- Start with the outcome. After each answer, look at the tree again: what did it settle, and what did it open? The next question comes from the answer, not from a fixed list.
+- Facts are yours to find: read the code, never ask. Decisions are the person's: never take one in silence.
+- There is no target number of questions. The person may say "decide the rest": then you decide, and show each decision in step 4.
 
-The interview is done when each line of this table is settled:
+The interview is done when no branch is open, nothing is assumed in silence, and each line of this table is settled:
 
 | Settled | Test |
 |---|---|
