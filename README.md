@@ -479,6 +479,8 @@ python3 tests/test_compare.py
 python3 tests/test_package.py
 python3 tests/test_connectors.py
 python3 tests/test_guard_text.py
+python3 tests/test_bridge.py
+python3 tests/test_report.py
 claude plugin validate .
 ```
 
