@@ -1,6 +1,8 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+@AGENTS.md
+
+The principles above come first. This file has the rest: names, commands and architecture.
 
 ## Project
 
