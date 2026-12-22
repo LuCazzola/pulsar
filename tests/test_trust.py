@@ -438,7 +438,8 @@ class Outside(Fake):
                        env=dict(self.env, PULSAR_CAN="code", CLAUDE_PROJECT_DIR=str(self.work)))
         from importlib.machinery import SourceFileLoader
         guard = SourceFileLoader("guard", str(ROOT / "templates/pulsar/hooks/guard.py")).load_module()
-        self.assertEqual(guard.git(str(self.work / ".pulsar-run/x"), "status", "--porcelain", "a"), "M a")
+        self.assertEqual(guard.git(str(self.work / ".pulsar-run/x"), "log", "-1", "--format=%s"), "x")
+        guard.git(str(self.work / ".pulsar-run/x"), "status")  # plain git starts the trap here
         self.assertFalse(self.ran.exists(), self.ran.exists() and self.ran.read_text())
 
     def test_a_second_working_tree_is_read_too(self):
