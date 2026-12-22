@@ -9,6 +9,7 @@ Software now holds what only text held before: who wrote a text, what a pull req
 **New**
 
 - `pulsar milestone create|edit <file>` writes a milestone. It refuses one with no outcome, no "Done when" or no scope, and names each gap. The due date goes out at noon, so GitHub keeps the day.
+- `/pulsar:milestone` asks one short question in each message, with a recommended answer. It uses the question dialog when the session has it. Before, it sent every question at once.
 - `pulsar record <n>` posts an agent's comment from its fields, with the header line.
 - The hook `session-guard` also holds these rules. Each refusal says how to do it right.
   - A pull request of an agent has the section "Before and after", or a line `No effect claimed: <why>`.

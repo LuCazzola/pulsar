@@ -25,7 +25,12 @@ A fact you can look up is never a question. With a number as the request, read t
 
 ## 2. Interview
 
-Ask in rounds. A round holds every question you can ask now without guessing an answer you have not heard. Number the questions, give each your recommended answer, and word it so that "yes" accepts the recommendation. Then wait. The answers open the next round.
+**One question in each message.** Take the first line of the table that is not settled, ask its one question, and wait for the answer. Never send a list of questions, and never the table itself.
+
+- Ask with the question dialog (the tool `AskUserQuestion`) when this session has it: one question for each call, two to four answers, your recommended one first and marked as such. Without it, write the question, then your recommended answer on a line of its own that "yes" accepts.
+- A message holds the question, the reason in one sentence when it is not plain, and nothing else. At most 60 words. No summary of what is settled so far.
+- Start with the outcome. An answer often settles more than one line: check the table after each, and skip what is settled.
+- Decide small things yourself, and show them in step 4. Most milestones need three to six questions.
 
 The interview is done when each line of this table is settled:
 
@@ -39,7 +44,7 @@ The interview is done when each line of this table is settled:
 | **Limits** | What must not change: a public interface, a file format, a dependency, a performance bound. |
 | **Order** | What must exist first, and a due date. The agents work the milestones by due date, earliest first. |
 
-Push on a vague answer. "Make login better" has no evidence; ask what a user can do afterwards that they cannot do now. Where the user has no opinion, decide, say what you decided, and write it down as a decision: a recorded choice costs nothing, an open one costs a night.
+Push back on a vague answer before you go on. "Make login better" has no evidence: ask what a user can do afterwards that they cannot do now. "It should be fast" has no number: ask for one, or propose it. When two answers contradict each other, say so and ask which one holds. Where the user has no opinion, decide, say what you decided, and write it down as a decision: a recorded choice costs nothing, an open one costs a night.
 
 ## 3. Check the size
 
@@ -53,9 +58,12 @@ Tell the user the count. It is the cost: a milestone of ten behaviours is about 
 
 ## 4. Write it and show it
 
-The title is the outcome in a few words. The description follows this shape:
+Write it to a file outside the repository's tracked files, such as `/tmp/milestone.md`. The first line is the title, the outcome in a few words. The second is the due date; leave the line out for none. The description follows:
 
 ```markdown
+# <the outcome in a few words>
+Due: <YYYY-MM-DD>
+
 <Outcome: one sentence.>
 
 ## Done when
@@ -74,16 +82,16 @@ The title is the outcome in a few words. The description follows this shape:
 - <what must not change>
 ```
 
-Leave out a section that has nothing in it. Show the user the title, the description and the due date, and create nothing until they say yes.
+Leave out "Out of scope", "Decisions" or "Limits" when it has nothing in it. Run `pulsar milestone create <file> --check`: it names each gap, and you close it with one more question. Then show the user the title, the outcome, the evidence, the number of tasks and the due date, in ten lines at most, and offer the full text. Create nothing until they say yes.
 
 ## 5. Create it
 
 ```bash
-gh api "repos/{owner}/{repo}/milestones" -f title="<title>" -f description="<description>" -f due_on="<YYYY-MM-DD>T12:00:00Z"
+pulsar milestone create <file>
 ```
 
-Send noon, never midnight: GitHub stores `T00:00:00Z` as the day before.
+It refuses a milestone with no outcome, no "Done when" or no scope, and sends the due date so that GitHub keeps the day. Never create or edit one with `gh api`: nothing checks it then.
 
-To edit, send the same fields with `-X PATCH` to `repos/{owner}/{repo}/milestones/<number>`. An edit to a milestone the agents already work on does not change its existing issues: say so, and name the open issues that the edit makes wrong.
+To edit, run `pulsar milestone edit <number> <file>` with the whole new text. Without the line `Due:` the date stays, and `Due: none` removes it. An edit to a milestone the agents already work on does not change its existing issues: say so, and name the open issues that the edit makes wrong.
 
 Then say when work starts: the next run of a constellation with a planner (`pulsar list` shows it), or now with `/pulsar:restless`.
