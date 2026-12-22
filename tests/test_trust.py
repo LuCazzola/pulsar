@@ -696,6 +696,7 @@ class Status(Installed):
 
     def setUp(self):
         super().setUp()
+        (Path(self.env["PULSAR_CONFIG"]) / "demo.toml").unlink(missing_ok=True)
         self.agents()
         self.config(self.CONFIG + "[sandbox]\nverified = true\n")
         self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
@@ -728,11 +729,12 @@ class Status(Installed):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.tool("set", "nightly.enabled", "off")
         self.tool("set", "builder.max_tasks", "1")
-        self.assertEqual(self.tool("set").stdout, 'builder.max_tasks = 1\nbuilder.model = "opus"\nnightly.enabled = false\n')
+        self.assertEqual(self.tool("set").stdout, 'nightly.enabled = false  (the repository: true)\nnightly.builder.model = "opus"  (the repository: "sonnet")\n'
+                         'nightly.builder.max_tasks = 1  (the repository: 3)\n')
         now = self.pulsar.load_routine("demo-builder")
         self.assertEqual((now["model"], now["max_tasks"], now["effort"]), ("opus", 1, "high"))
         self.assertFalse(self.pulsar.load_routine("demo-nightly")["enabled"])
-        self.assertIn('builder.model: "opus" (the repository: "sonnet")', self.tool("status", "demo").stdout)
+        self.assertIn('nightly.builder.model: "opus" (the repository: "sonnet")', self.tool("status", "demo").stdout)
         self.tool("enable", "demo-nightly")
         self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
         self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"], "enable is not undone by the file")
@@ -744,17 +746,60 @@ class Status(Installed):
         self.addCleanup(path.unlink, missing_ok=True)
         for args, word in ((("builder.can", "review"), "`can` cannot be set"), (("nightly.target", "main"), "`target` cannot be set"),
                            (("builder.effort", "huge"), "`effort` is one of"), (("nightly.schedule", "sometimes"), "not a systemd calendar"),
-                           (("builder.max_tasks", "0"), "1 or more"), (("other.model", "opus"), "is no agent or constellation")):
+                           (("builder.max_tasks", "0"), "1 or more"), (("other.model", "opus"), "is no setting"),
+                           (("nightly.builder.can", "plan"), "`can` cannot be set"), (("nightly.other.model", "opus"), "does not run an agent"),
+                           (("builder.method", "lion"), "there is no method 'lion'")):
             done = self.tool("set", *args)
             self.assertNotEqual(done.returncode, 0, args)
             self.assertIn(word, done.stderr)
             self.assertFalse(path.exists() and args[1] in path.read_text(), args)
         self.assertIn("the owner's", self.tool("set", "builder.model", "opus", PULSAR_CAN="code").stderr)
-        for text in ('[review]\nscope = "all"', '[trust]\npeople = ["mallory"]', '[sandbox]\nbash_sandbox = false', '[agents.builder]\ncan = "plan"'):
+        for text in ('[review]\nscope = "all"', '[trust]\npeople = ["mallory"]', '[sandbox]\nbash_sandbox = false', '[agents.builder]\ncan = "plan"',
+                     '[constellations.nightly.agents.builder]\nprotect = []'):
             path.write_text(text)
             with self.assertRaises(SystemExit) as stop:
                 self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
             self.assertIn("cannot be set on one machine", str(stop.exception.code))
+
+    def test_one_agent_differs_between_two_constellations(self):
+        here = self.checkout / ".skills/pulsar"
+        (here / "methods").mkdir()
+        (here / "methods/lion.md").write_text("x")
+        (here / "methods/owl.md").write_text("x")
+        (here / "constellations/weekly.toml").write_text('agents = ["builder:owl"]\ntarget = "main"\n')
+        self.config(self.CONFIG + "[sandbox]\nverified = true\n")
+        for setting, value in (("builder.model", "haiku"), ("nightly.builder.model", "opus"), ("nightly.builder.method", "lion")):
+            done = self.tool("set", setting, value)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        p, ran = self.pulsar, []
+        for name, stand_in in (("publish_state", lambda repo: ""), ("open_collection_pulls", lambda repo: None), ("merge_approved", lambda r: [])):
+            self.addCleanup(setattr, p, name, getattr(p, name))
+            setattr(p, name, stand_in)
+        def do_run(step, **_):
+            ran.append((step["model"], step.get("method"), step["effort"]))
+            if len(ran) == 1:  # while the pass goes on, the owner changes its mind
+                self.tool("set", "weekly.builder.effort", "low")
+                self.tool("set", "nightly.builder.model", "--unset")
+            return {"outcome": "success", "summary": "worked"}
+        self.addCleanup(setattr, p, "do_run", p.do_run)
+        p.do_run = do_run
+        nightly = dict(p.load_routine("demo-nightly"), agents=["builder", "builder"])
+        p.run_pass(nightly)
+        p.run_pass(p.load_routine("demo-weekly"))
+        self.assertEqual(ran, [("opus", "lion", "high"), ("haiku", "lion", "high"), ("haiku", "owl", "low")])
+        self.tool("set", "builder.model", "--unset")
+        self.assertEqual(p.in_constellation(p.members(nightly)[0], "nightly")["model"], "sonnet", "the repository's value is back")
+
+    def test_another_program_gets_one_json_object_and_an_exit_code(self):
+        done = self.tool("set", "nightly.schedule", "Tue 03:00", "--json")
+        self.assertEqual((done.returncode, json.loads(done.stdout)),
+                         (0, {"ok": True, "repo": "demo", "setting": "nightly.schedule", "value": "Tue 03:00", "repository": "Mon 01:00", "from": "constellation"}))
+        self.assertIn("OnCalendar=Tue 03:00", (Path(self.env["PULSAR_UNIT_DIR"]) / "pulsar-demo-nightly.timer").read_text())
+        done = self.tool("set", "nightly.schedule", "sometimes", "--json")
+        self.assertEqual((done.returncode, json.loads(done.stdout)["ok"]), (1, False))
+        self.assertIn("not a systemd calendar", json.loads(done.stdout)["error"])
+        listed = {s["setting"]: s for s in json.loads(self.tool("set", "--json").stdout)["settings"]}
+        self.assertEqual((listed["nightly.schedule"]["value"], listed["nightly.builder.model"]["from"]), ("Tue 03:00", "repository"))
 
     def test_a_line_is_changed_and_the_others_stay(self):
         edit = self.pulsar.edit_toml

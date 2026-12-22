@@ -24,8 +24,9 @@ Commands:
   pulls                   list the open pull requests and whose each one is
   record <n>              post a session's comment on an issue or pull request, header line included
   milestone create|edit   write a milestone from a file, refused while something is missing in it
-  set <name>.<key> <value>  change a setting on this machine only, e.g. `set builder.model opus` (--unset: the
-                          repository's value again; nothing: list them)
+  set <setting> <value>   change a setting on this machine only: `set nightly.enabled off`, `set nightly.builder.model
+                          opus` (in that constellation), `set builder.model opus` (in all). --unset takes the
+                          repository's value again; no argument lists them; --json is for another program
   status [repo]           the settings the agents run with, and those that wait in an open pull request
   waiting [repo]          list the pull requests that wait for a review or for the owner
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
@@ -2066,8 +2067,9 @@ def cmd_sync(args):
 # What `~/.config/pulsar/<repo>.toml` may change, for this machine alone. Everything else, and every
 # rule that keeps the agents safe (review, protected paths, sandbox, trusted people, what a role may
 # do), is the repository's: it changes through a pull request that people can see.
-LOCAL_KEYS = {"agents": ("model", "effort", "max_minutes", "max_tasks"),
-              "constellations": ("schedule", "enabled", "max_rounds", "runs", "prefer")}
+# [agents.<name>] holds everywhere; [constellations.<name>.agents.<name>] in that constellation only, and wins.
+AGENT_KEYS = ("model", "effort", "method", "max_minutes", "max_tasks")
+CONSTELLATION_KEYS = ("schedule", "enabled", "max_rounds", "runs", "prefer")
 
 
 def local_file(repo):
@@ -2075,30 +2077,45 @@ def local_file(repo):
 
 
 def local_settings(repo):
-    """{"agents": {name: {key: value}}, "constellations": ...} of this machine's file. A key it
-    may not hold, or a wrong value, stops here: a setting that is silently ignored misleads."""
+    """{"agents": {name: {key: value}}, "constellations": {name: {key: value, "agents": {...}}}} of
+    this machine's file. A key it may not hold, or a wrong value, stops here: a setting that is
+    silently ignored misleads."""
     path = local_file(repo)
     if not path.is_file():
-        return {kind: {} for kind in LOCAL_KEYS}
+        return {"agents": {}, "constellations": {}}
     try:
         given = tomllib.loads(path.read_text())
     except tomllib.TOMLDecodeError as error:
         die(f"{path} is not valid TOML: {error}")
-    for kind, tables in given.items():
-        if kind not in LOCAL_KEYS or not isinstance(tables, dict) or not all(isinstance(t, dict) for t in tables.values()):
+
+    def tables(where, found):
+        if not isinstance(found, dict) or not all(isinstance(t, dict) for t in found.values()):
+            die(f"{path}: `{where}` holds one table for each name, such as [{where}.<name>]")
+        return {slug(name): table for name, table in found.items()}
+
+    def check(where, keys, table):
+        for key, value in table.items():
+            problem = local_problem(keys, key, value)
+            if problem:
+                die(f"{path}: [{where}] {problem}")
+    for kind in given:
+        if kind not in ("agents", "constellations"):
             die(f"{path}: `{kind}` cannot be set on one machine. It holds [agents.<name>] and [constellations.<name>] only; "
                 "any other setting is the repository's, in .skills/pulsar/")
-        for name, table in tables.items():
-            for key, value in table.items():
-                problem = local_problem(kind, key, value)
-                if problem:
-                    die(f"{path}: [{kind}.{name}] {problem}")
-    return {kind: given.get(kind, {}) for kind in LOCAL_KEYS}
+    out = {kind: tables(kind, given.get(kind, {})) for kind in ("agents", "constellations")}
+    for name, table in out["agents"].items():
+        check(f"agents.{name}", AGENT_KEYS, table)
+    for name, table in out["constellations"].items():
+        check(f"constellations.{name}", CONSTELLATION_KEYS, {k: v for k, v in table.items() if k != "agents"})
+        table["agents"] = tables(f"constellations.{name}.agents", table.get("agents", {}))
+        for agent, own in table["agents"].items():
+            check(f"constellations.{name}.agents.{agent}", AGENT_KEYS, own)
+    return out
 
 
-def local_problem(kind, key, value):
-    if key not in LOCAL_KEYS[kind]:
-        return f"`{key}` cannot be set on one machine, only {', '.join(LOCAL_KEYS[kind])}; change the file in .skills/pulsar/ instead"
+def local_problem(keys, key, value):
+    if key not in keys:
+        return f"`{key}` cannot be set on one machine, only {', '.join(keys)}; change the file in .skills/pulsar/ instead"
     if key in ("max_minutes", "max_tasks", "max_rounds", "runs"):
         good, what = type(value) is int and value >= 1, "a whole number, 1 or more"
     elif key == "enabled":
@@ -2107,6 +2124,8 @@ def local_problem(kind, key, value):
         good, what = isinstance(value, list) and all(isinstance(v, str) for v in value), "a list of milestone titles"
     elif key == "effort":
         good, what = value in EFFORTS, "one of " + ", ".join(EFFORTS)
+    elif key == "method":
+        good, what = isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][\w-]*", value), "the name of a file in .skills/pulsar/methods/, without `.md`"
     elif key == "model":
         good, what = isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][\w.:/\[\]-]*", value), "a model's name, such as opus"
     else:
@@ -2114,25 +2133,85 @@ def local_problem(kind, key, value):
     return "" if good else f"`{key}` is {what}, not {json.dumps(value, default=str)}"
 
 
-def apply_local(repo, wanted, zoned):
+def apply_local(repo, wanted, zoned, methods):
     """Put this machine's settings over the repository's, and keep the repository's value of each
-    in `local`, so `pulsar status` can show both."""
-    for kind, tables in local_settings(repo).items():
-        for name, table in tables.items():
-            routine = wanted.get(f"{repo}-{slug(name)}")
-            if routine is None or ("agent" in routine) != (kind == "agents"):
-                print(f"note: {local_file(repo)} sets [{kind}.{name}], and the repository has no such name")
-                continue
-            routine["local"] = {}
-            for key, value in table.items():
-                if key == "max_rounds" and not routine["loop"]:
-                    print(f"note: {name}.max_rounds has no effect: the constellation has no `loop`")
-                    continue
-                if key == "schedule" and value:
-                    value = zoned(value)
-                    check_schedule(value)
-                routine["local"][key] = routine.get(key, True)
-                routine[key] = value
+    in `local`. What an agent has in one constellation only is put on at each session (`in_constellation`)."""
+    given, prefix = local_settings(repo), f"{repo}-"
+
+    def known(name, kind):
+        routine = wanted.get(prefix + name)
+        if routine is not None and kind in routine:
+            return routine
+        print(f"note: {local_file(repo)} sets the {kind} '{name}', and the repository has none of that name")
+        return None
+
+    def check_method(table):
+        if table.get("method", methods[0] if methods else "") not in methods and "method" in table:
+            die(f"there is no method '{table['method']}' in .skills/pulsar/methods/, only {', '.join(methods) or 'none'}")
+    for name, table in given["agents"].items():
+        check_method(table)
+        put_over(known(name, "agent"), table)
+    for name, table in given["constellations"].items():
+        routine = known(name, "constellation")
+        for agent, own in table.pop("agents").items():
+            check_method(own)
+            if routine and agent not in [slug(m.split(":")[0]) for m in routine["agents"]]:
+                print(f"note: {local_file(repo)} sets '{agent}' for '{name}', which does not run it")
+        if table.get("schedule"):
+            table["schedule"] = zoned(table["schedule"])
+            check_schedule(table["schedule"])
+        if routine and "max_rounds" in table and not routine["loop"]:
+            print(f"note: {name}.max_rounds has no effect: the constellation has no `loop`")
+            del table["max_rounds"]
+        put_over(routine, table)
+
+
+def put_over(routine, table):
+    if routine is not None and table:
+        routine["local"] = {key: routine.get(key, True if key == "enabled" else "") for key in table}
+        routine.update(table)
+
+
+def in_constellation(step, constellation):
+    """An agent as this constellation runs it now. The file is read at each session, so a change
+    holds from the next session on, also in a run that is going on. The more exact place wins:
+    the agent in this constellation, then the agent, then the repository."""
+    try:
+        given = local_settings(step["repo"])
+    except SystemExit as stop:
+        print(f"note: {stop.code}; the settings of the last sync stay", flush=True)
+        return step
+    name = slug(step["agent"])
+    here = given["constellations"].get(slug(constellation or ""), {}).get("agents", {}).get(name, {})
+    everywhere = given["agents"].get(name, {})
+    # `local` has the repository's values. A method that the constellation's file names is the repository's too.
+    repository = {**step.get("local", {}), **({"method": step["method"]} if step.get("named_method") else {})}
+    return {**step, **repository, **everywhere, **here}
+
+
+def settings_list(repo):
+    """Every setting that `pulsar set` can change: its value now, the repository's, and where the
+    value is from ("repository", "agent" or "constellation", the last two on this machine)."""
+    routines, out = all_routines(repo), []
+    given = local_settings(repo)
+    for routine in routines:
+        if not routine.get("constellation"):
+            continue
+        name, before = slug(routine["constellation"]), routine.get("local", {})
+        for key in CONSTELLATION_KEYS:
+            value = routine.get(key, True if key == "enabled" else None)
+            out.append({"setting": f"{name}.{key}", "value": value, "repository": before.get(key, value),
+                        "from": "constellation" if key in before else "repository"})
+        for step in members(routine):
+            agent, now = slug(step["agent"]), in_constellation(step, routine["constellation"])
+            own = given["constellations"].get(name, {}).get("agents", {}).get(agent, {})
+            for key in AGENT_KEYS:
+                source = "constellation" if key in own else "agent" if key in given["agents"].get(agent, {}) else "repository"
+                theirs = step[key] if key == "method" and step.get("named_method") else step.get("local", {}).get(key, step.get(key))
+                line = {"setting": f"{name}.{agent}.{key}", "value": now.get(key), "repository": theirs, "from": source}
+                if line not in out:
+                    out.append(line)
+    return out
 
 
 def edit_toml(text, table, key, value):
@@ -2153,56 +2232,95 @@ def edit_toml(text, table, key, value):
     return "\n".join(lines) + "\n"
 
 
+def write_whole(path, text):
+    """Replace a file in one step: a session may read it at any moment."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_text(text)
+    part.replace(path)
+
+
 def change_local(repo, table, key, value):
     """Change one line of this machine's file. Returns the text it had."""
     path = local_file(repo)
     before = path.read_text() if path.is_file() else ""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(edit_toml(before or "# Settings of pulsar for this machine only. `pulsar set` writes them; by hand is fine too.\n", table, key, value))
+    write_whole(path, edit_toml(before or "# Settings of pulsar for this machine only. `pulsar set` writes them; by hand is fine too.\n", table, key, value))
     return before
 
 
 def cmd_set(args):
-    """A setting for this machine, with no commit: tried at once, and dropped as easily."""
+    """A setting for this machine, with no commit: tried at once, and dropped as easily. With
+    --json another program can call it: one JSON object on stdout, exit code 0 or 1."""
+    import contextlib
+    if not args.json:
+        return set_local(args)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            answer = dict(ok=True, **set_local(args))
+    except SystemExit as stop:
+        answer = {"ok": False, "error": str(stop.code).removeprefix("pulsar: ")}
+    print(json.dumps(answer, ensure_ascii=False))
+    sys.exit(0 if answer["ok"] else 1)
+
+
+def set_local(args):
     if os.environ.get("PULSAR_CAN"):
         die("settings are the owner's; an agent session changes none")
     repo = args.repo or repo_here()
     routines = {r["id"]: r for r in all_routines(repo) if r.get("agent") or r.get("constellation")}
+    if not routines:
+        die(f"no routines for '{repo}'")
     if not args.setting:
-        found = [f"{name}.{key} = {json.dumps(value, ensure_ascii=False)}" for tables in local_settings(repo).values()
-                 for name, table in tables.items() for key, value in table.items()]
-        print("\n".join(found) if found else f"nothing is set on this machine; {repo} runs with the repository's settings")
-        return
-    name, _, key = args.setting.partition(".")
+        found = settings_list(repo)
+        changed = [f"{s['setting']} = {json.dumps(s['value'], ensure_ascii=False)}  (the repository: "
+                   f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in found if s["from"] != "repository"]
+        print("\n".join(changed) if changed else f"nothing is set on this machine; {repo} runs with the repository's settings")
+        return {"repo": repo, "settings": found}
+    name, *middle, key = args.setting.split(".")
     routine = routines.get(f"{repo}-{slug(name)}")
-    if routine is None:
-        die(f"'{name}' is no agent or constellation of '{repo}': " + ", ".join(sorted(r.removeprefix(repo + "-") for r in routines)))
-    kind = "agents" if "agent" in routine else "constellations"
+    names = lambda kind: ", ".join(sorted(slug(r[kind]) for r in routines.values() if r.get(kind)))  # noqa: E731
+    if routine is None or len(middle) > 1:
+        die(f"'{args.setting}' is no setting. Write <constellation>.<key>, <constellation>.<agent>.<key> or <agent>.<key>. "
+            f"Constellations: {names('constellation')}. Agents: {names('agent')}")
+    table, keys = (f"agents.{slug(name)}", AGENT_KEYS) if "agent" in routine else (f"constellations.{slug(name)}", CONSTELLATION_KEYS)
+    if middle:
+        if "agent" in routine or slug(middle[0]) not in [slug(m.split(":")[0]) for m in routine["agents"]]:
+            die(f"'{name}' does not run an agent '{middle[0]}'" + ("" if "agent" in routine else
+                f". It runs {', '.join(m.split(':')[0] for m in routine['agents'])}"))
+        table, keys = f"{table}.agents.{slug(middle[0])}", AGENT_KEYS
     if (args.value is None) != args.unset:
         die("give a value, or --unset for the repository's own")
-    value = None
-    if not args.unset:
-        value = args.value
+    value = args.value
+    if value is not None:
         if key == "prefer":
             value = [v.strip() for v in value.split(",") if v.strip()]
         elif key == "enabled":
             value = {"on": True, "true": True, "off": False, "false": False}.get(value.lower(), value)
         elif re.fullmatch(r"\d+", value):
             value = int(value)
-    problem = local_problem(kind, key, value) if value is not None or key not in LOCAL_KEYS[kind] else ""
+    problem = local_problem(keys, key, value) if value is not None or key not in keys else ""
     if problem:
         die(problem)
-    before = change_local(repo, f"{kind}.{slug(name)}", key, value)
+    held = pass_lock(f"{repo}.settings", wait=True)  # one change at a time
+    before = change_local(repo, table, key, value)
     try:
-        local_settings(repo)
         sync_repo(repo, routine["url"])
-    except SystemExit:
-        local_file(repo).write_text(before) if before else local_file(repo).unlink(missing_ok=True)
-        print(f"nothing changed: {args.setting} stays as it was", file=sys.stderr)
-        raise
-    now = load_routine(routine["id"])
-    print(f"{name}.{key} is {json.dumps(now.get(key), ensure_ascii=False)}, " + ("the repository's value" if args.unset else
-          "on this machine only. A run that is going on takes it at its next pass"))
+    except SystemExit as stop:
+        write_whole(local_file(repo), before) if before else local_file(repo).unlink(missing_ok=True)
+        die(f"nothing changed, {args.setting} stays as it was: {str(stop.code).removeprefix('pulsar: ')}")
+    finally:
+        held.close()
+    setting = ".".join([slug(name), *map(slug, middle), key])
+    if "agent" in routine:
+        now = load_routine(routine["id"])
+        line = {"setting": setting, "value": now.get(key), "repository": now.get("local", {}).get(key, now.get(key)),
+                "from": "agent" if key in now.get("local", {}) else "repository"}
+    else:
+        line = next(s for s in settings_list(repo) if s["setting"] == setting)
+    holds = "from the next session" if keys is AGENT_KEYS else "from the next start" if key in ("schedule", "enabled", "runs") else "from the next pass"
+    print(f"{setting} is {json.dumps(line['value'], ensure_ascii=False)}, "
+          + ("the repository's value" if line["from"] == "repository" else "on this machine only") + f". It holds {holds}")
+    return {"repo": repo, **line}
 
 
 def sync_repo(repo_name, url):
@@ -2300,7 +2418,9 @@ def sync_repo(repo_name, url):
         old = existing.get(rid)
         # `pulsar disable` holds until `enable`. A value from this machine's file ends with its line.
         routine["enabled"] = old.get("enabled", True) if old and "enabled" not in old.get("local", {}) else True
-    apply_local(repo_name, wanted, zoned)
+    methods = [Path(m).stem for m in sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}", ".skills/pulsar/methods/",
+                                        cwd=base).splitlines() if m.endswith(".md")]
+    apply_local(repo_name, wanted, zoned, methods)
     for rid, routine in wanted.items():
         old = existing.get(rid)
         action = "unchanged" if old == routine else ("update" if old else "create")
@@ -2338,7 +2458,7 @@ def members(routine):
         agent, _, method = member.partition(":")
         step = dict(load_routine(f"{routine['repo']}-{slug(agent)}"))
         if method:
-            step["method"] = method
+            step["method"], step["named_method"] = method, True
         step["target"] = routine.get("target", "")
         out.append(step)
     return out
@@ -2441,6 +2561,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
                 OVER_BUDGET[:] = [stop]
                 found_work = False
                 break
+            step = in_constellation(step, routine.get("constellation"))
             meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"],
                           tag=session_tag(routine.get("constellation") or routine["id"], started, info, rounds))
             first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
@@ -2785,7 +2906,6 @@ def cmd_status(args):
         die(f"no routines for '{repo}'")
     base = base_clone(repo, routines[0]["url"])
     print(f"{repo}: {'paused' if pause_flag(repo).exists() else 'not paused'}. The settings in use, from `{default_branch(base)}`:")
-    agents = {r["agent"]: r for r in routines if r.get("agent")}
     for routine in routines:
         if not routine.get("constellation"):
             continue
@@ -2793,12 +2913,12 @@ def cmd_status(args):
         print(f"\n{routine['constellation']}: {'on' if routine.get('enabled', True) else 'off'}, {routine.get('schedule') or 'started by hand'}"
               + f", {routine.get('runs', 1)} run(s), {routine.get('max_rounds', 1)} round(s)"
               + (f", last {last['outcome']} at {last['started']}" if last else ", never ran"))
-        for member in routine["agents"]:
-            agent = agents.get(member.split(":")[0], {})
-            print(f"  {member:14} {agent.get('model') or 'default model'}, effort {agent.get('effort') or 'default'}, "
+        for step in members(routine):
+            agent = in_constellation(step, routine["constellation"])
+            print(f"  {agent['agent'] + (':' + agent['method'] if agent.get('method') else ''):24} {agent.get('model') or 'default model'}, effort {agent.get('effort') or 'default'}, "
                   f"{agent.get('max_minutes')} min, {agent.get('max_tasks')} task(s)")
-    changed = [f"  {r.get('agent') or r['constellation']}.{key}: {json.dumps(r.get(key), ensure_ascii=False)} "
-               f"(the repository: {json.dumps(value, ensure_ascii=False)})" for r in routines for key, value in r.get("local", {}).items()]
+    changed = [f"  {s['setting']}: {json.dumps(s['value'], ensure_ascii=False)} (the repository: "
+               f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in settings_list(repo) if s["from"] != "repository"]
     if changed:
         print(f"\nset on this machine only, in {local_file(repo)}:\n" + "\n".join(changed))
     try:
@@ -3936,8 +4056,10 @@ def main():
     p.add_argument("--key", default="", help="the .pem file the app's page downloaded")
     p.set_defaults(fn=cmd_app)
     p = sub.add_parser("set", help="change a setting on this machine only")
-    p.add_argument("setting", nargs="?", default="", metavar="<name>.<key>"); p.add_argument("value", nargs="?")
-    p.add_argument("--unset", action="store_true", help="back to the repository's value"); p.add_argument("--repo", default="")
+    p.add_argument("setting", nargs="?", default="", metavar="<name>.<key>",
+                   help="<constellation>.<key>, <constellation>.<agent>.<key> (there only) or <agent>.<key>"); p.add_argument("value", nargs="?")
+    p.add_argument("--unset", action="store_true", help="back to the repository's value")
+    p.add_argument("--json", action="store_true", help="answer with one JSON object, for another program"); p.add_argument("--repo", default="")
     p.set_defaults(fn=cmd_set)
     p = sub.add_parser("status", help="the settings in use, and those that wait in an open pull request")
     p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_status)
