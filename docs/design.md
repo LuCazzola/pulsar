@@ -129,7 +129,7 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 
 The core (`bin/pulsar`, `pulsar_core/`) knows no coding agent and no operating system. It calls `pulsar_core/connectors/`, one file for each. [connectors.md](connectors.md) says how to write one.
 
-- **What is here.** `pulsar available` asks each connector what is installed and what is configured. Only what is both is `ready`, and only that is offered. The rest is shown once, with the step that repairs it. Claude Code tells no list of models without a paid session, so its models are marked as not checked.
+- **What is here.** `pulsar available` asks each connector what is installed and what is configured. Only what is both is `ready`, and only that is offered. The rest is shown once, with the step that repairs it. Claude Code tells no list of models without a paid session, so its models are marked as not checked. A model that an agent uses now is always in the list. Fable is offered and never a default, because it can cost more than the plan.
 - **Which one runs an agent.** `harness` in the agent's file, or `pulsar set <constellation>.<agent>.harness`. Without it, Claude Code. A change brings a model and an effort that the new one has.
 - **What must hold.** Four guarantees: the sandbox, the list of hosts, the guards before a tool call, the subscription. The runner refuses an agent whose connector lacks one, and names it.
 - **Billing.** The Claude Code connector takes every variable that leads to API billing out of a session. It refuses to start when a settings file names a key or another provider.

@@ -128,6 +128,10 @@ class Agent:
     def knows_model(self, model):
         raise NotImplementedError
 
+    def model_name(self, model):
+        """A readable name for a model that this coding agent knows, also one that `models` leaves out."""
+        return model
+
     def model_for(self, model):
         """A model of this coding agent, to go on with after a change of coding agent."""
         raise NotImplementedError

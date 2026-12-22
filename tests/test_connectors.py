@@ -252,6 +252,17 @@ class ClaudeCode(Conformance, Place):
         self.assertTrue(state.ready)
         self.assertTrue(any("subscription" in line for line in state.unchecked))
 
+    def test_fable_is_offered_and_never_the_default(self):
+        offered = [m[0] for m in self.agent.models(self.account)]
+        self.assertIn("fable", offered)
+        self.assertNotEqual(offered[0], "fable")
+        self.assertNotIn("fable", (self.agent.model_for("tiny"), self.agent.small_model))
+
+    def test_a_full_id_has_a_readable_name(self):
+        for model, name in (("claude-fable-5-2", "Fable 5.2"), ("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-4-5-20250929", "Sonnet 4.5"),
+                            ("opus[1m]", "Opus (1M context)"), ("haiku", "Haiku"), ("other/thing", "other/thing")):
+            self.assertEqual(self.agent.model_name(model), name)
+
     def test_models_follow_the_accounts_settings(self):
         (self.account / "settings.json").write_text('{"availableModels": ["sonnet", "haiku"], "deniedModels": ["haiku"]}')
         self.assertEqual([m[0] for m in self.agent.models(self.account)], ["sonnet"])
@@ -368,6 +379,20 @@ class Core(Place):
         self.assertIn("no login in ~/.fakeagent", text)
         self.assertNotIn(str(self.home), text)
         self.assertEqual(found["agents"][0]["efforts"][-1], "low")
+
+    def models(self):
+        return {a["id"]: {m["id"]: m["name"] for m in a["models"]} for a in json.loads(self.pulsar("available", "--json"))["agents"]}
+
+    def test_available_has_each_model_that_is_in_use(self):
+        self.assertNotIn("claude-fable-5-2", self.models()["claude-code"])
+        self.pulsar("set", "nightly-dev.planner.model", "claude-fable-5-2")
+        found = self.models()["claude-code"]
+        self.assertEqual((found["claude-fable-5-2"], found["claude-opus-5-5"], found["fable"]), ("Fable 5.2", "Opus 5.5", "Fable"))
+        (self.home / ".claude/.credentials.json").unlink()
+        self.scene(login={"loggedIn": False})
+        self.assertEqual(set(self.models()["claude-code"]), {"claude-fable-5-2", "claude-opus-5-5"}, "also when nothing can be chosen")
+        self.pulsar("set", "nightly-dev.planner.model", "--unset")
+        self.assertNotIn("claude-fable-5-2", self.models()["claude-code"])
 
     def test_available_offers_only_what_is_ready_and_names_the_fix(self):
         (self.home / ".fakeagent/login").unlink()

@@ -12,7 +12,7 @@ from .base import GUARANTEES, Agent, ConnectorError, Result, Session, State, Tim
 
 BACKGROUND_CUT = "Background tasks still running"  # its line in stderr when it stops them
 LIMIT = re.compile(r"hit your [\w -]{0,40}limit|(usage|session|weekly) limit reached", re.I)
-FAMILIES = (("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))  # Fable can be billed on top of a plan: not offered
+FAMILIES = (("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable"))  # Fable is never a default: it can cost more than the plan
 ALIASES = ("default", "best", "fable", "opus", "sonnet", "haiku", "opus[1m]", "sonnet[1m]", "opusplan")
 # With one of these, Claude Code leaves the subscription for a key or another provider.
 PAID = re.compile(r"ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_API_KEY\w*|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)")
@@ -123,6 +123,14 @@ class ClaudeCode(Agent):
 
     def knows_model(self, model):
         return model in ALIASES or bool(re.fullmatch(r"claude-[a-z0-9][a-z0-9.-]*(\[1m\])?", model))
+
+    def model_name(self, model):
+        """`claude-fable-5-2` is Fable 5.2; a date at the end stays out."""
+        found = re.fullmatch(r"(?:claude-)?([a-z]+)((?:-\d{1,2})*)(?:-\d{8})?(\[1m\])?", model)
+        if not found:
+            return model
+        family, version, long = found.groups()
+        return " ".join(filter(None, [family.capitalize(), version.strip("-").replace("-", "."), "(1M context)" if long else ""]))
 
     def model_for(self, model):
         return "opus"

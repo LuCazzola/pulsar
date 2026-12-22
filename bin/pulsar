@@ -2403,18 +2403,33 @@ def harness_choice(repo, routines, name, middle, key, value):
     return {k: None if fits[k](under[k]) else other[k] for k in ("model", "effort") if not fits[k](now[k])}
 
 
-def on_this_computer(account=None):
+def models_in_use(repo=""):
+    """{coding agent: [model]} that the agents run with now, as set in the repository or on this machine."""
+    used = {}
+    for routine in all_routines(repo or None):
+        for step in members(routine) if routine.get("constellation") else []:
+            now = in_constellation(step, routine["constellation"])
+            models = used.setdefault(now.get("harness") or connectors.DEFAULT_AGENT, [])
+            if now.get("model") and now["model"] not in models:
+                models.append(now["model"])
+    return used
+
+
+def on_this_computer(account=None, repo=""):
     """What the connectors find here: what is installed, and what is configured. `account` is the one to
-    look at with the default coding agent, instead of its own default."""
-    agents, timers = [], []
+    look at with the default coding agent, instead of its own default. The models are those to choose
+    from, and each one that an agent uses now, so that a present value is never missing."""
+    agents, timers, used = [], [], models_in_use(repo)
     for id_, agent in connectors.AGENTS.items():
         folder = account if account and id_ == connectors.DEFAULT_AGENT else agent.default_account()
         state, lacks = agent.state(folder), connectors.missing(agent)
         if lacks:
             state.configured, state.why_not, state.fix = False, f"it does not hold what pulsar needs: {'; '.join(lacks)}", "Use another coding agent"
+        models = agent.models(folder) if state.ready else []
+        models += [(m, agent.model_name(m), False) for m in used.get(id_, []) if m not in [known for known, _, _ in models]]
         agents.append({"id": id_, "name": agent.name, "installed": state.installed, "version": state.version, "configured": state.configured,
                        "ready": state.ready, "why_not": state.reason, "unchecked": state.unchecked if state.installed else [],
-                       "models": [{"id": m, "name": name, "checked": checked} for m, name, checked in agent.models(folder)] if state.ready else [],
+                       "models": [{"id": m, "name": name, "checked": checked} for m, name, checked in models],
                        "efforts": agent.efforts()[::-1] if state.ready else [],
                        "accounts": [{"id": "a" + hashlib.sha256(str(p).encode()).hexdigest()[:8], "name": agent.account_name(p)} for p in agent.accounts()]})
     for id_, timer in connectors.TIMERS.items():
@@ -2426,7 +2441,7 @@ def on_this_computer(account=None):
 
 def available(repo=""):
     """`available` of the state that the control page reads: the page's keys only, and no path of this computer."""
-    found = on_this_computer(account_dir(repo) if repo else None)
+    found = on_this_computer(account_dir(repo) if repo else None, repo)
     return {"agents": [{**{k: a[k] for k in ("id", "name", "ready", "efforts")}, "why_not": a["why_not"].replace(str(Path.home()), "~"),
                         "models": [{"id": m["id"], "name": m["name"]} for m in a["models"]]} for a in found["agents"]],
             "accounts": [account for a in found["agents"] for account in a["accounts"]]}
@@ -2442,7 +2457,7 @@ def cmd_available(args):
     if args.json and not args.details:
         print(json.dumps(available(repo), ensure_ascii=False, indent=2))
         return
-    found = on_this_computer(account_dir(repo) if repo else None)
+    found = on_this_computer(account_dir(repo) if repo else None, repo)
     if args.json:
         print(json.dumps(found, ensure_ascii=False, indent=2))
         return
