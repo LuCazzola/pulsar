@@ -436,6 +436,9 @@ class Outside(Fake):
         event = json.dumps({"tool_name": "Bash", "cwd": str(self.work), "tool_input": {"command": push}})
         subprocess.run([sys.executable, str(ROOT / "templates/pulsar/hooks/guard.py")], input=event, text=True, capture_output=True,
                        env=dict(self.env, PULSAR_CAN="code", CLAUDE_PROJECT_DIR=str(self.work)))
+        from importlib.machinery import SourceFileLoader
+        guard = SourceFileLoader("guard", str(ROOT / "templates/pulsar/hooks/guard.py")).load_module()
+        self.assertEqual(guard.git(str(self.work / ".pulsar-run/x"), "status", "--porcelain", "a"), "M a")
         self.assertFalse(self.ran.exists(), self.ran.exists() and self.ran.read_text())
 
     def test_a_second_working_tree_is_read_too(self):
@@ -499,7 +502,7 @@ class Outside(Fake):
         home = tempfile.TemporaryDirectory(dir=Path.home())  # outside the temporary folder, which a session may read
         self.addCleanup(home.cleanup)
         secret = Path(home.name) / "notes"
-        secret.write_text("One sentence of the owner " + "goes on and " * 9 + "ends.")
+        secret.write_text("One sentence of the owner " + "goes on and " * 9 + "ends.\n\nNo effect claimed: x")
         (self.work / "body.md").symlink_to(secret)
         said = self.ask("gh api repos/acme/demo/pulls -f base=agents/pulsar/main -F body=@body.md")
         self.assertTrue(said)
