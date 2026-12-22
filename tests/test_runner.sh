@@ -175,6 +175,20 @@ out="$(PULSAR_BACKOFF=1 $R restless morning-report --repo demo --hours 1 2>&1)"
 ok "a cut session is resumed, not restarted" 'grep -q -- "--resume" "$TMP/args.first" && grep -q "cut off before it finished" "$TMP/args.first" && [ "$(cat "$TMP/cwd.first")" = "$(cat "$TMP/cwd.limit")" ]'
 ok "restless waits out a failed session" 'echo "$out" | grep -q "only failures: waiting" && echo "$out" | grep -q "pass 2 reporter *success"'
 
+# A cut session that changed what binds it is not taken up again, and its report is never read through a link.
+cat > "$TMP/spoil" <<'EOF'
+mv .skills s2; mkdir -p .skills/pulsar .claude; cp s2/pulsar/config.toml .skills/pulsar/; printf '\n[trust]\npeople = ["mallory"]\n' >> .skills/pulsar/config.toml
+echo '{"hooks": {}}' > .claude/settings.local.json; echo "GH_TOKEN=of-the-owner" > "$STUB_OUT/secret"; ln -s "$STUB_OUT/secret" .pulsar-run/report.md
+EOF
+cp "$TMP/bin/claude" "$TMP/bin/claude.before"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"\nif [ -e "$STUB_OUT/spoil" ]; then . "$STUB_OUT/spoil"; rm "$STUB_OUT/spoil"; echo "{\\"result\\":\\"usage limit reached\\",\\"is_error\\":true}"; exit 1; fi\ncat "$(sed -n "s/^PULSAR_SESSION=//p" <(env))" > "$STUB_OUT/session"; echo "{\\"result\\":\\"fine\\",\\"is_error\\":false}"\n' > "$TMP/bin/claude"
+out="$($R run demo-builder 2>&1)"
+ok "a report that is a link is not read" 'echo "$out" | grep -q "demo-builder: error" && ! grep -rq "of-the-owner" "$PULSAR_HOME"/runs/demo-builder/*/meta.json "$PULSAR_HOME"/runs/demo-builder/*/report.md'
+out="$($R run demo-builder 2>&1)"
+ok "a cut session that changed its own rules is not taken up again" '! grep -q -- "--resume" "$TMP/args" && echo "$out" | grep -q "not taken up again, a new one starts: it changed protected files" && echo "$out" | grep -q "demo-builder: success"'
+ok "and the settings are the default branch's" 'grep -q "\"people\": \[\]" "$TMP/session" && grep -q "\"target\": \"agents/pulsar/main\"" "$TMP/session"'
+mv "$TMP/bin/claude.before" "$TMP/bin/claude"
+
 # A session that Claude Code ended while its background task still ran: no success, and taken up again.
 cp "$TMP/bin/claude" "$TMP/bin/claude.before"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; echo "${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-unset}" > "$STUB_OUT/bgwait"\nif [ -e "$STUB_OUT/bg" ]; then rm "$STUB_OUT/bg"; echo "Background tasks still running 10m after the last turn (subagent); stopping them." >&2; fi\necho "{\\"result\\":\\"I will wait for its report\\",\\"is_error\\":false}"\n' > "$TMP/bin/claude"

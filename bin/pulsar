@@ -53,6 +53,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -316,6 +317,76 @@ def collection(branch):
 
 def git_try(base, *args):
     return subprocess.run(["git", *args], cwd=base, capture_output=True, text=True)
+
+
+def plain_file(folder, name, most=50_000_000):
+    """The bytes of the plain file `name` inside a folder that a session could write, or None. No part
+    of the path under `folder` is a link, so what it reads is never a file from somewhere else."""
+    try:
+        at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            *folders, last = Path(name).parts
+            for part in folders:
+                inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+                os.close(at)
+                at = inner
+            handle = os.open(last, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=at)
+        finally:
+            os.close(at)
+        with os.fdopen(handle, "rb") as file:
+            about = os.fstat(handle)
+            # A second name of the file could be the name of the owner's own file.
+            if not stat.S_ISREG(about.st_mode) or about.st_nlink != 1 or about.st_size > most:
+                return None
+            return file.read(most)
+    except (OSError, ValueError):
+        return None
+
+
+def session_git(folder, *args):
+    """Git's answer about a folder that a session could write: the only way for the runner to run
+    git there. A repository's own configuration can name programs that git starts (`core.fsmonitor`,
+    a filter, a hook, an ssh command), and here they would run as the owner, outside the sandbox.
+    So git gets a git folder made for this one question, with no configuration in it. Only the
+    session's objects, branches and list of files come from the session. It asks; it never writes,
+    fetches or pushes. An answer that cannot be had is a returncode that is not 0."""
+    folder = Path(folder).resolve()
+    top = next((p for p in (folder, *folder.parents) if os.path.lexists(p / ".git")), None)
+    fail = subprocess.CompletedProcess(args, 128, "", "no git repository that can be read safely")
+    if top is None:
+        return fail
+    own = top / ".git"
+    if own.is_file():  # a second working tree: `.git` names its folder, which names the common one
+        named = re.fullmatch(rb"gitdir: (.+)\n?", plain_file(top, ".git", 10_000) or b"")
+        if not named:
+            return fail
+        own = (top / os.fsdecode(named.group(1))).resolve()
+    common = (own / os.fsdecode(plain_file(own, "commondir", 10_000) or b".").strip()).resolve()
+    head = plain_file(own, "HEAD", 10_000)
+    if head is None:
+        return fail
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    with tempfile.TemporaryDirectory(prefix="pulsar-git-") as made:
+        made = Path(made)
+        (made / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = false\n")
+        (made / "HEAD").write_bytes(head)
+        for name in ("objects", "refs", "packed-refs", "logs", "shallow"):
+            if (common / name).exists():
+                (made / name).symlink_to(common / name)
+        (made / "info").mkdir()
+        (made / "info/exclude").write_bytes(plain_file(common, "info/exclude") or b"")
+        index = plain_file(own, "index", 500_000_000)
+        if index is not None:
+            (made / "index").write_bytes(index)
+        env.update(GIT_DIR=str(made), GIT_WORK_TREE=str(top), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_ATTR_NOSYSTEM="1", GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat")
+        # A repository inside the folder has a configuration of its own, which git would read there.
+        quiet = ["--ignore-submodules=all"] if args[0] in ("status", "diff") else []
+        try:
+            return subprocess.run(["git", args[0], *quiet, *args[1:]], cwd=folder, env=env, capture_output=True, text=True,
+                                  errors="surrogateescape", timeout=120)
+        except (subprocess.TimeoutExpired, OSError):
+            return fail
 
 
 def follow_default(base, target):
@@ -1041,9 +1112,25 @@ class Guard:
         part.write_text(json.dumps(self.memory))
         part.replace(self.memory_file)
 
+    def ask(self, path):
+        """GitHub's answer. `gh` runs beside the working copy with the repository named, so it never
+        takes the repository from a git configuration."""
+        named = self.session.get("repository")
+        return gh(self.work.parent, path, env=dict(os.environ, GH_REPO=named)) if named else gh(self.work, path)
+
+    def text(self, name, cwd):
+        """The text of a file that a command names, or "". The hook runs outside the sandbox: a file that
+        the session could not read itself, also through a link, is not read for it."""
+        path = (Path(cwd) / Path(name).expanduser()).resolve()
+        inside = any(path.is_relative_to(Path(f).resolve()) for f in (self.work, tempfile.gettempdir()))
+        state = STATE.resolve()
+        if not inside or path.is_relative_to(state) and not path.is_relative_to(self.work.resolve()):
+            return ""
+        return file_text(path, cwd)
+
     def policy(self):
         if "owner" not in self.memory:
-            self.memory["owner"] = {k: v for k, v in gh(self.work, "repos/{owner}/{repo}")["owner"].items() if k in ("login", "id", "type")}
+            self.memory["owner"] = {k: v for k, v in self.ask("repos/{owner}/{repo}")["owner"].items() if k in ("login", "id", "type")}
         return dict(self.session, owner=self.memory["owner"])
 
     def trusted_issue(self, number, doing):
@@ -1054,7 +1141,7 @@ class Guard:
                           "Write one command for each issue, with its number")
         known = self.memory.setdefault("authors", {})
         if number not in known:
-            found = gh(self.work, f"repos/{{owner}}/{{repo}}/issues/{number}")
+            found = self.ask(f"repos/{{owner}}/{{repo}}/issues/{number}")
             known[number] = {k: (found.get("user") or {}).get(k) for k in ("login", "id", "type")}
             known[number]["person"] = assigned(found)
         if not may(known[number], self.policy(), "queue"):
@@ -1073,18 +1160,43 @@ class Guard:
         if doing != "fetching it" and not reviewable(pull, policy):
             raise Refused(f"#{number} is not an agent's pull request here ({kind}, opened by {(pull.get('user') or {}).get('login')}): "
                           f"{doing} is not yours. `pulsar pulls` lists the ones you decide")
+        # The status lets a pull request merge wherever it goes, and the default branch takes it too.
+        # So it counts for the agents' own target only. A person's pull request may go anywhere.
+        base, target = (pull.get("base") or {}).get("ref"), self.target()
+        if doing != "fetching it" and (kind == "agent" or doing.startswith("merging it")) and base != target:
+            raise Refused(f"#{number} goes into `{base}`, and this session merges into `{target}` only: {doing} is refused. "
+                          "Leave it open, and name it in your report")
+
+    def target(self):
+        """The branch that the session's pull requests merge into. Unknown is a refusal."""
+        found = self.session.get("target") or os.environ.get("PULSAR_TARGET", "")
+        if not found:
+            raise Refused("this session has no target branch, so it opens, approves and merges no agent's pull request. "
+                          "Start it as a part of a constellation")
+        return found
+
+    def goes_into(self, bases, needed=True):
+        """The base that a command gives a pull request: the target, said in the command. GitHub takes
+        the default branch when none is said."""
+        if not (needed or bases):
+            return
+        target = self.target()
+        if needed and not bases or any(b != target for b in bases):
+            said = ", ".join(f"`{b}`" for b in bases if b != target) or "no base, which means the default branch"
+            raise Refused(f"your pull requests go into `{target}`, and this command says {said}. Write `-f base={target}` "
+                          f"(`--base {target}` with `gh pr`), in the command itself")
 
     def pull(self, number, doing):
         number = str(number).strip("'\"#")
         if not number.isdigit():
             raise Refused(f"{doing} needs the pull request's number in the command itself, not `{number}`: whose it is is checked first")
-        self.own_pull(gh(self.work, f"repos/{{owner}}/{{repo}}/pulls/{number}"), doing)
+        self.own_pull(self.ask(f"repos/{{owner}}/{{repo}}/pulls/{number}"), doing)
 
     def status(self, sha):
         if not re.fullmatch(r"[0-9a-f]{40}", sha):
             raise Refused(f"write the full commit id in the command itself, not `{sha}`: whose pull request it heads is checked first. "
                           "`pulsar pulls` prints it")
-        heads = [p for p in gh(self.work, f"repos/{{owner}}/{{repo}}/commits/{sha}/pulls") or []
+        heads = [p for p in self.ask(f"repos/{{owner}}/{{repo}}/commits/{sha}/pulls") or []
                  if p.get("state") == "open" and p["head"]["sha"] == sha]
         if not heads:
             raise Refused(f"{sha[:10]} is not the head of an open pull request: read it again with `pulsar pulls`")
@@ -1220,17 +1332,27 @@ class Guard:
         if issue and method != "DELETE":
             queued = any(label in value for label in self.queue_labels() for _, value in fields) \
                 or any(key.startswith("labels") and value.startswith(("@", "$")) for key, value in fields)
-            text = file_text(given, cwd) if given else ""
+            text = self.text(given, cwd) if given else ""
             # A body that cannot be read here counts as one that queues: the author is then checked.
             if queued or given and (not text or any(label in text for label in self.queue_labels())):
                 self.trusted_issue(issue.group(1), "queueing an issue")
             if any(label in value for label in self.queue_labels(TAKE_STATES) for _, value in fields):
                 self.task(issue.group(1), True)
-        body = self.line + "\n" + "".join(file_text(v[1:], cwd) for _, v in fields if v.startswith("@")) + (file_text(given, cwd) if given else "")
+        body = self.line + "\n" + "".join(self.text(v[1:], cwd) for _, v in fields if v.startswith("@")) + (self.text(given, cwd) if given else "")
+        if re.match(r"pulls(/[^/?]+)?(\?|$)", tail) and method != "DELETE":
+            bases = [v for k, v in fields if k == "base"]
+            if given:
+                try:
+                    inside = json.loads(self.text(given, cwd))
+                    bases += [inside["base"]] if "base" in inside.keys() else []
+                except (ValueError, AttributeError):
+                    raise Refused(f"`{given}` is not a file with a JSON object that can be read here, so the pull request's base "
+                                  "is not known. Write the file first, in the working copy, then send it") from None
+            self.goes_into(bases, needed=method == "POST" and not re.match(r"pulls/", tail))
         if re.match(r"pulls(\?|$)", tail) and method == "POST":
-            files = [file_text(v[1:], cwd) for k, v in fields if k == "body" and v.startswith("@")]
+            files = [self.text(v[1:], cwd) for k, v in fields if k == "body" and v.startswith("@")]
             try:
-                files.append(json.loads(file_text(given, cwd)).get("body") or "")
+                files.append(json.loads(self.text(given, cwd)).get("body") or "")
             except (ValueError, AttributeError):
                 pass
             self.pull_body(body, "\n\n".join(files + [v for k, v in fields if k == "body" and not v.startswith("@")]))
@@ -1238,17 +1360,21 @@ class Guard:
             self.comment_body(body)
         merge = re.match(r"pulls/([^/?]+)/(merge|reviews)\b", tail)
         if merge:
-            self.pull(merge.group(1), "merging or reviewing it")
+            self.pull(merge.group(1), "merging it" if merge.group(2) == "merge" else "reviewing it")
         status = re.match(r"statuses/([^/?]+)", tail)
         if status:
             self.status(status.group(1))
 
     def gh_verbs(self, words, cwd):
+        for verb in ("create", "new", "edit"):
+            rest = gh_words(words, "pr", verb)
+            if rest is not None:
+                self.goes_into(option(rest, "-B", "--base"), needed=verb != "edit")
         for noun, verb in (("pr", "create"), ("issue", "comment"), ("pr", "comment")):
             rest = gh_words(words, noun, verb)
             if rest is not None:
-                body = self.line + "\n" + "".join(file_text(f, cwd) for f in option(rest, "-F", "--body-file"))
-                text = "\n\n".join([file_text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body"))
+                body = self.line + "\n" + "".join(self.text(f, cwd) for f in option(rest, "-F", "--body-file"))
+                text = "\n\n".join([self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body"))
                 self.pull_body(body, text) if verb == "create" else self.comment_body(body)
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
@@ -1302,7 +1428,7 @@ class Guard:
         branches = [w.split(":")[-1] for w in words if re.search(r"/issue-", w) and not w.startswith(":")]
         if not branches:  # `git push`, or HEAD: the branch is made in the same line, or is the current one
             folder = Path(cwd) / (option(words[at:], "-C") or ["."])[0]
-            branches = re.findall(r"[\w./-]+/issue-[^\s'\";&|)]+", command) or git_try(folder, "rev-parse", "--abbrev-ref", "HEAD").stdout.split()
+            branches = re.findall(r"[\w./-]+/issue-[^\s'\";&|)]+", command) or session_git(folder, "rev-parse", "--abbrev-ref", "HEAD").stdout.split()
         for branch in branches:
             found = re.search(r"/issue-([^/]+)$", branch.strip("'\""))
             if found:
@@ -1356,6 +1482,7 @@ def write_session(work, routine, config, tag, app, questions=()):
     note = Path(work).parent / SESSION_FILE
     note.write_text(json.dumps({
         "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
+        "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
         "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work),
         "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
         **limits_of(config)}))
@@ -1417,7 +1544,7 @@ def all_pushed(folder):
     for name in found.stdout.splitlines():
         repo = Path(name).parent
         for question in (("status", "--porcelain"), ("stash", "list"), ("log", "-1", "--format=%h", "HEAD", "--branches", "--not", "--remotes")):
-            answer = git_try(repo, *question)
+            answer = session_git(repo, *question)
             if answer.returncode != 0 or answer.stdout.strip():
                 return False
     return True
@@ -1428,7 +1555,7 @@ def drop_big_folders(work):
     finished run. Tracked and new files stay, and so does a folder that holds a repository with
     work that is not pushed. Returns the names."""
     gone = []
-    listed = git_try(work, "status", "--porcelain", "-z", "--ignored")
+    listed = session_git(work, "status", "--porcelain", "-z", "--ignored")
     for entry in listed.stdout.split("\0") if listed.returncode == 0 else []:
         folder = Path(work) / entry[3:]
         if not entry.startswith("!! ") or not entry.endswith("/") or folder.is_symlink():
@@ -1635,6 +1762,11 @@ def session_env(routine):
     env["PULSAR_AGENT"] = routine.get("agent", "")
     env["PULSAR_CAN"] = routine.get("can", "code")
     env["PULSAR_TARGET"] = routine.get("target", "")
+    # The coding agent and its hooks run git outside the sandbox, also in a folder that the session made.
+    # A repository there names no program that git starts, and git fetches nothing by itself.
+    count = int(env.get("GIT_CONFIG_COUNT") or 0)
+    env.update({f"GIT_CONFIG_KEY_{count}": "core.fsmonitor", f"GIT_CONFIG_VALUE_{count}": "false",
+                "GIT_CONFIG_COUNT": str(count + 1), "GIT_NO_LAZY_FETCH": "1"})
     # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
     # after it, so each role can hold a token with only the permissions that role needs. With
     # the agents' app, no file is read: the run gives the session the app's token (app_session).
@@ -1764,12 +1896,10 @@ def run_setup(config, work, env, log):
     return result.returncode == 0
 
 
-def guarded_paths(work, config):
-    """The files the guard keeps from agents, as absolute paths that exist in this working copy:
-    pulsar's own, the siblings' and the `[protect] paths` that name one path from the top. The
-    Bash sandbox denies writes to them too, so a command cannot change what a file-editing tool
-    may not, the guard itself included. The lists are read from the working copy's guard, which
-    comes from the default branch."""
+def guarded_names(work, config):
+    """The files the guard keeps from agents, as paths from the top of the working copy: pulsar's own,
+    the siblings' and the `[protect] paths` that name one path from the top. The lists are read from
+    the working copy's guard, which comes from the default branch."""
     try:
         tree = ast.parse((work / ".skills/pulsar/hooks/guard.py").read_text())
     except (OSError, SyntaxError, ValueError):
@@ -1784,8 +1914,92 @@ def guarded_paths(work, config):
     # A name with no "/" or one folder name ending in "/" matches at any depth: no single path.
     paths += [p for p in config.get("protect", {}).get("paths", [])
               if isinstance(p, str) and "/" in p.rstrip("/") and not p.startswith(("/", "~")) and ".." not in p]
-    found = [work / p.rstrip("/") for p in dict.fromkeys(paths)]
-    return [str(p) for p in found if p.exists()]
+    return [p.rstrip("/") for p in dict.fromkeys(paths)]
+
+
+def guarded_paths(work, config):
+    """Those that exist in this working copy, as absolute paths. The Bash sandbox denies writes to them
+    too, so a command cannot change what a file-editing tool may not, the guard itself included."""
+    return [str(work / p) for p in guarded_names(work, config) if (work / p).exists()]
+
+
+# What a cut session is taken up again with. The session could write in its working copy, and what
+# starts there again acts outside the sandbox: the coding agent's hooks, git's configuration, the guard.
+
+def guarded_state(work, names):
+    """{path: hash} of every guarded file. A link counts as what it is, and so does a link in place of a
+    folder above: a folder that was moved away and made again shows. An empty file is what a
+    sandbox can leave behind for a file that is not there: it counts as none."""
+    found = {}
+
+    def look(path, inside):
+        if path.is_symlink():
+            found[path.relative_to(work).as_posix()] = f"link to {os.readlink(path)}"
+        elif path.is_dir():
+            for one in sorted(path.iterdir()) if inside else []:
+                if one.name != "__pycache__":  # a hook outside the sandbox makes them; see `as_left`
+                    look(one, True)
+        elif path.is_file():
+            data = path.read_bytes()
+            if data:
+                found[path.relative_to(work).as_posix()] = hashlib.sha256(data).hexdigest()
+        elif os.path.lexists(path):
+            found[path.relative_to(work).as_posix()] = "no plain file"
+    for name in names:
+        parts = Path(name).parts
+        above = [work.joinpath(*parts[:i]) for i in range(1, len(parts))]
+        link = next((a for a in above if a.is_symlink()), None)
+        look(link or work / name, True)
+    return found
+
+
+def note_start(work, config, agent):
+    """Write down, beside the working copy, what no session may change in it. A cut session is taken
+    up again only when that is still so."""
+    names = list(dict.fromkeys(guarded_names(work, config) + list(agent.started_files)))
+    shutil.copyfile(work / ".git/config", work.parent / "git-config")
+    shutil.rmtree(work.parent / "git-hooks", ignore_errors=True)
+    if (work / ".git/hooks").is_dir():
+        shutil.copytree(work / ".git/hooks", work.parent / "git-hooks", symlinks=True)
+    (work.parent / "guarded.json").write_text(json.dumps(
+        {"names": names, "state": guarded_state(work, names),
+         "start": session_git(work, "rev-parse", "HEAD").stdout.strip()}))
+
+
+def as_left(work, base):
+    """Make a cut session's working copy safe to start in again, or say why it is not. Nothing of the
+    copy is read or run before this. `base` is the runner's own clone, which no session reaches."""
+    try:
+        note = json.loads((work.parent / "guarded.json").read_text())
+    except (OSError, ValueError):
+        return "it was started by an earlier version of pulsar"
+    if work.is_symlink() or (work / ".git").is_symlink() or not (work / ".git").is_dir():
+        return "its git folder is not the one it started with"
+    now = git_try(base, "rev-parse", f"origin/{default_branch(base)}").stdout.strip()
+    # The owner changed what binds the agents: the session would go on under the old rules.
+    if not note["start"] or git_try(base, "diff", "--quiet", "--no-ext-diff", note["start"], now, "--", *note["names"]).returncode != 0:
+        return "the files that bind the agents changed on the default branch since it started"
+    if guarded_state(work, note["names"]) != note["state"]:
+        return "it changed protected files in its working copy"
+    for name in note["names"]:  # Python runs a compiled file in place of the source beside it
+        for cache in [c for c in (work / name).rglob("__pycache__")] if (work / name).is_dir() else []:
+            shutil.rmtree(cache) if cache.is_dir() and not cache.is_symlink() else cache.unlink()
+    # A repository inside the copy, on git's list of files: `git status` runs git in it too.
+    listed = session_git(work, "ls-files", "-s", "-z")
+    if listed.returncode != 0 or any(entry.startswith("160000 ") and os.path.lexists(work / entry.split("\t", 1)[-1] / ".git")
+                                     for entry in listed.stdout.split("\0")):
+        return "it has another repository on git's list of files"
+    git = work / ".git"
+    for name in ("config", "config.worktree", "hooks"):
+        put = git / name
+        if put.is_symlink() or put.is_file():
+            put.unlink()
+        elif put.is_dir():
+            shutil.rmtree(put)
+    shutil.copyfile(work.parent / "git-config", git / "config")
+    if (work.parent / "git-hooks").is_dir():
+        shutil.copytree(work.parent / "git-hooks", git / "hooks", symlinks=True)
+    return ""
 
 
 # What no agent session reads, with any tool: the token files and the app's key, the owner's
@@ -1894,6 +2108,14 @@ def questions_for(routine):
     return about.waiting(routine["repo"]) if routine.get("can") == "plan" and talks.planner_of(routine["repo"]).get("id") == routine["id"] else []
 
 
+def usual_target(repo, agent, wanted=""):
+    """Where an agent's pull requests go when no constellation started it: `wanted` when one of its
+    constellations merges there, else the usual collection branch, else the first by name."""
+    targets = sorted({c["target"] for c in all_routines(repo) if c.get("constellation") and c.get("target")
+                      and agent in [m.split(":")[0] for m in c["agents"]]})
+    return next((t for t in (wanted, COLLECT) if t in targets), targets[0] if targets else "")
+
+
 def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, tag=""):
     """Run one session of a routine and return its record. `by` is the constellation whose
     run started it; a session started by hand has none. `tag` says which session it is
@@ -1914,6 +2136,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     while run_dir.exists():  # two runs within the same second
         run_dir = run_dir.with_name(run_dir.name + "x")
     run_dir.mkdir(parents=True)
+    if routine.get("agent") and not routine.get("target"):  # started by hand, outside a constellation
+        routine = dict(routine, target=usual_target(routine["repo"], routine["agent"]))
     tag = tag or f"by hand {started:%Y-%m-%d %H:%M}"
     meta = {"id": rid, "started": started.isoformat(timespec="seconds"), "outcome": "error", "session": tag}
     if by:
@@ -1928,12 +2152,20 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         resume = None
     if resume and not (Path(resume["work"]).is_dir() and resume["attempts"] < MAX_RESUMES):
         resume = None
+    base = base_clone(routine["repo"], routine["url"])
+    if resume:
+        why = as_left(Path(resume["work"]), base)
+        if why:
+            meta["not_resumed"] = why
+            print(f"{rid}: the cut session is not taken up again, a new one starts: {why}", file=sys.stderr)
+            resume = None
     session_id = resume["session_id"] if resume else str(uuid.uuid4())
     # A run killed mid-session can leave its token behind. The lock says no session of this
     # routine runs now, so any token in its working copies is stale.
     for old in run_dirs(rid):
         shutil.rmtree(old / LOGIN, ignore_errors=True)
-        shutil.rmtree(old / "work" / SCRATCH / "gh", ignore_errors=True)  # where 0.1.8 kept it
+        if not (old / "work" / SCRATCH).is_symlink():  # where 0.1.8 kept it; a link could lead to the owner's own
+            shutil.rmtree(old / "work" / SCRATCH / "gh", ignore_errors=True)
     work = Path(resume["work"]) if resume else run_dir / "work"
 
     def finish(outcome, **extra):
@@ -1965,24 +2197,25 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     # alone (--dissociate): the sandbox hides the cache clone from the session (`deny_read`), and
     # a working copy that still borrowed objects from it would have a git that cannot read them.
     if not resume:
-        base = base_clone(routine["repo"], routine["url"])
         sh("git", "clone", "--quiet", "--reference-if-able", str(base), "--dissociate", routine["url"], str(work))
     meta["resumed"] = bool(resume)
     # A folder for the session's own notes that git never sees, and the file its report goes in.
     # The last message alone is not the report: a hook that speaks last would replace it.
     scratch = work / SCRATCH
-    scratch.mkdir(exist_ok=True)
+    if scratch.is_symlink() or not scratch.is_dir():
+        scratch.unlink(missing_ok=True)
+        scratch.mkdir()
     exclude = work / ".git/info/exclude"
-    if exclude.parent.is_dir() and f"{SCRATCH}/" not in (exclude.read_text() if exclude.exists() else ""):
+    if not resume and exclude.parent.is_dir() and f"{SCRATCH}/" not in (exclude.read_text() if exclude.exists() else ""):
         with open(exclude, "a") as handle:
             handle.write(f"{SCRATCH}/\n")
     report_file = scratch / "report.md"
+    if report_file.is_dir() and not report_file.is_symlink():
+        shutil.rmtree(report_file)
     report_file.unlink(missing_ok=True)
 
-    config = {}
-    config_file = work / ".skills/pulsar/config.toml"
-    if config_file.exists():
-        config = tomllib.loads(config_file.read_text())
+    # The settings that bind a session come from the default branch, never from a working copy.
+    config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
 
     env, minutes = session_env(routine), command_minutes(config)
 
@@ -2007,6 +2240,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         identity, end_app = None, lambda: None
     asked = questions_for(routine)
     env["PULSAR_SESSION"] = str(write_session(work, routine, config, tag, identity["login"] if identity else "", asked))
+    if not resume:
+        note_start(work, config, agent_program)
     env["PATH"] = os.pathsep.join([str(ME.parent), env.get("PATH", "")])
     # Every commit names the agent and the session: on GitHub, `git log` and a blame lead back
     # to the constellation, the day, the run and the round, and from there to this run's logs.
@@ -2062,7 +2297,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     if not result.started:
         # A resumed session that does not even start cannot be taken up again: start fresh next time.
         return finish("error", exit_code=result.exit_code, summary=result.error[:500], lost=bool(resume), **limit)
-    report = report_file.read_text().strip() if report_file.is_file() else ""
+    report = (plain_file(work, f"{SCRATCH}/report.md") or b"").decode(errors="replace").strip()  # never through a link
     report = report or result.text
     (run_dir / "report.md").write_text(report + "\n")
     told = {"exit_code": result.exit_code, "session_id": result.session_id or session_id, "cost_usd": result.cost_usd}
@@ -3869,12 +4104,14 @@ def cmd_review(args):
         die("the reviewer is gone from the default branch")
     base = base_clone(repo, routine["url"])
     try:  # the reviewer runs the change's code, so a stranger's never reaches it
-        kind = pull_kind(gh(base, f"repos/{{owner}}/{{repo}}/pulls/{args.pr}"), policy_of(base))
+        pull = gh(base, f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
+        kind = pull_kind(pull, policy_of(base))
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         die(f"could not read whose pull request #{args.pr} is, so nothing ran: {(str(error).splitlines() or ['no answer'])[0]}")
     if kind == "fork":
         die(f"pull request #{args.pr} comes from a fork: the reviewer would run a stranger's code on this machine. "
             "Read it on GitHub. To take it, push its commits to a branch of this repository yourself")
+    routine = dict(routine, target=usual_target(repo, routine["agent"], (pull.get("base") or {}).get("ref")))
     meta = do_run(routine, even_paused=True,
                   extra_prompt=f"Review pull request #{args.pr} and no other. Take no other work in this session.")
     print(f"{routine['id']}: {meta['outcome']}" + (f"\n{meta['summary']}" if meta.get("summary") else ""))

@@ -43,6 +43,7 @@ class ClaudeCode(Agent):
     account_word = "Claude account"
     sandbox_tools = ("bwrap", "socat")
     branch_prefixes = ("claude/",)
+    started_files = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
 
     # --- what is here ---
 
