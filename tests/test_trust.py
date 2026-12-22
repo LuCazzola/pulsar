@@ -294,5 +294,186 @@ class Forks(Fake):
         self.assertEqual(self.pulsar.waits_for({"kind": "fork", "branch": "agents/pulsar/main", "review": ""}), "")
 
 
+def git(folder, *args):
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
+
+
+class Installed(Fake):
+    """A repository acme/demo that uses the app, its cache clone and the runner's own calls."""
+
+    CONFIG = '[identity]\ngithub_app = "pulsar-acme-demo"\n[review]\nscope = "agents"\n'
+
+    def setUp(self):
+        super().setUp()
+        config = Path(self.env["PULSAR_CONFIG"])
+        config.mkdir(exist_ok=True)
+        (config / "demo.app.env").write_text("CLIENT_ID=Iv23test\n")
+        (config / "demo.app.pem").write_text((self.tmp / "app.pem").read_text())
+        self.checkout = self.run_dir / "checkout"
+        remote = self.run_dir / "demo.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.checkout)], check=True)
+        (self.run_dir / "gitconfig").write_text(f'[url "{remote}"]\n\tinsteadOf = https://github.com/acme/demo.git\n')
+        before = os.environ.get("GIT_CONFIG_GLOBAL")
+        os.environ["GIT_CONFIG_GLOBAL"] = self.env["GIT_CONFIG_GLOBAL"] = str(self.run_dir / "gitconfig")
+        self.addCleanup(lambda: os.environ.pop("GIT_CONFIG_GLOBAL") if before is None else os.environ.update(GIT_CONFIG_GLOBAL=before))
+        git(self.checkout, "remote", "add", "origin", "https://github.com/acme/demo.git")
+        self.base = Path(self.env["PULSAR_HOME"]) / "repos/demo/base"
+        subprocess.run(["rm", "-rf", str(self.base)], check=True)
+        self.config(self.CONFIG)
+
+    def config(self, text):
+        (self.checkout / ".skills/pulsar").mkdir(parents=True, exist_ok=True)
+        (self.checkout / ".skills/pulsar/config.toml").write_text(text)
+        git(self.checkout, "add", "-A")
+        git(self.checkout, "commit", "-q", "--allow-empty", "-m", "config")
+        git(self.checkout, "push", "-q", "origin", "main")
+        self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+
+    def calls(self, start):
+        return [line for line in (self.fake / "log").read_text().splitlines() if line.startswith(start)]
+
+
+class Merges(Installed):
+    ROUTINE = {"id": "demo-nightly", "repo": "demo", "url": "https://github.com/acme/demo.git", "target": "agents/pulsar/main"}
+
+    def approved(self, one=None, creator=BOT, state="success", runs=None, later=(), **more):
+        one = one or pull(9, BOT)
+        sha = one["head"]["sha"]
+        self.serve(dict({f"{R}/pulls": [one], f"{R}/pulls/9": one,
+                         f"{R}/commits/{sha}/statuses": [*later, {"context": "pulsar/review", "state": state, "creator": creator}],
+                         f"{R}/commits/{sha}/status": {"statuses": []},
+                         f"{R}/commits/{sha}/check-runs": {"check_runs": runs or [{"status": "completed", "conclusion": "success"}]},
+                         f"{R}/pulls/9/files": [{"filename": "src/a.py"}]}, **more))
+
+    def merged(self, **routine):
+        lines = self.pulsar.merge_approved(dict(self.ROUTINE, **routine))
+        return bool(self.calls("PUT")), " ".join(lines)
+
+    def test_an_approved_pull_request_merges_at_the_head_that_was_checked(self):
+        self.approved()
+        done, said = self.merged()
+        self.assertTrue(done)
+        self.assertIn("#9 merged", said)
+        self.assertIn(f'"sha": "{SHA}"', self.calls("PUT")[0])
+        self.assertEqual(self.calls("DELETE"), [f"DELETE {R}/git/refs/heads/agents/pulsar/builder/issue-5 "])
+
+    def test_a_head_that_changed_after_the_approval_is_not_merged(self):
+        self.approved()
+        self.serve(dict(self.data, moved=OTHER))  # a push between the look and the merge
+        said = self.merged()[1]
+        self.assertIn("did not merge", said)
+        self.assertEqual(self.calls("DELETE"), [])
+        # A push before the look: the new head carries no approval.
+        self.approved()
+        self.data[f"{R}/pulls/9"] = pull(9, BOT, sha=OTHER)
+        self.serve(dict(self.data, **{f"{R}/commits/{OTHER}/statuses": []}))
+        (self.fake / "log").write_text("")
+        self.assertEqual(self.merged(), (False, ""))
+
+    def test_the_refusal_of_github_is_told(self):
+        self.approved(**{f"PUT {R}/pulls/9/merge": {"status": 405, "message": "Required status check is expected"}})
+        self.assertIn("GitHub answered 405", self.merged()[1])
+
+    def test_only_an_agents_pull_request_merges(self):
+        for one in (pull(9, MALLORY, repo=77), pull(9, BOT, repo=None), pull(9, OWNER), pull(9, BOT, ref="feature"),
+                    pull(9, OWNER, ref="agents/pulsar/other"), pull(9, BOT, draft=True), pull(9, BOT, base="agents/pulsar/other"),
+                    pull(9, BOT, base="main")):
+            with self.subTest(one=one):
+                self.approved(one)
+                self.assertFalse(self.merged()[0])
+
+    def test_only_the_reviewers_approval_counts(self):
+        for case in ({"creator": OWNER}, {"creator": MALLORY}, {"creator": {"login": "github-actions[bot]", "id": 3, "type": "Bot"}},
+                     {"creator": None}, {"state": "failure"}, {"state": "pending"},
+                     {"later": [{"context": "pulsar/review", "state": "failure", "creator": BOT}]}):
+            with self.subTest(case=case):
+                self.approved(**case)
+                self.assertFalse(self.merged()[0])
+
+    def test_every_check_must_have_passed(self):
+        for run in ({"status": "in_progress", "conclusion": None}, {"status": "completed", "conclusion": "failure"},
+                    {"status": "completed", "conclusion": "stale"}):
+            with self.subTest(run=run):
+                self.approved(runs=[{"status": "completed", "conclusion": "success"}, run])
+                done, said = self.merged()
+                self.assertFalse(done)
+                self.assertIn("a check has not passed", said)
+        self.approved(**{f"{R}/commits/{SHA}/status": {"statuses": [{"context": "ci/other", "state": "failure"}]}})
+        self.assertFalse(self.merged()[0])
+        self.approved(**{f"{R}/commits/{SHA}/check-runs": {"status": 500, "message": "boom"}})
+        self.assertFalse(self.merged()[0])
+
+    def test_what_the_owner_merges_stays_open(self):
+        self.approved()
+        self.config(self.CONFIG + '[merge]\nowner_merges = ["src/"]\n')
+        self.assertFalse(self.merged()[0])
+        self.config(self.CONFIG + '[merge]\nowner_merges = ["docs/"]\n')
+        self.approved(pull(9, BOT, changed_files=2))
+        self.assertFalse(self.merged()[0], "a file GitHub did not list")
+        self.approved(**{f"{R}/pulls/9/files": [{"filename": "src/a.py", "previous_filename": "docs/a.md"}]})
+        self.assertFalse(self.merged()[0], "a file moved out of an owner's folder")
+        self.config(self.CONFIG + '[merge]\nowner_branches = ["agents/pulsar/main"]\n')
+        self.approved()
+        self.assertFalse(self.merged()[0])
+
+    def test_nothing_merges_into_the_default_branch_or_in_a_pause(self):
+        self.approved(pull(9, BOT, base="main"))
+        self.assertFalse(self.merged(target="main")[0])
+        self.approved()
+        flag = self.pulsar.pause_flag("demo")
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.touch()
+        self.addCleanup(lambda: flag.unlink(missing_ok=True))
+        self.assertFalse(self.merged()[0])
+
+    def test_every_pass_tries_again_and_records_it(self):
+        self.approved()
+        self.pulsar.run_pass(dict(self.ROUTINE, agents=[], constellation="nightly"))
+        self.assertEqual(len(self.calls("PUT")), 1)
+        record = sorted((Path(self.env["PULSAR_HOME"]) / "runs/demo-nightly").glob("*/meta.json"))[-1]
+        self.assertIn("merge: #9 merged", record.read_text())
+
+    def test_without_an_app_the_approval_is_the_owners_account(self):
+        (Path(self.env["PULSAR_CONFIG"]) / "demo.app.pem").unlink()
+        self.config("")
+        self.approved(pull(9, OWNER), creator=OWNER)
+        self.assertTrue(self.merged()[0])
+        (self.fake / "log").write_text("")
+        self.approved(pull(9, OWNER), creator=MALLORY)
+        self.assertFalse(self.merged()[0])
+        self.approved(pull(9, MALLORY, repo=77), creator=OWNER)
+        self.assertFalse(self.merged()[0])
+
+
+class Doctor(Installed):
+    def doctor(self, collection, main=None):
+        def protection(app_id):
+            return {"required_status_checks": {"strict": False, "contexts": ["pulsar/review", "build"],
+                                               "checks": [{"context": "build", "app_id": 15368}, {"context": "pulsar/review", "app_id": app_id}]},
+                    "required_pull_request_reviews": {}, "enforce_admins": {"enabled": True}}
+        self.serve({f"{R}/branches/agents/pulsar/main/protection": protection(collection), f"{R}/branches/main/protection": protection(main),
+                    f"{R}/labels": [], f"{R}/milestones": []})
+        return subprocess.run([sys.executable, str(RUNNER), "doctor", str(self.checkout)], env=self.env, capture_output=True, text=True).stdout
+
+    def test_a_wrong_app_id_fails_with_the_fix(self):
+        out = self.doctor(15368)
+        line = next(l for l in out.splitlines() if "takes pulsar/review from the agents' app" in l)
+        self.assertTrue(line.startswith("FAIL  agents/pulsar/main"), line)
+        self.assertIn("from app 15368, and the agents' app is 6001", line)
+        self.assertIn('{"context": "build", "app_id": 15368}, {"context": "pulsar/review", "app_id": 6001}', line)
+        self.assertIn("gh api -X PATCH repos/acme/demo/branches/agents/pulsar/main/protection/required_status_checks --input -", line)
+
+    def test_the_agents_app_passes_and_any_source_is_told(self):
+        self.assertIn("pass  agents/pulsar/main takes pulsar/review from the agents' app: app 6001", self.doctor(6001))
+        self.assertIn("note  agents/pulsar/main takes pulsar/review from the agents' app: it takes it from any source", self.doctor(None))
+
+    def test_the_default_branch_takes_any_source_and_no_other(self):
+        self.assertIn("pass  main takes pulsar/review from any source", self.doctor(6001))
+        out = self.doctor(6001, main=6001)
+        self.assertIn("FAIL  main takes pulsar/review from any source: it takes it from app 6001 only", out)
+        self.assertIn('{"context": "pulsar/review", "app_id": -1}', out)
+
+
 if __name__ == "__main__":
     unittest.main()

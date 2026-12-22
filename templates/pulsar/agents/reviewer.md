@@ -29,4 +29,6 @@ Then exactly one of:
 - **Approve.** Post the status `pulsar/review` = `success` on the head commit (`gh api repos/<repo>/statuses/<sha>`), then squash-merge (`gh api -X PUT repos/<repo>/pulls/<n>/merge -f merge_method=squash`), then delete the branch (`gh api -X DELETE repos/<repo>/git/refs/heads/<branch>`). Merge only a pull request whose base is your target branch. Delete only a branch under `agents/pulsar/`.
 - **Send back.** Post `pulsar/review` = `failure`, comment the numbered list of required changes with the evidence for each, and move the issue to `changes-requested`.
 
+**An approved pull request that did not merge.** When GitHub refuses the merge after you posted the status, say so in your summary with GitHub's words, and go on: the runner tries again after each run. Do not post the status again. One case is yours: an agent's pull request whose review is `success` and that no longer merges cleanly (`mergeable` is `false` in `gh api repos/<repo>/pulls/<n>`). Send it back, with one required change: bring the target branch in and settle the conflict.
+
 Doubt means send back. A check you could not run is a failed check.

@@ -579,14 +579,15 @@ def app_identity(repo):
     client = app_client_id(repo)
     try:
         known = json.loads(cache.read_text())
-        if known.get("client") == client:
+        if known.get("client") == client and known.get("id"):
             return known
     except (OSError, ValueError):
         pass
-    slug = github_call("/app", app_jwt(repo))["slug"]
+    app = github_call("/app", app_jwt(repo))
+    slug = app["slug"]
     login = f"{slug}[bot]"
     bot = github_call(f"/users/{urllib.parse.quote(login)}", None)
-    known = {"client": client, "slug": slug, "login": login,
+    known = {"client": client, "id": app["id"], "slug": slug, "login": login,
              "email": f"{bot['id']}+{login}@users.noreply.github.com"}
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(known))
@@ -1958,6 +1959,9 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
         rounds += 1
         again = found_work and not failed and not OVER_BUDGET and rounds <= routine.get("max_rounds", 1)
         steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
+    for line in merge_approved(routine):
+        lines.append(f"merge: {line}")
+        print(f"{label}merge      {line}", flush=True)
     record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
     while record.exists():
         record = record.with_name(record.name + "x")
@@ -1975,6 +1979,90 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     publish_state(routine["repo"])
     LAST_BLOCKED[:] = blocked
     return worked, failed, False
+
+
+def merge_approved(routine):
+    """Merge what the reviewer approved and GitHub did not merge then (a wrong protection, an
+    outage): no reviewer looks at an approved head again. No model takes part. Only an agent's
+    pull request into this constellation's own target; its head, as it is now, carries
+    `pulsar/review` = success posted by the reviewer, and every check of it passed. The merge
+    names that head, so a push in between stops it. With an app it goes out as the app, so
+    GitHub's protection holds for it. Returns one line for each pull request it touched."""
+    repo, url, target = routine["repo"], routine["url"], routine.get("target", "")
+    owner, name = github_name(url)
+    if not owner or not target or pause_flag(repo).exists():
+        return []
+    lines = []
+    try:
+        base = STATE / "repos" / repo / "base"
+        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+        policy_merge = merge_policy(base)
+        if target == default_branch(base) or target in policy_merge["owner_branches"]:
+            return []
+        if has_app(repo):
+            token, me = app_token(repo, url, "review"), app_identity(repo)["login"]
+            def api(path, method="GET", data=None):
+                return github_call(f"/repos/{owner}/{name}{path}", token, method, data)
+        else:
+            env, me = session_env({"repo": repo, "can": "review"}), ""
+            def api(path, method="GET", data=None):
+                return gh(base, f"repos/{owner}/{name}{path}", method, data, env)
+
+        def every(path, key=None):
+            out, page = [], 1
+            while True:
+                got = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+                got = got[key] if key else got
+                out += got
+                if len(got) < 100:
+                    return out
+                page += 1
+
+        people, named = trust_settings(config)
+        policy = {"people": people, "app": me or named, "owner": api("")["owner"]}
+        # Who the reviewer is on GitHub: the app, or without one the owner's own account.
+        reviewer = "agents" if policy["app"] else "owner"
+        found = [p for p in every("/pulls?state=open") if (p.get("base") or {}).get("ref") == target]
+    except (AppError, RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit) as error:
+        return [f"approved pull requests were not looked at: {(str(error).splitlines() or ['no answer'])[0][:160]}"]
+    for listed in found:
+        number = listed.get("number")
+        try:
+            pull = api(f"/pulls/{number}")
+            sha = pull["head"]["sha"]
+            if pull_kind(pull, policy) != "agent" or pull.get("draft") or pull["base"]["ref"] != target or pull.get("state") != "open":
+                continue
+            # The newest status counts, and only this list says who posted it.
+            last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
+            if not last or last.get("state") != "success" or standing(last.get("creator"), policy) != reviewer:
+                continue
+            runs = every(f"/commits/{sha}/check-runs", "check_runs")
+            others = [s for s in api(f"/commits/{sha}/status")["statuses"] if s.get("context") != REVIEW]
+            if any(r.get("status") != "completed" or r.get("conclusion") not in ("success", "neutral", "skipped") for r in runs) \
+                    or any(s.get("state") != "success" for s in others):
+                lines.append(f"#{number} is approved and waits: a check has not passed")
+                continue
+            if policy_merge["owner_merges"]:
+                files = every(f"/pulls/{number}/files")
+                if len(files) < pull["changed_files"]:
+                    raise ValueError("GitHub did not list all its files")
+                names = [n for f in files for n in (f["filename"], f.get("previous_filename")) if n]
+                if any(path_matches(n, p) for n in names for p in policy_merge["owner_merges"]):
+                    continue  # the page and `pulsar waiting` say that it waits for the owner
+            if pull.get("mergeable") is False:
+                lines.append(f"#{number} is approved and does not merge cleanly into {target}: the reviewer sends it back")
+                continue
+            api(f"/pulls/{number}/merge", "PUT", {"merge_method": "squash", "sha": sha})
+            lines.append(f"#{number} merged: the reviewer had approved it")
+        except (AppError, RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+            lines.append(f"#{number} is approved or could be, and did not merge: {(str(error).splitlines() or ['no answer'])[0][:200]}. "
+                         "`pulsar doctor` checks the branch protection")
+            continue
+        try:
+            api(f"/git/refs/heads/{pull['head']['ref']}", "DELETE")
+        except (AppError, RuntimeError, ValueError, OSError):
+            pass  # the gardener removes a leftover branch
+    return lines
 
 
 OVER_BUDGET = []   # why the pass that just ended stopped for the budget, when it did
@@ -2170,11 +2258,11 @@ def cmd_pause(args):
 
 # --- the state of a project, for the page on the phone -------------------
 
-def gh(checkout, path, method="GET", data=None):
+def gh(checkout, path, method="GET", data=None, env=None):
     command = ["gh", "api", "-X", method, path]
     if data is not None:
         command += ["--input", "-"]
-    result = subprocess.run(command, cwd=checkout, capture_output=True, text=True,
+    result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True,
                             input=json.dumps(data) if data is not None else None)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or result.stdout.strip())
@@ -2528,7 +2616,7 @@ def app_checks(repo, url):
         jwt = app_jwt(repo)
         out.append((True, "the key signs", str(app_files(repo)[1])))
         app = github_call("/app", jwt)
-        out.append((True, "the app", f"{app.get('slug')}, acting as {app.get('slug')}[bot]"))
+        out.append((True, "the app", f"{app.get('slug')}, id {app.get('id')}, acting as {app.get('slug')}[bot]"))
         extra = sorted(set(app.get("permissions") or {}) & {"workflows", "administration"})
         out.append((not extra, "the app cannot change workflow files or settings",
                     "" if not extra else f"it has {', '.join(extra)}: take them away in the app's settings"))
@@ -2823,6 +2911,27 @@ def opens_tools(path):
     return any(mine == norm(s) or norm(s).startswith(mine.rstrip("/") + "/") or mine.startswith(norm(s) + "/") for s in SHUT)
 
 
+ANY_SOURCE = (None, -1)  # how GitHub writes "any source" for a required check
+
+
+def review_source(protection):
+    """The app whose status a branch takes for `pulsar/review`: its id, or None for any source.
+    GitHub's old `contexts` form picks the app that posted the status last, so it can be wrong."""
+    checks = (protection.get("required_status_checks") or {}).get("checks", [])
+    found = next((c.get("app_id") for c in checks if c.get("context") == REVIEW), None)
+    return None if found in ANY_SOURCE else found
+
+
+def source_fix(owner_repo, branch, protection, app_id):
+    """The command that makes a branch take `pulsar/review` from `app_id` (-1: any source), its
+    other required checks as they are."""
+    now = protection.get("required_status_checks") or {}
+    checks = [{"context": c.get("context"), "app_id": -1 if c.get("app_id") in ANY_SOURCE else c["app_id"]}
+              for c in now.get("checks", []) if c.get("context") != REVIEW] + [{"context": REVIEW, "app_id": app_id}]
+    body = json.dumps({"strict": bool(now.get("strict")), "checks": checks})
+    return f"echo {shlex.quote(body)} | gh api -X PATCH repos/{owner_repo}/branches/{branch}/protection/required_status_checks --input -"
+
+
 def gh_scopes():
     """The scopes of the `gh` login, or None when gh does not list them (a fine-grained token)."""
     status = subprocess.run(["gh", "auth", "status", "-h", "github.com"], capture_output=True, text=True)
@@ -2948,6 +3057,7 @@ def cmd_doctor(args):
         "an organization owns the repository, so nobody is trusted yet: name the logins in `[trust] people`"
         if owner_kind == "Organization" and not people else ", ".join(["the owner", "the agents"] + people))
     # GitHub
+    full_name = "/".join(github_name(sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)))
     branch = default_branch(base)
     protection = api(f"branches/{branch}/protection")
     if not isinstance(protection, dict) or "_error" in protection:
@@ -2956,6 +3066,12 @@ def cmd_doctor(args):
         checks = protection.get("required_status_checks") or {}
         contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
         say(REVIEW in contexts, f"{branch} requires the status {REVIEW}")
+        if REVIEW in contexts:
+            # The owner's workflow, `pulsar approve` and the reviewer post it here: three sources.
+            source = review_source(protection)
+            say(source is None, f"{branch} takes {REVIEW} from any source",
+                "" if source is None else f"it takes it from app {source} only, so GitHub refuses the merge when the owner's "
+                f"workflow, `pulsar approve` or the reviewer posted it. Run: {source_fix(full_name, branch, protection, -1)}")
         say(bool(protection.get("required_pull_request_reviews") is not None or protection.get("required_status_checks")),
             f"{branch} takes changes through pull requests")
         say(bool((protection.get("enforce_admins") or {}).get("enabled")), f"protection of {branch} binds administrators too")
@@ -2965,9 +3081,10 @@ def cmd_doctor(args):
         # because the runner brings the default branch in with the owner's login at each sync.
         named = config.get("identity", {}).get("github_app", "")
         try:
-            slug_now = app_identity(repo)["slug"]
+            mine = app_identity(repo)
+            slug_now, app_id = mine["slug"], mine["id"]
         except (AppError, KeyError, OSError):
-            slug_now = ""
+            slug_now, app_id = "", None
         say(bool(named) and named == slug_now, "the owner's workflow knows the agents' app",
             f"`[identity] github_app = \"{slug_now}\"`" if named == slug_now and named else
             f"the default branch on GitHub has no `[identity] github_app = \"{slug_now or '<the app>'}\"` in "
@@ -2981,6 +3098,16 @@ def cmd_doctor(args):
                 f"{target} takes the agents' work only through a reviewed pull request",
                 "" if REVIEW in contexts else f"protect it: a pull request and the status {REVIEW} required, administrators "
                 "not bound (`/pulsar:init` applies it after your yes)")
+            if REVIEW in contexts:
+                source, fix = review_source(guard), source_fix(full_name, target, guard, app_id)
+                good = f"{target} takes {REVIEW} from the agents' app"
+                if app_id is None:
+                    say(False, good, "the app's id could not be read, so this is not checked: run `pulsar app`")
+                elif source is None:
+                    say(None, good, f"it takes it from any source: merges work. To take it from app {app_id} alone, run: {fix}")
+                else:
+                    say(source == app_id, good, f"app {app_id}" if source == app_id else
+                        f"it takes it from app {source}, and the agents' app is {app_id}: GitHub refuses every merge (HTTP 405). Run: {fix}")
     scope = config.get("review", {}).get("scope")
     workflow = read_at_default(base, ".github/workflows/pulsar-owner.yml")
     if scope == "all" or (scope is None and not workflow):

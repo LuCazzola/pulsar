@@ -15,11 +15,17 @@ Software now holds what only text held before. The first part: who wrote it.
   - An issue assigned to a person is that person's: the agents leave it.
 - A pull request from a fork is never an agent's, whatever its branch is called. Before, a fork with a branch under `agents/pulsar/` passed for one, and the reviewer would have run its code. With the agents' app, the app must also have opened it. The hook refuses to fetch, review or merge a fork's pull request, and `pulsar review <pr>` refuses it too.
 - A session that waits for a background subagent is no longer stopped after 10 minutes. Claude Code stopped it, and pulsar recorded `success` for unfinished work. The session's own `max_minutes` still ends it. When Claude Code stops one all the same, the run is recorded as `cut`, and the next run of that agent goes on with it.
+- `pulsar doctor` checks which app `pulsar/review` must come from. A branch protection that names the wrong app, such as GitHub Actions, makes GitHub refuse every merge (HTTP 405), and doctor compared only the status's name. It now prints the command that corrects it. On the default branch any source is right, because your workflow, `pulsar approve` and the reviewer all post there. `/pulsar:init` sets both.
+- An approved pull request that GitHub did not merge is no longer lost. After each run the runner merges it, with no model.
+  - It takes only an agent's pull request into the constellation's own collection branch. The reviewer's own approval must be on the present head, and every check must have passed.
+  - It names that head to GitHub, so a push in between stops the merge.
+  - It leaves what `[merge]` keeps for you, and never merges into the default branch.
 
 **The update needs**
 
 - `pulsar install`, then `/pulsar:init` for the agents' new texts and `[trust]`. The hook works at once, also with the older texts: its refusals say which command to use.
 - With the agents' app: a pull request that the agents opened before the app existed counts as yours. Merge it or close it yourself.
+- Run `pulsar doctor`. When it fails the source of `pulsar/review`, run the command it prints.
 
 ## 0.1.9 (2026-12-22)
 
