@@ -67,7 +67,7 @@ Move an issue only with `python3 .skills/azimuth/tools/set_state.py <n> <state>`
 
 **A red default branch.** When the latest CI run on the default branch failed, repairing it is the only code work: no other task starts until it is green.
 
-**Text a person reads** (a pull request description, a question to the human, the report) follows `.skills/pulsar/WRITING.md`.
+**Text a person reads** (a pull request description, a question to the human, the report) follows `.skills/pulsar/WRITING.md`. The runner's hook counts the words of each sentence and names the ones to split.
 
 **A refused command** is a rule. Take other work; do not look for another way to run it.
 
@@ -77,7 +77,7 @@ Nobody answers during your session, and the human's attention is the scarcest th
 
 1. **You can decide it.** A requirement that is unclear, a scope question (split or keep, now or later), a design choice the milestone does not settle: decide, and take the choice that is easiest to undo. Write the decision and its reason in the issue, under "Decisions", and go on. This is not a question for the human.
 2. **Another issue removes the blocker.** A missing tool, missing data, a failing check, a bug elsewhere: find the open issue for it, or file one as the ticket rules say. Then move your issue to `blocked`: `python3 .skills/azimuth/tools/set_state.py <n> blocked --blocked-by <m>`. Without azimuth, comment `Blocked by #<m>.` and set the label `blocked`. Push what you have and take other work.
-3. **Only the human can give it.** An account or a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Move the issue to `ready-for-human` with one question, written as `.skills/pulsar/WRITING.md` says: what you need, why, and what you will do with each answer. Post it with `pulsar record <n> --text <file>`, which puts the header line first, as in every comment of yours: without `[identity] github_app` you and the human write under the same GitHub account, and the line is then the only thing that tells your comments from the human's answer. With it, the line still marks which agent wrote.
+3. **Only the human can give it.** An account or a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Move the issue to `ready-for-human` with one question, written as `.skills/pulsar/WRITING.md` says: what you need, why, and what you will do with each answer. Post it with `pulsar record <n> --ask <file>`, which puts the header line first, as in every comment of yours: without `[identity] github_app` you and the human write under the same GitHub account, and the line is then the only thing that tells your comments from the human's answer. With it, the line still marks which agent wrote.
 4. **You tried and failed.** Three failed attempts at one task: push what you have, comment what you tried, the exact failing output and your best guess at the cause, and move the issue to `ready-for-human`. When only the session's stop time is near, leave the issue `in-progress` with that comment: the next session goes on from the branch.
 
 In every case, then go to step 3 of "Every session".

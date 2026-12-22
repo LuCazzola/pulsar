@@ -477,10 +477,10 @@
  "0.1.10": {
   "files": {
    "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "b3c818cbd50f784c",
-   "pulsar/RECORD.md": "99d2ae6dbc32fea3",
+   "pulsar/PROTOCOL.md": "c497b636ed836052",
+   "pulsar/RECORD.md": "3603b4d8dd702f24",
    "pulsar/RULES.md": "d688b093084bb37c",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
+   "pulsar/WRITING.md": "3ca186f6bad0802f",
    "pulsar/agents/builder.md": "3dd49053b91dfbfd",
    "pulsar/agents/gardener.md": "2dbab503d345b313",
    "pulsar/agents/planner.md": "7142e0e98bcc6695",

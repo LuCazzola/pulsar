@@ -1061,6 +1061,9 @@ class Guard:
         self.line = command
         commands = simple_commands(command)
         self.room(commands)
+        for start, text in re.findall(r"^([^\n]*<<-?\s*['\"]?\w+[^\n]*)\n(.*?)\n\s*\w+\s*$", command, re.S | re.M):
+            if re.search(r">\s*['\"]?\S*\.pulsar-run/report\.md", start):
+                self.report(text)
         for words in commands:
             for i, word in enumerate(words[:-1]):
                 if word.split("/")[-1] == "pulsar" and words[i + 1] in OWNER_COMMANDS:
@@ -1070,6 +1073,9 @@ class Guard:
                 self.api(*call, cwd)
             self.gh_verbs(words, cwd)
             self.states(words)
+            if any(w.split("/")[-1] == "pulsar" for w in words) and "record" in words:
+                for name in option(words, "--ask"):
+                    self.written("question", file_text(name, cwd))
             self.push(words, cwd, command)
             for word in words:
                 found = re.search(r"(?:^|[+:/])pull/([^/\s:]+)/(?:head|merge)", word)
@@ -1104,7 +1110,7 @@ class Guard:
         if taken:
             tasks.append(number)
 
-    def pull_body(self, body):
+    def pull_body(self, body, text):
         """The text of a pull request an agent opens: its evidence, and whose issue it fixes."""
         if self.session.get("can") != "code":
             return
@@ -1114,6 +1120,25 @@ class Guard:
                           "Write the text to a file first, then pass it with `-F body=@<file>`")
         for number in re.findall(r"\bFixes #(\d+)", body):
             self.trusted_issue(number, "claiming an issue")
+        self.written("pull request", text)
+
+    def written(self, kind, text):
+        """A text for the human: refused twice at most for its shape, so it never stops the work."""
+        faults = writing_faults(text)
+        tries = self.memory.setdefault("writing", {})
+        if faults and tries.get(kind, 0) < 2:
+            tries[kind] = tries.get(kind, 0) + 1
+            raise Refused(f"the human reads this {kind}, and it breaks .skills/pulsar/WRITING.md. Split these, and lose no fact:\n- "
+                          + "\n- ".join(faults[:6]) + (f"\n- and {len(faults) - 6} more" if len(faults) > 6 else "") + "\nThen send it again")
+
+    def file(self, given, cwd):
+        """The report, written with a file tool."""
+        if (Path(cwd) / given.get("file_path", "")).resolve() == (self.work / SCRATCH / "report.md").resolve():
+            self.report(given.get("content", ""))
+
+    def report(self, text):
+        if not text.lower().lstrip().startswith("blocked:"):  # that one carries an exact error
+            self.written("report", text)
 
     def comment_body(self, body):
         """Without an app the agents write under the owner's login: a comment with no header line
@@ -1150,7 +1175,12 @@ class Guard:
                 self.task(issue.group(1), True)
         body = self.line + "\n" + "".join(file_text(v[1:], cwd) for _, v in fields if v.startswith("@")) + (file_text(given, cwd) if given else "")
         if re.match(r"pulls(\?|$)", tail) and method == "POST":
-            self.pull_body(body)
+            files = [file_text(v[1:], cwd) for k, v in fields if k == "body" and v.startswith("@")]
+            try:
+                files.append(json.loads(file_text(given, cwd)).get("body") or "")
+            except (ValueError, AttributeError):
+                pass
+            self.pull_body(body, "\n\n".join(files + [v for k, v in fields if k == "body" and not v.startswith("@")]))
         if re.match(r"issues/[^/?]+/comments(\?|$)", tail) and method == "POST":
             self.comment_body(body)
         merge = re.match(r"pulls/([^/?]+)/(merge|reviews)\b", tail)
@@ -1165,7 +1195,8 @@ class Guard:
             rest = gh_words(words, noun, verb)
             if rest is not None:
                 body = self.line + "\n" + "".join(file_text(f, cwd) for f in option(rest, "-F", "--body-file"))
-                self.pull_body(body) if verb == "create" else self.comment_body(body)
+                text = "\n\n".join([file_text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body"))
+                self.pull_body(body, text) if verb == "create" else self.comment_body(body)
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
             if view is not None:
@@ -1197,6 +1228,8 @@ class Guard:
                 skip = False
             else:
                 given.append(word)
+        if "ready-for-human" in rest or "--state=ready-for-human" in rest:
+            self.written("question", "\n\n".join(option(rest, "--comment")))
         state = next((w for w in rest if w in QUEUE_STATES or w.removeprefix("--state=") in QUEUE_STATES), None)
         if state:
             numbers = [w for w in given if w not in QUEUE_STATES]
@@ -1239,6 +1272,8 @@ def session_refusal(event, work):
     try:
         if tool == "Bash":
             guard.bash(given.get("command", ""), cwd if Path(cwd).is_dir() else work)
+        elif tool == "Write":
+            guard.file(given, cwd)
         elif tool in ("Agent", "Task"):
             guard.subagent(given)
     except Refused as reason:
@@ -1352,6 +1387,50 @@ def drop_big_folders(work):
 
 # --- records and milestones ------------------------------------------------
 
+WORDS_MOST, SENTENCES_MOST, CHAT_WORDS = 20, 3, 300
+
+
+def writing_faults(text, chat=False):
+    """What breaks the countable rules of WRITING.md, one line each: sentences over 20 words,
+    paragraphs over 3 sentences, and in a chat message its length and more than one question.
+    Code, tables, quotes, headings and links are left alone. Whether a text is clear, no
+    count can say."""
+    text = re.sub(r"^[ \t]*(```|~~~).*?(^[ \t]*\1[ \t]*$|\Z)", "\n", text, flags=re.S | re.M)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    text = re.sub(r"`[^`\n]+`", "code", text)
+    text = re.sub(r"!?\[([^\]\n]*)\]\([^)\n]*\)", r"\1", text)
+    text = re.sub(r"<?https?://\S+", "link", text)
+    blocks, now = [], []
+    for line in text.splitlines() + [""]:
+        bare = line.strip()
+        item = re.match(r"(?:[-*+]|\d+[.)]) +(.*)", bare)
+        if not bare or item or bare.startswith(("|", ">", "#")) or HEADER.match(bare) or re.fullmatch(r"[-*_=]{3,}", bare):
+            if now:
+                blocks.append(now)
+            now = [True, item.group(1)] if item else []
+        else:
+            now = now or [False]
+            now.append(bare)
+    faults, words, questions = [], 0, 0
+    for item, *lines in blocks:
+        whole = re.sub(r"[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}", "", " ".join(lines))
+        sentences = [s for s in re.split(r"(?<=[.!?:])\s+(?=[^a-z\s]|code\b|link\b)", whole) if s.strip()]
+        for sentence in sentences:
+            count = len([w for w in sentence.split() if re.search(r"\w", w)])
+            words += count
+            questions += sentence.rstrip("\"') ").endswith("?")
+            if count > WORDS_MOST:
+                faults.append(f"{count} words in one sentence, {WORDS_MOST} at most: \"{sentence[:90]}{'...' if len(sentence) > 90 else ''}\"")
+        full = [s for s in sentences if not s.endswith(":")]
+        if not item and len(full) > SENTENCES_MOST:
+            faults.append(f"{len(full)} sentences in one paragraph, {SENTENCES_MOST} at most: \"{whole[:60]}...\"")
+    if chat and words > CHAT_WORDS:
+        faults.append(f"{words} words in the message, {CHAT_WORDS} at most: keep what the person must know or decide, and offer the rest")
+    if chat and questions > 1:
+        faults.append(f"{questions} questions in one message: ask the first one alone")
+    return faults
+
+
 def record_text(note, done, left, blocked, text, now):
     """A session's comment in the format of RECORD.md."""
     lines = [f"**{note['agent']}** · {note['tag']} · {now:%Y-%m-%d %H:%M}", ""]
@@ -1367,9 +1446,9 @@ def cmd_record(args):
     note_file = os.environ.get("PULSAR_SESSION")
     if not note_file:
         die("`pulsar record` writes an agent session's comment, and this is not one")
-    text = Path(args.text).read_text() if args.text else ""
+    text = "\n\n".join(Path(f).read_text().strip() for f in (args.ask, args.text) if f)
     if not args.done and not text.strip():
-        die("say what changed with --done \"...\", or give a text with --text <file>")
+        die("say what changed with --done \"...\", or give a text with --text <file> or --ask <file>")
     named = re.search(r"(?<![\w/.`])@[A-Za-z0-9][\w-]*", re.sub(r"```.*?```|`[^`]*`", "", f"{args.done} {args.left} {args.blocked_by} {text}", flags=re.S))
     if named:
         die(f"`{named.group(0)}` would notify a person: write the name without the @, or in backquotes")
@@ -1592,7 +1671,7 @@ def login_guard(work):
     def hook(name):
         return [{"type": "command", "command": shlex.join([sys.executable, str(Path(__file__).resolve()), name, str(work)])}]
     return {"PreToolUse": [{"matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash", "hooks": hook("login-guard")},
-                           {"matcher": "Bash|Agent|Task", "hooks": hook("session-guard")}]}
+                           {"matcher": "Bash|Write|Agent|Task", "hooks": hook("session-guard")}]}
 
 
 def login_refusal(event, work):
@@ -3556,7 +3635,8 @@ def main():
     sub.add_parser("pulls", help="the open pull requests, and whose each one is").set_defaults(fn=cmd_pulls)
     p = sub.add_parser("record", help="post a session's comment on an issue or pull request")
     p.add_argument("number", type=int); p.add_argument("--done", default=""); p.add_argument("--left", default="")
-    p.add_argument("--blocked-by", default=""); p.add_argument("--text", default="", metavar="FILE", help="a question or findings, put first")
+    p.add_argument("--blocked-by", default=""); p.add_argument("--text", default="", metavar="FILE", help="findings or another longer text, put first")
+    p.add_argument("--ask", default="", metavar="FILE", help="a question for the human, in the style of WRITING.md")
     p.set_defaults(fn=cmd_record)
     p = sub.add_parser("milestone", help="write a milestone from a file: `# title`, `Due: YYYY-MM-DD`, the description")
     actions = p.add_subparsers(dest="action", required=True)

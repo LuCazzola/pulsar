@@ -153,6 +153,10 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 - **What else it holds.** The evidence of a pull request, `max_tasks` of a `code` session (issues moved to `in-progress` or `in-review`), the model and effort of a subagent (Claude Code gives them to the hook in `tool_input`), the header line without an app, and the disk. The reviewer's and the planner's `max_tasks` stay text: their work is spent before a hook could refuse it.
 - **Not covered:** an agent's own raw list of issues; a commit of a fork reached by another address than `pull/<n>/head`; an edit of the owner's text by somebody with write access.
 
+## The writing check
+
+`writing_faults()` in `bin/pulsar` counts what WRITING.md can count, with the standard library alone. Clear is not something it can measure, and WRITING.md says so. Two places use it. The session guard sends back a pull request, a question (`pulsar record --ask`, `set_state.py ... ready-for-human --comment`) and the report, twice at most: style never stops work. The plugin's `Stop` hook (`hooks/writing.py`) looks at an answer only when the last skill or command of the session is pulsar's. It asks for one rewrite when three sentences are too long, or the message is, or it holds two questions. `stop_hook_active` ends it there, so it cannot loop.
+
 ## The disk
 
 An agent can fill a disk with copies and their environments. `[limits] free_gb` stops a start, and in a session half of it stops every command that writes more, so the agent deletes what it made and goes on. The session is not killed: that would lose work. `run_gb` does the same for one run, measured every two minutes, so one long command can pass it. After a run, `drop_big_folders()` deletes only folders that git ignores, over 200 MB, and only when each repository inside has everything pushed. Copies outside the run's folder, in `/tmp`, are not measured; the floor still counts them.

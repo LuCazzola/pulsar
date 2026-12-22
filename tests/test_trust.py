@@ -339,6 +339,27 @@ class Session(Fake):
         self.assertNotEqual(self.show("record", "5").returncode, 0)
         self.assertIn("would notify", self.show("record", "5", "--done", "ask @alice").stderr)
 
+    def test_a_text_for_the_human_is_sent_back_twice_at_most(self):
+        long = "This one sentence " + "goes on and " * 9 + "ends."
+        (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{long}\n\nNo effect claimed: docs.")
+        (self.work / "ask.md").write_text(long)
+        opens = "gh api repos/acme/demo/pulls -f head=x -F body=@pr.md"
+        for _ in range(2):
+            said = self.ask(opens)
+            self.assertIn("WRITING.md", said)
+            self.assertIn('"This one sentence goes on', said)
+        self.passes(opens)
+        self.refuses("breaks .skills/pulsar/WRITING.md", "pulsar record 5 --ask ask.md",
+                     f"python3 .skills/azimuth/tools/set_state.py 5 ready-for-human --comment '{long}'")
+        self.passes("pulsar record 5 --text ask.md")
+        def write(text, name=".pulsar-run/report.md"):
+            return self.ask("", tool_name="Write", tool_input={"file_path": str(self.work / name), "content": text})
+        self.assertIn("report", write(long))
+        self.assertIn("report", self.ask(f"cat > .pulsar-run/report.md <<'EOF'\n{long}\nEOF"))
+        self.assertEqual(write(long), "")
+        self.session()
+        self.assertEqual(write("blocked: " + long) + write(long, "notes.md") + write("Merged #4. Main is green."), "")
+
     def test_a_subagent_names_its_model_and_stays_within_the_effort(self):
         self.session(effort="high")
         def start(**given):
@@ -360,6 +381,52 @@ class Session(Fake):
     def test_the_owners_commands_are_refused(self):
         self.refuses("the owner's command", "pulsar milestone create m.md", "PULSAR_CAN= pulsar resume")
         self.passes("pulsar issues; pulsar record 5 --done x")
+
+
+class Writing(Fake):
+    LONG = "Pulsar found that " + "many " * 20 + "words are here."
+
+    def test_what_is_counted(self):
+        faults = self.pulsar.writing_faults
+        self.assertEqual(faults("Merged #4. Main is green.\n\n- One fact.\n- Two facts."), [])
+        self.assertIn("26 words in one sentence", faults(self.LONG)[0])
+        self.assertIn("4 sentences in one paragraph", faults("One. Two. Three. Four.")[0])
+        self.assertEqual(faults("One.\nTwo.\n- One. Two. Three. Four."), [], "a list item is no paragraph")
+
+    def test_code_tables_quotes_links_and_headings_are_left_alone(self):
+        faults, words = self.pulsar.writing_faults, "word " * 30
+        self.assertEqual(faults(f"```\n{words}\n```\n| {words} |\n> {words}\n# {words}\n\nRun `{words}` in "
+                                f"[the page](https://x/{'a' * 90}?q=1). See https://x/y?z=1 now.\n\n<!-- {words} -->"), [])
+
+    def test_a_chat_message_has_one_question_and_a_length(self):
+        faults = self.pulsar.writing_faults
+        self.assertIn("2 questions in one message", faults("Which one? And when?", chat=True)[0])
+        self.assertEqual(faults("Which one? And when?"), [])
+        self.assertIn("words in the message", faults("- Ten words are in this one short list item here.\n" * 40, chat=True)[0])
+
+    def stop(self, answer, transcript, **event):
+        (self.run_dir / "t.jsonl").write_text(transcript)
+        event = dict({"last_assistant_message": answer, "stop_hook_active": False, "transcript_path": str(self.run_dir / "t.jsonl")}, **event)
+        done = subprocess.run([sys.executable, str(ROOT / "hooks/writing.py")], input=json.dumps(event), env=dict(self.env, **self.more),
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
+
+    def test_the_chat_hook_asks_for_one_rewrite_in_a_pulsar_skill_only(self):
+        self.more = {}
+        used = '{"content":"<command-name>/pulsar:milestone</command-name>"}\n'
+        other = '{"content":"<command-name>/compact</command-name>"}\n'
+        wall = "Which one? And when? And why?"
+        self.assertEqual(json.loads(self.stop(wall, used))["decision"], "block")
+        self.assertEqual(json.loads(self.stop(wall, '{"name":"Skill","input":{"skill":"pulsar:status"}}'))["decision"], "block")
+        self.assertEqual(self.stop(wall, used, stop_hook_active=True), "", "never a second time")
+        self.assertEqual(self.stop(wall, ""), "")
+        self.assertEqual(self.stop(wall, used + other), "", "the person went on to something else")
+        self.assertEqual(self.stop(self.LONG, used), "", "one long sentence is not worth a second answer")
+        self.assertEqual(self.stop("Which one?", used), "")
+        self.assertEqual(self.stop(wall, used, transcript_path="/not/there"), "")
+        self.more = {"PULSAR_CAN": "code"}
+        self.assertEqual(self.stop(wall, used), "")
 
 
 class Disk(Fake):

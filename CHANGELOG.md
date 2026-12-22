@@ -11,6 +11,9 @@ Software now holds what only text held before: who wrote a text, what a pull req
 - `pulsar milestone create|edit <file>` writes a milestone. It refuses one with no outcome, no "Done when" or no scope, and names each gap. The due date goes out at noon, so GitHub keeps the day.
 - `/pulsar:milestone` asks one short question in each message, with a recommended answer. It uses the question dialog when the session has it. Before, it sent every question at once.
 - `pulsar record <n>` posts an agent's comment from its fields, with the header line.
+- Software counts the words of what you read: 20 in a sentence, three sentences in a paragraph. Code, tables, links and quotes are left alone.
+  - An agent's pull request, question or report that breaks it is sent back with the sentences to split, twice at most.
+  - In your own session, while a pulsar skill is in use, a long answer is sent back once, never twice. More than one question in a message counts too.
 - The hook `session-guard` also holds these rules. Each refusal says how to do it right.
   - A pull request of an agent has the section "Before and after", or a line `No effect claimed: <why>`.
   - A `code` session takes at most `max_tasks` issues.
