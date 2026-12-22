@@ -315,7 +315,9 @@ Since 0.2.0, `web/` is the page that shows and also steers. It takes the place o
 - **No server.** Page and computer meet in one small private repository on GitHub, `pulsar-state`. The page reads `state.json`, and writes one file for each request.
 - **A pasted token, not a login button.** GitHub's web login needs a client secret, and a page cannot keep one. Its device login gives no cross-origin answer to a page. The API itself speaks to a page, so a fine-grained token works: one repository, Contents only.
 - **An origin of its own.** Browser storage is shared by all pages of one origin. Where other pages are likely (a sub-path, `github.io`), the token stays in memory, and requests found in the storage are not sent. A page of the same origin that wants to do harm still has other ways, so the docs ask for an own origin.
-- **One question at a time.** The first screen shows one ask. A graph of the runs, folded constellations and long texts were tried in the design and dropped.
+- **One question at a time, with all that an answer needs.** The first screen shows one ask: what the agent tried, and what follows from each choice. GitHub is only for the rest. A tap selects and Confirm sends, so an answer has no Undo. A graph of the runs, folded constellations and long texts were tried in the design and dropped.
+- **The report shows results, not activity.** One card for each task of the last day, with a picture, a clip or a chart only when it tells more than words. A chart comes as numbers, and the page draws it. A question about a result goes to the planner.
+- **One card for each thing.** Constellations, results and milestones lie as white cards on a tinted ground. What is one thing alone (a question, a milestone, the interview) stays on white.
 - **The effect shows at once.** The page lays its open requests over the state it read. A refused one falls away, and the page says why.
 
 ## No local dashboard

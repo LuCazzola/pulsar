@@ -8,7 +8,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 - The control page, `web/`: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. Look at it with `?demo`. `docs/control-page.md` says how to host it and how to sign in.
   - It is plain files for any static host. It speaks with GitHub only, with a token for the state repository alone.
-  - Each tap has 5 seconds for an Undo.
+  - A question comes with its context and the effect of each choice. You select, then confirm. A setting has 5 seconds for an Undo.
+  - The report shows each task of the last day, with a clip, pictures or a chart when that helps. You can ask about each one.
   - Models, efforts, methods and coding agents come from your computer. The page names none.
 
 ## 0.1.11 (2026-12-22)

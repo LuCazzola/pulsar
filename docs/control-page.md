@@ -38,7 +38,10 @@ On a phone, choose "Add to Home Screen" first, and sign in there: the app can ha
 
 | | |
 |---|---|
-| You tap | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
+| You answer a question | A tap selects, and "Confirm" sends at once. |
+| You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
+| You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
+| A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
 | The computer is off | The request waits on GitHub for 24 hours. After 3 minutes the page says that nobody answered. |
 | The page is open | It reads each 20 seconds, and each 5 seconds during an interview or a request. |
 | The page is hidden | It reads nothing. |
@@ -46,8 +49,10 @@ On a phone, choose "Add to Home Screen" first, and sign in there: the app can ha
 
 ## How it stays safe
 
-- A Content-Security-Policy lets the page load its own files and speak to `api.github.com`, and nothing else.
+- A Content-Security-Policy lets the page load its own files and speak to `api.github.com`, and nothing else. Pictures and videos come from there too.
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
 - A link from the data must lead to `https://github.com/`.
+- A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
+- A selection holds for one commit. If a merge gets a new commit, nothing is selected any more.
 - The page does not open inside another page.
 - Who has the token can do what the page can do, a merge into the default branch too. Lock your phone.
