@@ -58,7 +58,11 @@ def digest(data):
 
 
 def plugin_version():
-    return json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["version"]
+    """Of the plugin, or of the installed copy of the runner, which has these files and no plugin.json."""
+    manifest = PLUGIN / ".claude-plugin/plugin.json"
+    if manifest.is_file():
+        return json.loads(manifest.read_text())["version"]
+    return re.search(r'(?m)^VERSION = "([^"]+)"', (PLUGIN / "pulsar_core/__init__.py").read_text()).group(1)
 
 
 def template_files():

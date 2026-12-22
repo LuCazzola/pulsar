@@ -1,4 +1,4 @@
-"""The runner as one thing: `<root>/bin/pulsar` and the folder `<root>/pulsar_core/`.
+"""The runner as one thing: `<root>/bin/pulsar`, the folder `<root>/pulsar_core/`, and what lies beside them.
 
 `pulsar install` copies a root to `<state>/bin/versions/<version>-<hash>/` and then moves one link,
 `<state>/bin/pulsar`, onto it. That move is a single step, so a session, a timer or a hook that names
@@ -11,6 +11,9 @@ import shutil
 import tempfile
 from pathlib import Path
 
+# What `pulsar setup` installs in a repository, and the control page: with them, the installed copy
+# needs no plugin and no coding agent.
+BESIDE = ("scripts", "templates", "templates.lock.json", "web")
 KEEP = 3  # versions that stay on the disk: a process that just started may still read an older one
 
 
@@ -22,7 +25,9 @@ def root_of(runner):
 def files(root):
     """The files of the runner under `root`, by their relative paths."""
     root = Path(root)
-    return ["bin/pulsar"] + sorted(str(p.relative_to(root)) for p in (root / "pulsar_core").rglob("*.py"))
+    beside = [p for name in BESIDE for p in ([root / name] if (root / name).is_file() else (root / name).rglob("*"))
+              if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"]
+    return ["bin/pulsar"] + sorted(str(p.relative_to(root)) for p in [*(root / "pulsar_core").rglob("*.py"), *beside])
 
 
 def digest(root):
@@ -61,6 +66,8 @@ def install(root, installed):
             for name in files(root):
                 (part / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / name, part / name)
+                if os.access(root / name, os.X_OK):
+                    (part / name).chmod(0o755)
                 with open(part / name, "rb") as copied:
                     os.fsync(copied.fileno())  # the computer may stop between the copy and the move
             part.chmod(0o755)

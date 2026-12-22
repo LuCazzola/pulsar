@@ -17,7 +17,6 @@ from .statebox import BoxError
 
 LARGEST = 20_000  # bytes of one request
 HOURS_VALID = 24
-MINUTES_UNKNOWN = 10  # how long GitHub may take to say who pushed
 RESULTS_KEPT = 50
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -129,11 +128,13 @@ def check_age(given, pushed, now):
 
 def waiting(box, head, files, prefix, policy):
     """Look at each request under `prefix`. Yields (path, id, request or None, login, why not).
-    A request whose push GitHub does not name yet is left out: the next look takes it."""
+    A request whose push GitHub does not name yet is left out: a later look takes it, for as long as it is valid."""
     found = [p for p in files if p.startswith(prefix)]
     if not found:
         return
-    pushes, now = box.pushes(), dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.timezone.utc)
+    commits = {path: box.added_by(head, path, files[path]) if files[path] else "" for path in found}
+    pushes = box.pushes({c for c in commits.values() if c}, state.utc(now - dt.timedelta(hours=HOURS_VALID + 1)))
     rows = []
 
     def made_at(path, pushed):
@@ -144,7 +145,7 @@ def waiting(box, head, files, prefix, policy):
             return pushed
 
     for path in found:
-        commit = box.added_by(head, path, files[path]) if files[path] else ""
+        commit = commits[path]
         user, stamp = pushes.get(commit, ({}, ""))
         pushed = moment(stamp) or now
         rows.append((made_at(path, pushed), pushed, path, commit, user, stamp))
@@ -155,12 +156,14 @@ def waiting(box, head, files, prefix, policy):
             continue
         if commit and not stamp:
             made = moment(box.out("log", "-1", "--format=%cI", commit))
-            if made and now - made < dt.timedelta(minutes=MINUTES_UNKNOWN):
+            if made and now - made < dt.timedelta(hours=HOURS_VALID):
                 continue
+            yield path, name, None, "", "GitHub did not say for 24 hours who sent this request, so it was dropped. Send it again."
+            continue
         try:
             if not commit:
                 raise No("The request did not come alone in one commit, so nobody can say who sent it.")
-            if not stamp or core.standing(user, policy) not in core.MAY["control"]:
+            if core.standing(user, policy) not in core.MAY["control"]:
                 raise No("The request was not sent by a person who is trusted in this repository.")
             if box.size(files[path]) > LARGEST:
                 raise No("The request is too long.")

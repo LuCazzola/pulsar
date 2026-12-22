@@ -164,6 +164,19 @@ class Agent:
         """How the person logs in, as one step."""
         raise NotImplementedError
 
+    # What the setup offers to run in the person's terminal, after a yes to each. [] when there is none.
+    def install_command(self):
+        """The command that installs this coding agent."""
+        return []
+
+    def login_command(self, account):
+        """The command that logs in with `account`, and ends after it."""
+        return []
+
+    def skill_commands(self):
+        """The commands that give this coding agent pulsar's skills. They teach; nothing depends on them."""
+        return []
+
     def account_env(self, account):
         """The variables that make a process use `account`."""
         return {}

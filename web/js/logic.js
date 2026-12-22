@@ -45,6 +45,8 @@ export function read(raw) {
     written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true,
     agents: list(ready.agents, a => (a = obj(a), {id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
       models: list(a.models, m => (m = obj(m), {id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
+    computer: str(list(raw.computers, obj).find(c => c.serves === true)?.name, 60),
+    troubles: list(raw.troubles, t => (t = obj(t), {text: str(t.text), since: str(t.since)})).filter(t => t.text),
     asks: list(raw.asks, ask).filter(a => a.id),
     constellations: list(raw.constellations, c => {
       c = obj(c);

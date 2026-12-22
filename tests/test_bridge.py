@@ -319,7 +319,11 @@ class In(Bridge):
         self.assertTrue(self.look(), "it looks again soon")
         self.assertIn(name, self.box("ls-tree", "-r", "--name-only", "main"))
         self.assertFalse(self.state()["paused"])
-        self.patch(self.inbox, "MINUTES_UNKNOWN", 0)
+        clock = time.time
+        self.patch(self.inbox, "time", type("Clock", (), {"time": staticmethod(lambda: clock() + 23 * 3600)}))
+        self.look()
+        self.assertIn(name, self.box("ls-tree", "-r", "--name-only", "main"), "the computer slept, and GitHub is slow: it still waits")
+        self.inbox.time = type("Clock", (), {"time": staticmethod(lambda: clock() + 25 * 3600)})
         self.look()
         self.assertFalse(self.result(name)[0])
         self.assertFalse(self.state()["paused"])

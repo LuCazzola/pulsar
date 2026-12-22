@@ -147,7 +147,7 @@ class SetupTest(unittest.TestCase):
             "HOME": str(self.home), "PATH": f"{self.fake}:/usr/bin:/bin", "FAKE": str(self.fake), "USER": "test",
             "PULSAR_HOME": str(self.home / "state"), "PULSAR_UNIT_DIR": str(self.home / "units"),
             "PULSAR_CONFIG": str(self.home / "secrets"), "PULSAR_LINK_DIR": str(self.home / "bin"),
-            "PULSAR_GITHUB_API": f"http://127.0.0.1:{self.server.server_address[1]}", "PULSAR_FETCH_RETRIES": "0",
+            "PULSAR_GITHUB_API": f"http://127.0.0.1:{self.server.server_address[1]}", "PULSAR_FETCH_RETRIES": "0", "PULSAR_SETUP_WAIT": "0",
             "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1", "CLAUDECODE": "1"}
         self.git("init", "-q", "--bare", "-b", "main", self.bare, cwd=self.tmp)
         self.git("init", "-q", self.repo, cwd=self.tmp)

@@ -17,6 +17,7 @@ README = ("# State of pulsar\n\nPulsar's runner writes this repository, and the 
           "Its history is replaced at each change: keep nothing of your own here.\n")
 MARK = README.splitlines()[0]
 GIT_SECONDS = 90
+PAGES_MOST = 50  # of GitHub's record of pushes, 100 on each
 
 
 class BoxError(Exception):
@@ -47,6 +48,11 @@ def page_on(repo):
 def ask_github(path, etag=""):
     """(status, etag, answer) of one GET with the person's login. 304: nothing changed, and it
     does not count against GitHub's limit."""
+    return ask_page(path, etag)[:3]
+
+
+def ask_page(path, etag=""):
+    """The same, and the path of the next page of a list, "" on the last one."""
     command = ["gh", "api", "-i", path] + (["-H", f"If-None-Match: {etag}"] if etag else [])
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=60)
@@ -61,7 +67,8 @@ def ask_github(path, etag=""):
         answer = json.loads(body) if body.strip() else None
     except ValueError:
         answer = None
-    return int(status.group(1)), tag.group(1).strip() if tag else "", answer
+    after = re.search(r'^link:.*?<https?://[^/>]+/([^>]+)>; *rel="next"', head, re.M | re.I)
+    return int(status.group(1)), tag.group(1).strip() if tag else "", answer, after.group(1) if after else ""
 
 
 class StateBox:
@@ -150,15 +157,8 @@ class StateBox:
                 files.pop(path, None)
             else:
                 files[path] = self.out("hash-object", "-w", "--stdin", data=data)
-        with tempfile.TemporaryDirectory() as folder:
-            index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
-            self.git("read-tree", "--empty", env=index)
-            self.git("update-index", "-z", "--index-info", env=index,
-                     data=b"".join(f"100644 {blob}\t{path}".encode() + b"\0" for path, blob in files.items() if blob))
-            tree = self.out("write-tree", env=index)
         waits = any("/requests/" in path for path in files)
-        who = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in (("NAME", "pulsar"), ("EMAIL", "pulsar@localhost"))}
-        commit = self.out("commit-tree", tree, *(["-p", head] if head and waits else []), "-m", "pulsar state", env=who)
+        commit = self.commit(files, "pulsar state", *(["-p", head] if head and waits else []))
         pushed = self.git("push", "-q", f"--force-with-lease=refs/heads/{BRANCH}:{head}", f"https://github.com/{self.full}.git",
                           f"{commit}:refs/heads/{BRANCH}", check=False)
         if pushed.returncode != 0:
@@ -168,6 +168,17 @@ class StateBox:
             raise BoxError((said.strip().splitlines() or ["the push failed"])[-1][:200])
         self.git("gc", "--auto", "-q", check=False)
         return commit
+
+    def commit(self, files, message, *parents):
+        """A new commit with exactly `files` ({path: blob})."""
+        with tempfile.TemporaryDirectory() as folder:
+            index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+            self.git("read-tree", "--empty", env=index)
+            self.git("update-index", "-z", "--index-info", env=index,
+                     data=b"".join(f"100644 {blob}\t{path}".encode() + b"\0" for path, blob in files.items() if blob))
+            tree = self.out("write-tree", env=index)
+        who = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in (("NAME", "pulsar"), ("EMAIL", "pulsar@localhost"))}
+        return self.out("commit-tree", tree, *parents, "-m", message, env=who)
 
     def added_by(self, head, path, blob):
         """The commit that added a file: exactly one new file, on top of one commit. "" when the
@@ -179,14 +190,22 @@ class StateBox:
         same = self.git("rev-parse", "--verify", "-q", f"{commit}:{path}", check=False).stdout.decode().strip() == blob
         return commit if changed == ["A", path] and same else ""
 
-    def pushes(self):
+    def pushes(self, wanted, since):
         """{commit: (user, time)}: GitHub's own record of who pushed which commit as the branch's
-        head. A commit names any author it likes; this record names the login that pushed."""
-        status, _, listed = ask_github(f"repos/{self.full}/activity?ref=refs/heads/{BRANCH}&per_page=100")
-        if status != 200 or not isinstance(listed, list):
-            raise BoxError(f"GitHub did not say who pushed to {self.full} (it answered {status})")
-        return {entry.get("after"): (entry.get("actor") or {}, entry.get("timestamp") or "") for entry in listed
-                if entry.get("ref") == f"refs/heads/{BRANCH}"}
+        head. A commit names any author it likes; this record names the login that pushed. It is
+        read, newest first, until each `wanted` commit is found or the pushes are older than `since`:
+        another computer that serves another repository pushes here too, some hundred times a day."""
+        found, path = {}, f"repos/{self.full}/activity?ref=refs/heads/{BRANCH}&per_page=100"
+        for _ in range(PAGES_MOST):
+            status, _, listed, path = ask_page(path)
+            if status != 200 or not isinstance(listed, list):
+                raise BoxError(f"GitHub did not say who pushed to {self.full} (it answered {status})")
+            found.update({entry.get("after"): (entry.get("actor") or {}, entry.get("timestamp") or "") for entry in listed
+                          if entry.get("ref") == f"refs/heads/{BRANCH}"})
+            oldest = min((entry.get("timestamp") or "" for entry in listed), default="")
+            if not path or not set(wanted) - found.keys() or oldest < since:
+                break
+        return found
 
 
 def agents_reach(repo, url, full):

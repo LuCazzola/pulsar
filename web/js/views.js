@@ -33,7 +33,7 @@ export function sky(app, view, act) {
     h('h1', null, title),
     view?.paused && h('p', {class: 'dim'}, 'Nothing starts until you resume.'),
     view && app.trouble && h('p', {class: 'old'}, `${WHY[app.trouble] ?? WHY.github} You see what was known ${ago(view.written)}.`),
-    old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. Your computer may be off.`),
+    old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     view && app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
 const TITLES = {sign: 'Your agents, from here', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
@@ -49,6 +49,10 @@ export const notes = (app, act) => app.waiting.filter(p => p.repo === app.repo &
     h('p', null, h('b', null, cut(p.label, 80)), h('br'), p.phase === 'silent' ? 'The computer did not answer. It may be off. Your request waits there for 24 hours.'
       : p.phase === 'unsent' ? NOT_SENT[p.text] ?? NOT_SENT.github : p.text || 'This did not work.'),
     h('div', {class: 'act'}, p.phase !== 'failed' && press('Send again', () => act.again(p)), press(p.phase === 'unsent' ? 'Drop it' : 'Close', () => act.drop(p)))));
+// What stopped, and why. It stays until it works again: there is nothing to close.
+export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
+  h('p', null, h('b', null, view.troubles.length === 1 ? 'Something does not run' : `${view.troubles.length} things do not run`)),
+  view.troubles.map(t => h('p', {key: t.text}, t.text, t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
 const NOT_SENT = {offline: 'Not sent: no connection.', readonly: 'Not sent: the token may read but not write. Sign out, and make a new one.', limit: 'Not sent: GitHub asks us to wait.', github: 'Not sent: GitHub did not take it.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.

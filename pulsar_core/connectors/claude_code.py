@@ -162,6 +162,15 @@ class ClaudeCode(Agent):
     def login_step(self, account):
         return "Run in a terminal, and log in: " + " ".join([*(f"{k}={v}" for k, v in self.account_env(account).items()), "claude"])
 
+    def install_command(self):
+        return ["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"]
+
+    def login_command(self, account):
+        return ["env", *(f"{k}={v}" for k, v in self.account_env(account).items()), self.program, "auth", "login"]
+
+    def skill_commands(self):
+        return [[self.program, "plugin", "marketplace", "add", "LuCazzola/skills"], [self.program, "plugin", "install", "pulsar@lucazzola"]]
+
     def account_env(self, account):
         """~/.claude is Claude Code's default and is not named, because naming it moves the global
         settings file from ~/.claude.json into the folder."""

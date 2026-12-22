@@ -23,7 +23,7 @@ Commands:
   available [--json]      what is installed and configured on this computer: coding agents, their models, timers
   account [folder]        show or set the account (its configuration folder) of a repository's sessions
   tokens [repo]           show the token files the runner reads for a repository
-  app [repo]              give the agents a GitHub identity of their own: the steps, then --save
+  app [repo]              give the agents a GitHub identity of their own: two buttons on GitHub
   issue <n>               show an issue or pull request, with the text of trusted people only
   issues                  list the open issues that trusted people opened
   pulls                   list the open pull requests and whose each one is
@@ -42,6 +42,7 @@ Commands:
 """
 import argparse
 import ast
+import contextlib
 import math
 import base64
 import hashlib
@@ -154,12 +155,91 @@ def in_agent_session():
     return any(agent.in_session() for agent in connectors.AGENTS.values())
 
 
+def at_terminal():
+    """Whether a person sits at this program and can answer it."""
+    return sys.stdin.isatty() and not in_agent_session()
+
+
+def browser_here():
+    """Whether this computer has a browser that the person sees. Not in a remote shell."""
+    if any(os.environ.get(k) for k in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT")) or os.environ.get("PULSAR_CAN"):
+        return False
+    if sys.platform != "darwin" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    import webbrowser
+    try:
+        return bool(webbrowser.get())
+    except webbrowser.Error:
+        return False
+
+
+def open_here(url):
+    """Open a page in the person's browser on this computer. False when there is none."""
+    import webbrowser
+    try:
+        return browser_here() and webbrowser.open(url)
+    except (webbrowser.Error, OSError):
+        return False
+
+
 def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+# The name of a repository here: its folder, its timers and its key files are under it. It is the
+# repository's own name. A second one with that name and another owner is `<owner>-<name>`.
+
+def name_file(repo):
+    return STATE / "names" / repo
+
+
+def owner_of(repo):
+    """The GitHub repository that has the name `repo` here, as "owner/name", or "" when it is free."""
+    try:
+        return name_file(repo).read_text().strip()
+    except OSError:
+        pass
+    base = STATE / "repos" / repo / "base"  # an install from before 0.2 has no note: its clone says it
+    urls = [sh("git", "-C", str(base), "config", "--get", "remote.origin.url", check=False)] if base.is_dir() else []
+    urls += [r["url"] for r in all_routines(repo)]
+    return next(("/".join(github_name(u)) for u in urls if github_name(u)[0]), "")
+
+
+def take_name(repo, url):
+    """Note that `repo` is the name of this repository here."""
+    full = "/".join(github_name(url))
+    if full != "/" and owner_of(repo).lower() != full.lower() or full != "/" and not name_file(repo).is_file():
+        name_file(repo).parent.mkdir(parents=True, exist_ok=True)
+        name_file(repo).write_text(full + "\n")
+
+
+def moved_to(old):
+    """Where GitHub has a repository now: it follows a new name or a new owner. "" when it is gone."""
+    done = subprocess.run(["gh", "api", f"repos/{old}"], capture_output=True, text=True)
+    if done.returncode != 0:
+        if "HTTP 404" in done.stderr:
+            return ""
+        die(f"it is not known whether this is {old} under a new name: {(done.stderr.strip().splitlines() or ['GitHub gave no answer'])[-1][:160]}")
+    return json.loads(done.stdout).get("full_name") or ""
+
+
 def repo_slug(url):
-    return slug(Path(url.removesuffix(".git")).name)
+    owner, name = github_name(url)
+    short = slug(Path(url.removesuffix(".git")).name)
+    if not owner:
+        return short
+    full, long = f"{owner}/{name}".lower(), slug(f"{owner}-{name}")
+    if owner_of(long).lower() == full:
+        return long
+    here = owner_of(short)
+    if here.lower() in ("", full):
+        return short
+    if moved_to(here).lower() == full:  # the same repository: it was renamed or given to another owner
+        take_name(short, url)
+        return short
+    if owner_of(long):
+        die(f"{owner}/{name} finds no name here: {here} is `{short}`, and {owner_of(long)} is `{long}`")
+    return long
 
 
 # --- routines -------------------------------------------------------------
@@ -284,6 +364,10 @@ def base_clone(repo_name, url):
     base.parent.mkdir(parents=True, exist_ok=True)
     with open(base.parent / "fetch.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        ours, asked = owner_of(repo_name), "/".join(github_name(url))
+        if ours and asked != "/" and ours.lower() != asked.lower():
+            die(f"`{repo_name}` is {ours} on this computer, not {asked}, so nothing was read or changed")
+        take_name(repo_name, url)
         if not base.exists():
             sh("git", "clone", "--quiet", url, str(base))
             return base
@@ -528,6 +612,7 @@ APP_PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "wri
 # because it deletes empty branches.
 ROLE_PERMISSIONS = {role: dict(APP_PERMISSIONS, statuses="write" if role == "review" else "read") for role in ROLES}
 RENEW_SECONDS = int(os.environ.get("PULSAR_RENEW_SECONDS") or 45 * 60)  # a token ends after 60 minutes
+LOOK_SECONDS = 15  # how often the renewal looks at the clock: a wait does not count the time that the computer slept
 
 
 class AppError(Exception):
@@ -636,6 +721,15 @@ def write_gh_config(folder, token, login):
         part.replace(folder / name)
 
 
+def renew_when_due(stop, renew, clock=time.time):
+    """Call `renew` each RENEW_SECONDS of the clock on the wall, until `stop`. A computer that wakes
+    up late gets a new token at once. One that GitHub did not give is asked for again soon."""
+    due = clock() + RENEW_SECONDS
+    while not stop.wait(min(LOOK_SECONDS, RENEW_SECONDS)):
+        if clock() >= due and renew():
+            due = clock() + RENEW_SECONDS
+
+
 def app_session(repo, url, role, work, env):
     """Prepare a session to act as the app: a gh configuration with the role's token, git that
     asks gh for its password, the bot's name on commits. Returns the identity and a function
@@ -666,17 +760,16 @@ def app_session(repo, url, role, work, env):
     stop, writing = threading.Event(), threading.Lock()
 
     def renew():
-        while not stop.wait(RENEW_SECONDS):
-            try:
-                token = app_token(repo, url, role)
-            except AppError:
-                continue  # the old token holds a while; the next try may pass
-            with writing:  # a token asked for while the session ended is never written
-                if stop.is_set():
-                    return
+        try:
+            token = app_token(repo, url, role)
+        except (AppError, KeyError, TypeError, OSError):
+            return False  # the old token holds a while; the next try may pass
+        with writing:  # a token asked for while the session ended is never written
+            if not stop.is_set():
                 write_gh_config(folder, token, identity["login"])
+        return True
 
-    threading.Thread(target=renew, daemon=True).start()
+    threading.Thread(target=renew_when_due, args=(stop, renew), daemon=True).start()
 
     def end():
         with writing:
@@ -1725,8 +1818,19 @@ def harness_problem(step, budget=None):
     return ""
 
 
-def refuse_start(routine, problems):
-    """Record why a constellation did not start, where the page and `pulsar logs` show it."""
+def refuse_start(routine, problems, outcome="preflight-failed"):
+    """Record why a constellation did not start, or stopped in the middle (`outcome` "error"), where
+    the page and `pulsar logs` show it, and send the notice. No stop is silent."""
+    record_stop(routine, problems, outcome)
+    publish_state(routine["repo"])
+    said = "did not start" if outcome == "preflight-failed" else "stopped"
+    for problem in problems:
+        print(f"{'not started' if outcome == 'preflight-failed' else said}: {problem}", file=sys.stderr)
+    if push_on(routine["repo"]):
+        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} {said}: {problems[0][:150]}")
+
+
+def record_stop(routine, problems, outcome):
     started = dt.datetime.now()
     record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
     while record.exists():
@@ -1734,13 +1838,8 @@ def refuse_start(routine, problems):
     record.mkdir(parents=True)
     stamp = started.isoformat(timespec="seconds")
     (record / "meta.json").write_text(json.dumps({
-        "id": routine["id"], "started": stamp, "ended": stamp, "outcome": "preflight-failed",
+        "id": routine["id"], "started": stamp, "ended": stamp, "outcome": outcome,
         "summary": "\n".join(problems), "sessions": [], "cost_usd": 0}, indent=2) + "\n")
-    publish_state(routine["repo"])
-    for problem in problems:
-        print(f"not started: {problem}", file=sys.stderr)
-    if push_on(routine["repo"]):
-        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} did not start: {problems[0][:150]}")
 
 
 def push_on(repo):
@@ -2140,11 +2239,12 @@ def setup_unfinished(repo, config):
 
 
 def cmd_setup(argv):
-    """`pulsar setup` is in the plugin's scripts/setup.py, beside the templates it installs. The
-    installed copy of the runner has neither, so it hands over to the newest plugin copy."""
+    """`pulsar setup` is scripts/setup.py, beside the templates it installs. A plugin copy that is
+    newer than the installed runner takes over, so a setup never installs old files."""
     program = ROOT / "scripts/setup.py"
-    if not program.is_file():
-        copies = [path for _, path in plugin_copies() if (path.parents[1] / "scripts/setup.py").is_file()]
+    newer = [path for version, path in plugin_copies() if version_key(version) > version_key(VERSION)] if ME == INSTALLED else []
+    if newer or not program.is_file():
+        copies = [path for path in newer or [path for _, path in plugin_copies()] if (path.parents[1] / "scripts/setup.py").is_file()]
         if not copies:
             die("the pulsar plugin with the setup program is not installed for this account: "
                 f"run `/plugin install pulsar@lucazzola` in {connectors.agent().name}")
@@ -2166,6 +2266,8 @@ def sync_quietly(repo_name, url):
         return str(stop.code)
     except ConnectorError as error:
         return str(error)
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as error:  # a file with a wrong form
+        return f"pulsar's files on the default branch cannot be used: {(str(error).splitlines() or [type(error).__name__])[0][:200]}"
     return ""
 
 
@@ -2693,6 +2795,8 @@ def sync_repo(repo_name, url):
     apply_local(repo_name, wanted, zoned, methods)
     for rid, routine in wanted.items():
         old = existing.get(rid)
+        if not old and routine_path(rid).exists() and load_routine(rid).get("repo") != repo_name:
+            die(f"the name {rid} is taken here by {load_routine(rid).get('repo')}: give this agent or constellation another name")
         action = "unchanged" if old == routine else ("update" if old else "create")
         if action != "unchanged":
             save_routine(routine)
@@ -3024,8 +3128,28 @@ def pass_lock(rid, wait=False):
     return lock
 
 
+@contextlib.contextmanager
+def told(routine):
+    """What goes wrong inside is recorded and told, with its reason, before the run ends."""
+    try:
+        yield
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - told, and raised again
+        if not (isinstance(error, SystemExit) and not isinstance(error.code, str)):  # a number: a normal end, or the system's stop
+            active_file(routine["id"]).unlink(missing_ok=True)
+            refuse_start(routine, [(str(error).removeprefix("pulsar: ").splitlines() or [type(error).__name__])[0][:400]], "error")
+        elif isinstance(error, SystemExit) and (error.code or 0) >= 128:  # SIGTERM: a few seconds are left, enough for a record
+            active_file(routine["id"]).unlink(missing_ok=True)
+            record_stop(routine, [ENDED_OUTSIDE], "error")
+        raise
+
+
 def cmd_run(args):
-    routine = fresh(load_routine(args.id))
+    routine = load_routine(args.id)
+    try:
+        routine = fresh(routine)
+    except SystemExit as stop:
+        refuse_start(routine, [str(stop.code).removeprefix("pulsar: ")])
+        sys.exit(1)
     if routine is None:
         print(f"{args.id}: removed, its file is gone from the default branch")
         return
@@ -3044,12 +3168,14 @@ def cmd_run(args):
         total, failed = routine.get("runs", 1), False
         for number in range(1, total + 1):
             if number > 1:
-                routine = fresh(routine)
+                with told(routine):
+                    routine = fresh(routine)
                 if routine is None:
                     break
-            worked, failed, paused = run_pass(routine, extra_prompt=preference(routine.get("prefer")),
-                                              label=f"run {number} of {total} " if total > 1 else "",
-                                              info={"mode": "start", "run": number, "of": total})
+            with told(routine):
+                worked, failed, paused = run_pass(routine, extra_prompt=preference(routine.get("prefer")),
+                                                  label=f"run {number} of {total} " if total > 1 else "",
+                                                  info={"mode": "start", "run": number, "of": total})
             if failed or paused or not worked or OVER_BUDGET or stop_file(args.id).exists():
                 break
         print(f"{args.id}: {'error' if failed else 'success'}")
@@ -3105,15 +3231,18 @@ def cmd_restless(args):
             current = fresh(routine)
         except SystemExit as stop:  # out of reach or wrong for now: wait and try again, as for a failed pass
             print(stop.code, flush=True)
+            if failures == 0:  # told once in a row of failures
+                refuse_start(routine, [str(stop.code).removeprefix("pulsar: ")])
             current, worked, failed, paused = routine, False, True, False
         else:
             if current is None:
                 print("restless stopped: the constellation is gone from the default branch")
                 return
             routine = current
-            worked, failed, paused = run_pass(routine, extra_prompt=preferred(routine), deadline=deadline, label=f"pass {cycle} ",
-                                              info={"mode": "restless", "run": cycle, "until": deadline.isoformat(timespec="seconds"),
-                                                    "goal": args.goal})
+            with told(routine):
+                worked, failed, paused = run_pass(routine, extra_prompt=preferred(routine), deadline=deadline, label=f"pass {cycle} ",
+                                                  info={"mode": "restless", "run": cycle, "until": deadline.isoformat(timespec="seconds"),
+                                                        "goal": args.goal})
         if paused:
             print("restless stopped: repository is paused")
             return
@@ -3362,6 +3491,9 @@ def next_start(routine):
     return connectors.timer().next_start(routine["id"]) if routine.get("schedule") and routine.get("enabled", True) else ""
 
 
+ENDED_OUTSIDE = "the run ended in the middle: the computer or the system stopped it. What was pushed is safe, and the next start goes on"
+
+
 def active_now(routine):
     """What a constellation is doing at this moment (which run of how many, or a restless run
     and its end), or None. A note left by a run that died is told by its free lock."""
@@ -3372,11 +3504,16 @@ def active_now(routine):
     try:
         with open(lock_path, "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        note.unlink(missing_ok=True)  # nobody holds the constellation: the note is stale
-        return None
+            note.unlink()  # nobody holds the constellation: the run ended without a word, with the computer or by a kill
     except BlockingIOError:
         pass
-    except OSError:
+    except OSError:  # also: another reader was here first, and told it
+        return None
+    else:
+        why = ENDED_OUTSIDE
+        record_stop(routine, [why], "error")
+        if push_on(routine["repo"]):
+            notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])}: {why}")
         return None
     try:
         return json.loads(note.read_text())
@@ -3550,7 +3687,7 @@ def publish_state(repo):
             routine.pop("url", None); routine.pop("prompt", None)
         to_sheet(repo, report["sheet"], state)
         return "published to the sheet"
-    except Exception as error:  # noqa: BLE001 - reported, never fatal
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - reported, never fatal
         return f"failed: {error}"
 
 
@@ -3668,6 +3805,17 @@ def read_hidden_key():
     return "\n".join(lines).strip() + "\n"
 
 
+def keep_app(repo, url, client, key):
+    """The app's client ID and key, in two files that only this user reads."""
+    SECRETS.mkdir(parents=True, exist_ok=True)
+    take_name(repo, url)
+    for path, text in zip(app_files(repo), (f"CLIENT_ID={client}\n", key)):
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+            handle.write(text)
+        path.chmod(0o600)
+    (STATE / "app" / f"{repo}.json").unlink(missing_ok=True)
+
+
 def save_app(repo, url, key_path):
     """Write the app's client ID and key with mode 600, then test them. Only in a person's
     terminal: a key pasted into a session goes through the chat."""
@@ -3682,12 +3830,7 @@ def save_app(repo, url, key_path):
     key = Path(key_path).expanduser().read_text() if key_path else read_hidden_key()
     if "-----BEGIN" not in key or "PRIVATE KEY-----" not in key:
         die("that is not a private key (a .pem file from the app's page); nothing was written")
-    SECRETS.mkdir(parents=True, exist_ok=True)
-    for path, text in zip(app_files(repo), (f"CLIENT_ID={client}\n", key)):
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
-            handle.write(text)
-        path.chmod(0o600)
-    (STATE / "app" / f"{repo}.json").unlink(missing_ok=True)
+    keep_app(repo, url, client, key)
     print(f"saved {app_files(repo)[0]} and {app_files(repo)[1]}, readable by you only")
     if key_path:
         print(f"delete {key_path} now, and every other copy you made: pulsar uses only its own copy")
@@ -3711,8 +3854,22 @@ def report_app(repo, url):
     return 0
 
 
+def app_by_program():
+    """Whether `pulsar app` can make the app itself: with a browser here, or with a person who pastes."""
+    return at_terminal() or browser_here()
+
+
+def make_app(repo, url):
+    """Make the agents' app with two buttons on GitHub. Returns whether it is made and installed."""
+    from pulsar_core import newapp
+    owner, name = github_name(url)
+    kind = sh("gh", "api", f"repos/{owner}/{name}", "--jq", ".owner.type", check=False) if shutil.which("gh") else ""
+    return newapp.make(repo, url, kind == "Organization")
+
+
 def cmd_app(args):
-    """The agents' own GitHub identity: the steps to make the app, `--save` to store its key."""
+    """The agents' own GitHub identity. The program makes the app when it can. `--by-hand` shows the
+    steps for the browser alone, and `--save` stores the key that they give."""
     repo = args.repo or repo_here()
     url = repo_url(repo)
     owner, name = github_name(url)
@@ -3720,8 +3877,16 @@ def cmd_app(args):
         die(f"the agents' app needs a GitHub remote, and the remote is {url or 'not known'}")
     if args.save:
         sys.exit(save_app(repo, url, args.key))
+    if app_by_program() and not args.by_hand:
+        try:
+            done = make_app(repo, url)
+        except (AppError, KeyError, OSError) as error:
+            die(f"the agents' GitHub App: {error}. `pulsar app --by-hand` shows the other way")
+        sys.exit(report_app(repo, url) if done else 1)
     if has_app(repo):
         sys.exit(report_app(repo, url))
+    if not args.by_hand:
+        print("Shorter: run `pulsar app` in your own terminal on this computer. It takes two buttons on GitHub.\nBy hand:\n")
     kind = sh("gh", "api", f"repos/{owner}/{name}", "--jq", ".owner.type", check=False) if shutil.which("gh") else ""
     key = app_files(repo)[1]
     print(f"Give the agents a GitHub identity of their own: a GitHub App. It takes about five minutes.\n"
@@ -3778,6 +3943,7 @@ def save_token(repo, kind, url):
     if not token:
         die("no token given; nothing was written")
     SECRETS.mkdir(parents=True, exist_ok=True)
+    take_name(repo, url)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
         handle.write(f"GH_TOKEN={token}\n")
     os.chmod(path, 0o600)
@@ -4344,7 +4510,8 @@ def main():
     p.add_argument("--save", choices=sorted(TOKEN_KINDS), help="write a token file from hidden input, in your own terminal")
     p.set_defaults(fn=cmd_tokens)
     p = sub.add_parser("app"); p.add_argument("repo", nargs="?", default="")
-    p.add_argument("--save", action="store_true", help="store the app's Client ID and key, in your own terminal")
+    p.add_argument("--by-hand", action="store_true", help="show the steps that make the app in the browser alone")
+    p.add_argument("--save", action="store_true", help="after --by-hand: store the app's Client ID and key, in your own terminal")
     p.add_argument("--key", default="", help="the .pem file the app's page downloaded")
     p.set_defaults(fn=cmd_app)
     p = sub.add_parser("set", help="change a setting on this machine only")
@@ -4385,7 +4552,9 @@ def main():
     p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_stop)
     p = sub.add_parser("page", help="set up the control page for the repository of this folder")
     p.add_argument("--create", default="", metavar="OWNER/NAME", help="your yes to make the private state repository, by its exact name")
-    p.add_argument("--address", default=None, metavar="URL", help="where the page is; \"\" for none")
+    p.add_argument("--site", default="", metavar="ORG", help="your yes to put the page on GitHub Pages of this organization, which holds nothing else")
+    p.add_argument("--take-over", action="store_true", help="serve this repository's page from this computer, and no longer from the other one")
+    p.add_argument("--address", default=None, metavar="URL", help="where you host the page yourself; \"\" for none")
     p.add_argument("--off", action="store_true", help="take this repository off the page"); p.add_argument("--repo", default="")
     p.set_defaults(fn=page.cmd_page)
     sub.add_parser("page-look").set_defaults(fn=page.cmd_look)  # the timer's, not for a person
