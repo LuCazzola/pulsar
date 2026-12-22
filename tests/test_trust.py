@@ -686,5 +686,52 @@ class Doctor(Installed):
         self.assertIn('{"context": "pulsar/review", "app_id": -1}', out)
 
 
+class Login(Installed):
+    """`pulsar verify --login`, with a stand-in for claude that runs the command as its Bash tool would."""
+
+    def verify(self, claude, gh="exit 0"):
+        folder = Path(tempfile.mkdtemp(dir=self.tmp))
+        for name, text in (("claude", claude), ("gh", f'echo "$GH_CONFIG_DIR $*" >> {folder}/gh.log; {gh}')):
+            (folder / name).write_text("#!/usr/bin/env bash\n" + text + "\n")
+            (folder / name).chmod(0o755)
+        done = subprocess.run([sys.executable, str(RUNNER), "verify", str(self.checkout), "--login"], capture_output=True, text=True,
+                              env=dict(self.env, PATH=f"{folder}:{self.env['PATH']}"))
+        return done, folder
+
+    RUNS = """printf '%s\\n' "$@" > "$(dirname "$0")/args"; bash .pulsar-run/login.sh; echo '{"result":"done"}'"""
+
+    def setUp(self):
+        super().setUp()
+        self.config(self.CONFIG + '[sandbox]\nallowed_domains = ["github.com"]\n')
+
+    def test_each_step_of_the_login_is_a_line(self):
+        self.serve({f"{R}/pulls": []})
+        done, folder = self.verify(self.RUNS)
+        self.assertEqual(done.stdout.count("pass  in a session, "), 4, done.stdout + done.stderr)
+        self.assertIn("FAIL  in a session, `pulsar` runs", done.stdout, "this gh answers nothing")
+        self.assertRegex((folder / "gh.log").read_text(), r"state/verify/pulsar-verify-\w+/gh api repos/acme/demo --silent")
+        self.assertIn('"failIfUnavailable": true', (folder / "args").read_text())
+        self.assertEqual(list((Path(self.env["PULSAR_HOME"]) / "verify").iterdir()), [], "the login is gone afterwards")
+
+    def test_a_login_that_the_sandbox_hides_fails(self):
+        done, _ = self.verify(self.RUNS, gh="echo 'To get started with GitHub CLI, please run: gh auth login' >&2; exit 4")
+        self.assertIn("FAIL  in a session, `gh` reads the repository: To get started with GitHub CLI", done.stdout)
+        self.assertEqual(done.returncode, 1)
+
+    def test_a_session_that_only_says_so_does_not_pass(self):
+        done, _ = self.verify("""echo '{"result":"done, all pass"}'""")
+        self.assertIn("FAIL  the login works inside a session: the session did not run the test: done, all pass", done.stdout)
+        self.assertEqual(done.returncode, 1)
+
+    def test_plain_doctor_starts_no_session(self):
+        folder = Path(tempfile.mkdtemp(dir=self.tmp))
+        (folder / "claude").write_text(f"#!/usr/bin/env bash\ntouch {folder}/started\n")
+        (folder / "claude").chmod(0o755)
+        out = subprocess.run([sys.executable, str(RUNNER), "doctor", str(self.checkout)], capture_output=True, text=True,
+                             env=dict(self.env, PATH=f"{folder}:{self.env['PATH']}")).stdout
+        self.assertIn("note  the login inside a session: not tested here", out)
+        self.assertFalse((folder / "started").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

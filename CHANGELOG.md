@@ -9,6 +9,7 @@ Software now holds what only text held before: who wrote a text, what a pull req
 **New**
 
 - `pulsar milestone create|edit <file>` writes a milestone. It refuses one with no outcome, no "Done when" or no scope, and names each gap. The due date goes out at noon, so GitHub keeps the day.
+- `pulsar verify` ends with a real, short session that tests the GitHub login inside the sandbox: `gh` reads the repository, and `git` may push (a dry run). `pulsar verify --login` runs that test alone. `pulsar doctor` starts no session and says that the login is not tested. Faults like the one of 0.1.2 to 0.1.8 now show before a run.
 - `/pulsar:milestone` asks one short question in each message, with a recommended answer. It uses the question dialog when the session has it. Before, it sent every question at once.
 - `pulsar record <n>` posts an agent's comment from its fields, with the header line.
 - Software counts the words of what you read: 20 in a sentence, three sentences in a paragraph. Code, tables, links and quotes are left alone.

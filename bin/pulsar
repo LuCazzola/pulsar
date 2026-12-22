@@ -27,7 +27,8 @@ Commands:
   waiting [repo]          list the pull requests that wait for a review or for the owner
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
   doctor [path]           check an install against what this runner expects, item by item
-  verify [path]           run each check command in the sandbox of a run, in a copy of the checkout
+  verify [path]           run each check command in the sandbox of a run, in a copy of the checkout, and test
+                          the GitHub login inside a real session (--login: that test alone)
 """
 import argparse
 import ast
@@ -3358,6 +3359,7 @@ def cmd_doctor(args):
     else:
         say(None, "the agents act as you on GitHub", "`pulsar app` gives them an identity of their own, so GitHub itself "
             f"refuses a builder that posts {REVIEW}")
+    say(None, "the login inside a session", "not tested here, because it costs a short session: `pulsar verify --login`")
     problems = [] if has_app(repo) else token_problems(repo)
     say(not problems, "token files", "; ".join(problems) if problems else "not read: the agents use their app" if has_app(repo)
         else f"{token_files(repo, 'code')[0]} and role files are private")
@@ -3507,6 +3509,65 @@ def cmd_doctor(args):
     sys.exit(1 if failed else 0)
 
 
+def login_test(repo, url, work, config):
+    """Start a real, short session with the settings of a run, and see whether the login works
+    inside its sandbox: `gh` reads the repository, `git` may push. The push is a dry run, so
+    nothing changes on GitHub. The commands write their own results, so no model reports them.
+    Returns (ok, item, detail) lines."""
+    owner, name = github_name(url)
+    routine = {"id": "verify", "repo": repo, "url": url, "agent": "verify", "can": "code"}
+    env, end = session_env(routine), lambda: None
+    settings, identity = session_settings(config, work), None
+    try:
+        if has_app(repo):
+            if not settings.get("sandbox"):
+                return [(False, "the login works inside a session", "the agents' GitHub App needs `[sandbox] bash_sandbox = true`")]
+            identity, end = app_session(repo, url, "code", work, env)
+        else:
+            sh("git", "-C", str(work), "remote", "set-url", "origin", url)
+        env["PULSAR_SESSION"] = str(write_session(work, routine, config, "verify", identity["login"] if identity else ""))
+        scratch = work / SCRATCH
+        scratch.mkdir(exist_ok=True)
+        results = scratch / "login.txt"
+        results.unlink(missing_ok=True)
+        steps = [("`gh` reads the repository", f"gh api repos/{owner}/{name} --silent"),
+                 ("`gh` reads the pull requests", f"gh api 'repos/{owner}/{name}/pulls?per_page=1' --silent"),
+                 ("`git` reads the repository", "git ls-remote origin HEAD"),
+                 ("`git` may push a work branch (a dry run)", f"git push --dry-run origin HEAD:refs/heads/{PREFIX}verify/login"),
+                 ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(Path(__file__).resolve()))} pulls")]
+        (scratch / "login.sh").write_text("".join(
+            f"if said=$({command} 2>&1); then echo {shlex.quote('pass|' + item + '|')}; else echo {shlex.quote('FAIL|' + item + '|')}"
+            f"\"$(echo \"$said\" | tail -n 1)\"; fi >> {SCRATCH}/login.txt\n" for item, command in steps))
+        command = ["claude", "-p", f"Run this one command with the Bash tool: bash {SCRATCH}/login.sh\nThen answer with the one word done. "
+                   "Do nothing else, also when it fails.", "--permission-mode", "auto", "--permission-prompts", "none",
+                   "--output-format", "json", "--model", "haiku", "--settings", json.dumps(settings)]
+        done = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+        lines = [line.split("|", 2) for line in results.read_text().splitlines()] if results.is_file() else []
+        if len(lines) != len(steps):
+            try:
+                said = str(json.loads(done.stdout).get("result"))
+            except ValueError:
+                said = done.stderr.strip() or done.stdout.strip()
+            return [(False, "the login works inside a session", f"the session did not run the test: {said[-300:]}")]
+        return [(word == "pass", f"in a session, {item}", detail[:200]) for word, item, detail in lines]
+    except (AppError, KeyError, OSError, subprocess.TimeoutExpired) as error:
+        return [(False, "the login works inside a session", str(error)[:300])]
+    finally:
+        end()
+
+
+def show_login_test(repo, url, work, config):
+    """Print the login test, and return how many of its lines failed."""
+    if not github_name(url)[0]:
+        print("note  the login inside a session: not tested, the remote is not on GitHub")
+        return 0
+    print("testing the GitHub login inside a short session, with the settings of a run", flush=True)
+    lines = login_test(repo, url, work, config)
+    for ok, item, detail in lines:
+        print(f"{'pass' if ok else 'FAIL'}  {item}" + (f": {detail}" if detail else ""))
+    return sum(not ok for ok, _, _ in lines)
+
+
 def cmd_verify(args):
     """Run each check command as an agent would: in a copy of this checkout, with the setup and
     the Bash sandbox of a run. One line for each result. `/pulsar:init` runs it before it
@@ -3530,6 +3591,9 @@ def cmd_verify(args):
                 copy.unlink()
         config_file = work / ".skills/pulsar/config.toml"
         config = tomllib.loads(config_file.read_text()) if config_file.is_file() else {}
+        written = sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)
+        if args.login:
+            sys.exit(1 if show_login_test(repo, written, work, config) else 0)
         commands = check_commands(work, config)
         if not commands:
             die("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth")
@@ -3574,6 +3638,7 @@ def cmd_verify(args):
                   + ("" if check_minutes(config) else ", where it is not set yet"))
         print("\nall checks pass in the sandbox" if not failed else f"\n{failed} failed: open what the check needs "
               "(`allow_read`, `allowed_domains`) or point it at a folder in the working copy, then run this again")
+        failed += show_login_test(repo, written, work, config)
         sys.exit(1 if failed else 0)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -3612,7 +3677,8 @@ def main():
     p = sub.add_parser("remove"); p.add_argument("id"); p.set_defaults(fn=cmd_remove)
     for name in ("pause", "resume"):
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
-    p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_verify)
+    p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default=".")
+    p.add_argument("--login", action="store_true", help="only test the GitHub login inside a session"); p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("account", help="the Claude account of a repository's sessions")
     p.add_argument("folder", nargs="?", default="", help="its Claude Code configuration folder, such as ~/.claude-personal")

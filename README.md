@@ -280,7 +280,7 @@ that folder is not on your PATH, it prints the full path to use instead.
 </tr>
 <tr>
 <td><code>pulsar verify</code></td>
-<td>Runs each check command in the sandbox of a run, one line per result</td>
+<td>Runs each check command in the sandbox of a run, one line per result. Then it tests the GitHub login inside a real, short session. <code>--login</code> runs that test alone</td>
 </tr>
 <tr>
 <td><code>pulsar app</code></td>
