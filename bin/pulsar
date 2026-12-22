@@ -24,6 +24,7 @@ Commands:
   pulls                   list the open pull requests and whose each one is
   record <n>              post a session's comment on an issue or pull request, header line included
   milestone create|edit   write a milestone from a file, refused while something is missing in it
+  status [repo]           the settings the agents run with, and those that wait in an open pull request
   waiting [repo]          list the pull requests that wait for a review or for the owner
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
   doctor [path]           check an install against what this runner expects, item by item
@@ -1614,13 +1615,17 @@ def refuse_start(routine, problems):
     publish_state(routine["repo"])
     for problem in problems:
         print(f"not started: {problem}", file=sys.stderr)
-    try:
-        push = tomllib.loads(read_at_default(STATE / "repos" / routine["repo"] / "base",
-                                             ".skills/pulsar/config.toml") or "").get("notify", {}).get("push")
-    except (ValueError, SystemExit):
-        push = False
-    if push:
+    if push_on(routine["repo"]):
         notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} did not start: {problems[0][:150]}")
+
+
+def push_on(repo):
+    """Whether the repository asks for notifications: `[notify] push` on its default branch."""
+    try:
+        return bool(tomllib.loads(read_at_default(STATE / "repos" / repo / "base", ".skills/pulsar/config.toml") or "")
+                    .get("notify", {}).get("push"))
+    except (ValueError, SystemExit):
+        return False
 
 
 def run_setup(config, work, env, log):
@@ -2331,6 +2336,10 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     open_collection_pulls(routine["repo"])
     publish_state(routine["repo"])
     LAST_BLOCKED[:] = blocked
+    # Blocked at the start of a run is most often a login or a sandbox to repair, and no later pass
+    # repairs it. Told once for a run, not after each pass.
+    if blocked and info.get("run", 1) == 1 and push_on(routine["repo"]):
+        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} is blocked: {'; '.join(blocked)[:200]}")
     return worked, failed, False
 
 
@@ -2569,6 +2578,90 @@ def cmd_list(_args):
         if pause_flag(routine["repo"]).exists():
             state = "pau"
         print(f"{state} {rid:30} {routine.get('schedule') or '(manual)':32} last: {last_text}")
+
+
+def settings_in(path, text):
+    """The settings of one file under .skills/pulsar/ as {name: value}; the prose of an agent
+    file, and any other file, is the one entry "text"."""
+    if text is None:
+        return {}
+    if path.endswith(".toml"):
+        flat = {}
+        def walk(table, prefix):
+            for key, value in table.items():
+                walk(value, f"{prefix}{key}.") if isinstance(value, dict) else flat.update({prefix + key: value})
+        try:
+            walk(tomllib.loads(text), "")
+        except tomllib.TOMLDecodeError:
+            return {"text": text}
+        return flat
+    if "/agents/" in path:
+        meta, body = parse_agent(text)
+        return dict(meta, text=body)
+    return {"text": text}
+
+
+def waiting_settings(base, pulls):
+    """[(pull, [line])] for the open pull requests of this repository that change a setting of
+    the agents: what each changes against its own start, where the default branch differs still."""
+    main, out = f"origin/{default_branch(base)}", []
+    def at(ref, path):
+        shown = git_try(base, "show", f"{ref}:{path}")
+        return settings_in(path, shown.stdout if shown.returncode == 0 else None)
+    for pull in pulls:
+        if (pull["head"].get("repo") or {}).get("full_name") != pull["base"]["repo"]["full_name"]:
+            continue
+        head = pull["head"]["sha"]
+        start = git_try(base, "merge-base", main, head).stdout.strip()
+        if not start:
+            continue
+        lines = []
+        for path in git_try(base, "diff", "--name-only", start, head, "--", ".skills/pulsar/").stdout.splitlines():
+            before, after, live = at(start, path), at(head, path), at(main, path)
+            short = path.removeprefix(".skills/pulsar/")
+            for key in sorted(before.keys() | after.keys()):
+                old, new = live.get(key), after.get(key)
+                if before.get(key) == new or old == new:
+                    continue
+                lines.append(f"{short}: its text" if key == "text" else
+                             f"{short}: {key} {'(not set)' if old is None else json.dumps(old, default=str)} -> {'(not set)' if new is None else json.dumps(new, default=str)}")
+        if lines:
+            out.append((pull, lines))
+    return out
+
+
+def cmd_status(args):
+    """What the agents run with now. A setting on a branch does nothing until it is merged, and
+    nothing else says so."""
+    repo = args.repo or repo_here()
+    routines = all_routines(repo)
+    if not routines:
+        die(f"no routines for '{repo}'")
+    base = base_clone(repo, routines[0]["url"])
+    print(f"{repo}: {'paused' if pause_flag(repo).exists() else 'not paused'}. The settings in use, from `{default_branch(base)}`:")
+    agents = {r["agent"]: r for r in routines if r.get("agent")}
+    for routine in routines:
+        if not routine.get("constellation"):
+            continue
+        last = last_meta(routine["id"])
+        print(f"\n{routine['constellation']}: {'on' if routine.get('enabled', True) else 'off'}, {routine.get('schedule') or 'started by hand'}"
+              + f", {routine.get('runs', 1)} run(s), {routine.get('max_rounds', 1)} round(s)"
+              + (f", last {last['outcome']} at {last['started']}" if last else ", never ran"))
+        for member in routine["agents"]:
+            agent = agents.get(member.split(":")[0], {})
+            print(f"  {member:14} {agent.get('model') or 'default model'}, effort {agent.get('effort') or 'default'}, "
+                  f"{agent.get('max_minutes')} min, {agent.get('max_tasks')} task(s)")
+    try:
+        waiting = waiting_settings(base, gh_all(base, "repos/{owner}/{repo}/pulls?state=open"))
+    except (RuntimeError, ValueError, KeyError, OSError) as error:
+        print(f"\nopen pull requests: not read, {(str(error).splitlines() or ['no answer'])[0]}")
+        return
+    if not waiting:
+        print("\nno setting waits in an open pull request")
+    for pull, lines in waiting:
+        print(f"\nnot in use yet, #{pull['number']} is not merged: {pull['title'][:60]}  {pull.get('html_url', '')}")
+        for line in lines:
+            print(f"  {line}")
 
 
 def cmd_logs(args):
@@ -3690,6 +3783,8 @@ def main():
     p.add_argument("--save", action="store_true", help="store the app's Client ID and key, in your own terminal")
     p.add_argument("--key", default="", help="the .pem file the app's page downloaded")
     p.set_defaults(fn=cmd_app)
+    p = sub.add_parser("status", help="the settings in use, and those that wait in an open pull request")
+    p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_status)
     p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_waiting)
     p = sub.add_parser("doctor"); p.add_argument("path", nargs="?", default="."); p.add_argument("--plugin", default="", help="the plugin's bin/pulsar, to compare the installed copy with")
     p.set_defaults(fn=cmd_doctor)

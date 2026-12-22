@@ -255,6 +255,10 @@ that folder is not on your PATH, it prints the full path to use instead.
 <td>Writes a milestone, and refuses one with a gap. <code>edit &lt;number&gt; &lt;file&gt;</code> changes one, <code>--check</code> only says what is missing. <code>/pulsar:milestone</code> uses it</td>
 </tr>
 <tr>
+<td><code>pulsar status</code></td>
+<td>The settings the agents run with now, and the settings that wait in an open pull request</td>
+</tr>
+<tr>
 <td><code>pulsar waiting</code></td>
 <td>The pull requests that only you or the reviewer can move</td>
 </tr>

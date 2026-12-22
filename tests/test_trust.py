@@ -509,7 +509,7 @@ class Milestones(Fake):
 
 
 def git(folder, *args):
-    subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
+    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True, text=True)
 
 
 class Installed(Fake):
@@ -684,6 +684,58 @@ class Doctor(Installed):
         out = self.doctor(6001, main=6001)
         self.assertIn("FAIL  main takes pulsar/review from any source: it takes it from app 6001 only", out)
         self.assertIn('{"context": "pulsar/review", "app_id": -1}', out)
+
+
+class Status(Installed):
+    def agents(self, model="sonnet", schedule="Mon 01:00"):
+        here = self.checkout / ".skills/pulsar"
+        for folder in ("agents", "constellations"):
+            (here / folder).mkdir(parents=True, exist_ok=True)
+        (here / "agents/builder.md").write_text(f"---\nname: builder\nmodel: {model}\neffort: high\nmax_tasks: 3\n---\nBuilds.\n")
+        (here / "constellations/nightly.toml").write_text(f'agents = ["builder"]\nschedule = "{schedule}"\ntarget = "main"\n')
+
+    def setUp(self):
+        super().setUp()
+        self.agents()
+        self.config(self.CONFIG + "[sandbox]\nverified = true\n")
+        self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
+
+    def tool(self, *args, **env):
+        return subprocess.run([sys.executable, str(RUNNER), *args], cwd=self.checkout, env=dict(self.env, **env), capture_output=True, text=True)
+
+    def test_a_setting_that_waits_in_a_pull_request_is_shown_as_not_in_use(self):
+        git(self.checkout, "switch", "-q", "-c", "faster")
+        self.agents(model="opus", schedule="Tue 02:00")
+        git(self.checkout, "commit", "-qam", "faster")
+        git(self.checkout, "push", "-q", "origin", "faster")
+        sha = git(self.checkout, "rev-parse", "HEAD").stdout.strip()
+        git(self.checkout, "switch", "-q", "main")
+        self.config(self.CONFIG + "[sandbox]\nverified = true\n# main went on\n")
+        def pull(number, repo):
+            return {"number": number, "title": f"PR {number}", "head": {"sha": sha, "repo": {"full_name": repo}},
+                    "base": {"repo": {"full_name": "acme/demo"}}}
+        self.serve({f"{R}/pulls": [pull(4, "acme/demo"), pull(5, "mallory/demo")]})
+        out = self.tool("status", "demo")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertRegex(out.stdout, r"builder +sonnet, effort high")
+        self.assertIn("not in use yet, #4 is not merged", out.stdout)
+        self.assertIn('  agents/builder.md: model "sonnet" -> "opus"\n  constellations/nightly.toml: schedule "Mon 01:00" -> "Tue 02:00"\n', out.stdout)
+        self.assertNotIn("config.toml", out.stdout)
+        self.assertNotIn("#5", out.stdout, "a fork's pull request is no setting of ours")
+
+    def test_a_run_blocked_in_its_first_pass_is_told_once(self):
+        told, p = [], self.pulsar
+        for name, stand_in in (("do_run", lambda step, **k: {"outcome": "blocked", "summary": "blocked: no login"}), ("notify", lambda *a: told.append(a[1])),
+                               ("publish_state", lambda repo: ""), ("open_collection_pulls", lambda repo: None), ("merge_approved", lambda r: [])):
+            self.addCleanup(setattr, p, name, getattr(p, name))
+            setattr(p, name, stand_in)
+        routine = p.load_routine("demo-nightly")
+        p.run_pass(routine, info={"run": 1})
+        self.assertEqual(told, [], "[notify] push is off")
+        self.config(self.CONFIG + "[notify]\npush = true\n")
+        p.run_pass(routine, info={"run": 1})
+        p.run_pass(routine, info={"run": 2})
+        self.assertEqual(told, ["demo: nightly is blocked: builder: blocked: no login"])
 
 
 class Login(Installed):
