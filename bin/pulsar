@@ -34,6 +34,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -48,7 +49,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.1.8"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.1.9"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
 USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
@@ -58,6 +59,7 @@ KEEP_RUN_DIRS = 3
 SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's notes, and its report
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
 GRACE_MINUTES = 5
+LOGIN = "gh"  # beside the working copy, never in it: a session's GitHub login, for as long as it runs
 # Waits after a failed session in restless mode, in seconds: a spent usage limit comes back with time.
 FETCH_RETRIES = [int(s) for s in os.environ.get("PULSAR_FETCH_RETRIES", "2,5").split(",") if s]  # waits, in seconds
 BACKOFF = [int(s) for s in os.environ.get("PULSAR_BACKOFF", "300,600,900").split(",")]
@@ -606,7 +608,7 @@ def app_session(repo, url, role, work, env):
     asks gh for its password, the bot's name on commits. Returns the identity and a function
     that stops the renewal. Raises AppError when no token can be had."""
     identity = app_identity(repo)
-    folder = work / SCRATCH / "gh"
+    folder = work.parent / LOGIN
     # The owner's other ways to GitHub go too: the SSH agent, password prompts, the keyring.
     for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS",
                 "DBUS_SESSION_BUS_ADDRESS", "GIT_SSH_COMMAND"):
@@ -815,17 +817,58 @@ def hidden_paths():
     return [str(SECRETS), str(STATE), "~/.config/gh", "~/.git-credentials", "~/.ssh"]
 
 
+def login_guard(work):
+    """The hook that keeps a session's tools off the GitHub logins. A `Read` deny rule cannot do
+    it: Claude Code adds those rules to the Bash sandbox, and `gh` then cannot read its login."""
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "login-guard", str(work)])
+    return {"PreToolUse": [{"matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash",
+                            "hooks": [{"type": "command", "command": command}]}]}
+
+
+def login_refusal(event, work):
+    """Why a tool call may not run, or None. In the runner's state a file tool reaches its own
+    working copy only, and no command names the login. It stops slips, not a disguised command:
+    the login itself is short-lived and holds one role on one repository."""
+    tool, given = event.get("tool_name", ""), event.get("tool_input") or {}
+    if tool == "Bash":
+        named = re.search(rf"hosts\.ya?ml|(\.\./+|/runs/\S*/){LOGIN}(?![\w.-])", given.get("command", ""))
+        return "this command names the session's GitHub login: use `gh` and `git`, which read it themselves." if named else None
+    state, own, cwd = STATE.resolve(), Path(work).resolve(), Path(event.get("cwd") or work)
+    asked = [given[key] for key in ("file_path", "notebook_path", "path") if given.get(key)] or [str(cwd)]
+    if tool == "Glob" and given.get("pattern", "").startswith(("/", "~", "..")):
+        asked.append(re.split(r"[*?\[{]", given["pattern"])[0])
+    for name in asked:
+        target = (cwd / Path(name).expanduser()).resolve()
+        inside = target.is_relative_to(state) and not target.is_relative_to(own)
+        if inside or (tool in ("Grep", "Glob") and state.is_relative_to(target)):
+            return "the runner's state holds the sessions' GitHub logins: stay in your working copy."
+    return None
+
+
+def cmd_login_guard(args):
+    """Run by Claude Code before a tool call of an agent session. A fault refuses the call."""
+    try:
+        reason = login_refusal(json.load(sys.stdin), args.work)
+    except Exception as error:
+        reason = f"the check of the GitHub login failed: {error}"
+    if reason:
+        print(f"pulsar: {reason}", file=sys.stderr)
+        sys.exit(2)
+
+
 def session_settings(config, work=None):
     """The `--settings` of an agent session: the Bash sandbox from `[sandbox]`, and the same
     secrets denied to the file-reading tools, which the Bash sandbox does not cover."""
     sandbox = config.get("sandbox", {})
     hidden = hidden_paths()
-    # For the file tools a deny wins over every allow, so the state is denied in parts: the
-    # cache clones and every session's token, not the working copies. `//` starts an absolute
-    # path in a permission rule, `~/` the home folder.
-    rules = [f"/{SECRETS}/**", f"/{STATE}/repos/**", f"/{STATE}/runs/**/{SCRATCH}/gh/**",
+    # For the file tools a deny wins over every allow, and the Bash sandbox takes these rules too:
+    # none may cover what a command of the session needs (its login: see `login_guard`).
+    # `//` starts an absolute path in a permission rule, `~/` the home folder.
+    rules = [f"/{SECRETS}/**", f"/{STATE}/repos/**",
              "~/.config/gh/**", "~/.git-credentials", "~/.ssh/**"]
     settings = {"permissions": {"deny": [f"{tool}({rule})" for rule in rules for tool in ("Read", "Edit")]}}
+    if work:
+        settings["hooks"] = login_guard(work)
     if sandbox.get("bash_sandbox", True):
         settings["sandbox"] = {
             "enabled": True,
@@ -838,8 +881,9 @@ def session_settings(config, work=None):
                       (("allow_write", "allowWrite"), ("deny_read", "denyRead"), ("allow_read", "allowRead"))
                       if sandbox.get(key)}
         filesystem["denyRead"] = list(dict.fromkeys(filesystem.get("denyRead", []) + hidden))
-        if work:  # inside the runner's state, the session's own working copy stays readable
-            filesystem["allowRead"] = list(dict.fromkeys(filesystem.get("allowRead", []) + [str(work)]))
+        if work:  # inside the runner's state, the session's own working copy and login stay readable
+            own = [str(work), str(work.parent / LOGIN)]
+            filesystem["allowRead"] = list(dict.fromkeys(filesystem.get("allowRead", []) + own))
         guarded = guarded_paths(work, config) if work else []
         if guarded:
             filesystem["denyWrite"] = guarded
@@ -905,7 +949,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     # A run killed mid-session can leave its token behind. The lock says no session of this
     # routine runs now, so any token in its working copies is stale.
     for old in run_dirs(rid):
-        shutil.rmtree(old / "work" / SCRATCH / "gh", ignore_errors=True)
+        shutil.rmtree(old / LOGIN, ignore_errors=True)
+        shutil.rmtree(old / "work" / SCRATCH / "gh", ignore_errors=True)  # where 0.1.8 kept it
     work = Path(resume["work"]) if resume else run_dir / "work"
 
     def finish(outcome, **extra):
@@ -2558,6 +2603,7 @@ def main():
     p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_review)
     p = sub.add_parser("approve"); p.add_argument("pr", type=int); p.set_defaults(fn=cmd_approve)
+    p = sub.add_parser("login-guard"); p.add_argument("work"); p.set_defaults(fn=cmd_login_guard)  # a hook, not for a person
     args = parser.parse_args()
     # systemd stops a run with SIGTERM: as an exit, so cleanup (the app's token) still runs.
     signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))

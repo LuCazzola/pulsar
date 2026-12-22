@@ -2,6 +2,18 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.9 (2026-12-22)
+
+The agents can use their GitHub App again, and their login is better kept.
+
+**Fixed**
+
+- An agent that acts as the GitHub App can log in. In 0.1.2 to 0.1.8 every such session ended `blocked`: "`gh` has no GitHub login". A permission rule kept the file tools off the login, and Claude Code applies such a rule to the Bash sandbox too, so `gh` could not read it either.
+- The login is no longer inside the working copy. It is in a folder beside it, so a search through the files cannot show it and a commit cannot take it.
+- A hook of the runner (`login-guard`) now keeps the login from the file tools and from a command that names it. In the runner's state, a file tool reaches its own session's working copy only. A fault in the hook refuses the call.
+
+Run `pulsar install` to get the fix. Nothing changes in your repository's files.
+
 ## 0.1.8 (2026-12-22)
 
 The Claude account of the agents, chosen once for each repository.
