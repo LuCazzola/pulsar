@@ -1,9 +1,13 @@
 // The example: an invented project, with a computer that answers. It speaks with nobody.
-// `?demo=` can also be: quiet, new, paused, old, silent, failing, two, long.
+// `?demo=` can also be: quiet, new, paused, old, silent, failing, two, long, plain (questions from an older runner), lost (the pictures do not load).
 const ago = min => new Date(Date.now() - min * 6e4).toISOString();
 const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const at = 'https://github.com/example/tidepool/';
 const LONG = 'This text is much longer than anybody wants to read on a phone, and it goes on with averyveryverylongwordwithoutanyspaceinitthatmustneverpushthepagetotheside, to show that the page keeps its form.';
+
+const HOURS = Array.from({length: 25}, (_, i) => `${i}:00`);
+const tide = wind => HOURS.map((_, i) => Math.round((2.1 + 1.3 * Math.sin((i - 3) / 12.4 * 6.283) + wind * Math.exp(-(((i - 7) / 5) ** 2))) * 100) / 100);
+const item = (id, title, text, state, number, media = null, say = []) => ({id, title, text, state, number, url: `${at}issues/${number}`, media, say});
 
 function project() {
   const agent = (id, more) => ({id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 6, ...more});
@@ -15,10 +19,18 @@ function project() {
       {id: 'spark', name: 'Spark', ready: true, why_not: '', models: [{id: 'large', name: 'Large'}, {id: 'small', name: 'Small'}], efforts: ['high', 'medium', 'low']},
       {id: 'ember', name: 'Ember', ready: true, why_not: '', models: [{id: 'e2', name: 'Ember 2'}], efforts: ['deep', 'quick']}], accounts: [{id: 'a1', name: 'personal'}]},
     asks: [
-      {id: 'merge-31', kind: 'merge', title: 'Put three changes into main?', why: 'All tests pass, and the reviewer approved them.', options: [], best: null, url: at + 'pull/31', asked: ago(50), head: 'a'.repeat(40)},
-      {id: 'issue-12', kind: 'yes-no', title: 'May the app store the last tide table?', why: 'It then works with no connection.', options: [], best: 0, url: at + 'issues/12', asked: ago(90), head: ''},
-      {id: 'issue-18', kind: 'choice', title: 'The harbour list is missing. What now?', why: 'The map needs it to name the places.', options: ['I will add it', 'Go on without it', 'Ask me next week'], best: 1, url: at + 'issues/18', asked: ago(200), head: ''},
-      {id: 'issue-21', kind: 'text', title: 'What did your friends say about the colours?', why: '', options: [], best: null, url: at + 'issues/21', asked: ago(300), head: ''}],
+      {id: 'merge-31', kind: 'merge', title: 'Put three changes into main?', best: 0, url: at + 'pull/31', asked: ago(50), head: 'a'.repeat(40), media: null,
+        context: ['The agents finished three changes since your last merge. All tests pass, and the reviewer approved each one.', 'New: the first screen opens with today, and heights show in feet too. A test now covers the change to summer time.', 'Until you answer, the changes wait on their own branch.'],
+        options: [{text: 'Yes, merge', effect: 'Main gets all three. The next tasks start from it.'}, {text: 'Not now', effect: 'The agents go on. The changes wait.'}]},
+      {id: 'issue-12', kind: 'yes-no', title: 'May the app keep the last tide table?', best: 0, url: at + 'issues/12', asked: ago(90), head: '', media: null,
+        context: ['The app must work at sea, with no connection. For this, the phone keeps the tables of one week.', 'They take 2 MB. The privacy page says that the app stores nothing, so only you can decide this.', 'Until you answer, the app shows an empty screen at sea.'],
+        options: [{text: 'Yes', effect: 'The agent stores one week, and corrects the privacy page.'}, {text: 'No', effect: 'The app asks for a connection. The milestone text then needs a change.'}]},
+      {id: 'issue-18', kind: 'choice', title: 'Trust the harbour gauge, or the forecast?', best: 1, url: at + 'issues/18', asked: ago(200), head: '',
+        context: ['The app compares its forecast with the gauge in the harbour. Yesterday the gauge was up to 40 cm higher.', 'The wind came from the west, and the forecast does not know the wind. Other days fit within 5 cm.', 'The task cannot go on until the app knows which number to show.'],
+        options: [{text: 'Show the gauge', effect: 'Exact now, but there is no number for tomorrow.'}, {text: 'Show the forecast, with a warning', effect: 'The curve stays. A line says when the gauge differs by more than 20 cm.'}, {text: 'Show both', effect: 'Two numbers on a small screen. The agent makes a new layout first.'}],
+        media: {kind: 'chart', alt: 'Height of the water yesterday. The gauge goes to 3.8 metres, the forecast to 3.4.', chart: {type: 'line', unit: 'm', x: HOURS, series: [{name: 'Gauge', main: true, values: tide(.4)}, {name: 'Forecast', main: false, values: tide(0)}]}}},
+      {id: 'issue-21', kind: 'text', title: 'What did your friends say about the colours?', options: [], best: null, url: at + 'issues/21', asked: ago(300), head: '', media: null,
+        context: ['The agent made the water darker, so that the curve is easy to read in the sun. You wanted to show it to three friends.', 'Their words decide if the dark water stays. Until then, the change is not in the app.']}],
     constellations: [
       c('nightly-dev', 'Turns milestones into merged changes.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'})],
         {loop: ['builder', 'reviewer'], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stopping: false}}),
@@ -36,11 +48,19 @@ function project() {
       {agent: 'planner', line: 'Queued five tasks. One question for you.', cost_usd: 2.1}, {agent: 'builder', line: 'Opened two pull requests.', cost_usd: 7.9}, {agent: 'reviewer', line: 'Approved both.', cost_usd: 2.4}]},
       {constellation: 'morning-report', started: ago(840), ended: ago(832), outcome: 'ok', line: 'The report is in your inbox.', cost_usd: .4, sessions: []},
       {constellation: 'nightly-dev', started: ago(1500), ended: ago(1490), outcome: 'blocked', line: 'The login had ended.', cost_usd: 0, sessions: []}],
+    report: [
+      {constellation: 'nightly-dev', line: 'Three changes merged. One task waits for you.', items: [
+        item('r1', 'The first screen shows the tide now', 'A curve took the place of the long table.', 'merged', 30, {kind: 'compare', alt: 'The first screen of the app', before: 'b'.repeat(64) + '.webp', after: 'a'.repeat(64) + '.webp'}),
+        item('r2', 'The harbour view moves with the water', 'Boats and pier follow the height of the day.', 'in-review', 27, {kind: 'video', alt: 'The harbour view during one day: the water rises and falls', file: 'c'.repeat(64) + '.mp4'}),
+        item('r3', 'The gauge and the forecast differ', 'West wind lifts the water. The forecast does not know it.', 'waits', 18, {kind: 'chart', alt: 'Largest difference between gauge and forecast on five days', chart: {type: 'bar', unit: 'cm', x: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], series: [{name: '', main: true, values: [4, 3, 5, 12, 40]}]}},
+          [{who: 'person', text: 'Is Friday a fault of the gauge?', when: ago(300)}, {who: 'agent', text: 'No. Two gauges nearby show the same.', when: ago(200)}]),
+        item('r4', 'Heights in feet, too', 'You choose the unit in the settings.', 'merged', 28)]},
+      {constellation: 'morning-report', line: 'The report is written.', items: []}],
     talks: [], results: [],
   };
 }
 
-const STEPS = [{kind: 'choice', title: 'Who uses it first?', why: 'It decides how much help the screen needs.', options: ['Only me', 'My friends', 'Anybody'], best: 1},
+const STEPS = [{kind: 'choice', title: 'Who uses it first?', why: 'It decides how much help the screen needs.', options: [{text: 'Only me', effect: ''}, {text: 'My friends', effect: ''}, {text: 'Anybody', effect: ''}], best: 1},
   {kind: 'text', title: 'How do you see that it works?', why: '', options: [], best: null}, {kind: 'yes-no', title: 'Must it work without a connection?', why: '', options: [], best: 0}];
 
 function apply(s, b) {
@@ -58,6 +78,7 @@ function apply(s, b) {
       return 'It is at work.';
     case 'stop': c.running.stopping = true; return 'It stops after this session.';
     case 'milestone-due': s.milestones.find(m => m.number === b.number).due = b.due; return 'The date is changed.';
+    case 'ask-about': s.report.flatMap(r => r.items).find(i => i.id === b.item).say.push({who: 'person', text: (b.at == null ? '' : `At ${b.at.toFixed(1)} s: `) + b.text, when: ago(0)}); return 'Your question is there.';
     case 'talk-start': s.talks.push({id: b.talk, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''}); return 'The interview starts.';
     case 'talk-answer': t.status = 'thinking'; t.ask = null; return 'Your answer is there.';
     case 'talk-cancel': s.talks = s.talks.filter(x => x !== t); return 'The interview is stopped.';
@@ -77,15 +98,17 @@ function think(t) {
 export async function connect(kind) {
   const s = project();
   if (kind === 'quiet') { s.asks = []; s.constellations.forEach(c => { c.running = null; }); }
-  if (kind === 'new') Object.assign(s, {asks: [], constellations: [], milestones: [], tasks: [], merged: [], runs: []});
+  if (kind === 'new') Object.assign(s, {asks: [], constellations: [], milestones: [], tasks: [], merged: [], runs: [], report: []});
   if (kind === 'paused') { s.paused = true; s.constellations[0].running = null; }
   if (kind === 'old') s.written = ago(185);
   if (kind === 'long') {
-    s.asks.forEach(a => { a.title = LONG; a.why = LONG; a.options = a.options.map(() => LONG); });
+    s.asks.forEach(a => { a.title = LONG; a.context = [LONG, LONG]; a.options = a.options.map(() => ({text: LONG, effect: LONG})); });
+    s.report.forEach(r => { r.line = LONG; r.items.forEach(i => { i.title = i.text = LONG; i.say.forEach(x => { x.text = LONG; }); }); });
     s.constellations.push(...['a', 'b'].map(x => ({...structuredClone(s.constellations[0]), id: `${x}-constellation-with-a-very-long-name`, does: LONG, running: null})));
     const c = s.constellations[0]; c.running.does = LONG; c.agents.push(...['documentation-writer', 'tester'].map(id => ({...c.agents[0], id, model: 'a-model-with-a-very-long-name'})));
     Object.assign(s.milestones[0], {short: LONG, plain: LONG, done_when: [LONG, LONG]}); s.tasks[0].title = s.merged[0].title = s.runs[0].line = LONG;
   }
+  if (kind === 'plain') s.asks.forEach(a => { a.why = a.context[0]; delete a.context; delete a.media; a.options = a.kind === 'choice' ? a.options.map(o => o.text) : []; });
   const others = kind === 'two' ? ['example/lighthouse'] : [];
   let count = 0;
   return {
@@ -96,6 +119,11 @@ export async function connect(kind) {
       if (kind !== 'old' && Date.now() - Date.parse(s.written) > 6e5) { s.written = ago(0); count++; }
       if (etag === `${repo}${count}`) return null;
       return {etag: `${repo}${count}`, raw: structuredClone(repo === 'example/tidepool' ? s : {...project(), repo, asks: []})};
+    },
+    async media(repo, name) {
+      if (kind === 'lost') throw new Error('lost');
+      const {FILES} = await import('./demo-media.js');
+      return new Blob([Uint8Array.from(atob(FILES[name]), c => c.charCodeAt(0))]);
     },
     async send(repo, b) {
       if (kind === 'silent') return;

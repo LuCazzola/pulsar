@@ -59,6 +59,12 @@ export async function connect(token) {
       if (!r.ok) throw new Problem('github');
       return {etag: r.headers.get('etag'), raw: await json(r)};
     },
+    // A picture or a video. Its name has passed `read` in logic.js.
+    async media(repo, name) {
+      const r = await call(file(`${repo}/media/${name}`) + '?ref=main', {raw: true});
+      if (!r.ok) throw new Problem('missing');
+      return r.blob();
+    },
     // One new file in one commit. The same request can be sent again: its name is its id, and the computer runs an id once.
     async send(repo, body, last) {
       const path = file(`${repo}/requests/${body.id}.json`);

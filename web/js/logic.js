@@ -12,10 +12,28 @@ const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 const strs = v => list(v, x => str(x)).filter(Boolean);
 const some = v => v && typeof v === 'object';
 
+// A file's name is its hash and one of these endings. The type comes from the ending, never from the answer: no SVG, no HTML.
+export const TYPES = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm'};
+const kindOf = name => { const m = /^[0-9a-f]{64}\.(\w+)$/.exec(name); return m && Object.hasOwn(TYPES, m[1]) ? TYPES[m[1]].split('/')[0] : ''; };
+
+// A picture, two pictures, a video or numbers. What does not fit its kind is left out.
+function media(m) {
+  m = obj(m);
+  const file = (name, kind) => kindOf(str(name)) === kind ? str(name) : '', alt = str(m.alt) || 'Made by an agent';
+  if (m.kind === 'video' && file(m.file, 'video')) return {kind: 'video', alt, file: m.file};
+  if (m.kind === 'image' && file(m.file, 'image')) return {kind: 'image', alt, file: m.file};
+  if (m.kind === 'compare' && file(m.before, 'image') && file(m.after, 'image')) return {kind: 'compare', alt, before: m.before, after: m.after};
+  const c = obj(m.chart), series = (Array.isArray(c.series) ? c.series : []).slice(0, 12).map(s => (s = obj(s), {name: str(s.name), main: s.main === true,
+    values: (Array.isArray(s.values) ? s.values : []).slice(0, 2000).map(v => num(v, null))})).filter(s => s.values.some(v => v != null));
+  if (m.kind === 'chart' && ['line', 'bar'].includes(c.type) && series.length) return {kind: 'chart', alt, chart: {type: c.type, unit: str(c.unit), x: (Array.isArray(c.x) ? c.x : []).slice(0, 2000).map(x => str(x)), series}};
+  return null;
+}
+
 const ask = a => {
   a = obj(a);
-  const options = strs(a.options), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
-  return {id: str(a.id), kind: kind === 'choice' && !options.length ? 'text' : kind, title: str(a.title), why: str(a.why), options,
+  // An option is a text with its effect. An older runner sends the text alone.
+  const options = list(a.options, o => some(o) ? {text: str(o.text), effect: str(o.effect)} : {text: str(o), effect: ''}).filter(o => o.text || o.effect), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
+  return {id: str(a.id), kind: kind === 'choice' && !options.length ? 'text' : kind, title: str(a.title), why: str(a.why), context: strs(a.context), media: media(a.media), options,
     best: Number.isInteger(a.best) ? a.best : null, url: str(a.url), asked: str(a.asked), head: str(a.head)};
 };
 
@@ -49,6 +67,9 @@ export function read(raw) {
       return {id: str(t.id), about: str(t.about), wish: str(t.wish), status: str(t.status), count: num(t.count), ask: some(t.ask) ? ask(t.ask) : null, why: str(t.why),
         draft: some(d) ? {short: str(d.short), plain: str(d.plain), done_when: strs(d.done_when), due: str(d.due, 10), tasks: num(d.tasks)} : null};
     }).filter(t => t.id),
+    report: list(raw.report, p => (p = obj(p), {constellation: str(p.constellation), line: str(p.line),
+      items: list(p.items, i => (i = obj(i), {id: str(i.id), title: str(i.title), text: str(i.text), state: str(i.state), number: num(i.number), url: str(i.url), media: media(i.media),
+        say: list(i.say, s => (s = obj(s), {who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
     results: list(raw.results, r => (r = obj(r), {id: str(r.id), ok: r.ok === true, text: str(r.text)})),
   };
 }
@@ -57,7 +78,7 @@ export function read(raw) {
 export const request = (what, keys = {}, now = Date.now()) => ({v: VERSION, id: crypto.randomUUID(), made: new Date(now).toISOString(), do: what, ...keys});
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
-export const slot = b => [b.do === 'resume' ? 'pause' : b.do, b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
+export const slot = b => [b.do === 'resume' ? 'pause' : b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -105,6 +126,7 @@ export function ahead(state, waiting) {
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
+    if (b.do === 'ask-about') s.report.flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
     if (b.do === 'talk-create' || b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
   }
   return s;
@@ -149,6 +171,8 @@ export function place(zone, here = Intl.DateTimeFormat().resolvedOptions().timeZ
 }
 
 // --- Words.
+export const second = at => `${at.toFixed(1)} s`;
+const moments = at => at == null ? '' : `At ${second(at)}: `;
 export const cap = s => s && s[0].toUpperCase() + s.slice(1);
 export const hours = n => `${n} hour${n === 1 ? '' : 's'}`;
 const COUNT = ['Nothing', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];

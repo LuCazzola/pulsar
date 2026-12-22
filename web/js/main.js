@@ -2,6 +2,7 @@
 import {h, show} from './dom.js';
 import {connect} from './github.js';
 import {ahead, cut, date, hours, HOLD, read, request, settle, slot} from './logic.js';
+import {tend} from './media.js';
 import * as views from './views.js';
 
 const FAST = 5e3, SLOW = 20e3, LOOK = 10 * 60e3;
@@ -12,7 +13,7 @@ const app = {
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so the token stays in memory there.
   shared: location.pathname.replace(/[^/]*$/, '') !== '/' || location.hostname.endsWith('.github.io'),
   keep: false, looked: 0, width: 320, route: {tab: 'now', rest: []},
-  ui: {cur: 0, write: null, text: {}, agent: null, rest: null, time: null, hours: 8, prefer: ''},
+  ui: {cur: 0, write: null, pick: null, text: {}, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null},
 };
 
 // --- What this browser keeps: the token, the chosen project, and the requests with no answer yet.
@@ -33,7 +34,7 @@ function draw(to) {
 }
 function paint() {
   const [tab, ...rest] = location.hash.slice(1).split('/');
-  app.route = {tab: ['now', 'stars', 'work'].includes(tab) ? tab : 'now', rest};
+  app.route = {tab: ['now', 'stars', 'report', 'work'].includes(tab) ? tab : 'now', rest};
   const wide = Math.min(document.documentElement.clientWidth, 900);
   app.width = Math.round(wide - 2 * Math.max(document.documentElement.clientWidth * .05, 16));
   const ready = app.phase === 'ready' && app.state, view = ready ? ahead(app.state, app.waiting.filter(p => p.repo === app.repo)) : null;
@@ -41,9 +42,11 @@ function paint() {
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
     h('main', {class: 'in'}, view && views.notes(app, act),
-      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : app.phase === 'sign' ? views.sign(app, act) : views.wait(app, act),
+      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : app.phase === 'sign' ? views.sign(app, act) : views.wait(app, act),
       views.foot(app, act)),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)));
+  const {client, repo} = app;
+  tend(root, name => client.media(repo, name));
   if (focus) { document.querySelector(focus === 'h2' ? 'main h2' : focus)?.focus({preventScroll: focus === 'h2'}); focus = ''; }
 }
 
@@ -83,7 +86,7 @@ async function poll() {
   check(); draw();
 }
 
-// --- Requests. Each waits 5 seconds for an Undo, then goes to GitHub, then waits for the computer.
+// --- Requests. Each waits 5 seconds for an Undo, then goes to GitHub, then waits for the computer. An answer was confirmed: it goes at once.
 function check() {
   const {left, over} = settle(app.state, app.waiting.filter(p => p.repo === app.repo));
   app.waiting = [...app.waiting.filter(p => p.repo !== app.repo), ...left];
@@ -93,13 +96,13 @@ function check() {
 }
 function say(text) { app.done = text; clearTimeout(say.t); say.t = setTimeout(() => { app.done = ''; draw(); }, 6e3); }
 
-function ask(what, keys, label, {quiet, back} = {}) {
+function ask(what, keys, label, {quiet, now, back} = {}) {
   const body = request(what, keys);
   app.waiting = app.waiting.filter(p => { const gone = p.phase === 'held' && p.repo === app.repo && slot(p.body) === slot(body); if (gone) clearTimeout(p.timer); return !gone; });
   const p = {body, label, quiet: !!quiet, repo: app.repo, phase: 'held', at: Date.now()};
   p.back = back; app.done = '';
   app.waiting.push(p);
-  if (quiet) send(p); else p.timer = setTimeout(() => send(p), HOLD);
+  if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
   save(); draw();
 }
 
@@ -165,7 +168,7 @@ const act = app.act = {
     start(token, keep);
   },
   async leave() { await flush(); forget(); },
-  repo(repo) { app.repo = repo; app.state = app.etag = null; app.phase = 'load'; Object.assign(app.ui, {cur: 0, write: null, agent: null, rest: null, time: null}); store.set('repo', repo); draw(); poll(); },
+  repo(repo) { app.repo = repo; app.state = app.etag = null; app.phase = 'load'; Object.assign(app.ui, {cur: 0, write: null, pick: null, agent: null, rest: null, time: null, about: null}); store.set('repo', repo); draw(); poll(); },
   star(id) { act.go('stars'); requestAnimationFrame(() => requestAnimationFrame(() => { const i = app.state.constellations.findIndex(c => c.id === id); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); })); },
   undo(p) { clearTimeout(p.timer); app.waiting = app.waiting.filter(x => x !== p); p.back?.(); save(); draw('h2'); },
   again(p) { p.phase = 'held'; send(p); },
@@ -173,9 +176,8 @@ const act = app.act = {
 
   pause: on => ask(on ? 'pause' : 'resume', {}, on ? 'Paused' : 'Resumed'),
   answer(a, value, label) {
-    const wrote = app.ui.write === a.id, {cur} = app.ui;
-    app.ui.write = null;
-    ask('answer', {ask: a.id, value}, `Your answer: ${cut(label, 60)}`, {back: () => { app.ui.cur = cur; if (wrote) app.ui.write = a.id; }});
+    app.ui.write = app.ui.pick = null;
+    ask('answer', {ask: a.id, value}, `Your answer: ${cut(label, 60)}`, {now: true});
     draw('h2');
   },
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label),
@@ -183,20 +185,30 @@ const act = app.act = {
   restless(c) { const n = app.ui.hours; app.ui.rest = null; ask('restless', {constellation: c.id, hours: n, prefer: app.ui.prefer ? Number(app.ui.prefer) : null}, `${c.id} works without a pause for ${hours(n)}`); },
   stop: c => ask('stop', {constellation: c.id}, `${c.id} stops after this session`),
   due: (m, due) => ask('milestone-due', {number: m.number, due}, `Due ${date(due)}`),
+  // About a result. For a video, the question keeps the moment that was on the screen.
+  wonder(item, from) {
+    const video = from.closest('article').querySelector('video'), at = video && video.currentTime > .05 ? Math.round(video.currentTime * 10) / 10 : null;
+    video?.pause();
+    app.ui.about = {id: item.id, at}; draw('#answer');
+  },
+  about(item, text, id) {
+    const about = app.ui.about; app.ui.about = null; delete app.ui.text[id];
+    ask('ask-about', {item: item.id, text, at: about.at}, `Your question: ${cut(text, 60)}`, {back: () => { app.ui.about = about; app.ui.text[id] = text; }});
+  },
   start(about, wish, id) {
     const talk = crypto.randomUUID();
     ask('talk-start', {talk, about, wish}, `Interview: ${wish}`, {quiet: true});
     delete app.ui.text[id];
     history.replaceState(null, '', `#work/talk/${talk}`); draw('h2');
   },
-  reply(t, value, id) { app.ui.write = null; delete app.ui.text[id]; ask('talk-answer', {talk: t.id, count: t.count, value}, `Your answer: ${value}`, {quiet: true}); draw('h2'); },
+  reply(t, value, id) { app.ui.write = app.ui.pick = null; delete app.ui.text[id]; ask('talk-answer', {talk: t.id, count: t.count, value}, `Your answer: ${value}`, {quiet: true}); draw('h2'); },
   create(t) { ask('talk-create', {talk: t.id}, t.about === 'new' ? 'The planner writes the milestone' : 'The planner saves the change'); act.go('work'); },
   cancel(t) { ask('talk-cancel', {talk: t.id}, 'Interview stopped'); act.go('work'); },
   over(t) { app.ui.text[`wish ${t.about}`] = t.wish; ask('talk-cancel', {talk: t.id}, 'A new interview', {quiet: true}); act.go(t.about === 'new' ? 'work/new' : `work/${t.about}/change`); },
 };
 
 // --- Start.
-addEventListener('hashchange', () => { app.ui.write = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : ''); });
+addEventListener('hashchange', () => { app.ui.write = app.ui.pick = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : ''); });
 addEventListener('resize', () => draw());
 addEventListener('online', () => { if (app.client) poll(); });
 addEventListener('keydown', e => {

@@ -190,4 +190,4 @@ class Page:
 
 
 FIND = """words => [...document.querySelectorAll('button, a, summary, [role=button], [role=link]')]
-  .find(e => (e.getAttribute('aria-label') || e.textContent).trim().replace('Recommended', '') === words)"""
+  .find(e => (e.getAttribute('aria-label') || (e.querySelector('strong') || e).textContent).trim() === words)"""

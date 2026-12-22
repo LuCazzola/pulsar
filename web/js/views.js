@@ -1,8 +1,9 @@
 // Each screen, as a function of the state. `act` holds what the person can do.
 import {h, safe} from './dom.js';
+import {chart} from './chart.js';
 import {map, mark, thinking, trace} from './sky.js';
 import {NEW_TOKEN, STATE_REPO, TOKENS} from './github.js';
-import {ago, cap, cut, date, DAYS, dayname, goodDate, headline, hours, isOld, moment, place, schedule, short, timer} from './logic.js';
+import {ago, cap, cut, date, DAYS, dayname, goodDate, headline, hours, isOld, moment, place, schedule, second, short, timer} from './logic.js';
 
 const out = {target: '_blank', rel: 'noopener noreferrer'};
 const link = (url, text, more) => safe(url) && h('a', {href: url, ...out, ...more}, text);
@@ -40,7 +41,7 @@ const TITLES = {sign: 'Your agents, from here', load: 'One moment', empty: 'No p
 const WHY = {offline: 'No connection.', missing: 'The token cannot see this project now.', limit: 'GitHub asks us to wait.', version: 'This page and your computer have different versions.', github: 'GitHub does not answer.'};
 
 export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'in'},
-  [['now', 'Now'], ['stars', 'Constellations'], ['work', 'Work']].map(([id, name]) => h('a', {href: `#${id}`, 'aria-current': id === tab && 'page'}, name))));
+  [['now', 'Now'], ['stars', 'Constellations'], ['report', 'Report'], ['work', 'Work']].map(([id, name]) => h('a', {href: `#${id}`, 'aria-current': id === tab && 'page'}, name))));
 
 // --- Requests that went wrong. Each stays until the person has seen it.
 export const notes = (app, act) => app.waiting.filter(p => p.repo === app.repo && ['silent', 'unsent', 'failed'].includes(p.phase)).map(p =>
@@ -50,27 +51,47 @@ export const notes = (app, act) => app.waiting.filter(p => p.repo === app.repo &
     h('div', {class: 'act'}, p.phase !== 'failed' && press('Send again', () => act.again(p)), press(p.phase === 'unsent' ? 'Drop it' : 'Close', () => act.drop(p)))));
 const NOT_SENT = {offline: 'Not sent: no connection.', readonly: 'Not sent: the token may read but not write. Sign out, and make a new one.', limit: 'Not sent: GitHub asks us to wait.', github: 'Not sent: GitHub did not take it.'};
 
-// --- Questions. All kinds have one form: a question, one tap, or a text.
+// --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
 export function needs(view) {
   const waits = view.talks.filter(t => t.status === 'asking' || t.status === 'draft').map(t => ({id: `talk ${t.id}`, talk: t, kind: 'talk', why: cut(t.wish, 120),
     title: t.status === 'draft' ? 'A milestone is ready for your yes' : 'The planner has a question'}));
   return [...view.asks, ...waits];
 }
 
+// What an agent shows. media.js fills in the files when they come into view.
+const LOST = h('p', {class: 'lost'}, 'This one did not load. It may be too old.');
+const file = (tag, name, more) => h('div', {class: 'med', key: name}, h(tag, {'data-file': name, key: name, ...more}), LOST);
+export function media(m) {
+  if (!m) return null;
+  if (m.kind === 'chart') return h('div', {class: 'cw'}, chart(m.chart, m.alt));
+  if (m.kind === 'video') return file('video', m.file, {'aria-label': m.alt, muted: true, loop: true, playsinline: true, controls: true, preload: 'auto'});
+  if (m.kind === 'image') return file('img', m.file, {alt: m.alt});
+  return h('div', {class: 'ba'}, [['Before', m.before], ['After', m.after]].map(([name, f]) => h('figure', null, h('figcaption', null, name), file('img', f, {alt: `${name}: ${m.alt}`}))));
+}
+
+// The two answers of a yes or no. The agent's words may stand on a button only if they say the same as the button does.
+const two = (a, yes, no) => [[yes, /^yes\b/i], [no, /^(no|not)\b/i]].map(([[name, value], fits], k) => {
+  const o = a.options[k];
+  return value && {text: o && fits.test(o.text) ? o.text : name, effect: o?.effect ?? '', value, best: a.best === k};
+}).filter(Boolean);
+
 function card(app, a, id, send, more) {
   const {ui} = app, texts = a.kind === 'text', writing = texts || ui.write === id, redo = app.act.redo;
-  const typed = ui.text[id] ?? (texts ? a.options[a.best ?? 0] ?? '' : '');
+  const typed = ui.text[id] ?? (texts ? a.options[a.best ?? 0]?.text ?? '' : '');
   const reply = () => { const v = typed.trim(); if (v) send(v, v); else document.getElementById('answer')?.focus(); };
-  const two = a.kind === 'merge' ? [a.head && ['Yes, merge', a.head], ['Not now', 'no']] : [['Yes', 'yes'], ['No', 'no']];
-  const lead = a.kind === 'merge' ? a.head : a.best === 1 ? 'no' : 'yes';
+  const picks = a.kind === 'merge' ? two(a, ['Yes, merge', a.head], ['Not now', 'no']) : a.kind === 'yes-no' ? two(a, ['Yes', 'yes'], ['No', 'no']) : a.options.map((o, k) => ({...o, value: o.text, best: k === a.best}));
+  // The choice holds by its value: when a merge gets a new commit, it is another choice, and nothing is selected.
+  const mine = picks.find(o => ui.pick?.id === id && ui.pick.value === o.value);
   return h('article', {class: 'one', key: id},
     h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title),
-    a.why && h('p', {class: 'dim'}, a.why),
+    a.context?.length ? h('div', {class: 'ctx'}, a.context.map(x => h('p', null, x))) : a.why && h('p', {class: 'dim'}, a.why),
+    media(a.media),
     writing ? [h('textarea', {id: 'answer', rows: 3, maxlength: 4000, 'aria-label': 'Your answer', placeholder: 'Your answer', value: typed, oninput: e => { ui.text[id] = e.target.value; redo(); }}),
       h('div', {class: 'act'}, press('Send', reply, 'go'))]
-      : a.kind === 'choice' ? h('div', {class: 'pick'}, a.options.map((o, k) => press([o, k === a.best && h('small', null, 'Recommended')], () => send(o, o), k === a.best && 'best')))
-      : h('div', {class: 'act'}, two.filter(Boolean).map(([name, v]) => press(name, () => send(v, name), v === lead && 'go'))),
-    h('p', {class: 'links'}, link(a.url, 'See why'), !texts && a.kind !== 'merge' && press(writing ? 'Back to the choices' : 'Write instead', () => { ui.write = writing ? null : id; redo('#answer'); }, 'txt')),
+      : [h('div', {class: 'pick'}, picks.map(o => press([h('span', null, h('strong', null, o.text), o.best && h('i', null, 'Recommended')), o.effect && h('em', null, o.effect)],
+        () => { ui.pick = o === mine ? null : {id, value: o.value}; redo(); }, null, {'aria-pressed': String(o === mine)}))),
+      h('div', {class: 'act'}, press('Confirm', () => mine && send(mine.value, mine.text), 'go', {disabled: !mine}))],
+    h('p', {class: 'links'}, link(a.url, 'Read all of it'), !texts && a.kind !== 'merge' && press(writing ? 'Back to the choices' : 'Write instead', () => { ui.write = writing ? null : id; ui.pick = null; redo('#answer'); }, 'txt')),
     more);
 }
 
@@ -80,7 +101,7 @@ export function now(app, view, act) {
   ui.cur = Math.min(Math.max(ui.cur, 0), list.length - 1);
   const a = list[ui.cur];
   const dots = list.length > 1 && h('div', {class: 'dots'}, list.map((x, k) =>
-    h('button', {type: 'button', 'aria-label': `Question ${k + 1} of ${list.length}`, 'aria-current': k === ui.cur && 'true', onclick: () => { ui.cur = k; ui.write = null; act.redo(); }})));
+    h('button', {type: 'button', 'aria-label': `Question ${k + 1} of ${list.length}`, 'aria-current': k === ui.cur && 'true', onclick: () => { ui.cur = k; ui.write = ui.pick = null; act.redo(); }})));
   if (a.kind === 'talk') return h('article', {class: 'one', key: a.id}, h('h2', {tabindex: -1}, a.title), h('p', {class: 'dim'}, a.why),
     h('div', {class: 'act'}, press(a.talk.status === 'draft' ? 'Look at it' : 'Answer', () => act.go(`work/talk/${a.talk.id}`), 'go')), dots);
   return card(app, a, a.id, (value, label) => act.answer(a, value, label), dots);
@@ -144,6 +165,28 @@ function panel(view, act, c, a, kit) {
     h('small', null, 'For this constellation only, from the next session.'));
 }
 
+// --- Report: what each constellation did in the last day.
+const ENDS = {merged: 'Merged', 'in-review': 'In review', waits: 'Waits for you', 'in-progress': 'In progress', stopped: 'Stopped'};
+export function report(app, view, act) {
+  const quiet = view.constellations.filter(c => !view.report.some(p => p.constellation === c.id));
+  return [h('h2', {class: 'rh', tabindex: -1, key: 'rh'}, 'Last 24 hours'),
+    view.report.map(p => [h('section', {class: 'proc', key: `p ${p.constellation}`}, h('h3', null, cap(p.constellation)), h('p', {class: 'dim'}, p.line)), p.items.map(i => result(app, act, i))]),
+    quiet.length > 0 && h('section', {class: 'proc', key: 'quiet'}, h('h3', null, view.report.length ? 'Other constellations' : 'All constellations'), h('p', {class: 'dim'}, 'They did not run.')),
+    !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.')];
+}
+
+function result(app, act, i) {
+  const {ui} = app, id = `about ${i.id}`, open = ui.about?.id === i.id && ui.about;
+  const send = () => { const v = (ui.text[id] ?? '').trim(); if (v) act.about(i, v, id); else document.getElementById('answer').focus(); };
+  return h('article', {class: 'res', key: i.id},
+    h('div', null, h('h3', null, i.title), h('p', null, i.text), h('small', null, ENDS[i.state] ?? cap(i.state), i.number > 0 && [', ', number(i)])),
+    media(i.media),
+    i.say.length > 0 && h('div', {class: 'say'}, i.say.map(s => h('p', {class: s.who === 'person' ? 'me' : 'it'}, s.text)), i.say.at(-1).who === 'person' && h('small', null, 'The agent answers at its next session.')),
+    open ? [h('textarea', {id: 'answer', rows: 2, maxlength: 4000, 'aria-label': 'Your question', placeholder: open.at == null ? 'Your question' : `What about this moment, at ${second(open.at)}?`, value: ui.text[id] ?? '', oninput: e => { ui.text[id] = e.target.value; act.redo(); }}),
+      h('div', {class: 'act'}, press('Send', send, 'go'), press('Cancel', () => { ui.about = null; act.redo(); }))]
+      : h('div', null, press('Ask about it', e => act.wonder(i, e.target), 'txt', {'aria-label': `Ask about it: ${i.title}`})));
+}
+
 // --- Work: the milestones first, the rest folded under them.
 const bar = m => h('span', {class: 'bar'}, h('i', {'width%': m.total ? Math.min(100, m.done / m.total * 100) : 0}));
 const far = m => m.total ? `${m.done} of ${m.total} tasks done` : 'Not started';
@@ -201,7 +244,7 @@ function talk(app, act, t) {
   const one = (...kids) => h('article', {class: 'one', key: id}, kids);
   const body = () => {
     if (t.status === 'asking' && t.ask) return card(app, t.ask, id, value => act.reply(t, value, id), h('p', {class: 'dim'}, `Question ${t.count}`));
-    if (t.status === 'draft' && t.draft && ui.write === id) return card(app, {kind: 'text', title: 'What should change?', options: [], why: ''}, id, value => act.reply(t, value, id), press('Back to the draft', () => { ui.write = null; act.redo('h2'); }, 'txt'));
+    if (t.status === 'draft' && t.draft && ui.write === id) return card(app, {kind: 'text', title: 'What should change?', options: [], why: '', media: null}, id, value => act.reply(t, value, id), press('Back to the draft', () => { ui.write = null; act.redo('h2'); }, 'txt'));
     if (t.status === 'draft' && t.draft) {
       const d = t.draft;
       return one(h('h2', {tabindex: -1}, edit ? 'Save this change?' : 'Create this milestone?'),
