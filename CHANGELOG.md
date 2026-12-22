@@ -66,6 +66,27 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - The new `PROTOCOL.md`, `RECORD.md`, `WRITING.md`, `agents/planner.md` and `agents/builder.md`: they name `pulsar ask`, `pulsar show` and the line for the person. With the old ones, an agent is refused once and told the new way.
 - `pulsar page` on each computer that should serve the page. Without it, everything goes on as before.
 
+## 0.1.12 (2026-12-22)
+
+A session can no longer reach outside its sandbox through files that the runner trusts.
+
+**Fixed**
+
+- The runner ran git in folders that a session wrote. A setting in such a folder could start a command as you, outside the sandbox. Now git takes no configuration from there.
+- An agent's pull request could go into the default branch, get `pulsar/review` and merge.
+  - A pull request must name the constellation's target as its base, in the command.
+  - The status and the merge are refused for an agent's pull request with another base.
+  - The reviewer no longer merges a person's pull request into the default branch, also with `[review] scope = "all"`. It still posts the status, and you merge.
+- A cut session trusted its old working copy. It goes on only when its protected files are as they were, and as the default branch has them. If not, a new session starts, and the run says why.
+- A report that is a link is not read. A link could put the text of another file in the run's summary.
+- `pulsar run <agent>` and `pulsar review` give the session the target branch of its constellation.
+
+**The update needs**
+
+- `pulsar install`, on each computer. It holds from the next session on.
+- `/pulsar:init` in each repository, for the same git fix in `.skills/pulsar/hooks/guard.py`.
+- A session that was cut before the update starts anew. What it pushed is kept.
+
 ## 0.1.11 (2026-12-22)
 
 Setup is a program now, and asks for one yes.

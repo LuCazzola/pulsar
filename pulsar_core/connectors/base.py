@@ -110,6 +110,7 @@ class Agent:
     account_word = "account"
     sandbox_tools = ()         # programs that its sandbox needs
     branch_prefixes = ()       # work branches that it names by itself
+    started_files = ()         # files of a repository that name programs which it starts outside its sandbox
 
     # what is here
     def state(self, account, env=None, sandbox=True):
