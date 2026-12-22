@@ -296,8 +296,16 @@ that folder is not on your PATH, it prints the full path to use instead.
 <td>Stops and restarts every timer of a repo</td>
 </tr>
 <tr>
+<td><code>pulsar page</code></td>
+<td>Connects this computer with the control page. It asks before it makes the private repository <code>pulsar-state</code>, checks each step, and names the one step that you do in the browser. <code>--address &lt;url&gt;</code> says where your page is, <code>--off</code> takes the repo off it</td>
+</tr>
+<tr>
+<td><code>pulsar stop &lt;constellation&gt;</code></td>
+<td>Ends a run after its present session</td>
+</tr>
+<tr>
 <td><code>pulsar publish</code></td>
-<td>Sends the state to the page <code>&lt;repo&gt;:Pulsar</code> now. The runner does this after each pass</td>
+<td>Sends the state to the page now. The runner does this by itself</td>
 </tr>
 <tr>
 <td><code>pulsar doctor</code></td>

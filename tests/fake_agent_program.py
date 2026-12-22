@@ -26,6 +26,8 @@ def tell(**what):
 def fake_allows(order, call):
     event = {"act": ACT[call["kind"]], "in": os.getcwd(), "line": call.get("command", ""), "files": call.get("paths", []),
              "body": call.get("content", ""), "model": call.get("model")}
+    if order["only"] and event["act"] not in order["only"]:
+        return False
     for guard in order["ask"]:
         if event["act"] in guard["acts"]:
             done = subprocess.run(guard["with"], input=json.dumps(event), capture_output=True, text=True)
@@ -39,6 +41,8 @@ def claude_allows(settings, call):
     if call.get("paths"):
         given["file_path"] = call["paths"][0]
     event = {"tool_name": TOOL[call["kind"]], "cwd": os.getcwd(), "tool_input": {k: v for k, v in given.items() if v}}
+    if "tools" in given_args and event["tool_name"] not in given_args["tools"].split(","):
+        return False
     for entry in settings.get("hooks", {}).get("PreToolUse", []):
         if re.fullmatch(entry["matcher"], event["tool_name"]):
             for hook in entry["hooks"]:
@@ -68,6 +72,7 @@ if me == "claude":
         print(json.dumps(scene.get("login", {"loggedIn": True, "authMethod": "claude.ai"})))
         sys.exit()
     given = {k.lstrip("-"): v for k, v in zip(args, args[1:]) if k.startswith("-")}
+    given_args = given
     tell(program=me, env=dict(os.environ), order=given, thread=given.get("resume") or given.get("session-id"), again="resume" in given)
     play(claude_allows, json.loads(given.get("settings", "{}")))
     if scene.get("state") == "early":

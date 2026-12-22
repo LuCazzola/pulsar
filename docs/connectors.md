@@ -24,6 +24,7 @@ What to know:
 - **`state` measures two things.** *Installed*: the program is there. *Configured*: it has a login on a plan, and its sandbox works. When one is missing, `why_not` says which, and `fix` gives one step.
 - **Do not guess.** What only a paid call could tell goes into `unchecked`, and the model's third value is `False`.
 - **`run` waits for the end** and turns the program's answer into a `Result`. A session that was cut, or that reached the usage limit, is told as such.
+- **A session with `read_only`** has tools that read and search files, and no other. No settings file, plugin or MCP server adds one. The milestone talk of the control page needs it.
 - **A guard gets the call in your agent's own format.** `read_call` turns it into pulsar's words, and `refuse` answers as your agent expects it.
 - **`tells_cost = False`** is allowed. A repository with a `[budget]` then refuses this agent.
 - **No secret** in a result, a message or an account's name.

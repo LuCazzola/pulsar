@@ -29,7 +29,7 @@ You are one session of a pulsar agent. Sessions are disposable: everything the n
 | `blocked` | Waits for another issue to close | the planner, when every blocker is closed |
 | `ready-for-human` | Needs what only the human can give | the human |
 
-Move an issue only with `python3 .skills/azimuth/tools/set_state.py <n> <state>`: it applies the repository's own label names and removes every other state label. Never set or remove a state label by hand, and never create one: a second label for one state shows the issue in two states. Without azimuth, set the label named after the state with `gh api` and remove the previous state's label.
+Move an issue only with `python3 .skills/azimuth/tools/set_state.py <n> <state>`, and to `ready-for-human` only with `pulsar ask` (see "Stuck"). The script applies the repository's own label names and removes every other state label. Never set or remove a state label by hand, and never create one: a second label for one state shows the issue in two states. Without azimuth, set the label named after the state with `gh api` and remove the previous state's label.
 
 **The checks.** `python3 .skills/azimuth/tools/check.py --full`. Without azimuth, every command under `[checks]` in `.skills/pulsar/config.toml`. Run them in the foreground. When the shell stops them for their time (the Bash tool says the command timed out), that is no result: do not run them again and do not change code for it. End the session with the first line `blocked: the shell stopped the checks after <n> minutes; [ci] check_minutes in .skills/pulsar/config.toml is <its value>`.
 
@@ -77,8 +77,13 @@ Nobody answers during your session, and the human's attention is the scarcest th
 
 1. **You can decide it.** A requirement that is unclear, a scope question (split or keep, now or later), a design choice the milestone does not settle: decide, and take the choice that is easiest to undo. Write the decision and its reason in the issue, under "Decisions", and go on. This is not a question for the human.
 2. **Another issue removes the blocker.** A missing tool, missing data, a failing check, a bug elsewhere: find the open issue for it, or file one as the ticket rules say. Then move your issue to `blocked`: `python3 .skills/azimuth/tools/set_state.py <n> blocked --blocked-by <m>`. Without azimuth, comment `Blocked by #<m>.` and set the label `blocked`. Push what you have and take other work.
-3. **Only the human can give it.** An account or a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Move the issue to `ready-for-human` with one question, written as `.skills/pulsar/WRITING.md` says: what you need, why, and what you will do with each answer. Post it with `pulsar record <n> --ask <file>`, which puts the header line first, as in every comment of yours: without `[identity] github_app` you and the human write under the same GitHub account, and the line is then the only thing that tells your comments from the human's answer. With it, the line still marks which agent wrote.
-4. **You tried and failed.** Three failed attempts at one task: push what you have, comment what you tried, the exact failing output and your best guess at the cause, and move the issue to `ready-for-human`. When only the session's stop time is near, leave the issue `in-progress` with that comment: the next session goes on from the branch.
+3. **Only the human can give it.** An account or a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Ask one short question with `pulsar ask <n> --text "<question>" --context <file>`: it comments, and moves the issue to `ready-for-human`. The human answers with one tap, so give the kind of answer:
+   - `--yes-no "<what follows from a yes>" "<what follows from a no>"`.
+   - `--choice "<option>" "<what follows from it>"`, 2 to 4 times.
+   - Neither, for a free text.
+
+   A question exists to get a decision: name the choice and its effect, never "Does this look right?". The human must be able to answer from the page alone, with no other text. So the context says what you try to do, what you found or tried, and what happens until the answer: 40 to 120 words, in plain paragraphs. `--best <n>` names the answer you recommend, counted from 1.
+4. **You tried and failed.** Three failed attempts at one task: push what you have, comment what you tried, the exact failing output and your best guess at the cause. Then ask what to do next with `pulsar ask <n>`, with your best ways on as the choices. When only the session's stop time is near, leave the issue `in-progress` with that comment: the next session goes on from the branch.
 
 In every case, then go to step 3 of "Every session".
 

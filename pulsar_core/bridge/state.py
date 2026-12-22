@@ -1,0 +1,247 @@
+"""state.json: what the control page shows, from GitHub and from this computer, with no model."""
+import datetime as dt
+import json
+import re
+import time
+import tomllib
+from pathlib import Path
+
+from . import core
+from .ask import waiting_ask
+from .plain import cut, plain_text, words_of
+
+MERGED_SHOWN, RUNS_SHOWN, TASKS_SHOWN, LINE_CHARS = 20, 20, 100, 200
+OUTCOMES = {"success": "ok", "error": "failed", "timeout": "failed", "cut": "failed", "setup-failed": "failed", "preflight-failed": "failed",
+            "blocked": "blocked", "budget": "blocked", "paused": "blocked"}
+
+
+def folder(repo):
+    path = core.STATE / "page" / repo
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data):
+    core.write_whole(path, json.dumps(data, ensure_ascii=False))
+
+
+def utc(moment=None):
+    return (moment or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def iso(text):
+    """A time the runner wrote (local, no zone) or GitHub's, as UTC; None when there is none."""
+    try:
+        return utc(dt.datetime.fromisoformat(text)) if text else None
+    except (TypeError, ValueError):
+        return None
+
+
+def line_of(text, most=LINE_CHARS):
+    first = next((part.strip() for part in (text or "").splitlines() if part.strip()), "")
+    return cut(plain_text(re.sub(r"^([-*#]+|\d+[.)]) +", "", first)), most)
+
+
+def config_at(base):
+    try:
+        return tomllib.loads(core.read_at_default(base, ".skills/pulsar/config.toml") or "")
+    except ValueError:
+        return {}
+
+
+def labels_at(base):
+    """State -> label as the default branch has it now; the cache clone's own files can be old."""
+    text = core.read_at_default(base, ".skills/azimuth/azimuth.toml")
+    if text is None:
+        return {state: state for state in core.WORK_STATES}
+    try:
+        named = tomllib.loads(text).get("labels", {})
+    except ValueError:
+        named = {}
+    return {state: named.get(state) or core.AZIMUTH_DEFAULTS.get(state, state) for state in core.WORK_STATES}
+
+
+def collection_pulls(base, policy):
+    """The open pull requests that bring the agents' work into the default branch."""
+    default = core.default_branch(base)
+    return [p for p in core.gh_all(base, "repos/{owner}/{repo}/pulls?state=open")
+            if core.pull_kind(p, policy) == "collection" and p["base"]["ref"] == default]
+
+
+def merge_ask(base, listed, declined, policy):
+    """The question about one collection pull request, or None while a person can do nothing with it.
+    Its context comes from data: which changes are in it, and that checks and review passed."""
+    path = f"repos/{{owner}}/{{repo}}/pulls/{listed['number']}"
+    pull = core.gh(base, path)
+    sha, main = pull["head"]["sha"], pull["base"]["ref"]
+    if pull.get("mergeable") is False or declined.get(str(pull["number"])) == sha or core.review_of(base, sha)[1] != "success":
+        return None
+    inside = {commit["sha"] for commit in core.gh_all(base, f"{path}/commits")}
+    closed = core.gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=closed&base={pull['head']['ref']}&sort=updated&direction=desc&per_page=100") or []
+    changes = [p for p in closed if p.get("merged_at") and p.get("merge_commit_sha") in inside and core.may(p.get("user"), policy, "queue")]
+    count = len(changes)
+    context = [f"The agents finished {count} change{'s' * (count != 1)} since your last merge into {main}." if count else
+               f"The agents' branch has {pull.get('commits') or 0} commits in {pull.get('changed_files') or 0} files that {main} does not have."]
+    if changes:
+        names = [plain_text(p["title"]).rstrip(".") for p in changes]
+        shown = []
+        while names and sum(len(n.split()) for n in shown) + len(names[0].split()) <= 70:
+            shown.append(names.pop(0))
+        context.append("New: " + ". ".join(shown or [cut(names.pop(0), 300)]) + "." + (f" And {len(names)} more." if names else ""))
+    context.append("All checks of this commit passed. Each change passed the review before it went into the agents' branch.")
+    context.append("Until you answer, the changes wait there and the agents go on.")
+    return {"id": f"merge-{pull['number']}", "kind": "merge", "title": f"Merge the agents' work into {main}?", "context": context,
+            "options": [{"text": "Yes, merge", "effect": f"{main} gets {'this change' if count == 1 else f'all {count} changes' if count else 'the work'}. The next tasks start from it."},
+                        {"text": "Not now", "effect": f"{main} stays as it is. Pulsar asks again when there is new work."}],
+            "best": 0, "url": pull.get("html_url") or "", "asked": iso(pull.get("created_at")) or "", "head": sha, "media": None}
+
+
+def read_github(repo, url):
+    """The part of the state that GitHub knows. It costs calls, so it is kept and read again when
+    something changed (`core_state`)."""
+    base = core.base_clone(repo, url)
+    policy, labels, path = core.policy_of(base, config_at(base)), labels_at(base), "repos/{owner}/{repo}"
+    issues = [i for i in core.gh_all(base, f"{path}/issues?state=open") if "pull_request" not in i]
+    names = {label: state for state, label in labels.items()}
+    asks, tasks = [], []
+    for issue in issues:
+        state = next((names[label["name"]] for label in issue.get("labels", []) if label["name"] in names), None)
+        if not state:
+            continue
+        trusted = core.may(issue.get("user"), policy, "queue")
+        title = issue["title"] if trusted else "(opened by somebody who is not trusted)"
+        tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or ""})
+        if state == "ready-for-human":
+            comments = core.gh_all(base, f"{path}/issues/{issue['number']}/comments") if issue.get("comments", 1) else []
+            ask = waiting_ask(dict(issue, title=title, body=issue.get("body") if trusted else ""), comments, policy)
+            if ask:
+                asks.append(dict(ask, id=f"issue-{issue['number']}", asked=iso(ask["asked"]) or "", head="", media=None))
+    declined = load(folder(repo) / "declined.json", {})
+    asks += filter(None, [merge_ask(base, pull, declined, policy) for pull in collection_pulls(base, policy)])
+    milestones = []
+    for m in core.gh_all(base, f"{path}/milestones?state=open"):
+        if (m.get("title") or "").strip().lower() == core.BUCKET.lower():
+            continue
+        short, plain, proofs = words_of(m.get("title"), m.get("description"))
+        milestones.append({"number": m["number"], "short": short, "title": m.get("title") or "", "plain": plain, "done_when": proofs,
+                           "done": m.get("closed_issues") or 0, "total": (m.get("closed_issues") or 0) + (m.get("open_issues") or 0),
+                           "due": (m.get("due_on") or "")[:10], "url": m.get("html_url") or ""})
+    milestones.sort(key=lambda m: (m["due"] or "9999", m["number"]))
+    closed = core.gh(base, f"{path}/pulls?state=closed&sort=updated&direction=desc&per_page=50") or []
+    merged = sorted([{"number": p["number"], "title": cut(p["title"], LINE_CHARS), "when": iso(p["merged_at"]), "url": p.get("html_url") or ""}
+                     for p in closed if p.get("merged_at")], key=lambda p: p["when"], reverse=True)[:MERGED_SHOWN]
+    methods = [Path(m).stem for m in core.sh("git", "ls-tree", "--name-only", f"origin/{core.default_branch(base)}", ".skills/pulsar/methods/",
+                                             cwd=base).splitlines() if m.endswith(".md")]
+    asks.sort(key=lambda a: a["asked"])
+    return {"asks": asks, "milestones": milestones, "tasks": tasks[:TASKS_SHOWN], "merged": merged, "methods": methods,
+            "timezone": config_at(base).get("schedule", {}).get("timezone", "")}
+
+
+def next_iso(routine):
+    """When the timer fires next; the timer tells it in the computer's own time zone."""
+    found = re.search(r"\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?", core.next_start(routine) or "")
+    return iso(found.group(0)) if found else None
+
+
+def split_zone(schedule):
+    found = re.match(r"(.*\S)\s+([A-Za-z_]+/[A-Za-z_/+-]+|UTC)$", schedule or "")
+    return found.groups() if found else (schedule or "", "")
+
+
+def doing(agent, can, tasks):
+    """What an agent does now, in one sentence, with its link: the task on GitHub says it."""
+    state = {"code": "in-progress", "review": "in-review"}.get(can)
+    task = next((t for t in reversed(tasks) if t["state"] == state), None)
+    if task:
+        return f"{'Works on' if can == 'code' else 'Reviews'} #{task['number']}: {cut(task['title'], 90)}", task["url"]
+    return {"code": "Looks for its next task.", "review": "Looks for work to review.", "plan": "Reads the project and plans."}.get(can, "Works."), ""
+
+
+def running_now(routine, steps, tasks):
+    active = core.active_now(routine)
+    if not active:
+        return None
+    step = next((s for s in steps if s["agent"] == active.get("agent")), steps[0] if steps else {})
+    does, url = doing(step.get("agent"), step.get("can"), tasks)
+    return {"agent": active.get("agent") or "", "since": iso(active.get("agent_since") or active.get("started")) or "", "does": does, "url": url,
+            "restless_until": iso(active.get("until")) if active.get("mode") == "restless" else None,
+            "stopping": core.stop_file(routine["id"]).exists()}
+
+
+def run_line(meta):
+    """One sentence on a run: what stopped it, else what its last agent with work did."""
+    sessions = meta.get("sessions") or []
+    if meta.get("outcome") not in ("success", None):
+        bad = next((s for s in sessions if s.get("outcome") not in ("success", "busy")), None)
+        said = [part for part in (meta.get("summary") or "").splitlines() if part.startswith("budget: ")]
+        text = f"{bad['agent']}: {bad.get('line') or bad.get('outcome')}" if bad else said[0].removeprefix("budget: ") if said else meta.get("summary")
+        return line_of(text)
+    worked = [s for s in sessions if s.get("line") and not s["line"].lower().startswith("nothing to do")]
+    return line_of(worked[-1]["line"]) if worked else "Nothing to do."
+
+
+def runs_of(routines):
+    out = []
+    for routine in routines:
+        if not routine.get("constellation"):
+            continue
+        active = core.active_now(routine)
+        if active:
+            out.append({"constellation": core.slug(routine["constellation"]), "started": iso(active.get("started")) or "", "ended": None, "outcome": "running",
+                        "line": "", "cost_usd": None, "sessions": []})
+        for run in core.run_dirs(routine["id"])[-RUNS_SHOWN:]:
+            meta = load(run / "meta.json", None)
+            if meta:
+                out.append({"constellation": core.slug(routine["constellation"]), "started": iso(meta.get("started")) or "", "ended": iso(meta.get("ended")),
+                            "outcome": OUTCOMES.get(meta.get("outcome"), "failed"), "line": run_line(meta), "cost_usd": meta.get("cost_usd"),
+                            "sessions": [{"agent": s.get("agent") or "", "line": line_of(s.get("line")) or (s.get("outcome") or ""), "cost_usd": s.get("cost_usd")}
+                                         for s in meta.get("sessions") or []]})
+    return sorted(out, key=lambda r: (r["outcome"] == "running", r["started"]), reverse=True)[:RUNS_SHOWN]
+
+
+def constellations_of(repo, routines, github):
+    out = []
+    for routine in routines:
+        if not routine.get("constellation"):
+            continue
+        name = core.slug(routine["constellation"])
+        steps = [core.in_constellation(step, routine["constellation"]) for step in core.members(routine)]
+        when, zone = split_zone(routine.get("schedule"))
+        out.append({
+            "id": name, "does": line_of(routine.get("description")), "on": bool(routine.get("enabled", True)), "by_hand": not routine.get("schedule"),
+            "schedule": when, "timezone": zone or github.get("timezone", ""), "next": next_iso(routine),
+            "rounds": routine.get("max_rounds") or 1, "loop": routine.get("loop") or [],
+            "agents": [{"id": core.slug(s["agent"]), "harness": s.get("harness") or core.connectors.DEFAULT_AGENT, "model": s.get("model") or "", "effort": s.get("effort") or "",
+                        "method": s.get("method") or "", "methods": github.get("methods", []) if s.get("method") else [],
+                        "max_minutes": s.get("max_minutes"), "max_tasks": s.get("max_tasks")} for s in steps],
+            "running": running_now(routine, steps, github.get("tasks", []))})
+    return out
+
+
+EMPTY = {"asks": [], "milestones": [], "tasks": [], "merged": [], "methods": [], "timezone": ""}
+
+
+def available(repo):
+    """What this computer offers, measured again after 5 minutes: it starts programs, and a talk looks each few seconds."""
+    path = folder(repo) / "available.json"
+    known = load(path, {})
+    if time.time() - known.get("at", 0) > 300:
+        known = {"at": time.time(), "found": core.available(repo)}
+        save(path, known)
+    return known["found"]
+
+
+def build(repo, full, github, talks):
+    """The whole of state.json but `written`, so that two equal states compare equal."""
+    routines = core.all_routines(repo)
+    return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
+            "available": available(repo), "asks": github["asks"],
+            "constellations": constellations_of(repo, routines, github), "milestones": github["milestones"], "tasks": github["tasks"],
+            "merged": github["merged"], "runs": runs_of(routines), "talks": talks, "results": load(folder(repo) / "results.json", [])}

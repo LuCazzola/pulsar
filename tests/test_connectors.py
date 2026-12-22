@@ -213,6 +213,15 @@ class Conformance:
         self.assertEqual(ran, [("read", str(work / "a")), ("command", "ls")])
 
 
+    def test_a_session_that_only_reads(self):
+        calls = [{"kind": "read", "paths": [str(self.work / "a")]}, {"kind": "search"}, {"kind": "command", "command": "ls"},
+                 {"kind": "edit", "paths": [str(self.work / "a")]}, {"kind": "write", "paths": [str(self.work / "a")]}, {"kind": "subagent"}]
+        for only, kinds in ((True, ["read", "search"]), (False, [c["kind"] for c in calls])):
+            self.scene(calls=calls)
+            self.agent.run(self.session(read_only=only))
+            self.assertEqual([s["ran"]["kind"] for s in self.seen() if "ran" in s], kinds)
+
+
 class ClaudeCode(Conformance, Place):
     id = "claude-code"
     key = "ANTHROPIC_API_KEY"
@@ -240,6 +249,12 @@ class ClaudeCode(Conformance, Place):
             file.write_text('{"env": {"EDITOR": "vi"}}')
         self.assertEqual(self.seen(), [])
         self.assertTrue(self.agent.run(self.session()).started)
+
+    def test_nothing_adds_a_tool_to_a_session_that_only_reads(self):
+        self.agent.run(self.session(read_only=True))
+        given = self.seen()[0]["order"]
+        self.assertEqual((given["tools"], given["setting-sources"], given["permission-mode"]), ("Read,Grep,Glob", "", "dontAsk"))
+        self.assertIn("strict-mcp-config", given)
 
     def test_the_sandbox_is_part_of_configured(self):
         (self.home / "no-sandbox").touch()
@@ -293,6 +308,12 @@ class Timer(Place):
         self.assertFalse(self.timer.has("a-b"))
         self.timer.remove("a-b")
         self.assertEqual(list((self.dir / "units").iterdir()), [])
+
+    def test_an_exact_timer_makes_up_for_no_missed_start(self):
+        for exact in (False, True):
+            self.timer.install("a", ["x"], {}, "*-*-* *:*:00", exact=exact)
+            text = (self.dir / "units/pulsar-a.timer").read_text()
+            self.assertEqual(("AccuracySec=5s" in text, "Persistent=true" in text), (exact, not exact))
 
     def test_a_wrong_schedule_is_named(self):
         self.assertEqual(self.timer.schedule_problem("*-*-* 01:00:00"), "")
@@ -481,7 +502,7 @@ class Agnostic(unittest.TestCase):
                 if self.WORDS.search(allowed.sub("", line) if allowed else line)]
 
     def test_the_core_knows_no_coding_agent_and_no_system(self):
-        core = [ROOT / "bin/pulsar", *(ROOT / "pulsar_core").glob("*.py"), ROOT / "pulsar_core/connectors/base.py"]
+        core = [ROOT / "bin/pulsar", *(ROOT / "pulsar_core").glob("*.py"), *(ROOT / "pulsar_core/bridge").glob("*.py"), ROOT / "pulsar_core/connectors/base.py"]
         self.assertEqual([line for path in core for line in self.found(path, re.compile(r"that of systemd calendar events"))], [])
 
     def test_the_setup_knows_only_the_files_that_it_installs(self):

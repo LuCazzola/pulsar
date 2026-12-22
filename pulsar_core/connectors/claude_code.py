@@ -205,8 +205,10 @@ class ClaudeCode(Agent):
         paid = self.billing_problem(session.account, session.work)
         if paid:
             raise ConnectorError(". ".join(paid))
-        command = [self.program, "-p", session.prompt, "--permission-mode", "auto", "--permission-prompts", "none",
-                   "--output-format", "json"]
+        command = [self.program, "-p", session.prompt, "--permission-mode", "dontAsk" if session.read_only else "auto",
+                   "--permission-prompts", "none", "--output-format", "json"]
+        if session.read_only:  # the tools that read, and none from a settings file, a plugin or an MCP server
+            command += ["--tools", ",".join(TOOLS["read"] + TOOLS["search"]), "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
         if session.name:
             command += ["--name", session.name]
         if session.policy:

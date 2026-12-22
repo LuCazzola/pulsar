@@ -9,9 +9,17 @@ Client ID, at most ten minutes long. A file <folder>/no-install makes the app no
 <folder>/data.json, when present, answers calls about a repository: "<path>" or "<METHOD> <path>",
 without the query, to its answer; {"status": 405, "message": ...} is an error. A merge is
 refused as GitHub does when its `sha` is not the pull request's head.
+
+The private state repository of the control page is acme/pulsar-state: the bare git repository
+<folder>/state.git, with GitHub's answer about it in <folder>/state.json. `POST /user/repos`
+makes both. A file written with the Contents API is one commit, and one entry in the
+repository's activity (<folder>/activity.json) that names the login of the token. The agents'
+tokens (`ghs-read-*`, `ghs-write-*`) name one repository, acme/demo, so they get 404 here.
 """
 import base64
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -46,17 +54,84 @@ def jwt_ok(token):
             and claims["exp"] - claims["iat"] <= 600 and claims["iat"] <= now <= claims["exp"])
 
 
+USERS = {"ghs-owner": {"login": "acme", "id": 1, "type": "User"}, "github_pat_" + "x1" * 20: {"login": "acme", "id": 1, "type": "User"}, "ghs-alice": {"login": "Alice", "id": 2, "type": "User"},
+         "ghs-mallory": {"login": "mallory", "id": 66, "type": "User"}}
+STATE, STATE_REPO = FOLDER / "state.git", "/repos/acme/pulsar-state"
+
+
+def git(*args, data=None, **env):
+    return subprocess.run(["git", "-C", str(STATE), *args], input=data, check=True, capture_output=True,
+                          env=dict(os.environ, **env)).stdout.decode().strip()
+
+
+def state_head():
+    return subprocess.run(["git", "-C", str(STATE), "rev-parse", "-q", "--verify", "refs/heads/main"], capture_output=True, text=True).stdout.strip()
+
+
+def put_file(user, path, data):
+    """One commit with one file, as the Contents API makes it, and who pushed it."""
+    head, blob = state_head(), git("hash-object", "-w", "--stdin", data=base64.b64decode(data["content"]))
+    index = {"GIT_INDEX_FILE": str(STATE / "put.index")}
+    git("read-tree", head or "--empty", **index)
+    git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", **index)
+    who = data.get("author") or {"name": user["login"], "email": f"{user['login']}@users.noreply.github.com"}
+    names = {f"GIT_{role}_{key}": who[key.lower()] for role in ("AUTHOR", "COMMITTER") for key in ("NAME", "EMAIL")}
+    commit = git("commit-tree", git("write-tree", **index), *(["-p", head] if head else []), "-m", data.get("message", "x"), **names)
+    git("update-ref", "refs/heads/main", commit)
+    log = FOLDER / "activity.json"
+    entries = json.loads(log.read_text()) if log.exists() else []
+    entries.insert(0, {"before": head, "after": commit, "ref": "refs/heads/main", "activity_type": "push", "actor": user,
+                       "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+    log.write_text(json.dumps(entries))
+    return commit
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def answer(self, code, data):
         body = json.dumps(data).encode()
+        tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
+        if code == 200 and self.headers.get("If-None-Match") == tag:
+            self.send_response(304)
+            self.send_header("ETag", tag)
+            return self.end_headers()
         self.send_response(code)
+        self.send_header("ETag", tag)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def state_repo(self, path, data, auth):
+        """The state repository's answers; None for another path."""
+        user, about = USERS.get(auth), FOLDER / "state.json"
+        if path == "/user" and user:
+            return 200, user
+        if path == "/user/repos" and self.command == "POST" and user:
+            subprocess.run(["git", "init", "-q", "--bare", str(STATE)], check=True)
+            about.write_text(json.dumps({"full_name": f"{user['login']}/{data['name']}", "private": data["private"]}))
+            return 201, json.loads(about.read_text())
+        if path != STATE_REPO and not path.startswith(STATE_REPO + "/"):
+            return None
+        if not user or not about.exists():
+            return 404, {"message": "Not Found"}
+        if path == STATE_REPO:
+            return 200, json.loads(about.read_text())
+        if path == f"{STATE_REPO}/git/ref/heads/main":
+            return (200, {"ref": "refs/heads/main", "object": {"sha": state_head()}}) if state_head() else (409, {"message": "Git Repository is empty."})
+        if path == f"{STATE_REPO}/activity":
+            log = FOLDER / "activity.json"
+            return 200, json.loads(log.read_text()) if log.exists() else []
+        if path == f"{STATE_REPO}/git/trees/main":
+            return 200, {"tree": [{"path": p} for p in git("ls-tree", "-r", "--name-only", "refs/heads/main").splitlines()]}
+        if path.startswith(f"{STATE_REPO}/contents/") and self.command == "GET":  # as the page asks for it: the file itself
+            file = subprocess.run(["git", "-C", str(STATE), "show", f"refs/heads/main:{path.removeprefix(f'{STATE_REPO}/contents/')}"], capture_output=True)
+            return (404, {"message": "Not Found"}) if file.returncode else (200, json.loads(file.stdout))
+        if path.startswith(f"{STATE_REPO}/contents/") and self.command == "PUT":
+            return 201, {"commit": {"sha": put_file(user, path.removeprefix(f"{STATE_REPO}/contents/"), data)}}
+        return 404, {"message": "Not Found"}
 
     def handle_any(self):
         global issued
@@ -69,6 +144,9 @@ class Handler(BaseHTTPRequestHandler):
         store = FOLDER / "data.json"
         known = json.loads(store.read_text()) if store.exists() else {}
         plain, _, query = path.partition("?")
+        found = self.state_repo(plain, data, auth)
+        if found:
+            return self.answer(*found)
         key = next((k for k in (f"{self.command} {plain}", plain if self.command == "GET" else "") if k in known), None)
         if key and auth:
             answer = known[key]

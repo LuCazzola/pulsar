@@ -240,7 +240,7 @@ class Claims(Fake):
         self.refuses("could not be checked", "python3 .skills/azimuth/tools/set_state.py 5 ready-for-agent")
 
     def test_other_moves_and_calls_pass(self):
-        self.passes("python3 .skills/azimuth/tools/set_state.py 6 ready-for-human --comment 'who?'",
+        self.passes("python3 .skills/azimuth/tools/set_state.py 6 changes-requested --comment 'who?'",
                     "python3 .skills/azimuth/tools/set_state.py --unblock", "git push origin --delete agents/pulsar/builder/issue-6",
                     "gh api -X PATCH repos/acme/demo/issues/6 -F milestone=4", "gh api repos/acme/demo/issues/5",
                     "gh api repos/acme/demo/issues/6/comments -F body=@.pulsar-run/c.md", "git status; ls | grep issue-6",
@@ -349,8 +349,6 @@ class Session(Fake):
             self.assertIn("WRITING.md", said)
             self.assertIn('"This one sentence goes on', said)
         self.passes(opens)
-        self.refuses("breaks .skills/pulsar/WRITING.md", "pulsar record 5 --ask ask.md",
-                     f"python3 .skills/azimuth/tools/set_state.py 5 ready-for-human --comment '{long}'")
         self.passes("pulsar record 5 --text ask.md")
         def write(text, name=".pulsar-run/report.md"):
             return self.ask("", tool_name="Write", tool_input={"file_path": str(self.work / name), "content": text})
@@ -471,7 +469,7 @@ class Disk(Fake):
 
 
 class Milestones(Fake):
-    GOOD = "# Login works\nDue: 2099-03-01\n\nA user can log in.\n\n## Done when\n- `pytest tests/login` passes\n\n## In scope\n- The form\n"
+    GOOD = "# Login works\nShort: Login\nPlain: People can sign in.\nDue: 2099-03-01\n\nA user can log in.\n\n## Done when\n- `pytest tests/login` passes\n\n## In scope\n- The form\n"
 
     def milestone(self, text, *args, **env):
         (self.work / "m.md").write_text(text)
@@ -484,7 +482,7 @@ class Milestones(Fake):
         self.assertEqual(done.returncode, 0, done.stderr)
         sent = json.loads(self.calls("POST")[0].split(" ", 2)[2])
         self.assertEqual((sent["title"], sent["due_on"]), ("Login works", "2099-03-01T12:00:00Z"))
-        self.assertTrue(sent["description"].startswith("A user can log in."))
+        self.assertTrue(sent["description"].startswith("**Short name:** Login\n\n**In plain words:** People can sign in.\n\nA user can log in."))
 
     def test_each_gap_is_named_and_nothing_is_written(self):
         for text, gap in ((self.GOOD.replace("A user can log in.", ""), "the outcome is missing"),
@@ -492,6 +490,8 @@ class Milestones(Fake):
                           (self.GOOD.replace("## In scope\n- The form", ""), "`## In scope` is missing or empty"),
                           (self.GOOD.replace("2099-03-01", "next week"), "the due date is a day"),
                           (self.GOOD.replace("2099", "2020"), "in the past"), (self.GOOD.replace("Login works", "Issueless"), "pulsar's own"),
+                          (self.GOOD.replace("Short: Login\n", ""), "the short name is missing"),
+                          (self.GOOD.replace("People can sign in.", "People can sign in. And out."), "plain sentence"),
                           ("no title", "the first line is the title")):
             with self.subTest(gap):
                 done = self.milestone(text)

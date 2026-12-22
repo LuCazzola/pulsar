@@ -68,7 +68,7 @@ class Fake(Agent):
 
     def run(self, session):
         policy = session.policy
-        order = {"say": session.prompt, "thread": session.id, "again": session.resume, "model": session.model, "effort": session.effort,
+        order = {"say": session.prompt, "thread": session.id, "again": session.resume, "only": ["look", "seek"] if session.read_only else [], "model": session.model, "effort": session.effort,
                  "box": policy and {"on": policy.sandbox, "hosts": policy.domains, "hide": policy.deny_read, "show": policy.allow_read,
                                     "keep": policy.deny_write, "open": policy.allow_write, "secret": policy.private},
                  "ask": [{"acts": [a for a, kind in ACTS.items() if kind in g.kinds], "with": list(map(str, g.command))}

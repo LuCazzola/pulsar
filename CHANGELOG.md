@@ -6,6 +6,14 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- `pulsar page` connects this computer with the control page. It makes one private repository, `pulsar-state`, after your yes with its name.
+  - The computer writes there what the page shows. No model takes part, so it costs nothing.
+  - It looks for your requests each minute, and each 5 seconds during an interview. Only a request that you or a trusted person sent counts: GitHub says who pushed it.
+  - A request can answer, merge the agents' work, change a setting, start or stop a run, set a due date, and make a milestone. Nothing else.
+  - A merge happens only at the commit that the page showed, with green checks.
+- `pulsar ask <issue>`: an agent asks you one short question. It has its context, and says what follows from each answer. So you can answer from the page alone, with one tap. It is the agents' only way to ask. The planner takes your answer in a few minutes, not in the night.
+- A milestone can be made or changed on the page, in an interview. The session can only read. It runs on your plan.
+- `pulsar stop <constellation>` ends a run after its present session.
 - `pulsar available` tells what is installed and configured on this computer: coding agents, their models and accounts, the timer. What is not ready is named with the one step that repairs it. `--json` is for the control page.
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
 - An agent starts only when its coding agent holds four rules: sandbox, list of hosts, guards, subscription. The refusal names the missing one.
@@ -13,6 +21,9 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- `pulsar milestone` wants two more lines: `Short:`, a name of 6 words at most, and `Plain:`, one sentence. They stand on top of the description on GitHub. A milestone from before gets them from its title and first sentence.
+- `pulsar record --ask` is gone, and `set_state.py <n> ready-for-human` is refused in a session: `pulsar ask` does both.
+- With the control page set up, the old page and its sheet get no more data.
 - `pulsar set` refuses a model or an effort that the coding agent does not have.
 - A constellation does not start when its coding agent has no login, or cannot make a sandbox. Before, each session failed.
 - A session does not start when a settings file sends it to API billing.
@@ -23,6 +34,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 - `pulsar install`.
 - The new `.skills/pulsar/hooks/guard.py`, which `/pulsar:init` offers.
+- The new `PROTOCOL.md`, `RECORD.md`, `WRITING.md` and `agents/planner.md`: they name `pulsar ask`. With the old ones, an agent is refused once and told the new way.
+- `pulsar page` on each computer that should serve the page. Without it, everything goes on as before.
 
 ## 0.1.11 (2026-12-22)
 

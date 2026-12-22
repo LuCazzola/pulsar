@@ -169,6 +169,32 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 
 `writing_faults()` in `bin/pulsar` counts what WRITING.md can count, with the standard library alone. Clear is not something it can measure, and WRITING.md says so. Two places use it. The session guard sends back a pull request, a question (`pulsar record --ask`, `set_state.py ... ready-for-human --comment`) and the report, twice at most: style never stops work. The plugin's `Stop` hook (`hooks/writing.py`) looks at an answer only when the last skill or command of the session is pulsar's. It asks for one rewrite when three sentences are too long, or the message is, or it holds two questions. `stop_hook_active` ends it there, so it cannot loop.
 
+## The computer's side of the control page
+
+`pulsar_core/bridge/`, since 0.2.0. Tested against `tests/fake_github.py`, and with the real page in Chrome. It has not run against the real GitHub.
+
+- **One private repository, `<login>/pulsar-state`.** `<owner>/<repo>/state.json` goes out, `<owner>/<repo>/requests/<id>.json` comes in. The runner writes nothing when GitHub does not say "private", or when a file of somebody else is there.
+- **One commit that is replaced**, so the history keeps nothing. The push has a lease on the commit that was read. A request that arrives in between makes the push fail, and the runner reads again. While a request waits, its commit stays in the history: it proves who sent it.
+- **Who writes the state: the person's own `gh` login on this computer.** It does the runner's other work already, so there is no new secret. A session cannot use it: the sandbox hides it. The tokens of the agents' app name the project's repository alone. `pulsar page` and `pulsar doctor` ask GitHub with each token whether it reads the state repository, and it must not.
+- **Who sent a request.** The author of a commit is only text. GitHub's activity list names the login that pushed, and `standing()` decides on that login. The request must be the one new file of its commit. What GitHub does not name yet waits; after a while it is refused.
+- **A question gets a decision.** The person must be able to answer from the page alone. So `pulsar ask` refuses a question without a context of 40 to 120 words, an option without its effect, a second question, a long one, or one that names no choice. The context of a merge comes from data: the titles of the merged pull requests in it, checks and review. An old question gets the text of its comment or its issue.
+- **Room for more files.** The writer takes any file under `<owner>/<repo>/media/` beside state.json. Nothing uses it yet.
+- **What a request can do** is a fixed list with exact keys. An id is noted before it runs, so a crash never runs it twice. After 24 hours a request is dropped.
+- **An answer is the person's own comment**, sent with that `gh` login, never as the app. `standing()` then takes it like any other comment. When the login is not trusted, nothing is sent.
+- **A merge** is checked again: the agents' pull request into the default branch, the commit that the page showed, green checks. GitHub gets the same commit, and refuses another one.
+- **A look each minute** by a timer, each 5 seconds during an interview. An unchanged branch costs no request of GitHub's limit (ETag). The state is written again at least each 10 minutes, so the page can tell that the computer is off.
+- **A milestone talk** is one session of the planner's coding agent, resumed for each answer. It gets a copy of the default branch with no git data, no GitHub login, and tools that read files only. A guard keeps it in that copy. Software checks each answer: one short question, or a whole draft. A wrong form goes back once. The person's words go in as JSON data. Limits: 3 open talks, 40 questions, 7 minutes for each answer, 24 hours of silence.
+- **The runner creates the milestone** with the function of `pulsar milestone create`, after the person's yes. The session creates nothing.
+
+**What a stolen page token can do.** GitHub names the token's owner as the sender, so the runner cannot tell the thief from the person. The thief can do all that the page can:
+
+- Read the state: titles of issues and pull requests, questions, costs.
+- Answer the agents in the person's name, and make milestones. The agents then work on what the thief wrote.
+- Merge the agents' pull request into the default branch. Only the commit that is there, with green checks, and each part approved by the agents' reviewer.
+- Start runs that use up the plan, pause the agents, change models and times.
+
+The thief cannot reach the code or another repository with that token. No request changes trust, the sandbox, protected files, accounts or tokens. No request merges another branch or another commit. So the way to bad code is through the agents, their reviewer and the checks. The defence is the token's small reach, a page at an address of its own, and its end on GitHub: delete the token there, and `pulsar pause` stops the agents.
+
 ## Settings of one machine
 
 `~/.config/pulsar/<repo>.toml` holds what one person tunes often: model, effort, limits of a session, schedule, on or off, rounds. Such a change went through a pull request and a merge before, only to try another model. `apply_local()` puts it over the repository's values at each sync, and keeps the repository's value beside it. `LOCAL_KEYS` is a list of what is allowed, not of what is refused, so a new safety rule in the repository is never open here by accident. An unknown key stops the sync with a message. The unit a person controls is the constellation, so an agent can differ between two: `[constellations.<name>.agents.<agent>]` wins over `[agents.<agent>]`, which wins over the repository. `in_constellation()` reads the file before each session, so a change reaches a run that is going on; the constellation's own values follow at its next pass. `pulsar set --json` is the way in for a future page: `settings_list()` gives every setting with its value, the repository's, and where it is from. The folder is outside every sandbox's reach, and `pulsar set` refuses an agent session.
@@ -341,13 +367,13 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 ```
 .claude-plugin/plugin.json
 bin/pulsar                  # the runner
-pulsar_core/                # its package: install (package.py) and connectors/
+pulsar_core/                # its package: install (package.py), connectors/ and bridge/ (the computer's side of the control page)
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
 scripts/setup.py            # `pulsar setup`: facts, plan, apply, and the gates
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_package.py, test_connectors.py, test_guard_text.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
+tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_package.py, test_connectors.py, test_guard_text.py, test_bridge.py, test_page_to_computer.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
 docs/connectors.md

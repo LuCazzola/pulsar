@@ -81,6 +81,7 @@ class Session:
     command_minutes: int = 0   # how long one shell command may take; 0 keeps the default
     errors: Path = None        # the file for the coding agent's own messages
     personal_tools: bool = False  # the person's own connectors (mail, documents): never for an agent
+    read_only: bool = False    # it can read files and search them, and has no other tool; no settings file adds one
 
 
 @dataclass
@@ -232,8 +233,9 @@ class Timer:
         """Why `schedule` cannot be used, or "". The form is that of systemd calendar events."""
         raise NotImplementedError
 
-    def install(self, name, command, env, schedule, enabled=True):
-        """Make what starts `command`, and its timer when there is a schedule. It replaces an older one."""
+    def install(self, name, command, env, schedule, enabled=True, exact=False):
+        """Make what starts `command`, and its timer when there is a schedule. It replaces an older one.
+        `exact`: it starts within seconds of its time, and a start that was missed is not made up for."""
         raise NotImplementedError
 
     def remove(self, name):

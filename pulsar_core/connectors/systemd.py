@@ -42,7 +42,7 @@ class Systemd(Timer):
         done = subprocess.run(["systemd-analyze", "calendar", schedule], capture_output=True, text=True)
         return "" if done.returncode == 0 else f"'{schedule}' is not a systemd calendar expression: {done.stderr.strip()}"
 
-    def install(self, name, command, env, schedule, enabled=True):
+    def install(self, name, command, env, schedule, enabled=True, exact=False):
         self.units.mkdir(parents=True, exist_ok=True)
         lines = "\n".join(f'Environment="{key}={value}"' for key, value in env.items())
         (self.units / f"pulsar-{name}.service").write_text(
@@ -56,7 +56,7 @@ class Systemd(Timer):
             return
         timer.write_text(
             f"[Unit]\nDescription=pulsar timer {name}\n\n"
-            f"[Timer]\nOnCalendar={schedule}\nPersistent=true\n\n"
+            f"[Timer]\nOnCalendar={schedule}\n{'AccuracySec=5s' if exact else 'Persistent=true'}\n\n"
             f"[Install]\nWantedBy=timers.target\n")
         self._systemctl("daemon-reload")
         self._systemctl("enable" if enabled else "disable", "--now", timer.name)

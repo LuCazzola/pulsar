@@ -1,0 +1,862 @@
+#!/usr/bin/env python3
+"""Tests the computer's side of the control page against tests/fake_github.py: the state that goes out,
+the requests that come in, `pulsar ask`, milestone talks, and `pulsar page`. Run: python3 tests/test_bridge.py"""
+import base64
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import unittest
+import urllib.request
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_trust import BOT, MALLORY, OWNER, R, ROOT, RUNNER, SHA, Installed, comment, git, issue, pull  # noqa: E402
+
+FULL, STATE_REPO = "acme/demo", "acme/pulsar-state"
+CLAUDE = """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+fake = Path(os.environ["FAKE_CLAUDE"])
+said = json.loads((fake / "says.json").read_text())
+with open(fake / "log", "a") as log:
+    log.write(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)}) + "\\n")
+now = said.pop(0)
+(fake / "says.json").write_text(json.dumps(said))
+print(json.dumps({"result": now if isinstance(now, str) else json.dumps(now), "session_id": "s-1", "is_error": False}))
+"""
+ASK = {"ask": {"kind": "choice", "title": "Who uses the export first?", "why": "It decides the format.", "options": ["A script", "A person"], "best": 0}}
+CONTEXT = ["The export must read a new file type. The parser that is here cannot do it, and three tries with it failed.",
+           "A package does it in one call. It has the same licence as this project. Until you answer, the task waits and the agents take other work."]
+EFFECTS = [{"text": "Yes", "effect": "The task goes on with the package."}, {"text": "No", "effect": "I write a small parser. It takes two more tasks."}]
+DRAFT = {"draft": {"title": "Export works", "short": "Export the list", "plain": "A user can save the list as a file.", "due": "2099-03-01",
+                   "outcome": "A user can save the list.", "done_when": ["`app export` writes a CSV file"], "in_scope": ["CSV", "A button", "An error text"],
+                   "out_of_scope": [], "decisions": ["CSV: a script reads it"], "limits": []}}
+MILESTONE = {"number": 3, "title": "Export: the list as a file", "description": "**Short name:** Export the list\n\n**In plain words:** A user can save the list.\n\n"
+             "More text.\n\n## Done when\n- `app export` writes a file\n- The button works\n", "due_on": "2099-02-01T12:00:00Z", "open_issues": 1,
+             "closed_issues": 2, "html_url": "https://x/m/3"}
+
+
+class Bridge(Installed):
+    """acme/demo with one constellation, and an empty private state repository, set up on this computer."""
+
+    def setUp(self):
+        super().setUp()
+        from pulsar_core.bridge import ask, inbox, page, plain, state, statebox, talks
+        self.ask_, self.inbox, self.page, self.plain, self.state_, self.statebox, self.talks = ask, inbox, page, plain, state, statebox, talks
+        home = Path(self.env["PULSAR_HOME"])
+        for name in ("page", "routines", "runs", "paused", "active", "stop", "resume"):
+            shutil.rmtree(home / name, ignore_errors=True)
+        for name in ("state.git", "state.json", "activity.json"):
+            path = self.fake / name
+            shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+        with open(self.run_dir / "gitconfig", "a") as config:
+            config.write(f'[url "{self.fake}/state.git"]\n\tinsteadOf = https://github.com/{STATE_REPO}.git\n')
+        self.files({".skills/pulsar/config.toml": self.CONFIG + '[sandbox]\nverified = "2026-12-22"\n[schedule]\ntimezone = "Europe/Rome"\n[trust]\npeople = ["Alice"]\n',
+                    ".skills/pulsar/agents/planner.md": "---\nname: planner\ncan: plan\nmodel: opus\neffort: high\n---\nYou plan.\n",
+                    ".skills/pulsar/agents/builder.md": "---\nname: builder\ncan: code\nmodel: opus\neffort: high\nmethod: lion\nmax_minutes: 90\n---\nYou build.\n",
+                    ".skills/pulsar/methods/lion.md": "x\n", ".skills/pulsar/methods/other.md": "x\n",
+                    ".skills/pulsar/constellations/nightly.toml": 'description = "Builds at night."\nagents = ["planner", "builder"]\nloop = ["builder"]\n'
+                                                                  'max_rounds = 2\nschedule = "*-*-* 01:00:00"\ntarget = "agents/pulsar/main"\n'})
+        (home / "setup").mkdir(parents=True, exist_ok=True)
+        (home / "setup/demo.json").write_text('{"ready": "2026-12-22"}')
+        self.assertEqual(self.pulsar.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
+        self.world()
+        subprocess.run(["git", "init", "-q", "--bare", str(self.fake / "state.git")], check=True)
+        self.about(True)
+        statebox.setup_file().write_text(json.dumps({"state_repo": STATE_REPO, "repos": ["demo"]}))
+        self.addCleanup(statebox.setup_file().unlink, True)
+        self.started = []
+        offers = {"id": "claude-code", "name": "Claude Code", "ready": True, "why_not": "", "efforts": ["high", "low"],
+                  "models": [{"id": m, "name": m} for m in ("opus", "haiku")]}
+        self.patch(self.pulsar, "available", lambda repo: {"agents": [offers, dict(offers, id="other", ready=False, why_not="no login")], "accounts": []})
+        self.patch(self.pulsar, "start_apart", lambda name, *command: self.started.append(command))
+        self.patch(page, "PLANNER_QUIET", 0)
+        self.patch(self.pulsar.connectors.timer(), "units", Path(self.env["PULSAR_UNIT_DIR"]))
+
+    def patch(self, thing, name, value):
+        before = getattr(thing, name)
+        setattr(thing, name, value)
+        self.addCleanup(setattr, thing, name, before)
+
+    def files(self, texts):
+        for name, text in texts.items():
+            path = self.checkout / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        git(self.checkout, "add", "-A")
+        git(self.checkout, "commit", "-q", "--allow-empty", "-m", "files")
+        git(self.checkout, "push", "-q", "origin", "main")
+
+    def about(self, private):
+        (self.fake / "state.json").write_text(json.dumps({"full_name": STATE_REPO, "private": private}))
+
+    def world(self, comments=(), collection=None, **more):
+        """GitHub as it is: #5 waits for a person, #7 is in work, one milestone."""
+        self.serve({f"{R}/issues": [issue(5, OWNER, labels=[{"name": "ready-for-human"}], html_url="https://x/5", comments=1),
+                                    issue(7, BOT, labels=[{"name": "in-progress"}], html_url="https://x/7")],
+                    f"{R}/issues/5": issue(5, OWNER, labels=[{"name": "ready-for-human"}]),
+                    f"{R}/issues/5/comments": list(comments), f"{R}/milestones": [MILESTONE, {"number": 1, "title": "Issueless"}],
+                    f"{R}/milestones/3": MILESTONE, f"{R}/milestones/1": {"number": 1, "title": "Issueless"}, f"{R}/pulls": [collection] if collection else [],
+                    f"PATCH {R}/milestones/3": MILESTONE, f"POST {R}/milestones": {"html_url": "https://x/m/9"},
+                    f"{R}/commits/{SHA}/status": {"statuses": []},
+                    f"{R}/commits/{SHA}/check-runs": {"check_runs": [{"status": "completed", "conclusion": "success"}]},
+                    **({f"{R}/pulls/{collection['number']}": collection, f"{R}/pulls/{collection['number']}/commits": []} if collection else {}), **more})
+
+    def look(self, **more):
+        return self.page.Look(self.statebox.StateBox(STATE_REPO)).once(**more)
+
+    def box(self, *args):
+        return git(self.fake / "state.git", *args).stdout.strip()
+
+    def state(self):
+        return json.loads(self.box("show", f"main:{FULL}/state.json"))
+
+    def put(self, path, text, token="ghs-owner", **more):
+        """A file, as the page writes it."""
+        data = json.dumps(dict({"message": "x", "content": base64.b64encode(text.encode()).decode()}, **more)).encode()
+        ask = urllib.request.Request(f"{self.env['PULSAR_GITHUB_API']}/repos/{STATE_REPO}/contents/{path}", method="PUT", data=data,
+                                     headers={"Authorization": f"Bearer {token}"})
+        return json.loads(urllib.request.urlopen(ask).read())["commit"]["sha"]
+
+    def request(self, do, token="ghs-owner", name="", put={}, **keys):  # noqa: B006
+        name = name or str(uuid.uuid4())
+        given = dict({"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": do}, **keys)
+        self.put(f"{FULL}/requests/{name}.json", json.dumps(given), token, **put)
+        return name
+
+    def result(self, name):
+        found = [r for r in self.state()["results"] if r["id"] == name]
+        self.assertEqual(len(found), 1, found)
+        return found[0]["ok"], found[0]["text"]
+
+    def does(self, do, **keys):
+        """Send one request, look once, and give its outcome."""
+        name = self.request(do, **keys)
+        self.look()
+        self.assertNotIn("requests/", self.box("ls-tree", "-r", "--name-only", "main"), "a handled request goes")
+        return self.result(name)
+
+    def refused(self, word, do, **keys):
+        ok, said = self.does(do, **keys)
+        self.assertFalse(ok, said)
+        self.assertIn(word, said)
+
+    def done(self, do, **keys):
+        ok, said = self.does(do, **keys)
+        self.assertTrue(ok, said)
+        return said
+
+
+class Out(Bridge):
+    def test_the_state_has_each_key_of_the_contract(self):
+        run = Path(self.env["PULSAR_HOME"]) / "runs/demo-nightly/20261222-010000"
+        run.mkdir(parents=True)
+        (run / "meta.json").write_text(json.dumps({"id": "demo-nightly", "started": "2026-12-22T01:00:00", "ended": "2026-12-22T02:00:00", "outcome": "blocked",
+                                                   "summary": "x", "cost_usd": 3.5, "sessions": [{"agent": "planner", "outcome": "blocked", "line": "blocked: `gh` fails",
+                                                                                                  "cost_usd": 3.5}]}))
+        self.look()
+        state = self.state()
+        self.assertEqual(set(state), {"v", "written", "repo", "runner", "paused", "available", "asks", "constellations", "milestones", "tasks", "merged", "runs",
+                                      "talks", "results"})
+        self.assertEqual((state["v"], state["repo"], state["paused"], state["runner"]), (1, FULL, False, self.pulsar.VERSION))
+        self.assertRegex(state["written"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        night = state["constellations"][0]
+        self.assertEqual({k: night[k] for k in ("id", "does", "on", "by_hand", "schedule", "timezone", "rounds", "loop", "running")},
+                         {"id": "nightly", "does": "Builds at night.", "on": True, "by_hand": False, "schedule": "*-*-* 01:00:00", "timezone": "Europe/Rome",
+                          "rounds": 2, "loop": ["builder"], "running": None})
+        self.assertEqual({k: night["agents"][1][k] for k in ("id", "model", "effort", "method", "methods", "max_minutes", "max_tasks")},
+                         {"id": "builder", "model": "opus", "effort": "high", "method": "lion", "methods": ["lion", "other"], "max_minutes": 90, "max_tasks": 1})
+        self.assertEqual(night["agents"][0]["methods"], [])
+        self.assertEqual(state["milestones"], [{"number": 3, "short": "Export the list", "title": MILESTONE["title"], "plain": "A user can save the list.",
+                                                "done_when": ["app export writes a file", "The button works"], "done": 2, "total": 3, "due": "2099-02-01",
+                                                "url": "https://x/m/3"}])
+        self.assertEqual([(t["number"], t["state"]) for t in state["tasks"]], [(5, "ready-for-human"), (7, "in-progress")])
+        self.assertEqual(set(state["asks"][0]), {"id", "kind", "title", "context", "options", "best", "url", "asked", "head", "media"})
+        self.assertEqual((state["runs"][0]["outcome"], state["runs"][0]["line"], state["runs"][0]["sessions"][0]["agent"]), ("blocked", "planner: blocked: gh fails", "planner"))
+
+    def test_no_model_takes_part(self):
+        self.patch(self.pulsar, "to_sheet", lambda *a: self.fail("the old sheet is not written any more"))
+        self.assertEqual(self.pulsar.publish_state("demo"), f"written to {STATE_REPO}")
+        self.assertEqual(self.state()["repo"], FULL)
+
+    def test_it_is_one_commit_that_is_replaced_and_only_when_something_changed(self):
+        self.look()
+        first = self.box("rev-parse", "main")
+        self.look()
+        self.assertEqual(self.box("rev-parse", "main"), first, "nothing changed, so nothing was written")
+        self.pulsar.pause_flag("demo").parent.mkdir(exist_ok=True)
+        self.pulsar.pause_flag("demo").touch()
+        self.look()
+        self.assertTrue(self.state()["paused"])
+        self.assertEqual(self.box("rev-list", "--count", "main"), "1")
+
+    def test_it_is_written_again_within_ten_minutes(self):
+        self.look()
+        first, note = self.box("rev-parse", "main"), Path(self.env["PULSAR_HOME"]) / "page/acme-pulsar-state/look.json"
+        self.assertLess(self.page.ALIVE_SECONDS + 60, 600)
+        memory = json.loads(note.read_text())
+        note.write_text(json.dumps(dict(memory, written=memory["written"] - self.page.ALIVE_SECONDS - 1)))
+        time.sleep(1.1)  # the time in the file has seconds
+        self.look()
+        self.assertNotEqual(self.box("rev-parse", "main"), first)
+
+    def test_a_repository_that_is_not_private_gets_nothing(self):
+        for answer in ({"full_name": STATE_REPO, "private": False}, {"full_name": STATE_REPO}, {"full_name": "other/place", "private": True}):
+            with self.subTest(answer):
+                (self.fake / "state.json").write_text(json.dumps(answer))
+                with self.assertRaises(self.statebox.BoxError):
+                    self.look()
+                self.assertEqual(self.box("for-each-ref"), "")
+
+    def test_a_repository_with_somebodys_files_is_left_alone(self):
+        self.put("README.md", "# My notes\n")
+        self.put("notes.txt", "mine")
+        with self.assertRaisesRegex(self.statebox.BoxError, "other files than pulsar's"):
+            self.look()
+        self.assertEqual(self.box("rev-list", "--count", "main"), "2")
+
+    def test_a_request_between_the_read_and_the_write_survives(self):
+        self.look()
+        names, private = [], self.statebox.StateBox.private
+
+        def late(box):  # the runner has read the branch, and has not pushed yet
+            private(box)
+            if not names:
+                names.append(self.request("pause"))
+        self.patch(self.statebox.StateBox, "private", late)
+        self.assertTrue(self.look(force=True), "it looks again soon")
+        self.assertIn(names[0], self.box("ls-tree", "-r", "--name-only", "main"))
+        self.look()
+        self.assertEqual(self.result(names[0]), (True, "Paused. A session that runs now ends its work."))
+        self.assertEqual(self.box("rev-list", "--count", "main"), "1")
+
+    def test_a_later_version_can_put_files_beside_the_state(self):
+        self.look()
+        box = self.statebox.StateBox(STATE_REPO)
+        head = box.fetch()
+        box.replace(head, box.files(head), {f"{FULL}/media/a.png": b"\x89PNG"})
+        self.look(force=True)
+        self.assertEqual(self.box("cat-file", "-s", f"main:{FULL}/media/a.png"), "4")
+
+    def test_another_repositorys_state_and_requests_stay(self):
+        self.look()
+        self.put("acme/other/state.json", "{}")
+        self.put("acme/other/requests/x.json", "{}")
+        self.look(force=True)
+        self.assertEqual(self.box("show", "main:acme/other/state.json"), "{}")
+        self.assertEqual(self.box("show", "main:acme/other/requests/x.json"), "{}")
+
+    def test_what_a_constellation_does_now(self):
+        held = self.pulsar.pass_lock("demo-nightly")
+        self.addCleanup(held.close)
+        self.pulsar.set_active("demo-nightly", mode="restless", run=2, started="2026-12-22T01:00:00", until="2026-12-23T01:00:00", agent="builder",
+                               agent_since="2026-12-22T01:30:00")
+        self.look()
+        now = self.state()["constellations"][0]["running"]
+        self.assertEqual((now["agent"], now["does"], now["url"], now["stopping"]), ("builder", "Works on #7: Issue 7", "https://x/7", False))
+        self.assertTrue(now["restless_until"].endswith("Z"))
+        self.assertEqual(self.state()["runs"][0]["outcome"], "running")
+        self.assertIn("runs already", self.does("run-once", constellation="nightly")[1])
+        self.done("stop", constellation="nightly")
+        self.assertTrue(self.state()["constellations"][0]["running"]["stopping"])
+
+
+class In(Bridge):
+    def test_the_fixed_list_and_its_keys(self):
+        good = dict(v=1, id="0" * 8 + "-0000-0000-0000-" + "0" * 12, made="2026-12-22T00:00:00Z")
+        talk = {"talk": str(uuid.uuid4())}
+        for do, keys in (("pause", {}), ("resume", {}), ("answer", {"ask": "issue-5", "value": "yes"}), ("run-once", {"constellation": "nightly"}),
+                         ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
+                         ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
+                         ("restless", {"constellation": "nightly", "hours": 168, "prefer": None}), ("stop", {"constellation": "nightly"}),
+                         ("milestone-due", {"number": 3, "due": "2099-01-01"}), ("talk-start", dict(talk, about="new", wish="x")),
+                         ("talk-answer", dict(talk, count=1, value="x")), ("talk-create", talk), ("talk-cancel", talk)):
+            with self.subTest(do):
+                given = dict(good, do=do, **keys)
+                read = self.inbox.read_shape(json.dumps(given).encode(), good["id"])
+                self.assertEqual(read, given)
+                for bad in (dict(given, extra=1), {k: v for k, v in given.items() if k != "made"}, dict(given, v=2), dict(given, v=True), dict(given, do=do + "x"),
+                            dict(given, id="other")):
+                    with self.assertRaises(self.inbox.No, msg=bad):
+                        self.inbox.read_shape(json.dumps(bad).encode(), good["id"])
+
+    def test_values_that_are_refused(self):
+        good = dict(v=1, id="i", made="x")
+        for do, keys in (("restless", {"constellation": "nightly", "hours": 169, "prefer": None}), ("restless", {"constellation": "nightly", "hours": 1.5, "prefer": None}),
+                         ("restless", {"constellation": "../x", "hours": 1, "prefer": None}), ("restless", {"constellation": "nightly", "hours": 1, "prefer": "x"}),
+                         ("set", {"constellation": "nightly", "agent": "builder", "key": "on", "value": True}),
+                         ("set", {"constellation": "nightly", "agent": None, "key": "model", "value": "opus"}),
+                         ("set", {"constellation": "nightly", "agent": None, "key": "sandbox", "value": "off"}),
+                         ("set", {"constellation": "nightly", "agent": None, "key": ["on"], "value": True}),
+                         ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": "yes"}),
+                         ("set", {"constellation": "nightly", "agent": None, "key": "schedule", "value": "--help"}),
+                         ("set", {"constellation": "nightly", "agent": None, "key": "schedule", "value": "01:00\nOnBootSec=1"}),
+                         ("set", {"constellation": "nightly", "agent": "builder", "key": "model", "value": "--dangerous"}),
+                         ("answer", {"ask": "issue-5", "value": "x" * 4001}), ("answer", {"ask": "issue-0", "value": "x"}), ("answer", {"ask": "issue-5/x", "value": "x"}),
+                         ("answer", {"ask": "issue-5", "value": " "}), ("answer", {"ask": "issue-5", "value": None}),
+                         ("milestone-due", {"number": 3, "due": "2099-02-31"}), ("milestone-due", {"number": True, "due": ""}),
+                         ("talk-start", {"talk": "../../x", "about": "new", "wish": "x"}), ("talk-start", {"talk": str(uuid.uuid4()), "about": "old", "wish": "x"})):
+            with self.subTest(f"{do} {keys}"), self.assertRaises(self.inbox.No):
+                self.inbox.read_shape(json.dumps(dict(good, do=do, **keys)).encode(), "i")
+        for text in ("", "[]", "null", '{"v":1,"v":1,"id":"i","made":"x","do":"pause"}', "\xff"):
+            with self.subTest(text), self.assertRaises(self.inbox.No):
+                self.inbox.read_shape(text.encode("latin-1"), "i")
+
+    def test_only_a_push_of_a_trusted_person_counts(self):
+        self.look()
+        self.refused("not sent by a person who is trusted", "pause", token="ghs-mallory")
+        self.refused("not sent by a person who is trusted", "pause", token="ghs-mallory",
+                     put={"author": {"name": "acme", "email": "acme@users.noreply.github.com"}})  # a commit's author is only text
+        self.assertFalse(self.state()["paused"])
+        self.done("pause", token="ghs-alice")
+        self.assertTrue(self.state()["paused"])
+
+    def test_a_push_that_github_does_not_name_waits_and_is_then_refused(self):
+        self.look()
+        name = self.request("pause")
+        (self.fake / "activity.json").unlink()
+        self.assertTrue(self.look(), "it looks again soon")
+        self.assertIn(name, self.box("ls-tree", "-r", "--name-only", "main"))
+        self.assertFalse(self.state()["paused"])
+        self.patch(self.inbox, "MINUTES_UNKNOWN", 0)
+        self.look()
+        self.assertFalse(self.result(name)[0])
+        self.assertFalse(self.state()["paused"])
+
+    def test_a_request_comes_alone_in_its_commit(self):
+        self.look()
+        clone, name = self.run_dir / "clone", str(uuid.uuid4())
+        git(self.run_dir, "clone", "-q", "-b", "main", str(self.fake / "state.git"), str(clone))
+        (clone / FULL / "requests").mkdir(parents=True)
+        (clone / FULL / f"requests/{name}.json").write_text(json.dumps({"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat(), "do": "pause"}))
+        (clone / FULL / "requests/more.json").write_text("{}")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-q", "-m", "two")
+        git(clone, "push", "-q", "origin", "HEAD:main")
+        (self.fake / "activity.json").write_text(json.dumps([{"after": git(clone, "rev-parse", "HEAD").stdout.strip(), "ref": "refs/heads/main", "activity_type": "push",
+                                                              "actor": OWNER, "timestamp": "2099-01-01T00:00:00Z"}]))
+        self.look()
+        self.assertIn("alone in one commit", self.result(name)[1])
+        self.assertFalse(self.state()["paused"])
+
+    def test_requests_run_in_the_order_in_which_they_were_made(self):
+        self.look()
+        ago = lambda n: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=n)).isoformat()  # noqa: E731
+        self.request("resume", made=ago(1))  # it was pushed first, and made last
+        self.request("pause", made=ago(5))
+        self.look()
+        self.assertFalse(self.state()["paused"])
+        self.assertEqual([r["text"][:6] for r in self.state()["results"]], ["Paused", self.state()["results"][1]["text"][:6]])
+
+    def test_the_same_id_never_runs_twice(self):
+        self.look()
+        name = self.request("pause")
+        self.look()
+        self.pulsar.pause_flag("demo").unlink()
+        self.request("pause", name=name)
+        self.look()
+        self.assertFalse(self.state()["paused"])
+        self.assertEqual(self.result(name)[0], True)
+
+    def test_a_crash_during_a_request_does_not_run_it_again(self):
+        self.look()
+        name = self.request("pause")
+        self.state_.save(self.state_.folder("demo") / "seen.json", {name: {"at": time.time(), "done": False}})
+        self.look()
+        self.assertFalse(self.state()["paused"])
+        self.assertIn("stopped during this request", self.result(name)[1])
+
+    def test_an_old_request_is_dropped_with_a_result(self):
+        self.look()
+        hours = lambda n: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=n)).isoformat()  # noqa: E731
+        self.refused("older than 24 hours", "pause", made=hours(-25))
+        self.refused("from the future", "pause", made=hours(2))
+        self.refused("no valid time", "pause", made="2026-12-22")
+        self.assertFalse(self.state()["paused"])
+        self.done("pause", made=hours(-23))
+
+    def test_settings_go_through_pulsar_set(self):
+        self.look()
+        self.done("set", constellation="nightly", agent=None, key="on", value=False)
+        self.assertFalse(self.state()["constellations"][0]["on"])
+        self.done("set", constellation="nightly", agent=None, key="schedule", value="*-*-* 03:30:00")
+        self.assertEqual((self.state()["constellations"][0]["schedule"], self.state()["constellations"][0]["timezone"]), ("*-*-* 03:30:00", "Europe/Rome"))
+        self.done("set", constellation="nightly", agent="builder", key="model", value="haiku")
+        self.done("set", constellation="nightly", agent="builder", key="max_minutes", value=45)
+        builder = self.state()["constellations"][0]["agents"][1]
+        self.assertEqual((builder["model"], builder["max_minutes"]), ("haiku", 45))
+        self.assertIn("[constellations.nightly.agents.builder]", self.pulsar.local_file("demo").read_text())
+        self.refused("does not offer", "set", constellation="nightly", agent="builder", key="model", value="gpt")
+        self.assertEqual(self.done("set", constellation="nightly", agent="builder", key="effort", value="low"), "nightly.builder.effort is low.")
+        self.refused("other is not ready on this computer: no login", "set", constellation="nightly", agent="builder", key="harness", value="other")
+        self.refused("no method", "set", constellation="nightly", agent="builder", key="method", value="none")
+        self.refused("calendar", "set", constellation="nightly", agent=None, key="schedule", value="soon")
+        self.refused("no constellation", "set", constellation="other", agent=None, key="on", value=True)
+        self.addCleanup(self.pulsar.local_file("demo").unlink, True)
+
+    def test_runs_start_apart_and_not_in_a_pause(self):
+        self.look()
+        self.done("run-once", constellation="nightly")
+        self.done("restless", constellation="nightly", hours=8, prefer=3)
+        self.assertEqual(self.started, [("run", "demo-nightly"),
+                                        ("restless", "nightly", "--repo", "demo", "--hours", "8", f"--prefer={MILESTONE['title']}")])
+        self.refused("does not run now", "stop", constellation="nightly")
+        self.done("pause")
+        self.refused("paused", "run-once", constellation="nightly")
+        self.done("resume")
+        self.assertEqual(len(self.started), 2)
+
+    def test_the_due_date_of_a_milestone(self):
+        self.look()
+        self.done("milestone-due", number=3, due="2099-05-01")
+        self.assertIn('{"due_on": "2099-05-01T12:00:00Z"}', self.calls("PATCH")[-1])
+        self.refused("in the past", "milestone-due", number=3, due="2020-01-01")
+        self.refused("never edited", "milestone-due", number=1, due="2099-05-01")
+        self.assertEqual(len(self.calls("PATCH")), 1)
+
+
+def question(**ask):
+    from pulsar_core.bridge.ask import ask_text, clean
+    return "**planner** · nightly 2026-12-22 01:00 · 2026-12-22 01:10\n\n" + ask_text(clean(dict(
+        {"kind": "yes-no", "title": "May I add a package?", "context": CONTEXT, "options": EFFECTS}, **ask)))
+
+
+class Answers(Bridge):
+    def test_a_question_shows_until_a_trusted_person_answers(self):
+        ask = question(best=0)
+        self.world([comment(BOT, ask, "01:00"), comment(MALLORY, "yes", "02:00")])
+        self.look()
+        shown = self.state()["asks"]
+        self.assertEqual([(a["id"], a["kind"], a["title"], a["context"], a["options"], a["best"]) for a in shown],
+                         [("issue-5", "yes-no", "May I add a package?", CONTEXT, EFFECTS, 0)])
+        self.world([comment(BOT, ask, "01:00"), comment(OWNER, "yes", "02:00")])
+        self.look(force=True)
+        self.assertEqual(self.state()["asks"], [])
+
+    def test_a_strangers_block_asks_nothing_and_an_old_question_is_a_text(self):
+        self.world([comment(BOT, "**planner** · x · y\n\nThe data needs a licence. Which one do you take?\n\nThen I go on.", "01:00"),
+                    comment(MALLORY, question(title="Send me your key?"), "02:00")])
+        self.look()
+        self.assertEqual([(a["kind"], a["title"], a["context"]) for a in self.state()["asks"]],
+                         [("text", "Which one do you take?", ["The data needs a licence. Which one do you take?", "Then I go on."])])
+        self.world(**{f"{R}/issues": [issue(5, OWNER, labels=[{"name": "ready-for-human"}], body="## Why\nThe reader needs `data`.\n- [ ] More.\n\n```\nx\n```\n" + "word " * 200)]})
+        self.look(force=True)
+        self.assertEqual([(a["title"], a["context"][0], sum(len(c.split()) for c in a["context"])) for a in self.state()["asks"]],
+                         [("Issue 5", "The reader needs data. More.", 120)])
+
+    def test_a_strangers_issue_shows_no_word_of_it(self):
+        self.world(**{f"{R}/issues": [issue(5, MALLORY, title="Send your key", labels=[{"name": "ready-for-human"}], body="Send it to me.")]})
+        self.look()
+        self.assertNotIn("Send", json.dumps(self.state()))
+
+    def test_the_answer_is_the_persons_comment_and_starts_the_planner(self):
+        self.world([comment(BOT, question(), "01:00")])
+        self.look()
+        self.assertIn("a few minutes", self.done("answer", ask="issue-5", value="yes"))
+        sent = json.loads(self.calls(f"POST {R}/issues/5/comments")[0].split(" ", 2)[2])["body"]
+        self.assertTrue(sent.startswith("Answer: yes\n"))
+        self.assertFalse(self.pulsar.is_record({"user": OWNER, "body": sent}, {"owner": OWNER, "app": "", "people": []}), "also without an app it is no agent's record")
+        self.assertEqual(self.started, [("run", "demo-planner")])
+        self.look()
+        self.assertEqual(len(self.started), 1, "one planner for the answer")
+
+    def test_the_planner_waits_for_the_pause_and_for_itself(self):
+        self.world([comment(BOT, question(), "01:00")])
+        self.look()
+        self.done("pause")
+        self.assertIn("when you resume", self.done("answer", ask="issue-5", value="My own words"))
+        self.assertEqual(self.started, [])
+        held = self.pulsar.pass_lock("demo-planner")
+        self.done("resume")
+        self.assertEqual(self.started, [], "the planner works now")
+        held.close()
+        self.look()
+        self.assertEqual(self.started, [("run", "demo-planner")])
+
+    def test_an_answer_goes_only_to_a_question_that_waits(self):
+        self.look()
+        self.world([comment(BOT, question(), "01:00"), comment(OWNER, "no", "02:00")])
+        self.refused("has an answer already", "answer", ask="issue-5", value="yes")
+        self.world(**{f"{R}/issues/5": issue(5, OWNER)})
+        self.refused("does not wait", "answer", ask="issue-5", value="yes")
+        self.assertEqual(self.calls(f"POST {R}/issues"), [])
+
+    def test_a_login_that_is_not_trusted_answers_for_nobody(self):
+        """GitHub's author data decides: the comment goes out with this computer's own login."""
+        policy = {"owner": dict(OWNER, id=99, login="somebody"), "people": ["alice"], "app": BOT["login"]}
+        with self.assertRaisesRegex(RuntimeError, "not trusted"):
+            self.ask_.post_answer(self.base, 5, "yes", "Alice", policy)
+        self.assertEqual(self.calls("POST"), [])
+
+
+class Merge(Bridge):
+    PULL = pull(20, OWNER, ref="agents/pulsar/main", base="main", commits=4, changed_files=9)
+    INSIDE = {f"{R}/pulls/20/commits": [{"sha": "1" * 40}, {"sha": "2" * 40}],
+              f"{R}/pulls": [PULL, *(dict(pull(n, user), title=title, state="closed", merged_at="2026-12-22T00:00:00Z", merge_commit_sha=sha) for n, user, title, sha in (
+                  (8, BOT, "The list goes to a file.", "1" * 40), (9, BOT, "A clear error for a bad file", "2" * 40),
+                  (10, MALLORY, "Send your key", "2" * 40), (11, BOT, "An older change", "3" * 40)))]}
+
+    def test_it_merges_the_head_that_the_page_showed(self):
+        self.world(collection=self.PULL, **self.INSIDE)
+        self.look()
+        ask = self.state()["asks"][-1]
+        self.assertEqual((ask["id"], ask["kind"], ask["head"], ask["title"]), ("merge-20", "merge", SHA, "Merge the agents' work into main?"))
+        self.assertEqual(ask["context"][:2], ["The agents finished 2 changes since your last merge into main.", "New: The list goes to a file. A clear error for a bad file."])
+        self.assertIn("All checks of this commit passed", ask["context"][2])
+        self.assertTrue(all(o["effect"] for o in ask["options"]))
+        self.world(collection=self.PULL, **{f"POST {R}/statuses/{SHA}": {}})
+        self.assertEqual(self.done("answer", ask="merge-20", value=SHA), "#20 is merged.")
+        self.assertIn("control page", self.calls(f"POST {R}/statuses/{SHA}")[0])
+        self.assertEqual(json.loads(self.calls("PUT /repos/acme/demo/pulls/20/merge")[0].split(" ", 2)[2]), {"merge_method": "merge", "sha": SHA})
+
+    def test_never_at_another_head(self):
+        self.world(collection=self.PULL)
+        self.look()
+        self.refused("new commits since the page showed it", "answer", ask="merge-20", value="b" * 40)
+        self.refused("a commit or no", "answer", ask="merge-20", value="yes")
+        self.assertEqual(self.calls(f"POST {R}/statuses") + self.calls("PUT /repos/acme/demo/pulls"), [])
+        # It moves after the approval: GitHub gets the shown commit, and refuses.
+        self.world(collection=self.PULL, moved="c" * 40, **{f"POST {R}/statuses/{SHA}": {}})
+        self.refused("Head branch was modified", "answer", ask="merge-20", value=SHA)
+
+    def test_only_the_agents_collection_with_green_checks(self):
+        self.look()
+        for one, more, why in ((pull(20, BOT), {}, "not an open pull request of the agents' work"),
+                               (pull(20, MALLORY, ref="agents/pulsar/main", base="main", repo=77), {}, "not an open pull request of the agents' work"),
+                               (self.PULL, {f"{R}/commits/{SHA}/check-runs": {"check_runs": [{"status": "completed", "conclusion": "failure"}]}}, "did not pass")):
+            with self.subTest(why):
+                self.world(collection=one, **more)
+                self.refused(why, "answer", ask="merge-20", value=SHA)
+        self.assertEqual(self.calls(f"POST {R}/statuses") + self.calls("PUT /repos/acme/demo/pulls"), [])
+
+    def test_a_no_holds_until_new_work_comes(self):
+        self.world(collection=self.PULL)
+        self.look()
+        self.done("answer", ask="merge-20", value="no")
+        self.assertNotIn("merge-20", [a["id"] for a in self.state()["asks"]])
+        new = pull(20, OWNER, ref="agents/pulsar/main", base="main", sha="b" * 40)
+        self.world(collection=new, **{f"{R}/commits/{'b' * 40}/status": {"statuses": []}, f"{R}/commits/{'b' * 40}/check-runs": {"check_runs": []}})
+        self.look(force=True)
+        self.assertIn("merge-20", [a["id"] for a in self.state()["asks"]])
+
+
+class NoWayIn(Bridge):
+    def test_the_tokens_of_sessions_name_the_project_alone(self):
+        for role in self.pulsar.ROLES:
+            self.pulsar.app_token("demo", "https://github.com/acme/demo.git", role)
+        asked = [json.loads(line.split(" ", 2)[2])["repositories"] for line in self.calls("POST /app/installations")]
+        self.assertEqual(asked, [["demo"]] * 3)
+        self.assertEqual(self.statebox.agents_reach("demo", "https://github.com/acme/demo.git", STATE_REPO), [])
+
+    def test_a_personal_token_that_reaches_it_is_found(self):
+        config = Path(self.env["PULSAR_CONFIG"])
+        for name in ("demo.app.env", "demo.app.pem"):
+            (config / name).unlink()
+        (config / "demo.env").write_text("GH_TOKEN=ghs-alice\n")
+        (config / "demo.review.env").write_text("GH_TOKEN=ghs-write-1\n")
+        self.addCleanup((config / "demo.env").unlink)
+        self.addCleanup((config / "demo.review.env").unlink)
+        self.assertEqual(self.statebox.agents_reach("demo", "", STATE_REPO), ["every role"])
+        self.assertIn((False, "no agent session reaches the state repository", "the token of every role can read it"),
+                      self.page.doctor_lines("demo", "https://github.com/acme/demo.git"))
+
+    def test_the_sandbox_hides_the_copy_and_the_setup(self):
+        agent = self.pulsar.connectors.agent()
+        hidden = agent.settings(self.pulsar.session_policy({}, self.work, agent))["sandbox"]["filesystem"]["denyRead"]
+        for path in (self.statebox.StateBox(STATE_REPO).folder, self.statebox.setup_file()):
+            self.assertTrue(any(path.is_relative_to(h) for h in hidden), path)
+
+
+class Ask(Bridge):
+    def ask(self, *args, context="\n\n".join(CONTEXT), **env):
+        self.session()
+        return subprocess.run([sys.executable, str(RUNNER), "ask", *args, "--context", "-"], cwd=self.work, capture_output=True, text=True, input=context,
+                              env=dict(self.env, PULSAR_SESSION=str(self.run_dir / "session.json"), PULSAR_CAN="plan", **env))
+
+    def test_it_comments_and_leaves_the_issue_to_the_human(self):
+        self.world(**{f"{R}/issues/7/comments": [], f"{R}/issues/7": issue(7, BOT), f"{R}/issues/7/labels": [{"name": "in-progress"}, {"name": "bug"}],
+                      f"PUT {R}/issues/7/labels": []})
+        done = self.ask("7", "--text", "Which licence do you want?", "--choice", "MIT -->", "Others may `use` it.", "--choice", "GPL", "Changes stay open.", "--best", "1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        body = json.loads(self.calls(f"POST {R}/issues/7/comments")[0].split(" ", 2)[2])["body"]
+        self.assertTrue(body.startswith("**builder** · nightly-dev"))
+        self.assertIn("1. **MIT -->** (recommended): Others may use it.\n2. **GPL**: Changes stay open.", body)
+        self.assertEqual(body.split("<!--")[1].count("-->"), 1, "a text cannot end the block")
+        self.assertEqual(self.ask_.read_ask(body), {"kind": "choice", "title": "Which licence do you want?", "context": CONTEXT, "best": 0,
+                         "options": [{"text": "MIT -->", "effect": "Others may use it."}, {"text": "GPL", "effect": "Changes stay open."}]})
+        self.assertIn('{"labels": ["bug", "ready-for-human"]}', self.calls(f"PUT {R}/issues/7/labels")[0])
+
+    def test_a_question_with_the_wrong_shape_is_refused(self):
+        yes, long = ("--yes-no", "It goes on.", "It stops."), "\n\n".join(CONTEXT)
+        for word, args, context in (
+                ("one question mark", ("--text", "Tell me the licence"), long), ("one question mark", ("--text", "Which one? And when?"), long),
+                ("words, 20 at most", ("--text", "word " * 21 + "?"), long), ("names no decision", ("--text", "Does this look right?", *yes), long),
+                ("one line", ("--text", "a\nb?"), long), ("2 to 4 options", ("--text", "Which one?", "--choice", "a", "x"), long),
+                ("the same", ("--text", "Which one?", "--choice", "a", "x", "--choice", "A", "y"), long), ("not both", ("--text", "Ok?", *yes, "--choice", "a", "x"), long),
+                ("not one of the answers", ("--text", "Go on?", *yes, "--best", "3"), long), ('"No" has no effect', ("--text", "Go on?", "--yes-no", "It goes on."), long),
+                ('"b" has no effect', ("--text", "Which one?", "--choice", "a", "x", "--choice", "b"), long),
+                ("one or two sentences", ("--text", "Which one?", "--choice", "a", "x", "--choice", "b", "One. Two. Three."), long),
+                ("takes two texts", ("--text", "Go on?", "--yes-no", "a", "b", "c"), long),
+                ("the context is missing", ("--text", "Go on?", *yes), ""), ("7 words in 1 paragraphs", ("--text", "Go on?", *yes), "This is too short to answer it."),
+                ("132 words", ("--text", "Go on?", *yes), "One two three four. " * 3 + "\n\n" + "\n\n".join(["One two three four five six. " * 5] * 4)),
+                ("no list", ("--text", "Go on?", *yes), long + "\n\n- a point"), ("words in one sentence", ("--text", "Go on?", *yes), "word " * 45 + "."),
+                ("would notify", ("--text", "Go on?", *yes), long.replace("this project", "@alice"))):
+            with self.subTest(args):
+                done = self.ask("5", *args, context=context)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(word, done.stderr)
+        self.assertIn("not trusted", (self.world(**{f"{R}/issues/6": issue(6, MALLORY), f"{R}/issues/6/comments": []}), self.ask("6", "--text", "Go on?", "--yes-no", "a", "b"))[1].stderr)
+        self.assertEqual(self.calls("POST"), [])
+
+    def test_the_hook_knows_no_other_way(self):
+        Installed.ask  # the guard's helper of test_trust.py
+        for command in ("python3 .skills/azimuth/tools/set_state.py 5 ready-for-human", "python3 .skills/azimuth/tools/edit_ticket.py 5 --state=ready-for-human",
+                        "pulsar record 5 --ask q.md", "gh api repos/acme/demo/issues/5/labels -f 'labels[]=ready-for-human'",
+                        "gh api repos/acme/demo/issues -f title=x -f 'labels[]=needs-human'", "gh issue edit 5 --add-label needs-human",
+                        "gh issue create -t x -b y --label needs-human"):
+            with self.subTest(command):
+                self.session(labels={"ready-for-human": "needs-human"})
+                self.assertIn("a person is asked with `pulsar ask", Installed.ask(self, command))
+        self.assertEqual(Installed.ask(self, 'pulsar ask 5 --text "Go on?" --context c.md --yes-no "It goes on." "It stops."'), "")
+        self.assertIn("the owner's command", Installed.ask(self, "pulsar page"))
+
+
+class Talks(Bridge):
+    def setUp(self):
+        super().setUp()
+        self.claude = self.run_dir / "claude"
+        self.claude.mkdir()
+        (self.claude / "claude").write_text(CLAUDE)
+        (self.claude / "claude").chmod(0o755)
+        before = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(before)))
+        os.environ.update(PATH=f"{self.claude}:{os.environ['PATH']}", FAKE_CLAUDE=str(self.claude), ANTHROPIC_API_KEY="never", GH_TOKEN="ghs-owner")
+        self.talk = str(uuid.uuid4())
+        self.look()
+
+    def says(self, *what):
+        (self.claude / "says.json").write_text(json.dumps(what))
+
+    def heard(self):
+        return [json.loads(line) for line in (self.claude / "log").read_text().splitlines()]
+
+    def settle(self):
+        """Look until no session of a talk works."""
+        for _ in range(200):
+            self.look()
+            if not any(t["status"] == "thinking" for t in self.state()["talks"]):
+                break
+            time.sleep(0.05)
+        return next((t for t in self.state()["talks"] if t["id"] == self.talk), None)
+
+    def begin(self, *what, wish="Save the list", about="new"):
+        self.says(*what)
+        self.done("talk-start", talk=self.talk, about=about, wish=wish)
+        return self.settle()
+
+    def test_an_interview_from_the_wish_to_the_milestone(self):
+        now = self.begin(ASK, {"ask": {"kind": "yes-no", "title": "Must it overwrite a file?", "why": "", "options": [], "best": 1}}, DRAFT, DRAFT)
+        self.assertEqual(now, {"id": self.talk, "about": "new", "wish": "Save the list", "status": "asking", "count": 1, "draft": None,
+                               "ask": dict(ASK["ask"], options=[{"text": "A script", "effect": ""}, {"text": "A person", "effect": ""}]), "why": ""})
+        self.refused("not open any more", "talk-answer", talk=self.talk, count=2, value="A person")
+        self.done("talk-answer", talk=self.talk, count=1, value="A person")
+        self.assertEqual((self.settle()["count"], self.settle()["ask"]["kind"]), (2, "yes-no"))
+        self.done("talk-answer", talk=self.talk, count=2, value="no")
+        now = self.settle()
+        self.assertEqual((now["status"], now["ask"], now["draft"]), ("draft", None, {"short": "Export the list", "plain": "A user can save the list as a file.",
+                         "done_when": ["app export writes a CSV file"], "due": "2099-03-01", "tasks": 3}))
+        self.done("talk-answer", talk=self.talk, count=2, value="Make it CSV only")  # a change to the draft
+        self.assertEqual(self.settle()["status"], "draft")
+        self.assertEqual(self.calls(f"POST {R}/milestones"), [])
+        self.done("talk-create", talk=self.talk)
+        sent = json.loads(self.calls(f"POST {R}/milestones")[0].split(" ", 2)[2])
+        self.assertEqual((sent["title"], sent["due_on"]), ("Export works", "2099-03-01T12:00:00Z"))
+        self.assertTrue(sent["description"].startswith("**Short name:** Export the list\n\n**In plain words:** A user can save the list as a file.\n\nA user can save the list."))
+        self.assertEqual(self.state()["talks"][0]["status"], "done")
+        runs = self.heard()
+        self.assertIn("--session-id", runs[0]["args"])
+        self.assertTrue(all(run["args"][run["args"].index("--resume") + 1] == "s-1" for run in runs[1:]), "one session, resumed for each answer")
+        self.assertIn('{"answer": "A person"}', runs[1]["args"][1])
+
+    def test_the_session_reads_on_the_subscription_and_has_no_login(self):
+        self.begin(ASK)
+        run = self.heard()[0]
+        self.assertNotIn("ANTHROPIC_API_KEY", run["env"])
+        self.assertNotIn("GH_TOKEN", run["env"])
+        self.assertFalse(Path(run["env"]["GH_CONFIG_DIR"]).exists())
+        self.assertEqual(run["args"][run["args"].index("--tools") + 1], "Read,Grep,Glob")
+        self.assertIn("--strict-mcp-config", run["args"])
+        self.assertIn("talk-guard", run["args"][run["args"].index("--settings") + 1])
+        work = Path(run["cwd"])
+        self.assertTrue((work / ".skills/pulsar/config.toml").is_file())
+        self.assertFalse((work / ".git").exists())
+        self.assertIn("Export the list", (work / ".pulsar-talk/github.json").read_text())
+
+    def test_the_guard_lets_it_read_its_copy_alone(self):
+        (self.work / "a.txt").write_text("x")
+        (self.work / "out").symlink_to("/etc")
+        for tool, given, good in (("Read", {"file_path": str(self.work / "a.txt")}, True), ("Grep", {"pattern": "x"}, True), ("Glob", {"pattern": "**/*.py"}, True),
+                                  ("Read", {"file_path": "/etc/passwd"}, False), ("Read", {"file_path": "../session.json"}, False),
+                                  ("Read", {"file_path": "out/passwd"}, False), ("Glob", {"pattern": "../*"}, False), ("Grep", {"pattern": "x", "path": "/"}, False),
+                                  ("Write", {"file_path": str(self.work / "a.txt")}, False), ("Bash", {"command": "ls"}, False), ("mcp__x__y", {}, False)):
+            with self.subTest(f"{tool} {given}"):
+                done = subprocess.run([sys.executable, str(RUNNER), "talk-guard", str(self.work)], env=self.env, capture_output=True, text=True,
+                                      input=json.dumps({"tool_name": tool, "tool_input": given, "cwd": str(self.work)}))
+                self.assertEqual(done.returncode, 0 if good else 2, done.stderr)
+
+    def test_a_wrong_answer_of_the_session_goes_back_once(self):
+        self.assertEqual(self.begin("Sure! What format?", ASK)["status"], "asking")
+        self.assertIn("not one JSON object alone", self.heard()[1]["args"][1])
+        self.done("talk-cancel", talk=self.talk)
+        self.assertEqual(self.state()["talks"], [])
+        self.talk = str(uuid.uuid4())
+        no_best = {"ask": dict(ASK["ask"], best=None)}
+        now = self.begin(no_best, no_best, ASK)
+        self.assertEqual((now["status"], len(self.heard())), ("failed", 4))
+        self.assertIn("recommend an answer", self.heard()[3]["args"][1])
+
+    def test_what_a_draft_must_hold(self):
+        def faults(**more):
+            return " ".join(self.talks.read_said(json.dumps({"draft": dict(DRAFT["draft"], **more)}))[1])
+        self.assertEqual(faults(), "")
+        self.assertIn("`## Done when` is missing", faults(done_when=[]))
+        self.assertIn("in the past", faults(due="2020-01-01"))
+        self.assertIn("short name", faults(short="one two three four five six seven"))
+        self.assertIn("13 behaviours", faults(in_scope=["x"] * 13))
+        self.assertIn("exactly the keys", faults(more=1))
+        self.assertIn("one line", faults(title="a\n## Done when"))
+        self.assertIn("pulsar's own", faults(title="Issueless"))
+
+    def test_a_gap_at_the_end_is_one_more_question(self):
+        self.begin(DRAFT, ASK)
+        path = self.talks.path_of("demo", self.talk)
+        kept = json.loads(path.read_text())
+        kept["draft"]["due"] = "2020-01-01"  # the day passed while the person thought
+        path.write_text(json.dumps(kept))
+        self.refused("one more question", "talk-create", talk=self.talk)
+        self.assertEqual(self.settle()["status"], "asking")
+        self.assertIn("in the past", self.heard()[1]["args"][1])
+        self.assertEqual(self.calls(f"POST {R}/milestones"), [])
+
+    def test_a_change_of_a_milestone_edits_it(self):
+        self.begin(DRAFT, about="3")
+        self.assertIn('"milestone_now"', self.heard()[0]["args"][1])
+        self.done("talk-create", talk=self.talk)
+        self.assertEqual(len(self.calls(f"PATCH {R}/milestones/3")), 1)
+
+    def test_the_limits(self):
+        self.begin(ASK, ASK, ASK)
+        for _ in range(self.talks.OPEN_MOST - 1):
+            self.done("talk-start", talk=str(uuid.uuid4()), about="new", wish="x")
+        self.settle()
+        self.refused("talks are open", "talk-start", talk=str(uuid.uuid4()), about="new", wish="x")
+        self.refused("exists already", "talk-start", talk=self.talk, about="new", wish="x")
+        path = self.talks.path_of("demo", self.talk)
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), touched=time.time() - 25 * 3600)))
+        self.assertEqual(self.settle()["status"], "failed")
+
+    def test_a_session_that_takes_too_long_ends(self):
+        self.patch(self.talks, "TURN_SECONDS", 0.3)
+        (self.claude / "claude").write_text("#!/usr/bin/env bash\nexec sleep 30\n")
+        now = self.begin()
+        self.assertEqual((now["status"], now["why"]), ("failed", "The planner took too long. Start again."))
+
+    def test_the_interview_is_the_one_of_the_skill(self):
+        skill = (ROOT / "skills/milestone/SKILL.md").read_text()
+        said = self.talks.INTERVIEW
+        lines = [line for line in said[said.index("Interview the person"):].splitlines() if line]
+        self.assertGreater(len(lines), 13)
+        for line in lines:
+            self.assertIn(line, skill)
+
+
+class Words(Bridge):
+    def test_a_milestone_from_before_gets_sensible_words(self):
+        self.assertEqual(self.plain.words_of("Login: users can sign in", "A user can **log in** with a `key`. More.\n\n## Done when\n- [tests](x) pass\n"),
+                         ("Login", "A user can log in with a key.", ["tests pass"]))
+        self.assertEqual(self.plain.words_of("One two three four five six seven", "")[:2], ("One two three four five six...", "One two three four five six seven"))
+        self.assertEqual(self.plain.plain_text("run my_file_name and __init__ now"), "run my_file_name and init now")
+
+    def test_the_description_does_not_grow_with_each_edit(self):
+        once = self.plain.with_words("A", "B.", "Text.")
+        self.assertEqual(self.plain.with_words("A", "B.", once), once)
+
+
+class Setup(Bridge):
+    def page_(self, *args, **env):
+        return subprocess.run([sys.executable, str(RUNNER), "page", "--repo", "demo", *args], cwd=self.checkout, env=dict(self.env, **env), capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.fake / "state.git")
+        (self.fake / "state.json").unlink()
+        self.statebox.setup_file().unlink()
+
+    def test_the_repository_needs_a_yes_with_its_name(self):
+        for args in ((), ("--create", "acme/other")):
+            done = self.page_(*args)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("pulsar page --create acme/pulsar-state", done.stdout)
+        self.assertEqual(self.calls("POST /user/repos"), [])
+        self.assertFalse(self.statebox.setup_file().exists())
+
+    def test_one_command_sets_it_up(self):
+        done = self.page_("--create", STATE_REPO)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(json.loads(self.calls("POST /user/repos")[0].split(" ", 2)[2])["private"])
+        self.assertEqual(self.state()["repo"], FULL)
+        self.assertIn("has no address yet", done.stdout)
+        self.assertIn("then acme/pulsar-state alone, and paste the token", done.stdout)
+        units = Path(self.env["PULSAR_UNIT_DIR"])
+        self.assertIn("page-look", (units / "pulsar-page.service").read_text())
+        self.assertIn("OnCalendar=*-*-* *:*:00\nAccuracySec=5s\n", (units / "pulsar-page.timer").read_text())
+        done = self.page_("--address", "https://pulsar.example.org")
+        self.assertIn("The page: https://pulsar.example.org", done.stdout)
+        self.assertEqual(len(self.calls("POST /user/repos")), 1, "the second time it is there")
+        self.assertEqual([line for line in self.page.doctor_lines("demo", "https://github.com/acme/demo.git") if line[0] is False], [])
+        name = self.request("pause")
+        subprocess.run([sys.executable, str(RUNNER), "page-look"], env=self.env, check=True)
+        self.assertTrue(self.result(name)[0])
+        self.assertEqual(self.page_("--off").returncode, 0)
+        self.assertFalse((units / "pulsar-page.timer").exists())
+
+    def test_a_public_one_is_refused(self):
+        subprocess.run(["git", "init", "-q", "--bare", str(self.fake / "state.git")], check=True)
+        self.about(False)
+        done = self.page_()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("is not private", done.stdout)
+        self.assertEqual(self.box("for-each-ref"), "")
+
+    def test_an_agent_sets_nothing_up(self):
+        self.assertIn("the owner's", self.page_("--create", STATE_REPO, PULSAR_CAN="code").stderr)
+
+
+class Stop(Bridge):
+    def test_a_run_ends_after_the_present_session(self):
+        ran = []
+        routine = self.pulsar.load_routine("demo-nightly")
+        held = self.pulsar.pass_lock("demo-nightly")
+        self.addCleanup(held.close)
+
+        def session(step, **_):
+            ran.append(step["agent"])
+            self.assertTrue(self.pulsar.stop_constellation(routine))
+            return {"outcome": "success", "summary": "did it"}
+        self.patch(self.pulsar, "do_run", session)
+        self.patch(self.pulsar, "merge_approved", lambda r: [])
+        self.pulsar.run_pass(routine)
+        self.assertEqual(ran, ["planner"])
+        self.pulsar.ends_with("demo-nightly")
+        self.assertFalse(self.pulsar.stop_file("demo-nightly").exists(), "the next run starts free")
+
+
+
+if __name__ == "__main__":
+    unittest.main()

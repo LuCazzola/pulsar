@@ -1,0 +1,215 @@
+"""The private state repository on GitHub: one commit that is replaced, and who pushed what.
+
+The runner writes it with the person's own `gh` login on this computer. That login already does
+the runner's own work, so no new secret exists. No agent session reaches it: the sandbox hides
+it, and a session's token names the project's repository only (`agents_reach` measures that)."""
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from . import core
+
+BRANCH = "main"
+README = ("# State of pulsar\n\nPulsar's runner writes this repository, and the control page reads it. Keep it private.\n"
+          "Its history is replaced at each change: keep nothing of your own here.\n")
+MARK = README.splitlines()[0]
+GIT_SECONDS = 90
+
+
+class BoxError(Exception):
+    pass
+
+
+class Moved(BoxError):
+    """Somebody pushed between the read and the write."""
+
+
+def setup_file():
+    return core.SECRETS / "page.json"  # no session reads this folder
+
+
+def page_setup():
+    """{"state_repo": "owner/name", "repos": [<slug>]}, or {} when the page is not set up here."""
+    try:
+        found = json.loads(setup_file().read_text())
+        return found if isinstance(found, dict) and re.fullmatch(r"[\w.-]+/[\w.-]+", found.get("state_repo", "")) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def page_on(repo):
+    return repo in page_setup().get("repos", [])
+
+
+def ask_github(path, etag=""):
+    """(status, etag, answer) of one GET with the person's login. 304: nothing changed, and it
+    does not count against GitHub's limit."""
+    command = ["gh", "api", "-i", path] + (["-H", f"If-None-Match: {etag}"] if etag else [])
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise BoxError(f"GitHub could not be asked: {error}") from None
+    head, _, body = done.stdout.replace("\r\n", "\n").partition("\n\n")
+    status = re.match(r"HTTP/\S+ (\d+)", head)
+    if not status:
+        raise BoxError((done.stderr.strip().splitlines() or ["GitHub gave no answer"])[-1][:200])
+    tag = re.search(r"^etag: *(.+)$", head, re.M | re.I)
+    try:
+        answer = json.loads(body) if body.strip() else None
+    except ValueError:
+        answer = None
+    return int(status.group(1)), tag.group(1).strip() if tag else "", answer
+
+
+class StateBox:
+    def __init__(self, full):
+        self.full = full
+        self.folder = core.STATE / "page" / core.slug(full) / "state.git"
+
+    def git(self, *args, env=None, data=None, check=True):
+        command = ["git", "-C", str(self.folder), "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", *args]
+        try:
+            done = subprocess.run(command, capture_output=True, input=data, timeout=GIT_SECONDS,
+                                  env=dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C", **(env or {})))
+        except subprocess.TimeoutExpired:
+            raise BoxError("GitHub did not answer git in time") from None
+        if check and done.returncode != 0:
+            raise BoxError((done.stderr.decode(errors="replace").strip().splitlines() or ["git failed"])[-1][:200])
+        return done
+
+    def out(self, *args, **more):
+        return self.git(*args, **more).stdout.decode(errors="replace").strip()
+
+    def head(self, etag=""):
+        """(commit of the branch or "" when the repository is empty, etag); (None, etag) when unchanged."""
+        status, tag, answer = ask_github(f"repos/{self.full}/git/ref/heads/{BRANCH}", etag)
+        if status == 304:
+            return None, etag
+        if status in (404, 409):  # 409: "Git Repository is empty"
+            return "", ""
+        if status != 200:
+            raise BoxError(f"GitHub answered {status} for {self.full}")
+        return answer["object"]["sha"], tag
+
+    def private(self):
+        """Raise unless GitHub says that the repository is private, now."""
+        status, _, about = ask_github(f"repos/{self.full}")
+        if status != 200 or not isinstance(about, dict):
+            raise BoxError(f"{self.full} cannot be read (GitHub answered {status}), so nothing is written")
+        if about.get("private") is not True:
+            raise BoxError(f"{self.full} is not private, so nothing is written: make it private on GitHub")
+        if (about.get("full_name") or "").lower() != self.full.lower():
+            raise BoxError(f"{self.full} is now {about.get('full_name')}: give it its name again on GitHub")
+
+    def fetch(self):
+        """The commit of the branch, with its history; "" when the repository is empty."""
+        if not (self.folder / "HEAD").exists():
+            self.folder.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-q", "--bare", str(self.folder)], check=True, capture_output=True)
+        url = f"https://github.com/{self.full}.git"
+        listed = self.out("ls-remote", url, f"refs/heads/{BRANCH}")
+        if not listed:
+            return ""
+        self.git("fetch", "-q", "--no-tags", url, f"+refs/heads/{BRANCH}:refs/state/{BRANCH}")
+        return self.out("rev-parse", f"refs/state/{BRANCH}")
+
+    def files(self, head):
+        """{path: blob} of the commit. A repository that holds anything else than pulsar's own files
+        is somebody's work: its history is never replaced."""
+        if not head:
+            return {}
+        found = {}
+        for line in self.git("ls-tree", "-r", "-z", head).stdout.decode(errors="replace").split("\0"):
+            if line:
+                (mode, kind, blob), path = line.split("\t", 1)[0].split(), line.split("\t", 1)[1]
+                found[path] = blob if mode in ("100644", "100755") and kind == "blob" else ""
+        readme = self.read(found["README.md"]).decode(errors="replace") if found.get("README.md") else ""
+        odd = [p for p in found if p != "README.md" and not re.fullmatch(r"[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+)", p)]  # media/: kept for a later version
+        if odd or not readme.startswith(MARK):
+            raise BoxError(f"{self.full} holds other files than pulsar's ({(odd or ['README.md'])[0][:80]}), so nothing is written: "
+                           "give pulsar a repository of its own")
+        return found
+
+    def read(self, blob):
+        return self.git("cat-file", "blob", blob).stdout
+
+    def size(self, blob):
+        return int(self.out("cat-file", "-s", blob))
+
+    def replace(self, head, files, changes):
+        """Push `files` with `changes` ({path: bytes, or None to delete}) in place of `head`, only
+        if the branch is still at `head`: else Moved, and nothing changed. While a request that was
+        not handled is in it, the new commit keeps its history: the history says who pushed it."""
+        self.private()
+        files = {"README.md": self.out("hash-object", "-w", "--stdin", data=README.encode()), **files}
+        for path, data in changes.items():
+            if data is None:
+                files.pop(path, None)
+            else:
+                files[path] = self.out("hash-object", "-w", "--stdin", data=data)
+        with tempfile.TemporaryDirectory() as folder:
+            index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+            self.git("read-tree", "--empty", env=index)
+            self.git("update-index", "-z", "--index-info", env=index,
+                     data=b"".join(f"100644 {blob}\t{path}".encode() + b"\0" for path, blob in files.items() if blob))
+            tree = self.out("write-tree", env=index)
+        waits = any("/requests/" in path for path in files)
+        who = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in (("NAME", "pulsar"), ("EMAIL", "pulsar@localhost"))}
+        commit = self.out("commit-tree", tree, *(["-p", head] if head and waits else []), "-m", "pulsar state", env=who)
+        pushed = self.git("push", "-q", f"--force-with-lease=refs/heads/{BRANCH}:{head}", f"https://github.com/{self.full}.git",
+                          f"{commit}:refs/heads/{BRANCH}", check=False)
+        if pushed.returncode != 0:
+            said = pushed.stderr.decode(errors="replace")
+            if re.search(r"stale info|fetch first|cannot lock ref|reference already exists", said):
+                raise Moved("the branch moved")
+            raise BoxError((said.strip().splitlines() or ["the push failed"])[-1][:200])
+        self.git("gc", "--auto", "-q", check=False)
+        return commit
+
+    def added_by(self, head, path, blob):
+        """The commit that added a file: exactly one new file, on top of one commit. "" when the
+        history says anything else."""
+        commit = self.out("log", "-1", "--format=%H", head, "--", path)
+        if not commit or len(self.out("rev-list", "--parents", "-1", commit).split()) != 2:
+            return ""
+        changed = [part for part in self.git("diff-tree", "-r", "-z", "--no-commit-id", "--name-status", commit).stdout.decode(errors="replace").split("\0") if part]
+        same = self.git("rev-parse", "--verify", "-q", f"{commit}:{path}", check=False).stdout.decode().strip() == blob
+        return commit if changed == ["A", path] and same else ""
+
+    def pushes(self):
+        """{commit: (user, time)}: GitHub's own record of who pushed which commit as the branch's
+        head. A commit names any author it likes; this record names the login that pushed."""
+        status, _, listed = ask_github(f"repos/{self.full}/activity?ref=refs/heads/{BRANCH}&per_page=100")
+        if status != 200 or not isinstance(listed, list):
+            raise BoxError(f"GitHub did not say who pushed to {self.full} (it answered {status})")
+        return {entry.get("after"): (entry.get("actor") or {}, entry.get("timestamp") or "") for entry in listed
+                if entry.get("ref") == f"refs/heads/{BRANCH}"}
+
+
+def agents_reach(repo, url, full):
+    """The tokens of agent sessions that can read the state repository, by who holds them. It must
+    be empty. The app's tokens name one repository; a personal token reaches what its owner chose."""
+    found = []
+    owner, name = full.split("/")
+    if core.has_app(repo):
+        for role in core.ROLES:
+            try:
+                core.github_call(f"/repos/{owner}/{name}", core.app_token(repo, url, role))
+                found.append(f"{role} sessions")
+            except core.AppError as error:
+                if not re.search(r"answered (403|404)\b", str(error)):
+                    raise BoxError(f"it is not known whether {role} sessions reach {full}: {error}") from None
+        return found
+    for kind, who in core.TOKEN_KINDS.items():
+        path = core.token_file(repo, kind)
+        if not path.is_file():
+            continue
+        said = core.token_check(owner, name, core.token_value(path), probe=False)
+        if said["reads"]:
+            found.append(who)
+        elif not re.search(r"HTTP 40[134]\b", said["error"]):
+            raise BoxError(f"it is not known whether the token for {who} reaches {full}: {said['error']}")
+    return found

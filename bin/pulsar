@@ -17,7 +17,9 @@ Commands:
   enable|disable <id>
   remove <id>
   pause|resume <repo>     stop or allow every run for a repository
-  publish [repo]          send the state to the page for the phone
+  page                    set up the control page for the repository of this folder: a private state repository
+  publish [repo]          send the state to the page now
+  stop <constellation>    end a run after its present session
   available [--json]      what is installed and configured on this computer: coding agents, their models, timers
   account [folder]        show or set the account (its configuration folder) of a repository's sessions
   tokens [repo]           show the token files the runner reads for a repository
@@ -26,6 +28,7 @@ Commands:
   issues                  list the open issues that trusted people opened
   pulls                   list the open pull requests and whose each one is
   record <n>              post a session's comment on an issue or pull request, header line included
+  ask <n>                 ask a person one short question on an issue, and leave the issue to them
   milestone create|edit   write a milestone from a file, refused while something is missing in it
   set <setting> <value>   change a setting on this machine only: `set nightly.enabled off`, `set nightly.builder.model
                           opus` (in that constellation), `set builder.model opus` (in all). --unset takes the
@@ -107,7 +110,9 @@ if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
 import pulsar_core  # noqa: E402
-from pulsar_core import connectors, package  # noqa: E402
+from pulsar_core import bridge, connectors, package  # noqa: E402
+
+bridge.core.bind(globals())
 from pulsar_core.connectors import ConnectorError, TimedOut  # noqa: E402
 
 if pulsar_core.VERSION != VERSION:
@@ -250,6 +255,11 @@ def save_routine(routine):
 def delete_routine(rid):
     connectors.timer().remove(rid)
     routine_path(rid).unlink(missing_ok=True)
+
+
+def start_apart(name, *command):
+    """Start the runner with `command` so that it outlives this process."""
+    connectors.timer().start_detached(name, [INSTALLED, *command], {"PATH": unit_path()})
 
 
 def check_schedule(schedule):
@@ -707,7 +717,8 @@ def status_probe(owner, name, token):
 
 SESSION_FILE = "session.json"  # beside the working copy: what the runner knows of a session, out of its reach
 # What each standing may do. Roles for other people, if they come, are decided here alone.
-MAY = {"answer": ("owner", "person"), "queue": ("owner", "person", "agents")}
+MAY = {"answer": ("owner", "person"), "queue": ("owner", "person", "agents"),
+       "control": ("owner", "person")}  # what the control page asks for, a merge into the default branch included
 TAKE_STATES = ("in-progress", "in-review")  # the states a `code` session moves its own task to
 QUEUE_STATES = ("ready-for-agent", "in-progress")  # the states that make an issue the agents' work
 # How a comment of an agent, or of azimuth's scripts for it, starts. It never makes a text
@@ -978,10 +989,14 @@ def gh_words(words, *names):
 
 
 HEADER = re.compile(r"\*\*[\w .-]+\*\* · ")
+HUMAN_STATE = "ready-for-human"
+HOW_TO_ASK = ("a person is asked with `pulsar ask <issue> --text \"<one short question>\" --context <file>` and one of `--yes-no \"<effect of yes>\" \"<effect of no>\"`, "
+              "or `--choice \"<option>\" \"<its effect>\"` two to four times, "
+              "or neither for a free answer. `--best <n>` recommends one. It also moves the issue to `ready-for-human`")
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 # What a person runs, never an agent.
 OWNER_COMMANDS = ("milestone", "approve", "app", "tokens", "account", "pause", "resume", "run", "restless", "enable", "disable", "set",
-                  "remove", "add", "install", "review", "sync")
+                  "remove", "add", "install", "review", "sync", "stop", "page", "publish")
 # With the disk almost full, a session may still look, delete, commit, push and record.
 SMALL_COMMANDS = ("rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git", "pulsar")
 
@@ -1088,9 +1103,8 @@ class Guard:
                 self.api(*call, cwd)
             self.gh_verbs(words, cwd)
             self.states(words)
-            if any(w.split("/")[-1] == "pulsar" for w in words) and "record" in words:
-                for name in option(words, "--ask"):
-                    self.written("question", file_text(name, cwd))
+            if any(w.split("/")[-1] == "pulsar" for w in words) and "record" in words and option(words, "--ask"):
+                raise Refused(HOW_TO_ASK)
             self.push(words, cwd, command)
             for word in words:
                 found = re.search(r"(?:^|[+:/])pull/([^/\s:]+)/(?:head|merge)", word)
@@ -1178,6 +1192,11 @@ class Guard:
             if one:
                 self.trusted_issue(one.group(1), "reading an issue")
             return
+        if re.match(r"issues(/[^/?]+(/labels)?)?(\?|$)", tail) and method != "DELETE":
+            text = file_text(given, cwd) if given else ""
+            if any(label in value for label in self.queue_labels((HUMAN_STATE,)) for key, value in fields if key.startswith("labels")) \
+                    or any(f'"{label}"' in text for label in self.queue_labels((HUMAN_STATE,))):
+                raise Refused(HOW_TO_ASK)
         issue = re.match(r"issues/([^/?]+)(/labels)?(\?|$)", tail)
         if issue and method != "DELETE":
             queued = any(label in value for label in self.queue_labels() for _, value in fields) \
@@ -1220,6 +1239,9 @@ class Guard:
                 if noun == "issue" and first_number(view).isdigit():
                     self.trusted_issue(first_number(view), "reading an issue")
         edit = gh_words(words, "issue", "edit")
+        labelled = [v for rest in (edit, gh_words(words, "issue", "create")) if rest is not None for v in option(rest, "--add-label", "--label", "-l")]
+        if any(set(v.split(",")) & self.queue_labels((HUMAN_STATE,)) for v in labelled):
+            raise Refused(HOW_TO_ASK)
         if edit is not None and any(set(v.split(",")) & self.queue_labels() for v in option(edit, "--add-label")):
             for number in [w for w in edit if w.lstrip("#").isdigit()] or [first_number(edit)]:
                 self.trusted_issue(number, "queueing an issue")
@@ -1243,8 +1265,8 @@ class Guard:
                 skip = False
             else:
                 given.append(word)
-        if "ready-for-human" in rest or "--state=ready-for-human" in rest:
-            self.written("question", "\n\n".join(option(rest, "--comment")))
+        if HUMAN_STATE in rest or f"--state={HUMAN_STATE}" in rest:
+            raise Refused(HOW_TO_ASK)
         state = next((w for w in rest if w in QUEUE_STATES or w.removeprefix("--state=") in QUEUE_STATES), None)
         if state:
             numbers = [w for w in given if w not in QUEUE_STATES]
@@ -1455,17 +1477,23 @@ def record_text(note, done, left, blocked, text, now):
     return "\n".join(lines).strip() + "\n"
 
 
+def refuse_mention(text):
+    named = re.search(r"(?<![\w/.`])@[A-Za-z0-9][\w-]*", re.sub(r"```.*?```|`[^`]*`", "", text, flags=re.S))
+    if named:
+        die(f"`{named.group(0)}` would notify a person: write the name without the @, or in backquotes")
+
+
 def cmd_record(args):
     """Post a session's comment. The agent, the session and the time are the runner's."""
     note_file = os.environ.get("PULSAR_SESSION")
     if not note_file:
         die("`pulsar record` writes an agent session's comment, and this is not one")
-    text = "\n\n".join(Path(f).read_text().strip() for f in (args.ask, args.text) if f)
+    if args.ask:
+        die(HOW_TO_ASK)
+    text = Path(args.text).read_text().strip() if args.text else ""
     if not args.done and not text.strip():
-        die("say what changed with --done \"...\", or give a text with --text <file> or --ask <file>")
-    named = re.search(r"(?<![\w/.`])@[A-Za-z0-9][\w-]*", re.sub(r"```.*?```|`[^`]*`", "", f"{args.done} {args.left} {args.blocked_by} {text}", flags=re.S))
-    if named:
-        die(f"`{named.group(0)}` would notify a person: write the name without the @, or in backquotes")
+        die("say what changed with --done \"...\", or give a text with --text <file>")
+    refuse_mention(f"{args.done} {args.left} {args.blocked_by} {text}")
     body = record_text(json.loads(Path(note_file).read_text()), args.done, args.left, args.blocked_by, text, dt.datetime.now())
     try:
         gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/issues/{args.number}/comments", "POST", {"body": body})
@@ -1475,8 +1503,10 @@ def cmd_record(args):
 
 
 def read_milestone(text):
-    """(title, description, due, faults) of a milestone file: `# title`, an optional line
-    `Due: YYYY-MM-DD` (or `Due: none`), then the description. `due` is None without the line."""
+    """(title, description, due, faults) of a milestone file: `# title`, the lines `Short:` and
+    `Plain:`, an optional line `Due: YYYY-MM-DD` (or `Due: none`), then the description. `due` is
+    None without the line. The description starts with the short name and the plain sentence."""
+    from pulsar_core.bridge import plain as words
     faults, due = [], None
     title = re.match(r"\s*# +(.+)\n?", text)
     rest = text[title.end():] if title else text
@@ -1492,6 +1522,13 @@ def read_milestone(text):
                 faults.append(f"the due date {due} is in the past")
         except ValueError:
             faults.append(f"the due date is a day, `Due: YYYY-MM-DD`, not `{due}`")
+    said = {}
+    for key in ("Short", "Plain"):
+        line = re.search(rf"^{key}:[ \t]*(.*)\n?", rest, re.M)
+        if line:
+            rest, said[key] = rest[:line.start()] + rest[line.end():], line.group(1).strip()
+    if title:
+        faults += words.words_faults(said.get("Short"), said.get("Plain"))
     outcome, *sections = re.split(r"^## +", rest, flags=re.M)
     if not outcome.strip() or outcome.strip().startswith("<"):
         faults.append("the outcome is missing: one sentence after the title says what is true when it is done")
@@ -1500,35 +1537,63 @@ def read_milestone(text):
         items = [i for i in re.findall(r"^[-*] +(.*)", parts.get(name, ""), re.M) if i.strip() and not re.fullmatch(r"<.*>", i.strip())]
         if not items:
             faults.append(f"`## {name.capitalize()}` is missing or empty: list {why}")
-    return (title.group(1).strip() if title else ""), rest.strip(), due, faults
+    return (title.group(1).strip() if title else ""), words.with_words(said.get("Short"), said.get("Plain"), rest), due, faults
 
 
 def cmd_milestone(args):
     """Create or edit a milestone from a file. A gap in it is a question at night, so it is refused here."""
     if os.environ.get("PULSAR_CAN"):
         die("milestones are the owner's; an agent session writes none")
-    title, description, due, faults = read_milestone(Path(args.file).read_text())
+    text = Path(args.file).read_text()
+    if args.check:
+        title, _, due, faults = milestone_of(text)
+        print(f"complete: \"{title}\"" + (f", due {due}" if due else ", no due date"))
+        return
+    made = write_milestone(Path.cwd(), text, args.number if args.action == "edit" else None)
+    print(f"{'edited' if args.action == 'edit' else 'created'} \"{made['title']}\": {made.get('html_url', '')}")
+
+
+def milestone_of(text):
+    title, description, due, faults = read_milestone(text)
     if title.lower() == BUCKET.lower():
         faults.append(f"`{BUCKET}` is pulsar's own milestone: it is never written here")
     if faults:
         die("nothing was written. The milestone needs:\n" + "\n".join(f"- {fault}" for fault in faults))
-    data = {"title": title, "description": description}
+    return title, description, due, faults
+
+
+def due_on(day):
+    return f"{day}T12:00:00Z" if day else None  # noon: GitHub stores midnight as the day before
+
+
+def write_milestone(here, text, number=None):
+    """Create the milestone of a file's text, or put it in place of milestone `number`."""
+    title, description, due, _ = milestone_of(text)
+    data, path = {"title": title, "description": description}, "repos/{owner}/{repo}/milestones"
     if due is not None:
-        data["due_on"] = f"{due}T12:00:00Z" if due else None  # noon: GitHub stores midnight as the day before
-    if args.check:
-        print(f"complete: \"{title}\"" + (f", due {due}" if due else ", no due date"))
-        return
-    here, path = Path.cwd(), "repos/{owner}/{repo}/milestones"
+        data["due_on"] = due_on(due)
     try:
-        if args.action == "edit":
-            if (gh(here, f"{path}/{args.number}").get("title") or "").lower() == BUCKET.lower():
-                die(f"milestone {args.number} is `{BUCKET}`, pulsar's own: it is never edited")
-            made = gh(here, f"{path}/{args.number}", "PATCH", data)
+        if number:
+            not_the_bucket(here, number)
+            made = gh(here, f"{path}/{number}", "PATCH", data)
         else:
             made = gh(here, path, "POST", {k: v for k, v in data.items() if v is not None})
     except (RuntimeError, ValueError, OSError) as error:
         die(f"GitHub did not take the milestone: {(str(error).splitlines() or ['no answer'])[0]}")
-    print(f"{'edited' if args.action == 'edit' else 'created'} \"{title}\": {made.get('html_url', '')}")
+    return dict(made or {}, title=title)
+
+
+def not_the_bucket(here, number):
+    if (gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}").get("title") or "").lower() == BUCKET.lower():
+        die(f"milestone {number} is `{BUCKET}`, pulsar's own: it is never edited")
+
+
+def milestone_due(here, number, day):
+    """Change the due date alone. `day` is YYYY-MM-DD, or "" for none."""
+    if day and dt.date.fromisoformat(day) < dt.date.today():
+        die(f"the due date {day} is in the past")
+    not_the_bucket(here, number)
+    gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}", "PATCH", {"due_on": due_on(day)})
 
 
 def run_dirs(rid):
@@ -2669,6 +2734,33 @@ def set_active(rid, **info):
     active_file(rid).write_text(json.dumps(info))
 
 
+def stop_file(rid):
+    return STATE / "stop" / f"{rid}.json"
+
+
+def stop_constellation(routine):
+    """End its run after the present session. False when it does not run."""
+    if not active_now(routine):
+        return False
+    write_whole(stop_file(routine["id"]), "{}")
+    return True
+
+
+def ends_with(rid):
+    """A run begins: an old wish to stop is over, and so is a new one when the run ends."""
+    import atexit
+    stop_file(rid).unlink(missing_ok=True)
+    atexit.register(lambda: stop_file(rid).unlink(missing_ok=True))
+
+
+def cmd_stop(args):
+    repo = args.repo or repo_here()
+    routine = load_routine(f"{repo}-{slug(args.constellation)}")
+    if not routine.get("constellation") or not stop_constellation(routine):
+        die(f"'{args.constellation}' does not run now")
+    print(f"{args.constellation} stops after its present session")
+
+
 def preference(milestones):
     """The words that tell a session which milestones the owner would like to see move. A
     preference only: it changes which task is taken first, never whether one is taken."""
@@ -2709,6 +2801,9 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
         for step in steps:
             if deadline and dt.datetime.now() >= deadline:
                 break
+            if stop_file(routine["id"]).exists():
+                lines.append("stopped by the person")
+                break
             stop = over_budget(routine, sum(s["cost_usd"] or 0 for s in sessions))
             if stop:
                 lines.append(f"budget: {stop}")
@@ -2717,6 +2812,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
                 found_work = False
                 break
             step = in_constellation(step, routine.get("constellation"))
+            set_active(routine["id"], **info, agent=step["agent"], agent_since=dt.datetime.now().isoformat(timespec="seconds"))
             meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"],
                           tag=session_tag(routine.get("constellation") or routine["id"], started, info, rounds))
             first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
@@ -2737,7 +2833,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
             elif not first_line.lower().startswith("nothing to do"):
                 worked = found_work = True
         rounds += 1
-        again = found_work and not failed and not OVER_BUDGET and rounds <= routine.get("max_rounds", 1)
+        again = found_work and not failed and not OVER_BUDGET and not stop_file(routine["id"]).exists() and rounds <= routine.get("max_rounds", 1)
         steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
     for line in merge_approved(routine):
         lines.append(f"merge: {line}")
@@ -2888,6 +2984,7 @@ def cmd_run(args):
         if held is None:  # a restless run, or an earlier pass that still runs, has it
             print(f"{args.id}: skipped, this constellation is already running")
             return
+        ends_with(args.id)
         problems = preflight(routine)
         if problems:
             refuse_start(routine, problems)
@@ -2903,7 +3000,7 @@ def cmd_run(args):
             worked, failed, paused = run_pass(routine, extra_prompt=preference(routine.get("prefer")),
                                               label=f"run {number} of {total} " if total > 1 else "",
                                               info={"mode": "start", "run": number, "of": total})
-            if failed or paused or not worked or OVER_BUDGET:
+            if failed or paused or not worked or OVER_BUDGET or stop_file(args.id).exists():
                 break
         print(f"{args.id}: {'error' if failed else 'success'}")
         sys.exit(1 if failed else 0)
@@ -2935,6 +3032,7 @@ def cmd_restless(args):
     if held is None:
         print("a pass of this constellation is running: the restless run starts when it ends", flush=True)
         held = pass_lock(routine["id"], wait=True)
+    ends_with(routine["id"])
     deadline = dt.datetime.fromisoformat(args.until) if args.until else dt.datetime.now() + dt.timedelta(hours=args.hours)
     extra = f"Goal of this run: {args.goal}. Prefer tasks that serve it." if args.goal else ""
     # `--prefer` names milestones for this run alone; without it the constellation's own list holds.
@@ -2969,6 +3067,9 @@ def cmd_restless(args):
         if paused:
             print("restless stopped: repository is paused")
             return
+        if stop_file(routine["id"]).exists():
+            print("restless stopped: by the person")
+            return
         if OVER_BUDGET:
             print(f"restless stopped: {OVER_BUDGET[0]}")
             return
@@ -2980,7 +3081,9 @@ def cmd_restless(args):
             if (deadline - dt.datetime.now()).total_seconds() <= wait:
                 break
             print(f"pass {cycle} had only failures: waiting {wait // 60} min before the next", flush=True)
-            time.sleep(wait)
+            again = time.monotonic() + wait
+            while time.monotonic() < again and not stop_file(routine["id"]).exists():
+                time.sleep(max(0, min(5, again - time.monotonic())))
         elif LAST_BLOCKED:
             print("restless stopped: " + "; ".join(LAST_BLOCKED))
             return
@@ -3368,13 +3471,17 @@ def publish_state(repo):
     Off unless `[report] sheet` in the default branch's config names a sheet. With
     `[notify] push = true` it also sends one notification for what newly waits for the owner.
     Returns a one-line outcome and never raises: a failed publish must not fail a run."""
+    from pulsar_core.bridge import page
     try:
         routines = all_routines(repo)
         if not routines:
             return "no routines"
+        written = page.write_state(repo) if page.page_on(repo) else ""  # the sheet below is not written any more
         base = base_clone(repo, routines[0]["url"])
         config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
         report, push = config.get("report", {}), config.get("notify", {}).get("push")
+        if written and not push:
+            return written
         if not (report.get("sheet") or push):
             return "off"
         state = project_state(base, repo)
@@ -3382,6 +3489,8 @@ def publish_state(repo):
             new = notices(repo, state)
             if new:
                 notify(repo, f"{repo}: " + "; ".join(new[:4]) + (f"; and {len(new) - 4} more" if len(new) > 4 else ""))
+        if written:
+            return written
         if not report.get("sheet"):
             return "off"
         state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -3723,17 +3832,24 @@ def cmd_review(args):
     sys.exit(0 if meta["outcome"] == "success" else 1)
 
 
+def approve_pull(here, number, sha="", why="Approved by the owner with `pulsar approve`"):
+    """Post the owner's approval on a pull request's head; with `sha`, only if that is its head still."""
+    pull = gh(here, f"repos/{{owner}}/{{repo}}/pulls/{number}")
+    if sha and pull["head"]["sha"] != sha:
+        raise RuntimeError(f"#{number} has new commits: nothing was approved")
+    gh(here, f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
+       {"state": "success", "context": REVIEW, "description": why[:140]})
+    return pull
+
+
 def cmd_approve(args):
     """The owner's own approval: the status that lets a pull request merge, posted by the owner
     and saying so. For when no reviewer can run (a pause, an update in progress) or the owner
     has read the change."""
     if os.environ.get("PULSAR_CAN"):
         die("`pulsar approve` is the owner's command; an agent session does not approve")
-    here = Path.cwd()
     try:
-        pull = gh(here, f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
-        gh(here, f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
-           {"state": "success", "context": REVIEW, "description": "Approved by the owner with `pulsar approve`"})
+        pull = approve_pull(Path.cwd(), args.pr)
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         die(f"could not approve pull request #{args.pr}: {str(error).splitlines()[0] if str(error) else 'no answer from gh'}")
     print(f"#{args.pr} \"{pull.get('title', '')}\": {REVIEW} is posted as approved by the owner. "
@@ -3977,9 +4093,13 @@ def cmd_doctor(args):
             state = ("restless run" if active and active.get("mode") == "restless" else "running" if active
                      else "on, " + routine["schedule"] if routine.get("schedule") and routine.get("enabled", True) else "off (by hand only)")
             say(None, f"constellation {routine['constellation']}", state)
-    # The page
-    sheet = config.get("report", {}).get("sheet")
-    say(True if sheet else None, "the page's sheet", sheet or "`[report] sheet` is empty: no page")
+    # The control page, or the older page with its sheet
+    from pulsar_core.bridge import page
+    for ok, item, detail in page.doctor_lines(repo, url):
+        say(ok, item, detail)
+    sheet = "" if page.page_on(repo) else config.get("report", {}).get("sheet")
+    if sheet:
+        say(True, "the page's sheet", sheet)
     if sheet:
         rows_file = STATE / "publish" / f"{repo}.json"
         try:
@@ -4124,7 +4244,9 @@ def cmd_verify(args):
 
 def cmd_publish(args):
     repo = args.repo or repo_here()
-    print(f"{repo}: writing the state to the sheet. A short session does it: two or three minutes.", flush=True)
+    from pulsar_core.bridge import page
+    if not page.page_on(repo):
+        print(f"{repo}: writing the state to the sheet. A short session does it: two or three minutes.", flush=True)
     outcome = publish_state(repo)
     print(f"{repo}: state {outcome}")
     sys.exit(1 if outcome.startswith("failed") else 0)
@@ -4192,10 +4314,26 @@ def main():
     p.add_argument("number", type=int); p.set_defaults(fn=cmd_issue)
     sub.add_parser("issues", help="the open issues that trusted people opened").set_defaults(fn=cmd_issues)
     sub.add_parser("pulls", help="the open pull requests, and whose each one is").set_defaults(fn=cmd_pulls)
+    from pulsar_core.bridge import ask, page, talks
+    p = sub.add_parser("ask", help="ask a person one short question on an issue (for an agent session)")
+    p.add_argument("number", type=int); p.add_argument("--text", required=True, metavar="QUESTION", help="one question of 20 words at most")
+    p.add_argument("--yes-no", nargs="*", metavar="EFFECT", help="what follows from a yes, and what follows from a no")
+    p.add_argument("--choice", action="append", nargs="+", metavar=("OPTION", "EFFECT"), help="an option and what follows from it; 2 to 4 of them")
+    p.add_argument("--best", type=int, metavar="N", help="the answer you recommend, counted from 1 (for --yes-no: 1 is yes)")
+    p.add_argument("--context", default="", metavar="FILE", help="40 to 120 words: what you try to do, what you found or tried, what happens until the answer; - reads stdin"); p.set_defaults(fn=ask.cmd_ask)
+    p = sub.add_parser("stop", help="end a run after its present session"); p.add_argument("constellation")
+    p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_stop)
+    p = sub.add_parser("page", help="set up the control page for the repository of this folder")
+    p.add_argument("--create", default="", metavar="OWNER/NAME", help="your yes to make the private state repository, by its exact name")
+    p.add_argument("--address", default=None, metavar="URL", help="where the page is; \"\" for none")
+    p.add_argument("--off", action="store_true", help="take this repository off the page"); p.add_argument("--repo", default="")
+    p.set_defaults(fn=page.cmd_page)
+    sub.add_parser("page-look").set_defaults(fn=page.cmd_look)  # the timer's, not for a person
+    p = sub.add_parser("talk-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=talks.cmd_talk_guard)  # a hook, not for a person
     p = sub.add_parser("record", help="post a session's comment on an issue or pull request")
     p.add_argument("number", type=int); p.add_argument("--done", default=""); p.add_argument("--left", default="")
     p.add_argument("--blocked-by", default=""); p.add_argument("--text", default="", metavar="FILE", help="findings or another longer text, put first")
-    p.add_argument("--ask", default="", metavar="FILE", help="a question for the human, in the style of WRITING.md")
+    p.add_argument("--ask", default="", metavar="FILE", help=argparse.SUPPRESS)  # `pulsar ask` now
     p.set_defaults(fn=cmd_record)
     p = sub.add_parser("milestone", help="write a milestone from a file: `# title`, `Due: YYYY-MM-DD`, the description")
     actions = p.add_subparsers(dest="action", required=True)

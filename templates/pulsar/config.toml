@@ -86,8 +86,9 @@ owner_branches = []
 [report]
 # The page "<repo>:Pulsar" shows the project on a phone: report, milestones, open work,
 # constellations, last runs. After each constellation pass the runner writes the state
-# the page reads to a Claude Sheet in your account: put its link here. /pulsar:init
-# creates the sheet and the page. Each write is one short session. Empty means no page.
+# the page reads to a Claude Sheet in your account: put its link here. Each write is one
+# short session. Empty means no page. The control page (`pulsar page`) takes its place, needs
+# nothing here, and stops these writes.
 sheet = ""
 
 [notify]

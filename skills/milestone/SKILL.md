@@ -33,7 +33,7 @@ Interview the person relentlessly, until you both mean the same thing. See the m
 - A message holds the question, the reason in one sentence when it is not plain, and nothing else. At most 60 words. No summary of what is settled so far.
 - Start with the outcome. After each answer, look at the tree again: what did it settle, and what did it open? The next question comes from the answer, not from a fixed list.
 - Facts are yours to find: read the code, never ask. Decisions are the person's: never take one in silence.
-- There is no target number of questions. The person may say "decide the rest": then you decide, and show each decision in step 4.
+- There is no target number of questions. The person may say "decide the rest": then you decide, and show each decision in the draft.
 
 The interview is done when no branch is open, nothing is assumed in silence, and each line of this table is settled:
 
@@ -47,7 +47,9 @@ The interview is done when no branch is open, nothing is assumed in silence, and
 | **Limits** | What must not change: a public interface, a file format, a dependency, a performance bound. |
 | **Order** | What must exist first, and a due date. The agents work the milestones by due date, earliest first. |
 
-Push back on a vague answer before you go on. "Make login better" has no evidence: ask what a user can do afterwards that they cannot do now. "It should be fast" has no number: ask for one, or propose it. When two answers contradict each other, say so and ask which one holds. Where the user has no opinion, decide, say what you decided, and write it down as a decision: a recorded choice costs nothing, an open one costs a night.
+Push back on a vague answer before you go on. When two answers contradict each other, say so and ask which one holds.
+
+"Make login better" has no evidence: ask what a user can do afterwards that they cannot do now. "It should be fast" has no number: ask for one, or propose it. Where the user has no opinion, decide, say what you decided, and write it down as a decision: a recorded choice costs nothing, an open one costs a night.
 
 ## 3. Check the size
 
@@ -61,10 +63,12 @@ Tell the user the count. It is the cost: a milestone of ten behaviours is about 
 
 ## 4. Write it and show it
 
-Write it to a file outside the repository's tracked files, such as `/tmp/milestone.md`. The first line is the title, the outcome in a few words. The second is the due date; leave the line out for none. The description follows:
+Write it to a file outside the repository's tracked files, such as `/tmp/milestone.md`. The first line is the title, the outcome in a few words. The next lines are the short name (6 words at most), one plain sentence (20 words at most) and the due date; leave the date out for none. The control page shows the first two, and GitHub shows them on top of the description. Propose both yourself. The description follows:
 
 ```markdown
 # <the outcome in a few words>
+Short: <a name of 6 words at most>
+Plain: <one sentence for a person outside the project>
 Due: <YYYY-MM-DD>
 
 <Outcome: one sentence.>
@@ -93,7 +97,7 @@ Leave out "Out of scope", "Decisions" or "Limits" when it has nothing in it. Run
 pulsar milestone create <file>
 ```
 
-It refuses a milestone with no outcome, no "Done when" or no scope, and sends the due date so that GitHub keeps the day. Never create or edit one with `gh api`: nothing checks it then.
+It refuses a milestone with no short name, no plain sentence, no outcome, no "Done when" or no scope, and sends the due date so that GitHub keeps the day. Never create or edit one with `gh api`: nothing checks it then.
 
 To edit, run `pulsar milestone edit <number> <file>` with the whole new text. Without the line `Due:` the date stays, and `Due: none` removes it. An edit to a milestone the agents already work on does not change its existing issues: say so, and name the open issues that the edit makes wrong.
 

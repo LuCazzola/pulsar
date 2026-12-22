@@ -26,7 +26,7 @@ The style is Simplified Technical English (ASD-STE100), relaxed on one point: **
 - Three or more parallel items are a list. Each item is one line.
 - A paragraph is three sentences at most.
 - A detail stays, one level down: after the line it supports, or behind its `#<n>` or link. Short does not mean vague.
-- A question to the human names the options and what each one costs. It can be answered in one line.
+- A question to the human gives its context, and says for each option what follows from it. The human can answer it with nothing else open. `pulsar ask` checks its shape.
 
 ## Before you send
 
