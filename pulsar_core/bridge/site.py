@@ -1,10 +1,10 @@
-"""The control page's own web address, made by program: GitHub Pages of an organization that holds
-nothing else.
+"""Where the control page is. Every user opens one page, SHARED: it is plain files, it holds no
+project data, and what a person sees there comes from their own `pulsar-state` with their own token.
+So a user hosts nothing.
 
-Browser storage is shared by all pages of one address, and all GitHub Pages sites of one account
-have one address. So the page never goes to the person's own account: a free organization has an
-address of its own. GitHub has no program's way to make an organization, so that is the one step of
-the person. The rest needs only the `gh` login that is here already."""
+`pulsar page --site <organization>` is for a person who wants a page of their own. Browser storage
+is shared by all pages of one address, and all GitHub Pages sites of one account have one address:
+so it goes to an organization that holds nothing else, never to a person's account."""
 import hashlib
 import json
 import re
@@ -16,6 +16,7 @@ from pathlib import Path
 from . import core
 from .statebox import BoxError, StateBox, ask_github
 
+SHARED = "https://lucazzola-pulsar.github.io/"
 MARK = "pulsar-page.json"  # in the site: it is pulsar's, and which files it has
 WAIT_SECONDS = 5 * 60      # for the first build at GitHub
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
@@ -27,10 +28,6 @@ def web():
 
 def address_of(org):
     return f"https://{org.lower()}.github.io/"
-
-
-def new_org_page():
-    return "https://github.com/account/organizations/new?plan=free"
 
 
 def files_of(org):

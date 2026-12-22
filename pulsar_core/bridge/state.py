@@ -257,11 +257,11 @@ def available(repo):
     return known["found"]
 
 
-def build(repo, full, github, talks):
+def build(repo, full, github, talks, bare=False):
     """The whole of state.json but its times (`written`, and `seen` of the computer), so that two
-    equal states compare equal."""
+    equal states compare equal. `bare`: without the constellations, when their files do not fit together."""
     from . import trouble
-    routines, media = core.all_routines(repo), show.index(repo)
+    routines, media = [] if bare else core.all_routines(repo), show.index(repo)
     return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
             "computers": [trouble.this_computer()], "troubles": trouble.shown(repo, routines),
             "available": available(repo), "asks": [dict(a, media=show.medium(media, a["media"])) for a in github["asks"]],

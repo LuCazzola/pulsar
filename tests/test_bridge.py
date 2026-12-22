@@ -107,6 +107,14 @@ class Bridge(Installed):
                     f"{R}/commits/{SHA}/check-runs": {"check_runs": [{"status": "completed", "conclusion": "success"}]},
                     **({f"{R}/pulls/{collection['number']}": collection, f"{R}/pulls/{collection['number']}/commits": []} if collection else {}), **more})
 
+    def later(self, hours):
+        """The computer looks at the requests that many hours later."""
+        class Later(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return dt.datetime.now(tz) + dt.timedelta(hours=hours)
+        self.patch(self.inbox, "dt", type("dt", (), {"datetime": Later, "timedelta": dt.timedelta, "timezone": dt.timezone}))
+
     def look(self, **more):
         return self.page.Look(self.statebox.StateBox(STATE_REPO)).once(**more)
 
@@ -162,7 +170,8 @@ class Out(Bridge):
         self.look()
         state = self.state()
         self.assertEqual(set(state), {"v", "written", "repo", "runner", "paused", "available", "asks", "constellations", "milestones", "tasks", "merged", "runs",
-                                      "report", "talks", "results"})
+                                      "report", "talks", "results", "computers", "troubles"})
+        self.assertEqual([(set(c), c["serves"], c["seen"]) for c in state["computers"]], [({"id", "name", "serves", "seen"}, True, state["written"])])
         self.assertEqual((state["v"], state["repo"], state["paused"], state["runner"]), (1, FULL, False, self.pulsar.VERSION))
         self.assertRegex(state["written"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         night = state["constellations"][0]
@@ -319,11 +328,10 @@ class In(Bridge):
         self.assertTrue(self.look(), "it looks again soon")
         self.assertIn(name, self.box("ls-tree", "-r", "--name-only", "main"))
         self.assertFalse(self.state()["paused"])
-        clock = time.time
-        self.patch(self.inbox, "time", type("Clock", (), {"time": staticmethod(lambda: clock() + 23 * 3600)}))
+        self.later(23)
         self.look()
         self.assertIn(name, self.box("ls-tree", "-r", "--name-only", "main"), "the computer slept, and GitHub is slow: it still waits")
-        self.inbox.time = type("Clock", (), {"time": staticmethod(lambda: clock() + 25 * 3600)})
+        self.later(25)
         self.look()
         self.assertFalse(self.result(name)[0])
         self.assertFalse(self.state()["paused"])
@@ -816,7 +824,7 @@ class Setup(Bridge):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue(json.loads(self.calls("POST /user/repos")[0].split(" ", 2)[2])["private"])
         self.assertEqual(self.state()["repo"], FULL)
-        self.assertIn("has no address yet", done.stdout)
+        self.assertIn("The page: https://lucazzola-pulsar.github.io/", done.stdout)
         self.assertIn("then acme/pulsar-state alone, and paste the token", done.stdout)
         units = Path(self.env["PULSAR_UNIT_DIR"])
         self.assertIn("page-look", (units / "pulsar-page.service").read_text())

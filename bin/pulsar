@@ -4552,9 +4552,9 @@ def main():
     p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_stop)
     p = sub.add_parser("page", help="set up the control page for the repository of this folder")
     p.add_argument("--create", default="", metavar="OWNER/NAME", help="your yes to make the private state repository, by its exact name")
-    p.add_argument("--site", default="", metavar="ORG", help="your yes to put the page on GitHub Pages of this organization, which holds nothing else")
+    p.add_argument("--site", default="", metavar="ORG", help="also put the page at an address of your own: GitHub Pages of this organization, which holds nothing else")
     p.add_argument("--take-over", action="store_true", help="serve this repository's page from this computer, and no longer from the other one")
-    p.add_argument("--address", default=None, metavar="URL", help="where you host the page yourself; \"\" for none")
+    p.add_argument("--address", default=None, metavar="URL", help="where you host the page yourself; \"\" for the shared page")
     p.add_argument("--off", action="store_true", help="take this repository off the page"); p.add_argument("--repo", default="")
     p.set_defaults(fn=page.cmd_page)
     sub.add_parser("page-look").set_defaults(fn=page.cmd_look)  # the timer's, not for a person

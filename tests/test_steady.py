@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""Nothing stops in silence: each stop has a reason that the owner sees on the page and in a notice, and a
+fault of one repository, of GitHub or of the line does not stop the rest. Also two computers, two
+repositories, and an address of one's own for the page. Run: python3 tests/test_steady.py"""
+import contextlib
+import io
+import json
+import shutil
+import subprocess
+import sys
+import threading
+import unittest
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_bridge as T  # noqa: E402
+from test_trust import BOT, OWNER, RUNNER, comment, git, issue  # noqa: E402
+
+URL, OTHER = "https://github.com/acme/demo.git", "https://github.com/acme/other.git"
+
+
+class Steady(T.Bridge):
+    def setUp(self):
+        super().setUp()
+        self.home, self.told = Path(self.env["PULSAR_HOME"]), []
+        self.patch(self.pulsar, "notify", lambda repo, text: self.told.append(text) or "")
+        self.patch(self.pulsar, "push_on", lambda repo: True)
+        self.second_goes()
+        self.addCleanup(self.second_goes)
+
+    def second_goes(self):
+        for path in [*(self.home / "routines").glob("other-*"), *(self.home / "names").glob("*"), self.home / "repos/other", self.fake / "other.git"]:
+            shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+
+    def second(self):
+        """One more repository of this computer on the page. The clone of this one cannot be made."""
+        self.pulsar.save_routine(dict(self.pulsar.load_routine("demo-nightly"), id="other-nightly", repo="other", url="https://github.com/acme/none.git"))
+        self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo", "other"]}))
+
+    def last(self, rid="demo-nightly"):
+        return self.pulsar.last_meta(rid) or {}
+
+    def run_(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                self.pulsar.cmd_run(SimpleNamespace(id="demo-nightly"))
+                return 0
+            except SystemExit as end:
+                return end.code
+
+    def troubles(self):
+        return " | ".join(t["text"] for t in self.state()["troubles"])
+
+    def said(self, call, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            call(*args)
+        return out.getvalue()
+
+
+class Runs(Steady):
+    def test_a_sync_that_fails_is_recorded_told_and_shown(self):
+        self.patch(self.pulsar, "sync_repo", lambda *_: self.pulsar.die("could not fetch"))
+        self.assertNotIn(self.run_(), (0, None))
+        self.assertEqual(self.last().get("outcome"), "preflight-failed")
+        self.assertIn("could not fetch", self.last()["summary"])
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("could not fetch", self.told[0])
+        self.look(force=True)
+        self.assertIn("nightly did not start", self.troubles())
+
+    def test_a_file_with_a_wrong_form_is_a_reason_too(self):
+        def broken(*_):
+            raise KeyError("agents")
+        self.patch(self.pulsar, "sync_repo", broken)
+        self.run_()
+        self.assertIn("cannot be used", self.last().get("summary", ""))
+
+    def test_a_crash_in_the_middle_is_recorded_and_told(self):
+        def crash(*_, **__):
+            raise RuntimeError("no space left on device")
+        self.patch(self.pulsar, "preflight", lambda routine: [])
+        self.patch(self.pulsar, "run_pass", crash)
+        with self.assertRaises(RuntimeError):
+            self.run_()
+        self.assertEqual((self.last().get("outcome"), self.last().get("summary")), ("error", "no space left on device"))
+        self.assertIn("no space left on device", self.told[0])
+
+    def test_a_restless_run_tells_its_first_failed_sync_and_goes_on(self):
+        self.patch(self.pulsar, "sync_repo", lambda *_: self.pulsar.die("could not fetch"))
+        naps = []
+
+        def nap(seconds):
+            naps.append(seconds)
+            if len(naps) == 3:
+                raise KeyboardInterrupt
+        self.patch(T.time, "sleep", nap)
+        self.patch(self.pulsar, "preflight", lambda routine: [])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(KeyboardInterrupt, SystemExit):
+            self.pulsar.cmd_restless(SimpleNamespace(constellation="nightly", hours=5, until="", cycle=0, goal="", prefer=[], repo="demo"))
+        self.assertEqual(len([t for t in self.told if "could not fetch" in t]), 1, self.told)
+
+    def test_a_run_that_worked_leaves_no_trouble(self):
+        self.patch(self.pulsar, "preflight", lambda routine: [])
+        self.patch(self.pulsar, "run_pass", lambda *_, **__: (True, False, False))
+        self.assertEqual(self.run_(), 0)
+        self.assertEqual(self.told, [])
+        self.look(force=True)
+        self.assertEqual(self.state()["troubles"], [])
+
+    def noted(self):
+        note = self.pulsar.active_file("demo-nightly")
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(json.dumps({"mode": "start"}))
+        return self.pulsar.load_routine("demo-nightly")
+
+    def test_a_run_that_died_with_the_computer_is_found_and_told_once(self):
+        routine = self.noted()
+        for _ in range(3):
+            self.assertIsNone(self.pulsar.active_now(routine))
+        self.assertIn("ended in the middle", self.last().get("summary", ""))
+        self.assertEqual(len(self.told), 1)
+
+    def test_a_run_that_works_now_is_not_called_dead(self):
+        routine = self.noted()
+        held = self.pulsar.pass_lock("demo-nightly")
+        self.addCleanup(held.close)
+        self.assertEqual(self.pulsar.active_now(routine)["mode"], "start")
+        self.assertEqual((self.told, self.last()), ([], {}))
+
+
+class Token(Steady):
+    def renewed(self, clock, answers=()):
+        """The times at which the token was asked for, when the clock shows `clock` at each look."""
+        answers, now, asked = list(answers), [0], []
+        looks = iter(clock[1:])
+
+        def wait(_):
+            now[0] = next(looks, None)
+            return now[0] is None
+
+        def renew():
+            asked.append(now[0])
+            return answers.pop(0) if answers else True
+        now[0] = clock[0]
+        self.pulsar.renew_when_due(SimpleNamespace(wait=wait), renew, clock=lambda: now[0])
+        return asked
+
+    def test_a_computer_that_slept_renews_at_once(self):
+        due = self.pulsar.RENEW_SECONDS
+        self.assertEqual(self.renewed([0, 15, 28800, 28815]), [28800], "eight hours of sleep between two looks")
+        self.assertEqual(self.renewed([0, 15, due - 1]), [], "not before it is due")
+
+    def test_the_wait_is_short_so_that_the_clock_is_seen(self):
+        waited = []
+        self.pulsar.renew_when_due(SimpleNamespace(wait=lambda s: waited.append(s) or True), None)
+        self.assertLessEqual(waited[0], 60)
+
+    def test_a_token_that_github_did_not_give_is_asked_for_again_soon(self):
+        due = self.pulsar.RENEW_SECONDS
+        self.assertEqual(self.renewed([0, due, due + 15, due + 30], [False, True]), [due, due + 15])
+
+
+class Loop(Steady):
+    def test_a_broken_repository_does_not_stop_the_others(self):
+        self.second()
+        self.look(force=True)
+        self.assertEqual(self.state()["repo"], T.FULL)
+        name = self.request("pause")
+        self.put(f"acme/none/requests/{uuid.uuid4()}.json", "{}")
+        self.look()
+        self.assertTrue(self.result(name)[0])
+        shown = json.loads(self.box("show", "main:acme/none/state.json"))
+        said = json.dumps(shown["troubles"])
+        self.assertIn("Your requests for acme/none wait", said)
+        self.assertIn("A part of this page is missing: no routine named", said, "its constellation names agents that are gone")
+
+    def test_the_systems_own_stop_is_no_fault(self):
+        def stopped(*_):
+            sys.exit(143)
+        self.patch(self.talks, "tend", stopped)
+        with self.assertRaises(SystemExit) as end:
+            self.look()
+        self.assertEqual(end.exception.code, 143)
+
+    def test_github_out_of_reach_keeps_the_last_state_and_says_so(self):
+        self.look(force=True)
+        self.assertTrue(self.state()["tasks"])
+
+        def down(*_):
+            raise RuntimeError("HTTP 502")
+        self.patch(self.state_, "read_github", down)
+        self.look(force=True)
+        self.assertTrue(self.state()["tasks"], "what was known stays")
+        self.assertIn("HTTP 502", self.troubles())
+
+    def test_a_request_behind_hundreds_of_other_pushes_is_named(self):
+        self.look()
+        name = self.request("pause")
+        mine = json.loads((self.fake / "activity.json").read_text())
+        (self.fake / "activity.json").write_text(json.dumps([*(dict(mine[0], after=f"{n:040x}") for n in range(250)), *mine]))
+        self.look()
+        self.assertTrue(self.result(name)[0], self.result(name))
+
+    def test_two_faults_of_github_do_not_end_an_interview(self):
+        """An interview runs in the loop's process: the loop goes on until it is done."""
+        ended, looks = threading.Event(), []
+        thread = threading.Thread(target=ended.wait, daemon=True)
+        thread.start()
+        self.addCleanup(ended.set)
+        self.talks.RUNNING["t"] = thread
+        self.addCleanup(self.talks.RUNNING.pop, "t", None)
+
+        def once(look, force=False):
+            looks.append(1)
+            if len(looks) < 4:
+                raise self.statebox.BoxError("GitHub answered 502")
+            ended.set()
+            thread.join()
+            return False
+        self.patch(self.page, "TALK_SECONDS", 0)
+        with mock.patch.object(self.page.Look, "once", once), contextlib.redirect_stderr(io.StringIO()):
+            self.page.cmd_look(None)
+        self.assertEqual(len(looks), 4)
+
+    def test_without_an_interview_a_fault_ends_the_look(self):
+        def once(look, force=False):
+            raise self.statebox.BoxError("GitHub answered 502")
+        self.addCleanup((self.home / "page/outage.json").unlink, True)
+        with mock.patch.object(self.page.Look, "once", once), self.assertRaises(SystemExit):
+            self.page.cmd_look(None)
+
+    def test_an_outage_is_told_once_after_half_an_hour(self):
+        from pulsar_core.bridge import trouble
+        file = trouble.outage_file()
+        self.addCleanup(file.unlink, True)
+        trouble.outage("the line is down", ["demo"])
+        self.assertEqual(self.told, [])
+        known = json.loads(file.read_text())
+        file.write_text(json.dumps(dict(known, since=known["since"] - 3600)))
+        for _ in range(3):
+            trouble.outage("the line is down", ["demo"])
+        self.assertEqual(len(self.told), 1)
+        self.assertIn("the line is down", self.told[0])
+        self.assertIn("the line is down", str(self.page.doctor_lines("demo", URL)))
+
+    def test_an_answer_whose_planner_did_not_start_is_kept(self):
+        self.world([comment(BOT, T.question(), "01:00")])
+        self.look()
+
+        def fails(*_):
+            raise self.pulsar.ConnectorError("systemd-run failed")
+        start = self.pulsar.start_apart
+        self.patch(self.pulsar, "start_apart", fails)
+        self.request("answer", ask="issue-5", value="yes")
+        for _ in range(2):
+            with contextlib.suppress(self.pulsar.ConnectorError):
+                self.look(force=True)
+        self.pulsar.start_apart = start
+        self.assertIn("the planner did not start: systemd-run failed", self.troubles())
+        self.look(force=True)
+        self.assertEqual(self.started, [("run", "demo-planner")])
+        self.look(force=True)
+        self.assertEqual(self.troubles(), "")
+        self.assertEqual(len(self.started), 1)
+
+
+class TwoRepositories(Steady):
+    """One person, one computer, one pulsar-state: two repositories on one page."""
+
+    def setUp(self):
+        super().setUp()
+        with open(self.run_dir / "gitconfig", "a") as config:
+            config.write(f'[url "{self.fake}/other.git"]\n\tinsteadOf = {OTHER}\n')
+        git(self.fake, "clone", "-q", "--bare", str(self.checkout), "other.git")
+        self.assertEqual(self.pulsar.sync_quietly("other", OTHER), "")
+        self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo", "other"]}))
+        there = "/repos/acme/other"
+        self.world(**{there: {"id": 11, "owner": OWNER, "default_branch": "main"}, f"{there}/issues": [issue(9, OWNER, labels=[{"name": "in-progress"}], html_url="https://x/9")],
+                      f"{there}/milestones": [], f"{there}/pulls": []})
+
+    def of(self, full):
+        return json.loads(self.box("show", f"main:{full}/state.json"))
+
+    def test_each_has_its_own_state(self):
+        self.look(force=True)
+        self.assertEqual([self.of(f)["repo"] for f in (T.FULL, "acme/other")], [T.FULL, "acme/other"])
+        self.assertEqual([t["number"] for t in self.of("acme/other")["tasks"]], [9])
+        self.assertNotIn(9, [t["number"] for t in self.state()["tasks"]])
+        self.assertEqual(self.of("acme/other")["troubles"], [])
+
+    def test_a_request_reaches_only_its_own(self):
+        self.look(force=True)
+        name = str(uuid.uuid4())
+        given = {"v": 1, "id": name, "made": T.dt.datetime.now(T.dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": "pause"}
+        self.put(f"acme/other/requests/{name}.json", json.dumps(given))
+        self.look()
+        self.addCleanup(self.pulsar.pause_flag("other").unlink, True)
+        self.assertEqual((self.of("acme/other")["paused"], self.state()["paused"]), (True, False))
+        self.assertEqual(([r["id"] for r in self.of("acme/other")["results"]], self.state()["results"]), ([name], []))
+
+    def test_taking_one_off_leaves_the_other(self):
+        self.look(force=True)
+        done = subprocess.run([sys.executable, str(RUNNER), "page", "--repo", "demo", "--off"], cwd=self.checkout, env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.statebox.page_setup()["repos"], ["other"])
+        self.assertEqual((self.state()["computers"], len(self.of("acme/other")["computers"])), ([], 1))
+
+
+class Computers(Steady):
+    """The same state repository, seen from two computers: each has its own memory and id."""
+
+    def setUp(self):
+        super().setUp()
+        self.here = "a"
+        self.addCleanup(lambda: [shutil.rmtree(self.home / f"page.{c}", True) for c in "ab"])
+
+    def on(self, computer):
+        """Go on as the other computer."""
+        if computer != self.here:
+            page, other = self.home / "page", self.home / f"page.{computer}"
+            page.rename(self.home / f"page.{self.here}")
+            if other.exists():
+                other.rename(page)
+            self.here = computer
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(RUNNER), "page", "--repo", "demo", *args], cwd=self.checkout, env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_a_request_runs_on_one_computer(self):
+        runs, handle = [], self.inbox.handle
+        self.patch(self.inbox, "handle", lambda *a, **k: runs.append(self.here) or handle(*a, **k))
+        self.look(force=True)
+        self.on("b")
+        self.look(force=True)
+        name = self.request("pause")
+        self.look()
+        self.assertEqual(runs, [])
+        self.on("a")
+        self.look()
+        self.assertEqual((runs, self.result(name)[0]), (["a"], True))
+
+    def test_the_second_computer_is_refused_until_it_takes_over(self):
+        done = self.cli()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        first = self.state()["computers"][0]["id"]
+        self.on("b")
+        done = self.cli()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertRegex(done.stdout, r"serves it \(last sign 20\d\d-")
+        self.assertIn("pulsar page --take-over", done.stdout)
+        self.assertEqual(self.state()["computers"][0]["id"], first, "nothing was written")
+        done = self.cli("--take-over")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        second = self.state()["computers"][0]["id"]
+        self.assertNotEqual(second, first)
+        self.on("a")
+        self.look(force=True)
+        self.look(force=True)
+        self.assertEqual(self.state()["computers"][0]["id"], second, "the first one leaves it alone")
+        self.assertEqual(len([t for t in self.told if "serves the control page now" in t]), 1, self.told)
+        self.assertIn("take-over", str([line for line in self.page.doctor_lines("demo", URL) if line[0] is False]))
+
+    def test_a_computer_that_is_taken_off_leaves_the_place_free(self):
+        self.assertEqual(self.cli().returncode, 0)
+        done = self.cli("--off")
+        self.assertEqual((done.returncode, self.state()["computers"]), (0, []), done.stdout + done.stderr)
+        self.on("b")
+        self.assertEqual(self.cli().returncode, 0)
+
+
+class Names(Steady):
+    def slug(self, url, moved=""):
+        self.patch(self.pulsar, "moved_to", lambda old: moved or old)
+        return self.pulsar.repo_slug(url)
+
+    def test_two_repositories_with_one_name_and_two_owners(self):
+        self.assertEqual((self.slug(URL), self.slug("https://github.com/else/demo.git")), ("demo", "else-demo"))
+        self.pulsar.take_name("else-demo", "https://github.com/else/demo.git")
+        self.assertEqual((self.slug("git@github.com:else/demo.git"), self.slug(URL)), ("else-demo", "demo"), "each keeps its name")
+
+    def test_an_install_from_before_keeps_its_name(self):
+        self.assertFalse((self.home / "names/demo").exists())
+        self.assertEqual(self.pulsar.owner_of("demo").lower(), "acme/demo", "its clone says whose it is")
+        self.assertEqual(self.slug(URL), "demo")
+
+    def test_a_repository_with_a_new_owner_keeps_its_name(self):
+        self.assertEqual(self.slug("https://github.com/newowner/demo.git", moved="newowner/demo"), "demo")
+
+    def test_a_clone_of_another_repository_is_never_used(self):
+        with self.assertRaises(SystemExit) as end:
+            self.pulsar.base_clone("demo", "https://github.com/else/demo.git")
+        self.assertIn("nothing was read or changed", str(end.exception.code))
+
+
+class Reporter(Steady):
+    def test_a_paid_report_beside_the_page_is_told_once_and_goes_on(self):
+        routine = dict(self.pulsar.load_routine("demo-nightly"), id="demo-morning-report", constellation="morning-report", agents=["reporter"], schedule="*-*-* 07:00:00")
+        with mock.patch.object(self.pulsar, "all_routines", lambda repo=None: [routine]):
+            first, second = (self.said(self.page.say_once_what_is_double, "demo") for _ in range(2))
+        self.assertIn("pulsar set morning-report.enabled off", first)
+        self.assertIn("Nothing was switched off", first)
+        self.assertEqual(second, "")
+
+    def test_without_it_nothing_is_said(self):
+        self.assertEqual(self.said(self.page.say_once_what_is_double, "demo"), "")
+
+
+class Address(Steady):
+    """`pulsar page --site`: the page at the address of an organization of one's own."""
+
+    def setUp(self):
+        super().setUp()
+        from pulsar_core.bridge import site
+        self.site = site
+        self.patch(site, "answers", lambda org, stamp: True)
+        self.clean()
+        self.addCleanup(self.clean)
+        with open(self.run_dir / "gitconfig", "a") as config:
+            config.write(f'[url "{self.fake}/mine.github.io.git"]\n\tinsteadOf = https://github.com/mine/mine.github.io.git\n')
+
+    def clean(self):
+        shutil.rmtree(self.fake / "mine.github.io.git", True)
+        shutil.rmtree(self.home / "page/site.git", True)
+        (self.fake / "org.json").unlink(missing_ok=True)
+
+    def org(self, role="admin", **repos):
+        (self.fake / "org.json").write_text(json.dumps({"login": "mine", "role": role, "repos": repos}))
+
+    def shown(self, path):
+        return subprocess.run(["git", "-C", str(self.fake / "mine.github.io.git"), "show", f"main:{path}"], capture_output=True, text=True).stdout
+
+    def test_one_command_puts_the_page_there(self):
+        self.org()
+        self.assertTrue(self.site.publish("mine", self.checkout))
+        self.assertIn('data-own="mine.github.io"', self.shown("index.html"))
+        self.assertTrue(self.shown("js/main.js"))
+        made = json.loads((self.fake / "org.json").read_text())["repos"]["mine.github.io"]
+        self.assertEqual((made["private"], made["has_pages"]["source"]), (False, {"branch": "main", "path": "/"}))
+        before = git(self.fake / "mine.github.io.git", "rev-parse", "main").stdout
+        self.site.publish("mine", self.checkout)
+        self.assertEqual(git(self.fake / "mine.github.io.git", "rev-parse", "main").stdout, before, "the same files are not sent again")
+
+    def test_an_address_that_others_share_is_refused(self):
+        blog = {"name": "blog", "full_name": "mine/blog", "has_pages": True}
+        self.org(role="member")
+        self.assertIn("does not own", self.site.problem("mine"))
+        self.org(blog=blog)
+        self.assertIn("another site already", self.site.problem("mine"))
+        self.assertIn("a person's account", self.site.problem("acme"))
+        self.assertIn("no organization nobody", self.site.problem("nobody"))
+        with self.assertRaises(self.statebox.BoxError):
+            self.site.publish("mine", self.checkout)
+        self.assertEqual(self.calls("POST /orgs"), [])
+
+    def test_somebodys_site_is_not_overwritten(self):
+        self.org()
+        self.site.publish("mine", self.checkout)
+        clone = self.run_dir / "theirs"
+        git(self.run_dir, "clone", "-q", "-b", "main", str(self.fake / "mine.github.io.git"), str(clone))
+        (clone / self.site.MARK).unlink()
+        git(clone, "commit", "-qam", "mine")
+        git(clone, "push", "-q", "origin", "main")
+        with self.assertRaisesRegex(self.statebox.BoxError, "something else"):
+            self.site.publish("mine", self.checkout)
+
+    def on_page(self, **more):
+        self.statebox.setup_file().write_text(json.dumps(dict({"state_repo": T.STATE_REPO, "repos": ["demo"], "site": "mine", "address": "https://mine.github.io/"}, **more)))
+
+    def test_an_update_of_pulsar_brings_it_up_to_date(self):
+        self.org()
+        self.site.publish("mine", self.checkout)
+        self.on_page(site_files="old")
+        before = self.site.files_of
+        self.patch(self.site, "files_of", lambda org: before(org) | {"new.txt": b"new"})
+        self.page.renew_site()
+        self.assertEqual(self.shown("new.txt"), "new")
+        self.assertNotEqual(self.statebox.page_setup()["site_files"], "old")
+
+    def test_a_site_that_comes_beside_the_page_is_found(self):
+        self.org(blog={"name": "blog", "full_name": "mine/blog", "has_pages": True})
+        self.on_page(site_files=self.site.stamp_of(self.site.files_of("mine")))
+        self.page.renew_site()
+        self.look(force=True)
+        self.assertIn("another site already", self.troubles())
+
+    def page_(self, **more):
+        args = dict(repo="demo", off=False, address=None, site="", take_over=False, create="")
+        return self.said(self.page.cmd_page, SimpleNamespace(**{**args, **more}))
+
+    def test_a_user_hosts_nothing(self):
+        self.assertIn(f"The page: {self.site.SHARED}", self.page_())
+        self.assertEqual(self.calls("POST /orgs"), [])
+        self.assertEqual(self.page_(address="https://pulsar.example.org").count("https://pulsar.example.org"), 1)
+        self.org()
+        self.assertIn("The page: https://mine.github.io/", self.page_(site="mine"))
+        self.assertIn(f"The page: {self.site.SHARED}", self.page_(address=""), "back to the shared one")
+
+
+if __name__ == "__main__":
+    unittest.main()
