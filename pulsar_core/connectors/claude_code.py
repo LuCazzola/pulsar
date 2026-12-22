@@ -152,7 +152,7 @@ class ClaudeCode(Agent):
         return (Path(account) / ".credentials.json").is_file()
 
     def login_step(self, account):
-        return f"Run in a terminal, and log in: CLAUDE_CONFIG_DIR={account} claude"
+        return "Run in a terminal, and log in: " + " ".join([*(f"{k}={v}" for k, v in self.account_env(account).items()), "claude"])
 
     def account_env(self, account):
         """~/.claude is Claude Code's default and is not named, because naming it moves the global

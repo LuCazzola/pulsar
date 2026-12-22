@@ -2425,9 +2425,9 @@ def on_this_computer(account=None):
 
 
 def available(repo=""):
-    """`available` of the state that the control page reads: the page's keys only."""
+    """`available` of the state that the control page reads: the page's keys only, and no path of this computer."""
     found = on_this_computer(account_dir(repo) if repo else None)
-    return {"agents": [{**{k: a[k] for k in ("id", "name", "ready", "why_not", "efforts")},
+    return {"agents": [{**{k: a[k] for k in ("id", "name", "ready", "efforts")}, "why_not": a["why_not"].replace(str(Path.home()), "~"),
                         "models": [{"id": m["id"], "name": m["name"]} for m in a["models"]]} for a in found["agents"]],
             "accounts": [account for a in found["agents"] for account in a["accounts"]]}
 

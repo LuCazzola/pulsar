@@ -316,6 +316,10 @@ that folder is not on your PATH, it prints the full path to use instead.
 <td>Saves the app's Client ID and key so that only you can read them, then tests them. Run it in your own terminal</td>
 </tr>
 <tr>
+<td><code>pulsar available</code></td>
+<td>Shows the coding agents and the timer that are installed and configured here, with the fix for what is not ready</td>
+</tr>
+<tr>
 <td><code>pulsar account [folder]</code></td>
 <td>The Claude account that the repo's sessions use, by its configuration folder: <code>~/.claude</code> by default, or another such as <code>~/.claude-personal</code>. A session on another account changes nothing</td>
 </tr>
@@ -447,11 +451,13 @@ real night yet: the app ran against a stand-in for GitHub only. Expect faults.
 
 ## Requirements
 
-- Claude Code, on a personal plan
-- Linux with systemd
+- A coding agent, on a personal plan. Today: Claude Code
+- A timer. Today: Linux with systemd
 - Python 3.11+, `git`, `gh`, `bubblewrap` and `socat`
 - `openssl`, for the agents' GitHub App
 - `systemd-run`, for `/pulsar:restless`
+
+`pulsar available` shows what this computer has, and what to do for the rest. [docs/connectors.md](docs/connectors.md) says how to connect another coding agent.
 
 ## Development
 
@@ -461,6 +467,9 @@ bash tests/test_runner.sh
 python3 tests/test_trust.py
 python3 tests/test_state.py
 python3 tests/test_compare.py
+python3 tests/test_package.py
+python3 tests/test_connectors.py
+python3 tests/test_guard_text.py
 claude plugin validate .
 ```
 

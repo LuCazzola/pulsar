@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-pulsar is a Claude Code plugin. Its skills set up a target repository so that scheduled Claude Code sessions ("agents") advance it toward human-written milestones. Read `docs/design.md` before changing anything: it holds the principles, the files installed in target repositories, the session protocol and the build order.
+pulsar is a Claude Code plugin. Its skills set up a target repository so that scheduled sessions of a coding agent ("agents") advance it toward human-written milestones. Read `docs/design.md` before changing anything: it holds the principles, the files installed in target repositories, the session protocol and the build order.
 
 ## Names
 
@@ -26,6 +26,8 @@ All planned pieces are written and unit-tested. A dry run on a copy of a real re
 - `python3 tests/test_state.py` tests the project state for the phone page with a stub `gh`.
 - `bash tests/test_runner.sh 2>/dev/null | grep -v "^ok"` shows only the runner tests that fail.
 - `python3 tests/test_setup.py` tests `pulsar setup` from facts to the last gate, with stand-ins for GitHub, Claude and systemd (about two minutes).
+- `python3 tests/test_connectors.py` tests the connectors, with an invented second coding agent (`tests/fake_agent.py`), and that the core knows no agent and no system.
+- `python3 tests/test_guard_text.py` tests that the guard reads the commands that run and no other text.
 - `python3 tests/test_package.py` tests that the runner is installed and updated whole, also from a version of one file.
 - `python3 tests/test_compare.py` tests the update path (`scripts/compare.py`).
 - `python3 scripts/compare.py --record` stores the template hashes of this version in `templates.lock.json`. Run it after any change to `templates/` and before a release; `test_compare.py` fails until you do.
@@ -37,7 +39,7 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 
 ## Architecture in short
 
-- Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; systemd user timers do the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules, the page for the phone.
+- Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; the system's timer does the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules, the page for the phone.
 - The runner is `bin/pulsar` and the folder `pulsar_core/` beside it, using only the standard library. They are one program: `pulsar_core/package.py` installs, compares and replaces them together, by moving one link. Put new code in `bin/pulsar`, or in `pulsar_core/` when a connector needs it. Name the runner to a hook or a session as `ME`, never as `__file__`.
 - `pulsar setup` is `scripts/setup.py`, also standard library only. A step of the setup is a gate in `GATES`: a check that measures the real state, never a note that it was done, and a test that passes and one that refuses. `/pulsar:init` holds only what needs a conversation. Prefer a good default that the plan shows over a question.
 - The scheduled unit is the constellation (`templates/pulsar/constellations/`): agents in a fixed order, a schedule, a merge target. An agent runs only as a member of one. `pulsar restless <constellation>` runs it pass after pass. A method (`templates/pulsar/methods/`) is how an agent does one task.
@@ -63,4 +65,4 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 - The agents' GitHub App (`pulsar app`, `[identity] github_app`) gives them their own identity, `<app>[bot]`. The runner signs a JWT with `openssl` (the runner keeps to the standard library), asks for a token of one hour per session with the role's permissions (`ROLE_PERMISSIONS`: only `review` writes commit statuses), puts it in a gh configuration in the run's folder, beside the working copy, and renews it while the session runs. Never keep `gh` from it with a `Read` deny rule: Claude Code adds those to the Bash sandbox. `login-guard`, a hook, does it. A run that cannot act as the app does not start: nothing falls back to the owner's login. The runner's own work (sync, collection branch, its pull request, the page) stays on the owner's login. `tests/fake_github.py` stands in for GitHub's API in the tests.
 - Work states, check commands and development rules are azimuth's. Templates use them when the target repository has `.skills/azimuth/azimuth.toml` and fall back to labels of the same names and to `[checks]` in `.skills/pulsar/config.toml`. Do not define a development rule or a new work state here.
 - Parallax (docs) is used when the target repository has `docs/parallax/parallax.toml`. Pulsar must keep working without either sibling.
-- Claude Code only, Linux with systemd, personal plan. Do not design for other coding agents or for cloud-only features.
+- The core knows no coding agent and no operating system. Each is a connector in `pulsar_core/connectors/`, and there is one of each kind today: Claude Code, and systemd on Linux. All that is particular to one goes into its connector (`docs/connectors.md`); `tests/test_connectors.py` fails when it appears in the core. A connector says which guarantees it holds, and an agent whose connector lacks one does not start: add no weaker mode. Personal plan only, no cloud-only feature.

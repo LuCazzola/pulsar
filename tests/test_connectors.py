@@ -139,6 +139,7 @@ class Conformance:
         self.assertNotIn("/", self.agent.account_name(self.account))
         self.assertEqual(self.agent.account_from_env(self.agent.account_env(other)), other)
         self.assertIn(str(other), self.agent.login_step(other))
+        self.assertIn(self.agent.program, self.agent.login_step(self.account))
         for folder in (self.account, other):
             self.assertTrue(any(folder == p or p in folder.parents for p in map(Path, self.agent.private_folders())) or self.id == "fake")
 
@@ -362,7 +363,10 @@ class Core(Place):
             self.assertTrue(all(set(m) == {"id", "name"} for m in agent["models"]))
         for account in found["accounts"]:
             self.assertEqual(set(account), {"id", "name"})
-        self.assertNotIn(str(self.home), json.dumps(found))
+        (self.home / ".fakeagent/login").unlink()
+        text = self.pulsar("available", "--json")
+        self.assertIn("no login in ~/.fakeagent", text)
+        self.assertNotIn(str(self.home), text)
         self.assertEqual(found["agents"][0]["efforts"][-1], "low")
 
     def test_available_offers_only_what_is_ready_and_names_the_fix(self):

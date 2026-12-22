@@ -6,7 +6,7 @@ Status (2026-12-20): everything below is written and has automated tests. Versio
 
 pulsar is a Claude Code plugin that makes a repository advance on its own. The human writes milestones and rules; scheduled Claude Code sessions ("agents") plan, build, review, merge and maintain, on the human's own machine and subscription.
 
-Scope: Claude Code only, Linux with systemd, a GitHub remote, a personal plan. Portability to other coding agents is a possible future extension and must not shape the design now.
+Scope: an agnostic core, a GitHub remote, a personal plan. One connector of each kind ships today: Claude Code, and systemd on Linux. See "Connectors" below.
 
 ## Division of labour
 
@@ -124,6 +124,18 @@ CLAUDE.md               # imports RULES.md, points to PROTOCOL.md
 **CI/CD.** Agents own it: the planner's first issue in a repository without CI is to set it up. A change to CI or to `[checks]` goes alone in a pull request labelled `ci`, and the reviewer must be given a reason for every loosened check. This is weaker than a human gate; the page marks `ci` pull requests so the human can catch a bad one afterwards.
 
 **Records.** Each session comments on the issues and pull requests it touched, in the `RECORD.md` format, and the runner keeps the session summary locally. There are no journal files in the repository.
+
+## Connectors
+
+The core (`bin/pulsar`, `pulsar_core/`) knows no coding agent and no operating system. It calls `pulsar_core/connectors/`, one file for each. [connectors.md](connectors.md) says how to write one.
+
+- **What is here.** `pulsar available` asks each connector what is installed and what is configured. Only what is both is `ready`, and only that is offered. The rest is shown once, with the step that repairs it. Claude Code tells no list of models without a paid session, so its models are marked as not checked.
+- **Which one runs an agent.** `harness` in the agent's file, or `pulsar set <constellation>.<agent>.harness`. Without it, Claude Code. A change brings a model and an effort that the new one has.
+- **What must hold.** Four guarantees: the sandbox, the list of hosts, the guards before a tool call, the subscription. The runner refuses an agent whose connector lacks one, and names it.
+- **Billing.** The Claude Code connector takes every variable that leads to API billing out of a session. It refuses to start when a settings file names a key or another provider.
+- **Bound to Claude Code still:** the files that a setup writes into a repository (`CLAUDE.md`, `.claude/settings.json`, the format of `guard.py`), the plugin with its skills, and the sheet of the phone page.
+
+No second real coding agent has a connector. Codex CLI was read, not tried (2026-12-22). Its documentation gives a sandbox, a list of hosts and a login on a plan. It does not show that the guards hold: it calls its hooks "a useful guardrail, not a complete enforcement boundary", a hook that fails can let the call go on, and it does not say that they run in `codex exec`. It also tells no cost. Look again when that changes.
 
 ## The agents' identity on GitHub
 
@@ -328,15 +340,17 @@ A local page with controls (`pulsar dashboard`) was built first and removed on 2
 
 ```
 .claude-plugin/plugin.json
-bin/pulsar
+bin/pulsar                  # the runner
+pulsar_core/                # its package: install (package.py) and connectors/
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
 scripts/setup.py            # `pulsar setup`: facts, plan, apply, and the gates
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
+tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_package.py, test_connectors.py, test_guard_text.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
+docs/connectors.md
 ```
 
 ## Next

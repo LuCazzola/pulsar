@@ -4,13 +4,25 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## 0.2.0 (unreleased)
 
+**New**
+
+- `pulsar available` tells what is installed and configured on this computer: coding agents, their models and accounts, the timer. What is not ready is named with the one step that repairs it. `--json` is for the control page.
+- `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
+- An agent starts only when its coding agent holds four rules: sandbox, list of hosts, guards, subscription. The refusal names the missing one.
+- [docs/connectors.md](docs/connectors.md): how to connect another coding agent or timer.
+
 **Changed**
 
+- `pulsar set` refuses a model or an effort that the coding agent does not have.
+- A constellation does not start when its coding agent has no login, or cannot make a sandbox. Before, each session failed.
+- A session does not start when a settings file sends it to API billing.
+- The guard no longer asks about text that does not run: a here-document that goes to a file, a commit message, a search pattern. What it cannot tell, it still asks.
 - The runner is `bin/pulsar` and the folder `pulsar_core/`. `pulsar install` replaces both in one step, so a session that runs never sees half an update. The installed path stays the same.
 
 **The update needs**
 
-- `pulsar install`. Nothing changes in your repository's files but the version.
+- `pulsar install`.
+- The new `.skills/pulsar/hooks/guard.py`, which `/pulsar:init` offers.
 
 ## 0.1.11 (2026-12-22)
 
