@@ -14,6 +14,7 @@ Software now holds what only text held before. The first part: who wrote it.
   - A new hook of the runner, `session-guard`, refuses an agent that queues or claims a stranger's issue, or that reads raw comments. When the author cannot be read, it refuses too.
   - An issue assigned to a person is that person's: the agents leave it.
 - A pull request from a fork is never an agent's, whatever its branch is called. Before, a fork with a branch under `agents/pulsar/` passed for one, and the reviewer would have run its code. With the agents' app, the app must also have opened it. The hook refuses to fetch, review or merge a fork's pull request, and `pulsar review <pr>` refuses it too.
+- A session that waits for a background subagent is no longer stopped after 10 minutes. Claude Code stopped it, and pulsar recorded `success` for unfinished work. The session's own `max_minutes` still ends it. When Claude Code stops one all the same, the run is recorded as `cut`, and the next run of that agent goes on with it.
 
 **The update needs**
 

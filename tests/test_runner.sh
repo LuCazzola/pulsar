@@ -170,6 +170,15 @@ out="$(PULSAR_BACKOFF=1 $R restless morning-report --repo demo --hours 1 2>&1)"
 ok "a cut session is resumed, not restarted" 'grep -q -- "--resume" "$TMP/args.first" && grep -q "cut off before it finished" "$TMP/args.first" && [ "$(cat "$TMP/cwd.first")" = "$(cat "$TMP/cwd.limit")" ]'
 ok "restless waits out a failed session" 'echo "$out" | grep -q "only failures: waiting" && echo "$out" | grep -q "pass 2 reporter *success"'
 
+# A session that Claude Code ended while its background task still ran: no success, and taken up again.
+cp "$TMP/bin/claude" "$TMP/bin/claude.before"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; echo "${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-unset}" > "$STUB_OUT/bgwait"\nif [ -e "$STUB_OUT/bg" ]; then rm "$STUB_OUT/bg"; echo "Background tasks still running 10m after the last turn (subagent); stopping them." >&2; fi\necho "{\\"result\\":\\"I will wait for its report\\",\\"is_error\\":false}"\n' > "$TMP/bin/claude"
+touch "$TMP/bg"; out="$($R run demo-builder 2>&1)"; code=$?
+ok "an agent session waits for its background tasks" 'grep -qx 0 "$TMP/bgwait"'
+ok "a session cut while a background task ran is no success" 'echo "$out" | grep -q "demo-builder: cut" && [ "$code" -ne 0 ] && [ -f "$PULSAR_HOME/resume/demo-builder.json" ]'
+out="$($R run demo-builder 2>&1)"
+ok "the next run takes it up again" 'grep -q -- "--resume" "$TMP/args" && echo "$out" | grep -q "demo-builder: success" && [ ! -e "$PULSAR_HOME/resume/demo-builder.json" ]'
+mv "$TMP/bin/claude.before" "$TMP/bin/claude"
 # A fetch that fails once (another fetch holds a ref) is tried again.
 REAL_GIT="$(command -v git)"; printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] && [ -e "$STUB_OUT/fetch-fails" ]; then rm "$STUB_OUT/fetch-fails"; echo "error: cannot lock ref" >&2; exit 1; fi\nexec %s "$@"\n' "$REAL_GIT" > "$TMP/bin/git"; chmod +x "$TMP/bin/git"
 touch "$TMP/fetch-fails"; out="$(PULSAR_FETCH_RETRIES=0 $R sync . 2>&1)"

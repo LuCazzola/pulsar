@@ -62,6 +62,7 @@ KEEP_RUN_DIRS = 3
 SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's notes, and its report
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
 GRACE_MINUTES = 5
+BACKGROUND_CUT = "Background tasks still running"  # Claude Code's line in stderr when it stops them
 LOGIN = "gh"  # beside the working copy, never in it: a session's GitHub login, for as long as it runs
 # Waits after a failed session in restless mode, in seconds: a spent usage limit comes back with time.
 FETCH_RETRIES = [int(s) for s in os.environ.get("PULSAR_FETCH_RETRIES", "2,5").split(",") if s]  # waits, in seconds
@@ -1197,6 +1198,9 @@ def session_env(routine):
     # repository anyone can write the issue text an agent reads, and a connector acts outside
     # the repository's rules. The session that writes the page's sheet keeps its connectors.
     env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+    # Claude Code stops the background tasks of a print session 10 minutes after its last turn: a
+    # session that waits for a subagent would end in the middle. Every caller has its own limit.
+    env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
     with_account(env, routine["repo"])
     # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
     # after it, so each role can hold a token with only the permissions that role needs. With
@@ -1454,7 +1458,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
 
     def finish(outcome, **extra):
         meta.update(outcome=outcome, ended=dt.datetime.now().isoformat(timespec="seconds"), **extra)
-        if outcome in ("error", "timeout") and work.is_dir() and not extra.pop("lost", False):
+        if outcome in ("error", "timeout", "cut") and work.is_dir() and not extra.pop("lost", False):
             resume_file.parent.mkdir(parents=True, exist_ok=True)
             resume_file.write_text(json.dumps({"work": str(work), "session_id": session_id,
                                                "attempts": (resume["attempts"] + 1 if resume else 0)}))
@@ -1578,6 +1582,12 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     report = report_file.read_text().strip() if report_file.is_file() else ""
     report = report or (out.get("result") or "").strip()
     (run_dir / "report.md").write_text(report + "\n")
+    # Claude Code ended the session while its background task still ran. It reports no error, but
+    # the task is not done: the next run of this agent takes the same conversation up again.
+    if not failed and BACKGROUND_CUT in (run_dir / "stderr.log").read_text(errors="replace"):
+        return finish("cut", exit_code=result.returncode, session_id=out.get("session_id") or session_id,
+                      cost_usd=out.get("total_cost_usd"),
+                      summary="cut: Claude Code stopped a background task the session waited for; the next run goes on with it")
     # A session that could not work says so in its first line (`blocked: <why>`). It is not a
     # success: nothing was done, and the reason is something a person or another issue removes.
     blocked = not failed and report.lower().startswith("blocked:")
@@ -3060,7 +3070,11 @@ def cmd_verify(args):
         command = ["claude", "-p", prompt, "--permission-mode", "auto", "--permission-prompts", "none",
                    "--output-format", "json", "--model", "haiku", "--settings", json.dumps(session_settings(config, work))]
         print(f"running {len(commands)} check(s) in the sandbox of a run; a slow check takes its time", flush=True)
-        result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        limit = len(commands) * int(env["BASH_MAX_TIMEOUT_MS"]) // 1000 + 600
+        try:
+            result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            die(f"the checks did not end in {limit // 60} minutes")
         try:
             answer = json.loads(result.stdout).get("result") or ""
         except ValueError:
