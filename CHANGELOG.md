@@ -2,7 +2,9 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## Unreleased
+## 0.1.8 (2026-12-22)
+
+The Claude account of the agents, chosen once for each repository.
 
 **Fixed**
 
