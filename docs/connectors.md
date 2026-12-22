@@ -1,6 +1,6 @@
 # How to write a connector
 
-A connector is one Python file in `pulsar_core/connectors/`. It is the only place that knows a coding agent or a system's timer. The runner finds the file by itself: no list to change.
+A connector is one Python file in `pulsar_core/connectors/`. It is the only place that knows a coding agent or a system's timer. The runner finds the file by itself: **no list to change, and no change in the core.** A test fails when the core, the bridge or the page names a coding agent.
 
 Shipped today: `claude_code.py` (Claude Code) and `systemd.py` (Linux).
 
@@ -14,7 +14,7 @@ Shipped today: `claude_code.py` (Claude Code) and `systemd.py` (Linux).
 |---|---|
 | `sandbox` | Commands run in a sandbox that hides and write-protects the paths of the `Policy`. No sandbox means no session. |
 | `network` | Commands reach the listed hosts only. |
-| `guards` | Each guard of the `Policy` runs before the tool call, and its refusal stops the call. A guard that does not run stops it too. |
+| `guards` | Each guard of the `Policy` runs before the tool call, and its refusal stops the call. A guard that breaks, or that is gone, stops it too. |
 | `subscription` | The session runs on the person's plan. No key for API billing reaches it. |
 
 An agent whose connector lacks one of these does not start. The runner names the missing one. There is no weaker mode.
@@ -36,8 +36,23 @@ Make a subclass of `Timer`. Schedules stay in the form that the files use today,
 ## Test it
 
 1. Add a stand-in for the program, as `tests/fake_agent_program.py` does it.
-2. Add a class with `Conformance` in `tests/test_connectors.py`. `tests/fake_agent.py` is a complete example that passes.
-3. Run `python3 tests/test_connectors.py`.
+2. Add a class with `Conformance` in `tests/test_connectors.py`. It gives `id`, the name of the billing key, the text of the usage limit, `log_in`, `log_out`, `sandbox_on` and `hosts`. `FakeAgent` there is an example of 20 lines.
+3. Run `python3 tests/test_connectors.py`. `test_rule_sandbox`, `test_rule_network`, `test_rule_guards` and `test_rule_subscription` hold the four guarantees. A connector that ships with no such class fails the tests.
 4. Run a real session: `pulsar verify` in a repository, then one pass. Only after that, say that pulsar supports it.
 
-A repository's own guard hook (`templates/pulsar/hooks/guard.py`) is written for Claude Code's format. Another agent needs a way to call it, and `repository_guard` to check that it is there.
+`tests/fake_agent.py` is a whole connector for an agent that does not exist. The tests copy it into the folder, and it runs a planner, a builder and a reviewer with no Claude Code on the computer.
+
+## What works with Claude Code only
+
+A second coding agent runs constellations today. These parts still need work for it:
+
+| Part | Where | Without it |
+|---|---|---|
+| The skills (`/pulsar:init`, `/pulsar:milestone`, …) | `skills/` | The commands do the work: `pulsar setup`, `pulsar page`, `pulsar milestone`. |
+| The plugin's own hooks | `hooks/hooks.json` | No question before `pulsar setup apply` in a session, no note about an old runner. |
+| The repository's guard, in the format of Claude Code's hooks | `templates/pulsar/hooks/guard.py` | It holds the roles, so an agent of another kind needs a way to call it. `repository_guard` must check that it is there. |
+| The settings that load that guard | `templates/claude/settings.json` | As above. |
+| The section for the model | `CLAUDE.md` in the repository | The rules reach an agent through its prompt too. |
+| `pulsar setup` | `scripts/setup.py` writes those files and asks for the default agent's login | Set the repository up with Claude Code, then `pulsar set <constellation>.<agent>.harness`. |
+| The old phone page and its sheet | `write_sheet` | Use the control page. |
+| Notices | `notify` | A connector can give its own. Without one, only the page tells. |
