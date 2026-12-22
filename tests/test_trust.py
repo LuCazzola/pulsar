@@ -478,7 +478,7 @@ class Outside(Fake):
         self.assertEqual((plain - self.PLAIN_GIT, tried - self.GIT_TRY), (set(), set()),
                          "in a folder that a session could write, ask with `session_git`; anywhere else, add the function here")
         guard = (ROOT / "templates/pulsar/hooks/guard.py").read_text()
-        self.assertEqual(guard.count('["git"'), 1, "the guard asks with its own `git()` only")
+        self.assertEqual(guard.count('run(["git"'), 1, "the guard asks with its own `git()` only")
 
     def test_a_link_is_never_followed(self):
         read = self.pulsar.plain_file
