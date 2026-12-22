@@ -1,0 +1,182 @@
+// What the page knows about the data, without the page: reading the state, requests, times and words.
+export const VERSION = 1;
+export const HOLD = 5e3, SILENT = 3 * 60e3, OLD = 20 * 60e3, ENDED = 24 * 36e5;
+
+// --- Reading state.json. It is data from outside: each field gets its type, and nothing else passes.
+// Control and direction characters go too: they can make a text read as another one.
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const str = (v, max = 2000) => typeof v === 'string' ? v.replace(HIDDEN, '').slice(0, max) : typeof v === 'number' ? String(v) : '';
+const num = (v, d = 0) => typeof v === 'number' && Number.isFinite(v) ? v : d;
+const list = (v, f) => (Array.isArray(v) ? v : []).slice(0, 500).map(f);
+const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const strs = v => list(v, x => str(x)).filter(Boolean);
+const some = v => v && typeof v === 'object';
+
+// A file's name is its hash and one of these endings. The type comes from the ending, never from the answer: no SVG, no HTML.
+export const TYPES = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm'};
+const kindOf = name => { const m = /^[0-9a-f]{64}\.(\w+)$/.exec(name); return m && Object.hasOwn(TYPES, m[1]) ? TYPES[m[1]].split('/')[0] : ''; };
+
+// A picture, two pictures, a video or numbers. What does not fit its kind is left out.
+function media(m) {
+  m = obj(m);
+  const file = (name, kind) => kindOf(str(name)) === kind ? str(name) : '', alt = str(m.alt) || 'Made by an agent';
+  if (m.kind === 'video' && file(m.file, 'video')) return {kind: 'video', alt, file: m.file};
+  if (m.kind === 'image' && file(m.file, 'image')) return {kind: 'image', alt, file: m.file};
+  if (m.kind === 'compare' && file(m.before, 'image') && file(m.after, 'image')) return {kind: 'compare', alt, before: m.before, after: m.after};
+  const c = obj(m.chart), series = (Array.isArray(c.series) ? c.series : []).slice(0, 12).map(s => (s = obj(s), {name: str(s.name), main: s.main === true,
+    values: (Array.isArray(s.values) ? s.values : []).slice(0, 2000).map(v => num(v, null))})).filter(s => s.values.some(v => v != null));
+  if (m.kind === 'chart' && ['line', 'bar'].includes(c.type) && series.length) return {kind: 'chart', alt, chart: {type: c.type, unit: str(c.unit), x: (Array.isArray(c.x) ? c.x : []).slice(0, 2000).map(x => str(x)), series}};
+  return null;
+}
+
+const ask = a => {
+  a = obj(a);
+  // An option is a text with its effect. An older runner sends the text alone.
+  const options = list(a.options, o => some(o) ? {text: str(o.text), effect: str(o.effect)} : {text: str(o), effect: ''}).filter(o => o.text || o.effect), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
+  return {id: str(a.id), kind: kind === 'choice' && !options.length ? 'text' : kind, title: str(a.title), why: str(a.why), context: strs(a.context), media: media(a.media), options,
+    best: Number.isInteger(a.best) ? a.best : null, url: str(a.url), asked: str(a.asked), head: str(a.head)};
+};
+
+export function read(raw) {
+  raw = obj(raw);
+  if (raw.v !== VERSION) throw Object.assign(new Error('version'), {kind: 'version'});
+  const ready = obj(raw.available);
+  return {
+    written: str(raw.written), repo: str(raw.repo), runner: str(raw.runner), paused: raw.paused === true,
+    agents: list(ready.agents, a => (a = obj(a), {id: str(a.id), name: str(a.name) || str(a.id), ready: a.ready === true, why_not: str(a.why_not),
+      models: list(a.models, m => (m = obj(m), {id: str(m.id), name: str(m.name) || str(m.id)})), efforts: strs(a.efforts)})),
+    asks: list(raw.asks, ask).filter(a => a.id),
+    constellations: list(raw.constellations, c => {
+      c = obj(c);
+      const r = c.running;
+      return {id: str(c.id), does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
+        next: str(c.next), loop: strs(c.loop),
+        agents: list(c.agents, a => (a = obj(a), {id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
+          methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
+        running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: str(r.url), restless_until: str(r.restless_until), stopping: r.stopping === true} : null};
+    }).filter(c => c.id),
+    milestones: list(raw.milestones, m => (m = obj(m), {number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
+      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), url: str(m.url)})),
+    tasks: list(raw.tasks, t => (t = obj(t), {number: num(t.number), title: str(t.title), state: str(t.state), url: str(t.url)})),
+    merged: list(raw.merged, t => (t = obj(t), {number: num(t.number), title: str(t.title), when: str(t.when), url: str(t.url)})),
+    runs: list(raw.runs, r => (r = obj(r), {constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
+      cost: num(r.cost_usd), sessions: list(r.sessions, s => (s = obj(s), {agent: str(s.agent), line: str(s.line), cost: num(s.cost_usd)}))})),
+    talks: list(raw.talks, t => {
+      t = obj(t);
+      const d = t.draft;
+      return {id: str(t.id), about: str(t.about), wish: str(t.wish), status: str(t.status), count: num(t.count), ask: some(t.ask) ? ask(t.ask) : null, why: str(t.why),
+        draft: some(d) ? {short: str(d.short), plain: str(d.plain), done_when: strs(d.done_when), due: str(d.due, 10), tasks: num(d.tasks)} : null};
+    }).filter(t => t.id),
+    // Null: this runner writes no report. An empty list: nothing ran.
+    report: !Array.isArray(raw.report) ? null : list(raw.report, p => (p = obj(p), {constellation: str(p.constellation), line: str(p.line),
+      items: list(p.items, i => (i = obj(i), {id: str(i.id), title: str(i.title), text: str(i.text), state: str(i.state), number: num(i.number), url: str(i.url), media: media(i.media),
+        say: list(i.say, s => (s = obj(s), {who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
+    results: list(raw.results, r => (r = obj(r), {id: str(r.id), ok: r.ok === true, text: str(r.text)})),
+  };
+}
+
+// --- Requests. `phase`: held (Undo is possible), sending, sent, silent (no answer), unsent (did not reach GitHub), failed (refused).
+export const request = (what, keys = {}, now = Date.now()) => ({v: VERSION, id: crypto.randomUUID(), made: new Date(now).toISOString(), do: what, ...keys});
+
+// Two requests about the same thing have one slot: the later one takes the place of one that still waits.
+export const slot = b => [b.do === 'resume' ? 'pause' : b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
+
+const answered = (state, p) => {
+  const b = p.body, t = state.talks.find(x => x.id === b.talk);
+  if (b.do === 'talk-start') return !!t;
+  if (b.do === 'talk-answer') return !t || t.count > b.count || t.status === 'thinking';
+  return false;
+};
+
+// Takes each request to its next phase. Returns what is over, with its result.
+export function settle(state, waiting, now = Date.now()) {
+  const over = [];
+  const left = waiting.filter(p => {
+    const r = state && state.results.find(x => x.id === p.body.id);
+    if (r && p.phase !== 'failed') {
+      if (r.ok) { over.push({...p, text: r.text}); return false; }
+      p.phase = 'failed'; p.text = r.text; return true;
+    }
+    if (state && ['sent', 'silent'].includes(p.phase) && answered(state, p)) return false;
+    if (p.phase === 'sent' && now - p.at > SILENT) p.phase = 'silent';
+    return !(p.phase === 'silent' && now - p.at > ENDED);
+  });
+  return {left, over};
+}
+
+// The state as it will be: each request that is on its way already shows its effect.
+export function ahead(state, waiting) {
+  const s = structuredClone(state);
+  for (const p of waiting) {
+    if (p.phase === 'failed') continue;
+    const b = p.body, c = s.constellations.find(x => x.id === b.constellation), t = s.talks.find(x => x.id === b.talk);
+    if (b.do === 'pause' || b.do === 'resume') s.paused = b.do === 'pause';
+    if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
+    if (b.do === 'milestone-due') s.milestones.filter(m => m.number === b.number).forEach(m => { m.due = b.due; });
+    if (b.do === 'set' && c) {
+      const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
+      if (to) to[b.key] = b.value;
+      if (to && b.key === 'harness') {
+        const h = s.agents.find(x => x.id === b.value);
+        if (h && !h.models.some(m => m.id === to.model)) to.model = h.models[0]?.id ?? '';
+        if (h && !h.efforts.includes(to.effort)) to.effort = h.efforts[0] ?? '';
+      }
+    }
+    if (b.do === 'run-once' && c) c.soon = 'Starts soon';
+    if (b.do === 'restless' && c) c.soon = `Restless for ${hours(b.hours)}, from now`;
+    if (b.do === 'stop' && c?.running) c.running.stopping = true;
+    if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
+    if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
+    if (b.do === 'ask-about') (s.report ?? []).flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
+    if (b.do === 'talk-create' || b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
+  }
+  return s;
+}
+
+// --- Times.
+export const DAYS = [['', 'Every day'], ['Mon..Fri', 'Weekdays'], ['Sun', 'Sundays']];
+const LONG = {Mon: 'Mondays', Tue: 'Tuesdays', Wed: 'Wednesdays', Thu: 'Thursdays', Fri: 'Fridays', Sat: 'Saturdays', Sun: 'Sundays'};
+
+// A schedule of the form "<days> *-*-* 22:30:00". Others are possible, and are null here.
+export function schedule(text) {
+  const m = /^(?:((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:(?:\.\.|,)(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun))*) +)?(?:\*-\*-\* +)?([01]?\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(text.trim());
+  return m && {days: m[1] || '', time: `${m[2].padStart(2, '0')}:${m[3]}`};
+}
+export const timer = (days, time) => `${days ? days + ' ' : ''}*-*-* ${time}:00`;
+export const dayname = d => DAYS.find(x => x[0] === d)?.[1] ?? LONG[d] ?? d.replaceAll('..', ' to ').replaceAll(',', ', ');
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const two = n => String(n).padStart(2, '0');
+export function moment(iso) {
+  const d = new Date(iso);
+  return iso && !isNaN(d) ? `${d.getDate()} ${MONTHS[d.getMonth()]}, ${two(d.getHours())}:${two(d.getMinutes())}` : '';
+}
+export function date(day) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(day);
+  return m && MONTHS[m[2] - 1] ? `${+m[3]} ${MONTHS[m[2] - 1]}` : '';
+}
+export const goodDate = v => /^20[2-9]\d-\d\d-\d\d$/.test(v);
+
+export function ago(iso, now = Date.now()) {
+  const min = Math.floor((now - Date.parse(iso)) / 6e4), say = (n, w) => `${n} ${w}${n === 1 ? '' : 's'} ago`;
+  if (isNaN(min)) return 'a long time ago';
+  return min < 1 ? 'just now' : min < 60 ? say(min, 'minute') : min < 2880 ? say(Math.floor(min / 60), 'hour') : say(Math.floor(min / 1440), 'day');
+}
+export const isOld = (iso, now = Date.now()) => !(now - Date.parse(iso) <= OLD);
+
+// Where the schedule's clock is, when it is not the clock of the person who reads.
+export function place(zone, here = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  if (!zone || zone === here) return '';
+  const at = z => new Date().toLocaleString('en-GB', {timeZone: z});
+  try { return at(zone) === at(here) ? '' : ` (${zone.split('/').pop().replaceAll('_', ' ')})`; } catch { return ''; }
+}
+
+// --- Words.
+export const second = at => `${at.toFixed(1)} s`;
+const moments = at => at == null ? '' : `At ${second(at)}: `;
+export const cap = s => s && s[0].toUpperCase() + s.slice(1);
+export const hours = n => `${n} hour${n === 1 ? '' : 's'}`;
+const COUNT = ['Nothing', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+export const headline = n => `${COUNT[n] ?? n} ${n === 0 ? 'needs' : n === 1 ? 'thing needs' : 'things need'} you`;
+export const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+export const short = repo => repo.split('/').pop();

@@ -1,0 +1,80 @@
+// The one way out: GitHub's API, for the one small repository where the page and the computer meet.
+export const API = 'https://api.github.com';
+export const STATE_REPO = 'pulsar-state';
+export const NEW_TOKEN = 'https://github.com/settings/personal-access-tokens/new?name=Pulsar+page&description=For+the+Pulsar+control+page.+Choose+only+pulsar-state.&expires_in=366&contents=write';
+export const TOKENS = 'https://github.com/settings/personal-access-tokens';
+
+// `kind`: offline, token (wrong or ended), missing (no such repository for this token), readonly, limit, github (anything else).
+export class Problem extends Error {
+  constructor(kind, wait = 0) { super(kind); this.kind = kind; this.wait = wait; }
+}
+
+const base64 = text => btoa(Array.from(new TextEncoder().encode(text), b => String.fromCharCode(b)).join(''));
+const pause = ms => new Promise(done => setTimeout(done, ms));
+
+export async function connect(token) {
+  async function call(path, {method = 'GET', etag, raw, body, last} = {}) {
+    let r;
+    try {
+      r = await fetch(API + path, {
+        method, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: !!last,
+        headers: {Authorization: `Bearer ${token}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
+          ...(etag && {'If-None-Match': etag})},
+      });
+    } catch { throw new Problem('offline'); }
+    if (r.status === 401) throw new Problem('token');
+    if (r.status === 429 || (r.status === 403 && (r.headers.get('retry-after') || r.headers.get('x-ratelimit-remaining') === '0'))) {
+      const until = r.headers.get('retry-after') * 1e3 || r.headers.get('x-ratelimit-reset') * 1e3 - Date.now();
+      throw new Problem('limit', Math.min(Math.max(until || 0, 6e4), 36e5));
+    }
+    return r;
+  }
+  const json = async r => { try { return await r.json(); } catch { throw new Problem('github'); } };
+
+  const who = await call('/user');
+  if (!who.ok) throw new Problem(who.status === 403 ? 'token' : 'github');
+  const me = String((await json(who)).login), home = `/repos/${encodeURIComponent(me)}/${STATE_REPO}`;
+  const file = path => `${home}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+  return {
+    me,
+    // The projects: each folder of the state repository that holds a state.json.
+    async projects() {
+      const r = await call(`${home}/git/trees/main?recursive=1`);
+      if (r.status === 403) throw new Problem('missing');
+      if (r.status === 404 || r.status === 409) {
+        // The repository can be there and still be empty.
+        if (!(await call(home)).ok) throw new Problem('missing');
+        return [];
+      }
+      if (!r.ok) throw new Problem('github');
+      const tree = (await json(r)).tree;
+      return (Array.isArray(tree) ? tree : []).map(x => /^([\w-]+\/(?!\.+\/)[\w.-]+)\/state\.json$/.exec(x?.path)?.[1]).filter(Boolean).sort();
+    },
+    // The state, or null when it is as before.
+    async read(repo, etag) {
+      const r = await call(file(`${repo}/state.json`) + '?ref=main', {etag, raw: true});
+      if (r.status === 304) return null;
+      if (r.status === 404 || r.status === 403) throw new Problem('missing');
+      if (!r.ok) throw new Problem('github');
+      return {etag: r.headers.get('etag'), raw: await json(r)};
+    },
+    // A picture or a video. Its name has passed `read` in logic.js.
+    async media(repo, name) {
+      const r = await call(file(`${repo}/media/${name}`) + '?ref=main', {raw: true});
+      if (!r.ok) throw new Problem('missing');
+      return r.blob();
+    },
+    // One new file in one commit. The same request can be sent again: its name is its id, and the computer runs an id once.
+    async send(repo, body, last) {
+      const path = file(`${repo}/requests/${body.id}.json`);
+      for (let turn = 0; ; turn++) {
+        const r = await call(path, {method: 'PUT', last, body: {message: 'request', branch: 'main', content: base64(JSON.stringify(body))}});
+        if (r.ok) return;
+        if (r.status === 409 && turn < 5) { await pause(300 * 2 ** turn * (1 + Math.random())); continue; }
+        if (r.status === 422 && (await call(path + '?ref=main')).ok) return;
+        throw new Problem(r.status === 403 || r.status === 404 ? 'readonly' : 'github');
+      }
+    },
+  };
+}
