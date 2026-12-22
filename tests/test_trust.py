@@ -723,6 +723,46 @@ class Status(Installed):
         self.assertNotIn("config.toml", out.stdout)
         self.assertNotIn("#5", out.stdout, "a fork's pull request is no setting of ours")
 
+    def test_a_setting_of_this_machine_goes_over_the_repositorys(self):
+        done = self.tool("set", "builder.model", "opus")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.tool("set", "nightly.enabled", "off")
+        self.tool("set", "builder.max_tasks", "1")
+        self.assertEqual(self.tool("set").stdout, 'builder.max_tasks = 1\nbuilder.model = "opus"\nnightly.enabled = false\n')
+        now = self.pulsar.load_routine("demo-builder")
+        self.assertEqual((now["model"], now["max_tasks"], now["effort"]), ("opus", 1, "high"))
+        self.assertFalse(self.pulsar.load_routine("demo-nightly")["enabled"])
+        self.assertIn('builder.model: "opus" (the repository: "sonnet")', self.tool("status", "demo").stdout)
+        self.tool("enable", "demo-nightly")
+        self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
+        self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"], "enable is not undone by the file")
+        self.tool("set", "builder.model", "--unset")
+        self.assertEqual(self.pulsar.load_routine("demo-builder")["model"], "sonnet")
+
+    def test_this_machine_cannot_loosen_a_rule(self):
+        path = Path(self.env["PULSAR_CONFIG"]) / "demo.toml"
+        self.addCleanup(path.unlink, missing_ok=True)
+        for args, word in ((("builder.can", "review"), "`can` cannot be set"), (("nightly.target", "main"), "`target` cannot be set"),
+                           (("builder.effort", "huge"), "`effort` is one of"), (("nightly.schedule", "sometimes"), "not a systemd calendar"),
+                           (("builder.max_tasks", "0"), "1 or more"), (("other.model", "opus"), "is no agent or constellation")):
+            done = self.tool("set", *args)
+            self.assertNotEqual(done.returncode, 0, args)
+            self.assertIn(word, done.stderr)
+            self.assertFalse(path.exists() and args[1] in path.read_text(), args)
+        self.assertIn("the owner's", self.tool("set", "builder.model", "opus", PULSAR_CAN="code").stderr)
+        for text in ('[review]\nscope = "all"', '[trust]\npeople = ["mallory"]', '[sandbox]\nbash_sandbox = false', '[agents.builder]\ncan = "plan"'):
+            path.write_text(text)
+            with self.assertRaises(SystemExit) as stop:
+                self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
+            self.assertIn("cannot be set on one machine", str(stop.exception.code))
+
+    def test_a_line_is_changed_and_the_others_stay(self):
+        edit = self.pulsar.edit_toml
+        text = '# mine\n[agents.builder]\nmodel = "opus" # try\neffort = "low"\n\n[agents.planner]\nmodel = "haiku"\n'
+        self.assertEqual(edit(text, "agents.builder", "model", "sonnet"), text.replace('"opus" # try', '"sonnet"'))
+        self.assertEqual(edit(text, "agents.planner", "model", None), text.replace('model = "haiku"\n', ""))
+        self.assertIn('[agents.reviewer]\nmodel = "opus"\n', edit(text, "agents.reviewer", "model", "opus"))
+
     def test_a_run_blocked_in_its_first_pass_is_told_once(self):
         told, p = [], self.pulsar
         for name, stand_in in (("do_run", lambda step, **k: {"outcome": "blocked", "summary": "blocked: no login"}), ("notify", lambda *a: told.append(a[1])),

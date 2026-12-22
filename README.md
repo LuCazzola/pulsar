@@ -255,6 +255,10 @@ that folder is not on your PATH, it prints the full path to use instead.
 <td>Writes a milestone, and refuses one with a gap. <code>edit &lt;number&gt; &lt;file&gt;</code> changes one, <code>--check</code> only says what is missing. <code>/pulsar:milestone</code> uses it</td>
 </tr>
 <tr>
+<td><code>pulsar set &lt;name&gt;.&lt;key&gt; &lt;value&gt;</code></td>
+<td>Changes a setting on this machine only, with no pull request: <code>pulsar set builder.model opus</code>, <code>pulsar set nightly.schedule "Mon..Fri 02:00"</code>. <code>--unset</code> returns to the repository's value, and no argument lists them. An agent has <code>model</code>, <code>effort</code>, <code>max_minutes</code>, <code>max_tasks</code>; a constellation has <code>schedule</code>, <code>enabled</code>, <code>max_rounds</code>, <code>runs</code>, <code>prefer</code></td>
+</tr>
+<tr>
 <td><code>pulsar status</code></td>
 <td>The settings the agents run with now, and the settings that wait in an open pull request</td>
 </tr>

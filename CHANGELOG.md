@@ -10,6 +10,10 @@ Software now holds what only text held before: who wrote a text, what a pull req
 
 - `pulsar milestone create|edit <file>` writes a milestone. It refuses one with no outcome, no "Done when" or no scope, and names each gap. The due date goes out at noon, so GitHub keeps the day.
 - `pulsar verify` ends with a real, short session that tests the GitHub login inside the sandbox: `gh` reads the repository, and `git` may push (a dry run). `pulsar verify --login` runs that test alone. `pulsar doctor` starts no session and says that the login is not tested. Faults like the one of 0.1.2 to 0.1.8 now show before a run.
+- `pulsar set builder.model opus` changes a setting on your machine only, with no pull request. It is kept in `~/.config/pulsar/<repo>.toml`.
+  - An agent has `model`, `effort`, `max_minutes` and `max_tasks`. A constellation has `schedule`, `enabled`, `max_rounds`, `runs` and `prefer`.
+  - The repository's values stay the defaults, and nothing is moved for you.
+  - A safety rule cannot be set there: review, protected paths, the sandbox and the trusted people stay in the repository.
 - `pulsar status` shows the settings in use, and each setting that waits in an open pull request. A setting on a branch does nothing until the merge.
 - With `[notify] push`, you get a notification when a run is blocked in its first pass, such as by a login that fails.
 - `/pulsar:milestone` asks one short question in each message, with a recommended answer. It uses the question dialog when the session has it. Before, it sent every question at once.

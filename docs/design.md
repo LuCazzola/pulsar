@@ -157,6 +157,10 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 
 `writing_faults()` in `bin/pulsar` counts what WRITING.md can count, with the standard library alone. Clear is not something it can measure, and WRITING.md says so. Two places use it. The session guard sends back a pull request, a question (`pulsar record --ask`, `set_state.py ... ready-for-human --comment`) and the report, twice at most: style never stops work. The plugin's `Stop` hook (`hooks/writing.py`) looks at an answer only when the last skill or command of the session is pulsar's. It asks for one rewrite when three sentences are too long, or the message is, or it holds two questions. `stop_hook_active` ends it there, so it cannot loop.
 
+## Settings of one machine
+
+`~/.config/pulsar/<repo>.toml` holds what one person tunes often: model, effort, limits of a session, schedule, on or off, rounds. Such a change went through a pull request and a merge before, only to try another model. `apply_local()` puts it over the repository's values at each sync, and keeps the repository's value beside it. `LOCAL_KEYS` is a list of what is allowed, not of what is refused, so a new safety rule in the repository is never open here by accident. An unknown key stops the sync with a message. The folder is outside every sandbox's reach, and `pulsar set` refuses an agent session.
+
 ## The disk
 
 An agent can fill a disk with copies and their environments. `[limits] free_gb` stops a start, and in a session half of it stops every command that writes more, so the agent deletes what it made and goes on. The session is not killed: that would lose work. `run_gb` does the same for one run, measured every two minutes, so one long command can pass it. After a run, `drop_big_folders()` deletes only folders that git ignores, over 200 MB, and only when each repository inside has everything pushed. Copies outside the run's folder, in `/tmp`, are not measured; the floor still counts them.
