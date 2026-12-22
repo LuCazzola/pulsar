@@ -9,7 +9,7 @@ import re
 import sys
 import time
 
-from . import core, inbox, show, site, state, talks, trouble
+from . import core, inbox, show, signin, site, state, talks, trouble
 from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, page_on, page_setup, setup_file
 
 ALIVE_SECONDS = 8 * 60       # state.json is written again after this time, changed or not: the page shows the last sign of life
@@ -383,20 +383,21 @@ def cmd_page(args):
     step(bool(full_of(url)), f"{repo} runs with pulsar here", "" if url else "run `pulsar setup` in the repository first")
     try:
         full = connect(args, repo, url, now)
-        if args.address is None:
+        if args.site or now.get("site"):
             give_address(args, core.base_clone(repo, url), full.split("/")[0])
     except (*FAULTS[:-1], core.AppError) as error:
         step(False, "the control page", why_of(error))
     say_once_what_is_double(repo)
-    address = page_setup().get("address")
-    if not address:
-        print("\nThe page has no address yet. It needs one that holds nothing else, because another page there could read its token.\n"
-              f"1. Make a free organization on GitHub, for the page alone: {site.new_org_page()}\n"
-              "2. Run `pulsar page --site <its name>`. Pulsar does the rest.\n"
-              "Or host the folder "
-              f"{site.web()} yourself (docs/control-page.md), then run `pulsar page --address https://<where it is>`")
-    print(f"\n{'The page: ' + address if address else 'After that'}\nOne step is yours there: tap \"Open GitHub\", choose \"Only select repositories\" "
-          f"and then {full} alone, and paste the token in the page.")
+    address = page_setup().get("address") or signin.PAGE
+    print(f"\nThe page: {address}")
+    if not a_person():
+        print("Sign your phone in: run `pulsar page` in a terminal.")
+        return
+    try:
+        ends = signin.sign_in(full, address, page_setup().get("sign_in_ends", ""))
+    except BoxError as error:
+        step(False, "the sign-in", why_of(error))
+    write_setup({**page_setup(), "sign_in_ends": ends})
 
 
 def connect(args, repo, url, now):
@@ -544,7 +545,7 @@ def doctor_lines(repo, url):
             out.append((not site.problem(org), "nothing else is at the page's address", site.problem(org)))
         except BoxError as error:
             out.append((False, "nothing else is at the page's address", f"not known: {error}"))
-    out.append((True if address else None, "the page's address", address or "not set: `pulsar page` gives it one"))
+    out.append((True, "the page's address", address or signin.PAGE))
     return out
 
 
