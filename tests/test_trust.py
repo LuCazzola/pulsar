@@ -559,6 +559,16 @@ class Session(Fake):
         self.session(app="")
         self.refuses("pulsar record", say.format("done"), "gh issue comment 5 --body done")
         self.passes(say.format("**builder** · now · 01:00 done"))
+        # A header line somewhere in the command is not at the start of the comment, where `is_record` looks.
+        late = "Yes, take the package. (**builder** · said so)"
+        (self.work / "late.md").write_text(late)
+        (self.work / "late.json").write_text(json.dumps({"body": late}))
+        (self.work / "good.json").write_text(json.dumps({"body": "**builder** · now · 01:00 done"}))
+        post = "gh api repos/acme/demo/issues/5/comments"
+        self.refuses("pulsar record", say.format(late), f"{post} -F body=@late.md", f"{post} --input late.json", f"{post} --input gone.json",
+                     f"gh issue comment 5 --body '{late}'", "gh issue comment 5 -F late.md", f"echo '**builder** · x' && {say.format('yes')}",
+                     f"{post} -f 'title=**builder** · x' -f body=yes")
+        self.passes(f"{post} --input good.json", "gh pr comment 5 --body '**builder** · now · 01:00 done'")
 
     def test_record_writes_the_comment_from_its_fields(self):
         done = self.show("record", "5", "--done", "added the flag", "--left", "the docs")
@@ -944,6 +954,18 @@ class Merges(Installed):
         self.assertFalse(self.merged()[0])
         self.approved(**{f"{R}/commits/{SHA}/check-runs": {"status": 500, "message": "boom"}})
         self.assertFalse(self.merged()[0])
+        good = {"status": "completed", "conclusion": "success"}
+        self.approved(runs=[good] * 100, **{f"{R}/commits/{SHA}/check-runs?page=2": {"check_runs": [dict(good, conclusion="failure")]}})
+        self.assertFalse(self.merged()[0], "the failed one is on the second page")
+
+    def test_a_commit_without_checks_waits_where_the_ci_runs_them(self):
+        self.approved(**{f"{R}/commits/{SHA}/check-runs": {"check_runs": [{"status": "completed", "conclusion": "skipped"}]}})
+        self.assertTrue(self.merged()[0])
+        (self.fake / "log").write_text("")
+        self.config(self.CONFIG + "[ci]\nruns_checks = true\n")
+        done, said = self.merged()
+        self.assertFalse(done)
+        self.assertIn("no check ran", said)
 
     def test_what_the_owner_merges_stays_open(self):
         self.approved()

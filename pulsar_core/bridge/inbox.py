@@ -302,26 +302,14 @@ class Actions:
         return "The planner takes it when you resume pulsar." if core.pause_flag(self.repo).exists() else "The planner takes it in a few minutes."
 
     def merge(self, n, value):
-        """Approve and merge the agents' collection pull request, at the commit the person saw."""
-        if value == "no":
-            declined = state.folder(self.repo) / "declined.json"
-            pull = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/pulls/{n}")
-            state.save(declined, {**state.load(declined, {}), n: pull["head"]["sha"]})
-            return f"#{n} stays open. Pulsar asks again when it has new work."
-        if not re.fullmatch(r"[0-9a-f]{40}", value):
-            raise No("This question takes a commit or no.")
-        core.base_clone(self.repo, self.url)
-        listed = next((p for p in state.collection_pulls(self.base(), self.policy) if p["number"] == int(n)), None)
-        if not listed:
-            raise No(f"#{n} is not an open pull request of the agents' work into the default branch.")
-        if listed["head"]["sha"] != value:
-            raise No(f"#{n} has new commits since the page showed it, so nothing was merged. Look at it again.")
-        checks = core.review_of(self.base(), value)[1]
-        if checks != "success":
-            raise No(f"The checks of #{n} {'did not pass' if checks == 'failure' else 'still run'}, so nothing was merged.")
-        core.approve_pull(self.base(), int(n), value, f"Approved by {self.login} on pulsar's control page")
-        core.gh(self.base(), f"repos/{{owner}}/{{repo}}/pulls/{n}/merge", "PUT", {"merge_method": "merge", "sha": value})
-        return f"#{n} is merged."
+        """A no is kept until there is new work. A yes is never taken from the page: what reaches the
+        default branch is merged by the person, on GitHub, with the person's own login there."""
+        if value != "no":
+            raise No(f"Pulsar never merges into the default branch. Open #{n} on GitHub and merge it there.")
+        declined = state.folder(self.repo) / "declined.json"
+        pull = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/pulls/{n}")
+        state.save(declined, {**state.load(declined, {}), n: pull["head"]["sha"]})
+        return f"#{n} stays open. Pulsar asks again when it has new work."
 
     def talk_start(self, given):
         return talks.start(self.repo, given["talk"], str(given["about"]), given["wish"].strip())

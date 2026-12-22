@@ -66,7 +66,7 @@ class PageToComputer(T.Talks):
         page.press("Sign in")
         return page
 
-    def answered(self, page, sent):
+    def answered(self, page, sent, ok=True):
         """The page's request reaches GitHub, the computer looks, and the page shows the outcome."""
         for _ in range(200):
             page.js("1")
@@ -76,7 +76,7 @@ class PageToComputer(T.Talks):
         else:
             self.fail("the page sent nothing: " + page.text())
         self.look()
-        self.assertEqual(self.state()["results"][-1]["ok"], True, self.state()["results"][-1])
+        self.assertEqual(self.state()["results"][-1]["ok"], ok, self.state()["results"][-1])
         page.says(sent)
         self.assertEqual(page.errors, [])
 
@@ -98,8 +98,8 @@ class PageToComputer(T.Talks):
         page.says("Merge the agents' work into main?")
         page.press("Yes, merge")
         page.press("Confirm")
-        self.answered(page, "#20 is merged.")
-        self.assertEqual(json.loads(self.calls("PUT /repos/acme/demo/pulls/20/merge")[0].split(" ", 2)[2])["sha"], T.SHA)
+        self.answered(page, "Pulsar never merges into the default branch. Open #20 on GitHub and merge it there.", ok=False)
+        self.assertEqual(self.calls("PUT /repos/acme/demo/pulls"), [])
         page.js("location.hash = 'stars'")
         page.says("Builds at night.")
         page.press("Nightly timer")

@@ -75,14 +75,26 @@ def collection_pulls(base, policy, opened=None):
             if core.pull_kind(p, policy) == "collection" and p["base"]["ref"] == default]
 
 
+def gate_on(base, branch):
+    """Whether GitHub refuses a merge into the branch without the review's status."""
+    try:
+        needs = core.gh(base, f"repos/{{owner}}/{{repo}}/branches/{branch}/protection").get("required_status_checks") or {}
+        return core.REVIEW in needs.get("contexts", []) + [c.get("context") for c in needs.get("checks", [])]
+    except (RuntimeError, ValueError, OSError, AttributeError):
+        return False
+
+
 def merge_ask(base, listed, declined, policy):
     """The question about one collection pull request, or None while a person can do nothing with it.
     Its context comes from data: which changes are in it, and that checks and review passed."""
     path = f"repos/{{owner}}/{{repo}}/pulls/{listed['number']}"
     pull = core.gh(base, path)
     sha, main = pull["head"]["sha"], pull["base"]["ref"]
-    if pull.get("mergeable") is False or declined.get(str(pull["number"])) == sha or core.review_of(base, sha)[1] != "success":
+    if pull.get("mergeable") is False or declined.get(str(pull["number"])) == sha:
         return None
+    review, checks = core.review_of(base, sha)
+    if checks in ("failure", "pending") or checks == "none" and config_at(base).get("ci", {}).get("runs_checks"):
+        return None  # with `runs_checks`, a commit without a check is one that GitHub did not come to yet
     inside = {commit["sha"] for commit in core.gh_all(base, f"{path}/commits")}
     closed = core.gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=closed&base={pull['head']['ref']}&sort=updated&direction=desc&per_page=100") or []
     changes = [p for p in closed if p.get("merged_at") and p.get("merge_commit_sha") in inside and core.may(p.get("user"), policy, "queue")]
@@ -95,10 +107,12 @@ def merge_ask(base, listed, declined, policy):
         while names and sum(len(n.split()) for n in shown) + len(names[0].split()) <= 70:
             shown.append(names.pop(0))
         context.append("New: " + ". ".join(shown or [cut(names.pop(0), 300)]) + "." + (f" And {len(names)} more." if names else ""))
-    context.append("All checks of this commit passed. Each change passed the review before it went into the agents' branch.")
+    context.append("All checks of this commit passed on GitHub." if checks == "success" else "No check ran on this commit on GitHub.")
+    context.append("You merge it on GitHub: pulsar never does that itself." + (
+        f" GitHub asks for your approval first: `pulsar approve {pull['number']}` in a terminal." if review != "success" and gate_on(base, main) else ""))
     context.append("Until you answer, the changes wait there and the agents go on.")
     return {"id": f"merge-{pull['number']}", "kind": "merge", "title": f"Merge the agents' work into {main}?", "context": context,
-            "options": [{"text": "Yes, merge", "effect": f"{main} gets {'this change' if count == 1 else f'all {count} changes' if count else 'the work'}. The next tasks start from it."},
+            "options": [{"text": "Yes, merge", "effect": f"You press Merge on GitHub. {main} gets {'this change' if count == 1 else f'all {count} changes' if count else 'the work'}. The next tasks start from it."},
                         {"text": "Not now", "effect": f"{main} stays as it is. Pulsar asks again when there is new work."}],
             "best": 0, "url": pull.get("html_url") or "", "asked": iso(pull.get("created_at")) or "", "head": sha, "media": None}
 

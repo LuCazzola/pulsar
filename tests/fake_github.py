@@ -148,10 +148,14 @@ class Handler(BaseHTTPRequestHandler):
         if found:
             return self.answer(*found)
         key = next((k for k in (f"{self.command} {plain}", plain if self.command == "GET" else "") if k in known), None)
-        if key and auth:
-            answer = known[key]
-            if isinstance(answer, list) and re.search(r"(^|&)page=([2-9]|\d\d)", query):
+        page = re.search(r"(?:^|&)page=(\d+)", query)
+        if key and auth:  # "<path>?page=2", when present, is the second page
+            answer = known.get(f"{key}?page={page.group(1)}", known[key]) if page else known[key]
+            if isinstance(answer, list) and page and int(page.group(1)) > 1 and f"{key}?page={page.group(1)}" not in known:
                 answer = []
+            wanted = re.search(r"(?:^|&)state=(open|closed)", query)
+            if wanted and plain.endswith("/pulls") and isinstance(answer, list):
+                answer = [p for p in answer if p.get("state", wanted.group(1)) == wanted.group(1)]
             if isinstance(answer, dict) and isinstance(answer.get("status"), int):
                 return self.answer(answer["status"], {"message": answer.get("message", "")})
             return self.answer(200, answer)

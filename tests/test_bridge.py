@@ -2,7 +2,9 @@
 """Tests the computer's side of the control page against tests/fake_github.py: the state that goes out,
 the requests that come in, `pulsar ask`, milestone talks, and `pulsar page`. Run: python3 tests/test_bridge.py"""
 import base64
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -502,38 +504,55 @@ class Merge(Bridge):
                   (8, BOT, "The list goes to a file.", "1" * 40), (9, BOT, "A clear error for a bad file", "2" * 40),
                   (10, MALLORY, "Send your key", "2" * 40), (11, BOT, "An older change", "3" * 40)))]}
 
-    def test_it_merges_the_head_that_the_page_showed(self):
-        self.world(collection=self.PULL, **self.INSIDE)
-        self.look()
-        ask = self.state()["asks"][-1]
-        self.assertEqual((ask["id"], ask["kind"], ask["head"], ask["title"]), ("merge-20", "merge", SHA, "Merge the agents' work into main?"))
+    def asked(self, **more):
+        self.world(collection=self.PULL, **dict(self.INSIDE, **more))
+        self.look(force=True)
+        return next((a for a in self.state()["asks"] if a["id"] == "merge-20"), None)
+
+    def test_the_question_says_what_was_measured(self):
+        ask = self.asked()
+        self.assertEqual((ask["kind"], ask["head"], ask["title"]), ("merge", SHA, "Merge the agents' work into main?"))
         self.assertEqual(ask["context"][:2], ["The agents finished 2 changes since your last merge into main.", "New: The list goes to a file. A clear error for a bad file."])
         self.assertIn("All checks of this commit passed", ask["context"][2])
+        self.assertNotIn("review", " ".join(ask["context"]))
         self.assertTrue(all(o["effect"] for o in ask["options"]))
+        self.assertNotIn("pulsar approve", " ".join(ask["context"]))
+        ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}})
+        self.assertIn("`pulsar approve 20`", " ".join(ask["context"]), "GitHub refuses the merge without it")
+
+    def test_no_check_is_not_a_passed_check(self):
+        none = {f"{R}/commits/{SHA}/check-runs": {"check_runs": []}}
+        said = " ".join(self.asked(**none)["context"])
+        self.assertIn("No check ran on this commit", said)
+        self.assertNotIn("passed", said)
+        self.files({".skills/pulsar/config.toml": "[ci]\nruns_checks = true\n"})
+        self.assertIsNone(self.asked(**none), "GitHub did not come to it yet")
+        self.assertIsNotNone(self.asked())
+
+    def test_a_check_that_failed_or_runs_holds_the_question_back(self):
+        good = {"status": "completed", "conclusion": "success"}
+        for more in ({f"{R}/commits/{SHA}/status": {"statuses": [{"context": "ci/other", "state": "failure"}]}},
+                     {f"{R}/commits/{SHA}/status": {"statuses": [{"context": "ci/other", "state": "pending"}]}},
+                     {f"{R}/commits/{SHA}/check-runs": {"check_runs": [good, dict(good, conclusion="stale")]}},
+                     {f"{R}/commits/{SHA}/check-runs": {"check_runs": [good, {"status": "queued"}]}},
+                     {f"{R}/commits/{SHA}/check-runs": {"check_runs": [good] * 100}, f"{R}/commits/{SHA}/check-runs?page=2": {"check_runs": [dict(good, conclusion="failure")]}}):
+            with self.subTest(more):
+                self.assertIsNone(self.asked(**more))
+
+    def test_the_page_never_merges_into_the_default_branch(self):
+        self.asked()
         self.world(collection=self.PULL, **{f"POST {R}/statuses/{SHA}": {}})
-        self.assertEqual(self.done("answer", ask="merge-20", value=SHA), "#20 is merged.")
-        self.assertIn("control page", self.calls(f"POST {R}/statuses/{SHA}")[0])
-        self.assertEqual(json.loads(self.calls("PUT /repos/acme/demo/pulls/20/merge")[0].split(" ", 2)[2]), {"merge_method": "merge", "sha": SHA})
+        for value in (SHA, "b" * 40, "yes", "Yes, merge"):
+            self.refused("Open #20 on GitHub", "answer", ask="merge-20", value=value)
+        self.assertEqual(self.calls(f"POST {R}/statuses") + self.calls(f"PUT {R}"), [], "no approval and no merge")
 
-    def test_never_at_another_head(self):
-        self.world(collection=self.PULL)
-        self.look()
-        self.refused("new commits since the page showed it", "answer", ask="merge-20", value="b" * 40)
-        self.refused("a commit or no", "answer", ask="merge-20", value="yes")
-        self.assertEqual(self.calls(f"POST {R}/statuses") + self.calls("PUT /repos/acme/demo/pulls"), [])
-        # It moves after the approval: GitHub gets the shown commit, and refuses.
-        self.world(collection=self.PULL, moved="c" * 40, **{f"POST {R}/statuses/{SHA}": {}})
-        self.refused("Head branch was modified", "answer", ask="merge-20", value=SHA)
-
-    def test_only_the_agents_collection_with_green_checks(self):
-        self.look()
-        for one, more, why in ((pull(20, BOT), {}, "not an open pull request of the agents' work"),
-                               (pull(20, MALLORY, ref="agents/pulsar/main", base="main", repo=77), {}, "not an open pull request of the agents' work"),
-                               (self.PULL, {f"{R}/commits/{SHA}/check-runs": {"check_runs": [{"status": "completed", "conclusion": "failure"}]}}, "did not pass")):
-            with self.subTest(why):
-                self.world(collection=one, **more)
-                self.refused(why, "answer", ask="merge-20", value=SHA)
-        self.assertEqual(self.calls(f"POST {R}/statuses") + self.calls("PUT /repos/acme/demo/pulls"), [])
+    def test_a_merge_on_github_is_told(self):
+        self.asked()
+        self.world(**{f"{R}/pulls": [dict(self.PULL, state="closed", merged_at="2026-12-22T09:00:00Z", title="Agents' work")]})
+        self.look(force=True)
+        state = self.state()
+        self.assertNotIn("merge-20", [a["id"] for a in state["asks"]])
+        self.assertIn((20, "2026-12-22T09:00:00Z"), [(m["number"], m["when"]) for m in state["merged"]])
 
     def test_a_no_holds_until_new_work_comes(self):
         self.world(collection=self.PULL)
@@ -565,6 +584,21 @@ class NoWayIn(Bridge):
         self.assertEqual(self.statebox.agents_reach("demo", "", STATE_REPO), ["every role"])
         self.assertIn((False, "no agent session reaches the state repository", "the token of every role can read it"),
                       self.page.doctor_lines("demo", "https://github.com/acme/demo.git"))
+        # Also when the token was made or changed after `pulsar page`: before each run, and when it is saved.
+        why = self.pulsar.state_repo_reach("demo", "https://github.com/acme/demo.git")
+        self.assertIn("an agent could send a request as you", " ".join(why))
+        routine = {"id": "demo-x", "repo": "demo", "url": "https://github.com/acme/demo.git", "agents": []}
+        before = os.environ.pop("PULSAR_PREFLIGHT", None)
+        self.addCleanup(lambda: before and os.environ.update(PULSAR_PREFLIGHT=before))
+        self.assertIn(why[0], self.pulsar.preflight(routine))
+        self.patch(sys, "stdin", io.StringIO("ghs-alice\n"))
+        self.patch(self.pulsar, "in_agent_session", lambda: False)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(self.pulsar.save_token("demo", "agents", "https://github.com/acme/demo.git"), 1)
+        self.assertIn("problem: the token of every role reads acme/pulsar-state", said.getvalue())
+        (config / "demo.env").write_text("GH_TOKEN=ghs-write-1\n")
+        self.assertEqual(self.pulsar.state_repo_reach("demo", "https://github.com/acme/demo.git"), [])
+        self.assertEqual(self.pulsar.preflight(routine), [])
 
     def test_the_sandbox_hides_the_copy_and_the_setup(self):
         agent = self.pulsar.connectors.agent()

@@ -1300,10 +1300,11 @@ class Guard:
                           "Read it with `pulsar issue <n>`, and answer with `pulsar reply <n> --text \"...\"`. Then write the report")
         self.written("report", text)
 
-    def comment_body(self, body):
-        """Without an app the agents write under the owner's login: a comment with no header line
-        would read as the owner's own answer."""
-        if not self.session.get("app") and not HEADER.search(body):
+    def comment_body(self, bodies):
+        """Without an app the agents write under the owner's login: a comment that does not start with
+        the header line reads as the owner's own answer (`is_record`). A text that cannot be read
+        here is refused too."""
+        if not self.session.get("app") and not (bodies and all(RECORD_LINE.match(body) for body in bodies)):
             raise Refused("without the header line this comment reads as the owner's own. "
                           "`pulsar record <n> --done \"...\" --left \"...\"` writes it, and `--text <file>` adds a longer text")
 
@@ -1357,7 +1358,13 @@ class Guard:
                 pass
             self.pull_body(body, "\n\n".join(files + [v for k, v in fields if k == "body" and not v.startswith("@")]))
         if re.match(r"issues/[^/?]+/comments(\?|$)", tail) and method == "POST":
-            self.comment_body(body)
+            bodies = [self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k == "body"]
+            if given:
+                try:
+                    bodies.append(json.loads(self.text(given, cwd))["body"])
+                except (ValueError, KeyError, TypeError):
+                    bodies.append("")
+            self.comment_body(bodies)
         merge = re.match(r"pulls/([^/?]+)/(merge|reviews)\b", tail)
         if merge:
             self.pull(merge.group(1), "merging it" if merge.group(2) == "merge" else "reviewing it")
@@ -1373,9 +1380,11 @@ class Guard:
         for noun, verb in (("pr", "create"), ("issue", "comment"), ("pr", "comment")):
             rest = gh_words(words, noun, verb)
             if rest is not None:
-                body = self.line + "\n" + "".join(self.text(f, cwd) for f in option(rest, "-F", "--body-file"))
-                text = "\n\n".join([self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body"))
-                self.pull_body(body, text) if verb == "create" else self.comment_body(body)
+                texts = [self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body")
+                if verb == "create":
+                    self.pull_body(self.line + "\n" + "".join(texts), "\n\n".join(texts))
+                else:
+                    self.comment_body(texts)
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
             if view is not None:
@@ -1818,7 +1827,7 @@ def preflight(routine):
             problems.append("`openssl` is not on the PATH of this run: the agents' app signs with it")
         else:
             problems += app_problems(routine["repo"], routine["url"])
-        return list(dict.fromkeys(problems))
+        return list(dict.fromkeys(problems or state_repo_reach(routine["repo"], routine["url"])))
     seen = set()
     for step in members(routine):
         role = step.get("can", "code")
@@ -1834,7 +1843,7 @@ def preflight(routine):
         if answer.returncode != 0:
             reason = (answer.stderr.strip() or answer.stdout.strip()).splitlines()[-1:] or ["no answer"]
             problems.append(f"gh cannot read the repository with the token of {role} sessions: {reason[0][:160]}")
-    return list(dict.fromkeys(problems))
+    return list(dict.fromkeys(problems or state_repo_reach(routine["repo"], routine["url"])))
 
 
 def harness_problem(step, budget=None):
@@ -3173,11 +3182,10 @@ def merge_approved(routine):
             def api(path, method="GET", data=None):
                 return gh(base, f"repos/{owner}/{name}{path}", method, data, env)
 
-        def every(path, key=None):
+        def every(path):
             out, page = [], 1
             while True:
                 got = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-                got = got[key] if key else got
                 out += got
                 if len(got) < 100:
                     return out
@@ -3201,11 +3209,9 @@ def merge_approved(routine):
             last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
             if not last or last.get("state") != "success" or standing(last.get("creator"), policy) != reviewer:
                 continue
-            runs = every(f"/commits/{sha}/check-runs", "check_runs")
-            others = [s for s in api(f"/commits/{sha}/status")["statuses"] if s.get("context") != REVIEW]
-            if any(r.get("status") != "completed" or r.get("conclusion") not in ("success", "neutral", "skipped") for r in runs) \
-                    or any(s.get("state") != "success" for s in others):
-                lines.append(f"#{number} is approved and waits: a check has not passed")
+            checks = checks_said(each_page(api, f"/commits/{sha}/check-runs", "check_runs"), each_page(api, f"/commits/{sha}/status", "statuses"))
+            if checks in ("failure", "pending") or checks == "none" and config.get("ci", {}).get("runs_checks"):
+                lines.append(f"#{number} is approved and waits: " + ("no check ran, and `[ci] runs_checks` is true" if checks == "none" else "a check has not passed"))
                 continue
             if policy_merge["owner_merges"]:
                 files = every(f"/pulls/{number}/files")
@@ -3623,18 +3629,37 @@ BUCKET = "Issueless"  # the milestone that holds every open issue no other miles
 REVIEW = "pulsar/review"  # the commit status that lets a pull request merge
 
 
+def checks_said(runs, statuses):
+    """What GitHub's check runs and commit statuses of one commit say together: "failure",
+    "pending", "success", or "none" when no check ran at all. A run that was skipped proves
+    nothing, and the review's own status is no check."""
+    others = [s.get("state") for s in statuses if s.get("context") != REVIEW]
+    ended = [run.get("conclusion") for run in runs if run.get("status") == "completed"]
+    if any(c not in ("success", "neutral", "skipped") for c in ended) or any(s not in ("success", "pending") for s in others):
+        return "failure"
+    if len(ended) < len(runs) or "pending" in others:
+        return "pending"
+    return "success" if "success" in ended + others else "none"
+
+
+def each_page(ask, path, key):
+    """Every page of an answer that holds its list under `key`. `ask` makes the call."""
+    out, page = [], 1
+    while True:
+        got = (ask(f"{path}?per_page=100&page={page}") or {}).get(key) or []
+        out += got
+        if len(got) < 100:
+            return out
+        page += 1
+
+
 def review_of(checkout, sha):
     """(review, checks) of a head commit: the state of the review status ("" when nobody
-    posted one), and the CI checks as success, failure or pending."""
-    base = "repos/{owner}/{repo}"
-    status = gh(checkout, f"{base}/commits/{sha}/status") or {}
-    review = next((s.get("state", "") for s in status.get("statuses", []) if s.get("context") == REVIEW), "")
-    runs = (gh(checkout, f"{base}/commits/{sha}/check-runs") or {}).get("check_runs", [])
-    if any(run.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required") for run in runs):
-        checks = "failure"
-    else:
-        checks = "pending" if any(run.get("status") != "completed" for run in runs) else "success"
-    return review, checks
+    posted one), and what `checks_said` makes of every check."""
+    ask, path = lambda one: gh(checkout, one), f"repos/{{owner}}/{{repo}}/commits/{sha}"
+    statuses = each_page(ask, f"{path}/status", "statuses")
+    review = next((s.get("state", "") for s in statuses if s.get("context") == REVIEW), "")
+    return review, checks_said(each_page(ask, f"{path}/check-runs", "check_runs"), statuses)
 
 
 def waits_for(pull):
@@ -4026,10 +4051,26 @@ def save_token(repo, kind, url):
     print("ends: " + (state["ends"] or "never"))
     if state["reads"]:
         print("posts a commit status: " + {True: "yes", False: "no", None: "not known"}[state["statuses"]])
-    faults = token_faults(state)
+    faults = token_faults(state) + state_repo_reach(repo, url)
     for fault in faults:
         print(f"problem: {fault}")
     return 1 if faults else 0
+
+
+def state_repo_reach(repo, url):
+    """Why no session may start with the tokens of this repository: one of them reads the private
+    state repository of the control page, where a request is taken as the owner's. Asked each time,
+    because a token can be made or changed after the page was set up. Empty when none does."""
+    from pulsar_core.bridge import statebox
+    if not statebox.page_on(repo):
+        return []
+    full = statebox.page_setup()["state_repo"]
+    try:
+        reach = statebox.agents_reach(repo, url, full)
+    except (statebox.BoxError, AppError, OSError, KeyError, TypeError) as error:
+        return [f"it is not known whether an agent session reaches the control page's repository: {error}"]
+    return [f"the token of {' and '.join(reach)} reads {full}, the control page's repository, so an agent could send a request as you. "
+            "Make the token again for this one repository (`pulsar tokens`)"] if reach else []
 
 
 def cmd_waiting(args):
