@@ -5,9 +5,14 @@ Usage: fake_github.py <folder>. The folder holds app.pub (the app's public key) 
 (its Client ID). The server writes its port to <folder>/port and one line per request to
 <folder>/log. It checks each JWT as GitHub does: RS256 signed by the app's key, `iss` the
 Client ID, at most ten minutes long. A file <folder>/no-install makes the app not installed.
+
+<folder>/data.json, when present, answers calls about a repository: "<path>" or "<METHOD> <path>",
+without the query, to its answer; {"status": 405, "message": ...} is an error. A merge is
+refused as GitHub does when its `sha` is not the pull request's head.
 """
 import base64
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -61,11 +66,31 @@ class Handler(BaseHTTPRequestHandler):
         with open(FOLDER / "log", "a") as log:
             log.write(f"{self.command} {self.path} {json.dumps(data) if data is not None else ''}\n")
         path = self.path
+        store = FOLDER / "data.json"
+        known = json.loads(store.read_text()) if store.exists() else {}
+        plain, _, query = path.partition("?")
+        key = next((k for k in (f"{self.command} {plain}", plain if self.command == "GET" else "") if k in known), None)
+        if key and auth:
+            answer = known[key]
+            if isinstance(answer, list) and re.search(r"(^|&)page=([2-9]|\d\d)", query):
+                answer = []
+            if isinstance(answer, dict) and isinstance(answer.get("status"), int):
+                return self.answer(answer["status"], {"message": answer.get("message", "")})
+            return self.answer(200, answer)
+        merge = re.fullmatch(r"(/repos/[^/]+/[^/]+/pulls/\d+)/merge", plain)
+        if merge and self.command == "PUT" and merge.group(1) in known:
+            head = known.get("moved") or known[merge.group(1)]["head"]["sha"]
+            return self.answer(*((200, {"merged": True}) if (data or {}).get("sha") == head
+                                 else (409, {"message": "Head branch was modified. Review and try the merge again."})))
+        if known and self.command == "DELETE" and "/git/refs/heads/" in plain:
+            return self.answer(200, {})
+        if known and self.command == "POST" and re.search(r"/issues/\d+/comments$", plain):
+            return self.answer(201, {"html_url": "https://github.com/acme/demo/issues/1#c"})
         if path == "/app" or path.startswith("/app/") or path.endswith("/installation"):
             if not jwt_ok(auth):
                 return self.answer(401, {"message": "A JSON web token could not be decoded"})
         if path == "/app":
-            return self.answer(200, {"id": 1, "slug": SLUG, "permissions": {"contents": "write", "statuses": "write"}})
+            return self.answer(200, {"id": 6001, "slug": SLUG, "permissions": {"contents": "write", "statuses": "write"}})
         if path.endswith("/installation"):
             if (FOLDER / "no-install").exists():
                 return self.answer(404, {"message": "Not Found"})
@@ -84,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {"full_name": path.removeprefix("/repos/")})
         return self.answer(404, {"message": "Not Found"})
 
-    do_GET = do_POST = do_PUT = handle_any
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
 
 
 server = HTTPServer(("127.0.0.1", 0), Handler)

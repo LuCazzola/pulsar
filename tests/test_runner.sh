@@ -122,7 +122,10 @@ ok "reviewer has the review role"   'grep -q "\"can\": \"review\"" "$PULSAR_HOME
 
 $R pause demo >/dev/null; : > "$TMP/args"
 ok "paused repo skips the session"  '$R run demo-builder 2>&1 | grep -q "paused" && [ ! -s "$TMP/args" ]'
-out="$($R review 7 2>&1)"
+printf '#!/usr/bin/env bash\ncase "$*" in *pulls/7*) r=1;; *pulls/8*) r=2;; *) echo "{\\"owner\\":{\\"login\\":\\"o\\",\\"id\\":1,\\"type\\":\\"User\\"}}"; exit;; esac\necho "{\\"head\\":{\\"ref\\":\\"agents/pulsar/builder/issue-1\\",\\"repo\\":{\\"id\\":$r}},\\"base\\":{\\"repo\\":{\\"id\\":1}}}"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
+out="$($R review 8 2>&1)"
+ok "a review by hand refuses a fork with an agent's branch name" 'echo "$out" | grep -q "comes from a fork" && [ ! -s "$TMP/args" ]'
+out="$($R review 7 2>&1)"; rm "$TMP/bin/gh"
 ok "a review of one pull request runs during a pause" 'echo "$out" | grep -q "demo-reviewer: success" && grep -q "Review pull request #7 and no other" "$TMP/args" && grep -qx review "$TMP/can"'
 ok "paused restless run stops at once" '$R restless nightly-dev --hours 1 2>&1 | grep -q "repository is paused"'
 ok "sprint is gone"                 '! $R sprint demo --hours 1 >/dev/null 2>&1'
@@ -371,7 +374,8 @@ ok "the session gets the app's token in a gh configuration, never the personal o
 ok "commits carry the agent's name, the session and the bot's address" 'grep -qx "author=pulsar-builder (by hand 20[0-9-]* [0-9:]*) <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'
 ok "git asks gh, and none of the person's helpers" 'grep -qx "helpers=|!gh auth git-credential|" "$TMP/app.env"'
 ok "the session is told who it is on GitHub" 'grep -q "Your GitHub identity is .pulsar-acme-demo\[bot\]." "$TMP/app.args"'
-ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.ssh\"\]" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\"\]" "$TMP/app.args"'
+ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.ssh\"\]" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/session.json\", \"$ROOT/bin\"\]" "$TMP/app.args"'
+ok "the session guard is a hook of the session, and knows who is trusted" 'grep -q "session-guard $PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work" "$TMP/app.args" && grep -q "\"app\": \"pulsar-acme-demo\[bot\]\"" "$PULSAR_HOME"/runs/demo-app-builder/*/session.json'
 ok "the file tools cannot read them either" 'grep -q "\"Read(/$PULSAR_CONFIG/\*\*)\"" "$TMP/app.args" && ! grep -q "Read(/$PULSAR_HOME/runs" "$TMP/app.args" && grep -q "\"Read(~/.ssh/\*\*)\"" "$TMP/app.args" && ! grep -q "\"Read(/$PULSAR_HOME/\*\*)\"" "$TMP/app.args"'
 ok "no login is inside a working copy, where a search or a commit could take it" '[ -z "$(find "$PULSAR_HOME"/runs/*/*/work -name hosts.yml 2>/dev/null)" ]'
 gwork="$PULSAR_HOME/runs/demo-app-builder/now/work"; mkdir -p "$gwork/.pulsar-run" "$gwork/../gh"; ln -s ../gh "$gwork/link"

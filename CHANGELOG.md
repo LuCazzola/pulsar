@@ -2,6 +2,24 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.1.10 (2026-12-22)
+
+Software now holds what only text held before. The first part: who wrote it.
+
+**Fixed**
+
+- A stranger can no longer answer for you. On a public repository, the planner took any comment without an agent's header line as your answer. Now GitHub's own data says who wrote a text, never the text itself.
+  - Trusted are you, the agents' app, and the logins in the new setting `[trust] people`. When an organization owns the repository, name yourself there: until then the agents take nobody's issues.
+  - `pulsar issue <n>` shows an issue or a pull request with the text of trusted people only, and says whether you answered. `pulsar issues` and `pulsar pulls` list the open ones.
+  - A new hook of the runner, `session-guard`, refuses an agent that queues or claims a stranger's issue, or that reads raw comments. When the author cannot be read, it refuses too.
+  - An issue assigned to a person is that person's: the agents leave it.
+- A pull request from a fork is never an agent's, whatever its branch is called. Before, a fork with a branch under `agents/pulsar/` passed for one, and the reviewer would have run its code. With the agents' app, the app must also have opened it. The hook refuses to fetch, review or merge a fork's pull request, and `pulsar review <pr>` refuses it too.
+
+**The update needs**
+
+- `pulsar install`, then `/pulsar:init` for the agents' new texts and `[trust]`. The hook works at once, also with the older texts: its refusals say which command to use.
+- With the agents' app: a pull request that the agents opened before the app existed counts as yours. Merge it or close it yourself.
+
 ## 0.1.9 (2026-12-22)
 
 The agents can use their GitHub App again, and their login is better kept.

@@ -1,6 +1,6 @@
 # pulsar: design
 
-Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Versions 0.1.3 to 0.1.8 make the skills, and the steps of `pulsar app`, agree with it. Version 0.1.9 repairs the app's login, which the first real run with it found hidden from `gh`. Not yet done: a real run of 0.1.0 to 0.1.8, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
+Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Versions 0.1.3 to 0.1.8 make the skills, and the steps of `pulsar app`, agree with it. Version 0.1.9 repairs the app's login, which the first real run with it found hidden from `gh`. Version 0.1.10 moves rules from the agents' texts into software; the session guard has run in tests only. Not yet done: a real run of 0.1.0 to 0.1.8, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
 
 ## What it is
 
@@ -138,6 +138,18 @@ Decision (2026-12-21): one GitHub App for each repository, made by the owner wit
 - **What stays on the owner's login.** The runner's own work: sync, the collection branch and its pull request, the page.
 - **Not checked on GitHub yet:** see "Next". The app's flow ran against `tests/fake_github.py` only.
 
+## Who is trusted
+
+Decision (2026-12-22): only strangers wait, and nothing here asks a trusted person for an extra step.
+
+- **From GitHub's data.** `standing()` in `bin/pulsar` reads the `user` object of GitHub's answer: the owner by account id, the app by login and type `Bot`, other people by the logins in `[trust] people`. A missing or unreadable author is a stranger.
+- **One place for roles.** `MAY` says what each standing may do (`answer`, `queue`). Roles for team members change `standing()` and `MAY`, and nothing else. An entry of `people` that is not a plain login trusts nobody, so a later form cannot be misread by this runner.
+- **`author_association` is not used.** `COLLABORATOR` also covers people with read access, and `MEMBER` a whole organization.
+- **Whose a pull request is.** `pull_kind()`: the head must be in this repository, by repository id, and the app must have opened it when there is one. The branch name alone proves nothing.
+- **The session guard.** `session-guard`, a hook the runner passes beside `login-guard`, holds what needs GitHub's answer or a memory of the session. It is in the runner, not in the repository's `guard.py`, so it holds in every repository from `pulsar install` on, with older templates too, and the repository cannot change it. Its notes (`session.json`, `guard.json`) are beside the working copy, where the sandbox does not let a command write.
+- **What it reads.** The text of a command: a number or a commit id in a shell variable is refused, because it cannot be checked.
+- **Not covered:** an agent's own raw list of issues; a commit of a fork reached by another address than `pull/<n>/head`; an edit of the owner's text by somebody with write access.
+
 ## Sandbox
 
 `init` verifies every item and only then sets `[sandbox] verified`:
@@ -233,7 +245,7 @@ In a target repository pulsar keeps everything in `.skills/pulsar/`, and azimuth
 - **Order.** The agents of a constellation run one after the other: each starts when the one before it ends. Nothing in a constellation runs in parallel; two constellations can. An agent runs in one place at a time (a lock for each agent of a repository): a pass that meets an agent at work for another constellation skips it as `busy`, and that is not a failure. So a restless run and the timers can overlap; two sessions of the same agent cannot. A constellation also runs in one place at a time: a restless run holds it to its end, so the timer's pass of the same constellation is skipped meanwhile and the schedule goes on as before when the run ends. A restless run started during a scheduled pass waits for that pass.
 - **Loop.** `loop = ["builder", "reviewer"]` with `max_rounds = 3` in a constellation makes those agents run again, round after round, while one of them still finds work. The builder answers the reviewer's findings, and takes the next task, in the same pass. A failed session ends the loop. Without a loop, a finding waits for the next pass.
 - **Models.** Each agent file sets `model` and `effort`; the templates use `claude-opus-5-5` at `high` for every agent. The full id states the version; an alias (`opus`) follows the newest one instead. The one exception is the goldfish of the elephant-goldfish method: the elephant picks the model of each one by how hard its job is (`haiku` mechanical, `sonnet` ordinary, `opus` hard), and raises it after a gap.
-- **An answered question.** Agents and the human write under one GitHub account, so every agent comment starts with the header line of `RECORD.md`. On an issue in `ready-for-human`, a newer comment without that line is the human's answer: the planner writes the decision into the issue and queues it again.
+- **An answered question.** `pulsar issue <n>` says whether the human answered: a comment by a trusted person, newer than the agents' last one. The planner writes the decision into the issue and queues it again. Without an app, agents and owner share one login, and there the header line of `RECORD.md` tells an agent's comment from the owner's. The line only takes a text out of the answers; it never makes one trusted.
 
 ## The project on a phone
 
@@ -281,7 +293,7 @@ skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_state.py, test_compare.py; fake_github.py stands in for GitHub's API
+tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
 ```

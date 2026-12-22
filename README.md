@@ -136,6 +136,10 @@ The settings that you are most likely to change. All are in `config.toml`, excep
 <td>The name of the agents' GitHub App. Empty: the agents act as you on GitHub</td>
 </tr>
 <tr>
+<td><code>[trust] people</code></td>
+<td>GitHub logins of other people whose issues the agents may work on and whose answers they take. You and the agents always count. Everybody else's text is kept from the agents</td>
+</tr>
+<tr>
 <td><code>[merge] owner_merges</code>, <code>owner_branches</code></td>
 <td>Paths and branches that you merge yourself. By default, the reviewer merges what it approves</td>
 </tr>
@@ -233,6 +237,14 @@ that folder is not on your PATH, it prints the full path to use instead.
 <tr>
 <td><code>pulsar enable &lt;id&gt;</code>, <code>pulsar disable &lt;id&gt;</code></td>
 <td>Turns the timer of one constellation on or off</td>
+</tr>
+<tr>
+<td><code>pulsar issue &lt;n&gt;</code></td>
+<td>An issue or a pull request with the text of trusted people only, and whether you answered it. The agents read through it</td>
+</tr>
+<tr>
+<td><code>pulsar issues</code>, <code>pulsar pulls</code></td>
+<td>The open issues that the agents may take, and whose each open pull request is</td>
 </tr>
 <tr>
 <td><code>pulsar waiting</code></td>
@@ -335,6 +347,23 @@ With the app:
 agent, the constellation, the day, the run and the round. For example: `pulsar-builder
 (nightly-dev 2026-12-21 01:00, run 1 of 1, round 2)`.
 
+**On a public repo, strangers wait.** Anyone can open an issue, comment, or send a pull request
+from a fork. Pulsar asks GitHub who wrote each one, and never trusts what the text says.
+
+- An issue is work, and a comment is an answer, only from you, the agents, or a login in
+  `[trust] people`.
+- To let a stranger's issue in, open one of your own that says what to do.
+- No agent fetches, reviews or merges a pull request from a fork.
+- An issue assigned to a person is left to that person.
+
+What this does not cover:
+
+- A list that an agent asks `gh` for directly can still show a stranger's title or text. The agents'
+  files send them to `pulsar issues`, and nothing queues such an issue.
+- Text you quote or paste in your own issue counts as yours.
+- A person with write access to the repo can edit your comments and issues on GitHub.
+- The hook reads the text of a command. A command that hides what it does gets past it.
+
 **These hold the agents in every case:**
 
 - **The guard** refuses what a role may not do. It keeps agents away from pulsar's files, the
@@ -377,7 +406,7 @@ Pulsar is one of three plugins. Each works alone, and they use each other when a
 
 ## Status
 
-Version 0.1.9. One repo has run pulsar with real timers and a real planner, builder and reviewer
+Version 0.1.10. One repo has run pulsar with real timers and a real planner, builder and reviewer
 loop. Version 0.1.2 carried what its update to 0.1.1 found, the agents' own GitHub App, and a
 sandbox that keeps every secret from the sessions. Its new parts have passed their tests and no
 real night yet: the app ran against a stand-in for GitHub only. Expect faults.
@@ -396,6 +425,7 @@ real night yet: the app ran against a stand-in for GitHub only. Expect faults.
 ```bash
 bash tests/test_guard.sh
 bash tests/test_runner.sh
+python3 tests/test_trust.py
 python3 tests/test_state.py
 python3 tests/test_compare.py
 claude plugin validate .

@@ -1,6 +1,6 @@
 # pulsar configuration for this repository
 
-version = "0.1.9"   # the plugin version that set up or last updated this repository
+version = "0.1.10"   # the plugin version that set up or last updated this repository
 
 [checks]
 # Used only when the repository has no .skills/azimuth/azimuth.toml, which otherwise defines the checks.
@@ -56,6 +56,13 @@ paths = []
 # reads it, so a pull request of the agents never gets the status meant for yours. Empty: the
 # agents act as you, with the personal tokens in ~/.config/pulsar/.
 github_app = ""
+
+[trust]
+# Whose issues are work for the agents, and whose comment answers their questions. You (the
+# owner of the repository) and the agents' app always are. Name the GitHub login of each other
+# person here. Everybody else's text is kept from the agents. An organization that owns the
+# repository is no person: name its people here.
+people = []
 
 [review]
 # Which pull requests the reviewer decides.

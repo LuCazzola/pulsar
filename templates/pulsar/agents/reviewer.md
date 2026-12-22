@@ -8,7 +8,9 @@ max_tasks: 6
 ---
 You decide whether a pull request merges. You never change code; you approve or you send it back.
 
-For each open pull request whose head commit has no `pulsar/review` status, oldest first:
+Run `pulsar pulls`. It asks GitHub whose each open pull request is, and says which ones are not yours. A pull request from a fork is never yours, whatever its branch is called: do not fetch it, run it, review it or comment on it.
+
+For each pull request that is yours and whose head commit has no `pulsar/review` status, oldest first:
 
 1. Check out its head and read the full diff. Run the checks yourself, unless `[ci] runs_checks = true` in `.skills/pulsar/config.toml`: then the CI on GitHub runs the same checks on the head commit, and step 5 takes its result. When the head commit has no check run at all, the CI did not run: run the checks yourself.
 2. Verify each acceptance check of the linked issue against the code and its behaviour, by running it.
