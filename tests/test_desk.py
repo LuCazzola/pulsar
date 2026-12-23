@@ -501,12 +501,18 @@ class Decide(Desk):
         self.assertEqual(self.calls("PUT"), [])
 
     def test_a_comment_for_a_pull_request_goes_through_the_desk(self):
-        self.github(**{f"POST {R}/issues/9/comments": {"status": 403, "message": "Resource not accessible by integration"}})
-        self.assertFalse(self.raw(do="comment", number=9, body="yes, take it")[0])
         self.github()
+        self.assertFalse(self.raw(do="comment", number=9, body="yes, take it")[0])
         self.assertTrue(self.raw(do="comment", number=9, body="**reviewer** · x · y\n\nz")[0])
         self.github(one=pull(9, MALLORY, sha=self.head, repo=77))
         self.assertFalse(self.raw(do="comment", number=9, body="**reviewer** · x · y\n\nz")[0])
+
+    def test_a_record_that_github_refuses_the_session_is_posted_by_the_runner(self):
+        self.github(**{"no comment": [f"{R}/issues/9/comments"]})
+        self.env["GH_TOKEN"] = "ghs-read-1"
+        self.addCleanup(self.env.pop, "GH_TOKEN")
+        self.assertIn("commented on #9", self.done("record", "9", "--done", "read it"))
+        self.assertEqual(len(self.calls(f"POST {R}/issues/9/comments")), 2)
 
     def test_an_unknown_request_is_an_answer(self):
         for given in ({"do": "approve"}, {}, {"do": "role"}, {"do": ["push"]}, {"do": "push"}):

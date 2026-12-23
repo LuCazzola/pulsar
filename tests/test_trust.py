@@ -965,6 +965,11 @@ class Merges(Installed):
         (self.fake / "log").write_text("")
         self.assertEqual(self.merged(), (False, ""))
 
+    def test_a_base_that_changed_after_the_look_is_not_merged(self):
+        self.approved()
+        self.serve(dict(self.data, **{f"{R}/pulls/9": pull(9, BOT, base="main")}))
+        self.assertFalse(self.merged()[0])
+
     def test_the_refusal_of_github_is_told(self):
         self.approved(**{f"PUT {R}/pulls/9/merge": {"status": 405, "message": "Required status check is expected"}})
         self.assertIn("GitHub answered 405", self.merged()[1])

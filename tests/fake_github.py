@@ -195,6 +195,8 @@ class Handler(BaseHTTPRequestHandler):
         key = next((k for k in (f"{self.command} {plain}", plain if self.command == "GET" else "") if k in known), None)
         if auth.startswith("ghs-read") and not known.get("loose") and self.command != "GET" and "/issues" not in plain:  # a session's token
             return self.answer(403, {"message": "Resource not accessible by integration"})
+        if auth.startswith("ghs-read") and self.command == "POST" and plain in known.get("no comment", []):
+            return self.answer(403, {"message": "Resource not accessible by integration"})
         if self.command == "DELETE" and path == "/installation/token":
             return self.answer(204, {})
         page = re.search(r"(?:^|&)page=(\d+)", query)
