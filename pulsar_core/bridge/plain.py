@@ -1,7 +1,7 @@
 """A milestone in few words: a short name, one plain sentence, what proves that it is done."""
 import re
 
-SHORT_WORDS, SHORT_CHARS, PLAIN_WORDS = 6, 45, 20
+SHORT_WORDS, SHORT_CHARS, PLAIN_WORDS, LINE_CHARS = 6, 45, 20, 200
 SHORT_LINE = re.compile(r"^\*\*Short name:\*\*[ \t]*(.+?)[ \t]*$", re.M)
 PLAIN_LINE = re.compile(r"^\*\*In plain words:\*\*[ \t]*(.+?)[ \t]*$", re.M)
 
@@ -14,6 +14,20 @@ def plain_text(text):
 
 def first_sentence(text):
     return re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0]
+
+
+def line_of(text, most=LINE_CHARS):
+    first = next((part.strip() for part in (text or "").splitlines() if part.strip()), "")
+    return cut(plain_text(re.sub(r"^([-*#]+|\d+[.)]) +", "", first)), most)
+
+
+def one_line(value, most, least=1):
+    return isinstance(value, str) and least <= len(value.strip()) and len(value) <= most and not re.search(r"[\x00-\x1f\x7f]", value)
+
+
+def why_of(error):
+    """The first line of what went wrong, for a person."""
+    return (str(error).removeprefix("pulsar: ").strip().splitlines() or [type(error).__name__])[0]
 
 
 def cut(text, most):
@@ -31,7 +45,7 @@ def sentence_faults(text):
     if not isinstance(text, str) or not text.strip():
         return ["is missing"]
     faults = []
-    if len(text) > 200 or re.search(r"[\x00-\x1f\x7f]", text):
+    if not one_line(text, 200):
         faults.append("is one line of 200 characters at most")
     if len(text.split()) > PLAIN_WORDS:
         faults.append(f"has {len(text.split())} words, {PLAIN_WORDS} at most")

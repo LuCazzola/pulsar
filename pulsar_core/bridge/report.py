@@ -3,8 +3,8 @@ requests, this computer's runs, and what the agents showed. No model takes part.
 import datetime as dt
 import re
 
-from . import core, show
-from .plain import cut, person_line, plain_text
+from . import core, load, show
+from .plain import LINE_CHARS, cut, line_of, person_line, plain_text
 
 HOURS, ITEMS_MOST = 24, 40
 NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten")
@@ -88,7 +88,7 @@ def candidates(issues, opened, closed, policy, asked=()):
 
 # --- this computer's part -------------------------------------------------------
 
-def ran(routines, load):
+def ran(routines):
     """({constellation: its last run}, {issue: the constellation that took it}) of the last 24 hours."""
     runs, took, since = {}, {}, f"{dt.datetime.now() - dt.timedelta(days=3):%Y%m%d}"  # a folder's name is its start
     names = {r["id"]: core.slug(r["constellation"]) for r in routines if r.get("constellation")}
@@ -116,9 +116,21 @@ def in_words(items):
     return " ".join(said)
 
 
-def build(routines, work, media, load, run_line):
+def run_line(meta, most=LINE_CHARS):
+    """One sentence on a run: what stopped it, else what its last agent with work did."""
+    sessions = meta.get("sessions") or []
+    if meta.get("outcome") not in ("success", None):
+        bad = next((s for s in sessions if s.get("outcome") not in ("success", "busy")), None)
+        said = [part for part in (meta.get("summary") or "").splitlines() if part.startswith("budget: ")]
+        text = f"{bad['agent']}: {bad.get('line') or bad.get('outcome')}" if bad else said[0].removeprefix("budget: ") if said else meta.get("summary")
+        return line_of(text, most)
+    worked = [s for s in sessions if s.get("line") and not s["line"].lower().startswith("nothing to do")]
+    return line_of(worked[-1]["line"]) if worked else "Nothing to do."
+
+
+def build(routines, work, media):
     """`report` of state.json. A task that no constellation of this computer did is left out."""
-    runs, took = ran(routines, load)
+    runs, took = ran(routines)
     has = {core.slug(r["constellation"]): {s["agent"] for s in core.members(r)} for r in routines if r.get("constellation")}
     order = sorted(runs, key=lambda name: runs[name].get("ended") or "9", reverse=True) + [n for n in has if n not in runs]
     parts, last = {name: [] for name in order}, {item["task"]: name for name, item in media.items()}

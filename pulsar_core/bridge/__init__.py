@@ -1,6 +1,8 @@
 """The computer's side of the control page: state out, requests in, questions, milestone talks.
 
 The runner binds itself here at its start; these modules call its functions through `core`."""
+import datetime as dt
+import json
 
 
 class Core:
@@ -16,3 +18,32 @@ class Core:
 
 
 core = Core()
+
+
+def folder(repo):
+    path = core.STATE / "page" / repo
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data):
+    core.write_whole(path, json.dumps(data, ensure_ascii=False))
+
+
+def utc(moment=None):
+    return (moment or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def iso(text):
+    """A time the runner wrote (local, no zone) or GitHub's, as UTC; None when there is none."""
+    try:
+        return utc(dt.datetime.fromisoformat(text)) if text else None
+    except (TypeError, ValueError):
+        return None

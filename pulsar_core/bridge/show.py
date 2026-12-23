@@ -13,8 +13,8 @@ import stat
 import time
 from pathlib import Path
 
-from . import core
-from .plain import plain_text, sentence_faults
+from . import core, folder, load, save
+from .plain import one_line, plain_text, sentence_faults, why_of
 
 FILE_MB, FILES_MOST, DAYS = 8, 20, 7
 FILE_BYTES = FILE_MB * 1_000_000
@@ -122,10 +122,6 @@ def read_plain(name, folder=None):
 
 # --- what is shown ------------------------------------------------------------
 
-def a_text(value, most, least=1):
-    return isinstance(value, str) and least <= len(value.strip()) and len(value) <= most and not re.search(r"[\x00-\x1f\x7f]", value)
-
-
 def a_number(value):
     return type(value) in (int, float) and -1e15 < value < 1e15  # not a NaN either
 
@@ -136,17 +132,17 @@ def chart_fault(chart):
         return "a chart is an object with `type`, `unit`, `x` and `series`"
     if chart["type"] not in ("line", "bar"):
         return "the chart's `type` is `line` or `bar`"
-    if not a_text(chart["unit"], UNIT_CHARS, 0):
+    if not one_line(chart["unit"], UNIT_CHARS, 0):
         return f"the chart's `unit` is a text of {UNIT_CHARS} characters at most"
     most, x, series = POINTS_MOST if chart["type"] == "line" else BARS_MOST, chart["x"], chart["series"]
-    if not isinstance(x, list) or not 2 <= len(x) <= most or not all(a_text(v, NAME_CHARS, 0) for v in x):
+    if not isinstance(x, list) or not 2 <= len(x) <= most or not all(one_line(v, NAME_CHARS, 0) for v in x):
         return f"the chart's `x` is a list of 2 to {most} short texts for a {chart['type']} chart: take fewer points"
     if not isinstance(series, list) or not 1 <= len(series) <= SERIES_MOST:
         return f"the chart's `series` is a list of 1 to {SERIES_MOST}"
     for one in series:
         if not isinstance(one, dict) or not {"name", "values"} <= set(one) <= {"name", "values", "main"} or type(one.get("main", False)) is not bool:
             return "each of the chart's `series` has a `name`, `values`, and `main` as true or false"
-        if not a_text(one["name"], NAME_CHARS, 0 if len(series) == 1 else 1):
+        if not one_line(one["name"], NAME_CHARS, 0 if len(series) == 1 else 1):
             return f"the `name` of a series is a text of {NAME_CHARS} characters at most"
         values = one["values"]
         if not isinstance(values, list) or len(values) != len(x) or not all(map(a_number, values)):
@@ -163,7 +159,7 @@ def item_fault(item):
         return "it has the wrong keys"
     if type(item["task"]) is not int or not 0 < item["task"] < 10**9:
         return "`--task` is the number of an issue or a pull request"
-    if not a_text(item["title"], TITLE_CHARS) or len(item["title"].split()) > TITLE_WORDS:
+    if not one_line(item["title"], TITLE_CHARS) or len(item["title"].split()) > TITLE_WORDS:
         return f"the title is one line of {TITLE_WORDS} words and {TITLE_CHARS} characters at most"
     wrong = sentence_faults(item["text"])
     if wrong:
@@ -268,15 +264,15 @@ def cmd_show(args):
     except Fault as why:
         core.die(f"nothing is shown: {why}")
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"nothing is shown: {(str(error).splitlines() or ['no answer'])[0]}")
+        core.die(f"nothing is shown: {why_of(error)}")
     print(f"it goes on the page with #{args.task} after this session. The page shows the last one of each task")
 
 
 # --- after the session --------------------------------------------------------
 
 def store(repo):
-    path = core.STATE / "page" / repo / "media"  # no session reads this folder
-    path.mkdir(parents=True, exist_ok=True)
+    path = folder(repo) / "media"  # no session reads this folder
+    path.mkdir(exist_ok=True)
     return path
 
 
@@ -290,11 +286,7 @@ def held(repo):
 
 def index(repo):
     """{id: item with `at` and `by`}, oldest first, without what is over its days."""
-    try:
-        found = json.loads((store(repo) / "index.json").read_text())
-    except (OSError, ValueError):
-        return {}
-    return {name: item for name, item in found.items() if time.time() - item["at"] < DAYS * 86400}
+    return {name: item for name, item in load(store(repo) / "index.json", {}).items() if time.time() - item["at"] < DAYS * 86400}
 
 
 def prune(repo):
@@ -314,7 +306,7 @@ def keep(repo, items):
             break
         kept[name] = item
     kept = dict(reversed(kept.items()))
-    core.write_whole(where / "index.json", json.dumps(kept, ensure_ascii=False))
+    save(where / "index.json", kept)
     named = {file for item in kept.values() for file in files_of(item)}
     for file in where.iterdir():
         if NAME.fullmatch(file.name) and file.name not in named:

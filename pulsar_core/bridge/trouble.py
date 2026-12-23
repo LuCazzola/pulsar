@@ -2,26 +2,25 @@
 
 Most of it is read from the runs, so it goes away by itself when the next run works. What the
 page's loop meets itself is noted here, and the note goes when the same step works again."""
-import json
-
-from . import core, state
+from . import core, folder, iso, load, report, save, utc
+from .plain import line_of
 
 LONGEST = 400
 
 
 def note_file(repo):
-    return state.folder(repo) / "trouble.json"
+    return folder(repo) / "trouble.json"
 
 
 def note(repo, key, text=""):
     """Keep a trouble under its key, or take it away with no text. Its time is that of its first sign."""
-    known = state.load(note_file(repo), {})
+    known = load(note_file(repo), {})
     if text:
-        kept = dict(known, **{key: {"text": state.line_of(text, LONGEST), "since": known.get(key, {}).get("since") or state.utc()}})
+        kept = dict(known, **{key: {"text": line_of(text, LONGEST), "since": known.get(key, {}).get("since") or utc()}})
     else:
         kept = {k: v for k, v in known.items() if k != key}
     if kept != known:
-        state.save(note_file(repo), kept)
+        save(note_file(repo), kept)
 
 
 def of_runs(routines):
@@ -34,12 +33,12 @@ def of_runs(routines):
         if meta.get("outcome") in (None, "success", "paused"):
             continue
         what = {"preflight-failed": "did not start", "budget": "stopped at the budget", "blocked": "is blocked"}.get(meta["outcome"], "stopped")
-        out.append({"text": f"{routine['constellation']} {what}: {state.run_line(meta, LONGEST)}", "since": state.iso(meta.get("started")) or ""})
+        out.append({"text": f"{routine['constellation']} {what}: {report.run_line(meta, LONGEST)}", "since": iso(meta.get("started")) or ""})
     return out
 
 
 def shown(repo, routines):
-    return sorted([*state.load(note_file(repo), {}).values(), *of_runs(routines)], key=lambda t: t["since"])
+    return sorted([*load(note_file(repo), {}).values(), *of_runs(routines)], key=lambda t: t["since"])
 
 
 # --- the loop itself ------------------------------------------------------------
@@ -52,4 +51,4 @@ def outage(why):
     """The loop could not write the page's state, so the page cannot say why it gets old:
     `pulsar doctor` does."""
     outage_file().parent.mkdir(parents=True, exist_ok=True)
-    state.save(outage_file(), {"why": why})
+    save(outage_file(), {"why": why})

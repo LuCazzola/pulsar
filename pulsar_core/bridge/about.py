@@ -9,8 +9,8 @@ import re
 import time
 from pathlib import Path
 
-from . import core
-from .plain import plain_text
+from . import core, folder, load, save
+from .plain import plain_text, why_of
 
 QUESTION, REPLY = (re.compile(rf"<!-- pulsar-{name} (\{{[^\n]*\}}) -->") for name in ("about", "reply"))
 REPLY_WORDS, REPLY_CHARS, SAID_MOST, DAYS = 60, 600, 10, 7
@@ -62,21 +62,17 @@ def question_text(text, at, login):
 # --- what this computer remembers: which items have a question ------------------
 
 def notes_file(repo):
-    return core.STATE / "page" / repo / "questions.json"
+    return folder(repo) / "questions.json"
 
 
 def notes(repo):
     """{number: {"at": time, "open": bool}} of the last days: GitHub is asked for those comments only."""
-    try:
-        found = json.loads(notes_file(repo).read_text())
-    except (OSError, ValueError):
-        return {}
-    return {int(n): note for n, note in found.items() if time.time() - note["at"] < DAYS * 86400}
+    return {int(n): note for n, note in load(notes_file(repo), {}).items() if time.time() - note["at"] < DAYS * 86400}
 
 
 def note(repo, number, still_open, at=None):
     now = notes(repo)
-    core.write_whole(notes_file(repo), json.dumps({**now, number: {"at": at or now.get(number, {}).get("at") or time.time(), "open": still_open}}))
+    save(notes_file(repo), {**now, number: {"at": at or now.get(number, {}).get("at") or time.time(), "open": still_open}})
 
 
 def waiting(repo):
@@ -101,5 +97,5 @@ def cmd_reply(args):
         session = json.loads(Path(os.environ["PULSAR_SESSION"]).read_text())
         core.gh(here, path, "POST", {"body": core.record_text(session, "", "", "", f"{text}\n\n{block('reply', {'text': text})}", dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"could not reply on #{args.number}: {(str(error).splitlines() or ['no answer'])[0]}")
+        core.die(f"could not reply on #{args.number}: {why_of(error)}")
     print(f"replied on #{args.number}")

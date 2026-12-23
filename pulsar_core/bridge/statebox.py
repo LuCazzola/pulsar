@@ -143,6 +143,9 @@ class StateBox:
     def read(self, blob):
         return self.git("cat-file", "blob", blob).stdout
 
+    def store(self, data):
+        return self.out("hash-object", "-w", "--stdin", data=data)
+
     def size(self, blob):
         return int(self.out("cat-file", "-s", blob))
 
@@ -151,14 +154,20 @@ class StateBox:
         if the branch is still at `head`: else Moved, and nothing changed. While a request that was
         not handled is in it, the new commit keeps its history: the history says who pushed it."""
         self.private()
-        files = {"README.md": self.out("hash-object", "-w", "--stdin", data=README.encode()), **files}
+        files = {"README.md": self.store(README.encode()), **files}
         for path, data in changes.items():
             if data is None:
                 files.pop(path, None)
             else:
-                files[path] = self.out("hash-object", "-w", "--stdin", data=data)
+                files[path] = self.store(data)
         waits = any("/requests/" in path for path in files)
         commit = self.commit(files, "pulsar state", *(["-p", head] if head and waits else []))
+        self.push(head, commit)
+        self.git("gc", "--auto", "-q", check=False)
+        return commit
+
+    def push(self, head, commit):
+        """`commit` in place of `head`, or Moved when the branch is not at `head` any more."""
         pushed = self.git("push", "-q", f"--force-with-lease=refs/heads/{BRANCH}:{head}", f"https://github.com/{self.full}.git",
                           f"{commit}:refs/heads/{BRANCH}", check=False)
         if pushed.returncode != 0:
@@ -166,8 +175,6 @@ class StateBox:
             if re.search(r"stale info|fetch first|cannot lock ref|reference already exists", said):
                 raise Moved("the branch moved")
             raise BoxError((said.strip().splitlines() or ["the push failed"])[-1][:200])
-        self.git("gc", "--auto", "-q", check=False)
-        return commit
 
     def commit(self, files, message, *parents):
         """A new commit with exactly `files` ({path: blob})."""
