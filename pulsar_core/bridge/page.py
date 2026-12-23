@@ -117,6 +117,8 @@ def github_part(repo, url, again=False):
             save(note, dict(known, failed=time.time()))
             trouble.note(repo, "github", f"This computer cannot read {full_of(url)}, so the tasks and questions here can be old. {why_of(error)}")
     found = load(path, state.EMPTY)  # a question that 0.3.16 read has no `head`, so no answer could name it: it waits for the next read
+    if not isinstance(found.get("asks"), list) or not all(isinstance(ask, dict) for ask in found["asks"]):
+        found = state.EMPTY
     return dict(found, asks=[ask for ask in found["asks"] if ask.get("head")])
 
 

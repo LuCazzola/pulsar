@@ -1030,6 +1030,14 @@ class SetupTest(unittest.TestCase):
             self.assertIn("outside any sandbox and with your logins", text)
             self.assertNotIn("in a sandbox of its own", text)
 
+    def test_a_config_that_cannot_be_read_on_that_branch_ends_with_its_reason(self):
+        self.git("switch", "-q", "-C", "pulsar-init", "main")
+        self.put(".skills/pulsar/config.toml", "[environment\n")
+        done = self.plan({"environment": {"setup": "true"}})
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("config.toml is not valid TOML", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_who_controls_from_the_page_is_a_login_or_a_login_with_its_id(self):
         self.refused({"trust": {"control": ["a b"]}}, "trust.control: a b is no GitHub login")
         self.refused({"trust": {"control": ["bob:x"]}}, "trust.control: bob:x is no GitHub login")

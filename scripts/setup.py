@@ -505,7 +505,10 @@ class Setup:
 
     def environment(self):
         """`[environment]` of the config.toml that will run: a `pulsar-init` that is here already goes before the default branch."""
-        return (self.merged_config() if self.read(CONFIG) is None else self.config()).get("environment", {})
+        try:
+            return (self.merged_config() if self.read(CONFIG) is None else self.config()).get("environment", {})
+        except Stop as stop:
+            P.die(str(stop))
 
     def boxed(self):
         """Whether the setup command runs in its sandbox: no answer of the setup switches it off."""

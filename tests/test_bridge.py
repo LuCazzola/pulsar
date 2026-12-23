@@ -383,7 +383,7 @@ class Out(Bridge):
         self.look()
         home = Path(self.env["PULSAR_HOME"]) / "page"
         for name in ("demo/seen.json", "demo/results.json", "demo/github.note", "demo/github.json", "acme-pulsar-state/look.json"):
-            for text in ("[]", "null", "5", '"x"', "{}" if "results" in name else "[1]"):
+            for text in ("[]", "null", "5", '"x"', "{}" if "results" in name else "[1]", *(("{}", '{"asks": null}', '{"asks": [1]}') if "github.json" in name else ())):
                 with self.subTest(f"{name} {text}"):
                     (home / name).write_text(text)
                     self.assertTrue(self.does("pause")[0])
