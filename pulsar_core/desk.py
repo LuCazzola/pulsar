@@ -23,6 +23,7 @@ from .bridge.plain import cut
 
 ASKS, ANSWERS = "asks", "answers"  # in the session's scratch folder; beside the working copy, where a session cannot write
 WAIT_SECONDS = 240
+DECISION_SECONDS = 600  # from the command that the guard saw to its request
 BUNDLE_BYTES = 300_000_000
 WORKFLOWS = ".github/workflows/"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -69,6 +70,9 @@ def exchange(beside, kind, bundle=None, wait=WAIT_SECONDS, **given):
     """(done, one text) of a request that is left for the runner beside `beside`."""
     name = str(uuid.uuid4())
     folder = beside / "work" / core.SCRATCH / ASKS
+    # The session guard comes here too, outside the sandbox: a link would lead its writes elsewhere.
+    if any(p.is_symlink() for p in (folder, folder.parent)):
+        return False, f"`{core.SCRATCH}` is a link: remove it, and make the folder again"
     folder.mkdir(parents=True, exist_ok=True)
     answer = beside / ANSWERS / f"{name}.json"
     try:
@@ -308,6 +312,17 @@ class Desk:
             guard.save()
             guard.lock.close()
 
+    def decided(self, act, given):
+        """A decision counts only when the model itself typed it: the session guard, which runs outside the
+        sandbox, noted that very command. The code under review runs in the same sandbox as the reviewer's
+        commands and can leave a request here too, so a request alone decides nothing."""
+        with self.guard() as guard:
+            noted = guard.memory.pop("decision", None) or {}
+        if type(given["number"]) is not int or noted.get("act") != act or noted.get("number") != given["number"] \
+                or act == "verdict" and noted.get("approve") is not given["approve"] \
+                or not 0 <= time.time() - noted.get("at", 0) <= DECISION_SECONDS:
+            raise No(f"nobody typed this decision. Write `pulsar {act} {given['number']} ...` as a command of its own, not in a script")
+
     def shut(self, base):
         """The branches that no request changes, whatever they are called."""
         return {core.default_branch(base), self.target, core.COLLECT, *core.merge_policy(base)["owner_branches"]}
@@ -445,6 +460,8 @@ class Desk:
     def verdict(self, given, name, base, hands):
         """The reviewer's decision, whole: the comment, the status on the commit that was read, and then
         the merge, or the issue back to the builder."""
+        self.role("review")
+        self.decided("verdict", given)
         pull, sha, number = self.reviewed(given, hands, "posting its status"), given["sha"], given["number"]
         if pull["head"]["sha"] != sha:
             raise No(f"#{number} is at {pull['head']['sha'][:10]}, and you read {str(sha)[:10]}. Check out its head and read that")
@@ -482,6 +499,8 @@ class Desk:
 
     def merge(self, given, name, base, hands):
         """Merge what the reviewer approved, at the approved commit."""
+        self.role("review")
+        self.decided("merge", given)
         self.reviewed(given, hands, "merging it")
         state, line = core.merge_one(core.merge_rules(self.routine, base, hands.api, hands.every), given["number"])
         if state != "merged":
@@ -636,7 +655,7 @@ def changed_milestones(routine, before, folder):
     lines, agent = [], routine.get("agent") or routine["id"]
     for number, old in before.items() if after is not None else ():
         new = after.get(number)
-        if old.get("state") == "closed" or new and words_in(new) in (words_in(old), load(core.STATE / "milestones" / f"{old.get('id')}.json", None)):
+        if old.get("state") == "closed" and (not new or new.get("state") == "closed") or new and words_in(new) in (words_in(old), load(core.STATE / "milestones" / f"{old.get('id')}.json", None)):
             continue
         title, text, due, _ = words_in(old)
         if new and words_in(new)[:3] == [title, text, due]:
