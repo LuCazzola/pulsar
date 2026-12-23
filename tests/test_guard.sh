@@ -59,6 +59,10 @@ expect 0 "an agent edits azimuth's ideas" "$(edit_event .skills/azimuth/tickets/
 expect 0 "a person edits azimuth's tools with no question" "$(edit_event .skills/azimuth/tools/check.py)"
 expect 2 "an agent edits nothing outside the working copy" "$(edit_event "$HOME/.claude/settings.json")" PULSAR_CAN=code
 expect 0 "an agent may use the temp folder" "$(edit_event "$(python3 -c 'import tempfile; print(tempfile.gettempdir())')/notes.md")" PULSAR_CAN=code
+for f in .claude/hooks/x.py .claude/skills/x/SKILL.md .claude/agents/x.md .claude/settings.local.json .mcp.json; do
+  expect 2 "an agent does not edit $f" "$(edit_event "$f")" PULSAR_CAN=code
+done
+expect 0 "a person edits their own skills" "$(edit_event ".claude/skills/x/SKILL.md")"
 expect 0 "a person edits outside the working copy" "$(edit_event "$HOME/.claude/settings.json")"
 expect 2 "reviewer cannot push"           "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=review
 expect 2 "the reviewer merges with 'pulsar merge' alone" "$(bash_event 'gh pr merge 9 --squash')" PULSAR_CAN=review

@@ -116,6 +116,7 @@ class Runs(Steady):
         note = self.pulsar.active_file("demo-nightly")
         note.parent.mkdir(parents=True, exist_ok=True)
         note.write_text(json.dumps({"mode": "start"}))
+        (self.pulsar.STATE / "locks").mkdir(exist_ok=True)
         return self.pulsar.load_routine("demo-nightly")
 
     def test_a_run_that_died_with_the_computer_is_found_and_told_once(self):

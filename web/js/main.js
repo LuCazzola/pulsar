@@ -1,4 +1,4 @@
-// The page's life: signing in, the PIN, reading the state, holding and sending requests, and drawing.
+// The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect} from './github.js';
 import {ahead, cut, date, hours, HOLD, IDLE, join, pull, read, request, settle, slot} from './logic.js';
@@ -8,10 +8,10 @@ import * as views from './views.js';
 
 const FAST = 5e3, SLOW = 20e3, LOOK = 10 * 60e3;
 const params = new URLSearchParams(location.search), root = document.getElementById('page');
-// What one sign-in brings. `sealed`: what the QR code held. `fresh`: a sign-in that has no PIN yet. `key`: from the PIN, for what this device keeps.
+// What one sign-in brings. `sealed`: what the QR code held. `fresh`: a sign-in that has no password yet. `key`: from the password, for what this device keeps.
 // `places`: the folders of each project, one for each computer. `parts`: what each of them said last. `answered`: questions that a computer took your answer to; another one may still show them.
 // `merging`: pull requests that the person opened to merge.
-const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: {}, state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
+const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
   looked: 0, trouble: '', done: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
 const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null});
@@ -21,7 +21,7 @@ const app = {
   shared: location.pathname.replace(/[^/]*$/, '') !== '/' || location.hostname.endsWith('.github.io') && document.documentElement.dataset.own !== location.hostname,
 };
 
-// --- What this device keeps, under the PIN: the chosen project, the requests with no answer yet, and half-written texts.
+// --- What this device keeps, under the password: the chosen project, the requests with no answer yet, and half-written texts.
 const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, text: app.ui.text});
 
 // --- Drawing.
@@ -44,7 +44,7 @@ function paint() {
   show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
     h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act),
-      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'pin', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
+      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
       views.foot(app, act)));
   const {client, parts} = app;
   tend(root, name => parts.reduce((found, p) => found.catch(() => client.media(p.at, name)), Promise.reject(new Error('no place'))));
@@ -148,7 +148,7 @@ let retry = null;
 
 // From the QR code: the 8 characters on the computer open it.
 function scanned(sealed) { quiet(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
-// A sign-in that is new here: whose it is comes first, then a PIN. What this device had stays until the new PIN is set.
+// A sign-in that is new here: whose it is comes first, then a password. What this device had stays until the new password is set.
 async function arrive(fresh) {
   quiet();
   Object.assign(app, {phase: 'load', fresh, said: ''}); draw();
@@ -156,11 +156,11 @@ async function arrive(fresh) {
   try { const client = await connect(fresh.token, true); if (mine !== turn) return; fresh.client = client; } catch (e) {
     if (mine !== turn) return;
     if (e.kind === 'token') return refuse(OVER);
-    if (e.kind === 'wide') return refuse('This token opens other private repositories too, so the page does not take it. Delete it on GitHub, and make one for pulsar-state alone.');
+    if (e.kind === 'wide') return refuse('This token opens other private repositories too, so the page does not take it. Delete it on GitHub, and run “pulsar page” on your computer again.');
     return trouble(e, () => arrive(fresh));
   }
   if (app.shared) return begin(fresh);
-  app.phase = 'pin'; draw('input[name=pin]');
+  app.phase = 'password'; draw('input[name=password]');
 }
 function trouble(e, again) {
   app.phase = 'trouble'; app.trouble = e.kind ?? 'github'; retry = again;
@@ -174,9 +174,9 @@ function quiet() {
   Object.assign(app, nobody());
   Object.assign(app.ui, closed(), {text: {}});
 }
-function refuse(said = '') { quiet(); app.said = said; app.phase = vault.there() ? 'lock' : 'sign'; draw(app.phase === 'lock' ? 'input[name=pin]' : 'h2'); }
-function begin({client, ends, since}) {
-  Object.assign(app, {client, ends: {ends, since}, fresh: null, phase: 'load', said: ''}); used = Date.now();
+function refuse(said = '') { quiet(); app.said = said; app.phase = vault.there() ? 'lock' : 'sign'; draw(app.phase === 'lock' ? 'input[name=password]' : 'h2'); }
+function begin({client, ends}) {
+  Object.assign(app, {client, ends, fresh: null, phase: 'load', said: ''}); used = Date.now();
   app.waiting.filter(p => p.phase === 'held' || p.phase === 'sending').forEach(p => { p.phase = 'held'; send(p); });
   draw(); poll();
 }
@@ -214,17 +214,13 @@ const act = app.act = {
   redo: to => draw(to),
   go(to) { location.hash = to; },
   retry() { app.looked = 0; app.phase = 'load'; draw(); if (app.client) poll(); else retry?.(); },
-  // By hand: a token, or what the page copied for the app on the home screen.
+  // By hand: the address that `pulsar page` gives, or that the page copied for the app on the home screen. Never a bare token.
   sign(text) {
     text = text.trim();
     const sealed = /^https?:\/\/\S+#s=([\w-]{60,400})$/.exec(text);
     if (sealed) return scanned(sealed[1]);
-    if (!/^github_pat_\w{20,240}$/.test(text)) {
-      app.said = !text ? 'Paste the token first.' : /^gh[a-z]_/.test(text) ? 'That token can open too much. Make one with the link below.' : 'That is not a complete token. It starts with github_pat_.';
-      return draw('input[name=token]');
-    }
-    navigator.clipboard?.writeText('').catch(() => {});  // the next app must not find it there
-    arrive({token: text, ends: ''});
+    app.said = !text ? 'Paste the address first.' : /gh[a-z]_|github_pat_/.test(text) ? 'That is a token. Give it to “pulsar page” on your computer only, never to a web page.' : 'That is not a complete sign-in address.';
+    draw('input[name=address]');
   },
   async code(typed) {
     if (app.busy) return;
@@ -235,30 +231,29 @@ const act = app.act = {
     app.busy = false; app.said = 'Those are not the characters that belong to this code.'; draw('input[name=code]');
   },
   copy() { navigator.clipboard.writeText(`${location.origin}${location.pathname}#s=${app.sealed}`).then(() => { app.copied = true; draw(); }, () => {}); },
-  async choose(pin, again) {
+  async choose(password, again) {
     const {fresh} = app;
     if (app.busy || !fresh?.client) return;
-    app.said = vault.weak(pin) || (pin !== again ? 'The two PINs are not the same.' : '');
-    if (app.said) return draw('input[name=pin]');
+    app.said = vault.weak(password) || (password !== again ? 'The two passwords are not the same.' : '');
+    if (app.said) return draw('input[name=password]');
     app.busy = true; draw();
-    fresh.since = Date.now();
-    const mine = turn, {token, ends, since} = fresh;
+    const mine = turn, {token, ends} = fresh;
     let key = null;
-    try { key = await vault.make(pin, {token, ends, since}); } catch { /* this browser keeps nothing: the sign-in lasts until the page closes */ }
+    try { key = await vault.make(password, {token, ends}); } catch { /* this browser keeps nothing: the sign-in lasts until the page closes */ }
     if (mine !== turn) return;
     app.busy = false; app.key = key; begin(fresh);
   },
-  async unlock(pin) {
+  async unlock(password) {
     if (app.busy) return;
-    if (!/^\d{8,}$/.test(pin)) { app.said = 'Your PIN has 8 digits or more.'; return draw('input[name=pin]'); }
+    if (password.length < 8) { app.said = 'Your password is longer than that.'; return draw('input[name=password]'); }
     app.busy = true; app.said = ''; draw();
-    const mine = turn, got = await vault.open(pin);
+    const mine = turn, got = await vault.open(password);
     if (mine !== turn) return;
     app.busy = false;
     if (got.key) return unlocked(got);
-    if (!got.left) return forget('Ten wrong PINs. The sign-in is deleted from this device. Run “pulsar page” on your computer.');
-    app.said = `That is not the PIN. ${got.left === 1 ? 'One try is' : `${got.left} tries are`} left, then this device forgets the sign-in.`;
-    draw('input[name=pin]');
+    if (!got.left) return forget('Ten wrong passwords. The sign-in is deleted from this device. Run “pulsar page” on your computer.');
+    app.said = `That is not the password. ${got.left === 1 ? 'One try is' : `${got.left} tries are`} left, then this device forgets the sign-in.`;
+    draw('input[name=password]');
   },
   back: () => refuse(),
   lock,

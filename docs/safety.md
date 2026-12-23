@@ -9,9 +9,9 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | The agents' GitHub App | Any write of code by a session. Each session gets a token of one hour, for this repo and its role. It reads code, and writes issues and comments. GitHub refuses the rest. |
 | The runner | A push outside the agent's own work branches, a push with a protected file, a merge of a commit that the reviewer did not approve, and every merge into your default branch. |
 | A fresh clone for each run | Agents that touch your own checkout. |
-| The Bash sandbox | Shell writes outside the working copy, and network beyond `allowed_domains`. It hides the app's key, the runner's state, `~/.ssh` and your `gh` login. |
+| The Bash sandbox | Shell writes outside the working copy, and network beyond `allowed_domains`. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own. |
 | Permission rules | The same secrets, for the coding agent's own file tools, which run outside the Bash sandbox. |
-| The guard | What a role may not do, and edits of protected files: pulsar's own, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
+| The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
 | Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
 
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
@@ -26,6 +26,7 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - To let a stranger's issue in, open one of your own that says what to do.
 - No agent fetches, reviews or merges a pull request from a fork.
 - An issue assigned to a person is left to that person.
+- GitHub lets the agents' login change your comments, and still names you as the author. So pulsar asks who changed a comment last. One that somebody else changed answers nothing.
 
 ## What this does not cover
 

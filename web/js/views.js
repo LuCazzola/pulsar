@@ -3,7 +3,7 @@ import {h, safe} from './dom.js';
 import {chart} from './chart.js';
 import {there} from './vault.js';
 import {map, mark, thinking, trace} from './sky.js';
-import {NEW_TOKEN, STATE_REPO, TOKENS} from './github.js';
+import {STATE_REPO, TOKENS} from './github.js';
 import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, hours, isOld, moment, place, pull, schedule, second, short, SOON, timer} from './logic.js';
 
 const out = {target: '_blank', rel: 'noopener noreferrer'};
@@ -49,7 +49,7 @@ export function sky(app, view, act) {
     view && app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
-const TITLES = {sign: 'Your agents, from here', code: 'Almost there', pin: 'Almost there', lock: 'Locked', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
+const TITLES = {sign: 'Your agents, from here', code: 'Almost there', password: 'Almost there', lock: 'Locked', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
   version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
 
 export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'in'},
@@ -303,16 +303,27 @@ function talk(app, act, t) {
 
 // --- Before there is a state to show.
 const bad = app => app.said && h('p', {class: 'bad', role: 'alert'}, app.said);
-const digits = (name, label) => h('input', {name, type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 64, autocomplete: 'off', 'aria-label': label, placeholder: label});
+// The names in `autocomplete` let the device's password manager make, keep and fill the password.
+const secret = (name, label, kind) => h('input', {name, type: 'password', maxlength: 200, autocomplete: kind, spellcheck: 'false', autocapitalize: 'off', 'aria-label': label, placeholder: label});
 const form = (send, ...kids) => h('form', {onsubmit: e => { e.preventDefault(); send(e.target.elements); }}, kids);
 const forgets = (app, act) => press(app.sure ? 'Tap again to forget the sign-in' : 'Forget this device', act.leave, 'txt');
 
+const reasons = () => h('details', null, h('summary', null, 'Why is this safe?'), h('ul', null, [
+  'This page is empty. Your project is in your own private repository on GitHub, and a stranger who opens this page sees nothing.',
+  'Your browser speaks with GitHub only. Pulsar has no server, so nobody collects your data.',
+  'Your sign-in opens one small repository, not your code. It ends after 90 days.',
+  'This device keeps the sign-in encrypted (AES-256). Only your password opens it, and nobody else has that password.',
+  'Ten wrong tries delete the sign-in from this device.',
+  'You lost the phone? Delete the token on GitHub. The sign-in is then dead everywhere.',
+  'What you must trust: pulsar\'s author can change this page. You can host your own copy instead.',
+].map(x => h('li', null, x))));
+
 export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'}, bad(app),
-  h('section', null, head('Scan the code'), h('p', null, 'On your computer, run ', h('b', null, 'pulsar page'), '. Scan its code with this phone.')),
-  h('section', null, h('h2', null, 'Or paste a token'), h('p', null, h('a', {href: NEW_TOKEN, ...out}, 'Open GitHub'), '. At “Repository access”, choose “Only select repositories”, then ', h('b', null, STATE_REPO), '. The rest is filled in.'),
-    form(e => act.sign(e.token.value), h('input', {name: 'token', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Token', placeholder: 'github_pat_…'}), h('button', {class: 'go'}, 'Sign in')),
+  h('section', null, head('Scan the code'), h('p', null, 'On your computer, run ', h('b', null, 'pulsar page'), '. Scan its code with your phone.')),
+  h('section', null, h('h2', null, 'Or paste the sign-in'), h('p', null, 'On a computer: type ', h('b', null, 'link'), ' under the code, and paste the address that you get. On an iPhone: paste what you copied for the app.'),
+    form(e => act.sign(e.address.value), h('input', {name: 'address', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Sign-in address', placeholder: 'https://…'}), h('button', {class: 'go'}, 'Sign in')),
     app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.')),
-  h('p', null, h('a', {href: '?demo'}, 'Look at an example first')));
+  reasons(), h('p', null, h('a', {href: '?demo'}, 'Look at an example first')));
 
 const keep = (app, act) => there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt'));
 
@@ -323,26 +334,26 @@ export const code = (app, act) => h('div', {class: 'sign', key: 'code'}, bad(app
   navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there. It asks for the 8 characters.'),
     press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy)));
 
-export const pin = (app, act) => h('div', {class: 'sign', key: 'pin'}, bad(app),
-  h('section', null, head('Choose a PIN'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
-    form(e => act.choose(e.pin.value, e.again.value), digits('pin', 'New PIN, 8 digits or more'), digits('again', 'The same PIN again'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
-    h('small', null, 'It opens the page on this device only. Pulsar cannot tell it to you later.')));
+export const password = (app, act) => h('div', {class: 'sign', key: 'password'}, bad(app),
+  h('section', null, head('Choose a password'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
+    form(e => act.choose(e.password.value, e.again.value), secret('password', 'New password, 12 characters or more', 'new-password'), secret('again', 'The same password again', 'new-password'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
+    h('small', null, 'Four words that do not belong together are good. It opens the page on this device only. Nobody can tell it to you later.')));
 
 export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'}, bad(app),
-  h('section', null, head('Your PIN'),
-    form(e => { act.unlock(e.pin.value); e.pin.value = ''; }, digits('pin', 'PIN'), h('button', {class: 'go', disabled: app.busy}, 'Unlock'))),
-  h('p', null, forgets(app, act)));
+  h('section', null, head('Your password'),
+    form(e => { act.unlock(e.password.value); e.password.value = ''; }, secret('password', 'Password', 'current-password'), h('button', {class: 'go', disabled: app.busy}, 'Unlock'))),
+  h('p', null, forgets(app, act)), reasons());
 
 // Said on each screen from ten days before.
 export function ending(app) {
   const n = app.demo ? SOON + 1 : daysLeft(app.ends);
-  return n <= SOON && h('div', {class: 'note', key: 'ending'}, h('p', null, h('b', null, date(app.ends.ends) ? `Your sign-in ends on ${date(app.ends.ends)}` : 'Your sign-in ends soon'), h('br'), 'On your computer, run “pulsar page”, and scan the new code.'));
+  return n <= SOON && h('div', {class: 'note', key: 'ending'}, h('p', null, h('b', null, `Your sign-in ends on ${date(app.ends)}`), h('br'), 'On your computer, run “pulsar page”, and scan the new code.'));
 }
 
 const HELP = {
   empty: 'Start pulsar on your computer. Your project then shows here.',
   offline: 'The page tries again when you are online.',
-  missing: `Set up pulsar on your computer first. If you did, your token is for another repository: make one for ${STATE_REPO}.`,
+  missing: `Set up pulsar on your computer first. If you did, your sign-in is for another repository: run “pulsar page” again, for ${STATE_REPO}.`,
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
 };

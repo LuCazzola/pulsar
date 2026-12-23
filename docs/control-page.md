@@ -33,7 +33,7 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
 2. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
 3. Generate the token, and paste it in the terminal. It does not show.
-4. Scan the QR code with your phone. Type the 8 characters that stand under it, and choose a PIN of 8 digits or more.
+4. Scan the QR code with your phone. Type the 8 characters that stand under it, and choose a password.
 
 - The computer tries the token first. It refuses one that opens another private repository, may change another repository, or has more permissions. It says why.
 - The computer does not keep the token. It keeps the day on which the token ends.
@@ -41,21 +41,24 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 - The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 8 characters, so do not keep the two together.
 - A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
 - When you lose the phone, or to end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
-- You can also paste a token in the page by hand. The page then sees only if it opens other private repositories.
+- The page takes no bare token. Paste a token in the terminal only: there, the computer checks it first.
 
 **As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.
 
-## The PIN
+## The password
 
+- It has 12 characters or more. Four words that do not belong together are good, and your phone's password manager can keep it.
 - The page asks for it at each new load, after 15 minutes without use, and after "Lock".
 - 10 wrong tries delete the sign-in from the device. A reload does not start the count again.
 - "Forget this device" deletes it at once.
+- A PIN from before 0.3.2 still opens its sign-in. Scan a new code to choose a password.
 
-What it stops: a person who picks up your phone and opens the page.
+The page keeps the token encrypted: AES-256-GCM, with a key from the password by a million rounds of PBKDF2-SHA-256. The password itself is stored nowhere.
+
+What it stops: a person who picks up your phone, and a person who copies its storage. The second one can try passwords without a count, so the password must be strong.
 
 What it does not stop:
 
-- **A full copy of the phone's data.** The page keeps the token encrypted (AES-GCM, with a key from the PIN by a million rounds of PBKDF2). A PIN of 8 digits has only 100 million forms. A strong computer tries them all in hours, and no count stops it there. A longer PIN helps.
 - A program on the phone that reads the screen or the keys.
 - A changed page: see [Where it is](#where-it-is).
 
@@ -88,6 +91,6 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 - The page takes the sign-in out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
 - What waits to be sent is kept encrypted too.
 - Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header `frame-ancestors`, so the check is in the page.
-- A page that opened this one can close it or send it elsewhere, but not read it. A sign-in that somebody else sends you shows whose it is, before you choose a PIN.
+- A page that opened this one can close it or send it elsewhere, but not read it. A sign-in that somebody else sends you shows whose it is, before you choose a password.
 
 What a thief of the token can do is in [safety.md](safety.md#if-somebody-steals-the-pages-token).

@@ -152,7 +152,7 @@ An update is still a text in `/pulsar:init`, with `scripts/compare.py`. `pulsar 
 
 **No server.** Page and computer meet in one small private repository, `pulsar-state`. The page reads `state.json`, and writes one file for each request.
 
-- **A pasted token, not a login button.** GitHub's web login needs a client secret, and its device login gives no cross-origin answer. A fine-grained token works: one repository, Contents only.
+- **A token of your own, not a login button.** GitHub's web login needs a client secret, and its device login gives no cross-origin answer. A fine-grained token works: one repository, Contents only.
 - **One page for everybody**, so nobody hosts anything. The price: who can change its files could read tokens. An organization holds that page and nothing else, because browser storage is shared by all pages of one origin.
 - **One question at a time**, with all that an answer needs. A graph of the runs, folded constellations and long texts were tried and dropped.
 - **The report shows results, not activity**: one card for each task. It is data, built with no model. Its sentence is the pull request's line `For the person:`.

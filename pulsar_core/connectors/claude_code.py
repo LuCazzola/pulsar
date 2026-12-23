@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from .base import GUARANTEES, Agent, ConnectorError, Result, Session, State, TimedOut
@@ -148,6 +149,9 @@ class ClaudeCode(Agent):
     def accounts(self):
         return sorted(p for p in Path.home().glob(".claude*") if p.is_dir() and self.logged_in(p))
 
+    def login_files(self):
+        return [f for folder in {p for p in self.private_folders() if p.is_dir()} for f in (folder / ".credentials.json", folder / ".claude.json") if f.is_file()]
+
     def private_folders(self):
         return [self.default_account(), *Path.home().glob(".claude*")]
 
@@ -200,6 +204,7 @@ class ClaudeCode(Agent):
                  "hooks": [{"type": "command", "command": shlex.join(["timeout", str(GUARD_SECONDS), *map(str, guard.command)]) + " || exit 2",
                             "timeout": 2 * GUARD_SECONDS}]} for guard in policy.guards]}
         if policy.sandbox:
+            shared = [p for p in (f"/tmp/claude-{os.getuid()}",) if os.path.isdir(p)]  # the temp folder of the person's own sessions
             settings["sandbox"] = {
                 "enabled": True,
                 "failIfUnavailable": True,
@@ -208,11 +213,17 @@ class ClaudeCode(Agent):
                 "network": {"allowedDomains": policy.domains},
             }
             settings["sandbox"]["filesystem"] = {name: paths for name, paths in (
-                ("allowWrite", policy.allow_write), ("denyRead", policy.deny_read),
+                ("allowWrite", policy.allow_write), ("denyRead", policy.deny_read + shared),
                 ("allowRead", policy.allow_read), ("denyWrite", policy.deny_write)) if paths}
         return settings
 
     def run(self, session: Session):
+        # Claude Code's sandbox opens one temp folder to all sessions of this user, the person's own too:
+        # one could read or delete what another keeps there. So each gets its own, and it is gone after.
+        with tempfile.TemporaryDirectory(prefix="pulsar-", ignore_cleanup_errors=True) as own:
+            return self._run(session, own)
+
+    def _run(self, session, own):
         paid = self.billing_problem(session.account, session.work)
         if paid:
             raise ConnectorError(". ".join(paid))
@@ -230,7 +241,7 @@ class ClaudeCode(Agent):
             command += ["--model", session.model]
         if session.effort:
             command += ["--effort", session.effort]
-        env = self.environment(session.env, session.account)
+        env = self.environment(session.env, session.account) | {"CLAUDE_CODE_TMPDIR": own, "TMPDIR": own}
         # No session gets a claude.ai connector (mail, files, GitHub...): on a public repository
         # anyone can write the issue text an agent reads, and a connector acts outside the
         # repository's rules.

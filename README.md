@@ -80,6 +80,23 @@ the agents' app: `pulsar app` says how.
 In a hurry? `/pulsar:restless nightly-dev 8 "prefer the login milestone"` runs the team `nightly-dev`
 for 8 hours without pause.
 
+## Why the page is safe
+
+- **The page is empty.** Everybody opens the same page. Your project is in your own private repository on
+  GitHub, `pulsar-state`, so a stranger sees nothing.
+- **No server.** Your browser and your computer speak with GitHub only. Nobody collects your data.
+- **A small key.** You make the token yourself on GitHub. It opens `pulsar-state` and not your code, and it
+  ends after 90 days.
+- **A code to bring it to your phone.** The QR code holds the token encrypted. It opens only with the 8
+  characters on your computer's screen.
+- **A password to keep it there.** The phone stores the token encrypted (AES-256), and the password is stored
+  nowhere. Ten wrong tries delete the token from the phone.
+- **You can end it at once.** Lost the phone? Delete the token on GitHub.
+- **A thief gets little.** Even with the token, nobody can change your code or merge into your branch.
+
+What you must trust: pulsar's author can change that page. [Host your own](docs/control-page.md#a-page-of-your-own)
+if you do not want that. [What a thief of the token can do](docs/safety.md#if-somebody-steals-the-pages-token).
+
 ## What you type
 
 In Claude Code, in the repo:
@@ -178,7 +195,7 @@ with an older runner stops at its next start, and says so.
 
 ## Status
 
-Version 0.3.1. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
+Version 0.3.2. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
 of what came since 0.2 has passed its tests only, against a stand-in for GitHub. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes, [docs/design.md](docs/design.md) holds the reasons, and
 [CLAUDE.md](CLAUDE.md) says how to develop pulsar.

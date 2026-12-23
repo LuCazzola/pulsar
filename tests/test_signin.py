@@ -15,6 +15,7 @@ import re
 import select
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -282,6 +283,12 @@ class Tokens(unittest.TestCase):
 
 class Terminal(T.Setup):
     """The whole of `pulsar page` in a real terminal, against tests/fake_github.py."""
+
+    def setUp(self):
+        super().setUp()
+        home = tempfile.TemporaryDirectory()  # the person's own holds too much to search
+        self.addCleanup(home.cleanup)
+        self.env = {**self.env, "HOME": home.name}
 
     def talk(self, *steps, lines=50):
         """Runs `pulsar page`, waits for each text and writes the answer. Returns all that the terminal showed."""

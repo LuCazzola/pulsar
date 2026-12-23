@@ -287,6 +287,20 @@ class ClaudeCode(Conformance, Place):
         (account / ".credentials.json").unlink()
         self.scene(login={"loggedIn": False, "authMethod": "none"})
 
+    def test_each_session_has_a_temp_folder_of_its_own_that_goes_with_it(self):
+        used = []
+        for _ in range(2):
+            self.scene()
+            self.agent.run(self.session())
+            env = self.seen()[0]["env"]
+            self.assertEqual(env["TMPDIR"], env["CLAUDE_CODE_TMPDIR"])
+            used.append(env["TMPDIR"])
+        self.assertNotEqual(*used)
+        self.assertFalse([p for p in used if Path(p).exists()])
+
+    def test_the_files_with_a_login_are_named(self):
+        self.assertIn(self.account / ".credentials.json", self.agent.login_files())
+
     def test_a_login_that_is_billed_is_not_ready(self):
         for login in ("api_key", "api_key_helper", "third_party"):
             self.scene(login={"loggedIn": True, "authMethod": login})

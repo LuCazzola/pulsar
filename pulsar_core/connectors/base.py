@@ -149,6 +149,10 @@ class Agent:
         """Every account folder on this computer that holds a login."""
         raise NotImplementedError
 
+    def login_files(self):
+        """The files on this computer that hold a login of it. No session reads them."""
+        return []
+
     def private_folders(self):
         """Every folder that can hold its logins: setup opens none of them to a session."""
         return [self.default_account()]

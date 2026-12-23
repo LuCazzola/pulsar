@@ -67,7 +67,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.1"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.2"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
@@ -964,6 +964,26 @@ def gh_all(checkout, path):
     return each_page(lambda one: gh(checkout, one), path)
 
 
+EDITORS = "query($ids: [ID!]!) {nodes(ids: $ids) {... on IssueComment {id lastEditedAt editor {login}}}}"
+
+
+def comments_of(checkout, number):
+    """The comments of an issue or a pull request, whose `user` is the one who wrote the present text. A
+    session's login can change the comment of a person, and GitHub goes on to name that person. A
+    comment that somebody else changed is nobody's: its text is left out and answers nothing."""
+    found = gh_all(checkout, f"repos/{{owner}}/{{repo}}/issues/{number}/comments")
+    changed = [c for c in found if (c.get("updated_at") or c.get("created_at")) != c.get("created_at") and (c.get("user") or {}).get("type") == "User"]
+    for part in (changed[i:i + 100] for i in range(0, len(changed), 100)):
+        said = gh(checkout, "graphql", "POST", {"query": EDITORS, "variables": {"ids": [c["node_id"] for c in part]}})
+        about = {n["id"]: n for n in ((said or {}).get("data") or {}).get("nodes") or [] if n}
+        for comment in part:
+            one, author = about.get(comment["node_id"]), comment["user"]["login"]
+            editor = ((one or {}).get("editor") or {}).get("login") or "somebody"
+            if not one or one.get("lastEditedAt") and editor.lower() != author.lower():
+                comment["user"] = {"login": f"{editor}, who changed a comment of {author}"}
+    return found
+
+
 def assigned(issue):
     """The person an issue is assigned to, or "". Such an issue is that person's work."""
     return next((u.get("login") or "somebody" for u in issue.get("assignees") or [] if u.get("type") != "Bot"), "")
@@ -1018,7 +1038,7 @@ def issue_text(checkout, number, policy):
         lines += ["", (issue.get("body") or "").strip() or "(no text)"]
     else:
         lines += ["", "Its author is not trusted: its text is left out, and it is no work for an agent. Leave it to the human."]
-    comments = [dict(c, said="comment") for c in gh_all(checkout, f"{base}/issues/{number}/comments")]
+    comments = [dict(c, said="comment") for c in comments_of(checkout, number)]
     if issue.get("pull_request"):
         comments += [dict(c, said=f"comment on {c.get('path')}") for c in gh_all(checkout, f"{base}/pulls/{number}/comments")]
         comments += [dict(c, said="review", created_at=c.get("submitted_at")) for c in gh_all(checkout, f"{base}/pulls/{number}/reviews")
@@ -2213,6 +2233,7 @@ def cmd_login_guard(args):
 def session_policy(config, work, agent):
     """What an agent session may reach, from `[sandbox]`. The connector makes its settings from it."""
     sandbox, cache = config.get("sandbox", {}), str(work.parent / "cache")
+    logins = [str(p) for a in connectors.AGENTS.values() for p in a.login_files()]
     owners = [Path(p).expanduser() for p in CACHES.values()]  # a config from before 0.2 opens them to every session
     opened = [p for p in sandbox.get("allow_write", []) if not any(Path(p).expanduser().is_relative_to(o) for o in owners)]
     if (work / ".git").is_dir():
@@ -2224,10 +2245,10 @@ def session_policy(config, work, agent):
         own.append(str(ROOT / "pulsar_core"))
     return connectors.Policy(
         sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=opened + [cache],
-        deny_read=list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths())),
+        deny_read=list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths() + logins)),
         allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)),
         deny_write=guarded_paths(work, config) + [str(work / ".git/commondir")] + [str(o) for o in owners if o.exists()],
-        private=[f"{SECRETS}/", f"{STATE}/repos/", "~/.config/gh/", "~/.git-credentials", "~/.ssh/"], guards=session_guards(work, agent))
+        private=[f"{SECRETS}/", f"{STATE}/repos/", "~/.config/gh/", "~/.git-credentials", "~/.ssh/", *logins], guards=session_guards(work, agent))
 
 
 def check_minutes(config):
@@ -4241,6 +4262,13 @@ def cmd_doctor(args):
         return found if isinstance(found, dict) and "_error" not in found else {}
     protection = protected(branch)
     say(*desk.lock_line(branch, protection, writes))
+    # A workflow runs with a login of its own. The agents' work starts workflows, so that login may not write by default.
+    jobs = api("actions/permissions/workflow")
+    level = jobs.get("default_workflow_permissions") if isinstance(jobs, dict) else None
+    say(None if level is None else bool(protection) or level == "read", f"a workflow cannot change {branch}",
+        "" if level == "read" or protection and level else "GitHub did not say what a workflow may do" if level is None else
+        f"GitHub gives each workflow a login that writes code, and nothing protects {branch}. Run: "
+        f"gh api -X PUT repos/{full_name}/actions/permissions/workflow -f default_workflow_permissions=read")
     from pulsar_core import locks
     say(*locks.trial(repo, url))
     if protection:

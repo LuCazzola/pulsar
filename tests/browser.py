@@ -57,7 +57,11 @@ class Browser:
     def close(self):
         self.process.terminate()
         self.process.wait(10)
-        shutil.rmtree(self.home, ignore_errors=True)
+        for _ in range(50):  # a child of Chrome can still write there for a moment
+            shutil.rmtree(self.home, ignore_errors=True)
+            if not os.path.exists(self.home):
+                break
+            time.sleep(0.05)
 
     def post(self, method, session=None, **params):
         self.count += 1

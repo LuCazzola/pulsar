@@ -2,6 +2,23 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.2 (2026-12-23)
+
+**The control page**
+
+- A password of 12 characters or more takes the place of the PIN. Your present PIN still opens your sign-in; scan a new code to choose a password.
+- The page takes no token by hand any more. It takes only the encrypted sign-in from `pulsar page`.
+- The page and the README say why the page is safe.
+
+**Security**, after an audit. Update the runner, then run `/pulsar:init` for the new guard.
+
+- Each session has a temp folder of its own. Before, all sessions of Claude Code shared one with yours, so an agent could read or delete your files there.
+- A comment of yours that somebody else changed is no answer any more. GitHub lets the agents' login change it, and goes on to name you.
+- No session reads the file with the coding agent's login, also when `deny_read` is empty.
+- Agents cannot change anything in `.claude/`, or `.mcp.json`: hooks, skills and agents that later sessions start.
+- `pulsar doctor` fails when GitHub lets each workflow write code and nothing protects your default branch.
+- Update parallax to 0.1.11 too: its hook ran git outside the sandbox.
+
 ## 0.3.1 (2026-12-23)
 
 - `pulsar page` accepts a state repository whose files were all deleted. Before, it took the empty repository for somebody else's.

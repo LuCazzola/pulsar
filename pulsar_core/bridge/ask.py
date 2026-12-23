@@ -238,7 +238,7 @@ def cmd_ask(args):
     here, session = Path.cwd(), json.loads(Path(note).read_text())
     path = f"repos/{{owner}}/{{repo}}/issues/{args.number}"
     try:
-        issue, comments, policy = core.gh(here, path), core.gh_all(here, f"{path}/comments"), core.policy_of(here)
+        issue, comments, policy = core.gh(here, path), core.comments_of(here, args.number), core.policy_of(here)
         if not core.may(issue.get("user"), policy, "queue"):
             core.die(f"#{args.number} was opened by somebody who is not trusted: leave it to the human as it is")
         now, media = waiting_ask(issue, comments, policy), show.attach(Path(note).parent / "work", args.number)

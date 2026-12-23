@@ -1,7 +1,6 @@
 // The one way out: GitHub's API, for the one small repository where the page and the computer meet.
 export const API = 'https://api.github.com';
 export const STATE_REPO = 'pulsar-state';
-export const NEW_TOKEN = 'https://github.com/settings/personal-access-tokens/new?name=Pulsar+page&description=For+pulsar%27s+control+page.+Choose+only+the+repository+pulsar-state.&expires_in=90&contents=write';
 export const TOKENS = 'https://github.com/settings/personal-access-tokens';
 
 // `kind`: offline, token (wrong or ended), wide (it opens another private repository too), missing (no such repository for this token), readonly, limit, github (anything else).

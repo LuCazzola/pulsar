@@ -282,7 +282,7 @@ class Actions:
         human = state.labels_at(base)["ready-for-human"]
         if issue.get("state") != "open" or human not in [label["name"] for label in issue.get("labels", [])]:
             raise No(f"#{n} does not wait for an answer any more.")
-        if not asks.waiting_ask(issue, core.gh_all(base, f"repos/{{owner}}/{{repo}}/issues/{n}/comments"), self.policy):
+        if not asks.waiting_ask(issue, core.comments_of(base, n), self.policy):
             raise No(f"#{n} has an answer already.")
         asks.post_answer(base, n, given["value"].strip(), self.login, self.policy)
         return f"Your answer is on #{n}. " + self.planner_soon()

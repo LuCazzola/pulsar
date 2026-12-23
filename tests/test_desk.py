@@ -161,7 +161,7 @@ class Push(Desk):
         self.assertEqual(self.at(MINE), git(self.work, "rev-parse", "HEAD").stdout.strip())
 
     def test_a_protected_file_goes_nowhere(self):
-        for name in (".skills/pulsar/RULES.md", ".skills/pulsar/agents/new.md", ".claude/settings.json", ".claude/settings.local.json", ".mcp.json", "GOALS.md",
+        for name in (".skills/pulsar/RULES.md", ".skills/pulsar/agents/new.md", ".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".claude/hooks/x.py", ".claude/skills/x/SKILL.md", "GOALS.md",
                      "src/GOALS.md", "x/deploy/a.sh", ".github/workflows/pulsar-owner.yml", ".githooks/pre-push"):
             with self.subTest(name):
                 self.start()

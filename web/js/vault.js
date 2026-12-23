@@ -1,14 +1,13 @@
-// What this device keeps, and only encrypted: the token, and the requests that still wait. The key comes from the PIN.
-// A PIN is short. It stops a person who holds the phone, not a person who has a full copy of its storage.
-export const TRIES = 10, DIGITS = 8, ROUNDS = 1e6;
+// What this device keeps, and only encrypted: the token, and the requests that still wait. The key comes from the password.
+export const TRIES = 10, LENGTH = 12, ROUNDS = 1e6;
 const BOX = 'pulsar.box', COUNT = 'pulsar.tries', KEPT = 'pulsar.kept';
 const text = new TextEncoder(), random = n => crypto.getRandomValues(new Uint8Array(n));
 const pack = bytes => btoa(Array.from(new Uint8Array(bytes), b => String.fromCharCode(b)).join('')), unpack = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const read = name => { try { return localStorage.getItem(name); } catch { return null; } };
 const drop = name => { try { localStorage.removeItem(name); } catch { /* nothing was kept */ } };
 
-async function keyOf(pin, salt, rounds) {
-  const base = await crypto.subtle.importKey('raw', text.encode(pin), 'PBKDF2', false, ['deriveKey']);
+async function keyOf(password, salt, rounds) {
+  const base = await crypto.subtle.importKey('raw', text.encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({name: 'PBKDF2', hash: 'SHA-256', salt, iterations: rounds}, base, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
 }
 // `what` is part of the seal, so one text cannot take the place of the other.
@@ -43,33 +42,34 @@ export async function unwrap(sealed, code) {
 }
 
 export const there = () => !!box();
-// Why this PIN is not taken, or ''.
-export function weak(pin) {
-  if (!/^\d+$/.test(pin)) return 'Use digits only.';
-  if (pin.length < DIGITS) return `Use ${DIGITS} digits or more.`;
-  const steps = new Set([...pin].slice(1).map((d, i) => (d - pin[i] + 10) % 10));
-  return steps.size === 1 || /^(\d{1,4})\1+$/.test(pin) ? 'That PIN is easy to guess. Choose another one.' : '';
+// Why this password is not taken, or ''. Here nobody counts the tries of a thief who has a copy of the storage, so it must be strong itself.
+export function weak(password) {
+  if (password.length < LENGTH) return `Use ${LENGTH} characters or more. Four words are good.`;
+  if (/^[\d\s]+$/.test(password)) return 'Use letters too, not only digits.';
+  const steps = new Set([...password].slice(1).map((c, i) => c.charCodeAt(0) - password.charCodeAt(i)));
+  return steps.size < 4 || new Set(password.toLowerCase()).size < 6 || /^(.{1,8})\1+$/i.test(password) || /passw|qwert|12345|pulsar/i.test(password)
+    ? 'That password is easy to guess. Choose another one.' : '';
 }
 
 let turn = 0;
 export function clear() { turn++; [BOX, COUNT, KEPT, 'pulsar.token', 'pulsar.waiting', 'pulsar.repo'].forEach(drop); }
 
-// Keeps the token under a new PIN. Returns the key.
-export async function make(pin, secret) {
-  const salt = random(16), key = await keyOf(pin, salt, ROUNDS), sealed = await seal(key, BOX, secret);
+// Keeps the token under a new password. Returns the key.
+export async function make(password, secret) {
+  const salt = random(16), key = await keyOf(password, salt, ROUNDS), sealed = await seal(key, BOX, secret);
   clear();
   localStorage.setItem(BOX, JSON.stringify({v: 1, rounds: ROUNDS, salt: pack(salt), ...sealed}));
   return key;
 }
 
-// {key, secret} for the right PIN, or {left}: how many tries are left. A try counts before it is made, so a reload in the middle does not save it.
-export const open = pin => alone(async () => {
+// {key, secret} for the right password, or {left}: how many tries are left. A try counts before it is made, so a reload in the middle does not save it.
+export const open = password => alone(async () => {
   const b = box(), n = tried() + 1;
   if (!b) return {left: 0};
   if (n > TRIES) { clear(); return {left: 0}; }
   localStorage.setItem(COUNT, String(n));
   try {
-    const key = await keyOf(pin, unpack(b.salt), b.rounds), secret = await unseal(key, BOX, b);
+    const key = await keyOf(password, unpack(b.salt), b.rounds), secret = await unseal(key, BOX, b);
     drop(COUNT);
     return {key, secret};
   } catch {

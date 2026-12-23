@@ -2,7 +2,7 @@
 export const VERSION = 1;
 export const GONE = 30 * 864e5;
 export const HOLD = 5e3, SILENT = 3 * 60e3, OLD = 20 * 60e3, ENDED = 24 * 36e5;
-export const IDLE = 15 * 60e3, SOON = 10, LIFE = 90 * 864e5;
+export const IDLE = 15 * 60e3, SOON = 10;
 
 // --- Reading state.json. It is data from outside: each field gets its type, and nothing else passes.
 // Control and direction characters go too: they can make a text read as another one.
@@ -190,11 +190,8 @@ export function place(zone, here = Intl.DateTimeFormat().resolvedOptions().timeZ
   try { return at(zone) === at(here) ? '' : ` (${zone.split('/').pop().replaceAll('_', ' ')})`; } catch { return ''; }
 }
 
-// Days until the sign-in ends. Without a date from the computer, a token made by the link lives 90 days from its first use here, at most.
-export function daysLeft({ends, since}, now = Date.now()) {
-  const end = goodDate(ends) && !isNaN(Date.parse(ends)) ? Date.parse(ends) : since + LIFE;
-  return Math.max(0, Math.ceil((end - now) / 864e5));
-}
+// Days until the sign-in ends.
+export const daysLeft = (ends, now = Date.now()) => Math.max(0, Math.ceil((Date.parse(ends) - now) / 864e5));
 
 // --- Words.
 export const second = at => `${at.toFixed(1)} s`;

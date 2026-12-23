@@ -95,7 +95,7 @@ def read_github(repo, url):
         tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or "",
                       "by": held.get(f"issue-{issue['number']}", "")})
         if state == "ready-for-human":
-            comments = core.gh_all(base, f"{path}/issues/{issue['number']}/comments") if issue.get("comments", 1) else []
+            comments = core.comments_of(base, issue["number"]) if issue.get("comments", 1) else []
             ask = waiting_ask(dict(issue, title=title, body=issue.get("body") if trusted else ""), comments, policy)
             by = report.by_whom(comments, policy)
             if ask:
@@ -126,7 +126,7 @@ def read_github(repo, url):
     work = report.candidates(moved, opened, closed, policy, asked)
     for number, known in asked.items():
         try:
-            comments = core.gh_all(base, f"{path}/issues/{number}/comments")
+            comments = core.comments_of(base, number)
         except RuntimeError:
             continue  # one that is gone does not hold the state up
         if known["open"] and about.last_word(comments, policy) == "agent":

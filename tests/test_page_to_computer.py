@@ -12,6 +12,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as T  # noqa: E402
 
+sys.path.insert(0, str(T.ROOT))
+from pulsar_core.bridge import signin  # noqa: E402
+
 try:
     import browser
 except ImportError:
@@ -62,11 +65,13 @@ class PageToComputer(T.Talks):
     def signed(self):
         page = browser.Page(self.chrome, self.address + "/", self.api)
         self.addCleanup(page.close)
-        page.type("input[name=token]", TOKEN)
-        page.press("Sign in")
+        page.js(f"location.hash = 's={signin.seal(TOKEN + ' 2099-01-01', 'ABCD2345', bytes(16))}'")
+        page.wait("!!document.querySelector('input[name=code]')")
+        page.type("input[name=code]", "ABCD2345")
+        page.press("Go on")
         page.says("You sign in as acme.")
-        for name in ("pin", "again"):
-            page.type(f"input[name={name}]", "40719352")
+        for name in ("password", "again"):
+            page.type(f"input[name={name}]", "tide pool 47 Lamp")
         page.press("Save")
         return page
 
