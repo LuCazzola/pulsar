@@ -304,6 +304,7 @@ export const pin = (app, act) => h('div', {class: 'sign', key: 'pin'}, bad(app),
     there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt')),
     form(e => act.choose(e.pin.value, e.again.value), digits('pin', 'New PIN, 8 digits or more'), digits('again', 'The same PIN again'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
     h('small', null, 'It opens the page on this device only. Pulsar cannot tell it to you later.')),
+  app.fresh.scanned && h('section', null, h('h2', null, 'Then clear one line'), h('p', null, 'Your browser wrote the scanned address into its history, with the sign-in in it. A page cannot delete that. Open the history, and delete the newest line for this page.')),
   navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there.'),
     press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy)));
 

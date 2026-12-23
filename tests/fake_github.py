@@ -144,6 +144,8 @@ class Handler(BaseHTTPRequestHandler):
         user, about = USERS.get(auth), FOLDER / "state.json"
         if path == "/user" and user:
             return 200, user
+        if path == "/user/repos" and self.command == "GET" and user:  # what a fine-grained token opens
+            return 200, [json.loads(about.read_text())] if about.exists() else []
         if path == "/user/repos" and self.command == "POST" and user:
             subprocess.run(["git", "init", "-q", "--bare", str(STATE)], check=True)
             about.write_text(json.dumps({"full_name": f"{user['login']}/{data['name']}", "private": data["private"]}))
@@ -154,6 +156,8 @@ class Handler(BaseHTTPRequestHandler):
             return 404, {"message": "Not Found"}
         if path == STATE_REPO:
             return 200, json.loads(about.read_text())
+        if path == f"{STATE_REPO}/git/blobs" and self.command == "POST":
+            return 201, {"sha": "e" * 40}
         if path == f"{STATE_REPO}/git/ref/heads/main":
             return (200, {"ref": "refs/heads/main", "object": {"sha": state_head()}}) if state_head() else (409, {"message": "Git Repository is empty."})
         if path == f"{STATE_REPO}/activity":

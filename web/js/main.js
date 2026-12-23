@@ -287,7 +287,7 @@ const act = app.act = {
 // --- Start.
 addEventListener('hashchange', () => {
   const came = pulsarSignIn();  // the code was scanned while the page was open
-  if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return arrive(came); }
+  if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return arrive({...came, scanned: true}); }
   app.ui.write = app.ui.pick = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
 });
 addEventListener('resize', () => draw());
@@ -305,4 +305,4 @@ addEventListener('pageshow', idle);
 
 const came = pulsarSignIn();
 if (window.top !== window.self) { app.phase = 'framed'; draw(); } else if (app.demo) import('./demo.js').then(d => d.connect(params.get('demo'))).then(client => begin({client}));
-else if (came) arrive(came); else refuse();
+else if (came) arrive({...came, scanned: true}); else refuse();
