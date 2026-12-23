@@ -921,6 +921,8 @@ class Resumed(Installed):
     def test_another_place_for_gits_settings_is_taken_away(self):
         """`.git/commondir` moves the folder where git finds its configuration, which can name programs."""
         folder, ran = self.copy / ".git", self.run_dir / "ran"
+        for left in self.copy.glob(".git/commondir"):  # `pulsar verify` starts with a plain clone
+            left.unlink()
         policy = self.pulsar.session_policy({}, self.copy, self.pulsar.agent_of())
         self.assertIn(str(folder / "commondir"), policy.deny_write, "the sandbox keeps a session off it")
         self.assertEqual((folder / "commondir").read_text(), ".\n", "it is there, so the sandbox can hold it")

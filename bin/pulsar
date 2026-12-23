@@ -2301,6 +2301,8 @@ def session_policy(config, work, agent):
     sandbox, cache = config.get("sandbox", {}), str(work.parent / "cache")
     owners = [Path(p).expanduser() for p in CACHES.values()]  # a config from before 0.2 opens them to every session
     opened = [p for p in sandbox.get("allow_write", []) if not any(Path(p).expanduser().is_relative_to(o) for o in owners)]
+    if (work / ".git").is_dir():
+        hold_git(work)  # the sandbox can hold a file only when it is there: without it, git cannot run
     # Inside the runner's state, the session's own working copy and login stay readable, and so do
     # the runner itself (`pulsar issue`) and the note of who is trusted.
     own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(work.parent / "answers"), cache, str(ME.parent)]
