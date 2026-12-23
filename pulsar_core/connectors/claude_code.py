@@ -260,7 +260,7 @@ class ClaudeCode(Agent):
             if file.is_file():
                 head = re.match(r"---\n(.*?)\n---", file.read_text(errors="replace"), re.S)
                 found += re.findall(r"^[ \t-]*command:[ \t]*(.+)$", head[1], re.M) if head else []
-        return found
+        return [re.sub(r"\$\{?CLAUDE_PROJECT_DIR\}?", ".", command) for command in found]
 
     def shared_temp(self):
         return [p for p in (f"/tmp/claude-{os.getuid()}", str(TEMP)) if os.path.isdir(p)]

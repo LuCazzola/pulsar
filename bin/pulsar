@@ -2363,7 +2363,7 @@ def loose_hook(work, config, agent):
     can stand in for a module that the script imports."""
     names = guarded_names(work, config)
     for command in agent.started_commands(work):
-        words = [w for w in re.split(r"[\s\"'`;|&()<>=]+", re.sub(r"\$\{?CLAUDE_PROJECT_DIR\}?|\$\(pwd\)|\$\{?PWD\}?", ".", command)) if w]
+        words = [w for w in re.split(r"[\s\"'`;|&()<>=]+", re.sub(r"\$\(pwd\)|\$\{?PWD\}?", ".", command)) if w]
         for word in words:
             if word in PROJECT_RUNNERS or re.match(r"python[\d.]*$", word) and "-m" in words:
                 return f"the hook `{command[:120]}` runs `{word}`, which starts files that an agent may change: call a script in a folder of `[protect] paths`"

@@ -158,7 +158,8 @@ class Agent:
         return []
 
     def started_commands(self, work):
-        """The shell commands that the repository in `work` makes this agent start outside its sandbox, such as hooks."""
+        """The shell commands that the repository in `work` makes this agent start outside its sandbox,
+        such as hooks. The top of the working copy is `.` in them, not a variable of the agent."""
         return []
 
     def shared_temp(self):
