@@ -337,7 +337,7 @@ class ClaudeCode(Agent):
         return "/plugins/cache/" in f"{folder}/" or ((folder == home or home in folder.parents) and not (folder / self.program).exists())
 
     def plugin_copies(self):
-        return list((self.session_account() / "plugins" / "cache").glob("*/pulsar/*/bin/pulsar"))
+        return list((self.session_account() / "plugins" / "cache").glob("lucazzola/pulsar/*/bin/pulsar"))  # no other marketplace's plugin of that name
 
 
 CONNECTOR = ClaudeCode()

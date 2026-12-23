@@ -46,7 +46,7 @@ exec {sys.executable} {ROOT}/tests/fake_gh.py "$@"
     "bwrap": '#!/usr/bin/env bash\n[ ! -e "$FAKE/no-sandbox" ] || { echo "setting up uid map: Permission denied" >&2; exit 1; }\n',
     "loginctl": '#!/usr/bin/env bash\ncase "$1" in enable-linger) [ -e "$FAKE/no-linger" ] || touch "$FAKE/linger";; *) [ -e "$FAKE/linger" ] && echo yes || echo no;; esac\n',
     "systemctl": '#!/usr/bin/env bash\necho "$*" >> "$FAKE/systemctl.log"\n',
-    "systemd-analyze": '#!/usr/bin/env bash\ncase "$2" in *:*:*) exit 0;; *) echo "Failed to parse calendar specification" >&2; exit 1;; esac\n',
+    "systemd-analyze": '#!/usr/bin/env bash\ncase "${@: -1}" in *:*:*) exit 0;; *) echo "Failed to parse calendar specification" >&2; exit 1;; esac\n',
     "socat": "#!/usr/bin/env bash\n",
     "make": "#!/usr/bin/env bash\n",
 }
