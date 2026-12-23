@@ -30,7 +30,7 @@ import tempfile
 import time
 import tomllib
 import zoneinfo
-from contextlib import redirect_stdout, suppress
+from contextlib import contextmanager, redirect_stdout, suppress
 from functools import cached_property
 from io import StringIO
 from pathlib import Path
@@ -1014,6 +1014,17 @@ def gate_branch(s):
     return BRANCH
 
 
+@contextmanager
+def persons_files():
+    """What is written in the person's checkout has the modes that their own programs give it."""
+    before = os.umask((P.PERSONS_UMASK or [0o022])[0])
+    try:
+        yield
+    finally:
+        os.umask(before)
+
+
+@persons_files()
 def do_branch(s):
     if s.branch() == BRANCH:
         return
@@ -1073,6 +1084,7 @@ def gate_files(s):
     return f"{len(s.templates())} files, and the guard refuses an agent's edit"
 
 
+@persons_files()
 def do_files(s):
     do_branch(s)
     changes = file_changes(s)
@@ -1143,13 +1155,19 @@ def gate_verify(s):
 
 
 def do_verify(s):
-    """Reached only when every gate before it passes: the one place that writes the date."""
+    """Reached only when every gate before it passes: the one place that writes the date. It runs the setup
+    command, so of a repository that has pulsar already it takes the accepted commit only."""
+    if s.installed():
+        from pulsar_core import consent
+        do_settings(s)
+        gate_settings(s)
+        accepted = consent.kept(s.repo)["commit"]
     before = proof_of(s, s.config())
     with tempfile.TemporaryDirectory(prefix="pulsar-setup-") as folder:
         place = s.root
         if s.installed():  # what will run, not what the person has open
             place = Path(folder) / "copy"
-            made = s.git("worktree", "add", "-q", "--detach", str(place), f"origin/{s.default()}", cwd=s.base)
+            made = s.git("worktree", "add", "-q", "--detach", str(place), accepted, cwd=s.base)
             if made.returncode != 0:
                 raise Stop(f"git could not make a copy to verify: {last_line(made)}")
         else:

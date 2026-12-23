@@ -511,6 +511,7 @@ class Core(Place):
         self.sh("git", "add", "-A", cwd=self.repo)
         self.sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message, cwd=self.repo)
         self.sh("git", "push", "-q", "origin", "HEAD:main", cwd=self.repo)
+        (self.dir / "state/setup/demo.accepted.json").unlink(missing_ok=True)  # the person's own push, of which this GitHub has no record
 
     def pulsar(self, *args, ok=True, **env):
         done = subprocess.run([sys.executable, str(RUNNER / "bin/pulsar"), *args], cwd=self.repo, env=dict(os.environ) | env, capture_output=True, text=True)

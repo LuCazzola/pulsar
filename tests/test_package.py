@@ -61,6 +61,18 @@ class Package(unittest.TestCase):
             package.install(part, self.installed)
         self.assertEqual(os.readlink(self.installed), before)
 
+    def test_the_state_and_the_keys_are_the_persons_alone(self):
+        """Also with an open umask, and in a folder that an older version made."""
+        for name in ("state", "config"):
+            (self.tmp / name).mkdir(mode=0o755, exist_ok=True)
+            (self.tmp / name).chmod(0o755)
+        done = subprocess.run(["sh", "-c", f'umask 000; exec "{sys.executable}" "{ROOT}/bin/pulsar" install'], env={**self.env, "PULSAR_CONFIG": str(self.tmp / "config")}, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name in ("state", "config"):
+            self.assertEqual((self.tmp / name).stat().st_mode & 0o777, 0o700, name)
+        wide = [str(p) for p in (self.tmp / "state").rglob("*") if not p.is_symlink() and p.stat().st_mode & 0o022]
+        self.assertEqual(wide, [], "nobody else writes here")
+
     def test_every_file_counts_in_the_comparison(self):
         other = self.copy("other", note="# changed\n")
         self.assertFalse(package.same(ROOT / "bin/pulsar", other / "bin/pulsar"))

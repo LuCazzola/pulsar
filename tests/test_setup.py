@@ -355,6 +355,8 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(settings["hooks"]["PreToolUse"][0], mine["hooks"]["PreToolUse"][0])
         self.assertEqual(len(settings["hooks"]["PreToolUse"]), 2)
         self.assertEqual((self.repo / ".skills/pulsar/RECORD.md").read_text(), "my own\n")
+        mode = (self.repo / "Makefile").stat().st_mode & 0o777
+        self.assertEqual({(self.repo / f).stat().st_mode & 0o777 for f in ("CLAUDE.md", ".claude/settings.json", ".skills/pulsar/config.toml")}, {mode}, "as the person's own files")
 
     # the yes
 
@@ -812,7 +814,8 @@ class SetupTest(unittest.TestCase):
             pull.update(state="closed", merged_at="now")
         self.git("switch", "-q", "pulsar-init")
         out = self.setup_("apply").stdout
-        self.assertIn("you   settings: the merged settings are not those that this setup wrote", out)
+        self.assertIn("the merged settings are not those that this setup wrote", out)
+        self.assertFalse((self.fake / "owned").exists(), "the test of the checks runs the setup command too")
         self.assertFalse((self.home / "units").exists())
 
     def test_a_second_person_approves_when_more_than_one_can_push(self):

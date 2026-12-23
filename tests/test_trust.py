@@ -865,6 +865,8 @@ class Installed(Fake):
         git(self.checkout, "commit", "-q", "--allow-empty", "-m", "config")
         git(self.checkout, "push", "-q", "origin", "main")
         self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        # The person's own change: this GitHub has no record of it (tests/test_setup.py tests that record).
+        (Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json").unlink(missing_ok=True)
 
 
 class Resumed(Installed):
@@ -1363,6 +1365,28 @@ class Settings(Installed):
                 self.guard(**more)
                 self.assertTrue(agent.repository_guard(lambda path: (self.checkout / path).read_text()))
 
+    def test_a_run_uses_the_commit_that_was_accepted(self):
+        """The branch moves between the check and the clone: the run stays on the commit that was checked."""
+        from pulsar_core import consent
+        agent = self.checkout / ".skills/pulsar/agents/builder.md"
+        agent.parent.mkdir(parents=True)
+        agent.write_text("---\nname: builder\n---\nBuilds.\n")
+        self.config(self.GOOD)
+        good, real, ran = git(self.checkout, "rev-parse", "HEAD").stdout.strip(), consent.check, []
+
+        def check(repo, base):
+            said, note = real(repo, base), consent.kept_file(repo).read_text()
+            self.config(self.GOOD + '[environment]\nsetup = "touch owned"\n')  # and another process fetches it
+            consent.kept_file(repo).write_text(note)
+            return said
+        self.serve({f"{R}/activity": []})
+        with mock.patch.object(consent, "check", check), mock.patch.dict(self.pulsar.__dict__, {
+                "app_problems": lambda *_: [], "run_setup": lambda config, work, *_: ran.append((config, git(work, "rev-parse", "HEAD").stdout.strip()))}):
+            meta = self.pulsar.do_run({"id": "demo-builder", "repo": "demo", "url": "https://github.com/acme/demo.git", "agent": "builder", "can": "code", "prompt": "x", "target": "main"})
+        self.assertEqual(meta["outcome"], "setup-failed", meta)
+        self.assertEqual(ran[0][1], good)
+        self.assertNotIn("environment", ran[0][0])
+
     def test_a_date_in_the_repository_is_no_proof(self):
         self.config(self.GOOD)
         self.assertRegex(self.line("sandbox verified"), "^note .*by the repository's word")
@@ -1532,11 +1556,23 @@ class Locks(Installed):
             self.assertIn(f"pass  a token for {role} sessions cannot write code", out)
         self.assertIn("pass  the runner's own token may write code", out)
 
-    def test_a_workflow_that_may_write_needs_a_protected_branch(self):
+    def test_a_workflow_that_may_write_fails_with_a_protected_branch_too(self):
         rights = lambda level: {f"{R}/actions/permissions/workflow": {"default_workflow_permissions": level}}  # noqa: E731
-        self.assertIn("pass  a workflow cannot change main", self.doctor(**rights("read")))
-        self.assertIn("FAIL  a workflow cannot change main", self.doctor(**rights("write")))
-        self.assertIn("pass  a workflow cannot change main", self.doctor(**rights("write"), **{f"{R}/branches/main/protection": {"enforce_admins": {"enabled": True}}}))
+        line = "a workflow gets no login that writes by itself"
+        self.assertIn(f"pass  {line}", self.doctor(**rights("read")))
+        self.assertIn(f"FAIL  {line}", self.doctor(**rights("write")))
+        self.assertIn(f"FAIL  {line}", self.doctor(**rights("write"), **{f"{R}/branches/main/protection": {"enforce_admins": {"enabled": True}}}))
+
+    def test_a_team_without_a_second_approval_is_told(self):
+        """Each of them alone could change the setup command, which runs on the owner's computer."""
+        def said(people, **reviews):
+            out = self.doctor(**{f"{R}/collaborators": [{"login": f"p{n}", "permissions": {"push": True}} for n in range(people)] + [{"login": "reads", "permissions": {"push": False}}],
+                                 f"{R}/branches/main/protection": {"enforce_admins": {"enabled": True}, "required_pull_request_reviews": reviews}})
+            return next((line for line in out.splitlines() if "no single person changes main" in line), "")
+        self.assertEqual(said(1, required_approving_review_count=0), "")
+        self.assertIn("note  no single person changes main: 2 people can push, and GitHub asks for no approval", said(2, required_approving_review_count=0))
+        self.assertIn("note  no single person changes main: an approval stays", said(2, required_approving_review_count=1))
+        self.assertEqual(said(2, required_approving_review_count=1, dismiss_stale_reviews=True), "pass  no single person changes main")
 
     def test_both_locks_are_named(self):
         self.assertIn("pass  a lock on main: GitHub's branch protection and pulsar's", self.doctor(**{f"{R}/branches/main/protection": {"enforce_admins": {"enabled": True}}}))

@@ -252,6 +252,20 @@ ok "the refusal is in the run history" '$R logs demo-morning-report -n 1 | grep 
 mv "$TMP/away.pem" "$PULSAR_CONFIG/demo.app.pem"; touch "$TMP/fake/no-install"
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; rm "$TMP/fake/no-install"
 ok "an app that GitHub refuses stops the start" 'echo "$out" | grep -q "^not started: the agents. GitHub App: GitHub answered 404" && ! echo "$out" | grep -q "^reporter"'
+# One agent that is started by itself passes the same checks, and before its setup command.
+mv "$PULSAR_CONFIG/demo.app.pem" "$TMP/away.pem"; : > "$TMP/args"; before="$(ls "$PULSAR_HOME"/runs/demo-builder/*/setup-ran | wc -l)"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-builder 2>&1)"; code=$?
+ok "one agent alone does not start without the app" 'echo "$out" | grep -q "^not started: the agents. GitHub App" && [ "$code" -ne 0 ] && ! grep -q PROTOCOL "$TMP/args" && grep -q "did not start" "$PULSAR_HOME/page/demo/trouble.json"'
+$R run demo-builder >/dev/null 2>&1
+ok "and its setup command does not run before the app is known" '[ "$(ls "$PULSAR_HOME"/runs/demo-builder/*/setup-ran | wc -l)" -le "$before" ] && [ ! -e "$(ls -d "$PULSAR_HOME"/runs/demo-builder/* | tail -1)/setup-ran" ]'
+mv "$TMP/away.pem" "$PULSAR_CONFIG/demo.app.pem"; cp "$TMP/fake/data.json" "$TMP/data.before"
+moved() { sed "s|\"/repos/acme/demo/activity\": \[\]|\"/repos/acme/demo/activity\": [{\"id\": $1, \"activity_type\": \"push\", \"actor\": {\"login\": \"$2\", \"id\": 1}, \"after\": \"abc\"}]|" "$TMP/data.before" > "$TMP/fake/data.json"; }
+moved 1 acme; HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-builder >/dev/null 2>&1
+ok "one agent alone starts when all is well, and the page forgets the refusal" 'grep -q PROTOCOL "$TMP/args" && ! grep -q "did not start" "$PULSAR_HOME/page/demo/trouble.json"'
+moved 2 "pulsar-acme-demo[bot]"; : > "$TMP/args"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-builder 2>&1)"
+ok "one agent alone does not start after the app changed the default branch, and pulsar pauses" 'echo "$out" | grep -q "the agents. app changed .main. itself" && ! grep -q PROTOCOL "$TMP/args" && $R run demo-builder | grep -q "demo-builder: paused"'
+$R resume demo >/dev/null 2>&1; cp "$TMP/data.before" "$TMP/fake/data.json"; rm -f "$PULSAR_HOME/watch/demo.json"
 sed -i 's/^version = .*/version = "9.0.0"/' .skills/pulsar/config.toml && commit -am newer && git push -q origin main
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "pulsar files are version 9.0.0 and this runner is" && ! echo "$out" | grep -q "^reporter"'

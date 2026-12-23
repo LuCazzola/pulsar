@@ -36,6 +36,7 @@ Commands:
   agent <file>            what is wrong with an agent's file, before it is merged
   status [repo]           the settings the agents run with, and those that wait in an open pull request
   waiting [repo]          list the pull requests that wait for a review or for the owner
+  accept [repo]           look at the settings that somebody else changed in the repository, and let this computer use them
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
   doctor [path]           check an install against what this runner expects, item by item
   verify [path]           run each check command in the sandbox of a run, in a copy of the checkout, and test
@@ -873,8 +874,12 @@ def app_problems(repo, url):
     try:
         token = app_token(repo, url, "code")
         owner, name = github_name(url)
-        github_call(f"/repos/{owner}/{name}", token)
-        app_identity(repo)
+        try:
+            github_call(f"/repos/{owner}/{name}", token)
+            app_identity(repo)
+        finally:
+            with contextlib.suppress(AppError):  # it was only a test
+                github_call("/installation/token", token, "DELETE")
     except (AppError, KeyError, OSError) as error:
         return [f"the agents' GitHub App: {error}"]
     return []
@@ -2556,6 +2561,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
 
     if disk_problem(config):
         return finish("preflight-failed", summary=disk_problem(config))
+    # Before the setup command, which runs outside the sandbox: a run that cannot act as the app starts nothing.
+    unfit = [] if resume else app_problems(routine["repo"], routine["url"])
+    if unfit:
+        return finish("preflight-failed", summary="; ".join(unfit))
     if not resume and not run_setup(config, work, env, run_dir / "setup.log", routine["repo"]):
         return finish("setup-failed")
     env.update(caches_in(work.parent / "cache"))
@@ -4927,7 +4936,20 @@ def cmd_publish(args):
     sys.exit(1 if outcome.startswith("failed") else 0)
 
 
+PERSONS_UMASK = []  # for what `pulsar setup` writes in the person's own checkout
+
+
+def own_folders():
+    """The runner's state and its keys are this person's alone, whatever umask the shell or the timer has."""
+    PERSONS_UMASK[:] = [os.umask(0o077)]
+    for folder in (STATE, SECRETS):
+        with contextlib.suppress(OSError):
+            if folder.is_dir() and not folder.is_symlink() and folder.stat().st_mode & 0o077:
+                folder.chmod(0o700)
+
+
 def main():
+    own_folders()
     paint.start(at_terminal())
     if sys.argv[1:2] == ["setup"]:  # it has its own options
         cmd_setup(sys.argv[2:])
