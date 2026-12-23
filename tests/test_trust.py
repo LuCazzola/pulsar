@@ -550,6 +550,52 @@ class Session(Fake):
                      f"{post} -f 'title=**builder** · x' -f body=yes")
         self.passes(f"{post} --input good.json", "gh pr comment 5 --body '**builder** · now · 01:00 done'")
 
+    def test_no_report_while_a_task_has_no_record(self):
+        report = lambda: self.ask("cat > .pulsar-run/report.md <<'EOF'\nMerged #4.\nEOF")  # noqa: E731
+        self.serve({f"{R}/issues/{n}": issue(n, OWNER) for n in (5, 7)})
+        self.assertEqual(report(), "", "no task, no record")
+        self.passes("python3 .skills/azimuth/tools/set_state.py 5 in-progress", "python3 .skills/azimuth/tools/set_state.py 7 in-progress",
+                    "pulsar record 5 --done x")
+        self.assertIn("you worked on #7 and left no record there", report())
+        self.passes("pulsar ask 7 --text q")
+        self.assertEqual(report(), "")
+        self.session()
+        self.passes("python3 .skills/azimuth/tools/set_state.py 5 in-progress")
+        for _ in range(2):
+            self.assertIn("#5", report())
+        self.assertEqual(report(), "", "a session is never held for good")
+
+    def test_a_state_moves_by_the_script_alone(self):
+        self.session(azimuth=True)
+        self.refuses("set_state.py <n> <state>", "gh issue edit 5 --add-label in-review", "gh issue edit 5 --remove-label in-progress",
+                     "gh api repos/acme/demo/issues/5/labels -f labels[]=afk", "gh api -X DELETE repos/acme/demo/issues/5/labels/in-progress",
+                     "gh issue create --title x --body y --label afk")
+        self.passes("gh issue edit 5 --add-label bug", "gh api repos/acme/demo/issues/5/labels -f labels[]=idea", "python3 .skills/azimuth/tools/set_state.py 5 in-review")
+        self.session(azimuth=False)
+        self.passes("gh issue edit 5 --add-label in-review")
+
+    def test_what_the_planner_queues_says_all(self):
+        move = "python3 .skills/azimuth/tools/set_state.py 7 ready-for-agent"
+        full = "## Context\n\nsrc/a.py\n\n## Acceptance checks\n\n- `make test`"
+        self.session(can="plan", agent="planner")
+        for body, milestone, lacks in (("", None, "\"Context\" and the section \"Acceptance checks\" and a milestone"), (full, None, "a milestone"),
+                                       (full.replace("Context", "Notes"), {"number": 1}, "the section \"Context\"")):
+            self.serve({f"{R}/issues/7": issue(7, BOT, body=body, milestone=milestone)})
+            self.refuses(f"#7 lacks {lacks}" if milestone else lacks, move, "gh issue edit 7 --add-label afk")
+        self.serve({f"{R}/issues/7": issue(7, BOT, body=full, milestone={"number": 1})})
+        self.passes(move)
+        self.serve({f"{R}/issues/7": issue(7, OWNER, body="It breaks.\n\n**Acceptance checks**: it opens")})
+        self.passes(move)
+        self.session()
+        self.serve({f"{R}/issues/7": issue(7, BOT, body="")})
+        self.passes(move)
+
+    def test_no_text_calls_a_person(self):
+        (self.work / "c.md").write_text("**builder** now\n\nask @alice")
+        self.refuses("would notify a person", "gh issue comment 5 -F c.md", "gh issue comment 5 --body '**builder** cc @alice'", "gh issue create --title 'for @alice' --body x",
+                     "gh api repos/acme/demo/issues/5/comments -F body=@c.md", "gh api repos/acme/demo/issues -f title=x -f body='hi @alice'")
+        self.passes("gh issue create --title x --body 'the decorator `@cache`, a@b.example'")
+
     def test_record_writes_the_comment_from_its_fields(self):
         done = self.show("record", "5", "--done", "added the flag", "--left", "the docs")
         self.assertEqual(done.returncode, 0, done.stderr)

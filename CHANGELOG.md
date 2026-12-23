@@ -8,11 +8,17 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- **No session can write code on GitHub.** With the agents' app, a session's login reads code and writes none. `pulsar push`, `pulsar pull`, `pulsar verdict`, `pulsar merge` and `pulsar drop` ask the runner, which checks the request and does it.
+  - A push goes only to a work branch of that agent, and carries no protected file.
+  - A merge goes only into the target branch, at the commit that the reviewer approved.
+  - The runner deletes a branch when its pull request ends.
+- **A private repository on GitHub's free plan works**, with the agents' app. GitHub has no branch protection there. `pulsar doctor` says for each branch which lock holds it: GitHub's, pulsar's, or none.
+- When the agents' app itself changed the default branch, pulsar pauses and tells you.
 - `pulsar page` connects this computer with the control page. It makes one private repository, `pulsar-state`, after your yes with its name.
   - The computer writes there what the page shows. No model takes part, so it costs nothing.
   - It looks for your requests each minute, and each 5 seconds during an interview. Only a request that you or a trusted person sent counts: GitHub says who pushed it.
-  - A request can answer, merge the agents' work, change a setting, start or stop a run, set a due date, and make a milestone. Nothing else.
-  - A merge happens only at the commit that the page showed, with green checks.
+  - A request can answer, change a setting, start or stop a run, set a due date, and make a milestone. Nothing else.
+  - Pulsar never merges into your default branch. You merge on GitHub, and the page then shows it.
 - `pulsar ask <issue>`: an agent asks you one short question. It has its context, and says what follows from each answer. So you can answer from the page alone, with one tap. It is the agents' only way to ask. The planner takes your answer in a few minutes, not in the night.
 - A milestone can be made or changed on the page, in an interview. The session can only read. It runs on your plan.
 - The page's report says what each constellation did in the last 24 hours, one item for each task. No model takes part, so it costs nothing.
@@ -47,10 +53,14 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - After sleep, a session gets a new GitHub token in seconds. Before, it took up to 45 minutes.
 - Two faults of GitHub do not end an interview any more. An answer whose planner did not start is kept.
 - Two repositories with one name and two owners work side by side. The second is `<owner>-<name>` here. An install from before keeps its name.
-- A guard that breaks, or that is gone, stops the call. Claude Code lets a call pass when a hook ends with another code than 2.
+- A guard that breaks, is gone, or never ends stops the call of an agent. Claude Code lets a call pass when a hook ends with another code than 2. The hook in `.claude/settings.json` changed for this: take the new line at the update.
+- Pulsar could miss a file that changed in the same moment as git's list of files, and take unsaved work for saved.
 
 **Changed**
 
+- An agent cannot `git push`, `gh pr create` or `gh pr merge` any more. The refusal names the command to use.
+- More rules are held by software. An issue needs "Context", "Acceptance checks" and a milestone before the planner can queue it. A state label moves only by the script. A session leaves a record on each task that it took. A text with an `@` mention is refused.
+- The reviewer approves your own pull requests with `[review] scope = "all"`, and you merge them.
 - A new setup gives `morning-report` no timer: the page's report costs nothing. An install that has the timer keeps it. `pulsar page` tells it once.
 - `pulsar milestone` wants two more lines: `Short:`, a name of 6 words at most, and `Plain:`, one sentence. They stand on top of the description on GitHub. A milestone from before gets them from its title and first sentence.
 - `pulsar record --ask` is gone, and `set_state.py <n> ready-for-human` is refused in a session: `pulsar ask` does both.

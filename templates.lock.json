@@ -597,16 +597,16 @@
  "0.2.0": {
   "files": {
    "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "f7506c24b4fc2126",
+   "pulsar/PROTOCOL.md": "cd011fd08eefc300",
    "pulsar/RECORD.md": "ec13e5f5a8514bbe",
-   "pulsar/RULES.md": "7e54b1fe7af62e56",
+   "pulsar/RULES.md": "1b570c89087df9c7",
    "pulsar/SHOW.md": "a754c5bed7e98eb0",
    "pulsar/WRITING.md": "e6b75a1adb1df46f",
-   "pulsar/agents/builder.md": "526636723aa181d3",
-   "pulsar/agents/gardener.md": "2dbab503d345b313",
-   "pulsar/agents/planner.md": "a6456da4ca9c8ee1",
+   "pulsar/agents/builder.md": "220b8d7d54e94446",
+   "pulsar/agents/gardener.md": "a3722ee16332667f",
+   "pulsar/agents/planner.md": "c4b588efb88f0299",
    "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "e005d88543105821",
+   "pulsar/agents/reviewer.md": "2438cce2aead6ec2",
    "pulsar/config.toml": "7a2f5f15387895a2",
    "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
    "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
@@ -620,18 +620,18 @@
   },
   "rows": {
    "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
+    "1": "92c90a1f8c9b42ac",
+    "2": "51befcddf732df9d",
+    "3": "07e804765c9d5ec5",
+    "4": "2788173d90bb6a6c",
     "5": "3b27d0668fe60a12",
     "6": "65ff85928d87547d",
     "7": "f9c1e30db2c20d98",
-    "8": "382a222ae154d7ff",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "16c5d6d9c25e5a9c"
+    "8": "6c5ecc01eb7a7e8f",
+    "9": "2515a9e5c8deabf7",
+    "10": "4e18e1391968e52a",
+    "11": "40eaefce6e3ffc11",
+    "12": "36a7ba9396c85236"
    }
   }
  }

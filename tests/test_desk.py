@@ -574,9 +574,9 @@ class Watch(Desk):
 
     def test_a_change_by_the_app_stops_the_run_and_tells_the_owner(self):
         self.pushes((1, "push", BOT))
-        self.assertEqual(self.desk.broke_in(self.ROUTINE), "", "the first look learns where it stands")
+        self.assertEqual(self.desk.broke_in(self.ROUTINE)[0], "", "the first look learns where it stands")
         self.pushes((3, "pr_merge", OWNER), (2, "push", OWNER), (1, "push", BOT))
-        self.assertEqual(self.desk.broke_in(self.ROUTINE), "", "the owner's merge of the agents' work")
+        self.assertEqual(self.desk.broke_in(self.ROUTINE)[0], "", "the owner's merge of the agents' work")
         for kind in ("push", "pr_merge", "force_push"):
             self.pulsar.pause_flag("demo").unlink(missing_ok=True)
             self.told.clear()
@@ -589,15 +589,17 @@ class Watch(Desk):
             record = sorted((Path(self.env["PULSAR_HOME"]) / "runs/demo-n").glob("*/meta.json"))[-1]
             self.assertIn("the agents' app changed `main` itself", record.read_text())
         self.pulsar.pause_flag("demo").unlink()
-        self.assertEqual(self.desk.broke_in(self.ROUTINE), "", "told once")
+        self.assertEqual(self.desk.broke_in(self.ROUTINE)[0], "", "told once")
 
     def test_no_answer_is_no_alarm_and_is_looked_at_again(self):
         self.pushes((1, "push", OWNER))
-        self.desk.broke_in(self.ROUTINE)
+        self.desk.broke_in(self.ROUTINE)[0]
         self.serve(dict(self.data, **{f"{R}/activity": {"status": 500, "message": "boom"}}))
-        self.assertEqual(self.desk.broke_in(self.ROUTINE), "")
+        broken, unknown = self.desk.broke_in(self.ROUTINE)
+        self.assertEqual(broken, "")
+        self.assertIn("it is not known who changed the default branch", unknown)
         self.pushes((2, "push", BOT), (1, "push", OWNER))
-        self.assertIn("changed `main`", self.desk.broke_in(self.ROUTINE))
+        self.assertIn("changed `main`", self.desk.broke_in(self.ROUTINE)[0])
 
 
 if __name__ == "__main__":

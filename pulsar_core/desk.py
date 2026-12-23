@@ -12,7 +12,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -539,13 +538,14 @@ def sweep(routine):
 # --- the default branch, after the fact ----------------------------------------------------------
 
 def broke_in(routine):
-    """A sentence when the agents' app changed the default branch since the last look, else "". GitHub's
+    """(what is broken, why it is not known): a sentence when the agents' app changed the default
+    branch since the last look, else "", and a sentence when GitHub gave no answer, else "". GitHub's
     own record says who pushed or merged; a commit's author line proves nothing. Without an app the
     agents are the owner on GitHub, and nobody can tell them apart."""
     repo, url = routine["repo"], routine["url"]
     owner, name = core.github_name(url)
     if not owner or not core.has_app(repo):
-        return ""
+        return "", ""
     note = core.STATE / "watch" / f"{repo}.json"
     try:
         base = core.base_clone(repo, url)
@@ -560,13 +560,12 @@ def broke_in(routine):
             page += 1
         core.write_whole(note, json.dumps({"id": max([entry["id"] for entry in new], default=known.get("id", 0))}))
     except (core.AppError, *FAULTS) as error:
-        print(f"note: it is not known who changed the default branch: {(str(error).splitlines() or ['no answer'])[0][:160]}", file=sys.stderr)
-        return ""
+        return "", f"it is not known who changed the default branch: {(str(error).splitlines() or ['no answer'])[0][:160]}"
     if not known:  # the first look only learns where it stands
-        return ""
+        return "", ""
     found = next((e for e in new if e["id"] > known["id"] and ((e.get("actor") or {}).get("login") or "").lower() == app), None)
     return (f"the agents' app changed `{branch}` itself ({found.get('activity_type', 'push')}, commit {str(found.get('after'))[:10]}, {found.get('timestamp', '')}). "
-            "Only you may do that. Pulsar is paused. Look at the commit, then run `pulsar resume`") if found else ""
+            "Only you may do that. Pulsar is paused. Look at the commit, then run `pulsar resume`") if found else "", ""
 
 
 # --- which lock holds a branch -------------------------------------------------------------------

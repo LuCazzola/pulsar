@@ -27,6 +27,8 @@ Commands:
   issue <n>               show an issue or pull request, with the text of trusted people only
   issues                  list the open issues that trusted people opened
   pulls                   list the open pull requests and whose each one is
+  push [branch]           for a session: ask the runner to put its branch on GitHub. pull, verdict, merge and
+                          drop ask it for the other acts that a session's own login cannot do
   record <n>              post a session's comment on an issue or pull request, header line included
   ask <n>                 ask a person one short question on an issue, and leave the issue to them
   milestone create|edit   write a milestone from a file, refused while something is missing in it
@@ -1352,9 +1354,9 @@ class Guard:
     def task(self, number, taken):
         """Count the tasks of a `code` session, and refuse one past `max_tasks`."""
         number, most, tasks = str(number).strip("'\"#"), self.session.get("max_tasks"), self.memory.setdefault("tasks", [])
-        if self.session.get("can") != "code" or not most or number in tasks:
+        if self.session.get("can") != "code" or number in tasks:
             return
-        if len(tasks) >= most:
+        if most and len(tasks) >= most:
             raise Refused(f"this session took its {most} task(s) (max_tasks): {', '.join('#' + t for t in tasks)}. Finish those, "
                           f"write your report and end. The next session takes #{number}")
         if taken:
@@ -1503,6 +1505,8 @@ class Guard:
         if edit is not None and any(set(v.split(",")) & self.queue_labels() for v in option(edit, "--add-label")):
             for number in [w for w in edit if w.lstrip("#").isdigit()] or [first_number(edit)]:
                 self.trusted_issue(number, "queueing an issue")
+                if any(set(v.split(",")) & self.queue_labels(("ready-for-agent",)) for v in option(edit, "--add-label")):
+                    self.ready(number.lstrip("#"))
         if edit is not None and any(set(v.split(",")) & self.queue_labels(TAKE_STATES) for v in option(edit, "--add-label")):
             self.task(first_number(edit), True)
         rest = gh_words(words, "pr", "checkout")
@@ -3284,7 +3288,10 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
         again = found_work and not failed and not OVER_BUDGET and not stop_file(routine["id"]).exists() and rounds <= routine.get("max_rounds", 1)
         steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
     from pulsar_core import desk
-    broken = desk.broke_in(routine)
+    broken, unknown = desk.broke_in(routine)
+    if unknown:
+        lines.append(f"watch: {unknown}")
+        print(f"{label}watch      {unknown}", flush=True)
     if broken:
         stop_everything(routine["repo"], broken)
         lines.insert(0, broken)

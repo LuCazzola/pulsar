@@ -393,12 +393,17 @@ from GitHub to this computer, readable by you only. Without a terminal and a bro
 
 With the app:
 
-- Each session gets a token that lasts one hour. It works on this repo alone, with only the
-  permissions of the session's role.
-- GitHub itself refuses a builder that posts `pulsar/review` or pushes to `agents/pulsar/main`.
+- Each session gets a token that lasts one hour. It works on this repo alone. It reads code, and
+  writes only issues and comments. GitHub itself refuses a push, a merge or a review by a session.
+- The runner pushes and merges for the sessions, after its checks. A push goes only to a branch of
+  that agent. A merge goes only into `agents/pulsar/main`, at the commit that the reviewer
+  approved. Only you merge into your default branch.
+- After each run, pulsar looks whether the agents' app changed your default branch. If so, it
+  stops everything and tells you.
+- **A private repo on GitHub's free plan** has no branch protection. With the app, pulsar works
+  there too. `pulsar doctor` says for each branch which lock holds it.
 - Your workflow gives no status to a pull request of the bot.
-- With protection on `agents/pulsar/main`, no agent can push to it. The setup sets this
-  protection after your merge.
+- Where GitHub has branch protection, the setup turns it on after your merge, as a second lock.
 
 **Each session says who it is,** with or without an app. Its commits and its records name the
 agent, the constellation, the day, the run and the round. For example: `pulsar-builder
@@ -419,7 +424,8 @@ What this does not cover:
   files send them to `pulsar issues`, and nothing queues such an issue.
 - Text you quote or paste in your own issue counts as yours.
 - A person with write access to the repo can edit your comments and issues on GitHub.
-- The hook reads the text of a command. A command that hides what it does gets past it.
+- The hook reads the text of a command. A command that hides what it does gets past it. It still
+  cannot put code on GitHub.
 
 **These hold the agents in every case:**
 
@@ -431,9 +437,11 @@ What this does not cover:
   change them either. It cannot read the app's key, the tokens, the runner's state or your own
   credentials (`~/.ssh`, the `gh` login).
 - **Permission rules** keep Claude Code's own file tools (Read, Edit) away from the same secrets.
-- **Branch protection** on your default branch. Nothing reaches it without a pull request.
+- **Branch protection** on your default branch, where GitHub has it. Nothing reaches it without a
+  pull request.
 
 **Without an app,** every agent acts as your GitHub user, so GitHub cannot tell an agent from you.
+A private repo without branch protection then has no lock, and the setup refuses it.
 Each role then reads its own token: only the reviewer's token can post `pulsar/review`. Two ways
 stay open to an agent that gets around the guard:
 
