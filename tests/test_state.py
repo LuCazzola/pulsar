@@ -1,9 +1,7 @@
 """Tests what bin/pulsar says an open pull request waits for, with a stub `gh`. Run: python3 tests/test_state.py"""
-import json
 import os
 import stat
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path

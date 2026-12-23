@@ -3,7 +3,6 @@
 could think of. The session is a real `pulsar push` in a clone of its own; GitHub is a bare
 repository and tests/fake_github.py."""
 import json
-import os
 import subprocess
 import sys
 import unittest

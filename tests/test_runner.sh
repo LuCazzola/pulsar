@@ -77,8 +77,6 @@ ok "account moves the timers to the chosen account" 'grep -q "Environment=\"CLAU
 HOME="$TMP/acc/home" $R run demo-builder >/dev/null 2>&1
 ok "a session started by hand uses the repository's account" '[ "$(cat "$TMP/account")" = "$TMP/acc/home/.claude-personal" ]'
 ok "a sync from the default account keeps the chosen one" '(HOME="$TMP/acc/home" $R sync . >/dev/null 2>&1; grep -q "CLAUDE_CONFIG_DIR=$TMP/acc/home/.claude-personal" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service")'
-rm "$PULSAR_HOME/accounts/demo"
-ok "an account a timer already used is kept" 'HOME="$TMP/acc/home" $R account | head -1 | grep -q "use the Claude account in $TMP/acc/home/.claude-personal$" && [ -f "$PULSAR_HOME/accounts/demo" ]'
 HOME="$TMP/acc/home" $R account "$TMP/acc/home/.claude" >/dev/null 2>&1
 ok "the default account is not named in a timer" '! grep -q CLAUDE_CONFIG_DIR "$PULSAR_UNIT_DIR"/pulsar-demo-*.service'
 ok "service runs the installed copy" 'grep -q "ExecStart=$PULSAR_HOME/bin/pulsar run demo-builder" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"'
@@ -326,16 +324,6 @@ ok "sync refuses a constellation with a missing agent" '$R sync . 2>&1 | grep -q
 git rm -q .skills/pulsar/constellations/morning-report.toml && commit -am drop2 && git push -q origin main
 ok "sync removes what was deleted"  '$R sync . 2>&1 | grep -q "remove .*demo-morning-report$" && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-morning-report.timer" ]'
 
-# Files from before 0.1.1, on the default branch: an update is open, and not merged yet.
-cd "$TMP" && git init -q --bare -b main old.git && git clone -q old.git old 2>/dev/null && cd old && git checkout -q -b main
-mkdir -p .skills/pulsar && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/
-sed -i 's/^version = .*/version = "0.1.0"/; s/^verified = ""/verified = "2026-12-19"/' .skills/pulsar/config.toml
-git add -A && commit -m init && git push -q origin main
-$R sync . >/dev/null 2>&1
-ok "files older than 0.1.1 get no collection branch" '[ -z "$(git ls-remote origin refs/heads/agents/pulsar/main)" ] && grep -q "\"target\": \"main\"" "$PULSAR_HOME/routines/old-nightly-dev.json"'
-sed -i 's/^version = .*/version = "0.1.1"/' .skills/pulsar/config.toml && commit -am update && git push -q origin main
-$R sync . >/dev/null 2>&1
-ok "the merged update makes it" '[ -n "$(git ls-remote origin refs/heads/agents/pulsar/main)" ]'
 # The agents' GitHub App.
 cd "$TMP" && git init -q tok && cd tok && git remote add origin https://github.com/acme/Demo-Repo.git
 printf '#!/usr/bin/env bash\necho User\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
@@ -370,10 +358,9 @@ cp "$GH_CONFIG_DIR/hosts.yml" "$STUB_OUT/app.hosts.1"; sleep "${STUB_SLEEP:-0}";
 echo '{"result":"did the thing","session_id":"abc","total_cost_usd":0.1,"is_error":false}'
 EOF
 chmod +x "$TMP/bin/claude"
-mkdir -p "$PULSAR_HOME/runs/demo-app-builder/old/work/.pulsar-run/gh" && echo stale > "$PULSAR_HOME/runs/demo-app-builder/old/work/.pulsar-run/gh/hosts.yml"
 mkdir -p "$PULSAR_HOME/runs/demo-app-builder/old/gh" && echo stale > "$PULSAR_HOME/runs/demo-app-builder/old/gh/hosts.yml"
 out="$(STUB_SLEEP=2.5 PULSAR_RENEW_SECONDS=1 SSH_AUTH_SOCK=/tmp/agent.sock GIT_ASKPASS=/bin/askpass $R run demo-app-builder 2>&1)"
-ok "a token left by a killed run of the routine is removed" '[ ! -e "$PULSAR_HOME/runs/demo-app-builder/old/work/.pulsar-run/gh" ] && [ ! -e "$PULSAR_HOME/runs/demo-app-builder/old/gh" ]'
+ok "a token left by a killed run of the routine is removed" '[ ! -e "$PULSAR_HOME/runs/demo-app-builder/old/gh" ]'
 ok "a run as the app succeeds" 'echo "$out" | grep -q "demo-app-builder: success"'
 ok "the session gets the app's token in a gh configuration, never the personal one" 'grep -qx "token=unset" "$TMP/app.env" && grep -q "oauth_token: ghs-read-" "$TMP/app.hosts.1" && grep -q "user: pulsar-acme-demo\[bot\]" "$TMP/app.hosts.1" && grep -q "^dir=.*/demo-app-builder/[0-9x-]*/gh$" "$TMP/app.env"'
 ok "commits carry the agent's name, the session and the bot's address" 'grep -qx "author=pulsar-builder (by hand 20[0-9-]* [0-9:]*) <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'

@@ -75,10 +75,6 @@ class Systemd(Timer):
         done = self._systemctl("show", f"pulsar-{name}.timer", "-p", "NextElapseUSecRealtime", "--value", check=False)
         return done.stdout.strip() if done and done.returncode == 0 else ""
 
-    def environments(self, prefix):
-        return [dict(re.findall(r'^Environment="([^=]+)=(.*)"$', unit.read_text(), re.M))
-                for unit in sorted(self.units.glob(f"pulsar-{prefix}*.service"))]
-
     def start_detached(self, name, command, env):
         command = [str(part) for part in command]
         if not self.live:

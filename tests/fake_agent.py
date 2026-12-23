@@ -60,9 +60,6 @@ class Fake(Agent):
     def account_env(self, account):
         return {"FAKEAGENT_HOME": str(account)}
 
-    def account_from_env(self, env):
-        return Path(env["FAKEAGENT_HOME"]) if env.get("FAKEAGENT_HOME") else None
-
     def environment(self, env, account):
         return {k: v for k, v in env.items() if not k.endswith("_API_KEY")} | self.account_env(account)
 

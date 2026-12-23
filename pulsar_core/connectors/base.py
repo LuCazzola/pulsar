@@ -181,10 +181,6 @@ class Agent:
         """The variables that make a process use `account`."""
         return {}
 
-    def account_from_env(self, env):
-        """The account that `env` names, or None."""
-        return None
-
     # sessions
     def environment(self, env, account):
         """`env` for a process that acts for `account`: with no variable that leads to API billing."""
@@ -255,10 +251,6 @@ class Timer:
     def next_start(self, name):
         """When the timer fires next, "" when it is not known."""
         raise NotImplementedError
-
-    def environments(self, prefix):
-        """The variables of each installed job whose name starts with `prefix`."""
-        return []
 
     def start_detached(self, name, command, env):
         """Start `command` now, so that it outlives this process and its terminal."""

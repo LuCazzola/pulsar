@@ -144,7 +144,7 @@ class Conformance:
         self.assertEqual(sorted(self.agent.accounts()), sorted([self.account, other]))
         self.assertEqual(self.agent.account_name(other), "work")
         self.assertNotIn("/", self.agent.account_name(self.account))
-        self.assertEqual(self.agent.account_from_env(self.agent.account_env(other)), other)
+        self.assertIn(str(other), self.agent.account_env(other).values())
         self.assertIn(str(other), self.agent.login_step(other))
         self.assertIn(self.agent.program, self.agent.login_step(self.account))
         for folder in (self.account, other):
@@ -376,7 +376,7 @@ class Timer(Place):
     def test_install_replace_remove(self):
         self.timer.install("a-b", ["/x/pulsar", "run", "a-b"], {"PATH": "/bin", "WHO": "me"}, "*-*-* 01:00:00")
         self.assertTrue(self.timer.has("a-b"))
-        self.assertEqual(self.timer.environments("a-"), [{"PATH": "/bin", "WHO": "me"}])
+        self.assertIn('Environment="WHO=me"', (self.dir / "units/pulsar-a-b.service").read_text())
         self.timer.install("a-b", ["/x/pulsar", "run", "a-b"], {}, "")
         self.assertFalse(self.timer.has("a-b"))
         self.timer.remove("a-b")

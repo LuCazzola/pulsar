@@ -563,7 +563,7 @@ class Setup:
                                       "setup_roles": config.get("environment", {}).get("setup_roles", ["code", "review"])}
             for part in ("sandbox", "protect", "trust"):
                 answers[part] = {k: config.get(part, {}).get(k, []) for k in SCHEMA[part]}
-            answers["review"]["scope"] = config.get("review", {}).get("scope", "all")
+            answers["review"]["scope"] = config.get("review", {}).get("scope", "agents")
             answers["timezone"] = config.get("schedule", {}).get("timezone") or answers["timezone"]
             sources, notes = {}, []
         problems = problems_of(given, answers)

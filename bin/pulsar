@@ -323,18 +323,12 @@ def account_file(repo, agent=None):
 
 def account_dir(repo, agent=None):
     """The configuration folder, and so the account, that a repository's sessions use: set with
-    `pulsar account`, else the coding agent's own default. A timer made before this knew the
-    account from the session that synced it; that account is kept."""
+    `pulsar account`, else the coding agent's own default."""
     agent = agent or connectors.agent()
     chosen = account_file(repo, agent)
     if chosen.is_file():
         text = chosen.read_text().strip()
         return agent.default_account() if text == "default" else Path(text)
-    for env in connectors.timer().environments(f"{repo}-"):
-        found = agent.account_from_env(env)
-        if found:
-            set_account(repo, found, agent)
-            return found
     return agent.default_account()
 
 
@@ -886,12 +880,6 @@ def trust_settings(config):
     return people, f"{app}[bot]" if isinstance(app, str) and app else ""
 
 
-def review_scope(work, config):
-    """`[review] scope`; a repository set up before the setting behaves as `all`."""
-    scope = config.get("review", {}).get("scope")
-    return scope or ("agents" if (Path(work) / ".github/workflows/pulsar-owner.yml").exists() else "all")
-
-
 def standing(user, policy):
     """"owner", "agents", "person" (named in `[trust] people`), or "" for everybody else. `user`
     is the `user` object of GitHub's answer. An organization that owns the repository writes
@@ -923,7 +911,7 @@ def policy_of(checkout, config=None):
         if config is None:
             config = tomllib.loads(read_at_default(checkout, ".skills/pulsar/config.toml") or "")
         people, app = trust_settings(config)
-        policy = {"people": people, "app": app, "scope": review_scope(checkout, config)}
+        policy = {"people": people, "app": app, "scope": config.get("review", {}).get("scope", "agents")}
     policy.setdefault("owner", gh(checkout, "repos/{owner}/{repo}")["owner"])
     return policy
 
@@ -1597,7 +1585,7 @@ def write_session(work, routine, config, tag, app, questions=()):
     note.write_text(json.dumps({
         "runner": str(Path(__file__).resolve()), "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
         "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
-        "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work),
+        "people": people, "app": app or named, "scope": config.get("review", {}).get("scope", "agents"), "labels": state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
         "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
         **limits_of(config)}))
@@ -2301,8 +2289,6 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     # routine runs now, so any token in its working copies is stale.
     for old in run_dirs(rid):
         shutil.rmtree(old / LOGIN, ignore_errors=True)
-        if not (old / "work" / SCRATCH).is_symlink():  # where 0.1.8 kept it; a link could lead to the owner's own
-            shutil.rmtree(old / "work" / SCRATCH / "gh", ignore_errors=True)
     work = Path(resume["work"]) if resume else run_dir / "work"
 
     def finish(outcome, **extra):
@@ -3067,10 +3053,7 @@ def sync_repo(repo_name, url):
         runs = int(spec.get("runs", 1))
         if runs < 1:
             die(f"{name}: `runs` must be 1 or more")
-        # Files from before 0.1.1 know no collection branch: their work branches merge into the default branch.
-        # Until the update that brings the collection branch is merged, the agents keep doing so.
-        target = spec.get("target", "") or (COLLECT if version_key(config.get("version", "0")) >= [0, 1, 1]
-                                            else default_branch(base))
+        target = spec.get("target") or COLLECT
         if collection(target):  # pulsar's own: made when missing, and kept in step with the default branch
             problem = follow_default(base, target)
             if problem:
@@ -3329,7 +3312,7 @@ def merge_rules(routine, base, api, every):
     people, app = trust_settings(config)[0], app_identity(routine["repo"])["login"]
     return {"api": api, "every": every, "target": routine.get("target", ""), "default": default_branch(base), "merge": merge_policy(base),
             "runs_checks": bool(config.get("ci", {}).get("runs_checks")),
-            "policy": {"people": people, "app": app, "owner": api("")["owner"], "scope": config.get("review", {}).get("scope", "")}}
+            "policy": {"people": people, "app": app, "owner": api("")["owner"], "scope": config.get("review", {}).get("scope", "agents")}}
 
 
 def merge_one(rules, number):
@@ -4290,11 +4273,9 @@ def cmd_doctor(args):
             else:
                 say(source == app_id, good, f"app {app_id}" if source == app_id else
                     f"it takes it from app {source}, and the agents' app is {app_id}: GitHub refuses every merge (HTTP 405). Run: {fix}")
-    scope = config.get("review", {}).get("scope")
     workflow = read_at_default(base, ".github/workflows/pulsar-owner.yml")
-    if scope == "all" or (scope is None and not workflow):
-        say(None, "the reviewer decides every pull request, the owner's too",
-            '`[review] scope = "all"`' if scope else "`[review] scope` is not set: `/pulsar:init` asks which pull requests the reviewer decides")
+    if config.get("review", {}).get("scope") == "all":
+        say(None, "the reviewer decides every pull request, the owner's too", '`[review] scope = "all"`')
     else:
         say(bool(workflow), "the owner's pull requests merge without the reviewer",
             "" if workflow else ".github/workflows/pulsar-owner.yml is not on the default branch, so the owner's pull requests wait "
