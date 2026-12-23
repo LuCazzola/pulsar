@@ -8,7 +8,7 @@ at intervals so regular that it can serve as a clock.</i>
 </p>
 
 <p align="center">
-<a href="https://lucazzola.github.io/skills/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then merges it." width="860"></a>
+<a href="https://lucazzola.github.io/skills/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then it merges. You decide what reaches main." width="860"></a>
 </p>
 
 Scheduled agents plan, build, review and merge on your repo. They run on your own machine, on your
