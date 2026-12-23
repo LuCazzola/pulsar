@@ -67,7 +67,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.5"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.6"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
@@ -76,6 +76,7 @@ SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's note
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
 GRACE_MINUTES = 5
 LOGIN = "gh"  # beside the working copy, never in it: a session's GitHub login, for as long as it runs
+TURN_SECONDS = float(os.environ.get("PULSAR_TURN_SECONDS") or 5)  # between two looks whether an agent is free
 # Waits after a failed session in restless mode, in seconds: a spent usage limit comes back with time.
 FETCH_RETRIES = [int(s) for s in os.environ.get("PULSAR_FETCH_RETRIES", "2,5").split(",") if s]  # waits, in seconds
 BACKOFF = [int(s) for s in os.environ.get("PULSAR_BACKOFF", "300,600,900").split(",")]
@@ -3275,9 +3276,24 @@ def session_tag(constellation, started, info, round_):
     return f"{constellation} {started:%Y-%m-%d %H:%M}, {run}, round {round_}"
 
 
+def wait_turn(step, routine, info, deadline, label):
+    """An agent runs in one place at a time: wait while another constellation runs it. A stop, a pause
+    and the deadline end the wait, and what follows sees them."""
+    told = False
+    while (free := pass_lock(step["id"])) is None:
+        if stop_file(routine["id"]).exists() or pause_flag(routine["repo"]).exists() or deadline and dt.datetime.now() >= deadline:
+            return
+        if not told:
+            set_active(routine["id"], **info, agent=step["agent"], agent_since=dt.datetime.now().isoformat(timespec="seconds"), waits=True)
+            print(f"{label}{step['agent']:10} waits    another constellation runs it now", flush=True)
+            told = True
+        time.sleep(TURN_SECONDS)
+    free.close()
+
+
 def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     """One pass of a constellation (on the page: one run): each agent once, in order, one after
-    the other. An agent that another constellation runs at this moment is skipped as `busy`.
+    the other. An agent that another constellation runs at this moment is waited for (`wait_turn`).
     Then the agents of its `loop` run again while one of them still finds work, up to
     `max_rounds`. `info` says which run this is. Returns (worked, failed, paused)."""
     started = dt.datetime.now()
@@ -3293,6 +3309,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     while steps:
         found_work = False
         for step in steps:
+            wait_turn(step, routine, info, deadline, label)
             if deadline and dt.datetime.now() >= deadline:
                 break
             if stop_file(routine["id"]).exists():
@@ -3321,7 +3338,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
             if meta["outcome"] == "paused":
                 active_file(routine["id"]).unlink(missing_ok=True)
                 return worked, failed, True
-            if meta["outcome"] == "busy":  # another constellation runs this agent now: not a fault
+            if meta["outcome"] == "busy":  # another computer plans now, or another start was faster: not a fault
                 continue
             if meta["outcome"] == "blocked":  # could not work: no fault to retry, no work found
                 blocked.append(f"{step['agent']}: {first_line}")

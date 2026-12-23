@@ -2,4 +2,4 @@ description = "Keep the repository healthy: stale branches, unverified tickets, 
 agents = ["gardener", "reviewer"]
 schedule = "Sun *-*-* 05:00:00"
 # After nightly-dev (01:00), which can run for hours. Two constellations can run together, but an agent
-# runs in one at a time: a reviewer still at work for nightly-dev is skipped here as `busy`.
+# runs in one at a time: a reviewer still at work for nightly-dev ends its session, then works here.

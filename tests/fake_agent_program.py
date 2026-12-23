@@ -71,6 +71,12 @@ if me == "claude":
     if args == ["auth", "status"]:
         print(json.dumps(scene.get("login", {"loggedIn": True, "authMethod": "claude.ai"})))
         sys.exit()
+    if "stream-json" in args:  # the question of its models, as the SDK asks it
+        asked = json.loads(sys.stdin.readline())
+        if "models" in scene:
+            print(json.dumps({"type": "system"}))
+            print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": asked["request_id"], "response": {"models": scene["models"]}}}))
+        sys.exit()
     given = {k.lstrip("-"): v for k, v in zip(args, args[1:]) if k.startswith("-")}
     given_args = given
     tell(program=me, env=dict(os.environ), order=given, thread=given.get("resume") or given.get("session-id"), again="resume" in given)

@@ -9,7 +9,7 @@ Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8
 **<https://lucazzola-pulsar.github.io>. Everybody uses this one page, so you host nothing.** You need a GitHub account.
 
 - What you see comes from your own private repository, `pulsar-state`, with your own token. Your browser speaks to GitHub, and to no other server.
-- Several repositories are on the same page. Choose one at the top.
+- Several repositories are on the same page. Run `pulsar page` in each one, then choose at the top. Each has its own constellations, questions and "Pause".
 - Several computers can work on one repository. The page shows the project once, and the agents of each computer under its name, with their own switches.
 - You choose that name at `pulsar page`; `--name` changes it. People who can read the project can read it. `--off` takes this computer off the page.
 - Who can change the page's files could read your token. For this page, that is pulsar's author. Host your own page when you do not want that.
@@ -65,7 +65,7 @@ What it does not stop:
 
 ## A merge
 
-The page never merges. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The card says "Waiting for your merge", then "Merged" when your computer has seen it.
+The page never merges. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The page goes to the next question at once. A line below it stays until your computer has seen the merge. After 10 minutes without one, the page asks again.
 
 ## What it does when
 

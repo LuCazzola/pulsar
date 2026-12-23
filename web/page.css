@@ -15,6 +15,7 @@ button,select,input,textarea{font:500 16px/1.4 var(--text);min-height:44px;borde
 button{font-weight:600;padding:0 16px;cursor:pointer}
 button.go{background:var(--blue);border-color:var(--blue);color:#fff}
 button.hot{background:var(--amber);border-color:var(--amber)}
+button.halt{background:#fdeeec;border-color:#f2cdc8;color:#a3231c}
 input,select{padding:0 10px}
 textarea{width:100%;padding:12px;font-weight:400;resize:vertical}
 ::placeholder{color:var(--dim);opacity:1}
@@ -54,6 +55,7 @@ main{padding-bottom:110px}
 .one .act{justify-content:center;width:100%}
 .one .act button{flex:1 1 130px;max-width:220px;min-height:52px}
 .one textarea{max-width:460px}
+.way{text-align:center;padding:14px 0 0}
 .dots{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 .dots button{width:28px;padding:0;border:0;background:none}
 .dots button::before{content:"";display:block;width:10px;height:10px;border-radius:50%;margin:auto;background:#c3cbea}
@@ -121,6 +123,14 @@ body:has(.stars,.report,.work .hd){background:#dbe2f7;--dim:#444b73}
 .sw::after{content:"";position:absolute;inset:-6px}
 .sw::before{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}
 .sw[aria-checked=true]{background:var(--amber);box-shadow:none}.sw[aria-checked=true]::before{left:28px;background:var(--ink)}.sw[aria-busy=true]::before{left:16px}
+.rl{display:inline-flex;align-items:center;gap:8px}
+.rl i{width:34px;height:20px;border-radius:10px;background:#c3cbea;position:relative}
+.rl i::before{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+.rl[aria-checked=true]{background:#fff4e0;border-color:var(--amber);color:var(--brown)}
+.rl[aria-checked=true] i{background:var(--amber)}.rl[aria-checked=true] i::before{left:17px;background:var(--ink)}
+.endless{width:26px;height:15px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.rl[aria-checked=true] .endless{stroke-dasharray:9 3;animation:endless 1.6s linear infinite}
+@keyframes endless{to{stroke-dashoffset:-24}}
 .pan{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:grid;gap:12px}
 .pan label{font-size:14px;color:var(--dim);display:grid;gap:4px}
 .pan select,.pan input{width:100%}
@@ -163,7 +173,6 @@ summary+.row{border-top:0!important}
 
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(92vw,460px);z-index:3}
 #toast div{background:#f4f6ff;color:#11163a;border-radius:14px;padding:8px 8px 8px 16px;min-height:60px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 30px #0006}
-@media(max-width:600px){#toast:not(:has(button)){position:static;transform:none;margin:14px auto 0}}  /* only Undo floats: a message must not cover a question */
 #toast span{flex:1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #toast button{background:transparent;color:var(--blue);border:0;flex:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.pulse{opacity:.3}}

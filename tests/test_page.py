@@ -782,7 +782,7 @@ class Computers(Case):
         github.states[self.A].update(asks=[], results=[done], written=stamp(5))
         github.states[self.B].update(written=stamp())
         github.edition += 1
-        page.wait("document.querySelector('#toast').textContent === 'Done.'")  # the request is over: nothing of it hides the question now
+        page.js("new Promise(done => setTimeout(done, 1500))")
         self.assertIn("You are done.", page.js("document.querySelector('main').innerText"))
 
     def test_not_now_goes_to_each(self):
@@ -841,10 +841,10 @@ class Asking(Case):
         self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "issue-12", "value": "yes"})
         self.assertFalse(page.js("[...document.querySelectorAll('button')].some(b => b.textContent === 'Undo')"))
         page.says("You are done.")
-        page.says("on its way to your computer")
+        self.assertEqual(page.js("document.querySelector('#toast').textContent"), "", "the next question, and no message in the way")
         github.result(text="The agents know.", asks=[])
-        page.says("The agents know.")
-        page.wait("!document.querySelector('#toast').textContent", 20)
+        page.says("You are done.")
+        self.assertNotIn("The agents know.", page.text())
 
     def test_another_question_clears_the_selection(self):
         one = state()["asks"][0]
@@ -879,15 +879,19 @@ class Asking(Case):
         self.assertEqual(link, ["https://github.com/me/app/pull/3", "_blank", "noopener noreferrer"], "the page makes the address, not the data")
         page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
         page.press("OK")
-        page.says("Waiting for your merge")
-        page.says("It opens on GitHub.")
-        page.press("Lock")
-        self.unlock(page)
-        page.says("Waiting for your merge")
+        for _ in range(2):
+            page.says("#3 waits for your merge on GitHub.")
+            page.says("You are done.")
+            page.says("Nothing needs you")
+            page.press("Lock")
+            self.unlock(page)
+        page.press("ask me again")
+        page.says("One thing needs you")
+        page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
+        page.press("OK")
+        page.says("#3 waits for your merge on GitHub.")
         github.change(asks=[], merged=[{"number": 3, "title": "The work", "when": stamp(), "url": ""}])
-        page.wait("document.querySelector('main h2').textContent === 'Merged'")
-        page.says("Nothing needs you")
-        page.press("Close")
+        page.wait("!document.body.innerText.includes('waits for your merge')")
         page.says("You are done.")
         self.assertEqual(github.requests, [])
 
@@ -906,11 +910,20 @@ class Asking(Case):
         page, github = self.signed(self.ask(**self.MERGE))
         page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
         page.press("OK")
-        page.says("Waiting for your merge")
+        page.says("waits for your merge")
         github.change(asks=[{**github.states["me/app"]["asks"][0], "head": "d" * 40}])
-        page.wait("!document.body.innerText.includes('Waiting for your merge')")
+        page.wait("!document.body.innerText.includes('waits for your merge')")
         page.press("OK")
-        page.says("Waiting for your merge")
+        page.says("waits for your merge")
+        page.js("window.skip = 11 * 60e3")
+        page.says("Merge it?")
+
+    def test_after_a_merge_the_next_question_comes_at_once(self):
+        page, _ = self.signed(GitHub(me__app=state(asks=[{**state()["asks"][0], **self.MERGE}, state()["asks"][0]])))
+        page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
+        page.press("OK")
+        page.says("May we?")
+        page.says("One thing needs you")
 
     def test_a_text_in_place_of_a_choice(self):
         page, github = self.signed()
@@ -956,7 +969,6 @@ class Asking(Case):
         page, github = self.signed()
         self.confirm(page, "Yes")
         self.sent(page, github)
-        page.says("on its way")
         page.js("window.skip = 185e3")
         page.says("The computer did not answer.")
         page.press("Send again")
@@ -993,18 +1005,6 @@ class Asking(Case):
         self.sent(page, github, 2)
         self.assertEqual([r["do"] for r in github.requests], ["set", "pause"])
 
-    def test_a_message_covers_no_question_on_a_phone(self):
-        asks = [{**state()["asks"][0], "id": f"issue-{n}"} for n in (1, 2)]
-        page, github = self.signed(GitHub(me__app=state(asks=asks)), width=360)
-        apart = "document.querySelector('#toast div').getBoundingClientRect().bottom <= document.querySelector('main').getBoundingClientRect().top"
-        self.confirm(page, "Yes")
-        page.says("on its way")
-        self.assertTrue(page.js(apart))
-        self.sent(page, github)
-        github.result(text="Your answer is on #1.", asks=asks[1:])
-        page.wait("document.querySelector('#toast').innerText.includes('Your answer is on #1.')")
-        self.assertTrue(page.js(apart))
-
     def test_a_later_change_takes_the_place_of_one_that_did_not_go_out(self):
         page, github = self.signed()
         self.tab(page, "stars")
@@ -1032,7 +1032,6 @@ class Asking(Case):
         page.go(self.address + "/")
         self.unlock(page)
         page.says("You are done.")
-        page.says("on its way")
 
 
 class Reporting(Case):
@@ -1220,13 +1219,18 @@ class Steering(Case):
         page.says("Starts soon")
         self.assertEqual(self.sent(page, github), {"do": "run-once", "constellation": "nightly"})
         github.result()
-        page.press("Restless")
+        page.press("Nightly restless")
         page.press("24 hours")
         page.pick(".pan select", "7")
         page.press("Start restless run")
         self.assertEqual(self.sent(page, github, 2), {"do": "restless", "constellation": "nightly", "hours": 24, "prefer": 7})
         github.result(constellations=[self.running(restless_until="2027-03-01T10:00:00Z")])
         page.says("Restless until 1 March")
+        switch = "(b => [b.getAttribute('aria-checked'), b.disabled])(document.querySelector('.rl'))"
+        self.assertEqual(page.js(switch), ["true", False])
+        page.press("Nightly restless")
+        page.says("Stops after this session")
+        page.press("Undo")
         page.press("Stop after this session")
         page.says("Stops after this session")
         self.assertEqual(self.sent(page, github, 3), {"do": "stop", "constellation": "nightly"})
@@ -1482,7 +1486,6 @@ class Looks(Case):
                 page.press("Question 2 of 4")
                 page.press("Yes")
                 page.press("Confirm")
-                page.says("on its way")
                 page.js("window.skip = 185e3" if kind == "silent" else "0")
                 page.says(words)
                 self.inspect(page, kind, width)

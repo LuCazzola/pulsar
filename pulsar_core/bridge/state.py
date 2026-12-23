@@ -180,7 +180,7 @@ def running_now(routine, steps, tasks):
     if not active:
         return None
     step = next((s for s in steps if s["agent"] == active.get("agent")), steps[0] if steps else {})
-    does, url = doing(step.get("agent"), step.get("can"), tasks)
+    does, url = ("Waits for its turn: another constellation runs it now.", "") if active.get("waits") else doing(step.get("agent"), step.get("can"), tasks)
     return {"agent": active.get("agent") or "", "since": iso(active.get("agent_since") or active.get("started")) or "", "does": does, "url": url,
             "restless_until": iso(active.get("until")) if active.get("mode") == "restless" else None,
             "stopping": core.stop_file(routine["id"]).exists()}

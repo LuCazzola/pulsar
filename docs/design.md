@@ -52,7 +52,7 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
 | `midday-triage` | planner | 13:00, Monday to Friday: the human's answers reach the queue before the night |
 | `hotfix` | builder and reviewer in a loop | by hand |
 
-- **Order.** Agents of one constellation never run in parallel. Two constellations can. An agent runs in one place at a time, so a second pass skips it as `busy`. A restless run holds its constellation to the end, and the timer's passes are skipped meanwhile.
+- **Order.** Agents of one constellation never run in parallel. Two constellations can. An agent runs in one place at a time, so a second constellation waits for its turn. A restless run holds its constellation to the end, and the timer's passes are skipped meanwhile.
 - **Loop.** `loop` runs agents again while one of them finds work, up to `max_rounds`. So the builder answers a review in the same pass. A failed session ends the loop.
 - **Restless.** Pass after pass until the deadline, or until every agent finds nothing. After a failure it waits 5, 10, then every 15 minutes.
 - **Models.** The templates give the full id, which states the version. An alias follows the newest one.

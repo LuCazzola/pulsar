@@ -354,6 +354,16 @@ class ClaudeCode(Conformance, Place):
         (self.account / "settings.json").write_text('{"availableModels": ["sonnet", "haiku"], "deniedModels": ["haiku"]}')
         self.assertEqual([m[0] for m in self.agent.models(self.account)], ["sonnet"])
 
+    def test_the_models_are_those_that_the_login_has_now(self):
+        self.scene(models=[{"value": "default", "resolvedModel": "claude-opus-5-6"}, {"value": "opus", "resolvedModel": "claude-opus-5-6"}, {"value": "claude-fable-5-2"},
+                           {"value": "haiku", "resolvedModel": "claude-haiku-5-5"}, {"value": "claude-opus-5-5", "overflow": True}, {"value": "--odd"}, "odd"])
+        self.assertEqual([m[:2] for m in self.agent.models(self.account)], [("claude-opus-5-6", "Opus 5.6"), ("claude-fable-5-2", "Fable 5.2"), ("claude-haiku-5-5", "Haiku 5.5")])
+        self.addCleanup(self.agent.newest.clear)
+        self.assertEqual((self.agent.model_name("opus"), self.agent.model_name("claude-opus-5-5")), ("Opus 5.6, or newer", "Opus 5.5"))
+        (self.account / "settings.json").write_text('{"availableModels": ["opus", "claude-haiku-5-5"], "deniedModels": ["claude-opus-5-6"]}')
+        self.assertEqual([m[0] for m in self.agent.models(self.account)], ["claude-haiku-5-5"])
+        self.assertEqual(self.seen(), [], "no session")
+
 
     def sandbox_on(self, order):
         box = json.loads(order["settings"])["sandbox"]
@@ -518,7 +528,7 @@ class Core(Place):
         self.assertNotIn("claude-fable-5-2", self.models()["claude-code"])
         self.pulsar("set", "nightly-dev.planner.model", "claude-fable-5-2")
         found = self.models()["claude-code"]
-        self.assertEqual((found["claude-fable-5-2"], found["claude-opus-5-5"], found["fable"]), ("Fable 5.2", "Opus 5.5", "Fable"))
+        self.assertEqual((found["claude-fable-5-2"], found["claude-opus-5-5"], found["fable"]), ("Fable 5.2", "Opus 5.5", "Fable, the newest"))
         (self.home / ".claude/.credentials.json").unlink()
         self.scene(login={"loggedIn": False})
         self.assertEqual(set(self.models()["claude-code"]), {"claude-fable-5-2", "claude-opus-5-5"}, "also when nothing can be chosen")

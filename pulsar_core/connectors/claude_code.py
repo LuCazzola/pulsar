@@ -13,7 +13,8 @@ from .base import GUARANTEES, Agent, ConnectorError, Result, Session, State, Tim
 
 BACKGROUND_CUT = "Background tasks still running"  # its line in stderr when it stops them
 LIMIT = re.compile(r"hit your [\w -]{0,40}limit|(usage|session|weekly) limit reached", re.I)
-FAMILIES = (("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable"))  # Fable is never a default: it can cost more than the plan
+# Offered when Claude Code does not tell its models. Fable is never a default: it can cost more than the plan.
+FAMILIES = (("opus", "Opus, the newest"), ("sonnet", "Sonnet, the newest"), ("haiku", "Haiku, the newest"), ("fable", "Fable, the newest"))
 ALIASES = ("default", "best", "fable", "opus", "sonnet", "haiku", "opus[1m]", "sonnet[1m]", "opusplan")
 # With one of these, Claude Code leaves the subscription for a key or another provider.
 PAID = re.compile(r"ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_API_KEY\w*|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)")
@@ -49,9 +50,12 @@ class ClaudeCode(Agent):
 
     # --- what is here ---
 
-    def _ask(self, *args, env):
+    def __init__(self):
+        self.newest = {}  # {alias: the name of the model that it means now}, as `models` heard it
+
+    def _ask(self, *args, env, say=""):
         try:
-            return subprocess.run([self.program, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout
+            return subprocess.run([self.program, *args], env=env, input=say, capture_output=True, text=True, timeout=30).stdout
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
@@ -61,7 +65,7 @@ class ClaudeCode(Agent):
         env = self.environment(dict(os.environ if env is None else env), account)
         version = re.match(r"\d+(\.\d+)+", self._ask("--version", env=env))
         state = State(True, version.group(0) if version else "",
-                      unchecked=["which models this login may use: only a paid session tells it"])
+                      unchecked=["whether each model answers: only a paid session tells it"])
 
         def lacks(why_not, fix):
             state.why_not, state.fix = why_not, fix
@@ -115,11 +119,32 @@ class ClaudeCode(Agent):
     def models(self, account):
         given = read_json(Path(account) / "settings.json")
 
-        def named(family, key):
-            return any(isinstance(m, str) and (m == family or m == f"claude-{family}") for m in given.get(key) or [])
+        def named(id_, key):
+            family = id_.removeprefix("claude-").split("-")[0]
+            return any(isinstance(m, str) and m in (id_, family, f"claude-{family}") for m in given.get(key) or [])
         allowed = given.get("availableModels")
-        return [(id_, name, False) for id_, name in FAMILIES
+        return [(id_, name, False) for id_, name in self.offered(account) or FAMILIES
                 if (not isinstance(allowed, list) or named(id_, "availableModels")) and not named(id_, "deniedModels")]
+
+    def offered(self, account):
+        """[(full id, name)] of the present models of this login, as Claude Code itself lists them; [] when it
+        does not answer. The question is the one with which its SDK starts, and no prompt follows: it costs nothing."""
+        said = self._ask("-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+                         "--setting-sources", "", "--strict-mcp-config", env=self.environment(dict(os.environ), account),
+                         say=json.dumps({"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}) + "\n")
+        found = {}
+        for line in said.splitlines():
+            try:
+                for m in json.loads(line)["response"]["response"]["models"]:
+                    id_ = m.get("resolvedModel") or m["value"]
+                    if m.get("overflow") or not self.knows_model(id_):  # `overflow`: an older one
+                        continue
+                    found[id_] = self.model_name(id_)
+                    if m["value"] in ALIASES:
+                        self.newest[m["value"]] = found[id_]
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+        return list(found.items())
 
     def efforts(self):
         return ["low", "medium", "high", "xhigh", "max"]
@@ -128,7 +153,9 @@ class ClaudeCode(Agent):
         return model in ALIASES or bool(re.fullmatch(r"claude-[a-z0-9][a-z0-9.-]*(\[1m\])?", model))
 
     def model_name(self, model):
-        """`claude-fable-5-2` is Fable 5.2; a date at the end stays out."""
+        """`claude-fable-5-2` is Fable 5.2; a date at the end stays out. An alias says which one it means now."""
+        if model in self.newest:
+            return f"{self.newest[model]}, or newer"
         found = re.fullmatch(r"(?:claude-)?([a-z]+)((?:-\d{1,2})*)(?:-\d{8})?(\[1m\])?", model)
         if not found:
             return model

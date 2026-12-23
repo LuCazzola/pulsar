@@ -2,6 +2,21 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.6 (2026-12-23)
+
+The control page waits for nobody, and each constellation starts by itself.
+
+**Fixed**
+
+- After "OK" on a merge, the page goes to the next question at once. Before, it asked for the same merge until the computer had seen it.
+- No message stays on top after an answer. A bar shows only while "Undo" is possible.
+- The models are those that your login has now, each with its version. Claude Code tells them, at no cost. Before, pulsar had a fixed list with names such as "Opus".
+- Two constellations that use the same agent take turns. Before, the second one skipped that agent without a word on the page.
+
+**Changed**
+
+- Each constellation has "Run once" and a "Restless" switch, also one without a loop. "Stop after this session" is red.
+
 ## 0.3.5 (2026-12-23)
 
 The builder's two methods, after a comparison with [Google's Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model). Run `/pulsar:init` for the new texts.

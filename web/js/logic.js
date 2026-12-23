@@ -2,7 +2,7 @@
 export const VERSION = 1;
 export const GONE = 30 * 864e5;
 export const HOLD = 5e3, SILENT = 3 * 60e3, OLD = 20 * 60e3, ENDED = 24 * 36e5;
-export const IDLE = 15 * 60e3, SOON = 10;
+export const IDLE = 15 * 60e3, SOON = 10, MERGE = 10 * 60e3;
 
 // --- Reading state.json. It is data from outside: each field gets its type, and nothing else passes.
 // Control and direction characters go too: they can make a text read as another one.
@@ -142,12 +142,13 @@ export function ahead(state, waiting) {
       }
     }
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
-    if (b.do === 'restless' && c) c.soon = `Restless for ${hours(b.hours)}, from now`;
+    if (b.do === 'restless' && c) { c.soon = `Restless for ${hours(b.hours)}, from now`; c.rest = true; }
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
     if (b.do === 'ask-about') s.report.flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
-    if (b.do === 'talk-create' || b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
+    if (b.do === 'talk-create' && t) t.status = 'saving';
+    if (b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
   }
   return s;
 }

@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect} from './github.js';
-import {ahead, cut, date, hours, HOLD, IDLE, join, pull, read, request, settle, slot} from './logic.js';
+import {ahead, cut, date, hours, HOLD, IDLE, join, MERGE, pull, read, request, settle, slot} from './logic.js';
 import {tend} from './media.js';
 import * as vault from './vault.js';
 import * as views from './views.js';
@@ -12,7 +12,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 // `places`: the folders of each project, one for each computer. `parts`: what each of them said last. `answered`: questions that a computer took your answer to; another one may still show them.
 // `merging`: pull requests that the person opened to merge.
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
-  looked: 0, trouble: '', done: '', busy: false, sure: false, copied: false});
+  looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
 const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null});
 const app = {
@@ -38,7 +38,11 @@ function paint() {
   const wide = Math.min(document.documentElement.clientWidth, 900);
   app.width = Math.round(wide - 2 * Math.max(document.documentElement.clientWidth * .05, 16));
   const ready = app.phase === 'ready' && app.state, view = ready ? ahead(app.state, app.waiting.filter(p => p.repo === app.repo)) : null;
-  if (view) view.asks = view.asks.filter(a => !app.answered.includes(about(a)));
+  if (view) {
+    view.asks = view.asks.filter(a => !app.answered.includes(about(a)));
+    view.opened = view.asks.filter(a => merging(a));  // not a question any more: it is on GitHub's page now
+    view.asks = view.asks.filter(a => !view.opened.includes(a));
+  }
   const n = view ? views.needs(view).length : 0;
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
@@ -54,7 +58,7 @@ function paint() {
 // --- Reading. Often while something is open, seldom otherwise, never while the page is hidden.
 let clock = 0, turn = 0, fails = 0;
 function next(ms) { clearTimeout(clock); if (!document.hidden && app.client) clock = setTimeout(poll, ms); }
-const open = () => app.waiting.some(p => p.phase === 'sending' || p.phase === 'sent') || app.state?.talks.some(t => ['thinking', 'asking', 'draft'].includes(t.status));
+const open = () => app.state?.asks.some(merging) || app.waiting.some(p => p.phase === 'sending' || p.phase === 'sent') || app.state?.talks.some(t => ['thinking', 'asking', 'draft'].includes(t.status));
 
 async function poll() {
   const mine = ++turn, {client} = app;
@@ -101,14 +105,13 @@ function check() {
   app.waiting = [...app.waiting.filter(p => p.repo !== app.repo), ...left];
   app.merging = app.merging.filter(m => Date.now() - m.at < 7 * 864e5);
   app.answered.push(...over.map(p => p.hide).filter(Boolean));
-  const said = over.filter(p => !p.quiet).at(-1);
-  if (said) say(said.text || 'Done.');
   save();
 }
-function say(text) { app.done = text; clearTimeout(say.t); say.t = setTimeout(() => { app.done = ''; draw(); }, 6e3); }
 
 // One question as it was asked: asked again, it is another one.
 const about = a => `${a.id} ${a.asked} ${a.head}`;
+// Whether the person opened this merge on GitHub just now. It is asked again after 10 minutes, or with a new commit.
+const merging = a => app.merging.some(m => m.repo === app.repo && m.number === pull(a) && m.head === a.head && Date.now() - m.at < MERGE);
 // Takes back what this fits and has not gone out.
 function take(fits) {
   app.waiting = app.waiting.filter(p => { if (!fits(p)) return true; clearTimeout(p.timer); return false; });
@@ -118,7 +121,6 @@ function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at} = {}
   const body = request(what, keys);
   take(p => ['held', 'unsent'].includes(p.phase) && p.repo === app.repo && p.at === at && slot(p.body) === slot(body));
   const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now()};
-  app.done = '';
   app.waiting.push(p);
   if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
   save(); draw();
@@ -260,12 +262,12 @@ const act = app.act = {
   async leave() { if (vault.there() && !app.sure) { app.sure = true; return draw(); } if (app.client) await flush(); forget(); },
   opened(a, n) {
     app.merging = [...app.merging.filter(m => m.repo !== app.repo || m.number !== n), {repo: app.repo, number: n, head: a.head, title: a.title, at: Date.now()}];
-    app.client.opened?.(n); save();
-    setTimeout(draw);  // after the browser has followed the link
+    app.client.opened?.(n); save(); next(FAST);
+    setTimeout(() => draw('h2'));  // after the browser has followed the link
   },
   // Each computer remembers a "not now" itself.
   later(a) { app.state.computers.forEach(({at}) => ask('answer', {ask: a.id, value: 'no'}, 'Not now', {at, hide: about(a)})); draw('h2'); },
-  merged(m) { app.merging = app.merging.filter(x => x !== m); save(); draw('h2'); },
+  reopen(a) { app.merging = app.merging.filter(m => m.repo !== app.repo || m.number !== pull(a)); save(); draw('h2'); },
   repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
   star(key) { act.go('stars'); requestAnimationFrame(() => requestAnimationFrame(() => { const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); })); },
   undo(one) {  // one tap can be a request to each computer

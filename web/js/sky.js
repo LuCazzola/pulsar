@@ -17,6 +17,10 @@ export const mark = () => h('svg', {viewBox: '0 0 120 120', 'aria-hidden': 'true
 export const thinking = () => h('svg', {class: 'think', viewBox: '0 0 120 80', 'aria-hidden': 'true'},
   h('circle', {class: 'pulse', cx: 60, cy: 40, r: 14, fill: AMBER}), h('circle', {cx: 60, cy: 40, r: 8, fill: AMBER}));
 
+// Restless: a way with no end.
+export const endless = () => h('svg', {class: 'endless', viewBox: '0 0 28 16', 'aria-hidden': 'true'},
+  h('path', {pathLength: 24, d: 'M14 8C11.5 4 9.5 2 7 2a6 6 0 0 0 0 12c2.5 0 4.5-2 7-6s4.5-6 7-6a6 6 0 0 1 0 12c-2.5 0-4.5-2-7-6z'}));
+
 // Five constellations have the places of the design. More of them go in rows of three below.
 const PLACES = [[.5, 84, 1.25], [.17, 44, .9], [.83, 44, .9], [.19, 152, .9], [.81, 152, .9]];
 const spot = i => PLACES[i] ?? [[.17, .5, .83][(i - 5) % 3], 244 + 92 * Math.floor((i - 5) / 3), .9];

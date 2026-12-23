@@ -315,8 +315,14 @@ ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30
 ok "the session's tag is in its record" 'grep -q "\"session\": \"nightly-dev 20[0-9-]* [0-9:]*, run 1 of 1, round 1\"" "$(ls -d "$PULSAR_HOME"/runs/demo-reviewer/*/ | tail -1)meta.json"'
 out="$(flock -n "$PULSAR_HOME/locks/demo-nightly-dev.lock" $R run demo-nightly-dev 2>&1)"; code=$?
 ok "a pass is skipped while its constellation runs" 'echo "$out" | grep -q "skipped, this constellation is already running" && [ "$code" -eq 0 ] && ! echo "$out" | grep -q planner'
-out="$(flock -n "$PULSAR_HOME/locks/demo-builder.lock" $R run demo-nightly-dev 2>&1)"; code=$?
-ok "an agent at work elsewhere is skipped" 'echo "$out" | grep -q "builder  *busy" && echo "$out" | grep -q "reviewer  *success" && [ "$code" -eq 0 ]'
+flock "$PULSAR_HOME/locks/demo-builder.lock" sleep 4 & sleep 0.3
+out="$(PULSAR_TURN_SECONDS=0.2 $R run demo-nightly-dev 2>&1)"; code=$?; wait
+ok "an agent at work elsewhere is waited for" 'echo "$out" | grep -A1 "builder  *waits" | grep -q "builder  *success" && echo "$out" | grep -q "reviewer  *success" && [ "$code" -eq 0 ]'
+flock "$PULSAR_HOME/locks/demo-builder.lock" sleep 60 & held=$!
+PULSAR_TURN_SECONDS=0.2 $R run demo-nightly-dev > "$TMP/waits.out" 2>&1 & run=$!
+for _ in $(seq 150); do grep -q '"waits": true' "$PULSAR_HOME/active/demo-nightly-dev.json" 2>/dev/null && break; sleep 0.2; done
+$R stop nightly-dev >/dev/null; wait $run; pkill -P $held; wait $held
+ok "a stop ends the wait for an agent" 'grep -q "builder  *waits" "$TMP/waits.out" && ! grep -q "reviewer" "$TMP/waits.out"'
 sed -i 's/^verified = .*/verified = ""/' .skills/pulsar/config.toml && commit -am unverify && git push -q origin main
 ok "sync refuses unverified sandbox" '! $R sync . >/dev/null 2>&1'
 out="$($R run demo-builder 2>&1)"; code=$?

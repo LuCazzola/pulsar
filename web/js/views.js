@@ -2,7 +2,7 @@
 import {h, safe} from './dom.js';
 import {chart} from './chart.js';
 import {there} from './vault.js';
-import {map, mark, thinking, trace} from './sky.js';
+import {endless, map, mark, thinking, trace} from './sky.js';
 import {STATE_REPO, TOKENS} from './github.js';
 import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, hours, isOld, moment, place, pull, schedule, second, short, SOON, timer} from './logic.js';
 
@@ -98,17 +98,19 @@ const asked = (a, note) => [h('h2', {tabindex: -1, class: a.title.length > 110 &
   a.context?.length ? h('div', {class: 'ctx'}, a.context.map(x => h('p', null, x))) : a.why && dim(a.why), media(a.media)];
 
 // A merge into the default branch. The page cannot do it: the person does it on GitHub. The address is made here, from the project and the number, never from the data.
-const opened = (app, a) => app.merging.find(m => m.repo === app.repo && m.number === pull(a) && m.head === a.head);
+const onGithub = (app, a, act, ...kids) => h('a', {key: 'ok', onclick: () => act.opened(a, pull(a)), ...(app.demo ? {href: '#now'} : {href: `https://github.com/${app.repo}/pull/${pull(a)}`, ...out})}, kids);
 function merge(app, a, act, more) {
-  const n = pull(a), url = n && safe(`https://github.com/${app.repo}/pull/${n}`), waits = opened(app, a);
-  const go = (cls, ...kids) => h('a', {key: 'ok', class: cls, onclick: () => act.opened(a, n), ...(app.demo ? {href: '#now'} : {href: url, ...out})}, kids);
   return h('article', {class: 'one', key: a.id},
-    asked(a, waits && h('p', {class: 'live', role: 'status'}, 'Waiting for your merge')),
-    url && h('div', {class: 'pick'}, go('', choice({text: waits ? 'Open it again' : 'OK', effect: a.options[0]?.effect, best: a.best === 0})),
+    asked(a),
+    pull(a) > 0 && h('div', {class: 'pick'}, onGithub(app, a, act, choice({text: 'OK', effect: a.options[0]?.effect, best: a.best === 0})),
       press(choice({text: 'Not now', effect: a.options[1]?.effect, best: a.best === 1}), () => act.later(a))),
     dim('It opens on GitHub. You merge it there, not here.'),
     more);
 }
+
+// The merges that the person opened. The computer sees what became of them.
+const onTheWay = (app, view, act) => view.opened.map(a => h('p', {class: 'dim way', key: `way ${a.id}`, role: 'status'}, `#${pull(a)} waits for your merge on GitHub. `,
+  onGithub(app, a, act, 'Open it again'), ' or ', press('ask me again', () => act.reopen(a), 'txt')));
 
 function card(app, a, id, send, more) {
   const {ui} = app, texts = a.kind === 'text', writing = texts || ui.write === id, redo = app.act.redo;
@@ -125,10 +127,9 @@ function card(app, a, id, send, more) {
     more);
 }
 
-export function now(app, view, act) {
-  // What the person merged is told once, when the computer has seen it.
-  const over = app.merging.filter(m => m.repo === app.repo && !view.asks.some(a => pull(a) === m.number) && view.merged.some(x => x.number === m.number));
-  const list = [...over.map(m => ({id: `over ${m.number}`, kind: 'over', m})), ...needs(view)], {ui} = app;
+export const now = (app, view, act) => [question(app, view, act), onTheWay(app, view, act)];
+function question(app, view, act) {
+  const list = needs(view), {ui} = app;
   if (!list.length) return wrong(app, view) ? empty('No question waits for you.') : empty('You are done.', view.paused ? 'The agents wait for you to resume.' : 'The agents go on alone.');
   ui.cur = Math.min(Math.max(ui.cur, 0), list.length - 1);
   const a = list[ui.cur];
@@ -136,7 +137,6 @@ export function now(app, view, act) {
     h('button', {type: 'button', 'aria-label': `Question ${k + 1} of ${list.length}`, 'aria-current': k === ui.cur && 'true', onclick: () => { ui.cur = k; ui.write = ui.pick = null; act.redo(); }})));
   if (a.kind === 'talk') return h('article', {class: 'one', key: a.id}, head(a.title), dim(a.why),
     acts(press(a.talk.status === 'draft' ? 'Look at it' : 'Answer', () => act.go(`work/talk/${a.talk.id}`), 'go')), dots);
-  if (a.kind === 'over') return h('article', {class: 'one', key: a.id}, head('Merged'), dim(a.m.title), acts(press('Close', () => act.merged(a.m), 'go')), dots);
   if (a.kind === 'merge' || a.id.startsWith('merge')) return merge(app, a, act, dots);
   return card(app, a, a.id, (value, label) => act.answer(a, value, label), dots);
 }
@@ -155,11 +155,11 @@ function constellation(app, view, act, c, ci) {
   const {agents, paused} = view.computers.find(m => m.at === c.at);
   const {ui} = app, name = cap(c.id), r = c.running, when = schedule(c.schedule), agent = ui.agent?.[0] === c.key && c.agents.find(a => a.id === ui.agent[1]);
   const kit = a => agents.find(x => x.id === a.harness);
-  const model = a => kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model;
+  const model = a => (kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model).split(',')[0];
   const time = when ? `${dayname(when.days)} at ${when.time}${place(c.timezone)}` : c.next ? `Next: ${moment(c.next)}` : c.schedule ? 'At its own times' : 'No time set';
   const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r?.stopping && 'Stops after this session' || r?.restless_until && `Restless until ${moment(r.restless_until)}`;
   const say = soon ? live(soon) : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
-  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand;
+  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !r?.stopping && !!(c.rest || r?.restless_until), rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand;
   return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
@@ -173,8 +173,9 @@ function constellation(app, view, act, c, ci) {
       acts(press('Start restless run', () => act.restless(c), 'hot'), press('Cancel', () => { ui.rest = null; act.redo(); })),
       h('small', null, 'It uses your plan until the time is over.')),
     acts(
-      r && !r.stopping && press('Stop after this session', () => act.stop(c)),
-      !busy && !rests && !paused && [c.loop.length > 0 && press('Restless', () => { ui.rest = c.key; act.redo(); }), press('Run once', () => act.once(c))],
+      r ? !r.stopping && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}),
+      h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: rest ? !r : !!busy || paused,
+        onclick: () => { if (rest) act.stop(c); else { ui.rest = rests ? null : c.key; act.redo(); } }}, endless(), 'Restless', h('i')),
       !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.key; act.redo(); }, null, {'aria-expanded': String(edits)})),
     edits && times(act, c, when, name)));
 }
@@ -242,7 +243,7 @@ export function work(app, view, act) {
   return [
     h('div', {class: 'hd', key: 'hd'}, head('Milestones'), press('New', () => act.go('work/new'), 'go')),
     view.talks.filter(t => t.status !== 'done').map(t => h('button', {type: 'button', class: 'mrow', key: t.id, onclick: () => act.go(`work/talk/${t.id}`)}, h('b', null, cut(t.wish || 'Interview', 90)),
-      live({asking: 'The planner has a question', draft: 'The draft waits for your yes', failed: 'The interview stopped'}[t.status] ?? 'The planner thinks'))),
+      live({asking: 'The planner has a question', draft: 'The draft waits for your yes', failed: 'The interview stopped', saving: 'The planner writes it'}[t.status] ?? 'The planner thinks'))),
     view.milestones.map(x => h('button', {type: 'button', class: 'mrow', key: `m${x.number}`, onclick: () => act.go(`work/${x.number}`)}, h('b', null, x.short), x.plain && h('span', null, x.plain), bar(x),
       h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
@@ -366,10 +367,8 @@ export const wait = (app, act) => {
 export const foot = (app, act) => app.demo ? h('p', {class: 'dim foot', key: 'foot'}, 'An example with an invented project. ', h('a', {href: '?'}, 'Leave it'))
   : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, app.key ? [press('Lock', act.lock, 'txt'), '. ', forgets(app, act)] : press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'));
 
-// --- The one line at the bottom: what was just done, and where it is.
+// --- The one line at the bottom: what was just done, while it can be taken back. After that, the page itself shows it.
 export function toast(app, act) {
-  const mine = app.waiting.filter(p => !p.quiet && p.repo === app.repo), held = mine.findLast(p => p.phase === 'held'), sent = mine.filter(p => p.phase === 'sending' || p.phase === 'sent');
-  if (held) return h('div', {key: held.body.id}, h('span', null, held.label), press('Undo', () => act.undo(held)));
-  if (sent.length) return h('div', {key: 'sent'}, h('span', null, sent.length > 1 ? `${sent.length} requests are on their way to your computer` : `${cut(sent[0].label, 60)}: on its way to your computer`));
-  return app.done && h('div', {key: 'done'}, h('span', null, app.done));
+  const held = app.waiting.findLast(p => !p.quiet && p.repo === app.repo && p.phase === 'held');
+  return held && h('div', {key: held.body.id}, h('span', null, held.label), press('Undo', () => act.undo(held)));
 }
