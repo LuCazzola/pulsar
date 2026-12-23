@@ -29,13 +29,20 @@ The last three versions stay. A session keeps the version that it started with. 
 
 **One session, in order:**
 
-1. The preflight: the app's key, the tools, the logins, the budget, the disk. A fault starts no session, and is recorded.
-2. A fresh clone, from a cache clone that nothing else needs afterwards (`--dissociate`).
+1. The preflight: the app's key, the tools, the logins, the budget, the disk, and whether the app changed the default branch. A fault starts no session, and is recorded. One agent that is started by itself passes it too (`run_alone`).
+2. A fresh clone, from a cache clone that nothing else needs afterwards (`--dissociate`). It is put on the commit whose settings are accepted here, so a push in that moment changes nothing.
 3. `[environment] setup`, outside the sandbox. A `plan` session skips it.
 4. The session, with the sandbox, the role in `PULSAR_CAN`, a login of its own, and no `ANTHROPIC_API_KEY`. So it bills the plan.
 5. Its end, five minutes after `max_minutes`. The prompt names the stop time, so the session records its work before.
 6. The report, from `.pulsar-run/report.md` or the last message. `blocked:` means a cause outside the repository: a restless run stops instead of trying again.
 7. The record under `~/.local/share/pulsar/runs/`. The working copies of the last three runs stay.
+
+**The settings that bind a computer** (`pulsar_core/consent.py`) are read from the default branch, where everybody who can merge writes. So each computer keeps what its person accepted, in `setup/<repo>.accepted.json`. `sync_repo` and `do_run` compare. The page's routines, timers and sessions stay as they were until the answer is yes.
+
+- GitHub's activity list is followed back from the last commit to the accepted one, by the account's id. A gap, a fault or another account means no.
+- The yes to a plan counts for the settings in it. After the setup's merge, the gate `settings` compares the merge with what the setup wrote.
+- An install from before 0.3.17 takes the settings that it finds, once.
+- `pulsar_core/places.py` is the one check of what `[sandbox]` may open. Setup, sync, the session's policy and doctor use it.
 
 **A cut session** (a spent limit, a timeout) goes on where it stopped, three times at most. It does so only when nothing that decides what runs was changed in that copy (`as_left`). The protocol does not depend on it: agents push after each green step.
 
@@ -88,7 +95,7 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 
 Else the page says why, and the owner runs `pulsar approve`.
 
-**The owner's own work is not slowed.** With `[review] scope = "agents"`, a workflow posts the status on the owner's pull requests. GitHub cannot require a status for some only. It runs from the base branch, so a pull request cannot change its judge. It gives nothing to the agents' app, nor to a commit that GitHub links to it.
+**The owner's own work is not slowed.** With `[review] scope = "agents"`, a workflow posts the status on the owner's pull requests. GitHub cannot require a status for some only. It runs from the base branch, so a pull request cannot change its judge. The owner must have opened it, made the last change and made each commit, by the account's id. An organization is no person: there it takes the names in `[trust] control`. Any doubt means no status.
 
 ## The agents' identity on GitHub
 
@@ -144,10 +151,10 @@ A fine-grained token reaches one owner's repositories only. So a collaborator's 
 
 A program does all that must not go wrong. The skill is the conversation around it.
 
-- **Gates.** `GATES` in `scripts/setup.py` lists them in order. Each measures the real state at every run. Only two things are remembered: what the person accepted, and which checks and sandbox `pulsar verify` passed.
+- **Gates.** `GATES` in `scripts/setup.py` lists them in order. Each measures the real state at every run. Only three things are remembered: the plan that the person accepted, the settings that bind this computer, and which checks and sandbox `pulsar verify` passed.
 - **The start.** `[sandbox] verified` is written after every gate before it. The date alone starts nothing: `sync` makes the first timers only when the gates passed on this computer.
 - **Protection comes after the merge** of the setup's pull request, or it would block that one.
-- **One yes.** The yes is for one whole plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
+- **One yes.** The yes is for one whole plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. A yes runs the command with a word that only this question has, so a "no" leaves nothing to use. The program makes the text again and compares it with what was shown. The plan's number also holds the digest of the runner. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
 
 An update is still a text in `/pulsar:init`, with `scripts/compare.py`. `pulsar upgrade` is not built.
 
