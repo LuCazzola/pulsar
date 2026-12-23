@@ -18,29 +18,25 @@ The cases:
      sandbox writes to the same files, so a command cannot change them either
   2. `git push`: a session's token writes no code. `pulsar push` hands the branch to the
      runner, which checks its name, its owner and its protected files, and pushes it
-  3. a change or deletion of any branch that is not an agent's work branch,
-     `agents/pulsar/<agent>/<name>`, and a pull request whose base is not the
-     constellation's target branch (PULSAR_TARGET)
-  4. GitHub API writes outside the session's role: merging and commit statuses
-     are for `review`; closing a milestone is for `plan`; every other milestone
-     write and all branch-protection writes are for the human
+  3. any other write of code, of a pull request or of a commit status with `gh`: the runner does
+     it, after `pulsar pull`, `verdict`, `merge` or `drop`. And the deletion of a local branch
+     that is not an agent's work branch, `agents/pulsar/<agent>/<name>`
+  4. closing a milestone is for `plan`; every other milestone write and all
+     branch-protection writes are for the human
   5. in an agent session, any connector (MCP) tool call: a connector acts outside
      every rule here
   6. in an agent session, a command that names `api.github.com`, `GH_TOKEN`,
      `GITHUB_TOKEN`, `GH_CONFIG_DIR` or a git `credential`, or runs `gh auth` to read,
      change or add a login: GitHub is reached through `gh` and
      `git`, never with the token directly
-  7. a merge by the reviewer of a pull request the owner keeps: one into a branch
-     of `[merge] owner_branches`, or one that touches a path of `[merge] owner_merges`
-
-  8. `pulsar approve`, which posts the owner's approval of a pull request
+  7. `pulsar approve`, which posts the owner's approval of a pull request
 
 The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
 unset in interactive sessions. PULSAR_HUMAN=1 in the environment that Claude
 Code starts in skips the two questions too. The guard reads the text of a command, so it
 catches drift, not intent. It leaves out text that does not run: a here-document that goes to a
 file, a message, a search pattern. What it cannot tell, it takes as a command that runs. The hard boundaries are branch protection on GitHub, the
-agents' own GitHub App with a token per session and role (or a personal token per role),
+agents' own GitHub App with a token per session and role,
 the Bash sandbox and permission rules that keep secrets from the session, and the runner
 starting agent sessions without connectors.
 """
@@ -119,29 +115,6 @@ def strings(values):
 def project_paths(root):
     """`[protect] paths`: the files only the human changes, on top of pulsar's own."""
     return strings(project_config(root).get("protect", {}).get("paths", []))
-
-
-def check_owner_merge(root, number):
-    """`[merge]` names what the owner merges. The reviewer approves such a pull request and
-    leaves it. Asking GitHub costs a call, so it happens only when the lists are not empty."""
-    merge = project_config(root).get("merge", {})
-    branches, paths = strings(merge.get("owner_branches", [])), strings(merge.get("owner_merges", []))
-    if not (branches or paths):
-        return
-
-    def ask(path, query):
-        result = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{number}{path}", "--jq", query],
-                                cwd=root, capture_output=True, text=True, check=False)
-        if result.returncode != 0:
-            block(f"could not read pull request #{number} to check who merges it; it stays open.")
-        return result.stdout.split("\n")
-
-    base = ask("", ".base.ref")[0].strip()
-    if base in branches:
-        block(f"'{base}' is an owner branch: the owner merges pull request #{number}. Post the status and leave it open.")
-    touched = [f for f in ask("/files?per_page=100", ".[].filename") if f and any(matches(f, p) for p in paths)]
-    if touched:
-        block(f"the owner merges pull request #{number}: it changes {', '.join(touched[:5])}. Post the status and leave it open.")
 
 
 # --- which part of a command runs ---------------------------------------------------------------
@@ -571,45 +544,23 @@ def check_push(whole):
             block("a session puts no code on GitHub by itself. Commit, then run `pulsar push`: the runner checks the branch and pushes it.")
 
 
-def check_github(command, can, root="."):
+def check_github(command, can):
     if approves(command):
         block("`pulsar approve` is the owner's command; an agent session does not approve.")
     for part in [part for _, text in commands_of(command) for part in re.split(r"[|;&\n]+", text)]:
-        if re.search(r"\bgh\s+pr\s+merge\b", part) and can != "review":
-            block("only the reviewer merges pull requests.")
-        merged = re.search(r"/pulls/(\d+)/merge\b", part) or re.search(r"\bgh\s+pr\s+merge\s+(?:-\S+\s+)*#?(\d+)", part)
-        if merged and can == "review":
-            check_owner_merge(root, merged.group(1))
-        if can and re.search(r"\bgit\s+branch\s+(-\S*[dD]\S*|--delete)\b", part):
+        if re.search(r"\bgit\s+branch\s+(-\S*[dD]\S*|--delete)\b", part):
             names = [a for a in part.split("branch", 1)[1].split() if not a.startswith("-")]
             if any(not work_branch(n) for n in names):
                 block("agents delete only their work branches, agents/pulsar/<agent>/<name>.")
-        if not re.search(r"\bgh\s+api\b", part):
-            continue
-        is_write = bool(WRITE_METHOD.search(part)) or (
-            bool(FIELD_FLAG.search(part)) and not READ_METHOD.search(part)
-        )
-        if not is_write:
-            continue
-        ref = re.search(r"/git/refs/heads/(\S+)", part)
-        if can and ref and not work_branch(ref.group(1)):
-            block("agents change and delete only their work branches, agents/pulsar/<agent>/<name>.")
-        target = os.environ.get("PULSAR_TARGET", "")
-        base = re.search(r"\bbase=['\"]?([^\s'\"]+)", part)
-        if can and target and base and re.search(r"/pulls\b", part) and base.group(1) != target:
-            block(f"this constellation's pull requests target '{target}', not '{base.group(1)}'.")
-        if re.search(r"/protection\b|/rulesets\b", part):
+        writes = re.search(r"\bgh\s+api\b", part) and (WRITE_METHOD.search(part) or FIELD_FLAG.search(part) and not READ_METHOD.search(part))
+        if re.search(r"\bgh\s+pr\s+merge\b", part) or writes and re.search(r"/(git|pulls|statuses|merges|contents)\b", part):
+            block("a session writes no code, pull request or commit status on GitHub by itself: the runner does it, after `pulsar pull`, "
+                  "`pulsar verdict`, `pulsar merge` or `pulsar drop`.")
+        if writes and re.search(r"/protection\b|/rulesets\b", part):
             block("branch protection is changed by the human only.")
-        if re.search(r"/pulls/\d+/merge\b|/statuses/", part) and can != "review":
-            block("only the reviewer merges pull requests and posts commit statuses.")
-        if re.search(r"/milestones\b", part):
-            closing = (
-                can == "plan"
-                and "state=closed" in part
-                and not re.search(r"\b(title|description|due_on)=", part)
-            )
-            if not closing:
-                block("milestones belong to the human; the planner may only close a finished one.")
+        if writes and re.search(r"/milestones\b", part) and not (
+                can == "plan" and "state=closed" in part and not re.search(r"\b(title|description|due_on)=", part)):
+            block("milestones belong to the human; the planner may only close a finished one.")
 
 
 def questions_on():
@@ -646,7 +597,7 @@ def main():
                 block("`pulsar approve` posts the owner's approval of a pull request, with no review.")
             return
         check_push(command)
-        check_github(command, can, root)
+        check_github(command, can)
         check_raw_api(command, can)
     else:
         check_edit(root, tool_input, can)
