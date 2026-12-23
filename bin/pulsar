@@ -2070,7 +2070,7 @@ def preflight(routine):
     except (ValueError, SystemExit):
         pass  # the sync says what is wrong with the file
     asked = set()
-    for step in members(routine) if routine.get("constellation") else [routine]:
+    for step in members(routine) if "agents" in routine else [routine]:  # one agent alone has no list
         step = in_constellation(step, routine.get("constellation"))
         problem = harness_problem(step, config.get("budget", {}))
         if problem or step.get("harness", "") in asked:
@@ -2744,6 +2744,7 @@ def cmd_setup(argv):
         if not copies:
             die("the pulsar plugin with the setup program is not installed for this account: "
                 f"run `/plugin install pulsar@lucazzola` in {connectors.agent().name}")
+        os.umask((PERSONS_UMASK or [0o022])[0])  # the other runner reads it at its own start
         os.execv(sys.executable, [sys.executable, str(copies[0]), "setup", *argv])
     import importlib.util
     spec = importlib.util.spec_from_file_location("pulsar_setup", program)

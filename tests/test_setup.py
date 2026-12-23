@@ -355,8 +355,9 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(settings["hooks"]["PreToolUse"][0], mine["hooks"]["PreToolUse"][0])
         self.assertEqual(len(settings["hooks"]["PreToolUse"]), 2)
         self.assertEqual((self.repo / ".skills/pulsar/RECORD.md").read_text(), "my own\n")
-        mode = (self.repo / "Makefile").stat().st_mode & 0o777
-        self.assertEqual({(self.repo / f).stat().st_mode & 0o777 for f in ("CLAUDE.md", ".claude/settings.json", ".skills/pulsar/config.toml")}, {mode}, "as the person's own files")
+        (self.repo / "own").mkdir()
+        mode = (self.repo / "own").stat().st_mode & 0o777
+        self.assertEqual({(self.repo / f).stat().st_mode & 0o777 for f in (".github/workflows", ".skills/pulsar/hooks")}, {mode}, "as the person's own folders")
 
     # the yes
 

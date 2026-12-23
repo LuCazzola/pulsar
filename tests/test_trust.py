@@ -1387,6 +1387,18 @@ class Settings(Installed):
         self.assertEqual(ran[0][1], good)
         self.assertNotIn("environment", ran[0][0])
 
+    def test_a_newer_plugin_gets_the_persons_umask(self):
+        """The setup goes on in the plugin's own runner, which must not take this runner's closed umask for the person's."""
+        newer, seen = self.checkout / "plugin/bin/pulsar", []
+        (newer.parents[1] / "scripts").mkdir(parents=True)
+        (newer.parents[1] / "scripts/setup.py").write_text("")
+        now = os.umask(0o077)
+        self.addCleanup(os.umask, now)
+        with mock.patch.dict(self.pulsar.__dict__, {"plugin_copies": lambda: [("99.0.0", newer)], "ME": self.pulsar.INSTALLED, "PERSONS_UMASK": [0o027]}), \
+                mock.patch.object(os, "execv", lambda *_: seen.append(os.umask(0o077)) or sys.exit(0)), self.assertRaises(SystemExit):
+            self.pulsar.cmd_setup([])
+        self.assertEqual(seen, [0o027])
+
     def test_a_date_in_the_repository_is_no_proof(self):
         self.config(self.GOOD)
         self.assertRegex(self.line("sandbox verified"), "^note .*by the repository's word")
