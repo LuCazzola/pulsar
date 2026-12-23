@@ -521,10 +521,10 @@ class SetupTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("pulsar_setup", ROOT / "scripts/setup.py")
         setup = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(setup)
-        def none(_branch):
+        def none(_s):
             raise setup.NoPlan("GitHub gives no branch protection", "you")
-        here = types.SimpleNamespace(protection=none, repo="demo", url="https://github.com/acme/demo.git")
-        setup.protections = lambda _s: {"main": (-1, True)}
+        here = types.SimpleNamespace(repo="demo", url="https://github.com/acme/demo.git")
+        setup.protections = none
         sys.path.insert(0, str(ROOT))
         from pulsar_core import desk
         self.addCleanup(setattr, desk, "sessions_write", desk.sessions_write)

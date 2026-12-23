@@ -104,6 +104,10 @@ def last_line(result):
     return ((result.stderr.strip() or result.stdout.strip()).splitlines() or ["no answer"])[-1][:200]
 
 
+def first_line(error):
+    return (str(error).splitlines() or [type(error).__name__])[0][:300]
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -302,6 +306,7 @@ def hidden_tools(answers):
                    if where and P.opens_tools(os.path.dirname(where))})
 
 
+NOTHING = "nothing found"
 SECTIONS = ("checks", "environment", "sandbox", "protect", "review", "trust", "ci")  # answers that are parts of config.toml
 UNSET = {"setup_roles": ["code", "review"], "scope": "all"}  # what a missing line of config.toml means, when that is not empty
 
@@ -435,16 +440,15 @@ class Setup:
                 raise NoPlan("GitHub gives no branch protection to a private repository on a free plan. With their own GitHub App "
                              "(\"identity\": \"app\") the agents cannot write code by themselves, and pulsar holds the branches. "
                              "Or make the repository public, or use a paid plan", "you") from None
-            raise Stop(f"GitHub did not give the protection of {branch}: {said.splitlines()[0][:160]}") from None
+            raise Stop(f"GitHub did not give the protection of {branch}: {first_line(error)}") from None
 
     @property
     def azimuth(self):
         return (self.root / ".skills/azimuth/azimuth.toml").is_file()
 
     def propose(self, about):
-        """Every value of the setup with a good default, where those come from that could be wrong, and
-        what the person should read."""
-        eco, ci, sources, notes = ecosystem(self.root), ci_commands(self.root), {}, []
+        """Every value of the setup with a good default, and where those come from that could be wrong."""
+        eco, ci, sources = ecosystem(self.root), ci_commands(self.root), {}
         if self.azimuth:
             checks, sources["checks"] = {}, "azimuth's own check command"
         elif ci:
@@ -455,8 +459,7 @@ class Setup:
         elif eco["checks"]:
             checks, sources["checks"] = named(eco["checks"]), eco["source"]
         else:
-            checks, sources["checks"] = {"whitespace": "git show --check --format= HEAD"}, "nothing found"
-            notes.append("No test command was found: the agents check only spaces at the end of a line until you name one in `[checks]`.")
+            checks, sources["checks"] = {"whitespace": "git show --check --format= HEAD"}, NOTHING
         sources["environment"] = eco["source"] or "nothing to build"
         reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["reads"]
         for command in [*checks.values(), eco["setup"]]:
@@ -493,7 +496,7 @@ class Setup:
             "account": account,
             "identity": "app",
         }
-        return answers, sources, notes
+        return answers, sources
 
     # the plan
 
@@ -505,14 +508,13 @@ class Setup:
         try:
             about = self.api() or {}
         except (RuntimeError, OSError) as error:
-            P.die(f"GitHub cannot be read: {str(error).splitlines()[0] if str(error) else 'no answer'}. Run `gh auth login`")
+            P.die(f"GitHub cannot be read: {first_line(error)}. Run `gh auth login`")
         if not about.get("default_branch"):
             P.die("GitHub gives no default branch for this repository")
         self.refuse_old()
-        answers, sources, notes = self.propose(about)
-        old = self.record.get("answers")
-        if old:
-            answers, sources, notes = old, {}, []
+        answers, sources = self.propose(about)
+        if self.record.get("answers"):
+            answers, sources = self.record["answers"], {}
         if self.installed():  # the repository has its values: a new computer takes them as they are
             config = self.merged_config()
             for part in SECTIONS:
@@ -520,7 +522,7 @@ class Setup:
             answers["checks"] = config.get("checks", {})
             answers["timezone"] = config.get("schedule", {}).get("timezone") or answers["timezone"]
             answers["identity"] = "app" if config.get("identity", {}).get("github_app") else "tokens"
-            sources, notes = {}, []
+            sources = {}
         problems = problems_of(given, answers)
         if not problems:
             answers = merge(answers, given)
@@ -528,26 +530,28 @@ class Setup:
         if problems:
             P.die("the answers are refused; nothing changed:\n" + "\n".join(f"- {p}" for p in problems))
         sources = {key: source for key, source in sources.items() if key not in given}
-        if "checks" in given:
-            notes = [n for n in notes if "test command" not in n]
-        branch = self.default()
-        app, default_now, collect_now, protect = answers["identity"] == "app" or P.has_app(self.repo), None, None, {}
+        app, protect = answers["identity"] == "app" or P.has_app(self.repo), []
         try:
-            default_now, collect_now = self.protection(branch), self.protection(P.COLLECT)
-            protect[branch] = protection_body(default_now, -1, True)
+            protect = protections(self, AN_APP if app else None)
         except Stop as stop:
             if not (app and isinstance(stop, NoPlan)):
                 P.die(str(stop))
-        if app and protect:
-            protect[P.COLLECT] = protection_body(collect_now, "<the agents' app>", False)
-        number = digest([P.VERSION, self.url, answers, protect, self.labels()])[:10]
-        text = self.plan_text(number, answers, sources, notes, protect, {branch: default_now, P.COLLECT: collect_now}, about)
-        plans = self.folder / "plans"
-        plans.mkdir(parents=True, exist_ok=True)
-        write(plans / f"{number}.json", json.dumps({
-            "number": number, "repo": self.repo, "root": str(self.root), "answers": answers, "text": text, "short": self.short_text(answers, protect, about), "notes": len(notes),
-            "protect": {b: digest(body) for b, body in protect.items()}}, indent=1))
-        return number, text
+        number = digest([P.VERSION, self.url, answers, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
+        notes = self.notes(answers, sources, about)
+        plan = {"answers": answers, "text": self.plan_text(number, answers, sources, notes, protect), "short": self.short_text(answers, protect, about),
+                "notes": len(notes), "protect": {branch: digest(then) for branch, _, then in protect}}
+        write(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
+        return number, plan["text"]
+
+    def notes(self, a, sources, about):
+        """What the person should read before the yes."""
+        issues, hidden = about.get("open_issues_count") or 0, hidden_tools(a)
+        return list(filter(None, [
+            "No test command was found: the agents check only spaces at the end of a line until you name one in `[checks]`."
+            if sources.get("checks") == NOTHING else "",
+            f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in {P.BUCKET}. "
+            "It closes an issue that the code has overtaken, with its evidence." if issues else "",
+            f"The sandbox hides {', '.join(hidden)}: the setup will tell you what to run." if hidden else ""]))
 
     def short_text(self, a, protect, about):
         """What the yes is for, in 8 lines at most. `details` shows the plan itself."""
@@ -564,7 +568,7 @@ class Setup:
             "- You: " + ("press two buttons for the agents' app" if a["identity"] == "app" else "save two tokens") + ", then merge the pull request",
             f"- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken" if issues else ""]))
 
-    def plan_text(self, number, a, sources, notes, protect, now, about):
+    def plan_text(self, number, a, sources, notes, protect):
         def source(key):
             return f"   (from: {sources[key]})" if key in sources else ""
         branch, out = self.default(), []
@@ -610,15 +614,9 @@ class Setup:
             "- protect: nothing. GitHub protects no branch of a private repository on a free plan, so pulsar holds the lock:\n"
             "    the agents' login reads code and writes none, and the runner checks each push and merge.\n"
             f"    Only you merge into `{branch}`. Nothing on GitHub stops a mistake of your own there")
-        for name, body in protect.items():
-            say(f"    now  {name}: {'no protection' if not now.get(name) else json.dumps(protection_body(now[name], None, False))}")
-            say(f"    then {name}: {json.dumps(body)}")
-        issues = about.get("open_issues_count") or 0
-        if issues:
-            notes = notes + [f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in "
-                             f"{P.BUCKET}. It closes an issue that the code has overtaken, with its evidence."]
-        if hidden_tools(a):
-            notes = notes + [f"The sandbox hides {', '.join(hidden_tools(a))}: the setup will tell you what to run."]
+        for name, now, then in protect:
+            say(f"    now  {name}: {json.dumps(now) if any(now.values()) else 'no protection'}")
+            say(f"    then {name}: {json.dumps(then)}")
         if notes:
             say("\nRead this\n" + "\n".join(f"- {n}" for n in notes))
         say("\nYour part after the yes")
@@ -636,8 +634,6 @@ class Setup:
             plan = json.loads((self.folder / "plans" / f"{number}.json").read_text())
         except (OSError, ValueError):
             P.die(f"there is no plan {number} here: run `pulsar setup plan`")
-        if plan["repo"] != self.repo:
-            P.die(f"plan {number} is for {plan['repo']}, and this is {self.repo}")
         fresh, _ = self.plan(plan["answers"])
         if fresh != number:
             P.die(f"something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one")
@@ -664,7 +660,7 @@ class Setup:
             if said not in ("", "y", "yes"):
                 P.die("nothing changed")
         # A branch or a check that was good stays good: only the measured state counts.
-        self.save(answers=plan["answers"], version=P.VERSION, accepted=number, root=str(self.root), ready="", protect=plan["protect"])
+        self.save(answers=plan["answers"], accepted=number, ready="", protect=plan["protect"])
 
     # the files
 
@@ -840,6 +836,7 @@ def set_front(text, key, value):
 
 # --- branch protection -------------------------------------------------------------------------
 
+AN_APP = "<the agents' app>"  # in a plan, which can come before the app
 FLAGS = ("required_linear_history", "allow_force_pushes", "allow_deletions", "block_creations",
          "required_conversation_resolution", "lock_branch", "allow_fork_syncing")
 
@@ -849,16 +846,17 @@ def names_of(holders):
             "apps": [a["slug"] for a in holders.get("apps", [])]}
 
 
-def protection_body(now, source, admins):
+def protection_body(now, source=None, admins=False):
     """What to send GitHub: the protection as it is, with what pulsar needs. GitHub replaces all of it, so
     each setting that is there now is sent again. `source` is the app that must post the review, -1
-    for any; None keeps the protection as it is, to show it."""
+    for any; None gives the protection as it is."""
     now = now or {}
     status = now.get("required_status_checks") or {}
     checks = [{"context": c["context"], "app_id": -1 if c.get("app_id") is None else c["app_id"]}
               for c in status.get("checks") or [{"context": c} for c in status.get("contexts", [])]]
     if source is not None:
         checks = [c for c in checks if c["context"] != P.REVIEW] + [{"context": P.REVIEW, "app_id": source}]
+    checks.sort(key=lambda c: c["context"])
     reviews = now.get("required_pull_request_reviews")
     if reviews is not None:
         kept = {k: reviews[k] for k in ("dismiss_stale_reviews", "require_code_owner_reviews", "required_approving_review_count",
@@ -898,7 +896,7 @@ def gate_github(s):
     try:
         about = s.api() or {}
     except (RuntimeError, OSError) as error:
-        raise Stop(f"{str(error).splitlines()[0] if str(error) else 'no answer'}. Run: gh auth login", "you") from None
+        raise Stop(f"{first_line(error)}. Run: gh auth login", "you") from None
     if not (about.get("permissions") or {}).get("admin"):
         raise Stop(f"your GitHub login is no administrator of {s.owner}/{s.name}, so it cannot protect a branch. "
                    "Log in as one: gh auth login", "you")
@@ -1281,55 +1279,46 @@ def do_collection(s):
         raise Stop(problem)
 
 
-def protections(s):
-    """Branch -> (the app that must post the review, administrators too)."""
-    out = {s.default(): (-1, True)}
-    if P.has_app(s.repo):
-        out[P.COLLECT] = (P.app_identity(s.repo)["id"], False)
+def protections(s, app=None):
+    """(branch, its protection as it is, as it must be) for each branch that pulsar holds. `app` must post the
+    review on the agents' branches: administrators stay free there, because the runner writes as the owner."""
+    sources = {s.default(): -1}
+    app = app or P.has_app(s.repo) and P.app_identity(s.repo)["id"]
+    if app:
+        named = {r["target"] for r in P.all_routines(s.repo) if P.collection(r.get("target") or "")}
+        sources.update({branch: app for branch in sorted({P.COLLECT} | named)})
+    out = []
+    for branch, source in sources.items():
+        now = s.protection(branch)
+        out.append((branch, protection_body(now), protection_body(now, source, admins=source == -1)))
     return out
 
 
-def protection_gap(now, source, admins):
-    checks = (now or {}).get("required_status_checks") or {}
-    found = [c for c in checks.get("checks") or [{"context": c} for c in checks.get("contexts", [])] if c.get("context") == P.REVIEW]
-    if not now:
-        return "has no protection"
-    if not found:
-        return f"does not require {P.REVIEW}"
-    given = -1 if found[0].get("app_id") is None else found[0]["app_id"]
-    if given != source:
-        return f"takes {P.REVIEW} from " + ("any app" if given == -1 else f"app {given}") + ", not from " + ("any" if source == -1 else f"app {source}")
-    if now.get("required_pull_request_reviews") is None:
-        return "takes changes without a pull request"
-    if admins and not (now.get("enforce_admins") or {}).get("enabled"):
-        return "does not bind administrators"
-    return ""
-
-
 def gate_protect(s):
-    for branch, (source, admins) in protections(s).items():
-        try:
-            gap = protection_gap(s.protection(branch), source, admins)
-        except NoPlan as none:
-            from pulsar_core import desk
-            if desk.sessions_write(s.repo, s.url) is False:
-                return "pulsar's lock: no session can write code on GitHub, and GitHub has no protection for this repository"
-            raise none
-        if gap:
-            raise Stop(f"{branch} {gap}")
-    return ", ".join(protections(s))
+    try:
+        found = protections(s)
+    except NoPlan as none:
+        from pulsar_core import desk
+        if desk.sessions_write(s.repo, s.url) is False:
+            return "pulsar's lock: no session can write code on GitHub, and GitHub has no protection for this repository"
+        raise none
+    for branch, now, then in found:
+        if not any(now.values()):
+            raise Stop(f"{branch} has no protection")
+        if now != then:
+            raise Stop(f"{branch} is not protected as pulsar needs: {', '.join(k for k in then if now[k] != then[k])}")
+    return ", ".join(branch for branch, _, _ in found)
 
 
 def do_protect(s):
     agreed = s.record.get("protect") or {}
-    for branch, (source, admins) in protections(s).items():
-        now = s.protection(branch)
-        if not protection_gap(now, source, admins):
+    seen = {branch: digest(then) for branch, _, then in protections(s, AN_APP)}  # as the plan showed it, before the app had an id
+    for branch, now, then in protections(s):
+        if now == then:
             continue
-        shown = protection_body(now, source if source == -1 else "<the agents' app>", admins)
-        if agreed.get(branch) != digest(shown):
+        if agreed.get(branch) != seen[branch]:
             raise Stop(f"the protection of {branch} is not what you saw when you said yes. Run `pulsar setup plan` again", "you")
-        s.api(f"branches/{branch}/protection", "PUT", protection_body(now, source, admins))
+        s.api(f"branches/{branch}/protection", "PUT", then)
 
 
 def gate_timers(s):
@@ -1390,7 +1379,7 @@ def measure(step, s):
     except Stop as stop:
         return stop.who, str(stop), stop
     except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
-        return "FAIL", (str(error).splitlines() or [type(error).__name__])[0][:300], None
+        return "FAIL", first_line(error), None
     except SystemExit as stop:  # a helper of the runner that stops the program
         return "FAIL", str(stop.code).removeprefix("pulsar: "), None
 
