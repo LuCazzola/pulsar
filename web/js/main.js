@@ -39,10 +39,10 @@ function paint() {
   const n = view ? views.needs(view).length : 0;
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
+    h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
     h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'pin', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
-      views.foot(app, act)),
-    h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)));
+      views.foot(app, act)));
   const {client, repo} = app;
   tend(root, name => client.media(repo, name));
   if (focus) { document.querySelector(focus === 'h2' ? 'main h2' : focus)?.focus({preventScroll: focus === 'h2'}); focus = ''; }
@@ -71,6 +71,7 @@ async function poll() {
       app.phase = 'ready'; app.trouble = '';
     }
     fails = 0;
+    app.waiting.filter(p => p.phase === 'unsent' && ['offline', 'limit'].includes(p.text)).forEach(act.again);  // GitHub answers again
     next(open() ? FAST : SLOW);
   } catch (e) {
     if (mine !== turn) return;
@@ -97,7 +98,7 @@ function say(text) { app.done = text; clearTimeout(say.t); say.t = setTimeout(()
 
 function ask(what, keys, label, {quiet, now, back} = {}) {
   const body = request(what, keys);
-  app.waiting = app.waiting.filter(p => { const gone = p.phase === 'held' && p.repo === app.repo && slot(p.body) === slot(body); if (gone) clearTimeout(p.timer); return !gone; });
+  app.waiting = app.waiting.filter(p => { const gone = ['held', 'unsent'].includes(p.phase) && p.repo === app.repo && slot(p.body) === slot(body); if (gone) clearTimeout(p.timer); return !gone; });
   const p = {body, label, quiet: !!quiet, repo: app.repo, phase: 'held', at: Date.now()};
   p.back = back; app.done = '';
   app.waiting.push(p);

@@ -115,14 +115,15 @@ export function settle(state, waiting, now = Date.now()) {
 export function ahead(state, waiting) {
   const s = structuredClone(state);
   for (const p of waiting) {
-    if (p.phase === 'failed') continue;
     const b = p.body, c = s.constellations.find(x => x.id === b.constellation), t = s.talks.find(x => x.id === b.talk);
+    if (p.phase === 'failed' || p.phase === 'unsent' && b.do === 'pause') continue;
     if (b.do === 'pause' || b.do === 'resume') s.paused = b.do === 'pause';
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
     if (b.do === 'milestone-due') s.milestones.filter(m => m.number === b.number).forEach(m => { m.due = b.due; });
     if (b.do === 'set' && c) {
       const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
-      if (to) to[b.key] = b.value;
+      if (to && b.key === 'on') to.to = b.value === c.on ? null : b.value;  // a switch tells what is true, and what it waits for
+      else if (to) to[b.key] = b.value;
       if (to && b.key === 'harness') {
         const h = s.agents.find(x => x.id === b.value);
         if (h && !h.models.some(m => m.id === to.model)) to.model = h.models[0]?.id ?? '';

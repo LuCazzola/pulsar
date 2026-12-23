@@ -59,7 +59,7 @@ class GitHub:
 
     def __init__(self, **files):
         self.states = {k.replace("__", "/"): v for k, v in files.items()} or {"me/app": state()}
-        self.requests, self.wrong, self.token, self.files, self.fetched = [], [], TOKEN, dict(FILES), []
+        self.requests, self.wrong, self.token, self.files, self.fetched, self.to = [], [], TOKEN, dict(FILES), [], []
         self.reads = self.unchanged = self.conflicts = self.edition = 0
         self.private = ["me/pulsar-state"]
         self.down = self.no_repo = self.empty = self.read_only = self.limited = False
@@ -122,6 +122,7 @@ class GitHub:
             if body["id"] in [x["id"] for x in self.requests]:
                 return say(422)
             self.requests.append(body)
+            self.to.append(m[1])
             if self.obey:
                 self.obey(body)
             return say(201)
@@ -644,10 +645,17 @@ class Troubles(Case):
     def test_what_stopped_is_shown_with_its_reason(self):
         page, github = self.signed(GitHub(me__app=state(troubles=[{"text": "nightly did not start: could not fetch", "since": stamp(125)}])))
         page.says("Something does not run")
-        page.says("nightly did not start: could not fetch First seen 2 hours ago.")
+        page.says("nightly did not start: could not fetch. First seen 2 hours ago.")
+        page.says("One thing needs you")
+        github.change(asks=[])
+        page.says("Something went wrong")
+        page.says("No question waits for you.")
+        self.assertNotIn("You are done.", page.text())
         self.assertTrue(page.js("!!document.querySelector('.note[role=alert]')"))
         github.change(troubles=[])
         page.wait("!document.body.innerText.includes('Something does not run')")
+        page.says("Nothing needs you")
+        page.says("You are done.")
 
     def test_a_computer_that_is_off_is_named(self):
         page, _ = self.signed(GitHub(me__app=state(written=stamp(181), computers=[{"id": "x", "name": "desk", "serves": True, "seen": stamp(181)}])))
@@ -702,6 +710,26 @@ class Reading(Case):
         page.go(self.address + "/")
         self.unlock(page)
         page.says("You are done.")
+
+    def test_each_of_two_projects_has_its_own_questions_and_answers(self):
+        other = state(asks=[{**state()["asks"][0], "title": "Shall the other one?"}])
+        page, github = self.signed(GitHub(me__app=state(), me__other=other))
+        self.assertEqual(page.js("[...document.querySelectorAll('header option')].map(o => o.textContent)"), ["app", "other"])
+        github.read_only = True
+        page.press("Yes")
+        page.press("Confirm")
+        page.says("may read but not write")
+        github.read_only = False
+        page.pick("header select", "me/other")
+        page.says("Shall the other one?")
+        self.assertNotIn("may read but not write", page.text())
+        page.press("No")
+        page.press("Confirm")
+        self.assertEqual(self.sent(page, github)["value"], "no")
+        page.pick("header select", "me/app")
+        page.press("Send again")
+        self.assertEqual(self.sent(page, github, 2)["value"], "yes")
+        self.assertEqual(github.to, ["me/other", "me/app"])
 
 
 class Asking(Case):
@@ -778,6 +806,7 @@ class Asking(Case):
         page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
         page.press("OK")
         page.says("Waiting for your merge")
+        page.says("It opens on GitHub.")
         page.press("Lock")
         self.unlock(page)
         page.says("Waiting for your merge")
@@ -876,6 +905,42 @@ class Asking(Case):
         github.read_only = False
         page.press("Send again")
         self.sent(page, github)
+
+    def test_a_request_goes_out_by_itself_when_the_connection_is_back(self):
+        page, github = self.signed()
+        self.tab(page, "stars")
+        github.down = True
+        page.press("Nightly timer")
+        page.press("Pause")
+        page.wait("[...document.querySelectorAll('.note')].filter(n => n.innerText.includes('Not sent: no connection')).length === 2")
+        self.assertNotIn("Nothing starts until you resume.", page.text(), "it is not paused yet")
+        self.assertEqual(github.requests, [])
+        github.down = False
+        self.sent(page, github, 2)
+        self.assertEqual([r["do"] for r in github.requests], ["set", "pause"])
+
+    def test_a_message_covers_no_question_on_a_phone(self):
+        asks = [{**state()["asks"][0], "id": f"issue-{n}"} for n in (1, 2)]
+        page, github = self.signed(GitHub(me__app=state(asks=asks)), width=360)
+        apart = "document.querySelector('#toast div').getBoundingClientRect().bottom <= document.querySelector('main').getBoundingClientRect().top"
+        self.confirm(page, "Yes")
+        page.says("on its way")
+        self.assertTrue(page.js(apart))
+        self.sent(page, github)
+        github.result(text="Your answer is on #1.", asks=asks[1:])
+        page.wait("document.querySelector('#toast').innerText.includes('Your answer is on #1.')")
+        self.assertTrue(page.js(apart))
+
+    def test_a_later_change_takes_the_place_of_one_that_did_not_go_out(self):
+        page, github = self.signed()
+        self.tab(page, "stars")
+        github.down = True
+        page.press("Nightly timer")
+        page.says("Not sent: no connection")
+        page.press("Nightly timer")
+        page.wait("document.querySelectorAll('.note').length === 1 && document.querySelector('.note').innerText.includes('Nightly: on')")
+        github.down = False
+        self.assertIs(self.sent(page, github)["value"], True)
 
     def test_who_leaves_at_once_has_still_changed_it(self):
         page, github = self.signed(speed=1)
@@ -1105,12 +1170,17 @@ class Steering(Case):
         self.assertEqual(page.js("document.querySelectorAll('.map .pulse').length"), 1)
 
     def test_a_switch_says_its_state_without_colour_too(self):
-        page, _ = self.signed()
+        page, github = self.signed()
         self.tab(page, "stars")
         look = "(b => [b.getAttribute('aria-checked'), getComputedStyle(b).backgroundColor, getComputedStyle(b, '::before').left])(document.querySelector('.sw'))"
         page.wait(f"{look}[2] === '28px'")
         self.assertEqual(page.js(look)[:2], ["true", "rgb(255, 184, 77)"])
         page.press("Nightly timer")
+        page.wait(f"{look}[2] === '16px'")
+        self.assertEqual(page.js(look)[0], "true", "the computer has not done it yet")
+        page.says("Turns off when your computer has it")
+        self.sent(page, github)
+        github.result(constellations=[{**state()["constellations"][0], "on": False}])
         page.wait(f"{look}[2] === '4px'")
         self.assertEqual(page.js(look)[0], "false")
         self.assertNotEqual(page.js(look)[1], "rgb(255, 184, 77)")
