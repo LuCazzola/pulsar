@@ -339,20 +339,15 @@ ok "the merged update makes it" '[ -n "$(git ls-remote origin refs/heads/agents/
 # The agents' GitHub App.
 cd "$TMP" && git init -q tok && cd tok && git remote add origin https://github.com/acme/Demo-Repo.git
 printf '#!/usr/bin/env bash\necho User\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
-out="$($R app)"
-ok "app gives GitHub's page for a new app, filled in" 'echo "$out" | grep -q "^https://github.com/settings/apps/new?name=pulsar-acme-demo-repo&.*public=false&webhook_active=false&contents=write&issues=write&pull_requests=write&statuses=write&checks=read&actions=read$" && ! echo "$out" | grep -q "workflows\|administration" && echo "$out" | grep -q "Webhook URL stays empty"'
-ok "app gives the steps, the key never in the chat" 'echo "$out" | grep -q "then acme/Demo-Repo, then \"Install\"" && echo "$out" | grep -q "pulsar app --save --key" && echo "$out" | grep -q "Delete the downloaded .pem file" && echo "$out" | grep -q "scp"'
-git remote set-url origin https://github.com/a-long-owner-name/a-very-long-repository-name.git
-ok "an app name stays within 34 characters" '$R app | grep -o "new?name=[^&]*" | awk -F= "length(\$2) > 34 {bad=1} END {exit bad}"'
-git remote set-url origin https://github.com/acme/Demo-Repo.git
-ok "app --save refuses inside a Claude session" '! (echo Iv23test | CLAUDECODE=1 $R app --save --key "$TMP/app.pem" 2>&1) | grep -q saved && [ ! -e "$PULSAR_CONFIG/demo-repo.app.pem" ]'
-ok "app --save refuses what is not a key" '! (echo Iv23test | env -u CLAUDECODE $R app --save --key "$TMP/fake/client" >/dev/null 2>&1) && [ ! -e "$PULSAR_CONFIG/demo-repo.app.pem" ]'
+ok "without a terminal and an app, app says where to make it" '! DISPLAY= WAYLAND_DISPLAY= $R app >/dev/null 2>&1 < /dev/null && DISPLAY= WAYLAND_DISPLAY= $R app 2>&1 < /dev/null | grep -q "run .pulsar app. in your own terminal"'
+ok "app --key refuses inside a Claude session" '! (echo Iv23test | CLAUDECODE=1 $R app --key "$TMP/app.pem" 2>&1) | grep -q saved && [ ! -e "$PULSAR_CONFIG/demo-repo.app.pem" ]'
+ok "app --key refuses what is not a key" '! (echo Iv23test | env -u CLAUDECODE $R app --key "$TMP/fake/client" >/dev/null 2>&1) && [ ! -e "$PULSAR_CONFIG/demo-repo.app.pem" ]'
 echo GH_TOKEN=x > "$PULSAR_CONFIG/demo-repo.env"
-out="$(echo Iv23test | env -u CLAUDECODE $R app --save --key "$TMP/app.pem")"; code=$?
-ok "app --save keeps the key private and tests it" '[ "$(stat -c %a "$PULSAR_CONFIG/demo-repo.app.pem")" = 600 ] && grep -qx "CLIENT_ID=Iv23test" "$PULSAR_CONFIG/demo-repo.app.env" && [ "$code" -eq 0 ] && echo "$out" | grep -q "^pass  the key signs" && echo "$out" | grep -q "^pass  installed on acme/Demo-Repo" && ! echo "$out" | grep -q FAIL'
+out="$(echo Iv23test | env -u CLAUDECODE $R app --key "$TMP/app.pem")"; code=$?
+ok "app --key keeps the key private and tests it" '[ "$(stat -c %a "$PULSAR_CONFIG/demo-repo.app.pem")" = 600 ] && grep -qx "CLIENT_ID=Iv23test" "$PULSAR_CONFIG/demo-repo.app.env" && [ "$code" -eq 0 ] && echo "$out" | grep -q "^pass  the key signs" && echo "$out" | grep -q "^pass  installed on acme/Demo-Repo" && ! echo "$out" | grep -q FAIL'
 ok "no session's token posts a commit status or writes code" 'echo "$out" | grep -q "^pass  a token for code sessions cannot post a commit status" && echo "$out" | grep -q "^pass  a token for review sessions cannot post a commit status" && echo "$out" | grep -q "^pass  the runner.s own token may write code"'
 ok "each token is for this repository alone, with its role's permissions" 'grep "access_tokens" "$TMP/fake/log" | grep "\"repositories\": \[\"Demo-Repo\"\]" | grep -q "\"statuses\": \"read\"" && grep "access_tokens" "$TMP/fake/log" | grep -q "\"statuses\": \"write\"" && ! grep "access_tokens" "$TMP/fake/log" | grep -q "workflows\|administration"'
-ok "app --save names the old token files to delete" 'echo "$out" | grep -q "personal tokens are no longer read.*demo-repo.env"'
+ok "app --key names the old token files to delete" 'echo "$out" | grep -q "personal tokens are no longer read.*demo-repo.env"'
 
 # A run that acts as the app. git finds the repository through a GitHub address.
 cd "$TMP" && git init -q --bare -b main demo-app.git && git clone -q demo-app.git appco 2>/dev/null && cd appco && git checkout -q -b main

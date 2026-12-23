@@ -40,7 +40,7 @@ The agents act as `<app>[bot]`, so GitHub itself refuses a builder that approves
 
 - Neither a key nor an address with `code=` passes through this chat. Never ask for one.
 - Nothing else is needed on GitHub: no webhook and no client secret.
-- `pulsar app --by-hand` prints the long way, for the browser alone.
+- One more computer for the same project: `pulsar app` says where to get a key, and the user runs `pulsar app --key <file>`.
 
 ## Update
 

@@ -171,7 +171,7 @@ def make(repo, url, org):
                       "2. The browser then goes to a page that it cannot open. That is right. Copy the address of that page,\n"
                       "   paste it here, and press Enter:", flush=True)
             if not flow.wait(person):
-                print("No app came from GitHub. Run `pulsar app` again, or `pulsar app --by-hand` for the way without this page.")
+                print("No app came from GitHub. Run `pulsar app` again.")
                 return False
         finally:
             flow.close()

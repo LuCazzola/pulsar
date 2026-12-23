@@ -3867,17 +3867,6 @@ def app_name(owner, name):
     return slug(f"pulsar-{owner}-{name}")[:APP_NAME_MAX].rstrip("-")
 
 
-def app_page(owner, name, org):
-    """GitHub's page for a new app, filled in from the URL: the name, the permissions, no
-    webhook (off unless asked for), installable only on this account."""
-    base = (f"https://github.com/organizations/{owner}/settings/apps/new" if org
-            else "https://github.com/settings/apps/new")
-    query = {"name": app_name(owner, name), "description": f"pulsar agents for {owner}/{name}",
-             "url": f"https://github.com/{owner}/{name}", "public": "false",
-             "webhook_active": "false", **APP_PERMISSIONS}
-    return base + "?" + urllib.parse.urlencode(query)
-
-
 def app_checks(repo, url):
     """Each thing the agents' app needs, as (ok, item, detail). Nothing changes on GitHub."""
     owner, name = github_name(url)
@@ -3920,27 +3909,6 @@ def app_checks(repo, url):
     return out
 
 
-def read_hidden_key():
-    """A private key pasted into the terminal with no echo, up to its END line."""
-    lines, fd = [], sys.stdin.fileno()
-    if sys.stdin.isatty():
-        import termios
-        print("Paste the private key, then press Enter. The input is hidden.", flush=True)
-        old = termios.tcgetattr(fd)
-        new = termios.tcgetattr(fd)
-        new[3] &= ~termios.ECHO
-        termios.tcsetattr(fd, termios.TCSADRAIN, new)
-    try:
-        for line in sys.stdin:
-            lines.append(line.rstrip("\n"))
-            if line.startswith("-----END"):
-                break
-    finally:
-        if sys.stdin.isatty():
-            termios.tcsetattr(fd, termios.TCSADRAIN, old)
-    return "\n".join(lines).strip() + "\n"
-
-
 def keep_app(repo, url, client, key):
     """The app's client ID and key, in two files that only this user reads."""
     SECRETS.mkdir(parents=True, exist_ok=True)
@@ -3952,25 +3920,20 @@ def keep_app(repo, url, client, key):
     (STATE / "app" / f"{repo}.json").unlink(missing_ok=True)
 
 
-def save_app(repo, url, key_path):
-    """Write the app's client ID and key with mode 600, then test them. Only in a person's
-    terminal: a key pasted into a session goes through the chat."""
+def take_key(repo, url, path):
+    """Keep a new key of the app that exists already, for one more computer. Only in a person's
+    terminal: a key that a session handles goes through the chat."""
     if in_agent_session():
-        die("run `pulsar app --save` in your own terminal, not in a session of a coding agent: the key must never pass through the chat")
-    if sys.stdin.isatty():
-        client = input("The app's Client ID: ").strip()
-    else:
-        client = sys.stdin.readline().strip()
+        die("run `pulsar app --key <file>` in your own terminal, not in a session of a coding agent: the key must never pass through the chat")
+    print("The app's Client ID, from the page that gave the key: ", end="", flush=True)
+    client, key = sys.stdin.readline().strip(), Path(path).expanduser().read_text()
     if not re.fullmatch(r"[A-Za-z0-9.]+", client):
         die("a Client ID is letters and digits, such as Iv23li...; nothing was written")
-    key = Path(key_path).expanduser().read_text() if key_path else read_hidden_key()
     if "-----BEGIN" not in key or "PRIVATE KEY-----" not in key:
         die("that is not a private key (a .pem file from the app's page); nothing was written")
     keep_app(repo, url, client, key)
-    print(f"saved {app_files(repo)[0]} and {app_files(repo)[1]}, readable by you only")
-    if key_path:
-        print(f"delete {key_path} now, and every other copy you made: pulsar uses only its own copy")
-    return report_app(repo, url)
+    print(f"\nsaved {app_files(repo)[0]} and {app_files(repo)[1]}, readable by you only\n"
+          f"delete {path} now, and every other copy you made: pulsar uses only its own copy")
 
 
 def report_app(repo, url):
@@ -4006,61 +3969,28 @@ def make_app(repo, url):
         place = f"organizations/{owner}/settings" if kind == "Organization" else "settings"
         raise AppError(f"this project has its app already, `{named}`, and the agents of each computer act as that one. Give this computer a key of its own: "
                        f"{owner} opens https://github.com/{place}/apps/{named}, then \"Credentials\", \"Key pairs\", \"New key\". "
-                       "Then run here: pulsar app --save --key <the downloaded file>. The Client ID is on the same page")
+                       "Then run here: pulsar app --key <the downloaded file>. The Client ID is on the same page")
     return newapp.make(repo, url, kind == "Organization")
 
 
 def cmd_app(args):
-    """The agents' own GitHub identity. The program makes the app when it can. `--by-hand` shows the
-    steps for the browser alone, and `--save` stores the key that they give."""
+    """The agents' own GitHub identity: make the app or take a key of it, then check it."""
     repo = args.repo or repo_here()
     url = repo_url(repo)
     owner, name = github_name(url)
     if not owner:
         die(f"the agents' app needs a GitHub remote, and the remote is {url or 'not known'}")
-    if args.save:
-        sys.exit(save_app(repo, url, args.key))
-    if app_by_program() and not args.by_hand:
+    if args.key:
+        take_key(repo, url, args.key)
+    elif app_by_program():
         try:
-            done = make_app(repo, url)
+            if not make_app(repo, url):
+                sys.exit(1)
         except (AppError, KeyError, OSError) as error:
-            die(f"the agents' GitHub App: {error}. `pulsar app --by-hand` shows the other way")
-        sys.exit(report_app(repo, url) if done else 1)
-    if has_app(repo):
-        sys.exit(report_app(repo, url))
-    if not args.by_hand:
-        print("Shorter: run `pulsar app` in your own terminal on this computer. It takes two buttons on GitHub.\nBy hand:\n")
-    kind = sh("gh", "api", f"repos/{owner}/{name}", "--jq", ".owner.type", check=False) if shutil.which("gh") else ""
-    key = app_files(repo)[1]
-    print(f"Give the agents a GitHub identity of their own: a GitHub App. It takes about five minutes.\n"
-          f"\n"
-          f"In your browser, on GitHub:\n"
-          f"1. Open the link at the end of these steps. GitHub's page for a new app opens, with the name,\n"
-          f"   the description and the permissions filled in. When GitHub says that the name is taken,\n"
-          f"   add a word to it.\n"
-          f"2. Under \"Webhook\", make sure that \"Active\" has no tick. The agents need no webhook,\n"
-          f"   so the Webhook URL stays empty.\n"
-          f"3. Press \"Create GitHub App\" at the bottom of the page.\n"
-          f"4. On the app's page, under \"About\", copy the Client ID.\n"
-          f"5. In the left sidebar, press \"Credentials\", then the tab \"Key pairs\", then \"New key\".\n"
-          f"   Your browser downloads the app's private key, a .pem file. GitHub keeps no copy of it.\n"
-          f"   Do not make a client secret: the agents do not use one.\n"
-          f"6. In the left sidebar, press \"Install App\", then \"Install\". Choose \"Only select\n"
-          f"   repositories\", then {owner}/{name}, then \"Install\".\n"
-          f"\n"
-          f"In your own terminal on this machine, not in a session of a coding agent:\n"
-          f"7. Run: pulsar app --save --key <the downloaded .pem file>\n"
-          f"   Give the Client ID when it asks. Pulsar copies the key to {key},\n"
-          f"   readable by you only, and tests the app.\n"
-          f"8. Delete the downloaded .pem file. Pulsar uses only its own copy. If that copy is lost,\n"
-          f"   make a new key (step 5) and run step 7 again.\n"
-          f"\n"
-          f"When the browser is on another computer, do one of these for step 7:\n"
-          f"- Copy the key to this machine first: scp <the .pem file> <this machine>:\n"
-          f"- Run pulsar app --save without --key, and paste the key. The input is hidden.\n"
-          f"\n"
-          f"The link for step 1:\n"
-          f"{app_page(owner, name, kind == 'Organization')}")
+            die(f"the agents' GitHub App: {error}")
+    elif not has_app(repo):
+        die("the agents have no GitHub App yet, and a person makes it: run `pulsar app` in your own terminal on this computer. It takes two buttons on GitHub")
+    sys.exit(report_app(repo, url))
 
 
 def repo_url(repo):
@@ -4605,9 +4535,7 @@ def main():
     p.add_argument("--details", action="store_true", help="with --json: also what is installed, its version, and what was not checked")
     p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_available)
     p = sub.add_parser("app"); p.add_argument("repo", nargs="?", default="")
-    p.add_argument("--by-hand", action="store_true", help="show the steps that make the app in the browser alone")
-    p.add_argument("--save", action="store_true", help="after --by-hand: store the app's Client ID and key, in your own terminal")
-    p.add_argument("--key", default="", help="the .pem file the app's page downloaded")
+    p.add_argument("--key", default="", help="a new key of the app that exists already: the .pem file from the app's page")
     p.set_defaults(fn=cmd_app)
     p = sub.add_parser("set", help="change a setting on this machine only")
     p.add_argument("setting", nargs="?", default="", metavar="<name>.<key>",
