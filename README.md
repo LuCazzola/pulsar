@@ -120,7 +120,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `nightly-dev.enabled off` |
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
-| `pulsar pause`, `pulsar resume` | Stops and restarts every timer of the repo |
+| `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
 | `pulsar review <pr>` | Reviews one pull request now, also during a pause |
 | `pulsar approve <pr>` | Your own approval, with no review |
 | `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |
@@ -152,7 +152,7 @@ Change them like code, through a pull request. Agents cannot. The two exceptions
 - `[sandbox] allowed_domains`: the only hosts that a session can reach. It has no other way to the web.
 - `[protect] paths`: files that only you change.
 - `[trust] people`: other people whose issues and answers count. `[trust] control`: those who also drive pulsar from their own page.
-- `[budget] daily_usd`, `run_usd`: past either, no new session starts.
+- `[budget] daily_usd`, `run_usd`: past either, no new session starts, also no interview and no single agent.
 
 **Cost.** By default, every agent runs on Opus 5.5 at high effort. That is not cheap. Set `[budget]`
 before the first night, or a smaller model.
@@ -170,7 +170,8 @@ before the first night, or a smaller model.
 
 ## How to stop it
 
-- **Now:** `pulsar pause`, `/pulsar:pause`, or "Pause" on the page. A session that runs finishes.
+- **Now:** `pulsar pause`, `/pulsar:pause`, or "Pause" on the page. A session that runs finishes, and what it wants to push waits.
+  When pulsar paused itself, it says why. `pulsar resume` in a terminal ends that.
 - **One team:** `pulsar set <constellation>.enabled off`. `pulsar stop <constellation>` ends its run after
   the present session.
 - **For good:** "Remove" on the page, or `pulsar constellation remove <name>`. It holds for this computer.

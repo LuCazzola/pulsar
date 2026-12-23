@@ -13,6 +13,7 @@ First what needs the human:
 - Issues in `ready-for-human`: quote the question from `pulsar issue <n>`.
 - What `pulsar waiting` lists. When the repository is paused, none of it merges before `pulsar review <pr>` or `pulsar resume`.
 - Runs that ended as `error`, `timeout`, `cut` (the next run goes on with it), `setup-failed`, `preflight-failed`, `blocked` or `budget`: quote the reason.
+- A pause that pulsar set itself: quote its reason first. The user looks at it, then runs `pulsar resume` in a terminal.
 - Open pull requests labelled `ci`.
 - Each setting that waits in an open pull request: it does nothing until the merge. Name what is set on this computer only.
 

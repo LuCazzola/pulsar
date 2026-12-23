@@ -49,10 +49,24 @@ A security release. The whole plugin was audited, and each problem found was fix
 - `install.sh` takes the newest release, and checks its digest file.
 - Another program could put its own app in place of the agents' app.
 - Pulsar's state and keys are closed to other users of the computer.
+- Setup and update could write through a link that the repository holds. They refuse it.
+- A person who can push, but whom you do not trust, counted as one of yours. They are a stranger now.
+- Everybody who can push could post the review status, or open the pull request of the agents' work. Only the agents' app and you count.
+- Two agents on one computer could take the same issue one after the other. The second is refused.
+- `pulsar pause` with a wrong name said that it paused. It fails now, and names the repositories that are here.
+- A pause stops everything that costs or writes, also in the middle of a setup.
+- A pause that pulsar set itself ends in a terminal only.
+- A killed session, a single agent and an interview count for the budget.
+- A damaged note could hide a change of the default branch. It is an alarm now. So is another default branch on GitHub.
+- One damaged file of a routine stopped all of them.
+- An issue that a stranger ever changed stays a stranger's.
+- An agent could write a commit in another person's name. It is not pushed.
+- A session that wrote instructions for the coding agent, in any folder, is not resumed.
+- The old text of a milestone is kept on your computer when the page or a session changes it.
 
 **New**
 
-- `pulsar doctor` fails when workflows may write by default, and when the guard is not the one that pulsar ships. It tells you when a second approval is missing. Setup offers that approval.
+- `pulsar doctor` fails when workflows may write by default, and when the guard is not the one that pulsar ships. It also fails when several people can push and no second approval is asked for, and when the app is installed on all repositories. Setup offers that approval.
 - `pulsar unblock`: puts each blocked issue whose blockers are closed back into the queue.
 - `pulsar runs`: the CI's runs of a branch, and with `--log <id>` what failed in one.
 - `[trust] control`: who may drive pulsar from a control page. The names in `[trust] people` only give work and answers.
