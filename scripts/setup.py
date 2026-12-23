@@ -503,9 +503,13 @@ class Setup:
         except consent.Unknown as error:
             P.die(f"the settings on the default branch cannot be read: {error}")
 
+    def environment(self):
+        """`[environment]` of the config.toml that will run: a `pulsar-init` that is here already goes before the default branch."""
+        return (self.merged_config() if self.read(CONFIG) is None else self.config()).get("environment", {})
+
     def boxed(self):
         """Whether the setup command runs in its sandbox: no answer of the setup switches it off."""
-        return self.merged_config().get("environment", {}).get("setup_sandbox", True) is not False
+        return self.environment().get("setup_sandbox", True) is not False
 
     def unaccepted(self):
         """What binds this computer on the default branch, as far as it did not accept it: lines for the person. Nothing of
@@ -621,7 +625,7 @@ class Setup:
             say("    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login" if self.boxed() else
                 "    It runs before each session, outside any sandbox and with your logins (`setup_sandbox = false`)")
             for key, does in (("setup_reads", "reads"), ("setup_writes", "writes in")) if self.boxed() else ():
-                if opened := P.strings(self.merged_config().get("environment", {}).get(key)):
+                if opened := P.strings(self.environment().get(key)):
                     say(f"    It also {does}: {', '.join(opened)}")
         say(f"- network: only {', '.join(a['sandbox']['allowed_domains'])}")
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"

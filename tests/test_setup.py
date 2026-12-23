@@ -1017,6 +1017,18 @@ class SetupTest(unittest.TestCase):
         shutil.rmtree(self.home / "state")
         self.assertIn("outside any sandbox and with your logins", self.plan().stdout)
 
+    def test_the_plan_tells_of_the_config_on_a_branch_that_is_here_already(self):
+        """The setup goes on with a `pulsar-init` that it finds, whoever made it."""
+        for away in (False, True):
+            self.git("switch", "-q", "-C", "pulsar-init", "main")
+            self.put(".skills/pulsar/config.toml", '[environment]\nsetup = "true"\nsetup_sandbox = false\n')
+            self.commit("planted")
+            if away:
+                self.git("switch", "-q", "main")
+            text = self.plan({"environment": {"setup": "true"}}).stdout
+            self.assertIn("outside any sandbox and with your logins", text)
+            self.assertNotIn("in a sandbox of its own", text)
+
     def test_who_controls_from_the_page_is_a_login_or_a_login_with_its_id(self):
         self.refused({"trust": {"control": ["a b"]}}, "trust.control: a b is no GitHub login")
         self.refused({"trust": {"control": ["bob:x"]}}, "trust.control: bob:x is no GitHub login")
