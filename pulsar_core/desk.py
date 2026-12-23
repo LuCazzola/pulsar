@@ -157,28 +157,22 @@ def comment(here, number, body):
 # --- the runner's side ---------------------------------------------------------------------------
 
 class Hands:
-    """What the runner acts with on GitHub for one request: with an app, a token made for it and
-    ended after it; without one, the login that the session has too."""
+    """What the runner acts with on GitHub for one request: a token made for it and ended after it."""
 
-    def __init__(self, routine, base):
-        self.routine, self.base, self.token = routine, base, ""
+    def __init__(self, routine):
+        self.routine = routine
         self.owner, self.name = core.github_name(routine["url"])
 
     def __enter__(self):
-        if core.has_app(self.routine["repo"]):
-            self.token = core.app_token(self.routine["repo"], self.routine["url"], "runner")
+        self.token = core.app_token(self.routine["repo"], self.routine["url"], "runner")
         return self
 
     def __exit__(self, *_):
-        if self.token:
-            with contextlib.suppress(core.AppError):
-                core.github_call("/installation/token", self.token, "DELETE")
+        with contextlib.suppress(core.AppError):
+            core.github_call("/installation/token", self.token, "DELETE")
 
     def api(self, path, method="GET", data=None):
-        path = f"repos/{self.owner}/{self.name}{path}"
-        if self.token:
-            return core.github_call(f"/{path}", self.token, method, data)
-        return core.gh(self.base, path, method, data, core.session_env(self.routine))
+        return core.github_call(f"/repos/{self.owner}/{self.name}{path}", self.token, method, data)
 
     def every(self, path):
         out, page = [], 1
@@ -191,16 +185,14 @@ class Hands:
 
     def remote(self, folder, *args, spec, check=True):
         """`git fetch` or `git push` between GitHub and the runner's own `folder`."""
-        command, env, url = ["git", "-C", str(folder), "-c", f"core.hooksPath={os.devnull}"], core.session_env(self.routine), self.routine["url"]
-        if self.token:
-            url = f"https://github.com/{self.owner}/{self.name}.git"
-            git(folder, "config", "remote.origin.url", url)
-            core.straight(folder, self.owner, self.name)
-            for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND"):
-                env.pop(key, None)
-            env["PULSAR_DESK_TOKEN"] = self.token
-            command += ["-c", "credential.helper=", "-c",
-                        'credential.helper=!f() { echo username=x-access-token; echo "password=$PULSAR_DESK_TOKEN"; }; f']
+        url, env = f"https://github.com/{self.owner}/{self.name}.git", core.session_env(self.routine)
+        git(folder, "config", "remote.origin.url", url)
+        core.straight(folder, self.owner, self.name)
+        for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND"):
+            env.pop(key, None)
+        env["PULSAR_DESK_TOKEN"] = self.token
+        command = ["git", "-C", str(folder), "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=", "-c",
+                   'credential.helper=!f() { echo username=x-access-token; echo "password=$PULSAR_DESK_TOKEN"; }; f']
         done = subprocess.run([*command, *args, url, spec], env=dict(env, GIT_TERMINAL_PROMPT="0", LC_ALL="C"), capture_output=True, text=True, timeout=WAIT_SECONDS / 2)
         if check and done.returncode != 0:
             raise No(f"git {args[0]} failed: {(done.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}")
@@ -294,7 +286,7 @@ class Desk:
             if core.pause_flag(self.routine["repo"]).exists():
                 raise No("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end")
             base = core.base_clone(self.routine["repo"], self.routine["url"])
-            with Hands(self.routine, base) as hands:
+            with Hands(self.routine) as hands:
                 return True, act(given, name, base, hands)
         except (No, core.Refused) as why:
             return False, str(why)
@@ -567,13 +559,13 @@ def sweep(routine):
     lines = []
     try:
         base = core.base_clone(routine["repo"], routine["url"])
-        with Hands(routine, base) as hands:
+        with Hands(routine) as hands:
             locks.sweep(routine["repo"], hands)
         tips = dict(line.split(" ") for line in git(base, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", f"refs/remotes/origin/{core.PREFIX}").splitlines())
         work = {b: s for b, s in tips.items() if "/" in b.removeprefix(core.PREFIX) and b not in core.merge_policy(base)["owner_branches"]}
         if not work:
             return []
-        with Hands(routine, base) as hands:
+        with Hands(routine) as hands:
             ended = {(p["head"]["ref"], p["head"]["sha"]) for p in ours(hands.api("/pulls?state=closed&sort=updated&direction=desc&per_page=100"))}
             opened = {p["head"]["ref"] for p in ours(hands.every("/pulls?state=open"))}
             for branch, sha in work.items():
@@ -590,11 +582,10 @@ def sweep(routine):
 def broke_in(routine):
     """(what is broken, why it is not known): a sentence when the agents' app changed the default
     branch since the last look, else "", and a sentence when GitHub gave no answer, else "". GitHub's
-    own record says who pushed or merged; a commit's author line proves nothing. Without an app the
-    agents are the owner on GitHub, and nobody can tell them apart."""
+    own record says who pushed or merged; a commit's author line proves nothing."""
     repo, url = routine["repo"], routine["url"]
     owner, name = core.github_name(url)
-    if not owner or not core.has_app(repo):
+    if not owner:
         return "", ""
     note = core.STATE / "watch" / f"{repo}.json"
     try:
@@ -632,8 +623,6 @@ def writes_code(owner, name, token):
 
 def sessions_write(repo, url):
     """The same for the sessions of a repository: True when one role may write code, False when none may."""
-    if not core.has_app(repo):
-        return True
     owner, name = core.github_name(url)
     try:
         found = [writes_code(owner, name, core.app_token(repo, url, role)) for role in core.ROLES]
@@ -646,5 +635,4 @@ def lock_line(branch, protected, writes):
     """(ok, item, detail) for one branch: whose lock keeps a session from changing it."""
     locks = (["GitHub's branch protection"] if protected else []) + (["pulsar's: no session token writes code"] if writes is False else [])
     return (bool(locks), f"a lock on {branch}", " and ".join(locks) or
-            "none. GitHub does not protect it, and a session's token may write code. Give the agents their app (`pulsar app`), "
-            "or protect the branch: a private repository needs a paid plan for that")
+            "none. GitHub does not protect it, and nothing shows that a session's token cannot write code: `pulsar app` checks the app")

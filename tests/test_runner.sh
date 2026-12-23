@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_CONFIG="$TMP/config" PULSAR_LINK_DIR="$TMP/localbin"
 unset CLAUDE_CONFIG_DIR  # the tests choose the Claude account themselves
-export PULSAR_PREFLIGHT=off  # the preflight has its own tests below; the others run without a token
+export PULSAR_PREFLIGHT=off  # the preflight has its own tests below; the others skip it
 R="python3 $ROOT/bin/pulsar"
 fail=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -17,18 +17,31 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUB_OUT/args"; pwd > "$STUB_OUT/cwd"
 echo "${ANTHROPIC_API_KEY:-unset}" > "$STUB_OUT/key"; echo "${PULSAR_CAN:-unset}" > "$STUB_OUT/can"
-echo "${CLAUDE_CONFIG_DIR:-unset}" > "$STUB_OUT/account"; echo "${BASH_MAX_TIMEOUT_MS:-unset}" > "$STUB_OUT/bashmax"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "${GH_TOKEN:-unset}" > "$STUB_OUT/token.${PULSAR_CAN:-none}"; echo "$UV_CACHE_DIR" > "$STUB_OUT/cache"; mkdir -p "$UV_CACHE_DIR"
+echo "${CLAUDE_CONFIG_DIR:-unset}" > "$STUB_OUT/account"; echo "${BASH_MAX_TIMEOUT_MS:-unset}" > "$STUB_OUT/bashmax"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors"; echo "$UV_CACHE_DIR" > "$STUB_OUT/cache"; mkdir -p "$UV_CACHE_DIR"
 n=$(( $(cat "$STUB_OUT/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_OUT/calls"
 if [ $n -ge 5 ]; then msg="nothing to do"; else msg="did the thing"; fi
 if [ -s "$STUB_OUT/write-report" ]; then cat "$STUB_OUT/write-report" > .pulsar-run/report.md; msg="No docs need updating."; fi
 echo "{\"result\":\"$msg\",\"session_id\":\"abc-123\",\"total_cost_usd\":0.1,\"is_error\":false}"
 EOF
 chmod +x "$TMP/bin/claude"
-export PATH="$TMP/bin:$PATH" STUB_OUT="$TMP" ANTHROPIC_API_KEY=should-be-removed
+# GitHub is tests/fake_github.py, and `gh` asks it. Git finds a repository there through its GitHub address:
+# `git remote get-url` gives that address as it was written, as it does for a person.
+mkdir -p "$TMP/fake" "$TMP/under" && cp "$ROOT/tests/fake_gh.py" "$TMP/under/gh"; REAL_GIT="$(command -v git)"
+printf '#!/usr/bin/env bash\n[ "$*" = "remote get-url origin" ] && set -- config --get remote.origin.url\nexec %s "$@"\n' "$REAL_GIT" > "$TMP/under/git"; chmod +x "$TMP/under/gh" "$TMP/under/git"
+export PATH="$TMP/bin:$TMP/under:$PATH" STUB_OUT="$TMP" ANTHROPIC_API_KEY=should-be-removed GIT_CONFIG_GLOBAL="$TMP/gitconfig"
+printf '[user]\n\tname = test\n\temail = test@example.com\n[url "%s"]\n\tinsteadOf = https://github.com/acme/demo.git\n' "$TMP/demo.git" > "$TMP/gitconfig"
+openssl genrsa -out "$TMP/app.pem" 2048 2>/dev/null && openssl rsa -in "$TMP/app.pem" -pubout -out "$TMP/fake/app.pub" 2>/dev/null
+echo "Iv23test" > "$TMP/fake/client"
+echo '{"/repos/acme/demo": {"id": 10, "owner": {"login": "acme", "id": 1, "type": "User"}, "default_branch": "main"}, "/repos/acme/demo/pulls": [], "/repos/acme/demo/activity": []}' > "$TMP/fake/data.json"
+python3 "$ROOT/tests/fake_github.py" "$TMP/fake" & FAKE=$!
+trap 'kill $FAKE' EXIT
+for _ in $(seq 50); do [ -s "$TMP/fake/port" ] && break; sleep 0.1; done
+export PULSAR_GITHUB_API="http://127.0.0.1:$(cat "$TMP/fake/port")"
+has_app() { mkdir -p "$PULSAR_CONFIG"; echo "CLIENT_ID=Iv23test" > "$PULSAR_CONFIG/$1.app.env"; (umask 077; cp "$TMP/app.pem" "$PULSAR_CONFIG/$1.app.pem"); }
 
 # A repository with pulsar installed and one scheduled agent.
 cd "$TMP" && git init -q --bare -b main demo.git && git clone -q demo.git checkout 2>/dev/null && cd checkout || exit 1
-git checkout -q -b main
+git checkout -q -b main; git remote set-url origin https://github.com/acme/demo.git
 mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/ && cp "$ROOT/templates/claude/settings.json" .claude/
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
@@ -48,6 +61,8 @@ ok "install links the command into a folder of the PATH" '[ "$(readlink "$TMP/lo
 out="$($R sync . 2>&1)"
 ok "sync creates the builder"       'echo "$out" | grep -q "create .*demo-builder"'
 ok "sync creates the constellation" 'echo "$out" | grep -q "create .*demo-nightly-dev "'
+ok "without the agents' app no session starts, and the refusal names the command" 'echo "$out" | grep -q "warning: the agents have no GitHub App on this computer.*pulsar app" && $R run demo-builder 2>&1 | grep -q "demo-builder: preflight-failed" && [ ! -e "$TMP/args" ] && $R logs demo-builder | grep -q "not on this computer, and no agent runs without it: run .pulsar app"'
+has_app demo
 ok "an agent has no timer of its own" '[ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-builder.timer" ]'
 ok "timer has schedule and zone"    'grep -q "OnCalendar=\*-\*-\* 01:00:00 Europe/Rome" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "timer catches up missed runs"   'grep -q "Persistent=true" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
@@ -68,15 +83,6 @@ HOME="$TMP/acc/home" $R account "$TMP/acc/home/.claude" >/dev/null 2>&1
 ok "the default account is not named in a timer" '! grep -q CLAUDE_CONFIG_DIR "$PULSAR_UNIT_DIR"/pulsar-demo-*.service'
 ok "service runs the installed copy" 'grep -q "ExecStart=$PULSAR_HOME/bin/pulsar run demo-builder" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"'
 ok "a timer keeps no folder of one session or one plugin version" '(mkdir -p "$TMP/home/plugins/cache/p/1/bin"; PATH="$TMP/home/plugins/cache/p/1/bin:$PATH" $R sync . >/dev/null 2>&1; line="$(grep "^Environment=\"PATH=" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service")"; echo "$line" | grep -q "PATH=$PULSAR_HOME/bin" && ! echo "$line" | grep -q "plugins/cache" && ! echo "$line" | grep -q "$TMP/bin")'
-ok "sync warns when the token file is missing" '$R sync . 2>&1 >/dev/null | grep -q "warning: no token file for code sessions: $PULSAR_CONFIG/demo.env is missing"'
-ok "tokens names the file the runner reads" '$R tokens | head -1 | grep -q "^$PULSAR_CONFIG/demo.env " && ! $R tokens >/dev/null'
-mkdir -p "$PULSAR_CONFIG" && echo "GH_TOKEN=x" > "$PULSAR_CONFIG/demo.env" && chmod 644 "$PULSAR_CONFIG/demo.env"
-ok "a token file others can read is a problem" '$R tokens | grep -q "can be read by other users"'
-chmod 600 "$PULSAR_CONFIG/demo.env"
-ok "a missing reviewer token is a problem" '$R tokens | grep -q "problem: no token for the reviewer alone"'
-(umask 077; echo "GH_TOKEN=y" > "$PULSAR_CONFIG/demo.review.env")
-ok "private token files pass"       '$R tokens >/dev/null && [ -z "$($R sync . 2>&1 >/dev/null)" ]'
-rm -r "$PULSAR_CONFIG"
 ok "second sync is unchanged"       '$R sync . 2>&1 | grep -q "unchanged .*demo-builder"'
 
 out="$($R run demo-builder 2>&1)"
@@ -113,11 +119,6 @@ ok "a session that could not work is blocked, not success" 'echo "$out" | grep -
 ok "role reaches the guard"        'grep -qx "code" "$TMP/can"'
 ok "a session has package caches of its own, beside its copy, and they go when it ends" 'grep -q "^$PULSAR_HOME/runs/.*/cache/UV_CACHE_DIR$" "$TMP/cache" && [ ! -e "$(cat "$TMP/cache")" ]'
 ok "an agent session gets no connectors" 'grep -qx "false" "$TMP/connectors"'
-mkdir -p "$PULSAR_CONFIG" && echo 'GH_TOKEN="shared"' > "$PULSAR_CONFIG/demo.env" && echo "GH_TOKEN=reviewer-only" > "$PULSAR_CONFIG/demo.review.env"
-$R run demo-builder >/dev/null 2>&1; $R run demo-reviewer >/dev/null 2>&1
-ok "the repository's token reaches a session" 'grep -qx "shared" "$TMP/token.code"'
-ok "a role's own token file wins"   'grep -qx "reviewer-only" "$TMP/token.review"'
-rm -r "$PULSAR_CONFIG"
 ok "sync registers agents and constellations" '[ "$($R list | wc -l)" -eq 10 ]'
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a constellation runs its agents in order" '[ "$(echo "$out" | head -3 | cut -d" " -f1 | tr "\n" " ")" = "planner builder reviewer " ]'
@@ -200,7 +201,7 @@ out="$($R run demo-builder 2>&1)"
 ok "the next run takes it up again" 'grep -q -- "--resume" "$TMP/args" && echo "$out" | grep -q "demo-builder: success" && [ ! -e "$PULSAR_HOME/resume/demo-builder.json" ]'
 mv "$TMP/bin/claude.before" "$TMP/bin/claude"
 # A fetch that fails once (another fetch holds a ref) is tried again.
-REAL_GIT="$(command -v git)"; printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] && [ -e "$STUB_OUT/fetch-fails" ]; then rm "$STUB_OUT/fetch-fails"; echo "error: cannot lock ref" >&2; exit 1; fi\nexec %s "$@"\n' "$REAL_GIT" > "$TMP/bin/git"; chmod +x "$TMP/bin/git"
+printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] && [ -e "$STUB_OUT/fetch-fails" ]; then rm "$STUB_OUT/fetch-fails"; echo "error: cannot lock ref" >&2; exit 1; fi\nexec %s "$@"\n' "$TMP/under/git" > "$TMP/bin/git"; chmod +x "$TMP/bin/git"
 touch "$TMP/fetch-fails"; out="$(PULSAR_FETCH_RETRIES=0 $R sync . 2>&1)"
 ok "a fetch that fails once is tried again" 'echo "$out" | grep -q "unchanged .*demo-builder" && [ ! -e "$TMP/fetch-fails" ]'
 rm "$TMP/bin/git"
@@ -240,22 +241,20 @@ out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)
 ok "a coding agent with no login starts nothing, and the login step is named" 'echo "$out" | grep -q "^not started: Claude Code: no login in $TMP/acc/home/.claude. Run in a terminal, and log in: "'
 touch "$TMP/acc/home/.claude/.credentials.json"
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
-ok "a missing token file stops the start" 'echo "$out" | grep -q "not started: no token file for plan sessions" && [ "$code" -ne 0 ] && ! echo "$out" | grep -q "reporter"'
+ok "a constellation that passes the preflight starts" 'echo "$out" | grep -q "^reporter" && [ "$code" -eq 0 ]'
+mv "$PULSAR_CONFIG/demo.app.pem" "$TMP/away.pem"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; code=$?
+ok "without the agents' app a constellation does not start" 'echo "$out" | grep -q "^not started: the agents. GitHub App: it is not on this computer.*pulsar app" && [ "$code" -ne 0 ] && ! echo "$out" | grep -q "^reporter"'
 ok "the refusal is in the run history" '$R logs demo-morning-report -n 1 | grep -q "preflight-failed"'
-mkdir -p "$PULSAR_CONFIG" && echo "GH_TOKEN=t" > "$PULSAR_CONFIG/demo.env" && chmod 600 "$PULSAR_CONFIG/demo.env"
-printf '#!/usr/bin/env bash\necho "HTTP 401: Bad credentials" >&2; exit 1\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
-out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
-ok "a token GitHub refuses stops the start" 'echo "$out" | grep -q "gh cannot read the repository with the token of plan sessions: HTTP 401"'
-printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
-out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
-ok "a constellation that passes the preflight starts" 'echo "$out" | grep -q "^reporter"'
+mv "$TMP/away.pem" "$PULSAR_CONFIG/demo.app.pem"; touch "$TMP/fake/no-install"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; rm "$TMP/fake/no-install"
+ok "an app that GitHub refuses stops the start" 'echo "$out" | grep -q "^not started: the agents. GitHub App: GitHub answered 404" && ! echo "$out" | grep -q "^reporter"'
 sed -i 's/^version = .*/version = "9.0.0"/' .skills/pulsar/config.toml && commit -am newer && git push -q origin main
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "pulsar files are version 9.0.0 and this runner is" && ! echo "$out" | grep -q "^reporter"'
 git revert --no-edit HEAD >/dev/null && git push -q origin main
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "it starts again when the two agree" 'echo "$out" | grep -q "^reporter"'
-mv "$PULSAR_CONFIG" "$TMP/config.used"; mv "$TMP/bin/gh" "$TMP/bin/gh.used"
 git checkout -q side && git fetch -q origin && git reset -q --hard origin/agents/pulsar/main && echo more > more.txt && git add more.txt && commit -m "more agent work" && git push -q origin side:agents/pulsar/main && git checkout -q main
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.pulls"; case "$*" in *--input*) cat >> "$STUB_OUT/gh.pulls"; echo "{}";; *pulls?state=open*) echo "[]";; *) echo "{\\"owner\\":{\\"login\\":\\"o\\"}}";; esac\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
 $R run demo-morning-report >/dev/null 2>&1
@@ -270,8 +269,8 @@ printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
 out="$($R doctor . --plugin "$ROOT/bin/pulsar" 2>&1)"; code=$?
 ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  the guard sees file edits, commands and connector tools" && echo "$out" | grep -q "^pass  timers in step"'
 ok "doctor names the missing workflow for the owner's pull requests" 'echo "$out" | grep -q "^FAIL  the owner.s pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch"'
-ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  token files: no token file for code sessions" && echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
-ok "doctor fails a missing reviewer token" 'echo "$out" | grep -q "^FAIL  a token for the reviewer alone: .*pulsar tokens"'
+ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
+ok "doctor fails a missing app" 'PULSAR_CONFIG="$TMP/none" $R doctor . 2>&1 | grep -q "^FAIL  the app answers: it is not on this computer.*pulsar app"'
 ok "doctor is silent about the old page of a config that does not name it" '! echo "$out" | grep -q "gone since 0.2"'
 printf '\n[report]\nsheet = "https://x"\n[notify]\npush = true\n' >> .skills/pulsar/config.toml && commit -qam old && git push -q origin main
 ok "doctor says in one line that the old page and the notices are gone" '[ "$($R doctor . 2>&1 | grep -c "^note  .*gone since 0.2")" = 1 ]'
@@ -299,6 +298,7 @@ cp "$TMP/bin/claude" "$TMP/bin/claude.before"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; ls -a > "$STUB_OUT/verify.files"; echo "$BASH_MAX_TIMEOUT_MS" > "$STUB_OUT/bashmax"\necho %s\n' \
   "'{\"result\":\"PULSAR-CHECK 1 0 75 fine\\nPULSAR-CHECK 2 3 5 boom\",\"is_error\":false}'" > "$TMP/bin/claude"
 sed -i 's|^# test = .*|test = "true"\nlint = "false"|' .skills/pulsar/config.toml; echo draft > uncommitted.txt
+git remote set-url origin "$TMP/demo.git"  # not on GitHub: verify leaves out the test of the login
 out="$($R verify . 2>&1)"; code=$?
 ok "verify runs the checks in the sandbox of a run" 'grep -q "\"failIfUnavailable\": true" "$TMP/args" && grep -qx haiku "$TMP/args" && grep -q "1. true" "$TMP/args" && grep -q "2. false" "$TMP/args"'
 ok "verify works on the checkout as it is, not yet committed" 'grep -qx uncommitted.txt "$TMP/verify.files"'
@@ -307,7 +307,7 @@ ok "verify gives each check an hour" '[ "$(cat "$TMP/bashmax")" = 3600000 ] && g
 sed -i 's/PULSAR-CHECK 2 3 5 boom/PULSAR-CHECK 2 0 50 ok/' "$TMP/bin/claude"
 out="$($R verify . 2>&1)"
 ok "verify gives the total for check_minutes" 'echo "$out" | grep -q "the checks take 3 min in all: .\[ci\] check_minutes = 3. in .skills/pulsar/config.toml, where it is not set yet"'
-git checkout -q .skills/pulsar/config.toml; rm uncommitted.txt; mv "$TMP/bin/claude.before" "$TMP/bin/claude"
+git remote set-url origin https://github.com/acme/demo.git; git checkout -q .skills/pulsar/config.toml; rm uncommitted.txt; mv "$TMP/bin/claude.before" "$TMP/bin/claude"
 sed -i 's/01:00:00/03:30:00/' .skills/pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
 $R run demo-nightly-dev >/dev/null 2>&1
 ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
@@ -336,30 +336,9 @@ ok "files older than 0.1.1 get no collection branch" '[ -z "$(git ls-remote orig
 sed -i 's/^version = .*/version = "0.1.1"/' .skills/pulsar/config.toml && commit -am update && git push -q origin main
 $R sync . >/dev/null 2>&1
 ok "the merged update makes it" '[ -n "$(git ls-remote origin refs/heads/agents/pulsar/main)" ]'
-# Tokens: links filled in for the repository, and a file written from hidden input.
+# The agents' GitHub App.
 cd "$TMP" && git init -q tok && cd tok && git remote add origin https://github.com/acme/Demo-Repo.git
-out="$($R tokens)"
-ok "tokens gives the page for each token, named after the repository" 'echo "$out" | grep -q "new?name=demo-repo-pulsar-agents&.*target_name=acme&expires_in=90&contents=write&issues=write&pull_requests=write$" && echo "$out" | grep -q "name=demo-repo-pulsar-review&.*&statuses=write$" && echo "$out" | grep -q "Only select repositories\", then acme/Demo-Repo"'
-git remote set-url origin https://github.com/acme/a-very-long-repository-name-for-the-limit.git
-ok "a token name stays within 40 characters" '$R tokens | grep -o "name=[^&]*" | sed "s/name=//" | awk "length > 40 {bad=1} END {exit bad}"'
-git remote set-url origin https://github.com/acme/Demo-Repo.git
-ok "save refuses inside a Claude session" '! (echo t | CLAUDECODE=1 $R tokens --save review 2>&1) | grep -q saved && [ ! -e "$PULSAR_CONFIG/demo-repo.review.env" ]'
-printf '#!/usr/bin/env bash\ncase "$*" in *statuses*) echo "gh: No commit found for SHA (HTTP $STATUS_ANSWER)" >&2; exit 1;; *-i*) printf "HTTP/2.0 200 OK\\nGithub-Authentication-Token-Expiration: 2027-03-01 10:00:00 UTC\\n\\n{}\\n";; esac\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
-out="$(echo tok-1 | env -u CLAUDECODE STATUS_ANSWER=403 $R tokens --save agents)"; code=$?
-ok "save writes a private file and checks the token" '[ "$(stat -c %a "$PULSAR_CONFIG/demo-repo.env")" = 600 ] && grep -qx "GH_TOKEN=tok-1" "$PULSAR_CONFIG/demo-repo.env" && echo "$out" | grep -q "ends: 2027-03-01" && echo "$out" | grep -q "posts a commit status: no" && [ "$code" -eq 0 ]'
-out="$(echo tok-2 | env -u CLAUDECODE STATUS_ANSWER=422 $R tokens --save agents)"; code=$?
-ok "the token for every role must not post a commit status" 'echo "$out" | grep -q "problem: it can post a commit status" && [ "$code" -ne 0 ]'
-out="$(echo tok-3 | env -u CLAUDECODE STATUS_ANSWER=403 $R tokens --save review)"; code=$?
-ok "the reviewer's token must post one" 'echo "$out" | grep -q "problem: it cannot post a commit status" && [ "$code" -ne 0 ]'
-rm -f "$TMP/bin/gh"
-# The agents' GitHub App, against a stand-in for GitHub's API (tests/fake_github.py).
-mkdir -p "$TMP/fake" && openssl genrsa -out "$TMP/app.pem" 2048 2>/dev/null && openssl rsa -in "$TMP/app.pem" -pubout -out "$TMP/fake/app.pub" 2>/dev/null
-echo "Iv23test" > "$TMP/fake/client"
-python3 "$ROOT/tests/fake_github.py" "$TMP/fake" & FAKE=$!
-for _ in $(seq 50); do [ -s "$TMP/fake/port" ] && break; sleep 0.1; done
-export PULSAR_GITHUB_API="http://127.0.0.1:$(cat "$TMP/fake/port")"
 printf '#!/usr/bin/env bash\necho User\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
-cd "$TMP/tok"
 out="$($R app)"
 ok "app gives GitHub's page for a new app, filled in" 'echo "$out" | grep -q "^https://github.com/settings/apps/new?name=pulsar-acme-demo-repo&.*public=false&webhook_active=false&contents=write&issues=write&pull_requests=write&statuses=write&checks=read&actions=read$" && ! echo "$out" | grep -q "workflows\|administration" && echo "$out" | grep -q "Webhook URL stays empty"'
 ok "app gives the steps, the key never in the chat" 'echo "$out" | grep -q "then acme/Demo-Repo, then \"Install\"" && echo "$out" | grep -q "pulsar app --save --key" && echo "$out" | grep -q "Delete the downloaded .pem file" && echo "$out" | grep -q "scp"'
@@ -368,22 +347,22 @@ ok "an app name stays within 34 characters" '$R app | grep -o "new?name=[^&]*" |
 git remote set-url origin https://github.com/acme/Demo-Repo.git
 ok "app --save refuses inside a Claude session" '! (echo Iv23test | CLAUDECODE=1 $R app --save --key "$TMP/app.pem" 2>&1) | grep -q saved && [ ! -e "$PULSAR_CONFIG/demo-repo.app.pem" ]'
 ok "app --save refuses what is not a key" '! (echo Iv23test | env -u CLAUDECODE $R app --save --key "$TMP/fake/client" >/dev/null 2>&1) && [ ! -e "$PULSAR_CONFIG/demo-repo.app.pem" ]'
+echo GH_TOKEN=x > "$PULSAR_CONFIG/demo-repo.env"
 out="$(echo Iv23test | env -u CLAUDECODE $R app --save --key "$TMP/app.pem")"; code=$?
 ok "app --save keeps the key private and tests it" '[ "$(stat -c %a "$PULSAR_CONFIG/demo-repo.app.pem")" = 600 ] && grep -qx "CLIENT_ID=Iv23test" "$PULSAR_CONFIG/demo-repo.app.env" && [ "$code" -eq 0 ] && echo "$out" | grep -q "^pass  the key signs" && echo "$out" | grep -q "^pass  installed on acme/Demo-Repo" && ! echo "$out" | grep -q FAIL'
 ok "no session's token posts a commit status or writes code" 'echo "$out" | grep -q "^pass  a token for code sessions cannot post a commit status" && echo "$out" | grep -q "^pass  a token for review sessions cannot post a commit status" && echo "$out" | grep -q "^pass  the runner.s own token may write code"'
 ok "each token is for this repository alone, with its role's permissions" 'grep "access_tokens" "$TMP/fake/log" | grep "\"repositories\": \[\"Demo-Repo\"\]" | grep -q "\"statuses\": \"read\"" && grep "access_tokens" "$TMP/fake/log" | grep -q "\"statuses\": \"write\"" && ! grep "access_tokens" "$TMP/fake/log" | grep -q "workflows\|administration"'
 ok "app --save names the old token files to delete" 'echo "$out" | grep -q "personal tokens are no longer read.*demo-repo.env"'
-ok "with an app, tokens says the files are not read" '$R tokens | grep -q "use their GitHub App, so these files are not read"'
 
 # A run that acts as the app. git finds the repository through a GitHub address.
 cd "$TMP" && git init -q --bare -b main demo-app.git && git clone -q demo-app.git appco 2>/dev/null && cd appco && git checkout -q -b main
-printf '[url "%s"]\n\tinsteadOf = https://github.com/acme/demo-app.git\n' "$TMP/demo-app.git" > "$TMP/gitconfig"; export GIT_CONFIG_GLOBAL="$TMP/gitconfig"
+printf '[url "%s"]\n\tinsteadOf = https://github.com/acme/demo-app.git\n' "$TMP/demo-app.git" > "$TMP/gitconfig"
 git remote set-url origin https://github.com/acme/demo-app.git
 mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/ && cp "$ROOT/templates/claude/settings.json" .claude/
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main && $R sync . >/dev/null 2>&1
-cp "$PULSAR_CONFIG/demo-repo.app.env" "$PULSAR_CONFIG/demo-app.app.env"; (umask 077; cp "$TMP/app.pem" "$PULSAR_CONFIG/demo-app.app.pem")
-ok "sync gives no token warning when the agents have their app" '[ -z "$($R sync . 2>&1 >/dev/null)" ]'
+has_app demo-app
+ok "sync gives no warning when the agents have their app" '[ -z "$($R sync . 2>&1 >/dev/null)" ]'
 sed -i "s|\"url\": \"[^\"]*\"|\"url\": \"https://github.com/acme/demo-app.git\"|" "$PULSAR_HOME"/routines/demo-app-*.json  # git gives the rewritten address
 echo "GH_TOKEN=personal" > "$PULSAR_CONFIG/demo-app.env"; chmod 600 "$PULSAR_CONFIG/demo-app.env"
 cp "$TMP/bin/claude" "$TMP/bin/claude.before"
@@ -449,5 +428,4 @@ ok "a later push of the owner does not pass the bot's commits" '! posts owner ow
 printf 'owner\n' > "$TMP/owner.commits"; touch "$TMP/owner.down"
 ok "without the list of commits, no status" '! posts owner owner'
 rm "$TMP/owner.down"
-rm -f "$TMP/bin/gh"; kill "$FAKE"
 exit $fail

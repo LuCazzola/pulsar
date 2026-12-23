@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -51,10 +52,15 @@ BIN.mkdir()
 for program in ("claude", "fakeagent"):
     shutil.copy2(ROOT / "tests/fake_agent_program.py", BIN / program)
     (BIN / program).chmod(0o755)
-for program, body in {"bwrap": '[ ! -e "$HOME/no-sandbox" ]', "socat": ":", "gh": "echo '[]'",
+shutil.copy2(ROOT / "tests/fake_gh.py", BIN / "gh")
+(BIN / "gh").chmod(0o755)
+for program, body in {"bwrap": '[ ! -e "$HOME/no-sandbox" ]', "socat": ":",
                       "systemd-analyze": 'case "$2" in *:*:*) exit 0;; esac; echo "Failed to parse" >&2; exit 1'}.items():
     (BIN / program).write_text(f"#!/usr/bin/env bash\n{body}\n")
     (BIN / program).chmod(0o755)
+# The address as it was written, not where `insteadOf` leads: here a folder stands in for GitHub.
+(BIN / "git").write_text(f'#!/usr/bin/env bash\n[ "$*" = "remote get-url origin" ] && set -- config --get remote.origin.url\nexec {shutil.which("git")} "$@"\n')
+(BIN / "git").chmod(0o755)
 PATH = f"{BIN}:{Path(sys.executable).parent}:/usr/bin:/bin"
 
 
@@ -417,13 +423,36 @@ class Timer(Place):
 
 
 class Core(Place):
-    """The core with two coding agents, on a repository of its own."""
+    """The core with two coding agents, on a repository of its own. GitHub is tests/fake_github.py."""
+    @classmethod
+    def setUpClass(cls):
+        cls.fake = TMP / "fake"
+        cls.fake.mkdir()
+        (cls.fake / "client").write_text("Iv23test")
+        subprocess.run(["openssl", "genrsa", "-out", cls.fake / "app.pem", "2048"], check=True, capture_output=True)
+        subprocess.run(["openssl", "rsa", "-in", cls.fake / "app.pem", "-pubout", "-out", cls.fake / "app.pub"], check=True, capture_output=True)
+        there = "/repos/acme/demo"
+        (cls.fake / "data.json").write_text(json.dumps({there: {"id": 10, "owner": {"login": "acme", "id": 1, "type": "User"}, "default_branch": "main"},
+                                                        f"{there}/pulls": [], f"{there}/activity": []}))
+        server = subprocess.Popen([sys.executable, ROOT / "tests/fake_github.py", cls.fake])
+        cls.addClassCleanup(server.wait)
+        cls.addClassCleanup(server.kill)
+        while not ((cls.fake / "port").exists() and (cls.fake / "port").read_text()):
+            time.sleep(0.05)
+
     def setUp(self):
         super().setUp()
+        os.environ["PULSAR_GITHUB_API"] = f"http://127.0.0.1:{(self.fake / 'port').read_text()}"
+        config = self.dir / "config"
+        config.mkdir()
+        (config / "demo.app.env").write_text("CLIENT_ID=Iv23test\n")
+        shutil.copy2(self.fake / "app.pem", config / "demo.app.pem")
+        (config / "demo.app.pem").chmod(0o600)
+        (self.home / ".gitconfig").write_text(f'[url "{self.dir}/demo.git"]\n\tinsteadOf = https://github.com/acme/demo.git\n')
         self.repo = self.dir / "checkout"
         origin = self.dir / "demo.git"
         self.sh("git", "init", "-q", "--bare", "-b", "main", origin)
-        self.sh("git", "clone", "-q", origin, self.repo)
+        self.sh("git", "clone", "-q", "https://github.com/acme/demo.git", self.repo)
         shutil.copytree(ROOT / "templates/pulsar", self.repo / ".skills/pulsar")
         config = self.repo / ".skills/pulsar/config.toml"
         config.write_text(config.read_text().replace('verified = ""', 'verified = "2026-12-19"'))

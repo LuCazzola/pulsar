@@ -444,8 +444,8 @@ def connect(args, repo, url, now):
     box.private()
     step(True, "the state repository is private", full)
     reach = agents_reach(repo, url, full)
-    step(not reach, "no agent session reaches it", "" if not reach else f"the token of {', '.join(reach)} can read it: make that token again, "
-         "for the project's repository alone (`pulsar tokens`)")
+    step(not reach, "no agent session reaches it", "" if not reach else f"the token of {', '.join(reach)} can read it, and it must open "
+         "the project's repository alone: `pulsar app` checks the app")
     step(True, "the name of this computer on the page", name_it(args.name, box, box.files(box.fetch())))
     repos = sorted({*(now.get("repos", []) if now.get("state_repo", full) == full else []), repo})
     write_setup({**now, "state_repo": full, "repos": repos})

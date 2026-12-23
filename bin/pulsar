@@ -22,7 +22,6 @@ Commands:
   stop <constellation>    end a run after its present session
   available [--json]      what is installed and configured on this computer: coding agents, their models, timers
   account [folder]        show or set the account (its configuration folder) of a repository's sessions
-  tokens [repo]           show the token files the runner reads for a repository
   app [repo]              give the agents a GitHub identity of their own: two buttons on GitHub
   issue <n>               show an issue or pull request, with the text of trusted people only
   issues                  list the open issues that trusted people opened
@@ -72,7 +71,7 @@ from pathlib import Path
 VERSION = "0.3.0"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
-SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the token files
+SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
 KEEP_RUN_DIRS = 3
 SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's notes, and its report
 MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
@@ -534,10 +533,10 @@ def follow_default(base, target):
 
 
 def reviewed(every, sha, policy):
-    """Whether the reviewer approved this commit. The newest status counts, and only this list says who
-    posted it. The reviewer on GitHub is the app, or without one the owner's own account."""
+    """Whether the reviewer, which is the agents' app, approved this commit. The newest status counts, and
+    only this list says who posted it."""
     last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
-    return bool(last) and last.get("state") == "success" and standing(last.get("creator"), policy) == ("agents" if policy["app"] else "owner")
+    return bool(last) and last.get("state") == "success" and standing(last.get("creator"), policy) == "agents"
 
 
 def unvouched(base, target, head):
@@ -547,7 +546,7 @@ def unvouched(base, target, head):
     git itself makes of it, or the owner's own push. GitHub's record says who pushed, never the author line."""
     theirs, policy = f"origin/{default_branch(base)}", policy_of(base)
     if not policy["app"]:
-        return "the agents have no app, so GitHub cannot tell their work from yours"
+        return "`[identity] github_app` in config.toml names no app, so GitHub cannot tell the agents' work from yours"
     every = lambda path: gh_all(base, "repos/{owner}/{repo}" + path)  # noqa: E731
     changed = git_try(base, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", f"{theirs}...{head}")
     listed = git_try(base, "rev-list", "--first-parent", f"{theirs}..{head}")
@@ -640,122 +639,20 @@ def parse_agent(text):
 ROLES = ("code", "review", "plan")
 
 
-def token_files(repo, role):
-    """The files a session's token comes from, in the order they are read."""
-    return [SECRETS / f"{repo}.env", SECRETS / f"{repo}.{role}.env"]
-
-
-def token_problems(repo, role=None):
-    """What is wrong with the token files of a repository, one line each; empty when a session
-    of `role` (or of every role) finds a token in a file only its owner can read."""
-    problems = []
-    for name in ROLES if role is None else (role,):
-        found = [f for f in token_files(repo, name) if f.is_file()]
-        if not found:
-            problems.append(f"no token file for {name} sessions: {token_files(repo, name)[0]} is missing, "
-                            "so they would use your full GitHub login")
-        problems += [f"{f} can be read by other users: run chmod 600 on it"
-                     for f in found if f.stat().st_mode & 0o077]
-    return list(dict.fromkeys(problems))
-
-
-# The token for every role posts no commit status: only the reviewer's own token posts
-# `pulsar/review`, so a builder cannot pass its own review with the token it holds.
-TOKEN_KINDS = {"agents": "every role", "code": "code sessions", "plan": "plan sessions", "review": "the reviewer"}
-
-
-def token_file(repo, kind):
-    return token_files(repo, "code")[0] if kind == "agents" else token_files(repo, kind)[1]
-
-
 def github_name(url):
     """(owner, name) of a GitHub remote, or ("", "") for another host."""
     match = re.search(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/*$", url or "")
     return match.groups() if match else ("", "")
 
 
-def token_page(owner, name, kind):
-    """GitHub's page for a new fine-grained token, filled in from the URL: a name that says
-    whose token it is (40 characters at most), 90 days, the permissions. GitHub takes no
-    parameter for the repository, so the person picks it on the page."""
-    title = f"{slug(name)[:40 - len(f'-pulsar-{kind}')].rstrip('-')}-pulsar-{kind}"
-    about = "pulsar+reviewer" if kind == "review" else f"pulsar+{kind}"
-    perms = "contents=write&issues=write&pull_requests=write" + ("&statuses=write" if kind == "review" else "")
-    return (f"https://github.com/settings/personal-access-tokens/new?name={title}&description={about}"
-            f"&target_name={owner}&expires_in=90&{perms}")
-
-
-def token_value(path):
-    for line in path.read_text().splitlines():
-        key, _, value = line.partition("=")
-        if key.strip() in ("GH_TOKEN", "GITHUB_TOKEN") and value.strip():
-            return value.strip().strip("\"'")
-    return ""
-
-
-def token_check(owner, name, token, probe=True):
-    """What GitHub says of a token; nothing changes. `reads`: it reads the repository. `ends`:
-    the day it ends, "" when it never does. `statuses`: whether it may post a commit status,
-    None when unclear or not probed. The probe posts to a commit that does not exist: GitHub
-    answers 422 to a token that may post one, 403 or 404 to a token that may not."""
-    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")}
-    env["GH_TOKEN"] = token
-    read = subprocess.run(["gh", "api", "-i", f"repos/{owner}/{name}"], env=env, capture_output=True, text=True)
-    out = {"reads": read.returncode == 0, "ends": "", "statuses": None, "error": ""}
-    if read.returncode != 0:
-        out["error"] = ((read.stderr.strip() or read.stdout.strip()).splitlines() or ["no answer"])[-1][:160]
-    for line in read.stdout.splitlines():
-        if not line.strip():
-            break  # the headers end at the first empty line
-        if line.lower().startswith("github-authentication-token-expiration:"):
-            out["ends"] = line.split(":", 1)[1].strip()[:10]
-    if out["reads"] and probe:
-        post = subprocess.run(["gh", "api", "-X", "POST", f"repos/{owner}/{name}/statuses/{'0' * 40}",
-                               "-f", "state=success", "-f", "context=pulsar/probe"], env=env, capture_output=True, text=True)
-        answer = post.stderr + post.stdout
-        out["statuses"] = True if "HTTP 422" in answer else False if re.search(r"HTTP 40[34]", answer) else None
-    return out
-
-
-def days_left(ends):
-    try:
-        return (dt.date.fromisoformat(ends) - dt.date.today()).days
-    except ValueError:
-        return None
-
-
-def token_states(repo, url):
-    """One entry for each token file of a repository: the kind, who reads it, what GitHub says."""
-    owner, name = github_name(url)
-    if not owner or not shutil.which("gh"):
-        return []
-    return [dict(token_check(owner, name, token_value(token_file(repo, kind))), kind=kind, who=who)
-            for kind, who in TOKEN_KINDS.items() if token_file(repo, kind).is_file()]
-
-
-def token_faults(state):
-    """What is wrong with one entry of token_states, one line each."""
-    faults = [] if state["reads"] else [f"it cannot read the repository: {state['error']}"]
-    if state["kind"] == "review" and state["statuses"] is False:
-        faults.append("it cannot post a commit status, so the reviewer cannot pass a pull request: "
-                      "make it again with Commit statuses: Read and write")
-    if state["kind"] != "review" and state["statuses"] is True:
-        faults.append("it can post a commit status, so an agent with it can pass its own review: "
-                      "make it again without Commit statuses")
-    left = days_left(state["ends"])
-    if left is not None and left < 0:
-        faults.append(f"it ended on {state['ends']}")
-    return faults
-
-
 # --- the agents' GitHub App ----------------------------------------------
 #
-# With an app, the agents act on GitHub as `<app>[bot]`, not as the owner. The runner asks
+# The agents act on GitHub as `<app>[bot]`, never as the owner. The runner asks
 # GitHub for a token for each session: this repository only, the role's permissions, one hour,
 # renewed while the session runs. GitHub itself then refuses a `code` token that posts
 # `pulsar/review`, and the owner's workflow tells the agents' pull requests from the owner's.
 # The runner's own work (sync, the collection branch, its pull request, the page) stays on the
-# owner's login. Without an app, the personal tokens above are read as before.
+# owner's login. Without the app on this computer, no agent runs.
 
 GITHUB_API = os.environ.get("PULSAR_GITHUB_API", "https://api.github.com")
 APP_NAME_MAX = 34  # GitHub's limit for the name of an app
@@ -790,6 +687,8 @@ def b64url(data):
 
 
 def app_client_id(repo):
+    if not has_app(repo):
+        raise AppError("it is not on this computer, and no agent runs without it: run `pulsar app`")
     for line in app_files(repo)[0].read_text().splitlines():
         key, _, value = line.partition("=")
         if key.strip() == "CLIENT_ID" and value.strip():
@@ -978,7 +877,7 @@ MAY = {"answer": ("owner", "person"), "queue": ("owner", "person", "agents"),
 TAKE_STATES = ("in-progress", "in-review")  # the states a `code` session moves its own task to
 QUEUE_STATES = ("ready-for-agent", "in-progress")  # the states that make an issue the agents' work
 # How a comment of an agent, or of azimuth's scripts for it, starts. It never makes a text
-# trusted: it only says that a text under the login the agents share with the owner is no answer.
+# trusted: it only says that such a text under the owner's login is no answer of the owner.
 RECORD_LINE = re.compile(r"\s*(\*\*[\w .-]+\*\* · |\*\*Verified:\*\*|Blocked by #\d)")
 
 
@@ -1049,8 +948,8 @@ def assigned(issue):
 
 
 def is_record(comment, policy):
-    """A comment the agents wrote. Under the app its author says so; without one they share the
-    owner's login, and only the header line of RECORD.md tells the two apart."""
+    """A comment the agents wrote. The app's login says so. One from before the app has the owner's login,
+    and so has one of azimuth's scripts that the owner ran: there the header line of RECORD.md tells."""
     who = standing(comment.get("user"), policy)
     return who == "agents" or (who == "owner" and bool(RECORD_LINE.match(comment.get("body") or "")))
 
@@ -1072,8 +971,6 @@ def pull_kind(pull, policy):
     ref = head.get("ref", "")
     if collection(ref):
         return "collection"
-    if not policy.get("app"):
-        return "agent" if work_ref(ref) else "person"
     if standing(pull.get("user"), policy) == "agents":
         return "agent" if work_ref(ref) else "stray"
     return "person"
@@ -1284,7 +1181,7 @@ EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
                       "Now the line")
 # What a person runs, never an agent.
-OWNER_COMMANDS = ("milestone", "approve", "app", "tokens", "account", "pause", "resume", "run", "restless", "enable", "disable", "set",
+OWNER_COMMANDS = ("milestone", "approve", "app", "account", "pause", "resume", "run", "restless", "enable", "disable", "set",
                   "remove", "add", "install", "review", "sync", "stop", "page", "publish")
 # With the disk almost full, a session may still look, delete, commit, push and record.
 SMALL_COMMANDS = ("rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git", "pulsar")
@@ -1520,14 +1417,6 @@ class Guard:
         if lacks:
             raise Refused(f"#{number} lacks {' and '.join(lacks)}: whoever takes it knows only what it says. Write that into the issue, then move it")
 
-    def comment_body(self, bodies):
-        """Without an app the agents write under the owner's login: a comment that does not start with
-        the header line reads as the owner's own answer (`is_record`). A text that cannot be read
-        here is refused too."""
-        if not self.session.get("app") and not (bodies and all(RECORD_LINE.match(body) for body in bodies)):
-            raise Refused("without the header line this comment reads as the owner's own. "
-                          "`pulsar record <n> --done \"...\" --left \"...\"` writes it, and `--text <file>` adds a longer text")
-
     def by_script(self, labels):
         """With azimuth one script moves an issue: a label by hand leaves the issue in two states."""
         if self.session.get("azimuth") and labels & self.queue_labels(WORK_STATES):
@@ -1580,18 +1469,12 @@ class Guard:
                     self.ready(issue.group(1))
             if any(label in value for label in self.queue_labels(TAKE_STATES) for _, value in fields):
                 self.task(issue.group(1), True)
-        if re.match(r"issues/[^/?]+/comments(\?|$)", tail) and method == "POST":
-            bodies = [self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k == "body"]
-            self.comment_body(bodies + ([str(sent.get("body", ""))] if given else []))
 
     def gh_verbs(self, words, cwd):
         for noun, verb in (("issue", "comment"), ("pr", "comment"), ("issue", "create"), ("issue", "edit")):
             rest = gh_words(words, noun, verb)
             if rest is not None:
-                texts = [self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body")
-                self.no_mention(texts + option(rest, "-t", "--title"))
-                if verb == "comment":
-                    self.comment_body(texts)
+                self.no_mention([self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body", "-t", "--title"))
         if any(gh_words(words, *listed) is not None for listed in (("issue", "list"), ("issue", "status"), ("search", "issues"), ("search", "prs"))):
             raise Refused(HOW_TO_LIST)
         for noun in ("issue", "pr"):
@@ -1711,7 +1594,7 @@ def cmd_session_guard(args):
 
 def write_session(work, routine, config, tag, app, questions=()):
     """What the guard and `pulsar issue` need to know of a session, written where it cannot write.
-    `app` is the login the session acts as, "" without one."""
+    `app` is the login the session acts as, "" for one that only runs the checks."""
     people, named = trust_settings(config)
     note = Path(work).parent / SESSION_FILE
     note.write_text(json.dumps({
@@ -2000,7 +1883,8 @@ def last_meta(rid):
 
 
 def session_env(routine):
-    """The environment of an agent session: its role, its token, its account, no key for API billing."""
+    """The environment of an agent session: its role, its account, no key for API billing. Its
+    GitHub login comes from `app_session`."""
     env = dict(os.environ)
     env.pop("PULSAR_HUMAN", None)
     env["PULSAR_AGENT"] = routine.get("agent", "")
@@ -2011,17 +1895,8 @@ def session_env(routine):
     count = int(env.get("GIT_CONFIG_COUNT") or 0)
     env.update({f"GIT_CONFIG_KEY_{count}": "core.fsmonitor", f"GIT_CONFIG_VALUE_{count}": "false",
                 "GIT_CONFIG_COUNT": str(count + 1), "GIT_NO_LAZY_FETCH": "1"})
-    # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
-    # after it, so each role can hold a token with only the permissions that role needs. With
-    # the agents' app, no file is read: the run gives the session the app's token (app_session).
-    for env_file in [] if has_app(routine["repo"]) else token_files(routine["repo"], env["PULSAR_CAN"]):
-        if env_file.exists():
-            for line in env_file.read_text().splitlines():
-                if "=" in line and not line.lstrip().startswith("#"):
-                    key, value = line.split("=", 1)
-                    env[key.strip()] = value.strip().strip("\"'")
     agent = agent_of(routine)
-    return agent.environment(env, account_dir(routine["repo"], agent))  # last: a token file brings no key either
+    return agent.environment(env, account_dir(routine["repo"], agent))
 
 
 def preflight(routine):
@@ -2057,27 +1932,10 @@ def preflight(routine):
         problems += [] if state.ready else [f"{agent.name}: {state.reason}"]
     if not shutil.which("gh"):
         problems.append("`gh` is not on the PATH of this run")
-    if has_app(routine["repo"]):
-        if not shutil.which("openssl"):
-            problems.append("`openssl` is not on the PATH of this run: the agents' app signs with it")
-        else:
-            problems += app_problems(routine["repo"], routine["url"])
-        return list(dict.fromkeys(problems or state_repo_reach(routine["repo"], routine["url"])))
-    seen = set()
-    for step in members(routine):
-        role = step.get("can", "code")
-        if role in seen:
-            continue
-        seen.add(role)
-        missing = token_problems(routine["repo"], role)
-        problems += missing
-        if missing or not shutil.which("gh") or not base.is_dir():
-            continue
-        answer = subprocess.run(["gh", "api", "repos/{owner}/{repo}", "--silent"], cwd=base, env=session_env(step),
-                                capture_output=True, text=True)
-        if answer.returncode != 0:
-            reason = (answer.stderr.strip() or answer.stdout.strip()).splitlines()[-1:] or ["no answer"]
-            problems.append(f"gh cannot read the repository with the token of {role} sessions: {reason[0][:160]}")
+    if not shutil.which("openssl"):
+        problems.append("`openssl` is not on the PATH of this run: the agents' app signs with it")
+    else:
+        problems += app_problems(routine["repo"], routine["url"])
     return list(dict.fromkeys(problems or state_repo_reach(routine["repo"], routine["url"])))
 
 
@@ -2276,7 +2134,7 @@ def as_left(work, base):
     return ""
 
 
-# What no agent session reads, with any tool: the token files and the app's key, the owner's
+# What no agent session reads, with any tool: the app's key, the owner's
 # own credentials, and the runner's state (other sessions' working copies, with their tokens,
 # and the cache clones). A session's own working copy is opened again below.
 def hidden_paths():
@@ -2510,21 +2368,18 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     env.update(caches_in(work.parent / "cache"))
 
     policy = session_policy(config, work, agent_program)
-    if has_app(routine["repo"]):
-        # The app's token for this role, renewed while the session runs. Nothing falls back to
-        # the owner's login: a run that cannot act as the app does not start. Without the Bash
-        # sandbox a command could read the app's key, so such a run does not start either.
-        if not policy.sandbox:
-            return finish("preflight-failed", summary="the agents' GitHub App needs the Bash sandbox "
-                          "(`[sandbox] bash_sandbox = true`): without it a command can read the app's key")
-        try:
-            identity, end_app = app_session(routine["repo"], routine["url"], env["PULSAR_CAN"], work, env)
-        except (AppError, KeyError, OSError) as error:
-            return finish("preflight-failed", summary=f"the agents' GitHub App: {error}")
-    else:
-        identity, end_app = None, lambda: None
+    # The app's token for this role, renewed while the session runs. Nothing falls back to the owner's
+    # login: a run that cannot act as the app does not start. Without the Bash sandbox a command
+    # could read the app's key, so such a run does not start either.
+    if not policy.sandbox:
+        return finish("preflight-failed", summary="the agents' GitHub App needs the Bash sandbox "
+                      "(`[sandbox] bash_sandbox = true`): without it a command can read the app's key")
+    try:
+        identity, end_app = app_session(routine["repo"], routine["url"], env["PULSAR_CAN"], work, env)
+    except (AppError, KeyError, OSError) as error:
+        return finish("preflight-failed", summary=f"the agents' GitHub App: {error}")
     asked = questions_for(routine)
-    env["PULSAR_SESSION"] = str(write_session(work, routine, config, tag, identity["login"] if identity else "", asked))
+    env["PULSAR_SESSION"] = str(write_session(work, routine, config, tag, identity["login"], asked))
     if not resume:
         note_start(work, config, agent_program)
     env["PATH"] = os.pathsep.join([str(ME.parent), env.get("PATH", "")])
@@ -2545,8 +2400,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     if asked:
         prompt += (f" First of all: the human asked something about {', '.join(f'#{n}' for n in asked)}. Read it with `pulsar issue <n>`, "
                    "look at the work it is about, and answer with `pulsar reply <n> --text \"...\"`.")
-    if identity:
-        prompt += f" Your GitHub identity is `{identity['login']}`."
+    prompt += f" Your GitHub identity is `{identity['login']}`."
     prompt += f" This session is `{tag}`: write it in the header line of each record (`.skills/pulsar/RECORD.md`)."
     prompt += f" The command `pulsar` is {ME}, when the shell does not find it."
     if check_minutes(config) > 2:
@@ -2742,8 +2596,8 @@ def cmd_sync(args):
     sync_repo(repo_name, url)
     if account_mismatch(repo_name):
         print(f"note: {account_mismatch(repo_name)}", file=sys.stderr)
-    for problem in [] if has_app(repo_name) else token_problems(repo_name):  # the app needs no token file
-        print(f"warning: {problem}", file=sys.stderr)
+    if not has_app(repo_name):
+        print("warning: the agents have no GitHub App on this computer, so none of them runs: `pulsar app` makes it", file=sys.stderr)
 
 
 # What `~/.config/pulsar/<repo>.toml` may change, for this machine alone. Everything else, and every
@@ -3485,8 +3339,7 @@ def checks_of(api, sha):
 def merge_rules(routine, base, api, every):
     """What `merge_one` needs to know of the repository, from its default branch and GitHub."""
     config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
-    people, named = trust_settings(config)
-    app = app_identity(routine["repo"])["login"] if has_app(routine["repo"]) else named
+    people, app = trust_settings(config)[0], app_identity(routine["repo"])["login"]
     return {"api": api, "every": every, "target": routine.get("target", ""), "default": default_branch(base), "merge": merge_policy(base),
             "runs_checks": bool(config.get("ci", {}).get("runs_checks")),
             "policy": {"people": people, "app": app, "owner": api("")["owner"], "scope": config.get("review", {}).get("scope", "")}}
@@ -3528,7 +3381,7 @@ def merge_one(rules, number):
 
 def merge_approved(routine):
     """Merge what the reviewer approved and GitHub did not merge then (a wrong protection, an
-    outage): no reviewer looks at an approved head again. No model takes part. With an app it
+    outage): no reviewer looks at an approved head again. No model takes part. It
     goes out as the app, so GitHub's protection holds for it. Returns one line for each pull
     request it touched."""
     from pulsar_core import desk
@@ -3537,7 +3390,7 @@ def merge_approved(routine):
         return []
     lines, base = [], STATE / "repos" / repo / "base"
     try:
-        with desk.Hands(dict(routine, can="review"), base) as hands:
+        with desk.Hands(routine) as hands:
             rules = merge_rules(routine, base, hands.api, hands.every)
             for listed in [p for p in hands.every("/pulls?state=open") if (p.get("base") or {}).get("ref") == target]:
                 number = listed.get("number")
@@ -4009,42 +3862,6 @@ def publish_state(repo):
         return f"failed: {error}"
 
 
-def cmd_tokens(args):
-    """The names are the runner's, so the file a person creates is the file a session reads."""
-    repo = args.repo or repo_here()
-    url = repo_url(repo)
-    if args.save:
-        sys.exit(save_token(repo, args.save, url))
-    print(f"{token_file(repo, 'agents')}    every role, unless a role has its own file")
-    print(f"{token_file(repo, 'review')}    the reviewer (needed: the only token that posts {REVIEW})")
-    for role in ("code", "plan"):
-        print(f"{token_file(repo, role)}    {role} sessions only (optional)")
-    owner, name = github_name(url)
-    if owner:
-        print(f"\nMake the two tokens on GitHub, about a minute each:\n"
-              f"1. Open this link. It fills in the name, the end (90 days) and the permissions:\n"
-              f"   {token_page(owner, name, 'agents')}\n"
-              f"2. Under \"Repository access\", choose \"Only select repositories\", then {owner}/{name}.\n"
-              f"3. Press \"Generate token\" and copy the token.\n"
-              f"4. In your own terminal, not in a session of a coding agent, run `pulsar tokens --save agents` and paste it. "
-              f"The input is hidden.\n"
-              f"Then the same for the reviewer, with `--save review`:\n"
-              f"   {token_page(owner, name, 'review')}")
-    problems = token_problems(repo)
-    if not token_file(repo, "review").is_file():
-        problems.append(f"no token for the reviewer alone: {token_file(repo, 'review')} is missing")
-    if has_app(repo):
-        print("the agents use their GitHub App, so these files are not read: `pulsar app` checks it")
-    for state in token_states(repo, url):
-        left = days_left(state["ends"])
-        print(f"{state['who']}: " + (f"ends on {state['ends']}" + (f", in {left} days" if left is not None and 0 <= left <= 14 else "")
-                                     if state["ends"] else "never ends"))
-        problems += [f"the token for {state['who']}: {fault}" for fault in token_faults(state)]
-    for problem in problems:
-        print(f"problem: {problem}")
-    sys.exit(1 if problems else 0)
-
-
 def app_name(owner, name):
     """A name for the app: unique on GitHub when the owner's and the repository's are."""
     return slug(f"pulsar-{owner}-{name}")[:APP_NAME_MAX].rstrip("-")
@@ -4166,8 +3983,8 @@ def report_app(repo, url):
     print(f"\nThe agents now act as {slug_line}[bot]. Next:\n"
           f"- `[identity] github_app = \"{slug_line}\"` in .skills/pulsar/config.toml, through a pull request: "
           "`/pulsar:init` writes it, and the owner's workflow then tells the agents' pull requests from yours.")
-    old = [f for kind in TOKEN_KINDS for f in [token_file(repo, kind)] if f.is_file()]
-    if old:
+    old = [f for end in ("", *(f".{role}" for role in ROLES)) if (f := SECRETS / f"{repo}{end}.env").is_file()]
+    if old:  # from before 0.3, when a repository could run without the app
         print("- The personal tokens are no longer read. Delete them on GitHub "
               "(https://github.com/settings/personal-access-tokens), then the files: " + ", ".join(map(str, old)))
     return 0
@@ -4247,7 +4064,7 @@ def cmd_app(args):
 
 
 def repo_url(repo):
-    # The URL as written, not as `insteadOf` rewrites it: the app and the tokens need the GitHub name.
+    # The URL as written, not as `insteadOf` rewrites it: the app needs the GitHub name.
     here = sh("git", "config", "--get", "remote.origin.url", check=False)
     if here and repo_slug(here) == repo:
         return here
@@ -4255,44 +4072,9 @@ def repo_url(repo):
     return routines[0]["url"] if routines else ""
 
 
-def save_token(repo, kind, url):
-    """Write a token file with mode 600 from hidden input, then ask GitHub about the token.
-    Only in a person's terminal: a token typed into a session goes through the chat."""
-    if in_agent_session():
-        die("run `pulsar tokens --save` in your own terminal, not in a session of a coding agent: a token must never pass through the chat")
-    path = token_file(repo, kind)
-    if sys.stdin.isatty():
-        import getpass
-        token = getpass.getpass(f"Paste the token for {TOKEN_KINDS[kind]} (the input is hidden): ").strip()
-    else:
-        token = sys.stdin.readline().strip()
-    if not token:
-        die("no token given; nothing was written")
-    SECRETS.mkdir(parents=True, exist_ok=True)
-    take_name(repo, url)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
-        handle.write(f"GH_TOKEN={token}\n")
-    os.chmod(path, 0o600)
-    print(f"saved {path}, readable by you only")
-    owner, name = github_name(url)
-    if not owner or not shutil.which("gh"):
-        print("not checked: no GitHub repository or no `gh` here")
-        return 0
-    state = dict(token_check(owner, name, token), kind=kind)
-    print(f"reads {owner}/{name}: " + ("yes" if state["reads"] else "no"))
-    print("ends: " + (state["ends"] or "never"))
-    if state["reads"]:
-        print("posts a commit status: " + {True: "yes", False: "no", None: "not known"}[state["statuses"]])
-    faults = token_faults(state) + state_repo_reach(repo, url)
-    for fault in faults:
-        print(f"problem: {fault}")
-    return 1 if faults else 0
-
-
 def state_repo_reach(repo, url):
-    """Why no session may start with the tokens of this repository: one of them reads the private
-    state repository of the control page, where a request is taken as the owner's. Asked each time,
-    because a token can be made or changed after the page was set up. Empty when none does."""
+    """Why no session may start: its token reads the private state repository of the control page, where
+    a request is taken as the owner's. Asked each time. Empty when none does."""
     from pulsar_core.bridge import statebox
     if not statebox.page_on(repo):
         return []
@@ -4302,7 +4084,7 @@ def state_repo_reach(repo, url):
     except (statebox.BoxError, AppError, OSError, KeyError, TypeError) as error:
         return [f"it is not known whether an agent session reaches the control page's repository: {error}"]
     return [f"the token of {' and '.join(reach)} reads {full}, the control page's repository, so an agent could send a request as you. "
-            "Make the token again for this one repository (`pulsar tokens`)"] if reach else []
+            "It must open this one repository alone: `pulsar app` checks the app"] if reach else []
 
 
 def cmd_waiting(args):
@@ -4502,35 +4284,19 @@ def cmd_doctor(args):
     timer = connectors.timer()
     lasts = timer.outlives_login()
     say(lasts, "timers outlive the login", "" if lasts else timer.outlive_step)
-    # The agents' identity on GitHub: their own app, or the owner's personal tokens
-    if has_app(repo):
-        for ok, item, detail in app_checks(repo, url):
-            say(ok, item, detail)
-        owner, name = github_name(url)
-        with tempfile.TemporaryDirectory() as probe:  # where git would push, after insteadOf and pushInsteadOf
-            sh("git", "init", "-q", probe)
-            sh("git", "-C", probe, "remote", "add", "origin", f"https://github.com/{owner}/{name}.git")
-            rewritten = sh("git", "-C", probe, "remote", "get-url", "--push", "origin", check=False)
-        direct = rewritten.startswith("https://github.com/") or Path(rewritten).is_dir()  # a folder: the tests, as in app_session
-        say(direct, "the agents push over https, as the app",
-            "" if direct else f"your git config rewrites https://github.com/ to "
-            f"{rewritten}, so a push would leave with your own credentials and runs refuse to start: remove that `insteadOf`")
-    else:
-        say(None, "the agents act as you on GitHub", "`pulsar app` gives them an identity of their own, so GitHub itself "
-            f"refuses a builder that posts {REVIEW}")
+    # The agents' identity on GitHub: their own app
+    for ok, item, detail in app_checks(repo, url):
+        say(ok, item, detail)
+    owner, name = github_name(url)
+    with tempfile.TemporaryDirectory() as probe:  # where git would push, after insteadOf and pushInsteadOf
+        sh("git", "init", "-q", probe)
+        sh("git", "-C", probe, "remote", "add", "origin", f"https://github.com/{owner}/{name}.git")
+        rewritten = sh("git", "-C", probe, "remote", "get-url", "--push", "origin", check=False)
+    direct = rewritten.startswith("https://github.com/") or Path(rewritten).is_dir()  # a folder: the tests, as in app_session
+    say(direct, "the agents push over https, as the app",
+        "" if direct else f"your git config rewrites https://github.com/ to "
+        f"{rewritten}, so a push would leave with your own credentials and runs refuse to start: remove that `insteadOf`")
     say(None, "the login inside a session", "not tested here, because it costs a short session: `pulsar verify --login`")
-    problems = [] if has_app(repo) else token_problems(repo)
-    say(not problems, "token files", "; ".join(problems) if problems else "not read: the agents use their app" if has_app(repo)
-        else f"{token_files(repo, 'code')[0]} and role files are private")
-    own = has_app(repo) or token_file(repo, "review").is_file()
-    say(own, "a token for the reviewer alone",
-        "" if own else f"every role reads one token, and with it a builder can post {REVIEW}: "
-        "`pulsar tokens` gives the links and the steps")
-    for state in [] if has_app(repo) else token_states(repo, url):
-        faults, left = token_faults(state), days_left(state["ends"])
-        ends = f"ends on {state['ends']}" if state["ends"] else "never ends"
-        say(False if faults else None if left is not None and left <= 14 else True,
-            f"the token for {state['who']}", "; ".join(faults) or ends + ("; make a new one: `pulsar tokens`" if left is not None and left <= 14 else ""))
     # The files on the default branch
     base = base_clone(repo, url)
     try:
@@ -4589,42 +4355,41 @@ def cmd_doctor(args):
         say(bool(protection.get("required_pull_request_reviews") is not None or protection.get("required_status_checks")),
             f"{branch} takes changes through pull requests")
         say(bool((protection.get("enforce_admins") or {}).get("enabled")), f"protection of {branch} binds administrators too")
-    if has_app(repo):
-        # With an app, GitHub tells the agents from the owner: the collection branch takes the
-        # agents' work only through a reviewed pull request. Administrators stay free of it,
-        # because the runner brings the default branch in with the owner's login at each sync.
-        named = config.get("identity", {}).get("github_app", "")
-        try:
-            mine = app_identity(repo)
-            slug_now, app_id = mine["slug"], mine["id"]
-        except (AppError, KeyError, OSError):
-            slug_now, app_id = "", None
-        say(bool(named) and named == slug_now, "the owner's workflow knows the agents' app",
-            f"`[identity] github_app = \"{slug_now}\"`" if named == slug_now and named else
-            f"the default branch on GitHub has no `[identity] github_app = \"{slug_now or '<the app>'}\"` in "
-            ".skills/pulsar/config.toml yet. `/pulsar:init` writes it in a pull request, and this line passes once that "
-            "merges. Until then the workflow passes a pull request of the agents on a branch outside agents/pulsar/")
-        for target in sorted({r.get("target") for r in all_routines(repo) if collection(r.get("target") or "")} or {COLLECT}):
-            guard = protected(target)
-            say(*desk.lock_line(target, guard, writes))
-            if not guard and writes is False:
-                continue  # no session changes it, and the runner merges only what the reviewer approved
-            checks = (guard.get("required_status_checks") or {}) if isinstance(guard, dict) else {}
-            contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
-            say(REVIEW in contexts and isinstance(guard, dict) and guard.get("required_pull_request_reviews") is not None,
-                f"{target} takes the agents' work only through a reviewed pull request",
-                "" if REVIEW in contexts else f"protect it: a pull request and the status {REVIEW} required, administrators "
-                "not bound (`/pulsar:init` applies it after your yes)")
-            if REVIEW in contexts:
-                source, fix = review_source(guard), source_fix(full_name, target, guard, app_id)
-                good = f"{target} takes {REVIEW} from the agents' app"
-                if app_id is None:
-                    say(False, good, "the app's id could not be read, so this is not checked: run `pulsar app`")
-                elif source is None:
-                    say(None, good, f"it takes it from any source: merges work. To take it from app {app_id} alone, run: {fix}")
-                else:
-                    say(source == app_id, good, f"app {app_id}" if source == app_id else
-                        f"it takes it from app {source}, and the agents' app is {app_id}: GitHub refuses every merge (HTTP 405). Run: {fix}")
+    # GitHub tells the agents from the owner: the collection branch takes the
+    # agents' work only through a reviewed pull request. Administrators stay free of it,
+    # because the runner brings the default branch in with the owner's login at each sync.
+    named = config.get("identity", {}).get("github_app", "")
+    try:
+        mine = app_identity(repo)
+        slug_now, app_id = mine["slug"], mine["id"]
+    except (AppError, KeyError, OSError):
+        slug_now, app_id = "", None
+    say(bool(named) and named == slug_now, "the owner's workflow knows the agents' app",
+        f"`[identity] github_app = \"{slug_now}\"`" if named == slug_now and named else
+        f"the default branch on GitHub has no `[identity] github_app = \"{slug_now or '<the app>'}\"` in "
+        ".skills/pulsar/config.toml yet. `/pulsar:init` writes it in a pull request, and this line passes once that "
+        "merges. Until then the workflow passes a pull request of the agents on a branch outside agents/pulsar/")
+    for target in sorted({r.get("target") for r in all_routines(repo) if collection(r.get("target") or "")} or {COLLECT}):
+        guard = protected(target)
+        say(*desk.lock_line(target, guard, writes))
+        if not guard and writes is False:
+            continue  # no session changes it, and the runner merges only what the reviewer approved
+        checks = (guard.get("required_status_checks") or {}) if isinstance(guard, dict) else {}
+        contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
+        say(REVIEW in contexts and isinstance(guard, dict) and guard.get("required_pull_request_reviews") is not None,
+            f"{target} takes the agents' work only through a reviewed pull request",
+            "" if REVIEW in contexts else f"protect it: a pull request and the status {REVIEW} required, administrators "
+            "not bound (`/pulsar:init` applies it after your yes)")
+        if REVIEW in contexts:
+            source, fix = review_source(guard), source_fix(full_name, target, guard, app_id)
+            good = f"{target} takes {REVIEW} from the agents' app"
+            if app_id is None:
+                say(False, good, "the app's id could not be read, so this is not checked: run `pulsar app`")
+            elif source is None:
+                say(None, good, f"it takes it from any source: merges work. To take it from app {app_id} alone, run: {fix}")
+            else:
+                say(source == app_id, good, f"app {app_id}" if source == app_id else
+                    f"it takes it from app {source}, and the agents' app is {app_id}: GitHub refuses every merge (HTTP 405). Run: {fix}")
     scope = config.get("review", {}).get("scope")
     workflow = read_at_default(base, ".github/workflows/pulsar-owner.yml")
     if scope == "all" or (scope is None and not workflow):
@@ -4671,16 +4436,12 @@ def login_test(repo, url, work, config, agent):
     Returns (ok, item, detail) lines."""
     owner, name = github_name(url)
     routine = {"id": "verify", "repo": repo, "url": url, "agent": "verify", "can": "code", "harness": agent.id}
-    env, end = session_env(routine), lambda: None
-    policy, identity = session_policy(config, work, agent), None
+    env, end, policy = session_env(routine), lambda: None, session_policy(config, work, agent)
+    if not policy.sandbox:
+        return [(False, "the login works inside a session", "the agents' GitHub App needs `[sandbox] bash_sandbox = true`")]
     try:
-        if has_app(repo):
-            if not policy.sandbox:
-                return [(False, "the login works inside a session", "the agents' GitHub App needs `[sandbox] bash_sandbox = true`")]
-            identity, end = app_session(repo, url, "code", work, env)
-        else:
-            sh("git", "-C", str(work), "remote", "set-url", "origin", url)
-        env["PULSAR_SESSION"] = str(write_session(work, routine, config, "verify", identity["login"] if identity else ""))
+        identity, end = app_session(repo, url, "code", work, env)
+        env["PULSAR_SESSION"] = str(write_session(work, routine, config, "verify", identity["login"]))
         scratch = work / SCRATCH
         scratch.mkdir(exist_ok=True)
         results = scratch / "login.txt"
@@ -4689,10 +4450,10 @@ def login_test(repo, url, work, config, agent):
                  ("`gh` reads the pull requests", f"gh api 'repos/{owner}/{name}/pulls?per_page=1' --silent"),
                  ("`git` reads the repository", "git ls-remote origin HEAD"),
                  ("the runner pushes a work branch (a dry run)", f"{shlex.quote(str(ME))} push --dry-run {PREFIX}verify/login"),
-                 ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(ME))} pulls")]
-        if has_app(repo):  # a branch at a commit that does not exist: 403 comes before that is seen
-            steps.append(("GitHub refuses code from the session itself", f"gh api -X POST repos/{owner}/{name}/git/refs -f ref=refs/heads/{PREFIX}verify/login "
-                          f"-f sha={'0' * 40} 2>&1 | grep -E '403|not accessible' || {{ echo 'GitHub did not refuse it'; false; }}"))
+                 ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(ME))} pulls"),
+                 # a branch at a commit that does not exist: 403 comes before that is seen
+                 ("GitHub refuses code from the session itself", f"gh api -X POST repos/{owner}/{name}/git/refs -f ref=refs/heads/{PREFIX}verify/login "
+                  f"-f sha={'0' * 40} 2>&1 | grep -E '403|not accessible' || {{ echo 'GitHub did not refuse it'; false; }}")]
         from pulsar_core import desk
         (scratch / "login.sh").write_text("".join(
             f"if said=$({command} 2>&1); then echo {shlex.quote('pass|' + item + '|')}; else echo {shlex.quote('FAIL|' + item + '|')}"
@@ -4843,9 +4604,6 @@ def main():
     p.add_argument("--json", action="store_true", help="for another program: what the control page reads")
     p.add_argument("--details", action="store_true", help="with --json: also what is installed, its version, and what was not checked")
     p.add_argument("--repo", default=""); p.set_defaults(fn=cmd_available)
-    p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default="")
-    p.add_argument("--save", choices=sorted(TOKEN_KINDS), help="write a token file from hidden input, in your own terminal")
-    p.set_defaults(fn=cmd_tokens)
     p = sub.add_parser("app"); p.add_argument("repo", nargs="?", default="")
     p.add_argument("--by-hand", action="store_true", help="show the steps that make the app in the browser alone")
     p.add_argument("--save", action="store_true", help="after --by-hand: store the app's Client ID and key, in your own terminal")

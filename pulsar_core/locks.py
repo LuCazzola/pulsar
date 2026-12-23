@@ -75,7 +75,7 @@ class Locks:
         self.mine, self.lost, self.signed = {}, set(), time.time()  # {name: the sign as it was given last}
 
     def hands(self):
-        return Hands(self.routine, core.STATE / "repos" / self.repo / "base")
+        return Hands(self.routine)
 
     def held(self, hands):
         """{name: the computer} of what others work on now."""

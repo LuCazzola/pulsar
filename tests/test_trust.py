@@ -266,12 +266,11 @@ class Forks(Fake):
         self.assertEqual(kind(pull(1, BOT, ref="feature"), policy), "stray")
         self.assertEqual(kind(pull(1, OWNER, ref="agents/pulsar/main"), policy), "collection")
         self.assertEqual(kind(pull(1, MALLORY, ref="agents/pulsar/main", repo=77), policy), "fork")
-        self.assertEqual(kind(pull(1, OWNER), {}), "agent", "without an app, by the branch")
-        self.assertEqual(kind(pull(1, MALLORY, repo=77), {}), "fork")
+        self.assertEqual(kind(pull(1, BOT), {}), "person", "without an app, nobody's is an agent's")
 
     def test_a_forks_code_is_never_fetched(self):
         self.refuses("comes from a fork", "gh pr checkout 10", "git fetch origin pull/10/head:pr", "git fetch origin refs/pull/10/merge")
-        self.session(can="review", scope="all", app="")
+        self.session(can="review", scope="all")
         self.refuses("comes from a fork", "gh pr checkout 10")
 
     def test_an_agents_pull_request_passes(self):
@@ -540,23 +539,6 @@ class Session(Fake):
             self.assertIn(why, self.body(text.format(line)))
         for line in (PERSON, "- **For the person:** The list opens faster", "for the person: Search and/or filter in 1.5 s, not 4."):
             self.assertEqual(self.body(text.format(line)), "")
-
-    def test_without_an_app_a_comment_needs_the_header_line(self):
-        say = "gh api repos/acme/demo/issues/5/comments -f body='{}'"
-        self.passes(say.format("done"))
-        self.session(app="")
-        self.refuses("pulsar record", say.format("done"), "gh issue comment 5 --body done")
-        self.passes(say.format("**builder** · now · 01:00 done"))
-        # A header line somewhere in the command is not at the start of the comment, where `is_record` looks.
-        late = "Yes, take the package. (**builder** · said so)"
-        (self.work / "late.md").write_text(late)
-        (self.work / "late.json").write_text(json.dumps({"body": late}))
-        (self.work / "good.json").write_text(json.dumps({"body": "**builder** · now · 01:00 done"}))
-        post = "gh api repos/acme/demo/issues/5/comments"
-        self.refuses("pulsar record", say.format(late), f"{post} -F body=@late.md", f"{post} --input late.json", f"{post} --input gone.json",
-                     f"gh issue comment 5 --body '{late}'", "gh issue comment 5 -F late.md", f"echo '**builder** · x' && {say.format('yes')}",
-                     f"{post} -f 'title=**builder** · x' -f body=yes")
-        self.passes(f"{post} --input good.json", "gh pr comment 5 --body '**builder** · now · 01:00 done'")
 
     def test_no_report_while_a_task_has_no_record(self):
         report = lambda: self.ask("cat > .pulsar-run/report.md <<'EOF'\nMerged #4.\nEOF")  # noqa: E731
@@ -1199,16 +1181,12 @@ class Merges(Installed):
         record = sorted((Path(self.env["PULSAR_HOME"]) / "runs/demo-nightly").glob("*/meta.json"))[-1]
         self.assertIn("merge: #9 merged", record.read_text())
 
-    def test_without_an_app_the_approval_is_the_owners_account(self):
+    def test_without_an_app_nothing_merges(self):
         (Path(self.env["PULSAR_CONFIG"]) / "demo.app.pem").unlink()
         self.config("")
-        self.approved(pull(9, OWNER), creator=OWNER)
-        self.assertTrue(self.merged()[0])
-        (self.fake / "log").write_text("")
-        self.approved(pull(9, OWNER), creator=MALLORY)
-        self.assertFalse(self.merged()[0])
-        self.approved(pull(9, MALLORY, repo=77), creator=OWNER)
-        self.assertFalse(self.merged()[0])
+        for one, creator in ((pull(9, OWNER), OWNER), (pull(9, BOT), BOT)):
+            self.approved(one, creator=creator)
+            self.assertFalse(self.merged()[0])
 
 
 class Doctor(Installed):

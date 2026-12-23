@@ -42,8 +42,6 @@ The agents act as `<app>[bot]`, so GitHub itself refuses a builder that approves
 - Nothing else is needed on GitHub: no webhook and no client secret.
 - `pulsar app --by-hand` prints the long way, for the browser alone.
 
-A user who wants no app answers `{"identity": "tokens"}`, and `pulsar tokens` shows the steps for two personal tokens. With them only the guard, not GitHub, keeps a builder from its own approval.
-
 ## Update
 
 For a repository where pulsar is already installed. Nothing is replaced without a yes, and a file the user changed is never overwritten unseen. The agents keep their timers during the update; pause them first (`pulsar pause`) when a run could start in the middle, and resume at the end.
