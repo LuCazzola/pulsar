@@ -14,7 +14,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
-| Your yes on each computer | A changed setup command, sandbox, guard, role, app or list of trusted people that somebody else merged. Nothing starts there until you run `pulsar accept`. The same holds for the budget, the limits, the merge and review rules, and the rounds of a constellation. |
+| Your yes on each computer | A changed setup command, sandbox, guard, role, app or list of trusted people that somebody else merged. Nothing starts there until you run `pulsar accept`. The same holds for the budget, the limits, the merge and review rules, and each constellation: its agents, times and rounds. |
 | Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
 
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
@@ -22,7 +22,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 - A verdict of the reviewer counts only for a commit that the reviewer's own command named by its whole number.
 - That pause ends in a terminal only, with `pulsar resume`. The page and an agent cannot end it.
 - When GitHub names another default branch than this computer knows, nothing merges and nothing starts. `pulsar accept` asks you.
-- A pause and a spent budget hold everything that costs or writes: runs, single agents, interviews, merges and statuses. A session that told no cost counts at the highest cost of its agent in 14 days.
+- A pause and a spent budget hold everything that costs: runs, single agents and interviews. A pause also holds the merges and statuses of a session that runs now. A spent budget does not. `pulsar review`, which you start yourself, works in your own pause and merges nothing. A session that told no cost counts at the highest cost of its agent in 14 days.
 - A session signs its commits as the agents' app. The runner refuses to push one that names somebody else, unless GitHub has that commit already.
 - Each commit and each comment of a session names the agent, the constellation, the day, the run and the round.
 
@@ -50,13 +50,15 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 
 Whoever can merge into your default branch changes what runs on your computer. `[environment] setup` runs before the sessions, and with `setup_sandbox = false` it has your whole computer. A repository's own hooks run outside the sandbox.
 
-- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, what each agent may do, the guard, and the files that name programs, such as `.claude/settings.json`.
+- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, what each agent may do, the guard, and the files that name programs, such as `.claude/settings.json`, also in lower folders.
+- None of these may be a link: you would read the link, and not what it leads to. The setup, `pulsar verify` and each start refuse it.
 - When they change, it asks GitHub who pushed or merged. If it was the account of this computer's own `gh` login, it takes the change and tells you in one line.
 - In each other case nothing starts. The run history and the page say why. `pulsar accept` shows the difference and asks you, in a terminal only.
 - No answer from GitHub counts as "not you".
 - Who is trusted comes from the settings that you accepted, not from the newest merge.
 - The settings may open no folder with keys, tools or start-up files. Then nothing starts, also after your yes.
-- The owner's workflow posts `pulsar/review` for the owner alone. In an organization it does so for `[trust] control`. Everybody else's pull request waits for `pulsar approve`, or for the reviewer with `[review] scope = "all"`.
+- The owner's workflow posts `pulsar/review` for the owner alone. In an organization it does so for `[trust] control`. Everybody else's pull request waits for `pulsar approve`, or for the reviewer with `[review] scope = "all"`. It posts none for a pull request into another branch than the default one.
+- That holds the agents, not a teammate. A person who can push can post the status too, or run `pulsar approve`. Only a second approval that GitHub asks for holds a person.
 - While your computer accepted nothing of a repository yet, `pulsar setup` shows all that lies there and decides what runs here: settings, hooks, agents. A guard that is not pulsar's own stops the setup. Pulsar never runs the repository's guard to test it.
 - With two or more people who can push, let GitHub ask for one approval, and drop it at a new commit. `pulsar setup` offers that, and `pulsar doctor` tells you when it is missing.
 
@@ -66,7 +68,7 @@ This does not cover the files that your setup command starts, such as a `Makefil
 
 - `install.sh` takes the newest release tag. When the release has a digest file, it checks the files against it.
 - The plan of `pulsar setup` shows the SHA-256 of the runner that it installs. Your yes is for that runner only.
-- The runner comes from the marketplace `lucazzola` and from no other plugin of that name.
+- The runner comes from the marketplace `lucazzola`, and only when your coding agent took that from GitHub's `LuCazzola/skills` or from a folder of this computer. Who can write the coding agent's own files can get past this.
 - An update of the plugin itself comes through your coding agent, from the repository of the plugin. Who can write there can change what runs on your computer. The digest file is in the same place as the release, so it does not stop such a person.
 
 ## What this does not cover
@@ -74,6 +76,7 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - **Folders outside your home folder**, such as `/mnt` and `/var/log`, are readable when your user can read them. Add them to `[sandbox] deny_read`.
 - **`setup_sandbox = false`** gives the setup, and each package it installs, your whole computer.
 - **A hook script that starts another file.** Pulsar reads each hook line, and lets it pass only when every path in it lies in a folder that agents cannot change. What it cannot read, it refuses. It does not follow what the script itself starts.
+- **What Claude Code will load in a later version.** Pulsar checks the hooks of each `.claude` folder of the repository, also in lower folders. A new place for hooks would need a new check.
 - **A line in `[sandbox] allow_hooks`** runs as it is, outside the sandbox. An agent may be able to change what it starts.
 - **Your own `CLAUDE.md` and plugins** for the coding agent are loaded into each session too. A private note there can reach an agent that writes in public.
 - **`curl` and other programs** can read any page of the hosts in `allowed_domains`, also a stranger's issue. The guard refuses the plain forms, and a script gets past it.
@@ -112,6 +115,7 @@ GitHub names you as the sender, so the runner cannot tell the thief from you. Th
 - Read parts of your project. An interview for a milestone reads the whole repository, and its questions and its draft go to the page. The limits below make this slow. They do not stop it.
 - Answer the agents in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
 - Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents, change models and times. A pause that the runner made itself stays.
+- Send more than 1000 valid requests, and so push the oldest ones out of your computer's own list. Files that are no request push nothing out.
 - Remove a constellation from a computer, or make one from the agents that the repository has. A new agent, or what an agent may do, needs a pull request.
 
 The token opens no other repository, so the thief cannot fetch or change code with it. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
@@ -127,7 +131,7 @@ What limits an interview:
 
 What the page says under your name on GitHub calls nobody. Each `@name` and each `/command` in it is broken, so a bot that obeys you does not obey the page.
 
-**How you see it.** The page lists the last requests under "Work", with their times. It marks each one that this device did not send. Your other devices are marked too. Your computer keeps its own list, which the thief cannot change: `pulsar status` shows its last lines.
+**How you see it.** The page lists the last requests under "Work", with their times. It marks each one that this device did not send. Your other devices are marked too. When somebody puts another request in the place of yours, the page says that yours was not done. Your computer keeps its own list of the last 1000, and no request deletes a line of it: `pulsar status` shows its last lines. It also tells you, on the page, about files that it refused unread.
 
 Delete the token on [GitHub](https://github.com/settings/personal-access-tokens), then run `pulsar pause`. Look through the list of requests, and undo each one that is not yours.
 

@@ -121,7 +121,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
-| `pulsar review <pr>` | Reviews one pull request now, also during a pause |
+| `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
 | `pulsar approve <pr>` | Your own approval, with no review |
 | `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |
 | `pulsar page` | Connects this computer with the [control page](docs/control-page.md) |
@@ -152,7 +152,7 @@ Change them like code, through a pull request. Agents cannot. The two exceptions
 - `[sandbox] allowed_domains`: the only hosts that a session can reach. It has no other way to the web.
 - `[protect] paths`: files that only you change.
 - `[trust] people`: other people whose issues and answers count. `[trust] control`: those who also drive pulsar from their own page.
-- `[budget] daily_usd`, `run_usd`: past either, no new session starts, also no interview and no single agent.
+- `[budget] daily_usd`, `run_usd`: past either, no new session starts, also no interview and no single agent. The short sessions of `pulsar verify` do not count.
 
 **Cost.** By default, every agent runs on Opus 5.5 at high effort. That is not cheap. Set `[budget]`
 before the first night, or a smaller model.
@@ -193,6 +193,21 @@ before the first night, or a smaller model.
 Update the plugin (`claude plugin update pulsar@lucazzola`), then run `/pulsar:init` in the repo. It shows
 what changed, and replaces only what you accept. Then run `pulsar install` on each other computer: one
 with an older runner stops at its next start, and says so.
+
+## How to uninstall
+
+Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
+
+1. `pulsar page --off`, then delete the page's token on [GitHub](https://github.com/settings/personal-access-tokens).
+2. The timers: `cd ~/.config/systemd/user && systemctl --user disable --now pulsar-*.timer`, then delete the files `pulsar-*` there.
+3. The agents' GitHub App: on GitHub, "Settings", "Developer settings", "GitHub Apps". Delete it there. Its key then opens nothing.
+4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the runner, the run records,
+   the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
+5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
+6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md` and
+   `.claude/settings.json`. Take the status `pulsar/review` out of the branch protection, else no pull request merges.
+
+For one repository of several, delete only the files and timers with its name, and take it out of the app.
 
 ## Requirements
 

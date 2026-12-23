@@ -77,7 +77,7 @@ The page sets no cookies and tracks nobody. It keeps three things in the browser
 |---|---|---|
 | `pulsar.box` | the sign-in, encrypted | you forget the device, or ten wrong passwords |
 | `pulsar.tries` | the count of wrong passwords | the right password |
-| `pulsar.kept` | your answers that wait, your drafts, the project you chose and the ids of your last requests, encrypted | you forget the device |
+| `pulsar.kept` | your answers that wait, your drafts, the project you chose and the ids and hashes of your last requests, encrypted | you forget the device |
 
 "Forget this device" deletes all of them. GitHub delivers the page, so its [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) holds for what GitHub sees, such as your internet address.
 
@@ -89,7 +89,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 
 | | |
 |---|---|
-| You answer a question | A tap selects, and "Confirm" sends at once. |
+| You answer a question | A tap selects, and "Confirm" sends at once. The answer names the question as you saw it. When that changed since, the computer refuses it, and you read it again. |
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
 | You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
 | There is no connection | The request waits, and goes out by itself when the connection is back. A switch shows what is true, and what it waits for. |

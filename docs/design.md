@@ -41,7 +41,7 @@ The last three versions stay. A session keeps the version that it started with. 
 
 - GitHub's activity list is followed back from the last commit to the accepted one, by the account's id. A gap, a fault or another account means no.
 - The yes to a plan counts for the settings in it, and for all that lies in the repository already: `consent.shown` puts it into the plan, whatever the repository says of itself. `foreign_guard` stops a setup before that.
-- `pulsar_core/hooks.py` is the one judge of a hook. It is a list of what passes, not of what is bad: a line that it cannot read is refused. After the setup's merge, the gate `settings` compares the merge with what the setup wrote.
+- `pulsar_core/hooks.py` is the one judge of a hook, for a run, `pulsar verify` and `pulsar doctor`. `consent.refuse_links` is the one rule about links at such a place. The hook judge is a list of what passes, not of what is bad: a line that it cannot read is refused. After the setup's merge, the gate `settings` compares the merge with what the setup wrote.
 - An install from before 0.3.17 takes the settings that it finds, once.
 - `pulsar_core/places.py` is the one check of what `[sandbox]` may open. Setup, sync, the session's policy and doctor use it.
 

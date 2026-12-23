@@ -75,6 +75,16 @@ A security release. The whole plugin was audited, and each problem found was fix
 - `pulsar verify` could write through a link in the last commit.
 - The setup could change the root `CLAUDE.md`. It cannot change an instruction file that git has.
 - The old text of a milestone is kept on your computer when the page or a session changes it.
+- A link in place of `.claude` or of pulsar's files hid hooks from the plan. The setup, `pulsar verify` and each start refuse it now.
+- `pulsar verify` ran settings that this computer did not accept. It asks you, and runs nothing without a terminal.
+- The times, models and agents of a constellation could change with no question. They count as settings now. What you change on the page or with `pulsar set` needs no second yes.
+- The owner's workflow passed a pull request into any branch. It passes those into the default branch only.
+- The yes of the setup in Claude Code could cover other commands in the same line. It counts for one command alone.
+- Somebody with the page's token could put another request in the place of yours. The page notices it, by a hash.
+- Many broken requests could push real ones out of the lists. They cannot.
+- An answer could go to a question that changed after you read it. It is refused.
+- `pulsar review` could not post its verdict in a pause. It can now, and merges nothing.
+- A full disk at the end of a session skipped the end of its login. It does not.
 
 **New**
 
@@ -87,6 +97,8 @@ A security release. The whole plugin was audited, and each problem found was fix
 - Once a day, the live page is compared with the installed one.
 - `pulsar verify --login` also tests four limits of the sandbox in a real session.
 - New repositories start with `deny_read = ["~"]`.
+- `pulsar doctor` says when the repository's pulsar files are of an older version.
+- README: how to uninstall.
 
 ## 0.3.16 (2026-12-23)
 
