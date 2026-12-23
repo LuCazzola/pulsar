@@ -55,7 +55,8 @@ NAME, ISSUE = matching(r"[a-z0-9][a-z0-9-]{0,80}"), number(1, 10**9)
 TALK = matching(UUID.pattern)
 AGENT_SET = {"harness": NAME, "model": matching(r"[A-Za-z0-9][\w.:/\[\]-]{0,80}"), "effort": matching(r"[a-z]{1,12}"),
              "method": matching(r"[A-Za-z0-9][\w-]{0,60}"), "max_minutes": number(5, 24 * 60), "max_tasks": number(1, 100)}
-CONSTELLATION_SET = {"on": lambda v: type(v) is bool, "schedule": lambda v: isinstance(v, str) and bool(re.fullmatch(r"([\w*][\w*:,.~/ -]{0,79})?", v))}
+SCHEDULE = matching(r"([\w*][\w*:,.~/ -]{0,79})?")
+CONSTELLATION_SET = {"on": lambda v: type(v) is bool, "schedule": SCHEDULE}
 SET = {**AGENT_SET, **CONSTELLATION_SET}
 SHAPES = {
     "pause": {}, "resume": {},
@@ -64,6 +65,9 @@ SHAPES = {
     "run-once": {"constellation": NAME},
     "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in core.ORDERS or ISSUE(v)},
     "stop": {"constellation": NAME},
+    "constellation-add": {"constellation": matching(r"[a-z0-9][a-z0-9-]{0,39}"), "does": text(200, 0), "schedule": SCHEDULE,
+                          "agents": lambda v: isinstance(v, list) and 0 < len(v) <= 12 and all(map(NAME, v)) and len(set(v)) == len(v)},
+    "constellation-remove": {"constellation": NAME}, "constellation-back": {"constellation": NAME},
     "rank": {"order": lambda v: isinstance(v, list) and 0 < len(v) <= 100 and all(isinstance(g, list) and g and all(map(ISSUE, g)) for g in v)
              and len(all_ := [n for g in v for n in g]) == len(set(all_))},
     "milestone-close": {"number": ISSUE},
@@ -277,6 +281,18 @@ class Actions:
         if not core.stop_constellation(self.constellation(given["constellation"])):
             raise No(f"{given['constellation']} does not run now.")
         return f"{given['constellation']} stops after its present session."
+
+    def constellation_add(self, given):
+        core.change_constellations(self.repo, "add", given["constellation"], given["agents"], given["does"].strip(), given["schedule"])
+        return f"{given['constellation']} is there, on this computer."
+
+    def constellation_remove(self, given):
+        core.change_constellations(self.repo, "remove", given["constellation"])
+        return f"{given['constellation']} is removed on this computer."
+
+    def constellation_back(self, given):
+        core.change_constellations(self.repo, "back", given["constellation"])
+        return f"{given['constellation']} is back."
 
     def rank(self, given):
         core.set_ranks(self.base(), given["order"])

@@ -1,6 +1,6 @@
 ---
 name: constellation
-description: Add, change or remove a pulsar constellation, one of its agents, or a builder method in this repository.
+description: Add, change or remove a pulsar constellation or a builder method in this repository.
 argument-hint: "[add|edit|remove] [name]"
 disable-model-invocation: true
 ---
@@ -10,6 +10,8 @@ What you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING
 Request: $ARGUMENTS
 
 A **constellation** is a set of agents that run one after another, in a fixed order. It runs on a schedule, or pass after pass with `/pulsar:restless`. An agent runs only as a member of one.
+
+**For this computer only**, no file changes: `~/.local/share/pulsar/bin/pulsar constellation add <name> <agent> <agent> --schedule "<expression>"`, `remove <name>`, or `back <name>`. The control page does the same. The rest of this text is for a constellation that every computer gets. A new kind of agent is `/pulsar:agent`.
 
 Use the existing files as the model for tone and length. When an edit is refused, `pulsar set questions` is on: tell the user to turn it off with `pulsar set questions off`, and stop.
 
@@ -24,13 +26,6 @@ Use the existing files as the model for tone and length. When an edit is refused
 - `target`: the collection branch its pull requests merge into, `agents/pulsar/main` when left out. A release line gets its own, such as `agents/pulsar/release-1.1`: the runner makes it. A target outside `agents/pulsar/` must exist already.
 
 Ready-made ones are in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/constellations/`.
-
-## Agent: `.skills/pulsar/agents/<name>.md`
-
-- `name`: lower-case, one word.
-- `can`: `code` (branches and pull requests), `review` (decides pull requests) or `plan` (issues and labels). Pick the narrowest that covers the job.
-- `max_minutes`, `max_tasks`: the session's budget. Optional: `model`, `effort`, and `method`, the name of a file in `.skills/pulsar/methods/`.
-- Body: what it takes first, what one task is, and when a task is done. Leave the shared rules in `.skills/pulsar/PROTOCOL.md`.
 
 ## Method: `.skills/pulsar/methods/<name>.md`
 

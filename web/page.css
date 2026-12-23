@@ -100,6 +100,9 @@ body:has(.stars,.report,.work .hd){background:#dbe2f7;--dim:#444b73}
 
 /* A constellation has its own piece of the night sky on top. */
 .stars{padding-top:20px}
+.stars .hd{max-width:var(--col);margin:0 auto 14px}.act .end{margin-left:auto;color:#a3231c}
+.back-in{max-width:var(--col);margin:0 auto 12px;padding:0 4px}
+.stars .back{max-width:var(--col);margin:auto}.stars .back a{padding-top:0}.make .pick{max-width:none}.make .low>*+*{margin-top:14px}
 .pc{max-width:var(--col);margin:28px auto 14px;padding:0 4px;display:flex;gap:12px;align-items:center}.pc>div{flex:1}.pc h2{font-size:22px}.pc small{display:block;color:var(--dim)}
 .pc:first-child{margin-top:0}
 .map{max-width:var(--col);scroll-margin-top:76px}

@@ -174,7 +174,7 @@ class Out(Bridge):
                                                                                                   "cost_usd": 3.5}]}))
         self.look()
         state = self.state()
-        self.assertEqual(set(state), {"v", "written", "repo", "runner", "paused", "available", "asks", "constellations", "milestones", "tasks", "merged", "runs",
+        self.assertEqual(set(state), {"v", "written", "repo", "runner", "paused", "available", "asks", "constellations", "crew", "removed", "milestones", "tasks", "merged", "runs",
                                       "report", "talks", "results", "computers", "troubles"})
         self.assertEqual([(set(c), c["serves"], c["seen"]) for c in state["computers"]], [({"id", "name", "serves", "seen"}, True, state["written"])])
         self.assertEqual((state["v"], state["repo"], state["paused"], state["runner"]), (1, FULL, False, self.pulsar.VERSION))
@@ -288,6 +288,7 @@ class In(Bridge):
                          ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
                          ("restless", {"constellation": "nightly", "until": "2026-12-24T07:00:00.000Z", "prefer": None}), ("stop", {"constellation": "nightly"}),
+                         ("constellation-add", {"constellation": "mine", "does": "", "agents": ["builder"], "schedule": ""}), ("constellation-remove", {"constellation": "nightly"}), ("constellation-back", {"constellation": "nightly"}),
                          ("milestone-due", {"number": 3, "due": "2099-01-01"}), ("talk-start", dict(talk, about="new", wish="x")),
                          ("talk-answer", dict(talk, count=1, value="x")), ("talk-create", talk), ("talk-cancel", talk)):
             with self.subTest(do):
@@ -418,6 +419,57 @@ class In(Bridge):
         self.refused("calendar", "set", constellation="nightly", agent=None, key="schedule", value="soon")
         self.refused("no constellation", "set", constellation="other", agent=None, key="on", value=True)
         self.addCleanup(self.pulsar.local_file("demo").unlink, True)
+
+    def test_constellations_come_and_go_on_this_computer(self):
+        self.addCleanup(self.pulsar.local_file("demo").unlink, True)
+        self.look()
+        names = lambda: [c["id"] for c in self.state()["constellations"]]  # noqa: E731
+        add = lambda name, *agents, schedule="": dict(constellation=name, does="", agents=list(agents), schedule=schedule)  # noqa: E731
+        self.assertEqual([(a["id"], a["can"], a["does"]) for a in self.state()["crew"]], [("builder", "code", "Build."), ("planner", "plan", "Plan.")])
+        self.done("constellation-add", **add("mine", "builder", "planner", schedule="*-*-* 05:00:00"))
+        mine = next(c for c in self.state()["constellations"] if c["id"] == "mine")
+        self.assertEqual((mine["own"], mine["schedule"], mine["by_hand"], [a["id"] for a in mine["agents"]]), (True, "*-*-* 05:00:00", False, ["builder", "planner"]))
+        self.done("set", constellation="mine", agent="builder", key="model", value="haiku")
+        self.done("set", constellation="mine", agent=None, key="on", value=False)
+        for name, agents, word in (("mine", ["builder"], "taken"), ("builder", ["planner"], "taken"), ("nightly", ["planner"], "taken"), ("other", ["ghost"], "no agent 'ghost'")):
+            self.refused(word, "constellation-add", **add(name, *agents))
+        before = self.pulsar.local_file("demo").read_text()
+        self.refused("calendar", "constellation-add", **add("other", "builder", schedule="soon"))
+        self.assertEqual(self.pulsar.local_file("demo").read_text(), before, "a refused one leaves nothing")
+        self.done("constellation-remove", constellation="mine")
+        self.assertNotIn("mine", self.pulsar.local_file("demo").read_text(), "one of this computer goes with its settings")
+        self.assertEqual((names(), self.state()["removed"]), (["nightly"], []))
+        self.done("constellation-remove", constellation="nightly")
+        self.assertEqual((names(), self.state()["removed"]), ([], ["nightly"]))
+        self.assertEqual(self.pulsar.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
+        self.assertFalse(self.pulsar.routine_path("demo-nightly").exists(), "a sync does not bring it back")
+        self.refused("bring it back", "constellation-add", **add("nightly", "builder"))
+        self.done("constellation-back", constellation="nightly")
+        self.assertEqual((names(), self.state()["removed"]), (["nightly"], []))
+        self.refused("was not removed", "constellation-back", constellation="nightly")
+        self.patch(self.pulsar, "active_now", lambda routine: {"agent": "builder"})
+        self.refused("runs now", "constellation-remove", constellation="nightly")
+
+    def test_an_agent_that_the_repository_lost_leaves_the_rest_in_order(self):
+        self.addCleanup(self.pulsar.local_file("demo").unlink, True)
+        self.look()
+        self.pulsar.local_file("demo").write_text('[constellations.mine]\norder = ["ghost"]\n')
+        self.assertEqual(self.pulsar.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
+        self.assertFalse(self.pulsar.routine_path("demo-mine").exists())
+        self.done("constellation-remove", constellation="mine")
+
+    def test_the_file_of_a_new_agent(self):
+        folder = self.checkout / ".skills/pulsar/agents"
+        good = "---\nname: tester\ncan: code\nmodel: opus\neffort: high\nmax_minutes: 60\nmax_tasks: 2\n---\nYou write the tests that are missing.\n\n" + "Take one module at a time. " * 8
+        for text, word in ((good, ""), (good.replace("can: code", "can: all"), "`can` is one of"), (good.replace("name: tester", "name: Tester"), "`name`"), (good.replace("60", "long"), "`max_minutes`"),
+                           (good.replace("model: opus\n", ""), "`model` is missing"), (good.replace("effort: high", "effort: high\nmethod: none"), "no method 'none'"), (good.replace("You write", "Write"), "starts with its job"),
+                           (good.replace("effort: high", "effort: high\ntools: all"), "`tools` is no setting"), (good.split("Take")[0], "what it takes first")):
+            (folder / "tester.md").write_text(text)
+            found = self.pulsar.agent_problems(folder / "tester.md")
+            self.assertEqual(len(found), 1 if word else 0, found)
+            self.assertIn(word, "".join(found))
+        for name in ("planner", "builder", "reviewer", "gardener"):
+            self.assertEqual(self.pulsar.agent_problems(ROOT / f"templates/pulsar/agents/{name}.md"), [], name)
 
     def test_runs_start_apart_and_not_in_a_pause(self):
         self.look()

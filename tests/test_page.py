@@ -137,7 +137,7 @@ class GitHub:
 
 # The requests of the contract: the keys of each, and nothing else.
 KEYS = {"pause": "", "resume": "", "answer": "ask value", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
-        "stop": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
+        "stop": "constellation", "constellation-add": "constellation does agents schedule", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
 
 
 @functools.cache
@@ -1304,6 +1304,59 @@ class Steering(Case):
         page.wait("location.hash === '#stars' && document.activeElement.textContent === 'Nightly'")
 
 
+class Making(Case):
+    CREW = [{"id": "builder", "can": "code", "does": "Build."}, {"id": "reviewer", "can": "review", "does": "Decide."}, {"id": "planner", "can": "plan", "does": "Plan."}]
+
+    def test_a_new_constellation_from_the_agents_there_are(self):
+        page, github = self.signed(GitHub(me__app=state(crew=self.CREW, removed=["hotfix"])))
+        self.tab(page, "stars")
+        page.press("New")
+        page.says("A new constellation")
+        go = "[...document.querySelectorAll('.make button')].find(b => b.textContent === 'Create').disabled"
+        tap = lambda n: page.js(f"document.querySelectorAll('.make .pick button')[{n}].click()")  # noqa: E731
+        tap(2)
+        tap(0)
+        page.says("Nobody reviews here.")
+        self.assertTrue(page.js(go), "it has no name")
+        for name, words in (("Nightly", "This name is taken."), ("builder", "This name is taken."), ("Hotfix", "You removed one with this name.")):
+            page.js("document.querySelector('#name').value = ''")
+            page.type("#name", name)
+            page.says(words)
+            self.assertTrue(page.js(go))
+        tap(1)
+        page.wait("document.querySelectorAll('.make svg g[role]').length === 3")
+        self.assertFalse(page.js("document.body.textContent.includes('Nobody reviews here.')"))
+        page.js("document.querySelector('#name').value = ''")
+        page.type("#name", "Évening tests!")
+        page.pick(".make select", "Mon..Fri")
+        page.wait("!!document.querySelector('.make input[type=time]')")
+        page.pick(".make input[type=time]", "18:30")
+        page.press("Create")
+        page.says("Your computer makes it now")
+        self.assertEqual(self.sent(page, github), {"do": "constellation-add", "constellation": "evening-tests", "does": "", "agents": ["planner", "builder", "reviewer"], "schedule": "Mon..Fri *-*-* 18:30:00"})
+
+    def test_remove_asks_and_can_be_taken_back(self):
+        page, github = self.signed(GitHub(me__app=state(crew=self.CREW, removed=[])))
+        self.tab(page, "stars")
+        page.press("Remove Nightly")
+        page.says("You can bring it back")
+        self.assertEqual(github.requests, [], "nothing goes out before the yes")
+        page.press("Yes, remove it")
+        page.says("Nightly is removed here.")
+        self.assertEqual(self.sent(page, github), {"do": "constellation-remove", "constellation": "nightly"})
+        github.result(constellations=[], removed=["nightly"])
+        page.press("Bring back nightly")
+        self.assertEqual(self.sent(page, github, 2), {"do": "constellation-back", "constellation": "nightly"})
+
+    def test_no_button_while_it_runs_or_with_an_older_runner(self):
+        busy = {**state()["constellations"][0], "running": {"agent": "builder", "since": stamp(3), "does": "Writes.", "url": "", "restless_until": None, "stopping": False}}
+        for more in ({"crew": self.CREW, "constellations": [busy]}, {}):
+            page, _ = self.signed(GitHub(me__app=state(**more)))
+            self.tab(page, "stars")
+            self.assertFalse(page.js("[...document.querySelectorAll('main button')].some(b => b.textContent === 'Remove')"))
+            self.assertEqual(page.js("[...document.querySelectorAll('main button')].some(b => b.textContent === 'New')"), bool(more))
+
+
 class Ranking(Case):
     def shown(self, page):
         return page.js("[...document.querySelectorAll('.rank')].map(e => e.querySelector('.nr').textContent + e.querySelector('.open b').textContent).join()")
@@ -1520,7 +1573,7 @@ class Looks(Case):
     SCREENS = {
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
-        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "time": ("/?demo#stars", "Set time", ""), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
+        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "time": ("/?demo#stars", "Set time", ""), "remove": ("/?demo#stars", "Remove Weekly-upkeep", ""), "make": ("/?demo#stars/new", None, "setTimeout(() => [...document.querySelectorAll('.make .pick button')].slice(0, 3).forEach(b => b.click()))"), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
         "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""),
         "report": ("/?demo#report", None, ""), "report-lost": ("/?demo=lost#report", None, ""), "report-ask": ("/?demo#report", "Ask about it: The harbour view moves with the water", ""), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, ""),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),

@@ -49,6 +49,7 @@ GitHub names you as the sender, so the runner cannot tell the thief from you. Th
 - Read the state: titles of issues and pull requests, questions, costs.
 - Answer the agents in your name, and make milestones. The agents then work on what the thief wrote.
 - Start runs that use up your plan, pause the agents, change models and times.
+- Remove a constellation from a computer, or make one from the agents that the repository has. A new agent, or what an agent may do, needs a pull request.
 
 The thief cannot reach the code or another repository with that token, and no request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
 

@@ -51,12 +51,13 @@ export function read(raw) {
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
       const r = c.running;
-      return {id: str(c.id), does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
+      return {id: str(c.id), own: c.own === true, does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
         next: str(c.next), loop: strs(c.loop),
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
         running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: str(r.url), restless_until: str(r.restless_until), stopping: r.stopping === true} : null};
     }).filter(c => c.id),
+    crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
       done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: str(m.url)})),
     tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: str(t.url), by: str(t.by, 90)})),
@@ -80,7 +81,7 @@ export function join(parts, now = Date.now()) {
   const newest = parts.toSorted((a, b) => (Date.parse(b.state.written) || 0) - (Date.parse(a.state.written) || 0));
   const all = newest.filter((p, i) => !i || now - Date.parse(p.state.written) < GONE).sort((a, b) => a.at < b.at ? -1 : 1), top = newest[0].state;
   const many = f => all.flatMap(p => p.state[f].map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer}))), seen = new Set();
-  return {...top, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, paused: p.state.paused, agents: p.state.agents})),
+  return {...top, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, paused: p.state.paused, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -147,6 +148,11 @@ export function ahead(state, waiting) {
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
     if (b.do === 'restless' && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
+    if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,
+      timezone: '', next: '', loop: [], running: null, soon: 'Your computer makes it now',
+      agents: b.agents.map(id => ({id, harness: '', model: '', effort: '', method: '', methods: [], max_minutes: 0, max_tasks: 0}))});
+    if (b.do === 'constellation-remove') { s.constellations = s.constellations.filter(x => x !== c); if (here && c && !c.own) here.removed.push(c.id); }
+    if (b.do === 'constellation-back' && here) here.removed = here.removed.filter(x => x !== b.constellation);
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
     if (b.do === 'ask-about') s.report.flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
@@ -174,6 +180,9 @@ export function moved(ranked, m, by) {
   else if (groups[n + by]) { groups[n + by].push(m.number); groups.splice(n, 1); }
   return groups;
 }
+
+// What a person calls a constellation, as the name that the computer gives it.
+export const named = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '');
 
 // --- Times.
 export const DAYS = [['', 'Every day'], ['Mon..Fri', 'Weekdays'], ['Sun', 'Sundays']];

@@ -214,7 +214,7 @@ def constellations_of(repo, routines, github):
         steps = [core.in_constellation(step, routine["constellation"]) for step in core.members(routine)]
         when, zone = split_zone(routine.get("schedule"))
         out.append({
-            "id": name, "does": line_of(routine.get("description")), "on": bool(routine.get("enabled", True)), "by_hand": not routine.get("schedule"),
+            "id": name, "own": bool(routine.get("own")), "does": line_of(routine.get("description")), "on": bool(routine.get("enabled", True)), "by_hand": not routine.get("schedule"),
             "schedule": when, "timezone": zone or github.get("timezone", ""), "next": next_iso(routine),
             "rounds": routine.get("max_rounds") or 1, "loop": routine.get("loop") or [],
             "agents": [{"id": core.slug(s["agent"]), "harness": s.get("harness") or core.connectors.DEFAULT_AGENT, "model": s.get("model") or "", "effort": s.get("effort") or "",
@@ -222,6 +222,12 @@ def constellations_of(repo, routines, github):
                         "max_minutes": s.get("max_minutes"), "max_tasks": s.get("max_tasks")} for s in steps],
             "running": running_now(routine, steps, github.get("tasks", []))})
     return out
+
+
+def crew(routines):
+    """The agents that a new constellation can have. An agent's text starts with what it is for: "You keep …"."""
+    said = lambda text: (lambda t: t[:1].upper() + t[1:])(re.sub(r"^You (?!are )", "", line_of(text)))  # noqa: E731
+    return [{"id": core.slug(r["agent"]), "can": r.get("can") or "code", "does": said(r.get("about"))} for r in routines if r.get("agent")]
 
 
 EMPTY = {"asks": [], "milestones": [], "tasks": [], "merged": [], "methods": [], "work": [], "timezone": ""}
@@ -245,6 +251,7 @@ def build(repo, full, github, talks, bare=False):
     return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
             "computers": [{"id": here["id"], "name": here["name"], "serves": True}], "troubles": trouble.shown(repo, routines),
             "available": available(repo), "asks": [dict(a, media=show.medium(media, a["media"])) for a in github["asks"]],
-            "constellations": constellations_of(repo, routines, dict(github, tasks=[t for t in github["tasks"] if t.get("by", "") in ("", here["name"])])), "milestones": github["milestones"], "tasks": github["tasks"],
+            "constellations": constellations_of(repo, routines, dict(github, tasks=[t for t in github["tasks"] if t.get("by", "") in ("", here["name"])])), "crew": crew(routines), "removed": [] if bare else core.constellations_removed(repo),
+            "milestones": github["milestones"], "tasks": github["tasks"],
             "merged": github["merged"], "runs": runs_of(routines),
             "report": report.build(routines, github.get("work", []), media), "talks": talks, "results": load(folder(repo) / "results.json", [])}

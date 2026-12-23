@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts} from './github.js';
-import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, pull, read, request, settle, slot} from './logic.js';
+import {ahead, cap, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, pull, read, request, settle, slot, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -15,7 +15,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
   looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, order: null, sure: false, until: '', prefer: '', about: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, order: null, sure: false, made: null, gone: null, until: '', prefer: '', about: null});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -290,6 +290,9 @@ const act = app.act = {
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label, {at: c.at}),
   once: c => ask('run-once', {constellation: c.id}, `${c.id} starts once`, {at: c.at}),
   restless(c) { const until = new Date(app.ui.until).toISOString(); app.ui.rest = null; ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${c.id} is restless until ${moment(until)}`, {at: c.at}); },
+  make(m) { const id = named(m.name); app.ui.made = null; ask('constellation-add', {constellation: id, does: '', agents: m.agents, schedule: m.days === 'hand' ? '' : timer(m.days, m.time)}, `${cap(id)} is new`, {at: m.at, back: () => { app.ui.made = m; }}); act.go('stars'); },
+  remove(c) { app.ui.gone = null; ask('constellation-remove', {constellation: c.id}, `${cap(c.id)} is removed`, {at: c.at}); },
+  bring: (m, id) => ask('constellation-back', {constellation: id}, `${cap(id)} comes back`, {at: m.at}),
   stop: c => ask('stop', {constellation: c.id}, `${c.id} stops after this session`, {at: c.at}),
   move(order) { app.ui.order = order; app.ui.sure = false; draw(); },
   sure(yes) { app.ui.sure = yes; draw('.save button'); },

@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.13 (2026-12-23)
+
+**Added**
+
+- `/pulsar:agent` defines a new kind of agent, by a short interview. `pulsar agent <file>` says what is wrong with an agent's file before it is merged.
+- The page makes and removes constellations. "New" puts the agents of the project in an order, with a name and a time. "Remove" asks first, and one of the repository can come back. Both hold for one computer, and change no file of the repository. In a terminal: `pulsar constellation add`, `remove` and `back`.
+
 ## 0.3.12 (2026-12-23)
 
 **Changed**

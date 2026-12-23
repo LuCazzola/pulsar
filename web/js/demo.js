@@ -37,6 +37,8 @@ function project() {
       c('midday-triage', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
       c('weekly-upkeep', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
       c('hotfix', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],
+    crew: [{id: 'planner', can: 'plan', does: 'Turn milestones into tasks.'}, {id: 'builder', can: 'code', does: 'Implement one issue per pull request.'}, {id: 'reviewer', can: 'review', does: 'Decide whether a pull request merges.'},
+      {id: 'gardener', can: 'code', does: 'Keep the repository healthy.'}], removed: [],
     milestones: [
       {number: 2, short: 'Tides without a connection', title: '', plain: 'The tables of the week are on the phone, also at sea.', done_when: ['The app opens in flight mode.', 'The tables renew when the phone is online.', 'Old tables say how old they are.'], done: 22, total: 26, due: day(14), url: at + 'milestone/2'},
       {number: 3, short: 'A map of the coast', title: '', plain: 'You tap a harbour, and you see its tide.', done_when: ['Forty harbours are on the map.', 'A tap shows the curve of today.'], done: 5, total: 12, due: day(40), url: at + 'milestone/3'},
@@ -60,6 +62,7 @@ function project() {
 const STEPS = [{kind: 'choice', title: 'Who uses it first?', why: 'It decides how much help the screen needs.', options: [{text: 'Only me', effect: ''}, {text: 'My friends', effect: ''}, {text: 'Anybody', effect: ''}], best: 1},
   {kind: 'text', title: 'How do you see that it works?', why: '', options: [], best: null}, {kind: 'yes-no', title: 'Must it work without a connection?', why: '', options: [], best: 0}];
 
+const GONE = {};
 function apply(s, b) {
   const c = s.constellations.find(x => x.id === b.constellation), a = c?.agents.find(x => x.id === b.agent), t = s.talks.find(x => x.id === b.talk);
   switch (b.do) {
@@ -73,6 +76,10 @@ function apply(s, b) {
     case 'run-once': case 'restless':
       c.running = {agent: c.agents[0].id, since: ago(0), does: 'Looks for the next task.', url: '', restless_until: b.until ?? null, stopping: false};
       return 'It is at work.';
+    case 'constellation-add': s.constellations.push({id: b.constellation, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule, timezone: '', next: '', rounds: 1, loop: [], running: null,
+      agents: b.agents.map(id => ({id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}))}); return 'It is there.';
+    case 'constellation-remove': s.constellations = s.constellations.filter(x => x !== c); if (!c.own) { s.removed.push(c.id); GONE[c.id] = c; } return 'It is removed.';
+    case 'constellation-back': s.removed = s.removed.filter(x => x !== b.constellation); s.constellations.push(GONE[b.constellation]); return 'It is back.';
     case 'stop': c.running.stopping = true; return 'It stops after this session.';
     case 'rank': b.order.forEach((g, i) => g.forEach(n => { s.milestones.find(m => m.number === n).rank = i + 1; })); s.milestones.sort((x, y) => x.rank - y.rank); return 'The ranking is saved.';
     case 'milestone-close': s.milestones = s.milestones.filter(m => m.number !== b.number); return 'The milestone is closed.';

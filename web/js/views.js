@@ -4,7 +4,7 @@ import {chart} from './chart.js';
 import {there} from './vault.js';
 import {endless, icon, map, mark, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
+import {ago, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
 
 const WEEK = 7 * 864e5;
 const out = {target: '_blank', rel: 'noopener noreferrer'};
@@ -142,9 +142,38 @@ function question(app, view, act) {
 }
 
 // --- Constellations.
-export const stars = (app, view, act) => view.constellations.length
-  ? view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))])
-  : empty('No constellations yet.', 'Set one up on your computer. It shows here.');
+export function stars(app, view, act) {
+  const able = view.computers.filter(m => m.crew.length);
+  if (app.route.rest[0] === 'new' && able.length) return making(app, view, act, able);
+  if (!view.constellations.length && !able.length) return empty('No constellations yet.', 'Set one up on your computer. It shows here.');
+  return [able.length > 0 && h('div', {class: 'hd', key: 'hd'}, head('Constellations'), press('New', () => act.go('stars/new'), 'go')),
+    !view.constellations.length && dim('No constellations yet. Make one from your agents.'),
+    view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i)),
+      m.removed.map(id => h('p', {class: 'dim back-in', key: `gone ${m.at} ${id}`}, `${cap(id)} is removed here. `, press('Bring it back', () => act.bring(m, id), 'txt', {'aria-label': `Bring back ${id}`})))])];
+}
+
+// A new constellation: agents that the project has, in the order of the taps.
+const CAN = {code: 'Writes code', review: 'Reviews', plan: 'Plans'};
+function making(app, view, act, able) {
+  const m = app.ui.made ??= {at: able[0].at, name: '', agents: [], days: 'hand', time: '22:00'}, {crew, removed} = able.find(x => x.at === m.at) ?? able[0];
+  const of = id => crew.find(a => a.id === id), picked = m.agents.map(of).filter(Boolean), id = named(m.name), set = more => { Object.assign(m, more); act.redo(); };
+  const tap = a => set({agents: m.agents.includes(a) ? m.agents.filter(x => x !== a) : [...m.agents, a]});
+  const taken = view.constellations.some(c => c.at === m.at && c.id === id) || of(id), gone = removed.includes(id), k = picked.findIndex((a, i) => a.can === 'code' && picked[i + 1]?.can === 'review');
+  return [back('stars', 'Cancel'), h('article', {class: 'map make', key: 'make'},
+    h('header', null, h('div', null, head(id ? cap(id) : 'A new constellation'), h('small', null, 'Tap the agents in the order in which they work.'))),
+    picked.length > 0 && map({id: id || 'new', agents: picked, loop: k < 0 ? [] : [picked[k].id, picked[k + 1].id], on: true, by_hand: false, running: null}, 0, app.width, a => CAN[a.can] ?? '', null, tap),
+    h('div', {class: 'low'},
+      h('div', {class: 'pick'}, crew.map(a => { const n = m.agents.indexOf(a.id) + 1; return h('button', {type: 'button', key: a.id, 'aria-pressed': String(n > 0), onclick: () => tap(a.id)}, h('span', null, h('strong', null, cap(a.id)), h('i', null, n ? `Number ${n}` : CAN[a.can])), a.does && h('em', null, a.does)); })),
+      picked.some(a => a.can === 'code') && !picked.some(a => a.can === 'review') && dim('Nobody reviews here. Its changes wait until a constellation with a reviewer runs.'),
+      h('div', {class: 'pan'},
+        h('label', null, 'Name', h('input', {id: 'name', maxlength: 40, autocomplete: 'off', value: m.name, placeholder: 'For example: evening tests', oninput: e => set({name: e.target.value})})),
+        (taken || gone) && h('p', {class: 'bad', role: 'alert'}, gone ? 'You removed one with this name. Bring it back, or choose another name.' : 'This name is taken.'),
+        able.length > 1 && h('label', null, 'Computer', select(able.map(x => [x.at, x.name]), m.at, at => set({at, agents: []}))),
+        h('div', {class: 'two'}, h('label', null, 'When', select([['hand', 'By hand only'], ...DAYS], m.days, days => set({days}))),
+          m.days !== 'hand' && h('label', null, 'Time', h('input', {type: 'time', value: m.time, onchange: e => { if (e.target.value) set({time: e.target.value}); }})))),
+      acts(press('Create', () => act.make(m), 'go', {disabled: !id || taken || gone || !picked.length})),
+      dim('It is on this computer only. For a new kind of agent, type /pulsar:agent in your coding agent.')))];
+}
 
 // With several computers, each has its own agents and its own switches.
 const computer = (view, act, m) => h('header', {class: 'pc', key: `pc ${m.at}`}, h('div', null, h('h2', null, m.name),
@@ -152,14 +181,14 @@ const computer = (view, act, m) => h('header', {class: 'pc', key: `pc ${m.at}`},
 press(m.paused ? 'Resume' : 'Pause', () => act.pause(!m.paused, m), null, {'aria-label': `${m.paused ? 'Resume' : 'Pause'} ${m.name}`}));
 
 function constellation(app, view, act, c, ci) {
-  const {agents, paused} = view.computers.find(m => m.at === c.at);
+  const {agents, paused, crew} = view.computers.find(m => m.at === c.at), able = crew.length > 0;
   const {ui} = app, name = cap(c.id), r = c.running, when = schedule(c.schedule), agent = ui.agent?.[0] === c.key && c.agents.find(a => a.id === ui.agent[1]);
   const kit = a => agents.find(x => x.id === a.harness);
   const model = a => (kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model).split(',')[0];
   const time = when ? `${dayname(when.days)} at ${when.time}${place(c.timezone)}` : c.next ? `Next: ${moment(c.next)}` : c.schedule ? 'At its own times' : 'No time set';
   const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r?.stopping && 'Stops after this session';
   const say = soon ? live(soon) : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
-  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !r?.stopping && !!(c.rest || r?.restless_until), rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand;
+  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !r?.stopping && !!(c.rest || r?.restless_until), rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand, going = ui.gone === c.key && !busy;
   return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
@@ -169,7 +198,11 @@ function constellation(app, view, act, c, ci) {
     agent && panel(agents, act, c, agent, kit(agent)),
     acts(
       r ? !r.stopping && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}),
-      !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.key; act.redo(); }, null, {'aria-expanded': String(edits)})),
+      !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.key; act.redo(); }, null, {'aria-expanded': String(edits)}),
+      able && !busy && press('Remove', () => { ui.gone = going ? null : c.key; act.redo(); }, 'end', {'aria-expanded': String(!!going), 'aria-label': `Remove ${name}`})),
+    going && h('div', {class: 'pan'}, h('b', null, `Remove ${name}${view.computers.length > 1 ? ' from this computer' : ''}?`),
+      h('p', null, c.own ? 'It is deleted. What its agents made stays.' : 'It starts no more. You can bring it back at the bottom of this list.'),
+      acts(press('Yes, remove it', () => act.remove(c), 'halt'), press('Keep it', () => { ui.gone = null; act.redo(); }))),
     edits && times(act, c, when, name)),
     // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
     h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: rest ? !r : !!busy || paused,
