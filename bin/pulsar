@@ -2665,6 +2665,8 @@ def cmd_set(args):
 def set_local(args):
     if os.environ.get("PULSAR_CAN"):
         die("settings are the owner's; an agent session changes none")
+    if args.setting == "questions":
+        return set_questions(args)
     repo = args.repo or repo_here()
     routines = {r["id"]: r for r in all_routines(repo) if r.get("agent") or r.get("constellation")}
     if not routines:
@@ -2727,6 +2729,21 @@ def set_local(args):
     for other, new in also.items():
         print(f"its {other} is now {json.dumps(new) if new else 'the repository' + chr(39) + 's'}: {line['value']} does not have the one it had")
     return {"repo": repo, **line, **({"also": also} if also else {})}
+
+
+def set_questions(args):
+    """Whether pulsar asks the person before two actions in the person's own sessions. It does not, by
+    default. For this computer, all repositories. The guard reads the file; no agent session is bound by it."""
+    wanted = "off" if args.unset else (args.value or "").lower()
+    if wanted not in ("on", "off"):
+        die("write `pulsar set questions on` or `pulsar set questions off`")
+    if wanted == "on":
+        (STATE / "no-questions").unlink(missing_ok=True)  # the mark that a guard from before 0.2.0 may look for
+        write_whole(STATE / "questions", "Pulsar asks before two actions. `pulsar set questions off` ends it.\n")
+    else:
+        (STATE / "questions").unlink(missing_ok=True)
+    print("in a session that you start, pulsar " + ("asks before an edit of its own files and before `pulsar approve`" if wanted == "on" else "asks nothing"))
+    return {"setting": "questions", "value": wanted}
 
 
 def harness_choice(repo, routines, name, middle, key, value):
@@ -4627,7 +4644,7 @@ def main():
     p.set_defaults(fn=cmd_app)
     p = sub.add_parser("set", help="change a setting on this machine only")
     p.add_argument("setting", nargs="?", default="", metavar="<name>.<key>",
-                   help="<constellation>.<key>, <constellation>.<agent>.<key> (there only) or <agent>.<key>"); p.add_argument("value", nargs="?")
+                   help="<constellation>.<key>, <constellation>.<agent>.<key> (there only), <agent>.<key>, or questions (on, off)"); p.add_argument("value", nargs="?")
     p.add_argument("--unset", action="store_true", help="back to the repository's value")
     p.add_argument("--json", action="store_true", help="answer with one JSON object, for another program"); p.add_argument("--repo", default="")
     p.set_defaults(fn=cmd_set)

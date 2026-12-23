@@ -87,13 +87,14 @@ class Guard(unittest.TestCase):
         cls.holder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.holder.cleanup)
         cls.work = Path(cls.holder.name)
+        (cls.work / "questions").touch()  # where the questions are on; without them a person is asked nothing
         for step in (["init", "-q", "-b", "agents/pulsar/builder/issue-1"], ["-c", "user.name=t", "-c", "user.email=t@example.com",
                      "commit", "-q", "--allow-empty", "-m", "x"]):
             subprocess.run(["git", *step], cwd=cls.work, check=True)
 
     def answer(self, command, can=""):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PULSAR_", "CLAUDE"))} | ({"PULSAR_CAN": can} if can else {})
-        done = subprocess.run([sys.executable, str(GUARD)], cwd=self.work, env=env | {"CLAUDE_PROJECT_DIR": str(self.work)}, text=True,
+        done = subprocess.run([sys.executable, str(GUARD)], cwd=self.work, env=env | {"CLAUDE_PROJECT_DIR": str(self.work), "PULSAR_HOME": str(self.work)}, text=True,
                               capture_output=True, input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}))
         self.assertNotIn("Traceback", done.stderr, command)
         return "refused" if done.returncode == 2 else "asks" if '"ask"' in done.stdout else "passes"

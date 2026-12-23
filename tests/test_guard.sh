@@ -13,7 +13,7 @@ git add -A && commit -m init && git push -q origin main && git remote set-head o
 
 expect() { # expect <0|2|ask> <label> <event json> [env assignment]: 0 passes in silence, 2 refuses, ask asks the person
   local out got
-  out="$(echo "$3" | env -u PULSAR_CAN -u PULSAR_HUMAN CLAUDE_PROJECT_DIR="$PWD" ${4:-} python3 "$GUARD" 2>/dev/null)"
+  out="$(echo "$3" | env -u PULSAR_CAN -u PULSAR_HUMAN PULSAR_HOME="$TMP/quiet" CLAUDE_PROJECT_DIR="$PWD" ${4:-} python3 "$GUARD" 2>/dev/null)"
   got=$?
   if [ "$got" -eq 0 ] && echo "$out" | grep -q '"permissionDecision": "ask"'; then got=ask; fi
   if [ "$got" = "$1" ]; then echo "ok   $2"; else echo "FAIL $2 (want $1, got $got)"; fail=1; fi
@@ -21,12 +21,21 @@ expect() { # expect <0|2|ask> <label> <event json> [env assignment]: 0 passes in
 bash_event() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1"; }
 edit_event() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1"; }
 
-expect ask "edit protected file"            "$(edit_event .skills/pulsar/RULES.md)"
-expect ask "edit protected file, abs path"  "$(edit_event "$PWD/.skills/pulsar/hooks/guard.py")"
+# `pulsar set questions on` makes this file. Without it a person is asked nothing; an agent is refused either way.
+mkdir -p "$TMP/quiet" "$TMP/asks" && touch "$TMP/asks/questions"; ASKS="PULSAR_HOME=$TMP/asks"
+expect 0 "a person edits pulsar's files with no question" "$(edit_event .skills/pulsar/RULES.md)"
+expect 0 "also in a session that skips questions" '{"tool_name":"Edit","permission_mode":"bypassPermissions","tool_input":{"file_path":".skills/pulsar/config.toml"}}'
+expect 0 "a person approves with no question" "$(bash_event 'pulsar approve 7')"
+for home in quiet asks; do
+  expect 2 "an agent edits no protected file (questions: $home)" "$(edit_event .skills/pulsar/RULES.md)" "PULSAR_CAN=code PULSAR_HOME=$TMP/$home"
+  expect 2 "an agent approves nothing (questions: $home)" "$(bash_event 'pulsar approve 7')" "PULSAR_CAN=review PULSAR_HOME=$TMP/$home"
+done
+expect ask "edit protected file"            "$(edit_event .skills/pulsar/RULES.md)" $ASKS
+expect ask "edit protected file, abs path"  "$(edit_event "$PWD/.skills/pulsar/hooks/guard.py")" $ASKS
 expect 0 "edit ordinary file"             "$(edit_event src/a.py)"
 expect 0 "read protected file in bash"    "$(bash_event 'cat .skills/pulsar/RULES.md')"
 expect 0   "push while on default branch"   "$(bash_event 'git push')"
-expect 0 "human bypass"                   "$(edit_event .skills/pulsar/RULES.md)" PULSAR_HUMAN=1
+expect 0 "human bypass"                   "$(edit_event .skills/pulsar/RULES.md)" "PULSAR_HUMAN=1 $ASKS"
 git checkout -q -b agents/pulsar/builder/issue-1 && echo y >> src/a.py && commit -am work
 expect 0 "push feature branch"            "$(bash_event 'git push -u origin agents/pulsar/builder/issue-1')"
 git worktree add -q "$TMP/tree" -b agents/pulsar/builder/issue-2 2>/dev/null
@@ -38,8 +47,8 @@ git -C "$TMP/tree" checkout -q -b notes
 expect 2 "a worktree on a foreign branch is still refused" "$(tree_event "$TMP/tree" 'git push')" PULSAR_CAN=code
 expect 0   "push feature to default branch" "$(bash_event 'git add -A && git push origin HEAD:main')"
 expect 2 "an agent session is refused where a person is asked" "$(edit_event .skills/pulsar/RULES.md)" PULSAR_CAN=code
-expect 2 "a session that skips questions is refused" '{"tool_name":"Edit","permission_mode":"bypassPermissions","tool_input":{"file_path":".skills/pulsar/RULES.md"}}'
-expect ask "a person is asked before the owner's approval is posted" "$(bash_event 'pulsar approve 7')"
+expect 2 "a session that skips questions is refused, where questions are on" '{"tool_name":"Edit","permission_mode":"bypassPermissions","tool_input":{"file_path":".skills/pulsar/RULES.md"}}' $ASKS
+expect ask "a person is asked before the owner's approval is posted" "$(bash_event 'pulsar approve 7')" $ASKS
 expect 2 "an agent cannot change the workflow that passes the owner's pull requests" "$(edit_event .github/workflows/pulsar-owner.yml)" PULSAR_CAN=code
 expect 2 "an agent cannot post the owner's approval" "$(bash_event 'pulsar approve 7')" PULSAR_CAN=review
 expect 2 "nobody pushes to a collection branch" "$(bash_event 'git push origin HEAD:agents/pulsar/main')" PULSAR_CAN=code
@@ -93,7 +102,7 @@ sys.exit(0 if all(re.fullmatch(matcher, t) for t in ("Bash", "Edit", "mcp__githu
 PY
 }
 if ok_matcher "$(dirname "$GUARD")/../../claude/settings.json"; then echo "ok   the hook's matcher covers connector tools"; else echo "FAIL the hook's matcher covers connector tools"; fail=1; fi
-expect ask "edit agent file"                "$(edit_event .skills/pulsar/agents/builder.md)"
+expect ask "edit agent file"                "$(edit_event .skills/pulsar/agents/builder.md)" $ASKS
 expect 2 "agent cannot push a foreign branch" "$(bash_event 'git push origin HEAD:release-1.1')" PULSAR_CAN=code
 expect 2 "agent cannot delete a foreign branch" "$(bash_event 'git push origin --delete release-1.1')" PULSAR_CAN=code
 expect 0 "agent deletes its own branch"   "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/agents/pulsar/builder/issue-1')" PULSAR_CAN=review
@@ -102,7 +111,7 @@ expect 2 "agent cannot delete a local foreign branch" "$(bash_event 'git branch 
 expect 0 "human pushes any branch"        "$(bash_event 'git push origin HEAD:release-1.1')"
 expect 0 "pull request to the target"     "$(bash_event 'gh api repos/o/r/pulls -f base=release-1.1 -f head=agents/pulsar/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
 expect 2 "pull request to another base"   "$(bash_event 'gh api repos/o/r/pulls -f base=main -f head=agents/pulsar/builder/issue-1 -f title=x')" "PULSAR_CAN=code PULSAR_TARGET=release-1.1"
-expect ask "edit pulsar config"             "$(edit_event .skills/pulsar/config.toml)"
+expect ask "edit pulsar config"             "$(edit_event .skills/pulsar/config.toml)" $ASKS
 expect 0   "edit project-protected file"    "$(edit_event GOALS.md)"
 expect 0   "protected name at any depth"    "$(edit_event tests/conftest.py)"
 expect 0   "protected folder at any depth"  "$(edit_event pkg/.github/x.yml)"

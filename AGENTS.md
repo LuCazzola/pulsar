@@ -8,7 +8,7 @@ For each person and each coding agent that changes pulsar. They come before ever
 4. **The installer sets up, the skill teaches.** The installer is a program that needs no coding agent. A skill shows an agent how to use pulsar, and installs nothing.
 5. **An agnostic core.** Coding agents and operating systems are small connectors. Pulsar reports what is available and configured, and offers only that. A connector that cannot hold a safety guarantee does not start.
 6. **Pulsar gives the frame, the repository gives the content.** What to render, what to check and what to build belong to the repository's own files. No code or text of pulsar names a kind of project.
-7. **Personal and narrow.** For one person, or a small team. No feature for a company. Nothing may slow a person's own work: only strangers wait.
+7. **Personal and narrow.** For one person, or a small team. No feature for a company. Nothing may slow a person's own work: pulsar asks nothing in a session that a person started, and only strangers wait.
 8. **A request to a person gets a decision.** It gives enough context to answer it on the spot, and the effect of each choice. Pulsar refuses a vague one.
 9. **Few words, clear screens.** A person sees at once what needs them. Show the constellations first, the agents one level down. Show a picture, a clip or a chart when it tells more than words.
 10. **Secrets stay out of reach.** No session, page, log or commit gets a key that it does not need. The person's subscription pays for the sessions, never an API key.

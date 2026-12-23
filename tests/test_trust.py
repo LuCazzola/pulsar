@@ -616,6 +616,24 @@ class Session(Fake):
         (self.run_dir / "size").write_text("33.10")
         self.refuses("this run uses 33.1 GB, and `[limits] run_gb` is 20", "make build")
 
+    def test_no_agent_session_reaches_the_switch_of_the_questions(self):
+        mark, old = (Path(self.env["PULSAR_HOME"]) / name for name in ("questions", "no-questions"))
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        owner = lambda *a: subprocess.run([sys.executable, str(RUNNER), "set", "questions", *a], env=self.env, capture_output=True, text=True)  # noqa: E731
+        self.addCleanup(mark.unlink, True)
+        old.touch()
+        self.assertEqual(owner("on").returncode, 0)
+        self.assertTrue(mark.exists() and not old.exists())
+        self.refuses("the owner's command", "pulsar set questions off", "PULSAR_CAN= pulsar set questions off")
+        self.assertIn("settings are the owner's", self.show("set", "questions", "off").stderr)
+        self.assertTrue(mark.exists())
+        policy = self.pulsar.session_policy({}, self.work, self.pulsar.agent_of())
+        self.assertFalse([p for p in policy.allow_write if mark.is_relative_to(Path(p).expanduser())])
+        self.assertIn(str(self.pulsar.STATE), policy.deny_read)
+        self.assertNotEqual(owner("maybe").returncode, 0)
+        self.assertEqual(owner("off").returncode, 0)
+        self.assertFalse(mark.exists())
+
     def test_the_owners_commands_are_refused(self):
         self.refuses("the owner's command", "pulsar milestone create m.md", "PULSAR_CAN= pulsar resume")
         self.passes("pulsar issues; pulsar record 5 --done x")

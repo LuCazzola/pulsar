@@ -4,10 +4,10 @@
 In an agent session (the runner sets PULSAR_CAN) each case below is refused (exit 2).
 
 A session a person started works as it does in a repository without pulsar: the guard lets
-every case below pass, but two. An edit of one of pulsar's own files (the list PROTECTED) and
-`pulsar approve` change what the agents do or what merges, so the guard asks the person for
-a yes on that one action. In a session that shows no permission question
-(`bypassPermissions`) those two are refused.
+every case below pass, and asks nothing. `pulsar set questions on` turns two questions on, on
+that computer alone: before an edit of one of pulsar's own files (the list PROTECTED), and
+before `pulsar approve`. Then a session that shows no permission question
+(`bypassPermissions`) is refused those two.
 
 The cases:
   1. editing a protected file with a file-editing tool. Protected files are
@@ -38,8 +38,8 @@ The cases:
   8. `pulsar approve`, which posts the owner's approval of a pull request
 
 The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
-unset in interactive sessions. Set PULSAR_HUMAN=1 in the environment Claude
-Code starts in to skip those two questions too. The guard reads the text of a command, so it
+unset in interactive sessions. PULSAR_HUMAN=1 in the environment that Claude
+Code starts in skips the two questions too. The guard reads the text of a command, so it
 catches drift, not intent. It leaves out text that does not run: a here-document that goes to a
 file, a message, a search pattern. What it cannot tell, it takes as a command that runs. The hard boundaries are branch protection on GitHub, the
 agents' own GitHub App with a token per session and role (or a personal token per role),
@@ -648,6 +648,12 @@ def check_github(command, can, root="."):
                 block("milestones belong to the human; the planner may only close a finished one.")
 
 
+def questions_on():
+    """Whether this computer's owner wants the two questions: `pulsar set questions on` makes the
+    file. It is in the runner's state, where no agent session writes, and binds no agent session."""
+    return os.path.exists(os.path.join(os.environ.get("PULSAR_HOME") or os.path.expanduser("~/.local/share/pulsar"), "questions"))
+
+
 def main():
     if os.environ.get("PULSAR_HUMAN") == "1":
         return
@@ -659,6 +665,8 @@ def main():
     NO_QUESTIONS = event.get("permission_mode") == "bypassPermissions"
     root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
     can = os.environ.get("PULSAR_CAN", "")
+    if not can and not questions_on():
+        return
     tool_input = event.get("tool_input") or {}
     tool = event.get("tool_name") or ""
     if tool.startswith("mcp__"):

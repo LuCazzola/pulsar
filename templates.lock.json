@@ -599,7 +599,7 @@
    "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
    "pulsar/PROTOCOL.md": "f7506c24b4fc2126",
    "pulsar/RECORD.md": "ec13e5f5a8514bbe",
-   "pulsar/RULES.md": "d688b093084bb37c",
+   "pulsar/RULES.md": "7e54b1fe7af62e56",
    "pulsar/SHOW.md": "a754c5bed7e98eb0",
    "pulsar/WRITING.md": "e6b75a1adb1df46f",
    "pulsar/agents/builder.md": "526636723aa181d3",
@@ -613,7 +613,7 @@
    "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
    "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
    "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "3a6a35e597e62d90",
+   "pulsar/hooks/guard.py": "d8aef7280fc2aed5",
    "pulsar/methods/elephant-goldfish.md": "27cbecc93461e547",
    "pulsar/methods/lion.md": "132e78723fe6e63a",
    "CLAUDE.section.md": "2463a1683357dae1"

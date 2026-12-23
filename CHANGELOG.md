@@ -4,6 +4,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## 0.2.0 (unreleased)
 
+- **No questions in your own sessions.** Pulsar asks nothing before an edit of its own files or before `pulsar approve`. `pulsar set questions on` turns both questions on, on one computer. Agent sessions keep each refusal.
+
 **New**
 
 - `pulsar page` connects this computer with the control page. It makes one private repository, `pulsar-state`, after your yes with its name.
