@@ -408,7 +408,7 @@ class SetupTest(unittest.TestCase):
         self.refused({"sandbox": {"allow_read": ["~/.claude"]}}, "opens a login or a key")
         self.refused({"sandbox": {"allowed_domains": ["https://pypi.org/x"]}}, "is no host name", "github.com is missing")
         self.refused({"trust": {"people": ["a b"]}, "timezone": "Mars/Base", "identity": "me"},
-                     "is no GitHub login", "is no time zone", "not one of app, tokens")
+                     "is no GitHub login", "is no time zone", "not one of app")
 
     def test_answers_reach_the_files(self):
         done = self.yes({"checks": {"test": "make test", "lint": "make -n test"}, "method": "elephant-goldfish", "timezone": "Europe/Paris",
@@ -514,13 +514,9 @@ class SetupTest(unittest.TestCase):
         self.yes({"checks": {"test": "mytool check"}})
         self.gate_says("tools", "you", "the sandbox hides ~/.local/bin/mytool")
 
-    def test_a_private_repository_on_a_free_plan_needs_the_app(self):
-        self.github["free_plan"] = True
-        self.assertIn("no branch protection to a private repository", self.plan({"identity": "tokens"}).stderr)
-        self.assertIn("so pulsar holds the lock", self.plan().stdout)
-
     def test_a_private_repository_on_a_free_plan_is_held_by_pulsar(self):
         self.github["free_plan"] = True
+        self.assertIn("so pulsar holds the lock", self.plan().stdout)
         self.to_pull()
         self.merge()
         done = self.setup_("apply")
@@ -604,9 +600,6 @@ class SetupTest(unittest.TestCase):
         self.to_pull()
         self.assertIn("\nmax_minutes: 180\nmax_tasks: 1\n", (self.repo / ".skills/pulsar/agents/builder.md").read_text())
         self.assertIn("\nmax_minutes: 110\n", (self.repo / ".skills/pulsar/agents/reviewer.md").read_text())
-
-    def test_tokens_in_place_of_the_app(self):
-        self.assertIn("you   identity: no token file", self.yes({"identity": "tokens"}).stdout)
 
     def test_a_pull_request_the_person_closed_is_not_opened_again(self):
         self.to_pull()

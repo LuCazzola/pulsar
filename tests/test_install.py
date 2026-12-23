@@ -70,7 +70,7 @@ class App(T.Fake):
         for thing, name, stand_in in ((self.new, "make", lambda *a: asked.append(a)), (self.pulsar, "base_clone", lambda *a: self.run_dir), (self.pulsar, "read_at_default", lambda *a: config[0])):
             self.addCleanup(setattr, thing, name, getattr(thing, name))
             setattr(thing, name, stand_in)
-        with self.assertRaisesRegex(self.pulsar.AppError, "https://github.com/settings/apps/pulsar-acme-demo.*pulsar app --save"):
+        with self.assertRaisesRegex(self.pulsar.AppError, "https://github.com/settings/apps/pulsar-acme-demo.*pulsar app --key"):
             self.pulsar.make_app("demo", URL)
         self.assertEqual(asked, [])
         config[0] = ""
@@ -85,6 +85,8 @@ class App(T.Fake):
             sent = json.loads(html.unescape(re.search(r'name="manifest" value="([^"]*)"', page).group(1)))
             self.assertEqual((sent["default_permissions"], sent["public"], sent["hook_attributes"]["active"]), (self.pulsar.APP_PERMISSIONS, False, False))
             self.assertEqual(sent["redirect_url"], flow.here + "made")
+        self.assertFalse({"workflows", "administration"} & set(self.pulsar.APP_PERMISSIONS))
+        self.assertLessEqual(len(self.pulsar.app_name("a-long-owner-name", "a-very-long-repository-name")), 34, "GitHub's limit")
 
     def test_the_key_comes_to_this_computer_alone(self):
         flow = self.flow()

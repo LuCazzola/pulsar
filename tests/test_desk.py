@@ -3,7 +3,6 @@
 could think of. The session is a real `pulsar push` in a clone of its own; GitHub is a bare
 repository and tests/fake_github.py."""
 import json
-import os
 import subprocess
 import sys
 import unittest
@@ -300,13 +299,12 @@ class Push(Desk):
         for path in self.run_dir.rglob("*"):
             self.assertFalse(path.is_file() and b"ghs-write" in path.read_bytes(), path)
 
-    def test_without_an_app_the_push_goes_out_with_the_sessions_own_login(self):
+    def test_without_an_app_nothing_goes_out(self):
+        self.commit()
         for name in ("demo.app.env", "demo.app.pem"):
             (Path(self.env["PULSAR_CONFIG"]) / name).unlink()
-        sha = self.commit()
-        self.done("push")
-        self.assertEqual(self.at(MINE), sha)
-        self.no("your own work branches", "push", "main")
+        self.no("no agent runs without it: run `pulsar app`", "push")
+        self.assertEqual(self.at(MINE), "")
 
 
 def git_code(folder, *args):

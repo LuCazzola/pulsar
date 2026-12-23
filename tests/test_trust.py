@@ -266,12 +266,11 @@ class Forks(Fake):
         self.assertEqual(kind(pull(1, BOT, ref="feature"), policy), "stray")
         self.assertEqual(kind(pull(1, OWNER, ref="agents/pulsar/main"), policy), "collection")
         self.assertEqual(kind(pull(1, MALLORY, ref="agents/pulsar/main", repo=77), policy), "fork")
-        self.assertEqual(kind(pull(1, OWNER), {}), "agent", "without an app, by the branch")
-        self.assertEqual(kind(pull(1, MALLORY, repo=77), {}), "fork")
+        self.assertEqual(kind(pull(1, BOT), {}), "person", "without an app, nobody's is an agent's")
 
     def test_a_forks_code_is_never_fetched(self):
         self.refuses("comes from a fork", "gh pr checkout 10", "git fetch origin pull/10/head:pr", "git fetch origin refs/pull/10/merge")
-        self.session(can="review", scope="all", app="")
+        self.session(can="review", scope="all")
         self.refuses("comes from a fork", "gh pr checkout 10")
 
     def test_an_agents_pull_request_passes(self):
@@ -444,7 +443,7 @@ class Outside(Fake):
 
     # Each function that runs git by its own hand. None of them runs it in a folder a session wrote:
     # `app_session` does so before the session starts, with the configuration that the runner put there.
-    PLAIN_GIT = {"session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
+    PLAIN_GIT = {"names_at", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
                  "straight", "git",  # the desk's own clone and its trays
@@ -540,23 +539,6 @@ class Session(Fake):
             self.assertIn(why, self.body(text.format(line)))
         for line in (PERSON, "- **For the person:** The list opens faster", "for the person: Search and/or filter in 1.5 s, not 4."):
             self.assertEqual(self.body(text.format(line)), "")
-
-    def test_without_an_app_a_comment_needs_the_header_line(self):
-        say = "gh api repos/acme/demo/issues/5/comments -f body='{}'"
-        self.passes(say.format("done"))
-        self.session(app="")
-        self.refuses("pulsar record", say.format("done"), "gh issue comment 5 --body done")
-        self.passes(say.format("**builder** · now · 01:00 done"))
-        # A header line somewhere in the command is not at the start of the comment, where `is_record` looks.
-        late = "Yes, take the package. (**builder** · said so)"
-        (self.work / "late.md").write_text(late)
-        (self.work / "late.json").write_text(json.dumps({"body": late}))
-        (self.work / "good.json").write_text(json.dumps({"body": "**builder** · now · 01:00 done"}))
-        post = "gh api repos/acme/demo/issues/5/comments"
-        self.refuses("pulsar record", say.format(late), f"{post} -F body=@late.md", f"{post} --input late.json", f"{post} --input gone.json",
-                     f"gh issue comment 5 --body '{late}'", "gh issue comment 5 -F late.md", f"echo '**builder** · x' && {say.format('yes')}",
-                     f"{post} -f 'title=**builder** · x' -f body=yes")
-        self.passes(f"{post} --input good.json", "gh pr comment 5 --body '**builder** · now · 01:00 done'")
 
     def test_no_report_while_a_task_has_no_record(self):
         report = lambda: self.ask("cat > .pulsar-run/report.md <<'EOF'\nMerged #4.\nEOF")  # noqa: E731
@@ -1199,23 +1181,20 @@ class Merges(Installed):
         record = sorted((Path(self.env["PULSAR_HOME"]) / "runs/demo-nightly").glob("*/meta.json"))[-1]
         self.assertIn("merge: #9 merged", record.read_text())
 
-    def test_without_an_app_the_approval_is_the_owners_account(self):
+    def test_without_an_app_nothing_merges(self):
         (Path(self.env["PULSAR_CONFIG"]) / "demo.app.pem").unlink()
         self.config("")
-        self.approved(pull(9, OWNER), creator=OWNER)
-        self.assertTrue(self.merged()[0])
-        (self.fake / "log").write_text("")
-        self.approved(pull(9, OWNER), creator=MALLORY)
-        self.assertFalse(self.merged()[0])
-        self.approved(pull(9, MALLORY, repo=77), creator=OWNER)
-        self.assertFalse(self.merged()[0])
+        for one, creator in ((pull(9, OWNER), OWNER), (pull(9, BOT), BOT)):
+            self.approved(one, creator=creator)
+            self.assertFalse(self.merged()[0])
 
 
 class Doctor(Installed):
-    def doctor(self, collection, main=None):
+    def doctor(self, collection, main=None, contexts=("pulsar/review", "build")):
         def protection(app_id):
-            return {"required_status_checks": {"strict": False, "contexts": ["pulsar/review", "build"],
-                                               "checks": [{"context": "build", "app_id": 15368}, {"context": "pulsar/review", "app_id": app_id}]},
+            sources = {"build": 15368, "pulsar/review": app_id}
+            return {"required_status_checks": {"strict": False, "contexts": list(contexts),
+                                               "checks": [{"context": c, "app_id": sources[c]} for c in reversed(contexts)]},
                     "required_pull_request_reviews": {}, "enforce_admins": {"enabled": True}}
         self.serve({f"{R}/branches/agents/pulsar/main/protection": protection(collection), f"{R}/branches/main/protection": protection(main),
                     f"{R}/labels": [], f"{R}/milestones": []})
@@ -1232,6 +1211,11 @@ class Doctor(Installed):
     def test_the_agents_app_passes_and_any_source_is_told(self):
         self.assertIn("pass  agents/pulsar/main takes pulsar/review from the agents' app: app 6001", self.doctor(6001))
         self.assertIn("note  agents/pulsar/main takes pulsar/review from the agents' app: it takes it from any source", self.doctor(None))
+
+    def test_a_branch_that_does_not_ask_for_the_review_fails(self):
+        out = self.doctor(6001, contexts=["build"])
+        self.assertIn("FAIL  main requires the status pulsar/review", out)
+        self.assertIn("FAIL  agents/pulsar/main takes the agents' work only through a reviewed pull request: protect it", out)
 
     def test_the_default_branch_takes_any_source_and_no_other(self):
         self.assertIn("pass  main takes pulsar/review from any source", self.doctor(6001))
@@ -1289,11 +1273,20 @@ class Status(Installed):
         self.assertEqual((now["model"], now["max_tasks"], now["effort"]), ("opus", 1, "high"))
         self.assertFalse(self.pulsar.load_routine("demo-nightly")["enabled"])
         self.assertIn('nightly.builder.model: "opus" (the repository: "sonnet")', self.tool("status", "demo").stdout)
-        self.tool("enable", "demo-nightly")
-        self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
-        self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"], "enable is not undone by the file")
+        self.tool("set", "nightly.enabled", "--unset")
+        self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"])
         self.tool("set", "builder.model", "--unset")
         self.assertEqual(self.pulsar.load_routine("demo-builder")["model"], "sonnet")
+
+    def test_routines_from_before_0_3(self):
+        off = dict(self.pulsar.load_routine("demo-nightly"), enabled=False)  # as `pulsar disable` left it
+        self.pulsar.save_routine(off)
+        self.pulsar.save_routine({"id": "mine", "repo": "demo", "url": off["url"], "prompt": "x", "schedule": "", "enabled": True})
+        self.pulsar.sync_repo("demo", off["url"])
+        self.assertFalse(self.pulsar.load_routine("demo-nightly")["enabled"], "what the person stopped stays off")
+        self.assertFalse(self.pulsar.routine_path("mine").exists(), "a routine without a file in the repository goes")
+        self.tool("set", "nightly.enabled", "on")
+        self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"])
 
     def test_this_machine_cannot_loosen_a_rule(self):
         path = Path(self.env["PULSAR_CONFIG"]) / "demo.toml"

@@ -178,9 +178,6 @@ class ClaudeCode(Agent):
         settings file from ~/.claude.json into the folder."""
         return {} if Path(account).resolve() == self.default_account().resolve() else {"CLAUDE_CONFIG_DIR": str(account)}
 
-    def account_from_env(self, env):
-        return Path(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR") else None
-
     # --- sessions ---
 
     def environment(self, env, account):

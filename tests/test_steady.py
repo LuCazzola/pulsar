@@ -271,6 +271,8 @@ class TwoRepositories(Steady):
         with open(self.run_dir / "gitconfig", "a") as config:
             config.write(f'[url "{self.fake}/other.git"]\n\tinsteadOf = {OTHER}\n')
         git(self.fake, "clone", "-q", "--bare", str(self.checkout), "other.git")
+        for kind in ("env", "pem"):
+            shutil.copy2(Path(self.env["PULSAR_CONFIG"]) / f"demo.app.{kind}", Path(self.env["PULSAR_CONFIG"]) / f"other.app.{kind}")
         self.assertEqual(self.pulsar.sync_quietly("other", OTHER), "")
         self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo", "other"]}))
         there = "/repos/acme/other"

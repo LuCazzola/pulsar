@@ -216,26 +216,14 @@ class StateBox:
 
 
 def agents_reach(repo, url, full):
-    """The tokens of agent sessions that can read the state repository, by who holds them. It must
-    be empty. The app's tokens name one repository; a personal token reaches what its owner chose."""
+    """The agent sessions whose token can read the state repository, by role. It must be empty."""
     found = []
     owner, name = full.split("/")
-    if core.has_app(repo):
-        for role in core.ROLES:
-            try:
-                core.github_call(f"/repos/{owner}/{name}", core.app_token(repo, url, role))
-                found.append(f"{role} sessions")
-            except core.AppError as error:
-                if not re.search(r"answered (403|404)\b", str(error)):
-                    raise BoxError(f"it is not known whether {role} sessions reach {full}: {error}") from None
-        return found
-    for kind, who in core.TOKEN_KINDS.items():
-        path = core.token_file(repo, kind)
-        if not path.is_file():
-            continue
-        said = core.token_check(owner, name, core.token_value(path), probe=False)
-        if said["reads"]:
-            found.append(who)
-        elif not re.search(r"HTTP 40[134]\b", said["error"]):
-            raise BoxError(f"it is not known whether the token for {who} reaches {full}: {said['error']}")
+    for role in core.ROLES:
+        try:
+            core.github_call(f"/repos/{owner}/{name}", core.app_token(repo, url, role))
+            found.append(f"{role} sessions")
+        except core.AppError as error:
+            if not re.search(r"answered (403|404)\b", str(error)):
+                raise BoxError(f"it is not known whether {role} sessions reach {full}: {error}") from None
     return found

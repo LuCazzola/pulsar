@@ -23,14 +23,7 @@ def config_at(base):
 
 def labels_at(base):
     """State -> label as the default branch has it now; the cache clone's own files can be old."""
-    text = core.read_at_default(base, ".skills/azimuth/azimuth.toml")
-    if text is None:
-        return {state: state for state in core.WORK_STATES}
-    try:
-        named = tomllib.loads(text).get("labels", {})
-    except ValueError:
-        named = {}
-    return {state: named.get(state) or core.AZIMUTH_DEFAULTS.get(state, state) for state in core.WORK_STATES}
+    return core.labels_of(core.read_at_default(base, ".skills/azimuth/azimuth.toml"))
 
 
 def collection_pulls(base, policy, opened=None):

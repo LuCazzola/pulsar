@@ -563,9 +563,8 @@ class Setup:
                                       "setup_roles": config.get("environment", {}).get("setup_roles", ["code", "review"])}
             for part in ("sandbox", "protect", "trust"):
                 answers[part] = {k: config.get(part, {}).get(k, []) for k in SCHEMA[part]}
-            answers["review"]["scope"] = config.get("review", {}).get("scope", "all")
+            answers["review"]["scope"] = config.get("review", {}).get("scope", "agents")
             answers["timezone"] = config.get("schedule", {}).get("timezone") or answers["timezone"]
-            answers["identity"] = "app" if config.get("identity", {}).get("github_app") else "tokens"
             sources, notes = {}, []
         problems = problems_of(given, answers)
         if not problems:
@@ -871,7 +870,7 @@ def value_problems(a, root):
         if path.startswith(("/", "~")) or ".." in Path(path).parts:
             out.append(f"protect.paths: {path} must be a path from the top of the repository")
     out += [f"trust.people: {p} is no GitHub login" for p in a["trust"]["people"] if not re.fullmatch(r"[A-Za-z0-9-]+", p)]
-    for key, value, good in (("review.scope", a["review"]["scope"], ("agents", "all")), ("identity", a["identity"], ("app", "tokens")),
+    for key, value, good in (("review.scope", a["review"]["scope"], ("agents", "all")), ("identity", a["identity"], ("app",)),
                              ("method", a["method"], tuple(sorted(p.stem for p in (TEMPLATES / "pulsar/methods").glob("*.md"))))):
         if value not in good:
             out.append(f"{key}: {value} is not one of {', '.join(good)}")
@@ -1065,7 +1064,7 @@ def gate_github(s):
             pushed_to = s.git("-C", probe, "remote", "get-url", "--push", "origin").stdout.strip()
         if not (pushed_to.startswith("https://github.com/") or Path(pushed_to).is_dir()):
             raise Stop(f"your git config sends pushes for https://github.com/ to {pushed_to}, so the agents would push as you. "
-                       "Take that `insteadOf` line out of your git config, or answer \"identity\": \"tokens\"", "you")
+                       "Take that `insteadOf` line out of your git config", "you")
     try:
         s.protection(s.default())
     except NoPlan:
@@ -1269,22 +1268,14 @@ def do_labels(s):
 
 
 def gate_identity(s):
-    if s.record["answers"]["identity"] == "app" or P.has_app(s.repo):
-        if not P.has_app(s.repo):
-            raise Stop("the agents have no GitHub App yet. `pulsar app` shows the steps: the browser, then your terminal", "you")
-        wrong = [f"{item}: {detail}" if detail else item for ok, item, detail in P.app_checks(s.repo, s.url) if not ok]
-        if wrong:
-            raise Stop("; ".join(wrong) + ". Then run: pulsar app", "you")
-        if not s.installed() and ("identity", "github_app") in s.config_gaps()[0]:
-            raise Stop("config.toml does not name the app yet. Run: pulsar setup apply")
-        return P.app_identity(s.repo)["login"]
-    problems = P.token_problems(s.repo)
-    if not P.token_file(s.repo, "review").is_file():
-        problems.append("the reviewer has no token of its own")
-    problems += [f"the token for {t['who']}: {f}" for t in P.token_states(s.repo, s.url) for f in P.token_faults(t)]
-    if problems:
-        raise Stop("; ".join(problems) + ". `pulsar tokens` shows the steps", "you")
-    return "two personal tokens"
+    if not P.has_app(s.repo):
+        raise Stop("the agents have no GitHub App yet. `pulsar app` shows the steps: the browser, then your terminal", "you")
+    wrong = [f"{item}: {detail}" if detail else item for ok, item, detail in P.app_checks(s.repo, s.url) if not ok]
+    if wrong:
+        raise Stop("; ".join(wrong) + ". Then run: pulsar app", "you")
+    if not s.installed() and ("identity", "github_app") in s.config_gaps()[0]:
+        raise Stop("config.toml does not name the app yet. Run: pulsar setup apply")
+    return P.app_identity(s.repo)["login"]
 
 
 def do_identity(s):
