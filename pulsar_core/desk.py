@@ -208,9 +208,10 @@ class Hands:
             raise (Declined if "[remote rejected]" in done.stderr else No)("GitHub refused the push: " + "; ".join(said[-3:] or ["no reason given"])[:400])
 
 
-def git(folder, *args, check=True):
-    """Git in a folder that is the runner's own: its clone, or a `tray`."""
-    done = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, errors="surrogateescape", timeout=WAIT_SECONDS / 2)
+def git(folder, *args, check=True, data=None):
+    """Git in a folder that is the runner's own: its clone, or a `tray`. `data` is bytes for its input."""
+    given = {} if data is None else {"input": data.decode(errors="surrogateescape")}
+    done = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=WAIT_SECONDS / 2, **given)
     if not check:
         return done
     if done.returncode != 0:
@@ -394,7 +395,11 @@ class Desk:
                 if data is None:
                     raise No(f"the commits did not arrive, or they are larger than {BUNDLE_BYTES // 1_000_000} MB. Take large files out of them")
                 (folder / "in.bundle").write_bytes(data)
-                got = git(folder, "-c", "fetch.fsckObjects=true", "fetch", "-q", "--no-tags", str(folder / "in.bundle"), "refs/pulsar/push:refs/pulsar/new", check=False)
+                # Git before 2.46 does not check the objects of a bundle that it fetches, so its pack is checked here.
+                checked = git(folder, "index-pack", "--stdin", "--fix-thin", "--fsck-objects", check=False, data=data.partition(b"\n\n")[2])
+                if checked.returncode != 0:
+                    raise No("the commits cannot be taken: " + core.last_line(checked.stderr, "no reason given"))
+                got = git(folder, "fetch", "-q", "--no-tags", str(folder / "in.bundle"), "refs/pulsar/push:refs/pulsar/new", check=False)
                 if got.returncode != 0:
                     raise No("the commits cannot be taken: " + core.last_line(got.stderr, "no reason given")
                              + ". Run `git fetch origin`, then try again")

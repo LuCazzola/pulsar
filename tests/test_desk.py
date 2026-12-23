@@ -189,6 +189,25 @@ class Push(Desk):
         self.no("GOALS.md", "push")
         self.assertEqual(self.at(MINE), "")
 
+    def test_what_a_coding_agent_loads_by_itself_goes_nowhere(self):
+        """The reviewer would follow a file of the change that it judges."""
+        guard = (ROOT / "templates/pulsar/hooks/guard.py").read_text()
+        (self.checkout / ".skills/pulsar/hooks").mkdir(parents=True, exist_ok=True)
+        for text, names in ((guard, ("CLAUDE.md", "src/CLAUDE.md", "a/b/CLAUDE.local.md", "src/AGENTS.md", ".skills/azimuth/tickets/README.md", "src/.claude/rules/x.md")),
+                            (guard.replace('".claude/"', '".none/"').replace('".mcp.json"', '".none"').replace('".claude/settings.json"', '".none"'), (".claude/settings.json", ".mcp.json"))):
+            (self.checkout / ".skills/pulsar/hooks/guard.py").write_text(text)
+            self.config(self.CONFIG)
+            for number, name in enumerate(names):
+                with self.subTest(name):
+                    self.commit(name, branch=f"{MINE}{len(names)}{number}")
+                    self.no("changes protected files", "push")
+
+    def test_a_malformed_object_is_not_taken(self):
+        """Git checks what a bundle brings: a file `.gitmodules` with an option for a program, a folder `.git`."""
+        self.commit(".gitmodules", '[submodule "x"]\n\tpath = x\n\turl = --upload-pack=touch /tmp/x\n')
+        self.no("the commits cannot be taken", "push")
+        self.assertEqual(self.at(MINE), "")
+
     def test_the_rules_are_those_of_the_default_branch(self):
         self.commit(".skills/pulsar/config.toml", "[protect]\npaths = []\n")
         self.commit(".skills/pulsar/hooks/guard.py", "PROTECTED = ()\n")
@@ -471,6 +490,13 @@ class Decide(Desk):
         memory.write_text(json.dumps(old))
         refused(**forged)
 
+    def test_a_verdict_calls_no_person(self):
+        self.github()
+        ok, said = self.raw(do="verdict", number=9, approve=False, body="@mallory look at this", sha=self.head)
+        self.assertFalse(ok)
+        self.assertIn("@mallory", said)
+        self.assertEqual(self.changed(), [])
+
     def test_a_decision_is_taken_once(self):
         self.github(state="success")
         self.done("verdict", "9", "--approve", "--text", "say.md")
@@ -573,6 +599,7 @@ class Decide(Desk):
         self.github()
         self.assertFalse(self.raw(do="comment", number=9, body="yes, take it")[0])
         self.assertTrue(self.raw(do="comment", number=9, body="**reviewer** · x · y\n\nz")[0])
+        self.assertIn("@mallory", self.raw(do="comment", number=9, body="**reviewer** · x · y\n\n@mallory look")[1])
         self.github(one=pull(9, MALLORY, sha=self.head, repo=77))
         self.assertFalse(self.raw(do="comment", number=9, body="**reviewer** · x · y\n\nz")[0])
 
