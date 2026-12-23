@@ -672,6 +672,7 @@ class Decide(Desk):
         for case in ({"state": None}, {"state": "failure"}, {"state": "success", "creator": OWNER}, {"state": "success", "creator": MALLORY},
                      {"state": "success", "one": pull(9, BOT, sha=self.head, base="main")}, {"state": "success", "one": pull(9, OWNER, sha=self.head, ref=MAIN, base="main")},
                      {"state": "success", "one": pull(9, BOT, sha=self.head, base="release")}, {"state": "success", "one": pull(9, MALLORY, sha=self.head, repo=77)},
+                     {"state": "success", "one": pull(9, MALLORY, sha=self.head)},
                      {"state": "success", "one": pull(9, OWNER, sha=self.head, ref="fix")}, {"state": "success", "one": dict(pull(9, BOT, sha=self.head), state="closed")},
                      {"state": "success", "runs": [{"status": "queued"}]}):
             with self.subTest(case):
@@ -684,6 +685,18 @@ class Decide(Desk):
             self.assertFalse(self.raw(do="merge", number=number)[0])
         self.github(state="success")
         self.assertIn("#9 merged", self.done("merge", "9"))
+
+    def test_a_strangers_pull_request_from_an_agents_branch_is_not_reviewed(self):
+        """Who can push can open one from any branch of the repository."""
+        for scope in ("agents", "all"):
+            self.start(can="review", agent="reviewer")
+            self.session(can="review", agent="reviewer", scope=scope, repository="acme/demo")
+            self.github(one=pull(9, MALLORY, sha=self.head))
+            for approve in (True, False):
+                ok, said = self.raw(do="verdict", number=9, sha=self.head, approve=approve, body="Checked.")
+                self.assertFalse(ok, scope)
+                self.assertIn("not trusted", said)
+        self.assertEqual(self.changed(), [])
 
     def test_one_commit_with_two_pull_requests_gets_no_status(self):
         self.github(**{f"{R}/commits/{self.head}/pulls": [pull(9, BOT, sha=self.head), pull(15, BOT, sha=self.head, ref="agents/pulsar/builder/again", base="main")]})

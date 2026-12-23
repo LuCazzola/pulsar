@@ -242,6 +242,12 @@ class Logic(Case):
         for bad in ("null", "[]", "{v: 2}", "'x'"):
             self.assertEqual(self.run_js(f"try {{ l.read({bad}); return 'read' }} catch (e) {{ return e.kind }}"), "version")
 
+    def test_a_name_that_every_table_has_is_no_word_of_ours(self):
+        self.assertEqual(self.run_js("return ['__proto__', 'constructor', 'toString', 'a'].map(k => l.word({a: 1}, k) ?? null)"), [None, None, None, 1])
+        name = "a" * 64
+        for kind in ("svg", "html", "constructor", "__proto__"):
+            self.assertEqual(self.run_js(f"return l.read({{v: 1, asks: [{{id: 'a', media: {{kind: 'image', file: '{name}.{kind}'}}}}]}}).asks[0].media"), None)
+
     def test_hidden_direction_characters_are_taken_out(self):
         self.assertEqual(self.run_js(r"return l.read({v: 1, repo: 'a\u202eb\u0000c\u2066d'}).repo"), "abcd")
 
@@ -837,6 +843,20 @@ class Computers(Case):
         old.states[self.B].update(written=stamp(31 * 1440))
         page, _ = self.signed(old, "/#stars")
         self.assertEqual(page.js("document.querySelectorAll('.map').length"), 1, "after 30 days it is no part of the project")
+
+    def test_a_new_computer_shows_nothing_and_gets_nothing_before_the_yes(self):
+        """Who has the page's token can add one."""
+        github = self.two()
+        theirs = github.states.pop(self.B)
+        page, github = self.signed(github, "/#stars")
+        page.wait("document.querySelectorAll('.map').length === 1")
+        github.states[self.B] = theirs
+        github.edition += 1
+        page.js("window.skip = 11 * 6e4; 1")  # the page looks for new places every 10 minutes
+        page.says("A new computer, “Rigel”, writes here.")
+        self.assertEqual(page.js("document.querySelectorAll('.map').length"), 1)
+        page.press("Yes, it is mine")
+        page.wait("document.querySelectorAll('.map').length === 2")
 
     def test_a_computer_with_the_version_before_beside_it(self):
         github = self.two()
