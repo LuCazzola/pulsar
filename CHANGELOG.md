@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-23)
 
 - **No questions in your own sessions.** Pulsar asks nothing before an edit of its own files or before `pulsar approve`. `pulsar set questions on` turns both questions on, on one computer. Agent sessions keep each refusal.
 
