@@ -14,7 +14,7 @@ Shipped today: `claude_code.py` (Claude Code) and `systemd.py` (Linux).
 |---|---|
 | `sandbox` | Commands run in a sandbox that hides and write-protects the paths of the `Policy`. No sandbox means no session. |
 | `network` | Commands reach the listed hosts only, and no socket of the computer. No tool of the session goes around the list. |
-| `guards` | Each guard of the `Policy` runs before the tool call, and its refusal stops the call. A guard that breaks, or that is gone, stops it too. |
+| `guards` | Each guard of the `Policy` runs before the tool call, and its refusal stops the call. A tool that the connector does not know has the kind `other`, and no session runs it. A guard that breaks, or that is gone, stops it too. |
 | `subscription` | The session runs on the person's plan. No key for API billing reaches it. |
 
 An agent whose connector lacks one of these does not start. The runner names the missing one. There is no weaker mode.

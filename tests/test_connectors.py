@@ -350,6 +350,12 @@ class ClaudeCode(Conformance, Place):
         self.agent.run(self.session(read_only=True))
         self.assertTrue(json.loads(self.seen()[0]["order"]["settings"])["permissions"]["blockReadsOutsideWorkingDirectories"])
 
+    def test_the_temp_folder_of_the_persons_sessions_and_the_secrets_are_closed(self):
+        settings = self.agent.settings(C.Policy(private=["/k/", "~/.ssh/"]))
+        self.assertLessEqual({"Read(//k/**)", "Edit(//k/**)", "Read(~/.ssh/**)", "Edit(~/.ssh/**)"}, set(settings["permissions"]["deny"]))
+        with mock.patch.object(os.path, "isdir", lambda path: True):
+            self.assertIn(f"/tmp/claude-{os.getuid()}", self.agent.settings(C.Policy())["sandbox"]["filesystem"]["denyRead"])
+
     def test_an_old_claude_code_does_not_start(self):
         for version, ready in (("2.1.313", False), ("2.0.999", False), ("2.1.314", True), ("3.0.0", True)):
             self.scene(version=version)

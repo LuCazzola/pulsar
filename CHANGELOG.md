@@ -10,6 +10,8 @@ A security release. The whole plugin was audited, and each problem found was fix
 
 - Update Claude Code to 2.1.314 or newer: an older one lacks locks that pulsar needs, and no session starts with it.
 - When an organization owns the repository, name yourself in `[trust] control`. Without it, the requests of your page are refused.
+- Look at your open pull requests of the agents. One that changes a `CLAUDE.md`, an `AGENTS.md` or azimuth's `tickets/README.md` is now refused: these files are yours.
+- The workflow `pulsar-owner.yml` passes only your pull requests, and those of the people in `[trust]`. Anybody else's, also a bot's, waits for `pulsar approve`.
 - Look at `[environment] setup`. It now runs in a sandbox: it writes in the working copy and its cache only. `setup_writes` opens more folders. `setup_sandbox = false` switches the sandbox off.
 
 **Fixed**
@@ -24,6 +26,15 @@ A security release. The whole plugin was audited, and each problem found was fix
 - The titles of CI runs, which a fork chooses, reached the agents. `pulsar runs` shows them without titles.
 - A repository's hook could start a script that an agent may change, outside the sandbox. Such a run does not start, and `pulsar doctor` names the hook.
 - A closed milestone that a session opened again was not told. It is.
+- A stranger's comment could put a blocked issue back into the queue. The new `pulsar unblock` believes the agents and trusted people only.
+- A tool that the guards cannot read, such as `Monitor`, passed them. It is refused.
+- The reviewer could follow a `CLAUDE.md` that the change under review brings. Agents cannot change instruction files now, in any folder.
+- `gh issue view -R <repo> <n>` and other forms showed a stranger's issue. `gh api` now shows a session only what no stranger writes, and no other repository.
+- The owner's workflow passed the pull request of anybody who can push. It also passed when it could not read `config.toml`.
+- azimuth's `edit_ticket.py` could copy a stranger's words into a file that the agents trust. The guard checks the author first.
+- Reviews and comments on a line that somebody else changed still counted as their author's. They are left out.
+- With Git before 2.46, malformed objects in a push were not checked. They are.
+- `/pulsar:status` and `/pulsar:milestone` read strangers' issues into your own session. They use `pulsar issues` now.
 - An interview from the page could pull a file into its prompt with `@`. It cannot, and it reads no login and no other state of the runner.
 - An interview could read an old copy of the repository. It reads the newest default branch.
 - A milestone draft is short, and carries no line copied from a file.
@@ -34,6 +45,7 @@ A security release. The whole plugin was audited, and each problem found was fix
 
 **New**
 
+- `pulsar unblock`: puts each blocked issue whose blockers are closed back into the queue.
 - `pulsar runs`: the CI's runs of a branch, and with `--log <id>` what failed in one.
 - `[trust] control`: who may drive pulsar from a control page. The names in `[trust] people` only give work and answers.
 - An entry of `[trust]` can be `login:id`. `pulsar doctor` tells you the ids.

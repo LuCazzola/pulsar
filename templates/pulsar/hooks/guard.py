@@ -62,11 +62,16 @@ PROTECTED = (
 )
 # The sibling plugins' files that decide what passes, kept from agent sessions only: azimuth's
 # rules, settings, tools and git hook; parallax's settings, tools and dependencies. Not
-# `mkdocs.yml`: agents add each new page to its nav.
+# `mkdocs.yml`: agents add each new page to its nav. And what a coding agent loads as instructions
+# by itself, in any folder: the reviewer would follow a file of the change that it judges.
 SIBLINGS = (
     ".skills/azimuth/azimuth.toml",
     ".skills/azimuth/RULES.md",
     ".skills/azimuth/tools/",
+    ".skills/azimuth/tickets/README.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "AGENTS.md",
     ".githooks/",
     ".claude/",  # hooks, skills and agents: what the next session starts or follows
     ".mcp.json",

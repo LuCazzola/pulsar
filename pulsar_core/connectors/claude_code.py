@@ -20,7 +20,7 @@ ALIASES = ("default", "best", "fable", "opus", "sonnet", "haiku", "opus[1m]", "s
 PAID = re.compile(r"ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_API_KEY\w*|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)")
 PAID_LOGINS = ("api_key", "api_key_helper", "third_party")
 TOOLS = {"read": ("Read",), "edit": ("Edit", "Write", "MultiEdit", "NotebookEdit"), "search": ("Grep", "Glob"),
-         "command": ("Bash",), "write": ("Write",), "subagent": ("Agent", "Task")}
+         "command": ("Bash",), "write": ("Write",), "subagent": ("Agent", "Task"), "other": (".*",)}
 KIND = {"Read": "read", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "Write": "write", "Grep": "search",
         "Glob": "search", "Bash": "command", "Agent": "subagent", "Task": "subagent"}
 # The tools of a session, and no other: each works inside the sandbox, or passes the guards. Left out is
@@ -371,7 +371,7 @@ class ClaudeCode(Agent):
     def read_call(self, text):
         event = json.loads(text)
         tool, given = event.get("tool_name", ""), event.get("tool_input") or {}
-        return {"kind": KIND.get(tool, "other"), "cwd": event.get("cwd") or "", "command": given.get("command", ""),
+        return {"kind": KIND.get(tool, "plain" if tool in SESSION_TOOLS else "other"), "cwd": event.get("cwd") or "", "command": given.get("command", ""),
                 "paths": [given[key] for key in ("file_path", "notebook_path", "path") if given.get(key)],
                 "pattern": given.get("pattern", "") if tool == "Glob" else "", "content": given.get("content", ""),
                 "model": given.get("model"), "effort": given.get("effort"), "fork": given.get("subagent_type") == "fork"}

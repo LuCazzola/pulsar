@@ -11,9 +11,9 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | A fresh clone for each run | Agents that touch your own checkout. |
 | The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
 | The setup sandbox | What `[environment] setup` installs: it writes in the working copy and its cache only, and sees no key and no login. It has the whole network. |
-| A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. |
+| A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
-| The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
+| The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
 | Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
 
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
@@ -33,16 +33,20 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - No agent fetches, reviews or merges a pull request from a fork.
 - An issue assigned to a person is left to that person.
 - GitHub lets the agents' login change your comments, and still names you as the author. So pulsar asks who changed a comment last. One that somebody else changed answers nothing.
-
 - An issue that a stranger changed after you wrote it counts as the stranger's.
 - The runs of the CI are shown without their titles, because a fork chooses those.
+- A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`).
+- `gh api` shows a session only the parts of its own repo that no stranger writes. Another repo, and a page of github.com, are refused.
 
 ## What this does not cover
 
 - **Folders outside your home folder**, such as `/mnt` and `/var/log`, are readable when your user can read them. Add them to `[sandbox] deny_read`.
 - **`setup_sandbox = false`** gives the setup, and each package it installs, your whole computer.
 - **A hook script that starts another file.** Pulsar checks the script that a hook names, and its folder. It does not follow what the script starts.
-
+- **Your own `CLAUDE.md` and plugins** for the coding agent are loaded into each session too. A private note there can reach an agent that writes in public.
+- **`curl` and other programs** can read any page of the hosts in `allowed_domains`, also a stranger's issue. The guard refuses the plain forms, and a script gets past it.
+- **What the code brings.** Dependencies, commit messages, and a file that an instruction file names are read as they are. So is the output of the CI.
+- **azimuth's `open_ticket.py`** can print the title of a similar open issue, also a stranger's.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.

@@ -45,7 +45,8 @@ When it stops, `pulsar setup` goes on where it was. No agent starts before every
 **What it changes**
 
 - **The repo:** pulsar's files in `.skills/pulsar/`, hooks in `.claude/settings.json`, and a short block in
-  `CLAUDE.md`. The workflow `.github/workflows/pulsar-owner.yml` passes your own pull requests.
+  `CLAUDE.md`. The workflow `.github/workflows/pulsar-owner.yml` passes your own pull requests, and those of
+  the people in `[trust]`.
 - **GitHub:** the branch `agents/pulsar/main`, and labels for the work states. The milestone `Issueless`
   takes every issue that has none. Branch protection, where your plan has it: your branch then takes
   changes only through a pull request.
@@ -147,7 +148,7 @@ Change them like code, through a pull request. Agents cannot. The two exceptions
 `config.toml` explains each setting. Look at these first:
 
 - `[checks] test`: the command that must pass before a merge.
-- `[sandbox] allowed_domains`: the only hosts that a session can reach.
+- `[sandbox] allowed_domains`: the only hosts that a session can reach. It has no other way to the web.
 - `[protect] paths`: files that only you change.
 - `[trust] people`: other people whose issues and answers count. `[trust] control`: those who also drive pulsar from their own page.
 - `[budget] daily_usd`, `run_usd`: past either, no new session starts.
@@ -161,7 +162,8 @@ before the first night, or a smaller model.
   runner pushes and merges for it, after its checks, and never into your branch.
 - **A sandbox** hides your keys, and keeps writes in the working copy.
 - **A guard** refuses what a role may not do, and an edit of a protected file.
-- **Strangers wait.** Only the text of you, the agents and the people in `[trust]` counts as work or as an answer.
+- **Strangers wait.** Only the text of you, the agents and the people in `[trust]` counts as work or as an answer. The
+  limits of that are in the page below.
 
 [docs/safety.md](docs/safety.md) says what each one stops, and what it does not.
 

@@ -11,7 +11,7 @@ This page holds the decisions and their reasons. The rest is elsewhere:
 A repository advances on its own. The human writes milestones and rules, answers questions, and merges. Between a milestone and that merge, scheduled sessions of a coding agent do everything. They run on the human's own machine and plan.
 
 - State lives on GitHub and in git. Sessions are disposable, and start with no memory.
-- Agents coordinate through issues, labels, branches and pull requests, never through messages.
+- Agents coordinate through issues, labels, branches and pull requests, never through messages. A session has no tool that sends one.
 - Every run uses a fresh clone that was never trusted. So all that a run needs is committed in the target repository.
 - Every loop has a brake: time, tasks, a budget, a stuck procedure, a pause.
 
@@ -111,7 +111,11 @@ One GitHub App for each repository, made by the owner with `pulsar app`. Without
 
 **One list for all tools.** `[sandbox] deny_read` binds the Bash sandbox and, by `login-guard`, the file tools. A session gets a fixed list of tools (`SESSION_TOOLS`): one that acts elsewhere, such as a cloud schedule or a message to another session, is not there.
 
-**Whose words.** GitHub names the author of an issue also after somebody else changed it. So `writers_of` asks who wrote the present title and text. A stranger's hand makes the issue a stranger's. An agent's hand is told to the reader.
+**Whose words.** GitHub names the author of an issue also after somebody else changed it. So `writers_of` asks who wrote the present title and text. A stranger's hand makes the issue a stranger's. An agent's hand is told to the reader. Comments and reviews are read the same way.
+
+**Asking GitHub is an allow-list.** `MAY_GET` names the parts of the repository that no stranger writes. A list of what is refused would miss the next path that GitHub adds.
+
+**Instruction files are protected.** A coding agent loads a `CLAUDE.md` when it reads a file beside it. So the reviewer would follow one that the change under review brings.
 
 **What a session wrote** may start no program outside the sandbox, and lead to no other file. So `session_git` runs git with an empty configuration, and `plain_file` follows no link. A list of git settings to switch off would miss one.
 

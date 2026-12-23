@@ -62,7 +62,7 @@ class Guard:
     reads it with the connector's `read_call`, and refuses with `refuse`. A guard that cannot
     decide refuses, and a guard that does not run must stop the call."""
     command: list
-    kinds: tuple     # of "read", "edit", "write", "search", "command", "subagent"
+    kinds: tuple     # of "read", "edit", "write", "search", "command", "subagent", or "other": it then sees every call
 
 
 @dataclass
@@ -210,7 +210,8 @@ class Agent:
     # pulsar's guards
     def read_call(self, text):
         """The tool call that a guard gets on stdin, as {"kind", "cwd", "command", "paths", "content",
-        "pattern", "model", "effort", "fork"}. `kind` is one of Guard.kinds, or "other"."""
+        "pattern", "model", "effort", "fork"}. `kind` is one of Guard.kinds. "plain" is a tool that
+        reaches nothing, such as a list of tasks. "other" is a tool that the connector does not know."""
         raise NotImplementedError
 
     def refuse(self, reason):

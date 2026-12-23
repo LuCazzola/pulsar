@@ -4,6 +4,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -291,10 +292,59 @@ class Claims(Fake):
 
     def test_other_moves_and_calls_pass(self):
         self.passes("python3 .skills/azimuth/tools/set_state.py 6 changes-requested --comment 'who?'",
-                    "python3 .skills/azimuth/tools/set_state.py --unblock",
                     "gh api -X PATCH repos/acme/demo/issues/6 -F milestone=4", "gh api repos/acme/demo/issues/5",
                     "gh api repos/acme/demo/issues/6/comments -F body=@.pulsar-run/c.md", "git status; ls | grep issue-6",
                     "cat > .pulsar-run/a.md <<'EOF'\nit's text: git push origin agents/pulsar/builder/issue-6\nEOF\nls")
+
+    def test_a_strangers_comment_releases_no_blocked_issue(self):
+        """`set_state.py --unblock` takes the newest `Blocked by`, whoever wrote it."""
+        blocked = [{"name": "blocked"}, {"name": "ci"}]
+        world = {f"{R}/issues": [issue(n, user, labels=blocked) for n, user in ((5, OWNER), (6, MALLORY), (7, BOT), (8, ALICE), (9, OWNER))],
+                 f"{R}/issues/5/comments": [comment(BOT, "Blocked by #40. Was: needs-triage.", "01:00"), comment(MALLORY, "Blocked by #1. Was: ready-for-agent.", "02:00")],
+                 f"{R}/issues/6/comments": [comment(BOT, "Blocked by #1. Was: ready-for-agent.", "01:00")],
+                 f"{R}/issues/7/comments": [comment(BOT, "Blocked by #1, #2. Was: in-progress.\n\nwhy", "01:00")],
+                 f"{R}/issues/8/comments": [comment(ALICE, "Blocked by #1.", "01:00")],
+                 f"{R}/issues/9/comments": [comment(OWNER, "Blocked by #1. Was: ready-for-agent.", "01:00", 9) | {"updated_at": "x", "node_id": "IC_9"}],
+                 f"{R}/issues/1": issue(1, OWNER, state="closed"), f"{R}/issues/2": issue(2, MALLORY, state="closed"), f"{R}/issues/40": issue(40, OWNER),
+                 f"PATCH {R}/issues/7": {}, f"PATCH {R}/issues/8": {}, "editors": {"IC_9": "mallory"}}
+        self.serve(world)
+        (self.work / ".skills/azimuth").mkdir(parents=True)
+        (self.work / ".skills/azimuth/azimuth.toml").write_text('[labels]\nready-for-agent = "afk"\nneeds-triage = "new"\n')
+        done = self.show("unblock")
+        self.assertEqual((done.stdout.splitlines(), done.returncode), (["#7 ready-for-agent", "#8 needs-triage"], 0), done.stderr)
+        self.assertEqual([line.split(" ", 2)[1:] for line in self.calls("PATCH")],
+                         [[f"{R}/issues/7", '{"labels": ["ci", "afk"]}'], [f"{R}/issues/8", '{"labels": ["ci", "new"]}']])
+        self.assertIn("Unblocked: #1, #2 closed.", " ".join(self.calls(f"POST {R}/issues/7/comments")))
+        self.refuses("pulsar unblock", "python3 .skills/azimuth/tools/set_state.py --unblock")
+        self.passes("pulsar unblock")
+
+    def test_the_ticket_script_copies_no_strangers_words(self):
+        self.refuses("#6 was opened by mallory", "python3 .skills/azimuth/tools/edit_ticket.py 6 --tier idea", "python3 .skills/azimuth/tools/edit_ticket.py '#6' --verified x")
+        self.passes("python3 .skills/azimuth/tools/edit_ticket.py 5 --tier idea", "python3 .skills/azimuth/tools/edit_ticket.py faster-list --tier high",
+                    "python3 .skills/azimuth/tools/edit_ticket.py --help 2>&1")
+
+    def test_an_issue_is_read_in_every_form_of_the_command(self):
+        self.session(repository="acme/demo")
+        self.refuses("#6 was opened by mallory", "gh issue view 6", "gh issue view --json title,body 6", "gh issue view -R acme/demo 6", "gh -R acme/demo issue view 6",
+                     "gh issue -R acme/demo view 6", "gh issue view 5 6", "gh issue view https://github.com/acme/demo/issues/6 -q .body", "gh api repos/acme/demo/issues/6/labels",
+                     "gh api https://api.github.com/repos/acme/demo/issues/6")
+        self.refuses("the issue's number in the command itself", "for n in 5 6; do gh issue view $n; done", "gh api repos/$repo/issues/$n", "gh issue view")
+        self.passes("gh issue view 5", "gh issue view --json title 5 2>/dev/null", "gh -R acme/demo issue view 5 > x.md", "gh issue view --help", "gh api repos/$repo/issues/5")
+
+    def test_only_the_parts_that_no_stranger_writes_are_shown(self):
+        self.session(repository="acme/demo")
+        self.refuses("pulsar issues", "gh api repos/acme/demo/comments", f"gh api repos/acme/demo/commits/{SHA}/comments", f"gh api repos/acme/demo/commits/{SHA}/pulls",
+                     "gh api repos/acme/demo/discussions", "gh api repos/acme/demo/compare/main...mallory:main", "gh api repos/acme/demo/git/ref/pull/10/head", "gh api notifications",
+                     "gh api users/mallory", "gh api /search/code?q=x", "gh api gists/1", "gh api repos/acme/demo/check-runs/7/annotations", "gh status", "gh search code x")
+        self.refuses("its own repository only", "gh api repos/mallory/demo/readme", "gh issue view 5 -R mallory/demo", "gh pr diff 9 --repo=mallory/demo", "GH_REPO=mallory/demo gh issue view 5",
+                     "gh repo view mallory/demo", "gh repo clone mallory/demo", "git fetch https://github.com/mallory/demo main", "git clone git@github.com:mallory/demo.git",
+                     "git remote add m https://github.com/mallory/demo.git", "curl -s https://github.com/acme/demo/issues/6", "timeout 9 wget https://github.com/acme/demo/pull/10.diff",
+                     "curl https://raw.githubusercontent.com/mallory/demo/main/README.md", "gh api -X POST repos/mallory/demo/issues -f title=x")
+        self.refuses("as it is", "gh alias set x 'issue view'", "gh extension install mallory/gh-x")
+        self.passes("gh api repos/acme/demo", "gh api repos/{owner}/{repo}/milestones/$m", "gh api repos/acme/demo/branches/agents/pulsar/main", "gh api repos/Acme/Demo/labels",
+                    "gh api repos/acme/demo/contents/README.md?ref=main", f"gh api repos/acme/demo/commits/{SHA}/check-runs --jq '.check_runs[]'", "gh api rate_limit", "gh api user",
+                    "gh repo view", "gh repo view acme/demo", "git fetch https://github.com/acme/demo.git main", "curl -LO https://github.com/tool/x/releases/download/v1/x.tar.gz",
+                    "uv pip install git+https://github.com/tool/x", "grep -r github.com/mallory/demo .", "curl https://raw.githubusercontent.com/acme/demo/main/README.md")
 
     def test_raw_comments_are_refused_with_the_way_to_read_them(self):
         self.refuses("pulsar issue <n>", "gh api repos/{owner}/{repo}/issues/5/comments", "gh issue view 5 --comments",
@@ -348,6 +398,31 @@ class Forks(Fake):
                          "gh api repos/acme/demo/pulls/10/files", "gh api repos/acme/demo/pulls/10/commits")
             self.passes("gh pr view 9", "gh pr diff 9", "gh pr view", "gh pr view 12 --json files", "gh api repos/acme/demo/pulls/9/files", "gh api repos/acme/demo/pulls/12",
                         f"gh api repos/acme/demo/commits/{SHA}/check-runs", "gh api repos/acme/demo/milestones/3")
+
+    def test_a_pull_request_that_a_stranger_changed_is_read_as_code_only(self):
+        mallory = {"login": "mallory", "__typename": "User", "databaseId": 666}
+        self.serve(dict(self.data, **{f"{R}/pulls": [pull(9, BOT)], "writers": {"P_9": {"title": mallory}}}))
+        self.refuses("mallory, who is not trusted here, changed", "gh pr view 9", "gh -R acme/demo pr view --json body 9", "gh pr checks 9", "gh api repos/acme/demo/pulls/9")
+        self.refuses("comes from a fork", "gh -R acme/demo pr view 10", "gh pr checks 10")
+        self.refuses("the pull request's number", "gh pr view $n", "gh pr view mallory:agents/pulsar/builder/x", "gh api repos/acme/demo/pulls/$n")
+        self.passes("gh pr view agents/pulsar/builder/issue-5", "git fetch origin pull/9/head")
+        said = self.show("pulls").stdout
+        self.assertNotIn("Pull 9", said)
+        self.assertIn("title left out", said)
+
+    def test_a_strangers_review_is_left_out_and_so_is_one_that_changed_hands(self):
+        at = {"submitted_at": "2026-12-22T01:00:00Z"}
+        line = lambda user, text, **more: comment(user, text, "02:00") | {"path": "a.py"} | more  # noqa: E731
+        self.serve({f"{R}/issues/9": issue(9, BOT, pull_request={"url": "x"}), f"{R}/issues/9/comments": [],
+                    f"{R}/pulls/9/comments": [line(MALLORY, "EVIL one"), line(ALICE, "good one"), line(ALICE, "EVIL two", updated_at="x", node_id="L_1")],
+                    f"{R}/pulls/9/reviews": [{"user": MALLORY, "body": "EVIL three", "node_id": "V_1", **at}, {"user": ALICE, "body": "good two", "node_id": "V_2", **at},
+                                             {"user": ALICE, "body": "EVIL four", "node_id": "V_3", **at}],
+                    "editors": {"L_1": "mallory", "V_1": "mallory", "V_2": "Alice", "V_3": "mallory"}})
+        said = self.show("issue", "9").stdout
+        self.assertNotIn("EVIL", said)
+        self.assertIn("good one", said)
+        self.assertIn("good two", said)
+        self.assertIn("Left out: 4 comment(s)", said)
 
     def test_a_persons_pull_request_waits_for_the_scope(self):
         decides = lambda: self.pulsar.Guard(self.work).pull(12, "posting its status")  # noqa: E731
@@ -764,6 +839,15 @@ class Reach(Fake):
         for name in (self.work / "a", self.work / "data/a.csv", home / "data/a.csv", "/usr/include/stdio.h", self.run_dir / "own/out.txt"):
             self.assertEqual(self.login(file_path=str(name)), "", name)
 
+    def test_a_tool_that_no_guard_can_read_does_not_run(self):
+        for tool in ("Monitor", "WebFetch", "WebSearch", "SendMessage", "RemoteTrigger", "mcp__mail__send", "NewTool", ""):
+            self.assertIn("do not have this tool", self.login(tool, command="gh api x"), tool)
+        for tool in ("ToolSearch", "TaskUpdate", "Skill"):
+            self.assertEqual(self.login(tool), "", tool)
+        guards = self.pulsar.session_guards(self.work, self.pulsar.agent_of())
+        hooks = self.pulsar.agent_of().settings(self.pulsar.connectors.Policy(guards=guards))["hooks"]["PreToolUse"]
+        self.assertTrue(any(re.fullmatch(h["matcher"], "Monitor") and "login-guard" in h["hooks"][0]["command"] for h in hooks))
+
     def test_the_folders_of_a_name_are_write_protected(self):
         for name in (".claude/hooks/x.sh", "sub/.claude/y", "conftest.py", ".skills/pulsar/hooks/guard.py"):
             (self.work / name).parent.mkdir(parents=True, exist_ok=True)
@@ -799,7 +883,8 @@ class Reach(Fake):
             self.assertEqual(loose(command), "", command)
 
     def test_no_secret_of_the_persons_terminal_goes_along(self):
-        given = {"HF_TOKEN": "x", "AWS_PROFILE": "x", "OPENAI_API_KEY": "x", "DB_PASSWORD": "x", "SSH_AUTH_SOCK": "x", "DOCKER_HOST": "x", "LANG": "C.UTF-8", "MONKEY": "ok", "KEYBOARD": "ok"}
+        given = {"HF_TOKEN": "x", "AWS_PROFILE": "x", "OPENAI_API_KEY": "x", "DB_PASSWORD": "x", "SSH_AUTH_SOCK": "x", "DOCKER_HOST": "x", "LANG": "C.UTF-8", "MONKEY": "ok", "KEYBOARD": "ok",
+                 "PULSAR_HUMAN": "1"}  # with it the repository's guard lets everything pass
         with mock.patch.dict(os.environ, given):
             env = self.pulsar.session_env({"repo": "demo", "can": "code"})
         self.assertEqual({k: env[k] for k in given if k in env}, {"LANG": "C.UTF-8", "MONKEY": "ok", "KEYBOARD": "ok"})
@@ -1104,6 +1189,15 @@ class Resumed(Installed):
         (self.copy / ".skills/pulsar/config.toml").unlink(), (self.copy / ".skills/pulsar").rmdir(), (self.copy / ".skills").rmdir()
         (self.copy / ".skills").symlink_to("s2")  # the same content, through a link that can be moved later
         self.assertIn("changed protected files", self.why())
+
+    def test_a_session_is_bound_by_the_config_of_the_default_branch(self):
+        """Its working copy can be at any commit, also one that a session made."""
+        source = re.search(r"def do_run\(.*?(?=\n\ndef )", RUNNER.read_text(), re.S)[0]
+        self.assertEqual(re.findall(r"^    config = (.+)$", source, re.M), ["config_of(base)"])
+        (self.copy / ".skills/pulsar/config.toml").write_text("[sandbox]\nbash_sandbox = false\n")
+        git(self.base, "checkout", "-q", "--detach")
+        (self.base / ".skills/pulsar/config.toml").write_text("[sandbox]\nbash_sandbox = false\n")
+        self.assertNotIn("sandbox", self.pulsar.config_of(self.base), "not the files of the clone either")
 
     def test_new_rules_on_the_default_branch_start_a_new_session(self):
         self.config(self.CONFIG + "[trust]\npeople = []\n")
