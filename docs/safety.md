@@ -18,7 +18,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
 
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
-- Before each start and after each pass, the runner looks whether the agents' app changed your default branch. If it did, pulsar pauses and tells you. After three looks in a row without an answer from GitHub, nothing starts. The same holds for each other program, but those that you name in `[trust] bots`.
+- Before each start and after each pass, the runner looks whether the agents' app changed your default branch. If it did, pulsar pauses and tells you. So it does for each other program that changed it, but those that you name in `[trust] bots`. After three looks in a row without an answer from GitHub, nothing starts.
 - A verdict of the reviewer counts only for a commit that the reviewer's own command named by its whole number.
 - That pause ends in a terminal only, with `pulsar resume`. The page and an agent cannot end it.
 - When GitHub names another default branch than this computer knows, nothing merges and nothing starts. `pulsar accept` asks you.
@@ -82,8 +82,11 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - **The setup sandbox shares the network with your computer.** A package that the setup installs can reach a server on `localhost`, and a socket without a file, such as that of an X server. A session cannot.
 - **Submodules, git LFS and `pre-commit install` in the setup.** They change git's own folder, so the setup fails, with that reason. Pulsar does not fetch submodules or LFS files for you.
 - **A workflow that asks for `write` itself.** Nothing starts while GitHub gives every workflow a login that writes, unless a person must approve each change of your branch. A workflow file can still ask for that login. `pulsar doctor` names each one.
+- **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
 - **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox.
-- **Submodules.** A filter that a session sets in a submodule can run at `git add`. It runs inside that session's sandbox only.
+- **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
+- **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
+- **Filters of a submodule.** A filter that a session sets in a submodule can run at `git add`. It runs inside that session's sandbox only.
 - **Instructions that a session writes for itself.** A new instruction file in a lower folder can guide the rest of that one session. The runner does not push it, and a cut session that wrote one is not resumed.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
