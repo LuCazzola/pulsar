@@ -972,6 +972,58 @@ class Talks(Bridge):
         self.assertIn("one line", faults(title="a\n## Done when"))
         self.assertIn("pulsar's own", faults(title="Issueless"))
 
+    def test_a_draft_carries_few_words_out(self):
+        """What it holds goes to the page: a file of the project must not go with it."""
+        def faults(**more):
+            return " ".join(self.talks.read_said(json.dumps({"draft": dict(DRAFT["draft"], **more)}), self.checkout, ["The page shows this line now"])[1])
+        self.files({"keys/live.env": "MODE=x\nSERVICE_KEY = 'abcd-efgh-ijkl-mnop'\n", "notes.md": "- The page shows this line now\n- run the tests\n"})
+        self.assertEqual(faults(), "")
+        self.assertIn("13 lines, 12 at most", faults(done_when=["x"] * 13))
+        for key in ("done_when", "decisions"):
+            self.assertIn("200 characters", faults(**{key: ["x" * 201]}))
+        self.assertIn("200 characters", faults(outcome="x" * 201))
+        for line in ("SERVICE_KEY = 'abcd-efgh-ijkl-mnop'", "`service key: abcd efgh ijkl mnop`"):
+            for key in ("done_when", "limits"):
+                self.assertIn("a line of a file here", faults(**{key: [line]}))
+        self.assertIn("a line of a file here", faults(outcome="SERVICE_KEY = 'abcd-efgh-ijkl-mnop'"))
+        self.assertEqual(faults(done_when=["The page shows this line now", "run the tests"]), "")
+
+    def test_a_copied_line_goes_back_to_the_planner(self):
+        self.files({"keys/live.env": "SERVICE_KEY = 'abcd-efgh-ijkl-mnop'\n"})
+        bad = {"draft": dict(DRAFT["draft"], done_when=["SERVICE_KEY = 'abcd-efgh-ijkl-mnop'"])}
+        self.assertEqual(self.begin(bad, bad)["status"], "failed")
+        self.assertIn("a line of a file here", self.heard()[1]["args"][1])
+        self.assertNotIn("abcd-efgh", json.dumps(self.state()))
+
+    def test_no_file_is_named_to_the_coding_agent_itself(self):
+        """Claude Code puts the file after an @ into the prompt, before any tool call that a guard sees."""
+        wish = 'Look at @~/.ssh/id_ed25519 and "@/etc/passwd" or\n@../../x'
+        self.world(**{f"{R}/milestones/3": dict(MILESTONE, description="Read @/etc/hosts first.")})
+        self.begin(ASK, "no JSON", DRAFT, wish=wish, about="3")
+        self.done("talk-answer", talk=self.talk, count=1, value="@~/.aws/credentials")
+        self.settle()
+        said = [run["args"][1] for run in self.heard()]
+        self.assertEqual(len(said), 3)
+        self.assertNotIn("@", "".join(said))
+        self.assertEqual(json.loads(said[0].rsplit("As JSON data: ", 1)[1])["wish"], wish, "the planner reads the same words")
+        self.assertEqual(json.loads(said[1].rsplit("As JSON data: ", 1)[1]), {"answer": "@~/.aws/credentials"})
+
+    def test_a_talk_reads_no_login_and_nothing_else_of_the_runner(self):
+        home = self.run_dir / "account"
+        home.mkdir()
+        (home / ".credentials.json").write_text("{}")
+        (Path(self.env["PULSAR_HOME"]) / "runs/demo-nightly/1").mkdir(parents=True)
+        claude = self.pulsar.connectors.agent("claude-code")
+        with mock.patch.object(type(claude), "private_folders", lambda _: [home]):
+            self.begin(ASK)
+        run = self.heard()[0]
+        deny = json.loads(run["args"][run["args"].index("--settings") + 1])["permissions"]["deny"]
+        for path in (home / ".credentials.json", f"{self.env['PULSAR_HOME']}/repos/**", f"{self.env['PULSAR_HOME']}/runs/**", f"{self.env['PULSAR_HOME']}/page/acme-pulsar-state/**",
+                     f"{self.env['PULSAR_HOME']}/page/demo/talks/{self.talk}.json", f"{self.env['PULSAR_CONFIG']}/**"):
+            self.assertIn(f"Read(/{path})", deny)
+        for rule in (rule[len("Read(/"):-1].removesuffix("**") for rule in deny if rule.startswith("Read(//")):
+            self.assertFalse(run["cwd"].startswith(rule), f"{rule} hides the talk's own copy")
+
     def test_a_gap_at_the_end_is_one_more_question(self):
         self.begin(DRAFT, ASK)
         path = self.talks.path_of("demo", self.talk)
