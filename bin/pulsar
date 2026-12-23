@@ -1471,16 +1471,19 @@ class Guard:
     def api(self, method, path, fields, given, cwd):
         if re.match(r"graphql\b", path):
             raise Refused("agent sessions use GitHub's REST calls, which the rules can read: `gh api repos/...`, not `gh api graphql`")
-        tail = re.sub(r"^repos/[^/]+/[^/]+/", "", path)
+        tail = re.sub(r"^(repos/[^/]+|repositories)/[^/]+/", "", path)
         if method == "GET":
-            if re.match(r"issues/?(\?|$)|search/", tail):
+            if re.match(r"(issues|pulls|events|issues/events)/?(\?|$)|search/", tail):
                 raise Refused(HOW_TO_LIST)
-            if re.match(r"(issues|pulls)/([^/?]+/)?comments\b|pulls/[^/?]+/reviews\b", tail):
+            if re.match(r"(issues|pulls)/([^/?]+/)?comments\b|pulls/[^/?]+/reviews\b|issues/[^/?]+/(events|timeline)\b", tail):
                 raise Refused("comments can be anybody's text. Read them with `pulsar issue <n>`, for an issue or a pull request: "
                               "it checks each author with GitHub and says whether the human answered")
             one = re.match(r"issues/(\d+)(\?|$)", tail)
             if one:
                 self.trusted_issue(one.group(1), "reading an issue")
+            one = re.match(r"pulls/(\d+)\b", tail)
+            if one:
+                self.own_pull(self.ask(f"repos/{{owner}}/{{repo}}/pulls/{one.group(1)}"), "fetching it")
             return
         if re.match(r"issues(/[^/?]+(/labels)?)?(\?|$)", tail) and method != "DELETE":
             text = self.text(given, cwd) if given else ""
@@ -1517,8 +1520,10 @@ class Guard:
             rest = gh_words(words, noun, verb)
             if rest is not None:
                 self.no_mention([self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body", "-t", "--title"))
-        if any(gh_words(words, *listed) is not None for listed in (("issue", "list"), ("issue", "status"), ("search", "issues"), ("search", "prs"))):
+        if any(gh_words(words, *listed) is not None for listed in (("issue", "list"), ("issue", "status"), ("search", "issues"), ("search", "prs"), ("pr", "list"), ("pr", "status"))):
             raise Refused(HOW_TO_LIST)
+        for number in {n for verb in ("view", "diff") for w in gh_words(words, "pr", verb) or [] for n in re.findall(r"^(?:https://.*/pull/|#)?(\d+)(?:/.*)?$", w)}:
+            self.own_pull(self.ask(f"repos/{{owner}}/{{repo}}/pulls/{number}"), "fetching it")
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
             if view is not None:

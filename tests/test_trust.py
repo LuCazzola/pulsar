@@ -290,6 +290,17 @@ class Forks(Fake):
                      "gh api 'search/issues?q=repo:acme/demo'", "gh issue list --json number,title,body", "gh issue status", "gh search issues --repo acme/demo x", "gh search prs x")
         self.passes("gh api 'repos/acme/demo/milestones?state=all'", "pulsar issues", "gh api repos/acme/demo/issues -f title=x -f body=y")
 
+    def test_no_other_plain_command_shows_a_strangers_text(self):
+        self.refuses("pulsar pulls", "gh pr list", "gh pr status", "gh api 'repos/acme/demo/pulls?state=open'", "gh api repos/acme/demo/pulls", "gh api repos/acme/demo/events",
+                     "gh api repos/acme/demo/issues/events", "gh api repositories/10/issues")
+        self.refuses("checks each author", "gh api repos/acme/demo/issues/5/timeline", "gh api repos/acme/demo/issues/5/events")
+        for agent in ({"can": "review", "agent": "reviewer"}, {}):
+            self.session(**agent)
+            self.refuses("comes from a fork", "gh pr view 10", "gh pr view --json title,body 10", "gh pr diff https://github.com/acme/demo/pull/10", "gh api repos/acme/demo/pulls/10",
+                         "gh api repos/acme/demo/pulls/10/files", "gh api repos/acme/demo/pulls/10/commits")
+            self.passes("gh pr view 9", "gh pr diff 9", "gh pr view", "gh pr view 12 --json files", "gh api repos/acme/demo/pulls/9/files", "gh api repos/acme/demo/pulls/12",
+                        f"gh api repos/acme/demo/commits/{SHA}/check-runs", "gh api repos/acme/demo/milestones/3")
+
     def test_a_persons_pull_request_waits_for_the_scope(self):
         decides = lambda: self.pulsar.Guard(self.work).pull(12, "posting its status")  # noqa: E731
         self.assertRaisesRegex(self.pulsar.Refused, "not an agent's pull request", decides)

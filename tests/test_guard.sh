@@ -81,6 +81,8 @@ expect 0 "planner can close milestone"    "$(bash_event 'gh api -X PATCH repos/o
 expect 0 "planner can put an issue in a milestone" "$(bash_event 'gh api -X PATCH repos/o/r/issues/3 -F milestone=4')" PULSAR_CAN=plan
 expect 0 "planner can close an issue as not planned" "$(bash_event 'gh api -X PATCH repos/o/r/issues/3 -f state=closed -f state_reason=not_planned')" PULSAR_CAN=plan
 expect 2 "planner cannot retitle milestone" "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed -f title=Easier')" PULSAR_CAN=plan
+expect 2 "planner cannot rewrite a milestone from a file" "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed --input m.json')" PULSAR_CAN=plan
+expect 2 "planner cannot delete a milestone" "$(bash_event 'gh api -X DELETE repos/o/r/milestones/2 -f state=closed')" PULSAR_CAN=plan
 expect 2 "nobody edits branch protection" "$(bash_event 'gh api -X PUT repos/o/r/branches/main/protection --input p.json')" PULSAR_CAN=review
 expect 0 "builder can label an issue"     "$(bash_event 'gh api -X POST repos/o/r/issues/3/labels -f labels[]=in-review')" PULSAR_CAN=code
 mcp_event() { printf '{"tool_name":"%s","tool_input":{"query":"x"}}' "$1"; }
