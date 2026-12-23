@@ -1053,7 +1053,7 @@ def issue_text(checkout, number, policy):
         comments += [dict(c, said="review", created_at=c.get("submitted_at")) for c in gh_all(checkout, f"{base}/pulls/{number}/reviews")
                      if (c.get("body") or "").strip()]
     comments.sort(key=lambda c: c.get("created_at") or "")
-    from pulsar_core.bridge import about
+    from pulsar_core.bridge import about, plain
     left, answer = [], []
     for comment in comments:
         who, login = standing(comment.get("user"), policy), (comment.get("user") or {}).get("login", "nobody")
@@ -1066,7 +1066,7 @@ def issue_text(checkout, number, policy):
         elif may(comment["user"], policy, "answer") and not about.is_question(comment, policy):
             answer.append(f"{comment.get('created_at')} by {login}")
         lines += ["", f"--- {comment['said']} by {'an agent' if record else login + ' (' + who + ')'}, {comment.get('created_at')}",
-                  (comment.get("body") or "").strip()]
+                  plain.loud((comment.get("body") or "").strip())]
     lines += ["", "=== The human's answer since the agents' last comment: " + ("; ".join(answer) or "none")]
     if about.last_word(comments, policy) == "person":
         lines.append(f"=== The human asked something about this, and no agent replied yet: `pulsar reply {number} --text \"...\"`")

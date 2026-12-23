@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import about, core, show
-from .plain import cut, one_line, plain_text, why_of
+from .plain import cut, one_line, plain_text, quiet, why_of
 
 KINDS = ("yes-no", "choice", "text")
 YES_NO = ("Yes", "No")
@@ -266,4 +266,4 @@ def post_as_person(checkout, number, body, policy):
 
 
 def post_answer(checkout, number, value, login, policy):
-    post_as_person(checkout, number, f"Answer: {value}\n\n<sub>Answered by `{login}` on pulsar's control page.</sub>", policy)
+    post_as_person(checkout, number, f"Answer: {quiet(value)}\n\n<sub>Answered by `{login}` on pulsar's control page.</sub>", policy)
