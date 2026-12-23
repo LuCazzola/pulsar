@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.11 (2026-12-23)
+
+**Fixed**
+
+- The sign-in takes clicks again. Since 0.3.9 the layer with the stars lay over the form.
+- The tests now click with a mouse at the place on the screen, and look on each page for a control that something covers.
+
 ## 0.3.10 (2026-12-23)
 
 **Changed**

@@ -170,11 +170,20 @@ class Page:
         return self.wait(f"document.body.innerText.includes({json.dumps(words)})", seconds)
 
     def press(self, words):
-        """A click on the button or link with this text or name, as a person's click arrives."""
+        """A click with the mouse on the button or link with this text or name. It fails when something lies over it."""
         self.wait(f"!!({FIND})({json.dumps(words)})")
-        self.js(f"(({FIND})({json.dumps(words)})).click()")
+        self.mouse(f"({FIND})({json.dumps(words)})")
+
+    def mouse(self, element):
+        """`element` is code that gives the element. The click goes to the point on the screen, not to the element."""
+        x, y, over = self.js(f"({POINT})({element})")
+        if over:
+            raise AssertionError(f"a click on {element[-60:]} lands on {over}")
+        for kind in ("mousePressed", "mouseReleased"):
+            self.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
 
     def type(self, where, words):
+        self.wait(f"!!document.querySelector({json.dumps(where)})")
         self.js(f"document.querySelector({json.dumps(where)}).focus()")
         self.call("Input.insertText", text=words)
 
@@ -200,5 +209,11 @@ class Page:
             self.browser.call("Target.disposeBrowserContext", browserContextId=self.profile)
 
 
+# Where a click on the element goes, and what lies over it there, if anything.
+POINT = """e => {
+  e.scrollIntoView({block: 'center', behavior: 'instant'});
+  const r = e.getClientRects()[0], x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+  return [x, y, e.disabled || hit && e.contains(hit) ? '' : hit?.outerHTML.slice(0, 120) ?? 'nothing'];
+}"""
 FIND = """words => [...document.querySelectorAll('button, a, summary, [role=button], [role=link]')]
   .find(e => (e.getAttribute('aria-label') || (e.querySelector('strong') || e).textContent).trim() === words)"""

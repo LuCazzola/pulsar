@@ -784,7 +784,7 @@ class Computers(Case):
         page.says("Paused. Nothing starts here.")
         page.says("Rigel: It stopped.")
         page.says("One thing needs you")
-        page.js("document.querySelectorAll('.map .sw')[1].click()")
+        page.mouse("document.querySelectorAll('.map .sw')[1]")
         page.wait("!!document.querySelector('#toast button')")
         self.assertEqual(page.js("[...document.querySelectorAll('.map .sw')].map(e => e.getAttribute('aria-busy'))"), ["false", "true"], "only that one")
         self.sent(page, github, 1)
@@ -797,9 +797,9 @@ class Computers(Case):
         page.press("Pause Rigel")
         self.sent(page, github, 1)
         self.assertEqual(github.to, [self.B])
-        page.js("document.querySelector('.top button').click()")
+        page.mouse("document.querySelector('.top button')")
         page.press("Undo")
-        page.js("document.querySelector('.top button').click()")
+        page.mouse("document.querySelector('.top button')")
         self.sent(page, github, 3)
         self.assertEqual((sorted(github.to[1:]), {r["do"] for r in github.requests}), ([self.A, self.B], {"pause"}))
 
@@ -1384,7 +1384,7 @@ class Talking(Case):
         page, github = self.signed(GitHub(me__app=state(milestones=[dict(state()["milestones"][0], done=2, total=2)])))
         self.tab(page, "work")
         page.says("All 2 tasks done")
-        page.js("document.querySelector('.mrow .open').click()")
+        page.mouse("document.querySelector('.mrow .open')")
         page.press("Close it")
         page.says("Undo")
         self.assertEqual(self.sent(page, github), {"do": "milestone-close", "number": 7})
@@ -1392,7 +1392,7 @@ class Talking(Case):
     def test_a_milestone_opens_changes_and_moves(self):
         page, github = self.signed()
         self.tab(page, "work")
-        page.js("document.querySelector('.mrow .open').click()")
+        page.mouse("document.querySelector('.mrow .open')")
         page.says("Done when")
         self.assertEqual(page.js("[...document.links].find(a => a.textContent === 'Open on GitHub').href"), "https://github.com/me/app/milestone/7")
         page.pick("input[type=date]", "0002-01-01")
@@ -1486,6 +1486,15 @@ NAMELESS = """[...document.querySelectorAll('button, a, input, select, textarea,
   && !(e.getAttribute('aria-label') || e.closest('label')?.textContent || (e.matches('input, select, textarea') ? '' : e.textContent)).trim()).map(e => e.outerHTML.slice(0, 90))"""
 
 
+# Each control that is in view gets the click at its middle, itself or through a part of it. The bar at the bottom may cover some while the page scrolls.
+COVERED = """[...document.querySelectorAll('a, button, input, select, textarea, summary')].filter(e => {
+  const r = e.getClientRects()[0], x = r && r.left + r.width / 2, y = r && r.top + r.height / 2;
+  if (!r || !r.width || !e.checkVisibility() || y < 0 || y >= innerHeight || x < 0 || x >= innerWidth || e.disabled) return false;
+  const hit = document.elementFromPoint(x, y);
+  return !hit || !e.contains(hit) && !hit.closest('nav, #toast');
+}).map(e => e.outerHTML.slice(0, 90))"""
+
+
 class Looks(Case):
     """Each screen at three widths: no sideways scroll, names, contrast."""
 
@@ -1507,6 +1516,7 @@ class Looks(Case):
         out = page.js("[...document.querySelectorAll('main *, header *, nav *')].filter(e => !e.closest('svg') && !e.matches('.beam[aria-hidden]') && e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1)).map(e => e.outerHTML.slice(0, 80))")
         self.assertEqual(out, [], f"{name} at {width}")
         self.assertEqual(page.js(NAMELESS), [], name)
+        self.assertEqual(page.js(COVERED), [], f"{name} at {width}: something lies over it and takes the clicks")
         self.assertEqual(page.js(CONTRAST), [], name)
         self.assertEqual(page.js("document.querySelectorAll('h1').length"), 1, name)
 

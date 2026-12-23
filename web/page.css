@@ -188,9 +188,9 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 .sign .end{margin-top:auto;padding-block:8px 14px}
 @media(max-height:820px){#page:has(.sign) .hello .dim{display:none}}
 #page:has(.space){position:relative;isolation:isolate;overflow:clip;min-height:100vh;min-height:100svh;color:#f4f6ff;--dim:#cdd4f3;--blue:#86c4ff}
-.space{position:absolute;inset:0;overflow:clip}
+.space{position:absolute;inset:0;z-index:-1;overflow:clip;pointer-events:none}
 .space svg{position:absolute;inset:0;width:100%;height:100%;fill:#f4f6ff;opacity:.35}
-.beam{position:absolute;left:50%;top:50%;z-index:-1;width:1800px;height:1800px;margin:-900px;border-radius:50%;background:conic-gradient(from 25deg,#5eb0ff00,#5eb0ff40 14deg,#5eb0ff00 28deg 180deg,#ffb84d38 194deg,#ffb84d00 208deg);-webkit-mask:radial-gradient(#000,transparent 70%);mask:radial-gradient(#000,transparent 70%);animation:turn 30s linear infinite}
+.beam{pointer-events:none;position:absolute;left:50%;top:50%;z-index:-1;width:1800px;height:1800px;margin:-900px;border-radius:50%;background:conic-gradient(from 25deg,#5eb0ff00,#5eb0ff40 14deg,#5eb0ff00 28deg 180deg,#ffb84d38 194deg,#ffb84d00 208deg);-webkit-mask:radial-gradient(#000,transparent 70%);mask:radial-gradient(#000,transparent 70%);animation:turn 30s linear infinite}
 @keyframes turn{to{transform:rotate(1turn)}}
 .hello,.space~main{position:relative}
 .hello h1 u{text-decoration-thickness:.08em;text-underline-offset:.14em}
