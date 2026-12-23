@@ -8,19 +8,20 @@ import * as views from './views.js';
 
 const FAST = 5e3, SLOW = 20e3, LOOK = 10 * 60e3;
 const params = new URLSearchParams(location.search), root = document.getElementById('page');
+// What one sign-in brings. `sealed`: what the QR code held. `fresh`: a sign-in that has no PIN yet. `key`: from the PIN, for what this device keeps.
+// `places`: the folders of each project, one for each computer. `parts`: what each of them said last. `answered`: questions that a computer took your answer to; another one may still show them.
+// `merging`: pull requests that the person opened to merge.
+const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: {}, state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
+  looked: 0, trouble: '', done: '', busy: false, sure: false, copied: false});
+// What is open on the screen of one project.
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null});
 const app = {
-  phase: 'load', trouble: '', client: null, places: {}, repos: [], repo: '', parts: [], state: null, answered: [], waiting: [], done: '', said: '',
-  demo: params.has('demo'),
-  // `sealed`: what the QR code held. `fresh`: a sign-in that has no PIN yet. `key`: from the PIN, for what this device keeps. `merging`: pull requests that the person opened to merge.
-  sealed: '', fresh: null, key: null, ends: {}, busy: false, sure: false, merging: [],
+  ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
   shared: location.pathname.replace(/[^/]*$/, '') !== '/' || location.hostname.endsWith('.github.io') && document.documentElement.dataset.own !== location.hostname,
-  looked: 0, width: 320, route: {tab: 'now', rest: []},
-  ui: {cur: 0, write: null, pick: null, text: {}, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null},
 };
 
 // --- What this device keeps, under the PIN: the chosen project, the requests with no answer yet, and half-written texts.
-// `places`: the folders of each project, one for each computer. `parts`: what each of them said last. `answered`: questions that a computer took your answer to; another one may still show them.
 const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, text: app.ui.text});
 
 // --- Drawing.
@@ -108,12 +109,16 @@ function say(text) { app.done = text; clearTimeout(say.t); say.t = setTimeout(()
 
 // One question as it was asked: asked again, it is another one.
 const about = a => `${a.id} ${a.asked} ${a.head}`;
+// Takes back what this fits and has not gone out.
+function take(fits) {
+  app.waiting = app.waiting.filter(p => { if (!fits(p)) return true; clearTimeout(p.timer); return false; });
+}
 // `at`: the computer that does it, by its place; else the one with the newest state.
 function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at} = {}) {
   const body = request(what, keys);
-  app.waiting = app.waiting.filter(p => { const gone = ['held', 'unsent'].includes(p.phase) && p.repo === app.repo && p.at === at && slot(p.body) === slot(body); if (gone) clearTimeout(p.timer); return !gone; });
-  const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, phase: 'held', since: Date.now()};
-  p.back = back; app.done = '';
+  take(p => ['held', 'unsent'].includes(p.phase) && p.repo === app.repo && p.at === at && slot(p.body) === slot(body));
+  const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now()};
+  app.done = '';
   app.waiting.push(p);
   if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
   save(); draw();
@@ -166,8 +171,8 @@ function trouble(e, again) {
 function quiet() {
   clearTimeout(clock); turn++; retry = null;
   app.waiting.forEach(p => clearTimeout(p.timer));
-  Object.assign(app, {client: null, sealed: '', fresh: null, key: null, ends: {}, state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], looked: 0, trouble: '', done: '', busy: false, sure: false, copied: false});
-  Object.assign(app.ui, {cur: 0, write: null, pick: null, text: {}, agent: null, rest: null, time: null, about: null});
+  Object.assign(app, nobody());
+  Object.assign(app.ui, closed(), {text: {}});
 }
 function refuse(said = '') { quiet(); app.said = said; app.phase = vault.there() ? 'lock' : 'sign'; draw(app.phase === 'lock' ? 'input[name=pin]' : 'h2'); }
 function begin({client, ends, since}) {
@@ -266,11 +271,12 @@ const act = app.act = {
   // Each computer remembers a "not now" itself.
   later(a) { app.state.computers.forEach(({at}) => ask('answer', {ask: a.id, value: 'no'}, 'Not now', {at, hide: about(a)})); draw('h2'); },
   merged(m) { app.merging = app.merging.filter(x => x !== m); save(); draw('h2'); },
-  repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.phase = 'load'; Object.assign(app.ui, {cur: 0, write: null, pick: null, agent: null, rest: null, time: null, about: null}); save(); draw(); poll(); },
+  repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
   star(key) { act.go('stars'); requestAnimationFrame(() => requestAnimationFrame(() => { const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); })); },
   undo(one) {  // one tap can be a request to each computer
-    app.waiting = app.waiting.filter(p => { const gone = p.phase === 'held' && p.repo === one.repo && slot(p.body) === slot(one.body); if (gone) clearTimeout(p.timer); return !gone; });
-    one.back?.(); save(); draw('h2'); },
+    take(p => p.phase === 'held' && p.repo === one.repo && slot(p.body) === slot(one.body));
+    one.back?.(); save(); draw('h2');
+  },
   again(p) { p.phase = 'held'; send(p); },
   drop(p) { app.waiting = app.waiting.filter(x => x !== p); save(); draw('h2'); },
 
