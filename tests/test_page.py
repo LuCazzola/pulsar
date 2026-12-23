@@ -863,16 +863,6 @@ class Asking(Case):
             self.assertIn(words, page.text())
         self.assertEqual(page.js("[...document.links].find(a => a.textContent === 'Read all of it').href"), "https://github.com/me/app/issues/12")
 
-    def test_a_question_of_an_older_runner_still_shows(self):
-        old = {"id": "issue-1", "kind": "choice", "title": "Which?", "why": "It matters.", "options": ["Blue", "Green"], "best": 1, "url": "", "asked": "", "head": ""}
-        page, github = self.signed(GitHub(me__app=state(asks=[old])))
-        page.says("It matters.")
-        self.confirm(page, "Blue")
-        self.assertEqual(self.sent(page, github)["value"], "Blue")
-        page, github = self.signed(GitHub(me__app=state(asks=[{**old, "kind": "yes-no", "options": []}])))
-        self.confirm(page, "No")
-        self.assertEqual(self.sent(page, github)["value"], "no")
-
     def test_a_button_never_says_the_opposite_of_what_it_sends(self):
         page, github = self.signed(self.ask(options=[{"text": "Yes, both pages", "effect": "a"}, {"text": "Of course", "effect": "b"}]))
         self.assertEqual(page.js("[...document.querySelectorAll('.pick strong')].map(e => e.textContent)"), ["Yes, both pages", "No"])
@@ -1060,12 +1050,6 @@ class Reporting(Case):
         for words in ("Last 24 hours", "One change merged.", "Title r1", "It works.", "Merged, #5", "Waits for you"):
             page.says(words)
         self.assertEqual(page.js("document.querySelectorAll('.res :is(img, video, svg)').length"), 0)
-
-    def test_a_runner_without_reports(self):
-        page, _ = self.signed(GitHub(me__app={k: v for k, v in state().items() if k != "report"}))
-        self.tab(page, "report")
-        page.says("No report yet.")
-        self.assertNotIn("did not run", page.text())
 
     def test_a_day_without_runs(self):
         page, _ = self.signed()
@@ -1292,14 +1276,14 @@ class Talking(Case):
         self.assertEqual({k: first[k] for k in ("do", "about", "wish")}, {"do": "talk-start", "about": "new", "wish": "Search"})
         talk = {"id": first["talk"]}
         which = {"talk": first["talk"]}
-        github.change(talks=[self.talk(**talk, ask={"kind": "choice", "title": "For whom?", "why": "It matters.", "options": ["Me", "All"], "best": 0})])
+        github.change(talks=[self.talk(**talk, ask={"kind": "choice", "title": "For whom?", "why": "It matters.", "options": [{"text": "Me", "effect": ""}, {"text": "All", "effect": ""}], "best": 0})])
         page.says("For whom?")
         page.press("Me")
         self.assertEqual(len(github.requests), 1)
         page.press("Confirm")
         page.says("The planner thinks.")
         self.assertEqual(self.sent(page, github, 2), {"do": "talk-answer", **which, "count": 1, "value": "Me"})
-        github.change(talks=[self.talk(**talk, count=2, ask={"kind": "text", "title": "How do you see it?", "why": "", "options": ["A list shows"], "best": 0})])
+        github.change(talks=[self.talk(**talk, count=2, ask={"kind": "text", "title": "How do you see it?", "why": "", "options": [{"text": "A list shows", "effect": ""}], "best": 0})])
         page.says("How do you see it?")
         self.assertEqual(page.js("document.querySelector('textarea').value"), "A list shows")
         page.press("Send")
@@ -1370,7 +1354,7 @@ class Safety(Case):
         full["asks"] = [{**full["asks"][0], "kind": k, "options": [{"text": "a", "effect": "a"}], "media": numbers, "head": "a"} for k in ("yes-no", "choice", "text", "merge")]
         full["tasks"] = full["merged"] = [{"number": 1, "title": "a", "state": "a", "when": "a", "url": "a"}]
         full["runs"] = [{"constellation": "a", "started": "a", "ended": "a", "outcome": "a", "line": "a", "cost_usd": 1, "sessions": [{"agent": "a", "line": "a", "cost_usd": 1}]}]
-        full["talks"] = [{"id": "a", "about": "a", "wish": "a", "status": s, "count": 1, "why": "a", "ask": {"kind": "choice", "title": "a", "options": ["a"], "best": 0}, "draft": {"short": "a", "plain": "a", "done_when": ["a"], "due": "a", "tasks": 1}} for s in ("asking", "draft", "failed", "thinking")]
+        full["talks"] = [{"id": "a", "about": "a", "wish": "a", "status": s, "count": 1, "why": "a", "ask": {"kind": "choice", "title": "a", "options": [{"text": "a", "effect": "a"}], "best": 0}, "draft": {"short": "a", "plain": "a", "done_when": ["a"], "due": "a", "tasks": 1}} for s in ("asking", "draft", "failed", "thinking")]
         full["results"] = [{"id": "a", "ok": True, "text": "a"}]
         for text in EVIL:
             page, github = self.signed(GitHub(me__app={**self.poison(full, text), "v": 1}))
@@ -1439,7 +1423,7 @@ class Looks(Case):
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
         "restless": ("/?demo=quiet#stars", "Restless", ""), "time": ("/?demo#stars", "Set time", ""), "milestone": ("/?demo#work/2", None, ""), "wish": ("/?demo#work/new", None, ""),
-        "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""), "plain": ("/?demo=plain#now", None, ""),
+        "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""),
         "report": ("/?demo#report", None, ""), "report-lost": ("/?demo=lost#report", None, ""), "report-ask": ("/?demo#report", "Ask about it: The harbour view moves with the water", ""), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, ""),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "several": ("/?demo=several#stars", None, ""), "several-work": ("/?demo=several#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),

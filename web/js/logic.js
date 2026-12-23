@@ -33,8 +33,7 @@ function media(m) {
 
 const ask = a => {
   a = obj(a);
-  // An option is a text with its effect. An older runner sends the text alone.
-  const options = list(a.options, o => some(o) ? {text: str(o.text), effect: str(o.effect)} : {text: str(o), effect: ''}).filter(o => o.text || o.effect), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
+  const options = list(a.options, o => (o = obj(o), {text: str(o.text), effect: str(o.effect)})).filter(o => o.text || o.effect), kind = ['yes-no', 'choice', 'text', 'merge'].includes(a.kind) ? a.kind : 'text';
   return {id: str(a.id), kind: kind === 'choice' && !options.length ? 'text' : kind, title: str(a.title), why: str(a.why), context: strs(a.context), media: media(a.media), options,
     best: Number.isInteger(a.best) ? a.best : null, url: str(a.url), asked: str(a.asked), head: str(a.head)};
 };
@@ -71,8 +70,7 @@ export function read(raw) {
       return {id: str(t.id), about: str(t.about), wish: str(t.wish), status: str(t.status), count: num(t.count), ask: some(t.ask) ? ask(t.ask) : null, why: str(t.why),
         draft: some(d) ? {short: str(d.short), plain: str(d.plain), done_when: strs(d.done_when), due: str(d.due, 10), tasks: num(d.tasks)} : null};
     }).filter(t => t.id),
-    // Null: this runner writes no report. An empty list: nothing ran.
-    report: !Array.isArray(raw.report) ? null : list(raw.report, p => (p = obj(p), {constellation: str(p.constellation), line: str(p.line),
+    report: list(raw.report, p => (p = obj(p), {constellation: str(p.constellation), line: str(p.line),
       items: list(p.items, i => (i = obj(i), {id: str(i.id), title: str(i.title), text: str(i.text), state: str(i.state), number: num(i.number), url: str(i.url), media: media(i.media),
         say: list(i.say, s => (s = obj(s), {who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
     results: list(raw.results, r => (r = obj(r), {id: str(r.id), ok: r.ok === true, text: str(r.text)})),
@@ -83,11 +81,11 @@ export function read(raw) {
 export function join(parts, now = Date.now()) {
   const newest = parts.toSorted((a, b) => (Date.parse(b.state.written) || 0) - (Date.parse(a.state.written) || 0));
   const all = newest.filter((p, i) => !i || now - Date.parse(p.state.written) < GONE).sort((a, b) => a.at < b.at ? -1 : 1), top = newest[0].state;
-  const many = f => all.flatMap(p => (p.state[f] ?? []).map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer}))), seen = new Set();
+  const many = f => all.flatMap(p => p.state[f].map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer}))), seen = new Set();
   return {...top, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, paused: p.state.paused, agents: p.state.agents})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
-    report: all.some(p => p.state.report) ? many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))})) : null};
+    report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
 }
 
 // --- Requests. `phase`: held (Undo is possible), sending, sent, silent (no answer), unsent (did not reach GitHub), failed (refused).
@@ -150,7 +148,7 @@ export function ahead(state, waiting) {
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
-    if (b.do === 'ask-about') (s.report ?? []).flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
+    if (b.do === 'ask-about') s.report.flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
     if (b.do === 'talk-create' || b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
   }
   return s;

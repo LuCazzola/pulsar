@@ -204,7 +204,6 @@ const on = (view, x) => view.computers.length > 1 && x.computer ? ` on ${x.compu
 // --- Report: what each constellation did in the last day.
 const ENDS = {merged: 'Merged', 'in-review': 'In review', waits: 'Waits for you', 'in-progress': 'In progress', stopped: 'Stopped'};
 export function report(app, view, act) {
-  if (!view.report) return h('div', {class: 'one', key: 'none'}, h('h2', {tabindex: -1}, 'No report yet.'), h('p', {class: 'dim'}, 'It comes when pulsar on your computer is updated.'));
   const quiet = view.constellations.filter(c => !view.report.some(p => p.constellation === c.id && p.at === c.at));
   return [h('h2', {class: 'rh', tabindex: -1, key: 'rh'}, 'Last 24 hours'),
     view.report.map(p => [h('section', {class: 'proc', key: `p ${p.at} ${p.constellation}`}, h('h3', null, cap(p.constellation), on(view, p)), h('p', {class: 'dim'}, p.line)), p.items.map(i => result(app, act, i))]),

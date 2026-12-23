@@ -1,5 +1,5 @@
 // The example: an invented project, with a computer that answers. It speaks with nobody.
-// `?demo=` can also be: several (two computers), quiet, new, paused, old, silent, failing, two, long, plain (questions from an older runner), lost (the pictures do not load).
+// `?demo=` can also be: several (two computers), quiet, new, paused, old, silent, failing, two, long, lost (the pictures do not load).
 const ago = min => new Date(Date.now() - min * 6e4).toISOString();
 const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const at = 'https://github.com/example/tidepool/';
@@ -108,7 +108,6 @@ export async function connect(kind) {
     const c = s.constellations[0]; c.running.does = LONG; c.agents.push(...['documentation-writer', 'tester'].map(id => ({...c.agents[0], id, model: 'a-model-with-a-very-long-name'})));
     Object.assign(s.milestones[0], {short: LONG, plain: LONG, done_when: [LONG, LONG]}); s.tasks[0].title = s.merged[0].title = s.runs[0].line = LONG;
   }
-  if (kind === 'plain') s.asks.forEach(a => { a.why = a.context[0]; delete a.context; delete a.media; a.options = a.kind === 'choice' ? a.options.map(o => o.text) : []; });
   const main = 'example/tidepool', second = `example.${'2'.repeat(32)}/tidepool`, b2 = project();
   Object.assign(b2, {computers: [{id: '2', name: 'Rigel', serves: true}], asks: [], paused: true, troubles: [], report: [], runs: [], constellations: b2.constellations.slice(1, 3)});
   if (kind === 'several') { s.computers = [{id: '1', name: 'Vega', serves: true}]; s.tasks[0].by = 'Vega'; s.tasks.push({number: 32, title: 'A quiet sound at high tide', state: 'in-progress', url: at + 'issues/32', by: 'maren, Deneb'}); }
