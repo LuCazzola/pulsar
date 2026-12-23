@@ -67,7 +67,7 @@ class Fake(unittest.TestCase):
         gh.write_text((ROOT / "tests/fake_gh.py").read_text())
         gh.chmod(0o755)
         cls.env = dict(os.environ, PATH=f"{cls.tmp / 'bin'}:{os.environ['PATH']}", PULSAR_HOME=str(cls.tmp / "state"),
-                       PULSAR_CONFIG=str(cls.tmp / "config"), PULSAR_UNIT_DIR=str(cls.tmp / "units"), PULSAR_NO_SYSTEMCTL="1",
+                       PULSAR_CONFIG=str(cls.tmp / "config"), PULSAR_UNIT_DIR=str(cls.tmp / "units"), PULSAR_NO_SYSTEMCTL="1", PULSAR_NO_PAGE_CHECK="1",
                        PULSAR_GITHUB_API=f"http://127.0.0.1:{(cls.fake / 'port').read_text()}")
         for key in ("PULSAR_CAN", "PULSAR_SESSION", "PULSAR_HUMAN"):
             cls.env.pop(key, None)

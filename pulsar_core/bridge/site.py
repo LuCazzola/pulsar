@@ -16,7 +16,8 @@ from pathlib import Path
 from . import core
 from .statebox import BoxError, StateBox, ask_github, ask_page
 
-SHARED = "https://lucazzola-pulsar.github.io/"
+SHARED_BY = "lucazzola-pulsar"
+SHARED = f"https://{SHARED_BY}.github.io/"
 MARK = "pulsar-page.json"  # in the site: it is pulsar's, and which files it has
 WAIT_SECONDS = 5 * 60      # for the first build at GitHub
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
@@ -116,13 +117,36 @@ class Site(StateBox):
                     raise
 
 
+def served(address, name, most=100_000):
+    """The bytes at the address now, or None when the file is not there. Another fault is an OSError."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(address + name, headers={"User-Agent": "pulsar", "Cache-Control": "no-cache"}), timeout=15) as answer:
+            return answer.read(most)
+    except urllib.error.HTTPError as error:
+        if error.code in (404, 410):
+            return None
+        raise
+
+
 def answers(org, stamp):
     """Whether the address shows these files now."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(address_of(org) + MARK, headers={"User-Agent": "pulsar", "Cache-Control": "no-cache"}), timeout=15) as answer:
-            return json.loads(answer.read()).get("files") == stamp
-    except (urllib.error.URLError, OSError, ValueError, AttributeError):
+        return json.loads(served(address_of(org), MARK) or b"{}").get("files") == stamp
+    except (OSError, ValueError, AttributeError):
         return False
+
+
+def changed(address, org=""):
+    """(the files at the address that are not those of this version, the page's own version when it is another
+    one). A page of another version cannot be compared. `org`: the organization whose site it is."""
+    try:
+        version = json.loads(served(address, MARK) or b"{}").get("version")
+    except (ValueError, AttributeError):
+        version = None
+    if version and version != core.VERSION:
+        return [], str(version)[:20]
+    files = files_of(org) if org else {**files_of("x"), "index.html": (web() / "index.html").read_bytes()}
+    return [name for name, data in files.items() if not name.startswith(".") and served(address, name, len(data) + 1) != data], ""
 
 
 def publish(org, here, wait=0):

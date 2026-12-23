@@ -43,7 +43,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - `tests/fake_github.py` stands in for GitHub's API.
 - `python3 scripts/compare.py --record` after any change to `templates/`, or `test_compare.py` fails.
 - `claude plugin validate .` validates the plugin. `claude --plugin-dir .` loads it.
-- `PULSAR_HOME`, `PULSAR_CONFIG`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` keep `bin/pulsar` away from the real state and timers.
+- `PULSAR_HOME`, `PULSAR_CONFIG`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` keep `bin/pulsar` away from the real state and timers. `PULSAR_NO_PAGE_CHECK=1` keeps it away from the live page.
 
 ## Rules for a change
 

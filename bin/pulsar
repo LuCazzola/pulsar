@@ -4003,7 +4003,10 @@ def cmd_status(args):
                f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in settings_list(repo) if s["from"] != "repository"]
     if changed:
         print(f"\nset on this machine only, in {local_file(repo)}:\n" + "\n".join(changed))
-    from pulsar_core.bridge import inbox
+    from pulsar_core.bridge import inbox, page
+    changed = page.load(page.live_file(), {}).get("said")
+    if changed:  # a page that somebody changed does not say it itself
+        print(f"\n{changed}")
     asked = inbox.last_requests(repo)
     if asked:
         print(f"\nthe last requests from the control page (all: {inbox.log_file(repo)}):\n" + "\n".join(f"  {line}" for line in asked))

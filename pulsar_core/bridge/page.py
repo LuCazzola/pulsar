@@ -322,6 +322,7 @@ def cmd_look(_args):
         try:
             near = look.once()
             renew_site()
+            check_page()
             trouble.outage_file().unlink(missing_ok=True)
         except FAULTS as error:  # GitHub does not answer, most often
             its_own_end(error)
@@ -499,13 +500,14 @@ def own_site(args, here):
 
 
 def renew_site():
-    """After an update of pulsar, the page that pulsar hosts gets the new files, with no step of a person."""
+    """After an update of pulsar, the page that pulsar hosts gets the new files, with no step of a person.
+    Only the installed version does that: a checkout that somebody runs by hand publishes nothing alone."""
     now, clock = page_setup(), time.time()
     if not now.get("site"):
         return
     try:
         stamp = site.stamp_of(site.files_of(now["site"]))
-        old = stamp != now.get("site_files")
+        old = stamp != now.get("site_files") and core.ME == core.INSTALLED
         if clock - now.get("site_looked", 0) < (3600 if old else 86400):
             return
         write_setup({**now, "site_looked": clock})
@@ -520,6 +522,33 @@ def renew_site():
         said = f"The page at {now.get('address')} was not brought up to date: {why_of(error)}"
     for repo in now.get("repos", []):
         trouble.note(repo, "site", said)
+
+
+def live_file():
+    return core.STATE / "page" / "live.json"
+
+
+def check_page():
+    """Once a day: whether the page that this computer's phones open holds the files of this version. Who can
+    change them could read the token. A first difference is looked at again after an hour, because GitHub
+    can show the old files for some minutes. Without an answer, nothing is said, and it tries again after an hour."""
+    now, known, clock = page_setup(), load(live_file(), {}), time.time()
+    address = now.get("address") or site.SHARED
+    known = known if known.get("address") == address and known.get("version") == core.VERSION else {}
+    if os.environ.get("PULSAR_NO_PAGE_CHECK") or clock - known.get("at", 0) < (86400 if known.get("sure") else 3600):
+        return
+    found = {"address": address, "version": core.VERSION, "at": clock, "sure": False, "said": known.get("said", ""), "other": known.get("other", ""), "seen": known.get("seen", False)}
+    save(live_file(), found)  # first: a fault does not make each look try again
+    try:
+        odd, other = site.changed(address, now.get("site") or (site.SHARED_BY if address == site.SHARED else ""))
+    except Exception as error:  # noqa: BLE001 - no line, or a line that breaks: the look itself goes on
+        print(f"the page at {address} was not compared: {why_of(error)}", file=sys.stderr)
+        return
+    said = (f"The page at {address} is not the one of pulsar {core.VERSION}: {signin.names(odd)} differ{'s' * (len(odd) == 1)}. Do not sign in there. "
+            + ("If you did not change it, delete the page's tokens on GitHub: " + signin.TOKENS)) if odd and known.get("seen") else ""
+    save(live_file(), dict(found, sure=not odd or bool(said), said=said, other=other, seen=bool(odd)))
+    for repo in now.get("repos", []):
+        trouble.note(repo, "live", said)
 
 
 def say_once_what_is_double(repo):
@@ -571,4 +600,8 @@ def doctor_lines(repo, url):
         except BoxError as error:
             out.append((False, "nothing else is at the page's address", f"not known: {error}"))
     out.append((True, "the page's address", address or site.SHARED))
+    live = load(live_file(), {})
+    out.append((False if live.get("said") else True if live.get("sure") and not live.get("other") else None, "the page has the files of this version",
+                live.get("said") or (f"it is of pulsar {live['other']}, and this computer has {core.VERSION}: it cannot be compared" if live.get("other") else
+                                     "" if live.get("sure") else "not compared yet")))
     return out
