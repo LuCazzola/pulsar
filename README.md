@@ -149,7 +149,7 @@ Change them like code, through a pull request. Agents cannot. The two exceptions
 - `[checks] test`: the command that must pass before a merge.
 - `[sandbox] allowed_domains`: the only hosts that a session can reach.
 - `[protect] paths`: files that only you change.
-- `[trust] people`: other people whose issues and answers count.
+- `[trust] people`: other people whose issues and answers count. `[trust] control`: those who also drive pulsar from their own page.
 - `[budget] daily_usd`, `run_usd`: past either, no new session starts.
 
 **Cost.** By default, every agent runs on Opus 5.5 at high effort. That is not cheap. Set `[budget]`
@@ -161,7 +161,7 @@ before the first night, or a smaller model.
   runner pushes and merges for it, after its checks, and never into your branch.
 - **A sandbox** hides your keys, and keeps writes in the working copy.
 - **A guard** refuses what a role may not do, and an edit of a protected file.
-- **Strangers wait.** Only the text of you, the agents and `[trust] people` counts as work or as an answer.
+- **Strangers wait.** Only the text of you, the agents and the people in `[trust]` counts as work or as an answer.
 
 [docs/safety.md](docs/safety.md) says what each one stops, and what it does not.
 

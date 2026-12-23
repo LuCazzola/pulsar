@@ -3,6 +3,7 @@ and is resumed for each answer. What it says is checked here; it writes nothing 
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -12,15 +13,19 @@ from pathlib import Path
 
 from . import core, state
 from .ask import clean_talk, talk_faults
-from .plain import line_of, plain_text, without_words, words_of
+from .plain import cut, line_of, plain_text, without_words, words_of
 
 OPEN_MOST = 3        # talks at the same time, for each repository
 QUESTIONS_MOST = 40  # then it writes the draft with what it knows
 TASKS_MOST = 12
+LINES_MOST, LINE_MOST, UNSEEN_MOST = 12, 200, 30  # of a draft: what the page shows of it leaves this computer
+COPIED_LEAST = 20    # characters: a shorter line is the same by chance
+FILE_MOST = 5_000_000  # bytes: a larger file is data
 TURN_SECONDS = int(os.environ.get("PULSAR_TALK_SECONDS") or 420)
 HOURS_UNANSWERED = 24
 HOURS_DONE = 0.9     # how long a finished one stays on the page
 OPEN = ("thinking", "asking", "draft")
+NOTES = ".pulsar-talk"  # in the copy, and not of the repository
 RUNNING = {}         # talk -> the thread that waits for its session
 
 # The lines from "Interview the person" on are those of skills/milestone/SKILL.md, word for word:
@@ -65,6 +70,7 @@ The draft, when no decision is open:
 {"draft": {"title": "", "short": "", "plain": "", "due": "", "outcome": "", "done_when": [""], "in_scope": [""], "out_of_scope": [], "decisions": [], "limits": []}}
 - `title`: the outcome in a few words. `short`: a name of 6 words and 45 characters at most. `plain`: one sentence of 20 words at most for a person outside the project.
 - `due`: YYYY-MM-DD, or "" for none. `done_when`: commands or results that a person can see.
+- Each line has 200 characters at most, and `done_when` has 12 lines at most. Never copy a line of a file: say it in your own words.
 - `in_scope`: one line for each behaviour, 3 to 12 of them: each is about one task. With more, or with two outcomes, ask which one comes first.
 - `decisions`: each choice that was made, and why in a few words.
 
@@ -177,24 +183,53 @@ def milestone_file(draft):
     return "\n".join(parts) + "\n"
 
 
-def draft_faults(draft):
+def bare(text):
+    """A text without its signs and spaces, so that quotes around a line do not hide what it is."""
+    return re.sub(r"[^\w\n]+|_+", " ", text).casefold()
+
+
+def copied(lines, work, shown=()):
+    """Those of `lines` that a file of the copy holds too. An interview reads the whole project, and its
+    draft goes to the page. `shown`: lines that are on the page already."""
+    asked = {bare(line).strip(): line for line in lines}
+    asked = {key: line for key, line in asked.items() if len(key) >= COPIED_LEAST and key not in {bare(line).strip() for line in shown}}
+    found = set()
+    for folder, inner, names in os.walk(work) if asked else ():
+        inner[:] = [name for name in inner if name != NOTES]
+        for path in (Path(folder) / name for name in names):
+            try:
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > FILE_MOST:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            if b"\0" not in data[:8000]:
+                found |= asked.keys() & {line.strip() for line in bare(data.decode(errors="replace")).split("\n")}
+    return [asked[key] for key in asked if key in found]
+
+
+def draft_faults(draft, work=None, shown=()):
     texts, lists = ("title", "short", "plain", "due", "outcome"), ("done_when", "in_scope", "out_of_scope", "decisions", "limits")
     if not isinstance(draft, dict) or set(draft) != set(texts + lists):
         return [f"`draft` has exactly the keys {', '.join(texts + lists)}"]
-    if any(not isinstance(draft[k], str) or "\n" in draft[k] or len(draft[k]) > 600 for k in texts):
-        return ["each text of the draft is one line"]
-    if any(not isinstance(draft[k], list) or len(draft[k]) > 30 or any(not isinstance(i, str) or not i.strip() or "\n" in i or len(i) > 600 for i in draft[k])
+    if any(not isinstance(draft[k], str) or "\n" in draft[k] or len(draft[k]) > LINE_MOST for k in texts):
+        return [f"each text of the draft is one line of {LINE_MOST} characters at most"]
+    if any(not isinstance(draft[k], list) or len(draft[k]) > UNSEEN_MOST or any(not isinstance(i, str) or not i.strip() or "\n" in i or len(i) > LINE_MOST for i in draft[k])
            for k in lists):
-        return ["each list of the draft holds texts of one line"]
+        return [f"each list of the draft holds texts of one line of {LINE_MOST} characters at most"]
     faults = core.read_milestone(milestone_file(draft))[-1]
     if draft["title"].strip().lower() == core.BUCKET.lower():
         faults.append(f"`{core.BUCKET}` is pulsar's own milestone")
     if len(draft["in_scope"]) > TASKS_MOST:
         faults.append(f"`in_scope` has {len(draft['in_scope'])} behaviours, {TASKS_MOST} at most: ask which part comes first")
+    if len(draft["done_when"]) > LINES_MOST:
+        faults.append(f"`done_when` has {len(draft['done_when'])} lines, {LINES_MOST} at most")
+    every_line = [draft[k] for k in texts] + [line for k in lists for line in draft[k]]
+    faults += [f"\"{cut(line, 60)}\" is a line of a file here: say it in your own words" for line in (copied(every_line, work, shown) if work else [])]
     return faults
 
 
-def read_said(text):
+def read_said(text, work=None, shown=()):
     """({"ask": ...} or {"draft": ...}, []) of a session's last message, or (None, what is wrong)."""
     text = (text or "").strip()
     if text.startswith("```"):
@@ -205,7 +240,7 @@ def read_said(text):
         return None, ["the last message is not one JSON object alone"]
     if not isinstance(said, dict) or set(said) not in ({"ask"}, {"draft"}):
         return None, ["the object has one key, `ask` or `draft`"]
-    faults = talk_faults(said["ask"]) if "ask" in said else draft_faults(said["draft"])
+    faults = talk_faults(said["ask"]) if "ask" in said else draft_faults(said["draft"], work, shown)
     return (None, faults) if faults else ({"ask": clean_talk(said["ask"])} if "ask" in said else said, [])
 
 
@@ -259,10 +294,13 @@ def prepare(repo, url, t, github):
     if not work.is_dir():
         base = core.STATE / "repos" / repo / "base"
         core.base_clone(repo, url)
-        core.sh("git", "clone", "--quiet", "--no-hardlinks", "--branch", core.default_branch(base), str(base), str(work))
+        # The clone's own branches stay where they were when it was made: only `origin/` follows GitHub.
+        core.sh("git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(base), str(work))
+        core.sh("git", "fetch", "--quiet", "origin", f"refs/remotes/origin/{core.default_branch(base)}", cwd=work)
+        core.sh("git", "checkout", "--quiet", "--detach", "FETCH_HEAD", cwd=work)
         shutil.rmtree(work / ".git")  # the files are enough, and a search would list its objects
-    (work / ".pulsar-talk").mkdir(exist_ok=True)
-    (work / ".pulsar-talk/github.json").write_text(facts(repo, github))
+    (work / NOTES).mkdir(exist_ok=True)
+    (work / NOTES / "github.json").write_text(facts(repo, github))
     return work
 
 
@@ -276,9 +314,11 @@ def turn(repo, url, talk):
         say = t["say"] if resume else first_words(repo, t, core.STATE / "repos" / repo / "base")
         session = t["session"] or str(uuid.uuid4())
         said, faults = None, []
+        known = [m for m in github.get("milestones", []) if str(m.get("number")) == t["about"]]
+        there = [line for m in known for line in [m["title"], m["short"], m["plain"], *m["done_when"]]]
         for _ in range(2):
             text, session = ask_session(repo, work, say, session, resume)
-            said, faults = read_said(text)
+            said, faults = read_said(text, work, there)
             if said:
                 break
             resume, say = True, "Your last message was not accepted:\n" + "\n".join(f"- {f}" for f in faults) + "\nSend it again, as one JSON object alone."
@@ -318,8 +358,26 @@ def talk_env(work):
     return dict(env, GH_CONFIG_DIR=str(work.parent / "no-login"), PULSAR_CAN="plan")
 
 
+def beside(work):
+    """What lies in the runner's state beside the way to `work`: all of it but the copy itself."""
+    found, at = [], Path(core.STATE)
+    for name in Path(work).relative_to(at).parts:
+        found += [f"{path}/" if path.is_dir() else str(path) for path in sorted(at.iterdir()) if path.name != name]
+        at /= name
+    return found
+
+
+def private_of(work):
+    """What no tool of a talk reads: the logins, and the runner's state but for this copy."""
+    logins = [str(path) for agent in core.connectors.AGENTS.values() for path in agent.login_files()]
+    return [f"{core.SECRETS}/", "~/.config/gh/", "~/.ssh/", "~/.git-credentials", *logins, *beside(work)]
+
+
 def ask_session(repo, work, say, session, resume):
-    """Start or resume the session with `say`. Returns (its last message, its id)."""
+    """Start or resume the session with `say`. Returns (its last message, its id).
+    The coding agent itself reads a file that the prompt names after an @, and no guard sees that. So no @
+    goes in: it is written as JSON writes it, which the planner reads as the same sign."""
+    say = say.replace("@", "\\u0040")
     planner, connectors = planner_of(repo), core.connectors
     agent = core.agent_of(planner)
     if connectors.missing(agent):
@@ -329,7 +387,7 @@ def ask_session(repo, work, say, session, resume):
     done = agent.run(connectors.Session(
         say, work, talk_env(work), core.account_dir(repo, agent), session, resume, f"pulsar/{repo}-talk", planner.get("model") or "",
         planner["effort"] if planner.get("effort") in ("low", "medium") else "medium" if "medium" in agent.efforts() else "",
-        connectors.Policy(sandbox=False, private=[f"{core.SECRETS}/", "~/.config/gh/", "~/.ssh/", "~/.git-credentials"], guards=[guard]),
+        connectors.Policy(sandbox=False, private=private_of(work), guards=[guard]),
         limit=TURN_SECONDS, read_only=True))
     if not done.started or done.failed:
         raise RuntimeError(done.text or done.error or "it did not start")

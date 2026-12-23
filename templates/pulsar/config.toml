@@ -68,7 +68,13 @@ github_app = ""
 # owner of the repository) and the agents' app always are. Name the GitHub login of each other
 # person here. Everybody else's text is kept from the agents. An organization that owns the
 # repository is no person: name its people here.
+# Write "login" or, safer, "login:id". A login can go to somebody else, and the id cannot.
+# `pulsar doctor` gives you the ids.
 people = []
+# Who also controls pulsar from their own control page: start and pause runs, change settings, and
+# make milestones. You always can, unless an organization owns the repository: then name yourself
+# here. A name here has the rights of `people` too.
+control = []
 
 [review]
 # Which pull requests the reviewer decides.

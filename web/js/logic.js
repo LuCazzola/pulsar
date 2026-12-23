@@ -72,7 +72,7 @@ export function read(raw) {
     report: rows(raw.report, p => ({constellation: str(p.constellation), line: str(p.line),
       items: rows(p.items, i => ({id: str(i.id), title: str(i.title), text: str(i.text), state: str(i.state), number: num(i.number), url: str(i.url), media: media(i.media),
         say: rows(i.say, s => ({who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
-    results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text)})),
+    results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text), when: str(r.when), what: str(r.do), by: str(r.by, 60)})),
   };
 }
 

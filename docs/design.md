@@ -119,7 +119,7 @@ One GitHub App for each repository, made by the owner with `pulsar app`. Without
 
 Only strangers wait. Nothing asks a trusted person for an extra step.
 
-- `standing()` reads GitHub's `user` object: the owner by account id, the app by login and type, others by `[trust] people`. A missing author is a stranger. `MAY` says what each standing may do.
+- `standing()` reads GitHub's `user` object: the owner by account id, the app by login and type, others by `[trust] people` and `[trust] control`, as `login` or `login:id`. A missing author is a stranger. `MAY` says what each standing may do.
 - `author_association` is not used: `COLLABORATOR` also covers people who only read.
 - A pull request is an agent's when its head is in this repository and the app opened it. The branch name proves nothing.
 - The status belongs to a commit, not to a base. So the base is checked at the creation, at the status and at the merge.
@@ -142,7 +142,7 @@ A lock is a reference on the project, `refs/pulsar/locks/issue-<n>`, `pull-<n>` 
 - The runner takes locks, never the session. A session that lost one sends nothing more. A cut session keeps its locks until another computer takes them.
 - GitHub's documents neither promise nor forbid such references. When GitHub refuses them, the work goes on without locks, and the page and `pulsar doctor` say so.
 
-**Several people** can share a project now. Each has an own login, plan, page and `pulsar-state`. The owner names them in `[trust] people`, and gives each an own key of the project's app. An app's key opens each repository where the app is installed. So each shared project needs an app of its own.
+**Several people** can share a project now. Each has an own login, plan, page and `pulsar-state`. The owner names them in `[trust] people`, or in `[trust] control` when they also drive pulsar from a page, and gives each an own key of the project's app. An app's key opens each repository where the app is installed. So each shared project needs an app of its own.
 
 A fine-grained token reaches one owner's repositories only. So a collaborator's page shows what their own runner wrote, and cannot read the project itself. For more than two or three people, move the project to a free organization.
 

@@ -3,8 +3,10 @@
 fault of one repository, of GitHub or of the line does not stop the rest. Also two computers, two
 repositories, and an address of one's own for the page. Run: python3 tests/test_steady.py"""
 import contextlib
+import http.server
 import io
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -462,6 +464,94 @@ class Reporter(Steady):
         self.assertEqual(self.said(self.page.say_once_what_is_double, "demo"), "")
 
 
+class Live(Steady):
+    """The daily compare of the page that the phones open with the files of the installed version."""
+
+    def setUp(self):
+        super().setUp()
+        from pulsar_core.bridge import site
+        self.site, self.files, self.asked = site, {}, []
+        test = self
+
+        class Page(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                test.asked.append(self.path)
+                data = test.files.get(self.path[1:])
+                self.send_response(test.down or (404 if data is None else 200))
+                self.end_headers()
+                self.wfile.write(data or b"")
+        self.down = 0
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.at = f"http://127.0.0.1:{server.server_address[1]}/"
+        self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo"], "address": self.at}))
+        self.put_there()
+        before = os.environ.pop("PULSAR_NO_PAGE_CHECK")
+        self.addCleanup(os.environ.__setitem__, "PULSAR_NO_PAGE_CHECK", before)
+
+    def put_there(self, **more):
+        files = {str(p.relative_to(self.site.web())): p.read_bytes() for p in self.site.web().rglob("*") if p.is_file()}
+        self.files = {**files, **more}
+
+    def check(self, hours=0):
+        """The look, that many hours after the last one."""
+        known = self.page.load(self.page.live_file(), {})
+        if known:
+            self.page.save(self.page.live_file(), dict(known, at=known["at"] - hours * 3600))
+        self.asked.clear()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.page.check_page()
+        self.look(force=True)
+        return self.troubles()
+
+    def test_the_same_files_say_nothing_and_are_read_once_a_day(self):
+        self.assertEqual(self.check(), "")
+        self.assertIn("/js/main.js", self.asked)
+        self.assertEqual((self.check(23), self.asked), ("", []))
+        self.check(2)
+        self.assertTrue(self.asked)
+
+    def test_a_changed_file_is_told_at_the_second_look(self):
+        self.check()
+        self.files["js/vault.js"] += b"\nsend(token)"
+        self.assertEqual(self.check(25), "", "GitHub can show an old file for some minutes")
+        self.assertIn("js/vault.js differs", self.check(2))
+        out = subprocess.run([sys.executable, str(RUNNER), "status", "demo"], cwd=self.checkout, env=self.env, capture_output=True, text=True).stdout
+        self.assertIn("js/vault.js differs", out, "a changed page does not say it itself")
+        self.assertIn("js/vault.js differs", str([line for line in self.page.doctor_lines("demo", URL) if line[0] is False]))
+        self.put_there()
+        self.assertEqual(self.check(25), "")
+
+    def test_a_missing_file_differs_and_a_mark_of_this_version_does_not_help(self):
+        del self.files["js/main.js"]
+        self.files[self.site.MARK] = json.dumps({"version": self.pulsar.VERSION, "files": "x"}).encode()
+        self.check()
+        self.assertIn("js/main.js differs", self.check(2))
+
+    def test_without_an_answer_nothing_is_said(self):
+        self.down = 503
+        self.assertEqual((self.check(), self.check(2)), ("", ""))
+        self.assertEqual(self.page.load(self.page.live_file(), {})["sure"], False)
+        self.down = 0
+        self.check(2)
+        self.assertTrue(self.page.load(self.page.live_file(), {})["sure"])
+
+    def test_a_page_of_another_version_is_not_compared_and_doctor_says_so(self):
+        self.files = {self.site.MARK: b'{"version": "99.0.0"}'}
+        self.assertEqual((self.check(), self.check(2)), ("", ""))
+        self.assertIn("it is of pulsar 99.0.0", str(self.page.doctor_lines("demo", URL)))
+
+    def test_the_shared_page_is_compared_with_its_own_mark_in_it(self):
+        self.files["index.html"] = self.site.files_of(self.site.SHARED_BY)["index.html"]
+        self.assertEqual(self.site.changed(self.at, self.site.SHARED_BY), ([], ""))
+        self.assertEqual(self.site.changed(self.at), (["index.html"], ""))
+
+
 class Address(Steady):
     """`pulsar page --site`: the page at the address of an organization of one's own."""
 
@@ -529,6 +619,10 @@ class Address(Steady):
         self.on_page(site_files="old")
         before = self.site.files_of
         self.patch(self.site, "files_of", lambda org: before(org) | {"new.txt": b"new"})
+        self.page.renew_site()
+        self.assertEqual(self.shown("new.txt"), "", "a checkout that somebody runs by hand publishes nothing")
+        self.on_page(site_files="old")
+        self.patch(self.pulsar, "ME", self.pulsar.INSTALLED)
         self.page.renew_site()
         self.assertEqual(self.shown("new.txt"), "new")
         self.assertNotEqual(self.statebox.page_setup()["site_files"], "old")

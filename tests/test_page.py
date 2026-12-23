@@ -18,7 +18,7 @@ from pulsar_core.bridge import signin  # noqa: E402
 
 WEB = pathlib.Path(__file__).resolve().parents[1] / "web"
 TOKEN = "github_pat_" + "x1" * 20
-PASSWORD, CODE = "tide pool 47 Lamp", "ABCD2345"
+PASSWORD, CODE = "tide pool 47 Lamp", "ABCD2345EFGH"
 SHOTS = None
 HEAD = "c" * 40
 # The files of the example: two pictures and a clip, under the names that a real state repository gives them.
@@ -267,8 +267,8 @@ SIGNED = "!!document.querySelector('nav')"
 class Signing(Case):
     """How a sign-in comes in, and what of it can be found afterwards."""
 
-    def came(self, github=None, path="/", typed="abcd-2345", **more):
-        """The page, opened with the address of the QR code, and the 8 characters."""
+    def came(self, github=None, path="/", typed="abcd-2345-efgh", **more):
+        """The page, opened with the address of the QR code, and the characters."""
         page = self.open(f"{path}#{sealed(**{k: more.pop(k) for k in ('token', 'ends') if k in more})}", github or GitHub(), **more)
         self.type_code(page, typed)
         return page
@@ -288,13 +288,13 @@ class Signing(Case):
     def test_the_code_signs_in_and_leaves_nothing_in_the_clear(self):
         github = GitHub()
         page = self.open(f"/#{sealed()}", github)
-        page.says("Type the 8 characters")
+        page.says("Type the 12 characters")
         self.assertEqual((page.asked, page.js("location.hash")), ([], ""))
         self.assertEqual([e for e in page.call("Page.getNavigationHistory")["entries"] if "#" in e["url"]], [], "the sign-in is still in the tab's history")
-        self.type_code(page, "ABCD2346")
+        self.type_code(page, "ABCD2345EFGJ")
         page.says("Those are not the characters")
         self.assertEqual(page.asked, [])
-        self.type_code(page, "abcd 2345")
+        self.type_code(page, "abcd 2345 efgh")
         page.says("You sign in as me.")
         self.nowhere(page)
         self.new_password(page)
@@ -553,7 +553,7 @@ class Signing(Case):
 
     def test_the_app_of_an_iphone_gets_a_copy_that_is_encrypted(self):
         page = self.open(f"/#{sealed()}", GitHub())
-        page.says("Type the 8 characters")
+        page.says("Type the 12 characters")
         self.assertNotIn("Add to Home Screen", page.text())
         page.js("Object.defineProperty(navigator, 'standalone', {value: false}); Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window.clip = t; }}}); dispatchEvent(new Event('resize'))")
         page.press("Copy the sign-in")
@@ -1204,6 +1204,29 @@ class Reporting(Case):
         self.assertEqual(self.sent(page, github, 2), {"do": "ask-about", "item": "r1", "text": "Second?", "at": None})
 
 
+class Requests(Case):
+    def test_the_last_requests_are_listed_and_a_strange_one_is_marked(self):
+        """Who has the token can send one too, and then nothing else on the page tells it."""
+        others = [{"id": "o1", "ok": True, "text": "Resumed.", "when": stamp(60), "do": "resume", "by": "me"}, {"id": "o2", "ok": False, "text": "No.", "when": stamp(90), "do": "", "by": "mallory"},
+                  {"id": "o3", "ok": True, "text": "From a runner without times."}]
+        page, github = self.signed(GitHub(me__app=state(results=others)), "/#now")
+        page.press("Pause")
+        self.sent(page, github)
+        github.change(paused=True, results=[*others, {"id": github.requests[0]["id"], "ok": True, "text": "Paused.", "when": stamp(), "do": "pause", "by": "me"}])
+        page.wait("!!document.querySelector('.top button')?.textContent.includes('Resume')")
+        rows = "[...document.querySelectorAll('.rest > details')].find(d => d.firstChild.textContent === 'Last requests')?.querySelectorAll('.row')"
+        read = f"[...({rows} ?? [])].map(r => [r.querySelector('b').textContent, r.querySelector('small').textContent.split('. ').slice(1).join('. '), r.lastChild.textContent])"
+        want = [["Pause", "Paused.", "This device"], ["Resume", "Resumed.", "Not this device"], ["A request that was not read", "Refused. No.", "Not this device: mallory"]]
+        self.tab(page, "work")
+        page.wait(f"{rows}?.length === 3")
+        self.assertEqual(page.js(read), want)
+        page.go(self.address + "/")
+        self.unlock(page)
+        page.wait("!!document.querySelector('nav')")
+        self.tab(page, "work")
+        self.assertEqual(page.js(read), want, "the device remembers what it sent")
+
+
 class Steering(Case):
     def running(self, **more):
         return {**state()["constellations"][0], "running": {"agent": "builder", "since": stamp(3), "does": "Writes the parser.", "url": "https://github.com/me/app/issues/4", "restless_until": None, "stopping": False, **more}}
@@ -1610,7 +1633,7 @@ class Safety(Case):
         full["tasks"] = full["merged"] = [{"number": 1, "title": "a", "state": "a", "when": "a", "url": "a"}]
         full["runs"] = [{"constellation": "a", "started": "a", "ended": "a", "outcome": "a", "line": "a", "cost_usd": 1, "sessions": [{"agent": "a", "line": "a", "cost_usd": 1}]}]
         full["talks"] = [{"id": "a", "about": "a", "wish": "a", "status": s, "count": 1, "why": "a", "ask": {"kind": "choice", "title": "a", "options": [{"text": "a", "effect": "a"}], "best": 0}, "draft": {"short": "a", "plain": "a", "done_when": ["a"], "due": "a", "tasks": 1}} for s in ("asking", "draft", "failed", "thinking")]
-        full["results"] = [{"id": "a", "ok": True, "text": "a"}]
+        full["results"] = [{"id": "a", "ok": True, "text": "a", "when": "a", "do": "a", "by": "a"}, {"id": "b", "ok": False, "text": "a", "when": "a", "do": "constructor", "by": "a"}]
         for text in EVIL:
             page, github = self.signed(GitHub(me__app={**self.poison(full, text), "v": 1}))
             for tab in ("now", "stars", "report", "work", "work/7"):

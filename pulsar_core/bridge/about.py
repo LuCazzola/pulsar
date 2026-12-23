@@ -10,15 +10,15 @@ import time
 from pathlib import Path
 
 from . import core, folder, load, save
-from .plain import plain_text, why_of
+from .plain import plain_text, quiet, why_of
 
 QUESTION, REPLY = (re.compile(rf"<!-- pulsar-{name} (\{{[^\n]*\}}) -->") for name in ("about", "reply"))
 REPLY_WORDS, REPLY_CHARS, SAID_MOST, DAYS = 60, 600, 10, 7
 
 
 def block(name, data):
-    """The part of a comment that a program reads: no text in it can end the HTML comment."""
-    text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("--", "\\u002d\\u002d")
+    """The part of a comment that a program reads: no text in it can end the HTML comment, or name somebody."""
+    text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("--", "\\u002d\\u002d").replace("@", "\\u0040")
     return f"<!-- pulsar-{name} {text} -->"
 
 
@@ -56,7 +56,7 @@ def last_word(comments, policy):
 
 def question_text(text, at, login):
     whole = ("" if at is None else f"At {at:.1f} s: ") + text
-    return f"Question: {whole}\n\n<sub>Asked by `{login}` on pulsar's control page.</sub>\n\n{block('about', {'text': whole})}"
+    return f"Question: {quiet(whole)}\n\n<sub>Asked by `{login}` on pulsar's control page.</sub>\n\n{block('about', {'text': whole})}"
 
 
 # --- what this computer remembers: which items have a question ------------------

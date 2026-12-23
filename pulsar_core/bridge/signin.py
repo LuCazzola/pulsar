@@ -2,7 +2,7 @@
 makes on GitHub, pastes once here, and scans as a QR code. This computer keeps its last day only.
 
 A browser writes each address that it opens into its history. So the QR code holds the token encrypted,
-and the terminal shows 8 characters that open it. `web/js/vault.js` (unwrap) is the other side."""
+and the terminal shows 12 characters that open it. `web/js/vault.js` (unwrap) is the other side."""
 import base64
 import datetime as dt
 import getpass
@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,13 +23,15 @@ from .. import paint
 from . import core, qr
 from .statebox import BoxError
 
-LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # 32, without 0 O 1 I: 8 of them are 40 bits
+LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # 32, without 0 O 1 I: 12 of them are 60 bits
+CODE_LENGTH = 12
 ROUNDS = 1_000_000  # as in web/js/vault.js
 DAYS = 90
 TOKENS = "https://github.com/settings/personal-access-tokens"
 TOKEN = re.compile(r"github_pat_\w{20,240}", re.A)
 TRIES = 5
-PUBLIC_MOST = 50  # public repositories that are tried one by one: each costs one call
+PUBLIC_MOST = 500  # public repositories that are tried one by one: each costs one call
+WAIT_MOST = 120    # seconds that one wait for GitHub's limit may take
 ZERO = "0" * 40
 # More permissions than Contents, found by a GET that needs exactly that one (GitHub's list of endpoints
 # for fine-grained tokens). It answers 200 with the permission, and 403 or 404 without it.
@@ -63,8 +66,34 @@ class Stay(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def held_back(status, headers, said):
+    """For how many seconds GitHub wants no call, 0 when this is its real answer. Its limit answers 403, as a
+    missing permission does: taken for that, a token that is too wide would pass."""
+    text = str((said or {}).get("message", "")) if isinstance(said, dict) else ""
+    if status != 429 and not (status == 403 and (headers.get("retry-after") or headers.get("x-ratelimit-remaining") == "0" or "rate limit" in text.lower())):
+        return 0
+    if (headers.get("retry-after") or "").isdigit():
+        return max(1, int(headers["retry-after"]))
+    if headers.get("x-ratelimit-remaining") == "0" and (headers.get("x-ratelimit-reset") or "").isdigit():
+        return max(1, int(headers["x-ratelimit-reset"]) - int(time.time()))
+    return 60
+
+
 def ask(token, path, data=None):
-    """(status, headers, answer) of one call with the person's new token."""
+    """(status, headers, answer) of one call with the person's new token. It waits for GitHub's limit."""
+    for _ in range(TRIES):
+        status, headers, said = ask_once(token, path, data)
+        wait = held_back(status, headers, said)
+        if not wait:
+            return status, headers, said
+        if wait > WAIT_MOST:
+            break
+        print(f"GitHub asks for a pause of {wait} seconds.", flush=True)
+        time.sleep(wait)
+    raise BoxError("GitHub takes no more calls for now, so the token was not checked. Try again in an hour")
+
+
+def ask_once(token, path, data):
     request = urllib.request.Request(f"{core.GITHUB_API}/{path}", method="GET" if data is None else "POST",
                                      data=None if data is None else json.dumps(data).encode(),
                                      headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -128,7 +157,12 @@ def check(token, full):
         raise Wrong(f"This token is too wide. It also opens {names(private)}. At \"Repository access\", choose \"Only select repositories\", then {full.split('/')[1]} alone.")
     # GitHub lists each public repository to every token. A write that cannot succeed tells which ones the token may change.
     mine = [r["full_name"] for r in listed if str((r.get("owner") or {}).get("login", "")).lower() == login.lower() and not r.get("archived")]
-    for other in mine[:PUBLIC_MOST]:
+    if len(mine) > PUBLIC_MOST:
+        raise Wrong(f"{login} has {len(mine)} public repositories, and pulsar tries {PUBLIC_MOST} at most. So it cannot say that the token changes none of them, "
+                    "and it does not take the token. Use the page with a GitHub account that has fewer.")
+    if len(mine) > 50:
+        print(f"Pulsar tries the token on your {len(mine)} public repositories. This takes some minutes.", flush=True)
+    for other in mine:
         if ask(token, f"repos/{other}/git/refs", {"ref": "refs/heads/pulsar-token-check", "sha": ZERO})[0] in DONE:
             raise Wrong(f"This token is too wide. It can also change {other}. Choose {full.split('/')[1]} alone.")
     more = [name for name, path in MORE.items() if ask(token, f"repos/{full}/{path}")[0] == 200]
@@ -155,8 +189,8 @@ def seal(text, code, salt):
 
 
 def link(address, token, ends):
-    """(the page's address with the encrypted token after the #, the 8 characters that open it)."""
-    code = "".join(secrets.choice(LETTERS) for _ in range(8))
+    """(the page's address with the encrypted token after the #, the characters that open it)."""
+    code = "".join(secrets.choice(LETTERS) for _ in range(CODE_LENGTH))
     return f"{address.rstrip('/')}/#s={seal(f'{token} {ends}', code, secrets.token_bytes(16))}", code
 
 
@@ -173,7 +207,7 @@ def hidden(prompt):
 def show(url, code):
     """The code on the terminal's second screen, which leaves nothing to scroll back to."""
     grid, plain, out = qr.encode(url.encode()), False, sys.stdout
-    drawn, said = qr.lines(grid), f"Then type these 8 characters there: {paint.strong(f"{code[:4]}-{code[4:]}")}\nKeep them on this screen until you are in. Nobody else may see them.\n"
+    drawn, said = qr.lines(grid), f"Then type these {len(code)} characters there: {paint.strong("-".join(code[i:i + 4] for i in range(0, len(code), 4)))}\nKeep them on this screen until you are in. Nobody else may see them.\n"
     wide, high = len(grid) + 8, len(drawn) + 5
     out.write("\x1b[?1049h")
     try:

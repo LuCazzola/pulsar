@@ -9,6 +9,7 @@ A security release. The whole plugin was audited, and each problem found was fix
 **Do this after the update**
 
 - Update Claude Code to 2.1.314 or newer: an older one lacks locks that pulsar needs, and no session starts with it.
+- When an organization owns the repository, name yourself in `[trust] control`. Without it, the requests of your page are refused.
 - Look at `[environment] setup`. It now runs in a sandbox: it writes in the working copy and its cache only. `setup_writes` opens more folders. `setup_sandbox = false` switches the sandbox off.
 
 **Fixed**
@@ -23,10 +24,21 @@ A security release. The whole plugin was audited, and each problem found was fix
 - The titles of CI runs, which a fork chooses, reached the agents. `pulsar runs` shows them without titles.
 - A repository's hook could start a script that an agent may change, outside the sandbox. Such a run does not start, and `pulsar doctor` names the hook.
 - A closed milestone that a session opened again was not told. It is.
+- An interview from the page could pull a file into its prompt with `@`. It cannot, and it reads no login and no other state of the runner.
+- An interview could read an old copy of the repository. It reads the newest default branch.
+- A milestone draft is short, and carries no line copied from a file.
+- Text from the page that goes out under your name calls no person and no bot.
+- Your computer notices a page state that it did not write, replaces it and tells you.
+- The sign-in code has 12 characters. A token is tried on every public repository, up to 500.
+- A broken request could block the ones after it. It is deleted.
 
 **New**
 
 - `pulsar runs`: the CI's runs of a branch, and with `--log <id>` what failed in one.
+- `[trust] control`: who may drive pulsar from a control page. The names in `[trust] people` only give work and answers.
+- An entry of `[trust]` can be `login:id`. `pulsar doctor` tells you the ids.
+- The page lists the last requests, and marks those from other devices. `pulsar status` shows the computer's own list.
+- Once a day, the live page is compared with the installed one.
 - `pulsar verify --login` also tests four limits of the sandbox in a real session.
 - New repositories start with `deny_read = ["~"]`.
 

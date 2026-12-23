@@ -24,7 +24,11 @@ The short version: an agent can waste your plan and write a bad change on its ow
 
 Anyone can open an issue, comment, or send a pull request from a fork on a public repo. Pulsar asks GitHub who wrote each text, and never trusts what the text says.
 
-- An issue is work only from you, the agents, or a login in `[trust] people`. An answer comes only from you or those people.
+- An issue is work only from you, the agents, or a login in `[trust]`. An answer comes only from you or those people.
+- A name in `[trust] people` gives work and answers. It cannot control pulsar.
+- A name in `[trust] control` can also use a control page of its own here: start and pause runs, change settings, make milestones. The list is empty at first.
+- You need no entry when you own the repository. When an organization owns it, name yourself in `control`.
+- Write `login:id`, not only `login`. A person can give a login up, and somebody else can take it. The id stays. `pulsar doctor` tells you the ids.
 - To let a stranger's issue in, open one of your own that says what to do.
 - No agent fetches, reviews or merges a pull request from a fork.
 - An issue assigned to a person is left to that person.
@@ -56,10 +60,26 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 GitHub names you as the sender, so the runner cannot tell the thief from you. The thief can:
 
 - Read the state: titles of issues and pull requests, questions, costs.
+- Change the state, so that your page shows something false for a short time. Your computer sees that it did not write it. It writes its own again within a minute, and tells you on the page for 3 days.
+- Show a computer that does not exist. The page does not know that it is false.
+- Read parts of your project. An interview for a milestone reads the whole repository, and its questions and its draft go to the page. The limits below make this slow. They do not stop it.
 - Answer the agents in your name, and make milestones. The agents then work on what the thief wrote.
 - Start runs that use up your plan, pause the agents, change models and times.
 - Remove a constellation from a computer, or make one from the agents that the repository has. A new agent, or what an agent may do, needs a pull request.
 
-The thief cannot reach the code or another repository with that token, and no request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
+The token opens no other repository, so the thief cannot fetch or change code with it. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
+
+The thief can also change the words of a question about a merge, until your computer writes them again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
+
+What limits an interview:
+
+- It has no command, no network tool and no GitHub login. It reads its own copy of the default branch, and no other file of your computer.
+- An `@` in the words from the page names no file: it does not reach the coding agent as an `@`.
+- Each line of a draft has 200 characters at most, and "Done when" has 12 lines at most. A line that a file of the repository holds too is refused. A thief can still ask for a file in other words.
+- So keep no secret in the repository.
+
+What the page says under your name on GitHub calls nobody. Each `@name` and each `/command` in it is broken, so a bot that obeys you does not obey the page.
+
+**How you see it.** The page lists the last requests under "Work", with their times. It marks each one that this device did not send. Your other devices are marked too. Your computer keeps its own list, which the thief cannot change: `pulsar status` shows its last lines.
 
 Delete the token on [GitHub](https://github.com/settings/personal-access-tokens), then run `pulsar pause`.

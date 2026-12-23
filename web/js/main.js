@@ -7,12 +7,12 @@ import {space} from './sky.js';
 import * as vault from './vault.js';
 import * as views from './views.js';
 
-const FAST = 5e3, SLOW = 20e3, LOOK = 10 * 60e3;
+const FAST = 5e3, SLOW = 20e3, LOOK = 10 * 60e3, SENT = 300;
 const params = new URLSearchParams(location.search), root = document.getElementById('page');
 // What one sign-in brings. `sealed`: what the QR code held. `fresh`: a sign-in that has no password yet. `key`: from the password, for what this device keeps.
 // `places`: the folders of each project, one for each computer. `parts`: what each of them said last. `answered`: questions that a computer took your answer to; another one may still show them.
-// `merging`: pull requests that the person opened to merge.
-const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
+// `merging`: pull requests that the person opened to merge. `sent`: the ids of the last requests from this device.
+const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
 const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null});
@@ -23,7 +23,7 @@ const app = {
 };
 
 // --- What this device keeps, under the password: the chosen project, the requests with no answer yet, and half-written texts.
-const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, text: app.ui.text});
+const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, sent: app.sent, text: app.ui.text});
 
 // --- Drawing.
 let focus = '', queued = false;
@@ -122,7 +122,7 @@ function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at} = {}
   const body = request(what, keys);
   take(p => ['held', 'unsent'].includes(p.phase) && p.repo === app.repo && p.at === at && slot(p.body) === slot(body));
   const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now()};
-  app.waiting.push(p);
+  app.waiting.push(p); app.sent = [...app.sent, body.id].slice(-SENT);
   if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
   save(); draw();
 }
@@ -149,7 +149,7 @@ const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(
 const OVER = 'The sign-in is wrong, or it has ended. Run “pulsar page” on your computer, and scan the new code.';
 let retry = null;
 
-// From the QR code: the 8 characters on the computer open it.
+// From the QR code: the characters on the computer open it.
 function scanned(sealed) { quiet(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
 // A sign-in that is new here: whose it is comes first, then a password. What this device had stays until the new password is set.
 async function arrive(fresh) {
@@ -191,6 +191,7 @@ async function unlocked({key, secret}) {
     if (mine !== turn) return;
     app.waiting = (Array.isArray(was.waiting) ? was.waiting : []).filter(p => p?.body?.id && p.repo && typeof p.at === 'string' && typeof p.label === 'string');
     app.merging = Array.isArray(was.merging) ? was.merging : [];
+    app.sent = Array.isArray(was.sent) ? was.sent : app.waiting.map(p => p.body.id);
     app.wanted = was.repo; Object.assign(app.ui.text, was.text);
     begin({...secret, client});
   } catch (e) {
