@@ -31,9 +31,10 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 ## Sign in
 
 1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
-2. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
-3. Generate the token, and paste it in the terminal. It does not show.
-4. Scan the QR code with your phone. Type the 8 characters that stand under it, and choose a password.
+2. Give the device a nickname, such as `phone`. The token is then named `pulsar-page-phone`, so you know later which one to delete.
+3. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
+4. Generate the token, and paste it in the terminal. It does not show.
+5. Scan the QR code with your phone. Type the 8 characters that stand under it, and choose a password.
 
 - The computer tries the token first. It refuses one that opens another private repository, may change another repository, or has more permissions. It says why.
 - The computer does not keep the token. It keeps the day on which the token ends.

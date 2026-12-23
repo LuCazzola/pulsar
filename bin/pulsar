@@ -67,7 +67,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.2"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.3"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
@@ -130,7 +130,7 @@ if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
 import pulsar_core  # noqa: E402
-from pulsar_core import bridge, connectors, package  # noqa: E402
+from pulsar_core import bridge, connectors, package, paint  # noqa: E402
 
 bridge.core.bind(globals())
 from pulsar_core.bridge.plain import person_line, sentence_faults  # noqa: E402
@@ -194,7 +194,7 @@ def at_terminal():
 
 def says_yes(question):
     """The one form of a yes or no in a terminal: Enter is yes."""
-    return input(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
+    return input(paint.text(f"{question} [Y/n] ")).strip().lower() in ("", "y", "yes")
 
 
 def browser_here():
@@ -4492,6 +4492,7 @@ def cmd_publish(args):
 
 
 def main():
+    paint.start(at_terminal())
     if sys.argv[1:2] == ["setup"]:  # it has its own options
         cmd_setup(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="pulsar", description=__doc__.split("\n\n")[0])

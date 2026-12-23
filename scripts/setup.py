@@ -658,7 +658,7 @@ class Setup:
                 P.die("a person must say yes to this plan: run this command in a terminal")
             print("\n" + plan["short"])
             more = f"details ({plan['notes']} to read)" if plan["notes"] else "details"
-            while (said := input(f"\nStart? [Y/n], or {more}: ").strip().lower()) == "details":
+            while (said := input(P.paint.text(f"\nStart? [Y/n], or {more}: ")).strip().lower()) == "details":
                 print("\n" + plan["text"])
             if said not in ("", "y", "yes"):
                 P.die("nothing changed")

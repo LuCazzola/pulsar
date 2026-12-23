@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 import warnings
 
+from .. import paint
 from . import core, qr
 from .statebox import BoxError
 
@@ -42,10 +43,17 @@ class Wrong(Exception):
     """This token is not taken, with the reason and what to do."""
 
 
-def token_page(login, name):
+def nickname():
+    """The person's word for the device, as it goes into the token's name on GitHub: 40 characters at most, each name once."""
+    usual = f"phone-{dt.date.today():%m-%d}"
+    said = input(paint.text(f"\nA nickname for the device, such as phone or laptop. The token gets it as its name. [{usual}] "))
+    return re.sub(r"[^a-z0-9]+", "-", said.lower()).strip("-")[:28].strip("-") or usual
+
+
+def token_page(login, name, device):
     """GitHub's form with all filled in that a link can fill. The choice of the repository is not in it."""
     return f"{TOKENS}/new?" + urllib.parse.urlencode({
-        "name": "Pulsar page", "description": f"For pulsar's control page. Choose only the repository {name}.",
+        "name": f"pulsar-page-{device}", "description": f"For pulsar's control page. Choose only the repository {name}.",
         "target_name": login, "expires_in": DAYS, "contents": "write"})
 
 
@@ -165,7 +173,7 @@ def hidden(prompt):
 def show(url, code):
     """The code on the terminal's second screen, which leaves nothing to scroll back to."""
     grid, plain, out = qr.encode(url.encode()), False, sys.stdout
-    drawn, said = qr.lines(grid), f"Then type these 8 characters there: {code[:4]}-{code[4:]}\nKeep them on this screen until you are in. Nobody else may see them.\n"
+    drawn, said = qr.lines(grid), f"Then type these 8 characters there: {paint.strong(f"{code[:4]}-{code[4:]}")}\nKeep them on this screen until you are in. Nobody else may see them.\n"
     wide, high = len(grid) + 8, len(drawn) + 5
     out.write("\x1b[?1049h")
     try:
@@ -192,8 +200,9 @@ def sign_in(full, address, known=""):
     login, name = full.split("/")
     if known > dt.date.today().isoformat() and not core.says_yes(f"\nA sign-in is good until {known}. Make one more, for another device?"):
         return known
-    form = token_page(login, name)
-    print(f"\nSign your phone in.\n1. On GitHub's form, at \"Repository access\", choose \"Only select repositories\", then {name}. The rest is filled in.\n"
+    device = nickname()
+    form = token_page(login, name, device)
+    print(f"\nSign the device in.\n1. On GitHub's form, at \"Repository access\", choose \"Only select repositories\", then {name}. The rest is filled in.\n"
           f"2. Tap \"Generate token\", copy the token, and paste it here.\n{form}", flush=True)
     core.open_here(form)
     for _ in range(TRIES):
@@ -207,7 +216,7 @@ def sign_in(full, address, known=""):
             continue
         print(f"pass  the token opens {full} and nothing else that pulsar can see. It ends on {ends}", flush=True)
         show(*link(address, token, ends))
-        print("This computer did not keep the token.")
+        print(f"This computer did not keep the token. To end this sign-in, delete pulsar-page-{device} on GitHub:\n{TOKENS}")
         return ends
     print("No phone is signed in. Go on at any time with: pulsar page")
     return known

@@ -243,11 +243,19 @@ class Tokens(unittest.TestCase):
         self.assertNotIn(TOKEN, str(error.exception))
 
     def test_the_form_has_all_that_a_link_can_fill(self):
-        url = urllib.parse.urlsplit(signin.token_page("acme", "pulsar-state"))
+        url = urllib.parse.urlsplit(signin.token_page("acme", "pulsar-state", "x" * 28))
         given = dict(urllib.parse.parse_qsl(url.query))
         self.assertEqual((url.netloc, url.path), ("github.com", "/settings/personal-access-tokens/new"))
         self.assertEqual({k: given[k] for k in given if k not in ("name", "description")}, {"target_name": "acme", "expires_in": "90", "contents": "write"})
+        self.assertEqual(given["name"], "pulsar-page-" + "x" * 28)
         self.assertLessEqual(len(given["name"]), 40)
+
+    def test_the_nickname_fits_in_the_tokens_name(self):
+        for said, name in (("My Laptop!", "my-laptop"), ("x" * 27 + " yz", "x" * 27), ("../é&a=b", "a-b")):
+            with mock.patch("builtins.input", return_value=said):
+                self.assertEqual(signin.nickname(), name)
+        with mock.patch("builtins.input", return_value=" "):
+            self.assertRegex(signin.nickname(), r"^phone-\d\d-\d\d$")
 
     def test_the_seal_is_as_the_page_reads_it(self):
         # VECTOR comes from `openssl kdf` and `openssl dgst` alone.
@@ -267,7 +275,7 @@ class Tokens(unittest.TestCase):
 
     def test_wrong_ones_are_asked_for_again_and_nothing_is_shown(self):
         self.github.repos.append({"full_name": "acme/secret", "private": True, "owner": {"login": "acme"}})
-        with mock.patch.object(signin, "hidden", side_effect=["ghp_x", TOKEN, ""]), mock.patch.object(signin, "show") as show, redirect_stdout(io.StringIO()) as said:
+        with mock.patch.object(signin, "hidden", side_effect=["ghp_x", TOKEN, ""]), mock.patch("builtins.input", return_value=""), mock.patch.object(signin, "show") as show, redirect_stdout(io.StringIO()) as said:
             self.assertEqual(signin.sign_in(FULL, site.SHARED), "")
         show.assert_not_called()
         self.assertIn("too wide", said.getvalue())
@@ -324,33 +332,34 @@ class Terminal(T.Setup):
         return said.replace("\r\n", "\n"), run.returncode
 
     def test_from_nothing_to_the_code_and_nothing_stays(self):
-        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("Paste the token", TOKEN), ("The word link", "link"), ("Send it to nobody", ""))
+        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("The word link", "link"), ("Send it to nobody", ""))
         self.assertEqual(code, 0, said)
         shown, _, after = said.partition("\x1b[?1049l")
         before, _, screen = shown.partition("\x1b[?1049h")
         self.assertIn("https://github.com/settings/personal-access-tokens/new?", before)
         data, _ = read_code(on_screen(screen.split("Scan it with")[0]))
-        code = re.search(r"8 characters there: (\w{4})-(\w{4})", screen)
+        code = re.search(r"8 characters there: (?:\x1b\[[\d;]*m)?(\w{4})-(\w{4})", screen)
         self.assertRegex(data.decode(), r"^https://lucazzola-pulsar\.github\.io/#s=[\w-]+$")
         self.assertRegex(opened(data.decode().split("#")[1], code[1] + code[2]), rf"^{TOKEN} \d{{4}}-\d\d-\d\d$")
         self.assertIn(data.decode(), screen, "the link, on request")
         self.assertNotIn(TOKEN, said)
         self.assertNotIn(code[0][-9:], before + after, "only the second screen shows the characters")
-        self.assertIn("did not keep the token", after)
+        self.assertIn("name=pulsar-page-my-phone&", before)
+        self.assertIn("delete pulsar-page-my-phone on GitHub", after)
         for folder in {self.env["HOME"], self.env["PULSAR_HOME"], self.env.get("PULSAR_CONFIG", self.env["HOME"]), str(self.checkout)}:
             for file in (p for p in Path(folder).rglob("*") if p.is_file() and not p.is_symlink()):
                 self.assertNotIn(TOKEN.encode(), file.read_bytes(), file)
         ends = json.loads(self.statebox.setup_file().read_text())["sign_in_ends"]
         said, code = self.talk((f"good until {ends}", "n"))
         self.assertEqual(code, 0, said)
-        self.assertNotIn("Paste the token", said)
+        self.assertNotIn("A nickname", said)
 
     def test_a_small_window_shows_no_half_code(self):
-        said, _ = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("Send it to nobody", ""), lines=20)
+        said, _ = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("Send it to nobody", ""), lines=20)
         self.assertNotIn("▀", said)
 
     def test_later_is_possible(self):
-        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("Paste the token", ""))
+        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", ""))
         self.assertEqual(code, 0)
         self.assertIn("Go on at any time with: pulsar page", said)
 

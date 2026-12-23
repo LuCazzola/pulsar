@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.3 (2026-12-23)
+
+- In a terminal, pulsar's lines have color: a green `[PASS]`, a red `[FAIL]`, and the details indented below. Commands and addresses stand out.
+- `pulsar page` asks for a nickname of the device. The token on GitHub gets the name `pulsar-page-<nickname>`, so you know which one to delete.
+- Pipes, logs and agent sessions get the same plain text as before. `NO_COLOR=1` turns the color off.
+
 ## 0.3.2 (2026-12-23)
 
 **The control page**
