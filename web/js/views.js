@@ -4,7 +4,7 @@ import {chart} from './chart.js';
 import {there} from './vault.js';
 import {endless, icon, map, mark, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
+import {ago, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
 
 const WEEK = 7 * 864e5;
 const out = {target: '_blank', rel: 'noopener noreferrer'};
@@ -243,17 +243,21 @@ export function work(app, view, act) {
   if (what === 'talk') { const t = view.talks.find(x => x.id === id); if (t) return talk(app, act, t); }
   if (what === 'new' || (m && id === 'change')) return wish(app, act, m);
   if (m) return milestone(view, act, m);
+  const {order, sure} = app.ui, many = view.milestones.length > 1, now = ranks(view.milestones), groups = order ? arranged(view.milestones, order) : now;
+  const numbers = groups.map(g => g.map(x => x.number)), said = g => JSON.stringify(g.map(x => x.map(m => m.number).sort())), same = said(groups) === said(now);
   return [
-    h('div', {class: 'hd', key: 'hd'}, head('Milestones'), press('New', () => act.go('work/new'), 'go')),
+    h('div', {class: 'hd', key: 'hd'}, head('Milestones'), !order && many && press('Change order', () => act.move(numbers)), !order && press('New', () => act.go('work/new'), 'go')),
     view.talks.filter(t => t.status !== 'done').map(t => h('button', {type: 'button', class: 'mrow', key: t.id, onclick: () => act.go(`work/talk/${t.id}`)}, h('b', null, cut(t.wish || 'Interview', 90)),
       live({asking: 'The planner has a question', draft: 'The draft waits for your yes', failed: 'The interview stopped', saving: 'The planner writes it'}[t.status] ?? 'The planner thinks'))),
-    view.milestones.length > 1 && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
-    ranks(view.milestones).map((group, n, all) => group.map(x => h('div', {class: 'mrow rank', key: `m${x.number}`},
+    many && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
+    groups.map((group, n, all) => group.map(x => h('div', {class: 'mrow rank', key: `m${x.number}`},
       h('b', {class: 'nr', 'aria-label': `Rank ${n + 1}`}, n + 1),
-      h('button', {type: 'button', class: 'open', onclick: () => act.go(`work/${x.number}`)}, h('b', null, x.short), x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`)),
-      view.milestones.length > 1 && h('div', {class: 'move'}, [[-1, 'higher', 'M4 10l5-5 5 5'], [1, 'lower', 'M4 6l5 5 5-5']].map(([by, word, d]) =>
-        h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.rank(x, moved(view.milestones, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
+      h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`)),
+      order && h('div', {class: 'move'}, [[-1, 'higher', 'M4 10l5-5 5 5'], [1, 'lower', 'M4 6l5 5 5-5']].map(([by, word, d]) =>
+        h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.move(moved(groups, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
       bar(x)))),
+    order && h('div', {class: 'save', key: 'save'}, sure ? [h('b', null, 'Use this order from now on?'), acts(press('Yes, use it', () => act.rank(numbers), 'hot'), press('Not yet', () => act.sure(false)))]
+      : acts(press('Save the order', () => act.sure(true), 'go', {disabled: same}), press('Cancel', act.stay))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
     lists(view)];
 }

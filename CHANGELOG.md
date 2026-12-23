@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.12 (2026-12-23)
+
+**Changed**
+
+- The order of the milestones is locked. "Change order" shows the arrows, and the page asks before it saves.
+
 ## 0.3.11 (2026-12-23)
 
 **Fixed**

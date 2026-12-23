@@ -162,9 +162,14 @@ export function ranks(milestones) {
   for (const m of milestones) if (m.rank && groups.at(-1)?.[0].rank === m.rank) groups.at(-1).push(m); else groups.push([m]);
   return groups;
 }
+// The same groups in an order that the person makes now and did not save. A milestone that came meanwhile stands at the end.
+export function arranged(milestones, order) {
+  const named = order.flat();
+  return [...order.map(g => milestones.filter(m => g.includes(m.number))), ...milestones.filter(m => !named.includes(m.number)).map(m => [m])].filter(g => g.length);
+}
 // One step up (-1) or down (1): out of a group it stands alone, and alone it joins the next group. Returns the numbers in their new groups.
-export function moved(milestones, m, by) {
-  const groups = ranks(milestones).map(g => g.map(x => x.number)), n = groups.findIndex(g => g.includes(m.number)), rest = groups[n].filter(x => x !== m.number);
+export function moved(ranked, m, by) {
+  const groups = ranked.map(g => g.map(x => x.number)), n = groups.findIndex(g => g.includes(m.number)), rest = groups[n].filter(x => x !== m.number);
   if (rest.length) groups.splice(n, 1, ...(by < 0 ? [[m.number], rest] : [rest, [m.number]]));
   else if (groups[n + by]) { groups[n + by].push(m.number); groups.splice(n, 1); }
   return groups;

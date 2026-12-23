@@ -154,6 +154,8 @@ body:has(.stars,.report,.work .hd){background:#dbe2f7;--dim:#444b73}
 .rank .open{display:grid;gap:6px;text-align:left;border:0;padding:0;background:none;font-weight:400}
 .rank .nr{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#ffb84d44;color:var(--brown);font-size:16px}
 .rank .bar{grid-column:1/-1}
+.hd{gap:10px}.hd :first-child{flex:1}
+.save{position:sticky;bottom:12px;z-index:2;display:grid;gap:10px;margin:0 0 16px;padding:14px 18px;border-radius:20px;background:var(--bg);box-shadow:0 8px 30px #11163a33}
 .move{display:grid;gap:4px}.move button{width:44px;padding:0;border:0;background:var(--soft);color:var(--blue)}
 .move button:disabled{background:none;color:#aab2d6}
 .move svg{width:18px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}

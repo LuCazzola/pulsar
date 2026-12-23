@@ -15,7 +15,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
   looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, until: '', prefer: '', about: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, order: null, sure: false, until: '', prefer: '', about: null});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -291,7 +291,10 @@ const act = app.act = {
   once: c => ask('run-once', {constellation: c.id}, `${c.id} starts once`, {at: c.at}),
   restless(c) { const until = new Date(app.ui.until).toISOString(); app.ui.rest = null; ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${c.id} is restless until ${moment(until)}`, {at: c.at}); },
   stop: c => ask('stop', {constellation: c.id}, `${c.id} stops after this session`, {at: c.at}),
-  rank: (m, order) => ask('rank', {order}, `${cut(m.short, 40)}: number ${order.findIndex(g => g.includes(m.number)) + 1}`),
+  move(order) { app.ui.order = order; app.ui.sure = false; draw(); },
+  sure(yes) { app.ui.sure = yes; draw('.save button'); },
+  stay() { app.ui.order = null; app.ui.sure = false; draw(); },
+  rank(order) { app.ui.order = null; app.ui.sure = false; ask('rank', {order}, 'The new order', {now: true}); },
   close(m) { ask('milestone-close', {number: m.number}, `${cut(m.short, 40)}: closed`); act.go('work'); },
   due: (m, due) => ask('milestone-due', {number: m.number, due}, `Due ${date(due)}`),
   // About a result. For a video, the question keeps the moment that was on the screen.

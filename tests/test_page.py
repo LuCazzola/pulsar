@@ -1308,18 +1308,37 @@ class Ranking(Case):
     def shown(self, page):
         return page.js("[...document.querySelectorAll('.rank')].map(e => e.querySelector('.nr').textContent + e.querySelector('.open b').textContent).join()")
 
-    def test_two_arrows_move_a_milestone_and_equal_ranks_are_possible(self):
+    def three(self):
         one = state()["milestones"][0]
         page, github = self.signed(GitHub(me__app=state(milestones=[{**one, "number": n, "short": s} for n, s in ((7, "A"), (8, "B"), (9, "C"))])), "/#work", speed=5)
         page.wait("document.querySelectorAll('.rank').length === 3")
-        self.assertEqual(self.shown(page), "1A,2B,3C")
+        return page, github
+
+    def test_the_order_changes_after_a_button_and_a_yes(self):
+        page, github = self.three()
+        self.assertEqual((self.shown(page), page.js("document.querySelectorAll('.move').length")), ("1A,2B,3C", 0), "locked")
+        page.press("Change order")
+        page.wait("document.querySelectorAll('.move').length === 3")
         self.assertTrue(page.js("document.querySelector('[aria-label=\"A: higher\"]').disabled && document.querySelector('[aria-label=\"C: lower\"]').disabled"))
-        for move, then in (("C: higher", "1A,2B,2C"), ("C: higher", "1A,2C,3B"), ("A: lower", "1C,1A,2B")):
+        self.assertTrue(page.js("[...document.querySelectorAll('.save button')][0].disabled"), "nothing changed yet")
+        for move, then in (("C: higher", "1A,2B,2C"), ("C: higher", "1A,2C,3B"), ("A: lower", "1A,1C,2B")):
             page.press(move)
-            page.wait("document.querySelector('.rank') && true")
-            page.js("new Promise(done => setTimeout(done, 200))")
+            page.js("new Promise(done => setTimeout(done, 100))")
             self.assertEqual(self.shown(page), then, move)
-        self.assertEqual(self.sent(page, github), {"do": "rank", "order": [[9, 7], [8]]}, "one request, for the last of the moves")
+        page.press("Save the order")
+        page.says("Use this order from now on?")
+        self.assertEqual(github.requests, [], "nothing goes out before the yes")
+        page.press("Yes, use it")
+        self.assertEqual(self.sent(page, github), {"do": "rank", "order": [[7, 9], [8]]})
+        self.assertEqual((self.shown(page), page.js("document.querySelectorAll('.move').length")), ("1A,1C,2B", 0), "locked again")
+
+    def test_cancel_leaves_the_order(self):
+        page, github = self.three()
+        page.press("Change order")
+        page.press("C: higher")
+        page.press("Cancel")
+        page.wait("!document.querySelector('.move')")
+        self.assertEqual((self.shown(page), github.requests), ("1A,2B,3C", []))
 
 
 class Talking(Case):
@@ -1491,7 +1510,7 @@ COVERED = """[...document.querySelectorAll('a, button, input, select, textarea, 
   const r = e.getClientRects()[0], x = r && r.left + r.width / 2, y = r && r.top + r.height / 2;
   if (!r || !r.width || !e.checkVisibility() || y < 0 || y >= innerHeight || x < 0 || x >= innerWidth || e.disabled) return false;
   const hit = document.elementFromPoint(x, y);
-  return !hit || !e.contains(hit) && !hit.closest('nav, #toast');
+  return !hit || !e.contains(hit) && !hit.closest('nav, #toast, .save');
 }).map(e => e.outerHTML.slice(0, 90))"""
 
 
@@ -1501,7 +1520,7 @@ class Looks(Case):
     SCREENS = {
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
-        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "time": ("/?demo#stars", "Set time", ""), "milestone": ("/?demo#work/2", None, ""), "wish": ("/?demo#work/new", None, ""),
+        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "time": ("/?demo#stars", "Set time", ""), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
         "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""),
         "report": ("/?demo#report", None, ""), "report-lost": ("/?demo=lost#report", None, ""), "report-ask": ("/?demo#report", "Ask about it: The harbour view moves with the water", ""), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, ""),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
