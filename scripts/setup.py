@@ -48,9 +48,6 @@ _spec.loader.exec_module(compare)
 WAIT_SECONDS = float(os.environ.get("PULSAR_SETUP_WAIT") or 12 * 3600)  # for the merge
 LOOK_SECONDS = float(os.environ.get("PULSAR_SETUP_LOOK") or 30)
 ASKED_SECONDS = 3600  # how long a question shown by the plugin's hook counts for its plan
-ISSUELESS = ("Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; "
-             "the planner fills it, questions its oldest issues against the code, and moves an issue out when another "
-             "milestone needs it.")
 PACKAGES = {"bwrap": "bubblewrap", "socat": "socat", "openssl": "openssl", "git": "git", "gh": "gh"}
 APPARMOR = """sudo tee /etc/apparmor.d/bwrap > /dev/null <<'END'
 abi <abi/4.0>,
@@ -1081,7 +1078,7 @@ def do_labels(s):
             s.api("labels", "POST", {"name": name, "color": "5319e7" if name != "ci" else "0e8a16", "description": "pulsar"})
     bucket = bucket_of(s)
     if not bucket:
-        s.api("milestones", "POST", {"title": P.BUCKET, "description": ISSUELESS})
+        s.api("milestones", "POST", {"title": P.BUCKET, "description": P.ISSUELESS})
     elif bucket.get("state") == "closed":
         s.api(f"milestones/{bucket['number']}", "PATCH", {"state": "open"})
 

@@ -137,7 +137,7 @@ class GitHub:
 
 # The requests of the contract: the keys of each, and nothing else.
 KEYS = {"pause": "", "resume": "", "answer": "ask value", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
-        "stop": "constellation", "rank": "order", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
+        "stop": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
 
 
 @functools.cache
@@ -366,6 +366,13 @@ class Signing(Case):
         page.wait(f"{button}?.textContent.includes('1.2k')")
         self.assertEqual(page.js(f"{button}.textContent"), "LuCazzola/skills1.2k stars7 forks")
         self.assertFalse(sent[0] & {"authorization", "referer", "cookie"}, sent)
+
+    def test_the_form_stands_in_the_middle_of_the_window(self):
+        for width, height in ((390, 664), (390, 780), (1366, 650), (1920, 950)):
+            page = self.open(github=GitHub(), width=width, height=height)
+            page.js("document.fonts.ready.then(() => new Promise(done => setTimeout(done, 60)))")
+            above, under = page.js("(r => [r.top, innerHeight - r.bottom])(document.querySelector('.card').getBoundingClientRect())")
+            self.assertAlmostEqual(above, under, delta=4, msg=f"{width} x {height}")
 
     def test_the_page_takes_no_token_by_hand(self):
         page = self.open(github=GitHub())
@@ -1372,6 +1379,15 @@ class Talking(Case):
         self.tab(page, "work")
         page.says("New wish")
         self.assertNotIn("Old wish", page.text())
+
+    def test_only_the_person_closes_a_milestone(self):
+        page, github = self.signed(GitHub(me__app=state(milestones=[dict(state()["milestones"][0], done=2, total=2)])))
+        self.tab(page, "work")
+        page.says("All 2 tasks done")
+        page.js("document.querySelector('.mrow .open').click()")
+        page.press("Close it")
+        page.says("Undo")
+        self.assertEqual(self.sent(page, github), {"do": "milestone-close", "number": 7})
 
     def test_a_milestone_opens_changes_and_moves(self):
         page, github = self.signed()

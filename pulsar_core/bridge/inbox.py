@@ -66,6 +66,7 @@ SHAPES = {
     "stop": {"constellation": NAME},
     "rank": {"order": lambda v: isinstance(v, list) and 0 < len(v) <= 100 and all(isinstance(g, list) and g and all(map(ISSUE, g)) for g in v)
              and len(all_ := [n for g in v for n in g]) == len(set(all_))},
+    "milestone-close": {"number": ISSUE},
     "milestone-due": {"number": ISSUE, "due": a_day},
     "talk-start": {"talk": TALK, "about": lambda v: v == "new" or ISSUE(v) or matching(r"[1-9]\d{0,8}")(v), "wish": text(2000)},
     "talk-answer": {"talk": TALK, "count": number(0, 1000), "value": text(4000)},
@@ -281,6 +282,11 @@ class Actions:
         core.set_ranks(self.base(), given["order"])
         self.github = True
         return "The ranking is saved. The agents follow it from their next session."
+
+    def milestone_close(self, given):
+        moved = core.close_milestone(self.base(), given["number"])
+        self.github = True
+        return "The milestone is closed." + (f" Its {moved} open task{'s' * (moved > 1)} went to {core.BUCKET}." if moved else "")
 
     def milestone_due(self, given):
         core.milestone_due(self.base(), given["number"], given["due"])

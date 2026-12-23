@@ -67,7 +67,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.8"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.9"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
@@ -1959,6 +1959,30 @@ def ranking(milestones):
             + ". Those that share a number are equally important, so bring them forward evenly. One that is not named comes after them, by its due date.")
 
 
+def fill_the_bucket(here, milestones):
+    """Each open issue with no open milestone goes to `Issueless`, also after its own was closed or deleted.
+    `Issueless` is always there: it is opened or made again. Returns how many issues moved."""
+    path = "repos/{owner}/{repo}"
+    bucket = next((m for m in milestones if (m.get("title") or "").lower() == BUCKET.lower()), None)
+    left = ["none"] + [m["number"] for m in milestones if m.get("state") == "closed" and m is not bucket and m.get("open_issues")]
+    issues = [i for one in left for i in gh_all(here, f"{path}/issues?state=open&milestone={one}") if "pull_request" not in i]
+    if not bucket:
+        bucket = gh(here, f"{path}/milestones", "POST", {"title": BUCKET, "description": ISSUELESS})
+    elif bucket.get("state") == "closed":
+        gh(here, f"{path}/milestones/{bucket['number']}", "PATCH", {"state": "open"})
+    for issue in issues:
+        gh(here, f"{path}/issues/{issue['number']}", "PATCH", {"milestone": bucket["number"]})
+    return len(issues)
+
+
+def close_milestone(here, number):
+    """The owner closes a milestone. Returns how many open issues went to `Issueless`."""
+    from pulsar_core import desk
+    not_the_bucket(here, number)
+    desk.person_wrote(gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}", "PATCH", {"state": "closed"}) or {})
+    return fill_the_bucket(here, gh_all(here, "repos/{owner}/{repo}/milestones?state=all"))
+
+
 def milestone_due(here, number, day):
     """Change the due date alone. `day` is YYYY-MM-DD, or "" for none."""
     if day and dt.date.fromisoformat(day) < dt.date.today():
@@ -2527,6 +2551,9 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         end_watch()
         return finish("busy" if isinstance(error, Taken) else "preflight-failed", summary=str(error))
     goals = desk.milestones(routine)
+    if goals is not None and env["PULSAR_CAN"] == "plan":
+        with contextlib.suppress(AppError, *desk.FAULTS):  # the next planner's run does it again
+            fill_the_bucket(STATE / "repos" / routine["repo"] / "base", goals.values())
     if not resume and NO_ORDER not in extra_prompt and ranking((goals or {}).values()):
         prompt += "\n\n" + ranking(goals.values())
     try:
@@ -3891,6 +3918,9 @@ def active_now(routine):
 
 
 BUCKET = "Issueless"  # the milestone that holds every open issue no other milestone claims
+ISSUELESS = ("Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; "
+             "the runner fills it, the planner questions its oldest issues against the code, and moves an issue out when "
+             "another milestone needs it.")
 REVIEW = "pulsar/review"  # the commit status that lets a pull request merge
 
 

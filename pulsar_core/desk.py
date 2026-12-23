@@ -619,7 +619,7 @@ def milestones(routine):
 
 
 def words_in(milestone):
-    return [milestone.get("title") or "", (milestone.get("description") or "").replace("\r\n", "\n"), (milestone.get("due_on") or "")[:10]]
+    return [milestone.get("title") or "", (milestone.get("description") or "").replace("\r\n", "\n"), (milestone.get("due_on") or "")[:10], milestone.get("state") or "open"]
 
 
 def person_wrote(milestone):
@@ -638,7 +638,10 @@ def changed_milestones(routine, before, folder):
         new = after.get(number)
         if old.get("state") == "closed" or new and words_in(new) in (words_in(old), load(core.STATE / "milestones" / f"{old.get('id')}.json", None)):
             continue
-        title, text, due = words_in(old)
+        title, text, due, _ = words_in(old)
+        if new and words_in(new)[:3] == [title, text, due]:
+            lines.append((number, f"The milestone \"{cut(title, 60)}\" was closed while the {agent} worked. GitHub does not say who did it. If it was not you, open it again"))
+            continue
         kept = folder / f"milestone-{number}.md"
         with contextlib.suppress(OSError):  # a full disk does not end the run, nor the telling
             kept.write_text(f"# {title}\n\nDue: {due or 'none'}\n\n{text}\n")

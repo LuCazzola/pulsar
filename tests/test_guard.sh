@@ -77,7 +77,7 @@ expect 0 "anyone can read statuses"       "$(bash_event 'gh api repos/o/r/commit
 expect 0 "anyone can list milestones"     "$(bash_event 'gh api repos/o/r/milestones')" PULSAR_CAN=code
 expect 0 "GET with query fields is a read" "$(bash_event 'gh api -X GET repos/o/r/milestones -f state=open')" PULSAR_CAN=code
 expect 2 "builder cannot create milestone" "$(bash_event 'gh api repos/o/r/milestones -f title=New')" PULSAR_CAN=code
-expect 0 "planner can close milestone"    "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed')" PULSAR_CAN=plan
+expect 2 "planner cannot close a milestone"   "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed')" PULSAR_CAN=plan
 expect 0 "planner can put an issue in a milestone" "$(bash_event 'gh api -X PATCH repos/o/r/issues/3 -F milestone=4')" PULSAR_CAN=plan
 expect 0 "planner can close an issue as not planned" "$(bash_event 'gh api -X PATCH repos/o/r/issues/3 -f state=closed -f state_reason=not_planned')" PULSAR_CAN=plan
 expect 2 "planner cannot retitle milestone" "$(bash_event 'gh api -X PATCH repos/o/r/milestones/2 -f state=closed -f title=Easier')" PULSAR_CAN=plan

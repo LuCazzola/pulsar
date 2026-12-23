@@ -2,6 +2,16 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.9 (2026-12-23)
+
+Only you close a milestone. Update the repository's files with `/pulsar:init`: the old planner still closes them.
+
+**Changed**
+
+- A finished milestone stays open, because work can come back to it. The guard refuses an agent that closes one. The page has a button "Close it".
+- When you close or delete a milestone, its open issues go to `Issueless`. The runner does that now, not the planner. It also makes `Issueless` again when somebody deleted it.
+- The sign-in form stands in the middle of the window, on each size of screen.
+
 ## 0.3.8 (2026-12-23)
 
 **Changed**

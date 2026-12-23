@@ -292,6 +292,7 @@ const act = app.act = {
   restless(c) { const until = new Date(app.ui.until).toISOString(); app.ui.rest = null; ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${c.id} is restless until ${moment(until)}`, {at: c.at}); },
   stop: c => ask('stop', {constellation: c.id}, `${c.id} stops after this session`, {at: c.at}),
   rank: (m, order) => ask('rank', {order}, `${cut(m.short, 40)}: number ${order.findIndex(g => g.includes(m.number)) + 1}`),
+  close(m) { ask('milestone-close', {number: m.number}, `${cut(m.short, 40)}: closed`); act.go('work'); },
   due: (m, due) => ask('milestone-due', {number: m.number, due}, `Due ${date(due)}`),
   // About a result. For a video, the question keeps the moment that was on the screen.
   wonder(item, from) {

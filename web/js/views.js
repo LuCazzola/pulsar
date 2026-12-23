@@ -48,7 +48,7 @@ export function sky(app, view, act) {
 export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div', {class: 'in'}, h('div', {class: 'sun'}, h('div', {class: 'beam', 'aria-hidden': 'true'}), star()), h('p', {class: 'name'}, 'Pulsar'),
   h('h1', null, TITLES[stage(app)] ?? TITLES.github), ['sign', 'lock'].includes(app.phase) && dim('Coding agents that plan, build and review. Nothing reaches main without you.')));
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
-const PITCH = ['Your agents ', h('b', null, 'work 24/7'), ',', h('br'), h('b', null, h('u', null, 'You')), ' stay in ', h('b', null, 'control')];
+const PITCH = ['Your ', h('b', null, 'agents work 24/7'), ',', h('br'), h('b', null, h('u', null, 'You')), ' stay in ', h('b', null, 'control')];
 const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
   version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
 
@@ -235,7 +235,7 @@ function result(app, act, i) {
 
 // --- Work: the milestones first, the rest folded under them.
 const bar = m => h('span', {class: 'bar'}, h('i', {'width%': m.total ? Math.min(100, m.done / m.total * 100) : 0}));
-const far = m => m.total ? `${m.done} of ${m.total} tasks done` : 'Not started';
+const far = m => !m.total ? 'Not started' : m.done === m.total ? `All ${m.total} tasks done` : `${m.done} of ${m.total} tasks done`;
 const back = (to, text) => h('p', {class: 'back'}, h('a', {href: `#${to}`}, text));
 
 export function work(app, view, act) {
@@ -264,7 +264,8 @@ function milestone(view, act, m) {
     h('div', {class: 'far'}, bar(m), h('small', null, far(m))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
     h('label', {class: 'due'}, 'Due', h('input', {type: 'date', value: m.due, onchange: e => { if (goodDate(e.target.value)) act.due(m, e.target.value); }})),
-    acts(press(open ? 'Go on with the planner' : 'Change with the planner', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`)), link(m.url, 'Open on GitHub', {class: 'btn'})));
+    acts(press(open ? 'Go on with the planner' : 'Change with the planner', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`)), link(m.url, 'Open on GitHub', {class: 'btn'}), press('Close it', () => act.close(m), 'halt')),
+    dim(m.done < m.total ? 'When you close it, its open tasks go to the general list.' : 'It stays open until you close it, because work can come back.'));
 }
 
 const WORDS = {'ready-for-agent': 'Waits for an agent', 'in-progress': 'An agent works on it', 'in-review': 'In review', 'changes-requested': 'Goes back for changes', 'ready-for-human': 'Waits for you', blocked: 'Blocked by another task'};
@@ -317,7 +318,7 @@ const secret = (name, label, kind) => h('input', {name, type: 'password', maxlen
 const form = (send, ...kids) => h('form', {onsubmit: e => { e.preventDefault(); send(e.target.elements); }}, kids);
 const forgets = (app, act) => press(app.sure ? 'Tap again to forget the sign-in' : 'Forget this device', act.leave, 'txt');
 
-const reasons = () => h('details', null, h('summary', null, 'Why is this safe?'), h('ul', null, [
+const reasons = () => h('details', {key: 'safe'}, h('summary', null, 'Why is this safe?'), h('ul', null, [
   'This page is empty. Your project is in your own private repository on GitHub, and a stranger who opens this page sees nothing.',
   'Your browser speaks with GitHub only. Pulsar has no server, so nobody collects your data.',
   'Your sign-in opens one small repository, not your code. It ends after 90 days.',
@@ -331,36 +332,38 @@ const many = n => n < 1000 ? n : `${(Math.floor(n / 100) / 10).toFixed(n < 1e4 ?
 const source = app => h('p', {class: 'after end'}, link(`https://github.com/${SOURCE}`, [icon('cat'), SOURCE,
   app.counts?.map((n, i) => h('span', {class: 'num', key: i}, icon(['stars', 'forks'][i]), many(n), h('span', {class: 'sr'}, [' stars', ' forks'][i])))], {class: 'src'}));
 
-export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'}, bad(app),
-  h('div', {class: 'card'}, h('section', null, head('Scan the code to sign in'),
+// The card stands in the middle of the window: what is above it and what is below it share the rest.
+const below = (...kids) => h('div', {class: 'below'}, kids);
+export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'},
+  h('div', {class: 'card'}, bad(app), h('section', null, head('Scan the code to sign in'),
     h('ol', null, h('li', null, 'On your computer, open a terminal in your repository, and run ', h('code', null, 'pulsar page'), '.'),
       h('li', null, 'Scan its code with your smartphone, and follow the instructions.'),
       h('li', null, 'For easy access, save this page as an app: in the browser menu, tap “Add to Home Screen”.'))),
   // The app on an iPhone's home screen has a storage of its own, so the sign-in is carried there by hand.
-  navigator.standalone ? h('section', null, h('h3', null, 'Or paste it'), h('p', {class: 'dim'}, 'You tapped “Copy the sign-in” in the browser? Paste it here.'),
-    form(e => act.sign(e.address.value), h('input', {name: 'address', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Sign-in address', placeholder: 'https://…'}), h('button', {class: 'go'}, 'Sign in')))
-    : h('section', null, h('h3', null, 'No phone at hand?'), h('p', {class: 'dim'}, 'Type ', h('code', null, 'here'), ' under the code in the terminal. This page then opens on that computer, and signs you in there.')),
+  navigator.standalone && h('section', null, h('h3', null, 'Or paste it'), h('p', {class: 'dim'}, 'You tapped “Copy the sign-in” in the browser? Paste it here.'),
+    form(e => act.sign(e.address.value), h('input', {name: 'address', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Sign-in address', placeholder: 'https://…'}), h('button', {class: 'go'}, 'Sign in'))),
     app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.')),
-  h('p', {class: 'after'}, h('a', {href: '?demo'}, 'Look at an example first')), reasons(), source(app));
+  below(!navigator.standalone && h('details', {key: 'here'}, h('summary', null, 'No phone at hand?'), h('p', {class: 'dim'}, 'Type ', h('code', null, 'here'), ' under the code in the terminal. This page then opens on that computer, and signs you in there.')),
+    reasons(), h('p', {class: 'after'}, h('a', {href: '?demo'}, 'Look at an example first')), source(app)));
 
 const keep = (app, act) => there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt'));
 
 // `navigator.standalone` is false only in a browser on an iPhone or iPad. There, the app on the home screen has a storage of its own.
-export const code = (app, act) => h('div', {class: 'sign', key: 'code'}, bad(app),
-  h('div', {class: 'card'}, h('section', null, head('Type the 8 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
+export const code = (app, act) => h('div', {class: 'sign', key: 'code'},
+  h('div', {class: 'card'}, bad(app), h('section', null, head('Type the 8 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
     form(e => act.code(e.code.value), h('input', {name: 'code', maxlength: 20, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'The 8 characters', placeholder: 'XXXX-XXXX'}), h('button', {class: 'go', disabled: app.busy}, 'Go on'))),
   navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there. It asks for the 8 characters.'),
-    press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy))));
+    press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy))), below());
 
-export const password = (app, act) => h('div', {class: 'sign', key: 'password'}, bad(app),
-  h('div', {class: 'card'}, h('section', null, head('Choose a password'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
+export const password = (app, act) => h('div', {class: 'sign', key: 'password'},
+  h('div', {class: 'card'}, bad(app), h('section', null, head('Choose a password'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
     form(e => act.choose(e.password.value, e.again.value), secret('password', 'New password, 12 characters or more', 'new-password'), secret('again', 'The same password again', 'new-password'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
-    h('small', null, 'Four words that do not belong together are good. It opens the page on this device only. Nobody can tell it to you later.'))));
+    h('small', null, 'Four words that do not belong together are good. It opens the page on this device only. Nobody can tell it to you later.'))), below());
 
-export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'}, bad(app),
-  h('div', {class: 'card'}, h('section', null, head('Welcome back'), h('p', {class: 'dim'}, 'Your password opens your project on this device.'),
+export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'},
+  h('div', {class: 'card'}, bad(app), h('section', null, head('Welcome back'), h('p', {class: 'dim'}, 'Your password opens your project on this device.'),
     form(e => { act.unlock(e.password.value); e.password.value = ''; }, secret('password', 'Password', 'current-password'), h('button', {class: 'go', disabled: app.busy}, 'Unlock')))),
-  h('p', {class: 'after'}, forgets(app, act)), reasons(), source(app));
+  below(h('p', {class: 'after'}, forgets(app, act)), reasons(), source(app)));
 
 // Said on each screen from ten days before.
 export function ending(app) {

@@ -38,7 +38,7 @@ The interview is done when no branch is open, nothing is assumed in silence, and
 | Settled | Test |
 |---|---|
 | **Outcome** | One sentence says what is true when it is done. A person who did not write the code can see that it is true. |
-| **Evidence** | Commands or observable results that prove the outcome. The planner closes the milestone on these, so "works well" is not one. |
+| **Evidence** | Commands or observable results that prove the outcome. The planner calls the milestone done on these, so "works well" is not one. |
 | **In scope** | The behaviours it delivers, each one a thing that works by itself. |
 | **Out of scope** | What a reasonable agent would add and must not. |
 | **Decisions** | Every choice with more than one sensible answer: an interface, a format, a library, a name the user will see, what happens on bad input. |

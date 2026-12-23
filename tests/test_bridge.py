@@ -456,6 +456,27 @@ class In(Bridge):
         self.look(force=True)
         self.assertEqual([(m["number"], m["rank"], m["plain"]) for m in self.state()["milestones"]], [(4, 1, "Text."), (3, 2, "Text."), (5, 2, "Text."), (6, 0, "Text.")])
 
+    def test_the_owner_closes_a_milestone_and_its_open_issues_stay(self):
+        closed = dict(MILESTONE, state="closed")
+        self.world(**{f"PATCH {R}/milestones/3": closed, f"PATCH {R}/issues/8": {}, f"PATCH {R}/issues/9": {}})
+        self.look()
+        real = self.pulsar.gh_all
+        lists = {"milestones?state=all": [closed, {"number": 1, "title": "Issueless", "state": "open"}], "milestone=none": [issue(8, OWNER)], "milestone=3": [issue(9, BOT), dict(issue(10, BOT), pull_request={})]}
+        self.patch(self.pulsar, "gh_all", lambda here, path: next((v for k, v in lists.items() if path.endswith(k)), None) or real(here, path))
+        self.assertIn("Its 2 open tasks went to Issueless", self.done("milestone-close", number=3))
+        self.assertEqual(self.calls("PATCH"), [f'PATCH {R}/milestones/3 {{"state": "closed"}}', f'PATCH {R}/issues/8 {{"milestone": 1}}', f'PATCH {R}/issues/9 {{"milestone": 1}}'])
+        self.refused("never edited", "milestone-close", number=1)
+
+    def test_the_bucket_is_always_there(self):
+        self.world(**{f"POST {R}/milestones": {"number": 12}, f"PATCH {R}/milestones/1": {}, f"PATCH {R}/issues/8": {}})
+        self.patch(self.pulsar, "gh_all", lambda here, path: [issue(8, OWNER)])
+        base = self.pulsar.STATE / "repos/demo/base"
+        self.assertEqual(self.pulsar.fill_the_bucket(base, []), 1)
+        self.assertIn('"title": "Issueless"', self.calls("POST")[-1])
+        self.assertEqual(self.calls("PATCH"), [f'PATCH {R}/issues/8 {{"milestone": 12}}'])
+        self.pulsar.fill_the_bucket(base, [{"number": 1, "title": "Issueless", "state": "closed"}])
+        self.assertIn(f'PATCH {R}/milestones/1 {{"state": "open"}}', self.calls("PATCH"))
+
     def test_the_due_date_of_a_milestone(self):
         self.look()
         self.done("milestone-due", number=3, due="2099-05-01")

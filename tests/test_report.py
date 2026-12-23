@@ -546,10 +546,19 @@ print(json.dumps({{"result": "done", "session_id": "s", "is_error": False}}))
         from pulsar_core.bridge import trouble
         self.patch(trouble, "utc", lambda moment=None: (moment or dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)).isoformat(timespec="seconds").replace("+00:00", "Z"))
 
+    def test_a_milestone_that_was_closed_beside_a_session_is_told(self):
+        path, closed = f"{R}/milestones", dict(self.ONE, state="closed")
+        self.serve(dict(self.data, **{path: [self.ONE]}))
+        self.assertIn("was closed while the planner worked", self.session_that({path: [closed]})["watch"][0])
+        self.serve(dict(self.data, **{path: [self.ONE]}))
+        from pulsar_core import desk
+        desk.person_wrote(closed)
+        self.assertNotIn("watch", self.session_that({path: [closed]}), "the person closed it on the page")
+
     def test_what_a_session_may_do_and_what_a_person_does_with_pulsar_is_not_told(self):
         path = f"{R}/milestones"
         self.serve(dict(self.data, **{path: [self.ONE]}))
-        for allowed in (dict(state="closed"), dict(open_issues=9, updated_at="x"), dict(description=self.ONE["description"].replace("\n", "\r\n"))):
+        for allowed in (dict(open_issues=9, updated_at="x"), dict(description=self.ONE["description"].replace("\n", "\r\n"))):
             self.assertNotIn("watch", self.session_that({path: [dict(self.ONE, **allowed)]}), allowed)
         self.assertNotIn("watch", self.session_that({path: [self.ONE, dict(self.ONE, number=4, id=44)]}), "the person made another")
         self.assertNotIn("watch", self.session_that({path: {"status": 500, "message": "boom"}}), "no answer is no alarm")

@@ -67,11 +67,12 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 
 | Role (`can`) | May | Agents |
 |---|---|---|
-| `plan` | write issues and labels, close a finished milestone | planner |
+| `plan` | write issues and labels | planner |
 | `code` | have its branches pushed, and pull requests opened | builder, gardener |
 | `review` | decide a pull request | reviewer |
 
-- **`Issueless`** holds every open issue that no other milestone claims. It has no date, comes last, and is never closed.
+- **A milestone** stays open when it is finished, because work can come back to it. Only you close it, on the page or on GitHub.
+- **`Issueless`** holds every open issue that no other open milestone claims. When you close or delete a milestone, the runner moves its open issues there. It has no date, comes last, and is always there: the runner makes it again.
 - **A ticket is not a task.** A ticket records something noticed. A task has acceptance checks. The planner makes the one into the other.
 - **Before and after.** The builder shows an effect on the old and the new code, and the reviewer repeats the "before".
 - **CI is the agents' work.** A change of it goes alone, with the label `ci`, and the reviewer needs a reason for each loosened check. This is weaker than a human gate.
