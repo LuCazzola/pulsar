@@ -113,6 +113,8 @@ class Tags(L.Sessions):
         for name in ("origin/main", f"origin/{D.MAIN}"):
             git(self.checkout, "push", "-q", "origin", f"{bad}:refs/tags/{name}")
             git(base, "fetch", "-q", str(remote), f"refs/tags/{name}:refs/tags/{name}")  # as a clone from before 0.3.17 has it
+        many = "".join(f"create refs/tags/v{n} {main}\n" for n in range(1200))
+        subprocess.run(["git", "update-ref", "--stdin"], cwd=base, input=many, text=True, check=True)
         base = self.pulsar.base_clone("demo", url)
         self.assertEqual(git(base, "tag", "--list").stdout, "")
         git(base, "tag", "origin/main", bad)

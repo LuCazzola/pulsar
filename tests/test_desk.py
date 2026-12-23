@@ -891,7 +891,7 @@ class Watch(Desk):
         return path.write_text(text) if text is not None else json.loads(path.read_text())
 
     def test_a_damaged_note_is_an_alarm_once(self):
-        for text in ("", "{", "[]", '{"id": "x"}', "{}"):
+        for text in ("", "{", "[]", '{"id": "x"}', "{}", '{"a": 1}', '{"blind": 1, "a": 1}'):
             with self.subTest(text):
                 self.pulsar.pause.lift("demo")
                 self.pushes((5, "push", BOT))

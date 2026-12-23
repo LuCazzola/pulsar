@@ -1022,7 +1022,8 @@ class SetupTest(unittest.TestCase):
         for away in (False, True):
             self.git("switch", "-q", "-C", "pulsar-init", "main")
             self.put(".skills/pulsar/config.toml", '[environment]\nsetup = "true"\nsetup_sandbox = false\n')
-            self.commit("planted")
+            self.git("add", "-A")
+            self.git("commit", "-qm", "planted")  # here only: the default branch does not have it
             if away:
                 self.git("switch", "-q", "main")
             text = self.plan({"environment": {"setup": "true"}}).stdout

@@ -116,7 +116,8 @@ def github_part(repo, url, again=False):
             its_own_end(error)
             save(note, dict(known, failed=time.time()))
             trouble.note(repo, "github", f"This computer cannot read {full_of(url)}, so the tasks and questions here can be old. {why_of(error)}")
-    return load(path, state.EMPTY)
+    found = load(path, state.EMPTY)  # a question that 0.3.16 read has no `head`, so no answer could name it: it waits for the next read
+    return dict(found, asks=[ask for ask in found["asks"] if ask.get("head")])
 
 
 def planner_soon(repo):
@@ -306,9 +307,6 @@ class Look:
                    for place, data in built.items()}
         pictures, known = True, dict(self.ours())
         sent = {place: self.box.store(changes[f"{place}/state.json"]) for place in built}
-        # Before the push: an answer of GitHub that gets lost does not make our own state a strange one.
-        self.memory.update(blobs={**known, **{place: [known[place][-1], blob] for place, blob in sent.items() if place in known}}, blobs_at=self.memory.get("head"))
-        self.keep()
         for _ in range(6):
             head = self.box.fetch()
             files = self.box.files(head, self.blobs())
@@ -319,6 +317,11 @@ class Look:
                 if self.strange(files, place):  # changed since the look began
                     self.tell_strange(repo)
                     files[f"{place}/state.json"] = known[place][-1]
+            # Before the push, the one that is there and the one that goes out: a push that fails, a lost answer or a
+            # stop in between makes neither a strange one.
+            self.memory.update(blobs={**known, **{place: [files[f"{place}/state.json"], blob] for place, blob in sent.items() if place in known}},
+                               blobs_at=self.memory.get("head"))
+            self.keep()
             gone |= self.before(repos, files)
             new, left = self.new_files(files, media) if pictures else ({}, False)
             old = [path for place, named in media.items() for path in files if path.startswith(f"{place}/media/") and path not in named]

@@ -21,7 +21,8 @@ def kept(repo):
     if not path.exists():
         return {}
     found = json.loads(path.read_text())
-    if not isinstance(found, dict) or not all(type(found.get(key, 0)) is int for key in ("id", "blind")) or not found:
+    if not isinstance(found, dict) or not all(type(found.get(key, 0)) is int for key in ("id", "blind")) \
+            or "id" not in found and found.keys() != {"blind"}:
         raise ValueError("not what pulsar wrote")
     return found
 

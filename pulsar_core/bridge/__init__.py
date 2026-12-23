@@ -27,10 +27,12 @@ def folder(repo):
 
 
 def load(path, default):
+    """What `save` wrote, or `default`: also when the file holds another kind of thing."""
     try:
-        return json.loads(path.read_text())
+        found = json.loads(path.read_text())
     except (OSError, ValueError):
         return default
+    return found if default is None or isinstance(found, type(default)) else default
 
 
 def save(path, data):

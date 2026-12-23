@@ -435,8 +435,9 @@ def base_clone(repo_name, url):
             sh("git", "clone", "--quiet", "--no-tags", url, str(part), seconds=CLONE_SECONDS)
             part.rename(base)
             return base
-        if tags := sh("git", "tag", "--list", cwd=base).split():  # of a clone from before 0.3.17
-            sh("git", "tag", "--delete", *tags, cwd=base)
+        tags = sh("git", "tag", "--list", cwd=base).split()  # of a clone from before 0.3.17
+        for n in range(0, len(tags), 500):  # a command line has a limit
+            sh("git", "tag", "--delete", *tags[n:n + 500], cwd=base)
         for wait in FETCH_RETRIES:
             if git_try(base, "fetch", "--quiet", "--no-tags", "--prune", "origin", seconds=FETCH_SECONDS).returncode == 0:
                 return base
@@ -4307,9 +4308,13 @@ def checks_of(api, sha):
 
 
 def merge_rules(routine, base, hands):
-    """What `merge_one` needs to know of the repository, from its default branch and GitHub."""
-    from pulsar_core import desk
-    config, there = config_of(base), hands.api("")
+    """What `merge_one` needs to know of the repository, from the settings accepted here and GitHub."""
+    from pulsar_core import consent, desk
+    try:
+        consent.kept(routine["repo"])
+    except consent.Unknown as error:  # then it is not known what waits for the owner
+        raise ValueError(str(error)) from None
+    config, there = consent.accepted_config(base), hands.api("")
     if there["default_branch"] != default_branch(base):
         raise ValueError(other_default(there["default_branch"], default_branch(base)))
     app = app_identity(routine["repo"])["login"]
@@ -5025,10 +5030,11 @@ def path_matches(path, pattern):
 
 
 def merge_policy(base):
-    """`[merge]` of the default branch's config. By default the reviewer merges every pull
+    """`[merge]` of the config that this computer accepted. By default the reviewer merges every pull
     request it approves; these two lists name what waits for the owner instead."""
+    from pulsar_core import consent
     try:
-        merge = config_of(base).get("merge", {})
+        merge = consent.accepted_config(base).get("merge", {})
     except (ValueError, SystemExit):  # no config, or a clone with no default branch yet
         merge = {}
     return {key: [v for v in merge.get(key, []) if isinstance(v, str) and v] for key in ("owner_merges", "owner_branches")}

@@ -1625,6 +1625,21 @@ class Merges(Installed):
         self.approved()
         self.assertFalse(self.merged()[0])
 
+    def test_what_the_owner_merges_is_what_this_computer_accepted(self):
+        """Somebody merges other rules while a pass runs."""
+        self.config(self.CONFIG + '[merge]\nowner_merges = ["src/"]\n')
+        self.accept()
+        kept = Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json"
+        accepted = kept.read_text()
+        self.config(self.CONFIG)
+        kept.write_text(accepted)
+        self.approved()
+        self.assertFalse(self.merged()[0])
+        kept.write_text("[]")
+        self.assertFalse(self.merged()[0], "it is not known what was accepted")
+        kept.unlink()
+        self.assertTrue(self.merged()[0], "the attack works")
+
     def test_nothing_merges_into_the_default_branch_or_in_a_pause(self):
         self.approved(pull(9, BOT, base="main"))
         self.assertFalse(self.merged(target="main")[0])

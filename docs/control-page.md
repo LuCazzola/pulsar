@@ -100,7 +100,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | The page is hidden | It reads nothing. |
 | The state is older than 20 minutes | It says "Last seen …", and names the computer that may be off. |
 | You want to see what was asked | "Last requests" under "Work" shows each one, its time and its result. One that this device did not send is marked. |
-| Somebody else changed the state | Your computer writes its own again within a minute, and the page says so for 3 days. |
+| Somebody else changed the state | A push of your computer that fails does not count. Your computer writes its own again within a minute, and the page says so for 3 days. |
 | Something stopped | It says what, why, and since when. The note goes when it works again. |
 
 ## How it stays safe

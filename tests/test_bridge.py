@@ -353,6 +353,62 @@ class Out(Bridge):
         self.look(force=True)
         self.assertEqual(self.told(), [], "taken off, and on again")
 
+    def test_a_push_that_does_not_arrive_makes_no_state_a_strange_one(self):
+        push, stops = self.statebox.StateBox.push, []
+
+        def broken(box, head, commit):
+            if stops:
+                raise stops.pop()
+            return push(box, head, commit)
+        self.patch(self.statebox.StateBox, "push", broken)
+        self.look()
+        for faults in ([self.statebox.BoxError("no host")], [self.statebox.BoxError("no host")] * 2, [self.statebox.BoxError("no host")] * 12, [KeyboardInterrupt()]):  # the last one: a kill
+            stops[:] = faults
+            for fault in list(faults):
+                with self.subTest(faults), self.assertRaises(type(fault)):
+                    self.look(force=True)
+                time.sleep(0.1)
+            self.look(force=True)
+            self.assertEqual(self.told(), [], faults)
+        stops[:] = [self.statebox.BoxError("no host")] * 2
+        for _ in range(2):
+            with self.assertRaises(self.statebox.BoxError):
+                self.look(force=True)
+        self.forged()
+        self.look(force=True)
+        self.assertEqual(len(self.told()), 1, "a true change is still told")
+        self.assertNotIn("Paste your key", json.dumps(self.state()))
+
+    def test_a_note_of_another_kind_holds_up_no_pause(self):
+        self.look()
+        home = Path(self.env["PULSAR_HOME"]) / "page"
+        for name in ("demo/seen.json", "demo/results.json", "demo/github.note", "demo/github.json", "acme-pulsar-state/look.json"):
+            for text in ("[]", "null", "5", '"x"', "{}" if "results" in name else "[1]"):
+                with self.subTest(f"{name} {text}"):
+                    (home / name).write_text(text)
+                    self.assertTrue(self.does("pause")[0])
+
+    def test_a_question_without_its_hash_waits_for_the_next_read(self):
+        """0.3.16 kept none. The page would offer a question whose answer is refused."""
+        self.world([comment(BOT, question(), "01:00")])
+        self.look()
+        file = Path(self.env["PULSAR_HOME"]) / "page/demo/github.json"
+        old = json.loads(file.read_text())
+        for ask in old["asks"]:
+            del ask["head"]
+        file.write_text(json.dumps(old))
+        read = self.state_.read_github
+
+        def down(*_):
+            raise RuntimeError("HTTP 502")
+        with mock.patch.object(self.state_, "read_github", down):
+            self.look(force=True)
+        self.assertEqual(self.state()["asks"], [])
+        self.assertIn("cannot read", " ".join(t["text"] for t in self.state()["troubles"]))
+        self.assertIs(self.state_.read_github, read)
+        self.look(force=True)
+        self.assertEqual([a["id"] for a in self.state()["asks"]], ["issue-5"])
+
     def test_another_repositorys_state_and_requests_stay(self):
         self.look()
         self.put("acme/other/state.json", "{}")
