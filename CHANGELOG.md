@@ -4,111 +4,78 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## Unreleased: 0.3.17
 
-A security release. The whole plugin was audited, and each problem found was fixed.
+A security release. The whole plugin was audited, and most problems found are fixed. `docs/safety.md` says what holds the agents, and what does not.
 
 **Do this after the update**
 
-- Update Claude Code to 2.1.314 or newer: an older one lacks locks that pulsar needs, and no session starts with it.
-- When an organization owns the repository, name yourself in `[trust] control`. Without it, the requests of your page are refused.
-- Look at your open pull requests of the agents. One that changes a `CLAUDE.md`, an `AGENTS.md` or azimuth's `tickets/README.md` is now refused: these files are yours.
-- The hooks, MCP servers, variables and permissions of the repository's own `.claude/` and `.mcp.json` do not work in agent sessions any more. Does an agent need a formatter? Name the command in its instructions. Your own sessions stay as they are.
-- Update pulsar on each computer. The page also works with a computer that still has 0.3.16: it takes your answers as before.
-- With a control page, run `pulsar page` once on each computer: only then the timer gets its time limit.
-- Does a bot change your default branch, such as a merge queue? Name it in `[trust] bots`, else pulsar pauses.
-- Look at `[environment] setup`. It now runs in a sandbox: it writes in the working copy and its cache only. `setup_writes` opens more folders. `setup_sandbox = false` switches the sandbox off.
+1. Update Claude Code to 2.1.314 or newer. No session starts with an older one.
+2. Update the plugin and run `pulsar install` on each computer. With a control page, run `pulsar page` there once too, so that its timer gets a time limit. The page still works with a computer that has 0.3.16.
+3. Then run `/pulsar:init` in each repository: the guard, the agents' texts and the owner's workflow are new.
+4. Look at `[environment] setup`. It now runs in a sandbox, and writes in the working copy and its cache only. `setup_writes` opens more folders. `setup_sandbox = false` switches the sandbox off.
+5. Does an agent need a hook, an MCP server or a variable from the repository's `.claude/` or `.mcp.json`? These do not work in agent sessions any more. Name the command in the agent's instructions instead. Your own sessions stay as they are.
+6. Does an organization own the repository? Name yourself in `[trust] control`, else the requests of your page are refused.
+7. Does a bot change your default branch, such as a merge queue? Name it in `[trust] bots`, else pulsar pauses.
+8. Look at the open pull requests of the agents. One that changes a `CLAUDE.md`, an `AGENTS.md`, a `.claude/` folder or azimuth's `tickets/README.md` is refused now: these files are yours.
 
-**Fixed**
+**Changed**
 
-- The reviewer's own code run could approve a pull request. A `verdict` and a `merge` now count only when the reviewer typed the command itself.
-- `[sandbox] deny_read` held shell commands only. It now holds the file tools too.
-- `allowed_domains` was no hard limit, and a session could open a socket of the computer. Both are closed.
-- A session had web tools, cloud schedules and messages to other sessions. It now has a fixed list of tools.
-- `[environment] setup` ran with your whole computer. It now has a sandbox, and sees no key and no login.
-- Tokens and passwords of your terminal's variables went along into a session. They stay out.
-- An issue that a stranger changed still counted as its author's. It now counts as the stranger's.
-- The titles of CI runs, which a fork chooses, reached the agents. `pulsar runs` shows them without titles.
-- The repository's own settings could start programs outside the sandbox. An agent session takes no settings from the repository now. Pulsar brings its guard itself, and names the project's `CLAUDE.md` files and skills in the prompt.
-- A closed milestone that a session opened again was not told. It is.
-- A stranger's comment could put a blocked issue back into the queue. The new `pulsar unblock` believes the agents and trusted people only.
-- A tool that the guards cannot read, such as `Monitor`, passed them. It is refused.
-- The reviewer could follow a `CLAUDE.md` that the change under review brings. Agents cannot change instruction files now, in any folder.
-- `gh issue view -R <repo> <n>` and other forms showed a stranger's issue. `gh api` now shows a session only what no stranger writes, and no other repository.
-- azimuth's `edit_ticket.py` could copy a stranger's words into a file that the agents trust. The guard checks the author first.
-- Reviews and comments on a line that somebody else changed still counted as their author's. They are left out.
-- With Git before 2.46, malformed objects in a push were not checked. They are.
-- `/pulsar:status` and `/pulsar:milestone` read strangers' issues into your own session. They use `pulsar issues` now.
-- An interview from the page could pull a file into its prompt with `@`. It cannot, and it reads no login and no other state of the runner.
-- An interview could read an old copy of the repository. It reads the newest default branch.
-- A milestone draft is short, and carries no line copied from a file.
-- Text from the page that goes out under your name calls no person and no bot.
-- Your computer notices a page state that it did not write, replaces it and tells you.
-- The sign-in code has 12 characters. A token is tried on every public repository, up to 500.
-- A broken request could block the ones after it. It is deleted.
-- Settings that somebody else merged started on your computer with no question. Now nothing starts there until you run `pulsar accept`.
-- One agent started alone, and `pulsar review`, skipped the checks of a constellation. They pass them.
-- The setup's yes could count for another text. It counts for one text and one runner, whose SHA-256 the plan shows.
-- The owner's workflow passes the owner alone, or `[trust] control` in an organization. Everybody else's pull request, also Dependabot's, waits for `pulsar approve`.
-- The sandbox settings can no longer open folders with keys, tools or start-up files.
-- Links, other letter cases and merge commits got around protected files or the review.
-- `install.sh` takes the newest release, and checks its digest file.
-- Another program could put its own app in place of the agents' app.
-- Pulsar's state and keys are closed to other users of the computer.
-- Setup and update could write through a link that the repository holds. They refuse it.
-- A person who can push, but whom you do not trust, counted as one of yours. They are a stranger now.
-- Everybody who can push could post the review status, or open the pull request of the agents' work. Only the agents' app and you count.
-- Two agents on one computer could take the same issue one after the other. The second is refused.
-- `pulsar pause` with a wrong name said that it paused. It fails now, and names the repositories that are here.
-- A pause stops everything that costs or writes, also in the middle of a setup.
-- A pause that pulsar set itself ends in a terminal only.
+- Settings that somebody else merged start nothing on your computer until you run `pulsar accept`. That covers the setup command, the sandbox, trust, the guard, the merge rules, and the agents and times of each constellation.
+- An agent session takes no settings from the repository. Pulsar brings its guard itself, from the commit that you accepted. The prompt names the project's `CLAUDE.md` files and skills.
+- Pulsar pauses when any program changed your default branch, not only the agents' app. A pause that pulsar set itself ends in a terminal only, with `pulsar resume`.
+- The owner's workflow passes the owner alone, or `[trust] control` in an organization. Each other pull request, also Dependabot's, waits for `pulsar approve`.
+- A person who can push, but whom you do not trust, is a stranger to the agents.
 - A killed session, a single agent and an interview count for the budget.
-- A damaged note could hide a change of the default branch. It is an alarm now. So is another default branch on GitHub.
-- One damaged file of a routine stopped all of them.
-- An issue that a stranger ever changed stays a stranger's.
-- An agent could write a commit in another person's name. It is not pushed.
-- A session that wrote instructions for the coding agent, in any folder, is not resumed.
-- `pulsar setup` ran the guard that lay in the repository, whoever wrote it. It runs its own, and a foreign guard stops it.
-- The plan of a first setup did not show agents and settings that were there already. It shows them, before your yes.
-- A verdict could count for a commit that the reviewer did not read. The reviewer now names the commit by its whole number.
-- A protected branch switched off the check for workflows that may write. Now only a required approval does.
-- A page state that somebody replaced whole stayed. Your computer writes its own again.
-- A session in a terminal went on after the terminal closed. It ends with its runner.
-- A hidden folder inside one of `setup_writes` was open to the setup. It stays hidden.
-- `pulsar verify` could write through a link in the last commit.
-- The setup could change the root `CLAUDE.md`. It cannot change an instruction file that git has.
-- The old text of a milestone is kept on your computer when the page or a session changes it.
-- A link in place of pulsar's files hid from the plan what it leads to. The setup, `pulsar verify` and each start refuse it now.
-- `pulsar verify` ran settings that this computer did not accept. It asks you, and runs nothing without a terminal.
-- The times, models and agents of a constellation could change with no question. They count as settings now. What you change on the page or with `pulsar set` needs no second yes.
-- The owner's workflow passed a pull request into any branch. It passes those into the default branch only.
-- The yes of the setup in Claude Code could cover other commands in the same line. It counts for one command alone.
-- Somebody with the page's token could put another request in the place of yours. The page notices it, by a hash.
-- Many broken requests could push real ones out of the lists. They cannot.
+- New repositories start with `deny_read = ["~"]`.
+
+**Fixed: what a session could do**
+
+- Code that the reviewer ran could approve a pull request. A `verdict` and a `merge` count only when the reviewer typed the command itself, for a commit that it names.
+- `deny_read` held shell commands only, and `allowed_domains` was no hard limit. Both hold now.
+- A session had web tools, cloud schedules and messages to your other sessions. It has a fixed list of tools, and its subagents work in the same copy.
+- A session could change instruction files in lower folders and files in `.git`, or commit in another person's name. That is refused.
+- Links, other letter cases and merge commits got around protected files.
+- Secrets in your terminal's variables went along into a session. They stay out.
+- The setup command saw your keys and logins. In its sandbox it does not.
+
+**Fixed: what strangers could do**
+
+- An issue, a review or a comment that a stranger changed still counted as its author's. An issue now counts as the stranger's, and the others are left out.
+- Some commands showed a stranger's words to an agent: `gh issue view -R`, `gh api`, the titles of CI runs. They are refused, or shown without these words.
+- A stranger's comment could put a blocked issue back into the queue.
+- Everybody who can push could post the review status that counts. Now the agents' app and you can.
+
+**Fixed: setup and update**
+
+- `pulsar setup` ran the guard that lay in the repository. It runs its own, and a foreign guard stops it.
+- The plan shows the settings and agents that are there already, and the SHA-256 of the runner. Your yes counts for that plan only.
+- Setup, update and `pulsar verify` could write through a link of the repository. They do not.
+- `install.sh` takes the newest release, and checks its digest file when there is one.
+
+**Fixed: the control page**
+
 - An answer could go to a question that changed after you read it. It is refused.
-- `pulsar review` could not post its verdict in a pause. It can now, and merges nothing.
-- A tag with the name of a branch could stand in for that branch. Pulsar names each branch in full, and its clones have no tags.
-- Agents could change a `.claude/` folder, an `AGENTS.md` or a `.mcp.json` in a lower folder. They cannot.
-- A question to GitHub or to git with no answer could hold pulsar for ever. Each has a time limit.
-- A run of several days went on when GitHub did not say who changed the default branch. It stops before the next session.
-- A subagent could be asked to run elsewhere, such as in a cloud session. It works in the same copy only.
-- File tools could write into a `.git` folder, and a second working tree could take git's settings from another folder. Both are refused.
-- A program left over from a cut session could change git's settings after the session was resumed. It cannot.
-- The plan of a setup said "in a sandbox" when a `pulsar-init` branch that was there already switched the sandbox off. It tells it now.
-- A guard that could not start let the tool call pass. It stops it.
-- A result that could not be saved held up the requests after it, also a pause. It does not.
-- A full disk at the end of a session skipped the end of its login. It does not.
+- Your computer notices a page state that it did not write, replaces it and tells you.
+- A broken request, or a result that could not be saved, held up the requests after it, also a pause.
+- An interview could pull a file into its prompt with `@`, and read an old copy of the repository.
+- What the page writes under your name on GitHub calls no person and no bot.
+
+**Fixed: reliability**
+
+- A question to GitHub with no answer could hold pulsar for ever. It has a time limit.
+- A pause stops everything that costs or writes, also in the middle of a setup. With a wrong name, `pulsar pause` fails.
+- Two agents on one computer could take the same issue one after the other.
+- One damaged file of a routine stopped all of them.
 
 **New**
 
-- `pulsar doctor` fails when workflows may write by default, and when the guard is not the one that pulsar ships. It also fails when several people can push and no second approval is asked for, and when the app is installed on all repositories. Setup offers that approval.
+- `pulsar accept`: shows settings that somebody else changed, and lets this computer use them.
 - `pulsar unblock`: puts each blocked issue whose blockers are closed back into the queue.
 - `pulsar runs`: the CI's runs of a branch, and with `--log <id>` what failed in one.
-- `[trust] control`: who may drive pulsar from a control page. The names in `[trust] people` only give work and answers.
-- An entry of `[trust]` can be `login:id`. `pulsar doctor` tells you the ids.
+- `[trust] control`: who may drive pulsar from a control page. The names in `[trust] people` only give work and answers. An entry can be `login:id`.
 - The page lists the last requests, and marks those from other devices. `pulsar status` shows the computer's own list.
-- Once a day, the live page is compared with the installed one.
+- `pulsar doctor` finds more: workflows that may write, a guard that is not pulsar's, a missing second approval, an app on all repositories, and old pulsar files.
 - `pulsar verify --login` also tests four limits of the sandbox in a real session.
-- New repositories start with `deny_read = ["~"]`.
-- `pulsar doctor` says when the repository's pulsar files are of an older version.
+- Once a day, the live page is compared with the installed one.
 - README: how to uninstall.
 
 ## 0.3.16 (2026-12-23)
