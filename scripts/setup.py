@@ -7,7 +7,7 @@ installs: a scheduled run never needs it.
   pulsar setup plan [--answers FILE]   check the answers, print the exact changes and the plan's number
   pulsar setup apply --plan N          do that plan, after the person's yes
   pulsar setup apply                   go on where it stopped; no new yes
-  pulsar setup status [--json]         measure every gate; changes nothing in the repository or on GitHub
+  pulsar setup status                  measure every gate; changes nothing in the repository or on GitHub
 
 A gate is one thing that must be true. Its check measures the real state each time, so a gate
 passes because it is so, never because somebody said it. `apply` goes through the gates in
@@ -65,10 +65,12 @@ sudo systemctl reload apparmor"""
 
 
 class Stop(Exception):
-    """A gate that cannot pass now. `who` is "you" when only the person can go on."""
-    def __init__(self, message, who="FAIL"):
-        super().__init__(message)
-        self.who = who
+    """A gate that cannot pass now. `who` is "you" when only the person can go on: with `command`, by
+    running it, and in a terminal the setup offers that."""
+    def __init__(self, why, who="FAIL", command=()):
+        text = shown(command) if command else ""
+        super().__init__(f"{why}. Run in a terminal:" + ("\n" if "\n" in text else " ") + text if text else why)
+        self.why, self.who, self.command = why, who, command
 
 
 class NoPlan(Stop):
@@ -79,16 +81,23 @@ def run(*args, cwd=None):
     return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
 
 
-def offer(command, why):
-    """Run a command that only the person may run: shown first, after a yes, in their own terminal, where
-    it can ask for a password or a code. False when nobody is there or the answer is no."""
-    if not P.at_terminal() or not command:
+def shown(command):
+    return command[-1] if command[:2] == ["bash", "-c"] else shlex.join(map(str, command))
+
+
+def offer(stop):
+    """Run the person's command: shown first, after a yes, in their own terminal, where it can ask for a
+    password or a code. False when there is none, nobody is there, or the answer is no."""
+    if not stop.command or not P.at_terminal():
         return False
-    shown = command[-1] if command[:2] == ["bash", "-c"] else shlex.join(map(str, command))
-    print(f"\n{why}:\n\n{shown}\n", flush=True)
+    print(f"\n{stop.why[0].upper()}{stop.why[1:]}:\n\n{shown(stop.command)}\n", flush=True)
     if not P.says_yes("Run it now?"):
         return False
-    return subprocess.run([str(c) for c in command]).returncode == 0
+    subprocess.run([str(c) for c in stop.command])
+    there = str(Path.home() / ".local/bin")  # where an installer puts a program, and this process may not look yet
+    if there not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = f"{os.environ.get('PATH', '')}{os.pathsep}{there}"
+    return True
 
 
 def last_line(result):
@@ -112,18 +121,25 @@ def write(path, text):
 
 # --- this computer ---
 
-def packages_command():
-    missing = [PACKAGES[t] for t in ("git", "gh", *the_agent().sandbox_tools, "openssl") if not shutil.which(t) and t in PACKAGES]
-    return ["sudo", "apt", "install", "-y", *missing] if missing and shutil.which("apt") else []
+def lacks_packages(*tools):
+    missing = [PACKAGES[t] for t in tools if t in PACKAGES and not shutil.which(t)]
+    if missing:
+        raise Stop(f"this computer lacks {', '.join(missing)}", "you",
+                   ["sudo", "apt", "install", "-y", *missing] if shutil.which("apt") else [])
+
+
+def lacks_github_login():
+    if shutil.which("gh") and run("gh", "auth", "status", "-h", "github.com").returncode != 0:
+        raise Stop("this computer has no login for GitHub", "you", ["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "workflow"])
 
 
 def prepare():
-    """In a terminal, before the plan: the tools and the GitHub login without which there is no plan."""
-    if not P.at_terminal():
-        return
-    offer(packages_command(), "This computer lacks some packages")
-    if shutil.which("gh") and run("gh", "auth", "status", "-h", "github.com").returncode != 0:
-        offer(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "workflow"], "Log in to GitHub")
+    """Before the plan: the tools and the GitHub login without which there is no plan."""
+    for need in (lambda: lacks_packages(*PACKAGES), lacks_github_login):
+        try:
+            need()
+        except Stop as stop:
+            offer(stop)
 
 
 def the_agent():
@@ -866,44 +882,19 @@ def protection_body(now, source, admins):
 
 def gate_tools(s):
     agent = the_agent()
-    tools = [agent.program, "git", "gh", *agent.sandbox_tools, "openssl"]
-    missing = [t for t in tools if not shutil.which(t)]
-    fixes = []
-    packages = [PACKAGES[t] for t in missing if t in PACKAGES]
-    if packages:
-        fixes.append("sudo apt install " + " ".join(packages) if shutil.which("apt") else "install " + ", ".join(packages))
-    if agent.program in missing:
-        fixes.append(agent.state(agent.default_account()).reason)
+    tools = ["git", "gh", *agent.sandbox_tools, "openssl"]
+    lacks_packages(*tools)
+    if not shutil.which(agent.program):
+        raise Stop(f"{agent.name} is not installed", "you", agent.install_command())
     hidden = [] if s.installed() else hidden_tools(s.record["answers"])
-    fixes += [f"sudo install -m 755 {Path(h).expanduser().resolve()} /usr/local/bin/   (the sandbox hides {h})" for h in hidden]
-    if fixes:
-        raise Stop("; ".join(fixes), "you")
-    return ", ".join(tools)
-
-
-def do_tools(s):
-    offer(packages_command(), "This computer lacks some packages")
-    if not shutil.which(the_agent().program):
-        offer(the_agent().install_command(), f"{the_agent().name} is not installed")
-        there = Path.home() / ".local/bin"  # where an installer puts a program, and this process does not look yet
-        if (there / the_agent().program).exists() and str(there) not in os.environ.get("PATH", "").split(os.pathsep):
-            os.environ["PATH"] = f"{there}{os.pathsep}{os.environ.get('PATH', '')}"
-    for hidden in [] if s.installed() else hidden_tools(s.record["answers"]):
-        offer(["sudo", "install", "-m", "755", str(Path(hidden).expanduser().resolve()), "/usr/local/bin/"], f"The sandbox hides {hidden}, which a check needs")
-
-
-def do_github(_s):
-    scopes = P.gh_scopes()
-    if scopes is not None and "workflow" not in scopes:
-        offer(["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"], "Your GitHub login cannot push a workflow file")
-
-
-def do_sandbox(_s):
-    if shutil.which("apt") and Path("/etc/apparmor.d").is_dir():
-        offer(["bash", "-c", APPARMOR], "Ubuntu keeps bubblewrap from making a sandbox. This allows it for bubblewrap alone")
+    if hidden:
+        raise Stop(f"the sandbox hides {', '.join(hidden)}, which a check needs", "you",
+                   ["sudo", "install", "-m", "755", *(str(Path(h).expanduser().resolve()) for h in hidden), "/usr/local/bin/"])
+    return ", ".join([agent.program, *tools])
 
 
 def gate_github(s):
+    lacks_github_login()
     try:
         about = s.api() or {}
     except (RuntimeError, OSError) as error:
@@ -913,15 +904,15 @@ def gate_github(s):
                    "Log in as one: gh auth login", "you")
     scopes = P.gh_scopes()
     if scopes is not None and "workflow" not in scopes:
-        raise Stop("your login cannot push a workflow file. Run in a terminal: gh auth refresh -h github.com -s workflow", "you")
+        raise Stop("your GitHub login cannot push a workflow file", "you", ["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"])
     if s.record["answers"]["identity"] == "app":
-        with tempfile.TemporaryDirectory() as probe:  # where git would push, after insteadOf and pushInsteadOf
+        with tempfile.TemporaryDirectory() as probe:
             s.git("init", "-q", probe)
             s.git("-C", probe, "remote", "add", "origin", f"https://github.com/{s.owner}/{s.name}.git")
-            pushed_to = s.git("-C", probe, "remote", "get-url", "--push", "origin").stdout.strip()
-        if not (pushed_to.startswith("https://github.com/") or Path(pushed_to).is_dir()):
-            raise Stop(f"your git config sends pushes for https://github.com/ to {pushed_to}, so the agents would push as you. "
-                       "Take that `insteadOf` line out of your git config, or answer \"identity\": \"tokens\"", "you")
+            try:
+                P.straight(probe, s.owner, s.name)
+            except P.AppError as error:
+                raise Stop(f"{error}. Or answer \"identity\": \"tokens\"", "you") from None
     try:
         s.protection(s.default())
     except NoPlan:
@@ -933,7 +924,9 @@ def gate_github(s):
 def gate_sandbox(_s):
     problem = the_agent().sandbox_problem()
     if problem:
-        raise Stop(f"bubblewrap cannot make a sandbox: {problem}. On Ubuntu, run in a terminal:\n{APPARMOR}", "you")
+        if not Path("/etc/apparmor.d").is_dir():
+            raise Stop(f"bubblewrap cannot make a sandbox: {problem}", "you")
+        raise Stop(f"bubblewrap cannot make a sandbox: {problem}. This allows it, for bubblewrap alone", "you", ["bash", "-c", APPARMOR])
     return "bubblewrap makes one"
 
 
@@ -964,7 +957,7 @@ def gate_account(s):
     folder = P.account_dir(s.repo)
     agent = the_agent()
     if not agent.logged_in(folder):
-        raise Stop(f"no login in {folder}. {agent.login_step(folder)}", "you")
+        raise Stop(f"no login in {folder}", "you", agent.login_command(folder))
     state = agent.state(folder, sandbox=False)  # the sandbox has its own gate
     if not state.ready:
         raise Stop(state.reason, "you")
@@ -974,9 +967,6 @@ def gate_account(s):
 def do_account(s):
     if not s.record.get("ready"):
         P.set_account(s.repo, Path(s.record["answers"]["account"]).expanduser())
-    folder = P.account_dir(s.repo)
-    if not the_agent().logged_in(folder):
-        offer(the_agent().login_command(folder), f"No login in {folder}")
 
 
 def gate_linger(_s):
@@ -1403,11 +1393,11 @@ def gate_health(s):
 
 # name, check, what makes it so, the gates it needs ("*": all before it)
 GATES = (
-    ("tools", gate_tools, do_tools, ()),
-    ("github", gate_github, do_github, ()),
-    ("sandbox", gate_sandbox, do_sandbox, ("tools",)),
+    ("tools", gate_tools, None, ()),
+    ("github", gate_github, None, ()),
+    ("sandbox", gate_sandbox, None, ("tools",)),
     ("runner", gate_runner, do_runner, ()),
-    ("account", gate_account, do_account, ()),
+    ("account", gate_account, do_account, ("tools",)),
     ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), ()),
     ("branch", gate_branch, do_branch, ("github",)),
     ("files", gate_files, do_files, ("branch",)),
@@ -1426,47 +1416,48 @@ GATES = (
 )
 
 
+def measure(step, s):
+    """(state, detail, the Stop) of a check or an action: pass, you, or FAIL."""
+    try:
+        return "pass", step(s) or "", None
+    except Stop as stop:
+        return stop.who, str(stop), stop
+    except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
+        return "FAIL", (str(error).splitlines() or [type(error).__name__])[0][:300], None
+    except SystemExit as stop:  # a helper of the runner that stops the program
+        return "FAIL", str(stop.code).removeprefix("pulsar: "), None
+
+
+def settle(s, check, do, change):
+    """Check. With `change`, offer the person's command, or do what is missing, each once, and check again."""
+    offered = []
+    while True:
+        state, detail, stop = measure(check, s)
+        if stop and change:
+            if stop.command not in offered and offer(stop):
+                offered.append(stop.command)
+                continue
+            if do:
+                action, do = do, None
+                now, why, _ = measure(action, s)
+                if now != "pass":
+                    return now, why
+                continue
+        return "todo" if stop and state == "FAIL" and do else state, detail
+
+
 def walk(s, change):
-    """Go through the gates. With `change`, do what is missing. Returns one result for each."""
-    results, passed, before = [], set(), []
+    """Go through the gates, show each, and return one result for each."""
+    results, passed = [], []
     for name, check, do, needs in GATES:
-        needs = tuple(before) if needs == "*" else needs
-        before.append(name)
-        waits = [n for n in needs if n not in passed]
-        if waits:
-            results.append({"gate": name, "state": "wait", "detail": f"after {waits[0]}"})
-            continue
-        def measure():
-            try:
-                return "pass", check(s)
-            except Stop as stop:
-                return ("you" if stop.who == "you" else "todo" if do else "FAIL"), str(stop)
-            except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
-                return "FAIL", f"could not be measured: {(str(error).splitlines() or [type(error).__name__])[0][:200]}"
-            except SystemExit as stop:  # a helper of the runner that stops the program
-                return "FAIL", str(stop.code).removeprefix("pulsar: ")
-        state, detail = measure()
-        if state in ("todo", "you") and do and change:
-            try:
-                do(s)
-                state, detail = measure()
-                state = "FAIL" if state == "todo" else state
-            except Stop as stop:
-                state, detail = stop.who, str(stop)
-            except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
-                state, detail = "FAIL", (str(error).splitlines() or [type(error).__name__])[0][:300]
-            except SystemExit as stop:
-                state, detail = "FAIL", str(stop.code).removeprefix("pulsar: ")
+        waits = [r["gate"] for r in results if r["gate"] not in passed and (needs == "*" or r["gate"] in needs)]
+        state, detail = ("wait", f"after {waits[0]}") if waits else settle(s, check, do, change)
         if state == "pass":
-            passed.add(name)
-        results.append({"gate": name, "state": state, "detail": detail or ""})
-        if change:
-            show(results[-1])
+            passed.append(name)
+        results.append({"gate": name, "state": state, "detail": detail})
+        if state != "wait" or not change:
+            print(f"{state:5} {name}" + (f": {detail}" if detail else ""), flush=True)
     return results
-
-
-def show(result):
-    print(f"{result['state']:5} {result['gate']}" + (f": {result['detail']}" if result["detail"] else ""), flush=True)
 
 
 def finish(results):
@@ -1510,7 +1501,6 @@ def main(runner, argv):
     parser.add_argument("--path", default=".")
     parser.add_argument("--answers", default="", help="plan: a JSON file with what differs from the proposal")
     parser.add_argument("--plan", default="", help="apply: the number of the plan the person saw")
-    parser.add_argument("--json", action="store_true", help="status: for a program")
     args = parser.parse_args(argv)
     if os.environ.get("PULSAR_CAN"):
         P.die("`pulsar setup` is the owner's; an agent session does not run it")
@@ -1530,13 +1520,7 @@ def main(runner, argv):
     if args.step == "status":
         if not s.record.get("answers"):
             P.die("no setup was started here: run `pulsar setup plan`")
-        results = walk(s, change=False)
-        if args.json:
-            print(json.dumps(results, indent=1))
-            return 0 if all(r["state"] == "pass" for r in results) else 1
-        for result in results:
-            show(result)
-        return finish(results)
+        return finish(walk(s, change=False))
     s.folder.mkdir(parents=True, exist_ok=True)
     with open(s.folder / f"{s.repo}.lock", "w") as lock:
         try:

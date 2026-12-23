@@ -221,7 +221,8 @@ class SetupTest(unittest.TestCase):
             pull.update(state="closed", merged_at="now")
 
     def gates(self):
-        return {r["gate"]: r for r in json.loads(self.setup_("status", "--json").stdout)}
+        parts = re.split(r"(?m)^(pass|you|todo|FAIL|wait) +([a-z ]+?)(?:: |$)", self.setup_("status").stdout)[1:]
+        return {gate: {"state": state, "detail": detail} for state, gate, detail in zip(parts[::3], parts[1::3], parts[2::3])}
 
     def gate_says(self, gate, state, words):
         result = self.gates()[gate]
@@ -497,7 +498,7 @@ class SetupTest(unittest.TestCase):
         (self.home / ".local/bin/mytool").chmod(0o755)
         self.env["PATH"] += f":{self.home}/.local/bin"
         self.yes({"checks": {"test": "mytool check"}})
-        self.gate_says("tools", "you", "the sandbox hides ~/.local/bin/mytool")
+        self.gate_says("tools", "you", "the sandbox hides ~/.local/bin/mytool, which a check needs. Run in a terminal: sudo install -m 755")
 
     def test_a_private_repository_on_a_free_plan_needs_the_app(self):
         self.github["free_plan"] = True
