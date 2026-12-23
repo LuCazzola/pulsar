@@ -63,6 +63,18 @@ What it does not stop:
 - A program on the phone that reads the screen or the keys.
 - A changed page: see [Where it is](#where-it-is).
 
+## What the browser keeps
+
+The page sets no cookies and tracks nobody. It keeps three things in the browser's local storage, and only because the sign-in needs them:
+
+| Name | What it is | Until |
+|---|---|---|
+| `pulsar.box` | the sign-in, encrypted | you forget the device, or ten wrong passwords |
+| `pulsar.tries` | the count of wrong passwords | the right password |
+| `pulsar.kept` | your answers that wait, your drafts and the project you chose, encrypted | you forget the device |
+
+"Forget this device" deletes all of them. GitHub delivers the page, so its [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) holds for what GitHub sees, such as your internet address.
+
 ## A merge
 
 The page never merges. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The page goes to the next question at once. A line below it stays until your computer has seen the merge. After 10 minutes without one, the page asks again.

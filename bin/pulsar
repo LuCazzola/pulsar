@@ -67,7 +67,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.9"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.10"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings

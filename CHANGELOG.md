@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.10 (2026-12-23)
+
+**Changed**
+
+- The sign-in says what the browser keeps, and how to delete it. The page has no cookies and no tracking.
+
 ## 0.3.9 (2026-12-23)
 
 Only you close a milestone. Update the repository's files with `/pulsar:init`: the old planner still closes them.

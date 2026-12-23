@@ -318,11 +318,14 @@ const secret = (name, label, kind) => h('input', {name, type: 'password', maxlen
 const form = (send, ...kids) => h('form', {onsubmit: e => { e.preventDefault(); send(e.target.elements); }}, kids);
 const forgets = (app, act) => press(app.sure ? 'Tap again to forget the sign-in' : 'Forget this device', act.leave, 'txt');
 
-const reasons = () => h('details', {key: 'safe'}, h('summary', null, 'Why is this safe?'), h('ul', null, [
+const reasons = () => h('details', {key: 'safe'}, h('summary', null, 'Safety and privacy'), h('ul', null, [
   'This page is empty. Your project is in your own private repository on GitHub, and a stranger who opens this page sees nothing.',
   'Your browser speaks with GitHub only. Pulsar has no server, so nobody collects your data.',
+  'It sets no cookies, shows no ads and tracks nobody. So no banner asks you.',
+  'This browser keeps three things: your encrypted sign-in, the count of wrong passwords, and your encrypted answers and drafts. “Forget this device” deletes all of them.',
+  'GitHub delivers this page, so GitHub sees your internet address, as on each of its sites.',
   'Your sign-in opens one small repository, not your code. It ends after 90 days.',
-  'This device keeps the sign-in encrypted (AES-256). Only your password opens it, and nobody else has that password.',
+  'The encryption is AES-256. Only your password opens it, and nobody else has that password.',
   'Ten wrong tries delete the sign-in from this device.',
   'You lost the phone? Delete the token on GitHub. The sign-in is then dead everywhere.',
   'What you must trust: pulsar\'s author can change this page. You can host your own copy instead.',
@@ -358,7 +361,7 @@ export const code = (app, act) => h('div', {class: 'sign', key: 'code'},
 export const password = (app, act) => h('div', {class: 'sign', key: 'password'},
   h('div', {class: 'card'}, bad(app), h('section', null, head('Choose a password'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
     form(e => act.choose(e.password.value, e.again.value), secret('password', 'New password, 12 characters or more', 'new-password'), secret('again', 'The same password again', 'new-password'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
-    h('small', null, 'Four words that do not belong together are good. It opens the page on this device only. Nobody can tell it to you later.'))), below());
+    h('small', null, 'Four words that do not belong together are good. Nobody can tell the password to you later. “Save” keeps your sign-in in this browser, encrypted, until you tap “Forget this device”.'))), below());
 
 export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'},
   h('div', {class: 'card'}, bad(app), h('section', null, head('Welcome back'), h('p', {class: 'dim'}, 'Your password opens your project on this device.'),
