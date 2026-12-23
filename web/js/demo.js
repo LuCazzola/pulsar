@@ -34,7 +34,6 @@ function project() {
     constellations: [
       c('nightly-dev', 'Turns milestones into merged changes.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'})],
         {loop: ['builder', 'reviewer'], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stopping: false}}),
-      c('morning-report', 'Writes the morning report for you.', '*-*-* 07:00:00', [agent('reporter', {model: 'small', max_minutes: 20, max_tasks: 1})]),
       c('midday-triage', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
       c('weekly-upkeep', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
       c('hotfix', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],
@@ -46,7 +45,6 @@ function project() {
     merged: [{number: 30, title: 'The table opens with today', when: ago(70), url: at + 'pull/30'}, {number: 28, title: 'Heights in feet, too', when: ago(130), url: at + 'pull/28'}],
     runs: [{constellation: 'nightly-dev', started: ago(200), ended: null, outcome: 'running', line: 'Two changes merged, one task in progress.', cost_usd: 12.4, sessions: [
       {agent: 'planner', line: 'Queued five tasks. One question for you.', cost_usd: 2.1}, {agent: 'builder', line: 'Opened two pull requests.', cost_usd: 7.9}, {agent: 'reviewer', line: 'Approved both.', cost_usd: 2.4}]},
-      {constellation: 'morning-report', started: ago(840), ended: ago(832), outcome: 'ok', line: 'The report is in your inbox.', cost_usd: .4, sessions: []},
       {constellation: 'nightly-dev', started: ago(1500), ended: ago(1490), outcome: 'blocked', line: 'The login had ended.', cost_usd: 0, sessions: []}],
     report: [
       {constellation: 'nightly-dev', line: 'Three changes merged. One task waits for you.', items: [
@@ -54,8 +52,7 @@ function project() {
         item('r2', 'The harbour view moves with the water', 'Boats and pier follow the height of the day.', 'in-review', 27, {kind: 'video', alt: 'The harbour view during one day: the water rises and falls', file: 'c'.repeat(64) + '.mp4'}),
         item('r3', 'The gauge and the forecast differ', 'West wind lifts the water. The forecast does not know it.', 'waits', 18, {kind: 'chart', alt: 'Largest difference between gauge and forecast on five days', chart: {type: 'bar', unit: 'cm', x: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], series: [{name: '', main: true, values: [4, 3, 5, 12, 40]}]}},
           [{who: 'person', text: 'Is Friday a fault of the gauge?', when: ago(300)}, {who: 'agent', text: 'No. Two gauges nearby show the same.', when: ago(200)}]),
-        item('r4', 'Heights in feet, too', 'You choose the unit in the settings.', 'merged', 28)]},
-      {constellation: 'morning-report', line: 'The report is written.', items: []}],
+        item('r4', 'Heights in feet, too', 'You choose the unit in the settings.', 'merged', 28)]}],
     talks: [], results: [],
   };
 }

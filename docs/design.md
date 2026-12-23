@@ -144,7 +144,7 @@ A program does all that must not go wrong. The skill is the conversation around 
 - **Gates.** `GATES` in `scripts/setup.py` lists them in order. Each measures the real state at every run. Only two things are remembered: what the person accepted, and which checks and sandbox `pulsar verify` passed.
 - **The start.** `[sandbox] verified` is written after every gate before it. The date alone starts nothing: `sync` makes the first timers only when the gates passed on this computer.
 - **Protection comes after the merge** of the setup's pull request, or it would block that one.
-- **One yes.** What reaches GitHub needs its name in `--allow`, for one plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
+- **One yes.** The yes is for one whole plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
 
 An update is still a text in `/pulsar:init`, with `scripts/compare.py`. `pulsar upgrade` is not built.
 

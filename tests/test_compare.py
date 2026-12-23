@@ -115,6 +115,14 @@ class Compare(unittest.TestCase):
         self.assertNotEqual(self.run_compare("--apply", ".skills/pulsar/config.toml", ok=False).returncode, 0)
         self.assertIn("+v2", self.run_compare("--diff", ".skills/pulsar/hooks/guard.py").stdout)
 
+    def test_a_template_that_is_gone_leaves_the_installed_file_alone(self):
+        (self.plugin / "templates/pulsar/agents/planner.md").unlink()
+        self.next_release()
+        states, _ = self.states()
+        self.assertNotIn(".skills/pulsar/agents/planner.md", states)
+        self.assertNotEqual(self.run_compare("--apply", ".skills/pulsar/agents/planner.md", ok=False).returncode, 0)
+        self.assertEqual((self.repo / ".skills/pulsar/agents/planner.md").read_text(), "v1\n")
+
     def test_stamp_records_the_version_and_keeps_the_file_valid(self):
         self.next_release()
         self.run_compare("--stamp")

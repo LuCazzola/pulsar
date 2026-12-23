@@ -1,3 +1,0 @@
-description = "Write the morning report for the human."
-agents = ["reporter"]
-schedule = "*-*-* 07:00:00"

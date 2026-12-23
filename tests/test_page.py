@@ -1498,7 +1498,7 @@ class Looks(Case):
         page = self.open("/?demo#now", speed=1)
         page.wait("!!document.querySelector('.one')")
         seen = []
-        for _ in range(17):
+        for _ in range(16):
             page.key("Tab", 9)
             seen.append(page.js("(document.activeElement.getAttribute('aria-label') || (document.activeElement.querySelector('strong') ?? document.activeElement).textContent).trim()"))
             self.assertTrue(page.js("(s => s.outlineStyle !== 'none' || !!document.activeElement.closest('g'))(getComputedStyle(document.activeElement))"), seen[-1])

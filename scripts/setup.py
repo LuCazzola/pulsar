@@ -4,17 +4,15 @@
 installs: a scheduled run never needs it.
 
   pulsar setup                         in a terminal: show the plan, ask for one yes, do it to the end
-  pulsar setup facts                   what the repository and this computer say, as JSON; changes nothing
   pulsar setup plan [--answers FILE]   check the answers, print the exact changes and the plan's number
-  pulsar setup apply --plan N --allow labels,push,pr,protect
-                                       do the plan, after the person's yes
+  pulsar setup apply --plan N          do that plan, after the person's yes
   pulsar setup apply                   go on where it stopped; no new yes
-  pulsar setup status [--json]         measure every gate; changes nothing in the repository or on GitHub
+  pulsar setup status                  measure every gate; changes nothing in the repository or on GitHub
 
 A gate is one thing that must be true. Its check measures the real state each time, so a gate
 passes because it is so, never because somebody said it. `apply` goes through the gates in
 order, does what is missing, and leaves what depends on a gate that does not pass. The answers
-file holds only what differs from the proposal of `facts`.
+file holds only what differs from the plan of `pulsar setup plan`.
 """
 import argparse
 import datetime as dt
@@ -32,7 +30,7 @@ import tempfile
 import time
 import tomllib
 import zoneinfo
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from functools import cached_property
 from io import StringIO
 from pathlib import Path
@@ -49,7 +47,6 @@ _spec.loader.exec_module(compare)
 
 WAIT_SECONDS = float(os.environ.get("PULSAR_SETUP_WAIT") or 12 * 3600)  # for the merge
 LOOK_SECONDS = float(os.environ.get("PULSAR_SETUP_LOOK") or 30)
-ACTIONS = ("labels", "push", "pr", "protect")  # what reaches GitHub: each needs its name in --allow
 ASKED_SECONDS = 3600  # how long a question shown by the plugin's hook counts for its plan
 ISSUELESS = ("Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; "
              "the planner fills it, questions its oldest issues against the code, and moves an issue out when another "
@@ -68,10 +65,12 @@ sudo systemctl reload apparmor"""
 
 
 class Stop(Exception):
-    """A gate that cannot pass now. `who` is "you" when only the person can go on."""
-    def __init__(self, message, who="FAIL"):
-        super().__init__(message)
-        self.who = who
+    """A gate that cannot pass now. `who` is "you" when only the person can go on: with `command`, by
+    running it, and in a terminal the setup offers that."""
+    def __init__(self, why, who="FAIL", command=()):
+        text = shown(command) if command else ""
+        super().__init__(f"{why}. Run in a terminal:" + ("\n" if "\n" in text else " ") + text if text else why)
+        self.why, self.who, self.command = why, who, command
 
 
 class NoPlan(Stop):
@@ -82,20 +81,31 @@ def run(*args, cwd=None):
     return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
 
 
-def offer(command, why):
-    """Run a command that only the person may run: shown first, after a yes, in their own terminal, where
-    it can ask for a password or a code. False when nobody is there or the answer is no."""
-    if not P.at_terminal() or not command:
+def shown(command):
+    return command[-1] if command[:2] == ["bash", "-c"] else shlex.join(map(str, command))
+
+
+def offer(stop):
+    """Run the person's command: shown first, after a yes, in their own terminal, where it can ask for a
+    password or a code. False when there is none, nobody is there, or the answer is no."""
+    if not stop.command or not P.at_terminal():
         return False
-    shown = command[-1] if command[:2] == ["bash", "-c"] else shlex.join(map(str, command))
-    print(f"\n{why}:\n\n{shown}\n", flush=True)
+    print(f"\n{stop.why[0].upper()}{stop.why[1:]}:\n\n{shown(stop.command)}\n", flush=True)
     if not P.says_yes("Run it now?"):
         return False
-    return subprocess.run([str(c) for c in command]).returncode == 0
+    subprocess.run([str(c) for c in stop.command])
+    there = str(Path.home() / ".local/bin")  # where an installer puts a program, and this process may not look yet
+    if there not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = f"{os.environ.get('PATH', '')}{os.pathsep}{there}"
+    return True
 
 
 def last_line(result):
     return ((result.stderr.strip() or result.stdout.strip()).splitlines() or ["no answer"])[-1][:200]
+
+
+def first_line(error):
+    return (str(error).splitlines() or [type(error).__name__])[0][:300]
 
 
 def digest(value):
@@ -115,26 +125,25 @@ def write(path, text):
 
 # --- this computer ---
 
-def packages_command():
-    missing = [PACKAGES[t] for t in ("git", "gh", *the_agent().sandbox_tools, "openssl") if not shutil.which(t) and t in PACKAGES]
-    return ["sudo", "apt", "install", "-y", *missing] if missing and shutil.which("apt") else []
+def lacks_packages(*tools):
+    missing = [PACKAGES[t] for t in tools if t in PACKAGES and not shutil.which(t)]
+    if missing:
+        raise Stop(f"this computer lacks {', '.join(missing)}", "you",
+                   ["sudo", "apt", "install", "-y", *missing] if shutil.which("apt") else [])
+
+
+def lacks_github_login():
+    if shutil.which("gh") and run("gh", "auth", "status", "-h", "github.com").returncode != 0:
+        raise Stop("this computer has no login for GitHub", "you", ["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "workflow"])
 
 
 def prepare():
-    """In a terminal, before the plan: the tools and the GitHub login without which there is no plan."""
-    if not P.at_terminal():
-        return
-    offer(packages_command(), "This computer lacks some packages")
-    if shutil.which("gh") and run("gh", "auth", "status", "-h", "github.com").returncode != 0:
-        offer(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "workflow"], "Log in to GitHub")
-
-
-def calendar_problem(schedule):
-    try:
-        P.check_schedule(schedule)
-    except SystemExit as stop:
-        return str(stop.code).removeprefix("pulsar: ")
-    return ""
+    """Before the plan: the tools and the GitHub login without which there is no plan."""
+    for need in (lambda: lacks_packages(*PACKAGES), lacks_github_login):
+        try:
+            need()
+        except Stop as stop:
+            offer(stop)
 
 
 def the_agent():
@@ -194,68 +203,59 @@ def named(commands):
 
 
 def ecosystem(root):
-    """What the manifests say: the checks, the setup command and the hosts."""
+    """What the manifests say: the checks, the setup command, the hosts, and the folders to read."""
     checks, setups, hosts, reads, sources = [], [], [], [], []
-    def text(name):
-        return (root / name).read_text(errors="replace") if (root / name).is_file() else ""
-    project, needs = text("pyproject.toml"), text("requirements.txt") + text("requirements-dev.txt")
-    venv = False
+    def text(*names):
+        return "".join((root / name).read_text(errors="replace") for name in names if (root / name).is_file())
+    def found(source, setup, its_hosts, its_checks):
+        sources.append(source)
+        setups.append(setup)
+        hosts.extend(its_hosts)
+        checks.extend(its_checks)
+    project, needs = text("pyproject.toml"), text("requirements.txt", "requirements-dev.txt")
+    before = ""  # what comes before a Python tool
     if project or needs or text("setup.py"):
-        sources.append("the Python manifest")
-        hosts += ["pypi.org", "files.pythonhosted.org"]
         if text("uv.lock"):
-            before = "uv run "
-            setups.append("uv sync --locked")
+            before, setup = "uv run ", "uv sync --locked"
             reads += [p for p in ("~/.local/share/uv/python",) if Path(p).expanduser().is_dir()]
         elif text("poetry.lock"):
-            before = "poetry run "
-            setups.append("poetry install")
+            before, setup = "poetry run ", "poetry install"
         else:
-            before, venv = ".venv/bin/", True
             wants = [f"-r {n}" for n in ("requirements.txt", "requirements-dev.txt") if text(n)]
             if not wants or "[build-system]" in project:
                 extra = next((e for e in ("dev", "test", "tests") if re.search(rf"(?m)^{e}\s*=", project)), "")
                 wants.append(f"-e '.[{extra}]'" if extra else "-e .")
             tools = [t for t in ("pytest", "ruff") if t in project + needs or (t == "pytest" and (root / "tests").is_dir())]
-            setups.append("python3 -m venv .venv && echo .venv >> .git/info/exclude && .venv/bin/pip install -q "
-                          + " ".join(wants + tools))
+            before = VENV
+            setup = "python3 -m venv .venv && echo .venv >> .git/info/exclude && .venv/bin/pip install -q " + " ".join(wants + tools)
+        found("the Python manifest", setup, ["pypi.org", "files.pythonhosted.org"], [])
         if "pytest" in project + needs or (root / "pytest.ini").is_file() or list(root.glob("tests/test_*.py")):
             checks.append(("test", before + "pytest -q"))
         if "ruff" in project + needs or (root / "ruff.toml").is_file():
             checks.append(("lint", before + "ruff check"))
     if text("package.json"):
-        sources.append("package.json")
         try:
             scripts = json.loads(text("package.json")).get("scripts", {})
         except ValueError:
             scripts = {}
         tool = "pnpm" if text("pnpm-lock.yaml") else "yarn" if text("yarn.lock") else "npm"
-        setups.append({"npm": "npm ci" if text("package-lock.json") else "npm install",
-                       "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --frozen-lockfile"}[tool])
-        hosts.append("registry.yarnpkg.com" if tool == "yarn" else "registry.npmjs.org")
-        checks += [(kind, f"{tool} run {name}") for name, kind in
-                   (("test", "test"), ("lint", "lint"), ("typecheck", "types"), ("build", "build"))
-                   if name in scripts and "no test specified" not in scripts[name]]
+        setup = f"{tool} install --frozen-lockfile" if tool != "npm" else "npm ci" if text("package-lock.json") else "npm install"
+        found("package.json", setup, ["registry.yarnpkg.com" if tool == "yarn" else "registry.npmjs.org"],
+              [(kind, f"{tool} run {name}") for name, kind in (("test", "test"), ("lint", "lint"), ("typecheck", "types"), ("build", "build"))
+               if name in scripts and "no test specified" not in scripts[name]])
     if text("Cargo.toml"):
-        sources.append("Cargo.toml")
-        checks.append(("test", "cargo test"))
-        setups.append("cargo fetch")
-        hosts += ["index.crates.io", "static.crates.io"]
+        found("Cargo.toml", "cargo fetch", ["index.crates.io", "static.crates.io"], [("test", "cargo test")])
     if text("go.mod"):
-        sources.append("go.mod")
-        checks += [("test", "go test ./..."), ("lint", "go vet ./...")]
-        setups.append("go mod download")
-        hosts += ["proxy.golang.org", "sum.golang.org"]
-    if not checks:
-        for name in ("test", "check"):
-            if re.search(rf"(?m)^{name}:", text("Makefile")):
-                checks.append(("test", f"make {name}"))
-                sources.append("the Makefile")
-                break
+        found("go.mod", "go mod download", ["proxy.golang.org", "sum.golang.org"], [("test", "go test ./..."), ("lint", "go vet ./...")])
+    target = next((name for name in ("test", "check") if re.search(rf"(?m)^{name}:", text("Makefile"))), "")
+    if target and not checks:
+        checks.append(("test", f"make {target}"))
+        sources.append("the Makefile")
     return {"checks": checks, "setup": " && ".join(setups), "hosts": hosts, "reads": reads,
-            "venv": venv, "source": " and ".join(sources)}
+            "venv": before == VENV, "source": " and ".join(sources)}
 
 
+VENV = ".venv/bin/"
 BUILTINS = {"cd", "test", "[", "export", "set", "true", "false", "echo", "source", ".", "(", "{", "!", "if", "for", "command"}
 # Installed language versions under the home folder that a check only reads.
 TOOL_HOMES = (".nvm", ".pyenv", ".rustup", ".volta", ".bun", ".deno", "miniconda3", "anaconda3")
@@ -295,6 +295,11 @@ def hidden_tools(answers):
         return []
     return sorted({where for c in answers["checks"].values() for where in [tool_in_home(first_word(c))]
                    if where and P.opens_tools(os.path.dirname(where))})
+
+
+NOTHING = "nothing found"
+SECTIONS = ("checks", "environment", "sandbox", "protect", "review", "trust", "ci")  # answers that are parts of config.toml
+UNSET = {"setup_roles": ["code", "review"], "scope": "agents"}  # what a missing line of config.toml means, when that is not empty
 
 
 # --- the setup of one repository ---------------------------------------------------------------
@@ -346,8 +351,6 @@ class Setup:
         """After the yes: a commit with no file, so nothing of the person's goes out unseen."""
         if not self.empty:
             return
-        if "push" not in self.record["grants"]:
-            P.die("the repository has no commit, and `push` is not in --allow: make the first commit yourself and push it")
         branch = self.default()
         tree = run("git", "hash-object", "-t", "tree", "-w", "/dev/null", cwd=self.root).stdout.strip()
         made = self.git("commit-tree", tree, "-m", "chore: start the repository")
@@ -376,6 +379,11 @@ class Setup:
     def installed(self):
         """The setup's files are on the default branch: nothing in the repository is left to do."""
         return bool(self.merged_config().get("sandbox", {}).get("verified"))
+
+    def constellations(self):
+        """Name -> schedule of each constellation on the default branch, the repository's own too."""
+        names = P.sh("git", "ls-tree", "--name-only", f"origin/{self.default()}", ".skills/pulsar/constellations/", cwd=self.fetch()).splitlines()
+        return {Path(n).stem: tomllib.loads(P.read_at_default(self.base, n)).get("schedule", "") for n in names if n.endswith(".toml")}
 
     def on_branch(self, path):
         """A file as committed on `pulsar-init`, or None."""
@@ -426,18 +434,18 @@ class Setup:
                 return None
             if "Upgrade" in said:
                 raise NoPlan("GitHub gives no branch protection to a private repository on a free plan. With their own GitHub App "
-                             "(\"identity\": \"app\") the agents cannot write code by themselves, and pulsar holds the branches. "
+                             "the agents cannot write code by themselves, and pulsar holds the branches. "
                              "Or make the repository public, or use a paid plan", "you") from None
-            raise Stop(f"GitHub did not give the protection of {branch}: {said.splitlines()[0][:160]}") from None
+            raise Stop(f"GitHub did not give the protection of {branch}: {first_line(error)}") from None
 
-    def siblings(self):
-        return {"azimuth": (self.root / ".skills/azimuth/azimuth.toml").is_file(),
-                "parallax": (self.root / "docs/parallax/parallax.toml").is_file()}
+    @property
+    def azimuth(self):
+        return (self.root / ".skills/azimuth/azimuth.toml").is_file()
 
     def propose(self, about):
-        """Every value of the setup with a good default, and where each came from."""
-        eco, ci, sources, look, notes = ecosystem(self.root), ci_commands(self.root), {}, [], []
-        if self.siblings()["azimuth"]:
+        """Every value of the setup with a good default, and where those come from that could be wrong."""
+        eco, ci, sources = ecosystem(self.root), ci_commands(self.root), {}
+        if self.azimuth:
             checks, sources["checks"] = {}, "azimuth's own check command"
         elif ci:
             checks = named([(kind, command) for kind, command, _ in ci])
@@ -447,11 +455,8 @@ class Setup:
         elif eco["checks"]:
             checks, sources["checks"] = named(eco["checks"]), eco["source"]
         else:
-            checks, sources["checks"] = {"whitespace": "git show --check --format= HEAD"}, "nothing found"
-            look.append({"key": "checks", "why": "No test, lint or build command was found. Read the repository and give "
-                         "the commands that must pass. The proposed check sees only spaces at the end of a line."})
-            notes.append("No test command was found: the agents check only spaces until you name one in `[checks]`.")
-        sources["environment.setup"] = eco["source"] or "nothing to build"
+            checks, sources["checks"] = {"whitespace": "git show --check --format= HEAD"}, NOTHING
+        sources["environment"] = eco["source"] or "nothing to build"
         reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["reads"]
         for command in [*checks.values(), eco["setup"]]:
             where = tool_in_home(first_word(command))
@@ -472,9 +477,6 @@ class Setup:
         if (about.get("owner") or {}).get("type") == "Organization":
             me = json.loads(run("gh", "api", "user").stdout or "{}").get("login")
             people = [me] if me else []
-            sources["trust.people"] = "you: the owner is an organization"
-        sources.update({"sandbox": "the home folder is hidden", "timezone": "this computer",
-                        "schedules": "pulsar's defaults", "protect.paths": "the CI and the files that set the checks"})
         answers = {
             "checks": checks,
             "environment": {"setup": eco["setup"], "setup_roles": ["code", "review"]},
@@ -486,116 +488,66 @@ class Setup:
             "trust": {"people": people},
             "ci": {"runs_checks": False},
             "timezone": time_zone(),
-            # The control page shows a report that no model writes: the reporter's daily session is there, by hand.
-            "schedules": {**constellations(), "morning-report": ""},
-            "method": "lion",
+            "schedules": constellations(),
             "account": account,
-            "identity": "app",
         }
-        return answers, sources, look, notes
-
-    def facts(self):
-        """Read-only: nothing is written, not even in the runner's own folder."""
-        errors = []
-        try:
-            about = self.api() or {}
-        except (RuntimeError, OSError) as error:
-            about = {}
-            errors.append(f"GitHub cannot be read: {str(error).splitlines()[0] if str(error) else 'no answer'}")
-        branch = about.get("default_branch", "")
-        answers, sources, look, notes = self.propose(about)
-        look += [dict(zip(("key", "why"), p.split(": ", 1))) for p in value_problems(answers, self.root)]
-        protection = "not read"
-        if branch:
-            try:
-                protection = "protected" if self.protection(branch) else "none"
-            except Stop as stop:
-                protection = str(stop)
-        def count(kind):
-            try:
-                return len([i for i in self.api(f"{kind}?state=open&per_page=100") or [] if "pull_request" not in i])
-            except (RuntimeError, OSError):
-                return None
-        text = self.git("show", f"origin/{branch}:{CONFIG}").stdout if branch else ""
-        have = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
-        scopes = P.gh_scopes() if shutil.which("gh") else None
-        return {
-            "repository": {"name": f"{self.owner}/{self.name}", "path": str(self.root), "default_branch": branch,
-                           "branch": self.branch(), "clean": not self.git("status", "--porcelain").stdout.strip(),
-                           "private": about.get("private"), "owner_type": (about.get("owner") or {}).get("type"),
-                           "you_are_admin": (about.get("permissions") or {}).get("admin"),
-                           "protection": protection, "open_issues": count("issues") if about else None,
-                           "open_milestones": count("milestones") if about else None, "source": "git and GitHub"},
-            "computer": {"tools": {t: bool(shutil.which(t)) for t in (the_agent().program, *PACKAGES)},
-                         "sandbox": the_agent().sandbox_problem() or "works" if shutil.which("bwrap") else "bwrap is missing",
-                         "linger": P.connectors.timer().outlives_login(),
-                         "gh_can_push_workflows": None if scopes is None else "workflow" in scopes,
-                         "accounts": [str(p) for p in the_agent().accounts()],
-                         **P.on_this_computer(Path(answers["account"]).expanduser()),
-                         "runner": P.file_version(P.INSTALLED) or "not installed", "source": "this computer"},
-            "existing": {"pulsar": have.group(1) if have else "old .pulsar folder" if (self.root / ".pulsar").is_dir() else None,
-                         **self.siblings(), "setup": "finished" if self.record.get("ready") else
-                         "started" if self.record.get("answers") else "not started"},
-            "proposed": answers, "sources": sources, "look": look, "notes": notes, "errors": errors}
+        return answers, sources
 
     # the plan
 
     def labels(self):
-        return ["ci"] + ([] if self.siblings()["azimuth"] else list(P.WORK_STATES))
+        return ["ci"] + ([] if self.azimuth else list(P.WORK_STATES))
 
     def plan(self, given):
         """Checks the answers and writes the plan: the exact changes, under a number made from them."""
         try:
             about = self.api() or {}
         except (RuntimeError, OSError) as error:
-            P.die(f"GitHub cannot be read: {str(error).splitlines()[0] if str(error) else 'no answer'}. Run `gh auth login`")
+            P.die(f"GitHub cannot be read: {first_line(error)}. Run `gh auth login`")
         if not about.get("default_branch"):
             P.die("GitHub gives no default branch for this repository")
         self.refuse_old()
-        answers, sources, _, notes = self.propose(about)
-        old = self.record.get("answers")
-        if old:
-            answers, sources, notes = old, {}, []
-        if self.installed():  # the repository has its values: a new computer takes them as they are
+        answers, sources = self.propose(about)
+        account = answers["account"]
+        if self.record.get("answers"):
+            answers, sources = self.record["answers"], {}
+        if self.installed():  # the repository has its values, and this computer its account: they stay as they are
             config = self.merged_config()
+            answers.update(account=account, schedules=self.constellations())
+            for part in SECTIONS:
+                answers[part] = {k: config.get(part, {}).get(k, UNSET.get(k, type(v)())) for k, v in answers[part].items()}
             answers["checks"] = config.get("checks", {})
-            answers["environment"] = {"setup": config.get("environment", {}).get("setup", ""),
-                                      "setup_roles": config.get("environment", {}).get("setup_roles", ["code", "review"])}
-            for part in ("sandbox", "protect", "trust"):
-                answers[part] = {k: config.get(part, {}).get(k, []) for k in SCHEMA[part]}
-            answers["review"]["scope"] = config.get("review", {}).get("scope", "agents")
             answers["timezone"] = config.get("schedule", {}).get("timezone") or answers["timezone"]
-            sources, notes = {}, []
+            sources = {}
         problems = problems_of(given, answers)
         if not problems:
             answers = merge(answers, given)
             problems = value_problems(answers, self.root)
         if problems:
             P.die("the answers are refused; nothing changed:\n" + "\n".join(f"- {p}" for p in problems))
-        for key in given:
-            sources.pop(key, None)
-            for part in given[key] if isinstance(given[key], dict) else ():
-                sources.pop(f"{key}.{part}", None)
-        if "checks" in given:
-            notes = [n for n in notes if "test command" not in n]
-        branch = self.default()
-        app, default_now, collect_now, protect = answers["identity"] == "app" or P.has_app(self.repo), None, None, {}
+        sources = {key: source for key, source in sources.items() if key not in given}
+        protect = []
         try:
-            default_now, collect_now = self.protection(branch), self.protection(P.COLLECT)
-            protect[branch] = protection_body(default_now, -1, True)
+            protect = protections(self, AN_APP)
         except Stop as stop:
-            if not (app and isinstance(stop, NoPlan)):
+            if not isinstance(stop, NoPlan):
                 P.die(str(stop))
-        if app and protect:
-            protect[P.COLLECT] = protection_body(collect_now, "<the agents' app>", False)
-        number = digest([P.VERSION, self.url, answers, protect, self.labels()])[:10]
-        text = self.plan_text(number, answers, sources, notes, protect, {branch: default_now, P.COLLECT: collect_now}, about)
-        plans = self.folder / "plans"
-        plans.mkdir(parents=True, exist_ok=True)
-        write(plans / f"{number}.json", json.dumps({
-            "number": number, "repo": self.repo, "root": str(self.root), "answers": answers, "text": text, "short": self.short_text(answers, protect, about), "notes": len(notes),
-            "protect": {b: digest(body) for b, body in protect.items()}}, indent=1))
-        return number, text
+        number = digest([P.VERSION, self.url, answers, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
+        notes = self.notes(answers, sources, about)
+        plan = {"answers": answers, "text": self.plan_text(number, answers, sources, notes, protect), "short": self.short_text(answers, protect, about),
+                "notes": len(notes), "protect": {branch: digest(then) for branch, _, then in protect}}
+        write(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
+        return number, plan["text"]
+
+    def notes(self, a, sources, about):
+        """What the person should read before the yes."""
+        issues, hidden = about.get("open_issues_count") or 0, hidden_tools(a)
+        return list(filter(None, [
+            "No test command was found: the agents check only spaces at the end of a line until you name one in `[checks]`."
+            if sources.get("checks") == NOTHING else "",
+            f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in {P.BUCKET}. "
+            "It closes an issue that the code has overtaken, with its evidence." if issues else "",
+            f"The sandbox hides {', '.join(hidden)}: the setup will tell you what to run." if hidden else ""]))
 
     def short_text(self, a, protect, about):
         """What the yes is for, in 8 lines at most. `details` shows the plan itself."""
@@ -609,10 +561,10 @@ class Setup:
             f"- GitHub: labels, the branch `{BRANCH}`{f', a first commit on `{branch}`' if self.empty else ''} and a pull request",
             f"- After your merge: you change `{branch}` only through pull requests" if protect else
             f"- After your merge: pulsar holds `{branch}`. GitHub protects no branch of a private repository on a free plan",
-            "- You: " + ("press two buttons for the agents' app" if a["identity"] == "app" else "save two tokens") + ", then merge the pull request",
+            "- You: press two buttons for the agents' app, then merge the pull request",
             f"- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken" if issues else ""]))
 
-    def plan_text(self, number, a, sources, notes, protect, now, about):
+    def plan_text(self, number, a, sources, notes, protect):
         def source(key):
             return f"   (from: {sources[key]})" if key in sources else ""
         branch, out = self.default(), []
@@ -622,7 +574,7 @@ class Setup:
         say("What the agents get")
         for name, command in a["checks"].items() or [("checks", "azimuth's")]:
             say(f"- check {name}: {command}{source('checks')}")
-        say(f"- setup of a fresh copy: {a['environment']['setup'] or 'none'}{source('environment.setup')}")
+        say(f"- setup of a fresh copy: {a['environment']['setup'] or 'none'}{source('environment')}")
         say(f"- network: only {', '.join(a['sandbox']['allowed_domains'])}")
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"
         say(f"- hidden files: {hidden}; open to read: {', '.join(a['sandbox']['allow_read']) or 'nothing'}")
@@ -633,10 +585,9 @@ class Setup:
                                             else "the reviewer decides them too; a pause stops them"))
         starts = [f"{n} {s}" for n, s in a["schedules"].items() if s]
         say(f"- starts, {a['timezone']}: {'; '.join(starts) or 'none'}")
-        say(f"- by hand only: {', '.join(n for n, s in a['schedules'].items() if s == '') or 'none'}")
-        say(f"- builder's method: {a['method']}")
+        say(f"- by hand only: {', '.join(n for n, s in a['schedules'].items() if not s) or 'none'}")
         say(f"- {the_agent().account_word}: {a['account']}{source('account')}")
-        say("- GitHub identity: " + ("their own GitHub App" if a["identity"] == "app" else "your personal tokens, one for each role"))
+        say("- GitHub identity: their own GitHub App")
         say("\nOn this computer")
         say(f"- install the runner {P.VERSION} in {P.INSTALLED}")
         say(f"- run the checks once in the sandbox, on your {the_agent().name} plan; then make {len(starts)} timers")
@@ -659,34 +610,25 @@ class Setup:
             "- protect: nothing. GitHub protects no branch of a private repository on a free plan, so pulsar holds the lock:\n"
             "    the agents' login reads code and writes none, and the runner checks each push and merge.\n"
             f"    Only you merge into `{branch}`. Nothing on GitHub stops a mistake of your own there")
-        for name, body in protect.items():
-            say(f"    now  {name}: {'no protection' if not now.get(name) else json.dumps(protection_body(now[name], None, False))}")
-            say(f"    then {name}: {json.dumps(body)}")
-        issues = about.get("open_issues_count") or 0
-        if issues:
-            notes = notes + [f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in "
-                             f"{P.BUCKET}. It closes an issue that the code has overtaken, with its evidence."]
-        if hidden_tools(a):
-            notes = notes + [f"The sandbox hides {', '.join(hidden_tools(a))}: the setup will tell you what to run."]
+        for name, now, then in protect:
+            say(f"    now  {name}: {json.dumps(now) if any(now.values()) else 'no protection'}")
+            say(f"    then {name}: {json.dumps(then)}")
         if notes:
             say("\nRead this\n" + "\n".join(f"- {n}" for n in notes))
         say("\nYour part after the yes")
-        say("- " + ("the agents' GitHub App: press \"Create\", then \"Install\", on GitHub" if a["identity"] == "app" else
-                    "save two tokens: `pulsar tokens` shows the steps"))
+        say("- the agents' GitHub App: press \"Create\", then \"Install\", on GitHub")
         say("- merge the pull request in the browser. The setup waits for it and goes on by itself")
         return "\n".join(out)
 
     # the yes
 
-    def accept(self, number, allow, asked=False):
+    def accept(self, number):
         """Take a plan as accepted. In a coding agent's session the yes is the answer to the question that the
         plugin's hook shows; in a terminal the program asks. A caller with neither is refused."""
         try:
             plan = json.loads((self.folder / "plans" / f"{number}.json").read_text())
         except (OSError, ValueError):
             P.die(f"there is no plan {number} here: run `pulsar setup plan`")
-        if plan["repo"] != self.repo:
-            P.die(f"plan {number} is for {plan['repo']}, and this is {self.repo}")
         fresh, _ = self.plan(plan["answers"])
         if fresh != number:
             P.die(f"something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one")
@@ -694,7 +636,7 @@ class Setup:
             note = self.folder / "plans" / f"{number}.asked"
             try:
                 shown = json.loads(note.read_text())
-                good = sorted(shown["allow"]) == sorted(allow) and 0 <= time.time() - shown["at"] < ASKED_SECONDS
+                good = 0 <= time.time() - shown["at"] < ASKED_SECONDS
                 note.unlink()
             except (OSError, ValueError, KeyError, TypeError):
                 good = False
@@ -702,59 +644,37 @@ class Setup:
                 P.die("no question was shown to the person for this plan, so nothing changed. The plugin's hook shows it "
                       f"when this command runs by itself in {the_agent().shell_tool}. Or the person runs, in a terminal:\n"
                       f"cd {shlex.quote(str(self.root))} && {P.INSTALLED if P.INSTALLED.is_file() else Path(P.__file__).resolve()} "
-                      f"setup apply --plan {number} --allow {','.join(allow)}")
-        elif not asked:
+                      f"setup apply --plan {number}")
+        else:
             if not sys.stdin.isatty():
                 P.die("a person must say yes to this plan: run this command in a terminal")
-            without = [a for a in ACTIONS if a not in allow]
-            print("\n" + plan["short"] + (f"\n- Not allowed, so the setup waits there: {', '.join(without)}" if without else ""))
+            print("\n" + plan["short"])
             more = f"details ({plan['notes']} to read)" if plan["notes"] else "details"
             while (said := input(f"\nStart? [Y/n], or {more}: ").strip().lower()) == "details":
                 print("\n" + plan["text"])
             if said not in ("", "y", "yes"):
                 P.die("nothing changed")
         # A branch or a check that was good stays good: only the measured state counts.
-        self.save(answers=plan["answers"], version=P.VERSION, accepted=number, root=str(self.root), ready="",
-                  grants={a: plan["protect"] if a == "protect" else True for a in allow})
-
-    def allowed(self, action):
-        if action not in self.record.get("grants", {}):
-            raise Stop(f"not in --allow: `{action}`. Run `pulsar setup plan`, then apply it with `{action}` allowed", "you")
+        self.save(answers=plan["answers"], accepted=number, ready="", protect=plan["protect"])
 
     # the files
 
-    def wanted_config(self):
-        """(section, key) -> value, from the answers and from what later steps found."""
+    def config_gaps(self, have):
+        """(section, key) -> value for each line of config.toml that is not as the answers say; None takes a check out."""
         a = self.record["answers"]
-        want = {("checks", k): v for k, v in a["checks"].items()}
-        want.update({("sandbox", k): v for k, v in a["sandbox"].items()})
-        want.update({("environment", k): v for k, v in a["environment"].items()})
-        want.update({("protect", "paths"): a["protect"]["paths"], ("trust", "people"): a["trust"]["people"],
-                     ("review", "scope"): a["review"]["scope"], ("ci", "runs_checks"): a["ci"]["runs_checks"],
-                     ("schedule", "timezone"): a["timezone"]})
-        if a["identity"] == "app" and P.has_app(self.repo):
+        want = {(section, key): value for section in SECTIONS for key, value in a[section].items()}
+        want["schedule", "timezone"] = a["timezone"]
+        want.update({("checks", name): None for name in have.get("checks", {}) if name not in a["checks"]})
+        if P.has_app(self.repo):
             try:
                 want["identity", "github_app"] = P.app_identity(self.repo)["slug"]
             except (P.AppError, KeyError, OSError):
                 pass  # the identity gate says what is wrong
-        return want
-
-    def config_gaps(self):
-        have = self.config()
-        def value(section, key):
-            return have.get(section, {}).get(key)
-        # A key that is not written means its default: an empty text or list, and the two roles.
-        unset = {("environment", "setup_roles"): ["code", "review"]}
-        gaps = {(s, k): v for (s, k), v in self.wanted_config().items()
-                if value(s, k) != v and not (value(s, k) is None and (v in ("", []) or unset.get((s, k)) == v))}
-        extra = [k for k in have.get("checks", {}) if k not in self.record["answers"]["checks"]]
-        return gaps, extra
+        return {(section, key): value for (section, key), value in want.items() if have.get(section, {}).get(key) != value}
 
     def templates(self):
-        """Installed path -> template, without the constellations the answers leave out."""
-        out = {t: s for s, t in compare.template_files().items()}
-        gone = {n for n, s in self.record["answers"]["schedules"].items() if s is False}
-        return {t: s for t, s in out.items() if not (s.startswith("pulsar/constellations/") and Path(s).stem in gone)}
+        """Installed path -> template."""
+        return {path: template for template, path in compare.template_files().items()}
 
     def shared(self, path, text):
         """The file the repository shares with others, with pulsar's part added; `text` is None when
@@ -767,9 +687,7 @@ class Setup:
         template = json.loads((TEMPLATES / "claude/settings.json").read_text())
         try:
             have = json.loads(text) if (text or "").strip() else {}
-            hooks = have.get("hooks", {})
-            present = {(event, entry.get("matcher", ""), hook.get("command", ""))
-                       for event, entries in hooks.items() for entry in entries for hook in entry.get("hooks", [])}
+            present = compare.hooks_of(json.dumps(have))
         except (ValueError, AttributeError, TypeError) as error:
             raise Stop(f"{path} cannot be read as {the_agent().name} settings: {error}. Correct it; it is not changed", "you") from None
         missing = [(event, entry) for event, entries in template["hooks"].items() for entry in entries
@@ -785,42 +703,25 @@ class Setup:
     def managed(self):
         return [*self.templates(), *self.SHARED]
 
-    def left_out(self):
-        """Constellation files that an earlier commit has and the answers now leave out."""
-        return [p for p in compare.template_files().values() if p not in self.templates() and self.on_branch(p) is not None]
-
 
 # --- answers ---------------------------------------------------------------------------------
 
-STRINGS = "a list of texts"
-SCHEMA = {
-    "checks": dict, "environment": {"setup": str, "setup_roles": STRINGS},
-    "sandbox": {"allowed_domains": STRINGS, "deny_read": STRINGS, "allow_read": STRINGS, "allow_write": STRINGS},
-    "protect": {"paths": STRINGS}, "review": {"scope": str}, "trust": {"people": STRINGS}, "ci": {"runs_checks": bool},
-    "timezone": str, "schedules": dict, "method": str, "account": str, "identity": str,
-}
-WORDS = {str: "a text", bool: "true or false", dict: "an object", STRINGS: STRINGS}
+WORDS = {str: "a text", bool: "true or false", list: "a list of texts"}
 
 
-def problems_of(given, _proposed, schema=None, where=""):
-    """Unknown keys and wrong types, one line each with the fix."""
-    schema = SCHEMA if schema is None else schema
+def problems_of(given, proposed, where=""):
+    """Unknown keys and wrong types, one line each with the fix. The proposal has every key, and a value of its type."""
     if not isinstance(given, dict):
-        return [f"{where or 'the answers'}: must be an object"]
+        return [f"{where.rstrip('.') or 'the answers'}: must be an object"]
     out = []
     for key, value in given.items():
-        name = f"{where}{key}"
-        if key not in schema:
-            out.append(f"{name}: unknown. Use {', '.join(schema)}")
-            continue
-        kind = schema[key]
-        if isinstance(kind, dict):
-            out += problems_of(value, None, kind, f"{name}.")
-        elif kind == STRINGS:
-            if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
-                out.append(f"{name}: must be {STRINGS}, each with something in it")
-        elif not isinstance(value, kind):
-            out.append(f"{name}: must be {WORDS[kind]}")
+        usual = "" if where == "checks." else proposed.get(key)  # a check has any name
+        if usual is None:
+            out.append(f"{where}{key}: unknown. Use {', '.join(proposed)}")
+        elif isinstance(usual, dict):
+            out += problems_of(value, usual, f"{where}{key}.")
+        elif type(value) is not type(usual) or isinstance(value, list) and not all(isinstance(v, str) and v.strip() for v in value):
+            out.append(f"{where}{key}: must be {WORDS[type(usual)]}")
     return out
 
 
@@ -838,7 +739,7 @@ def merge(proposed, given):
 def value_problems(a, root):
     out = []
     def one_line(name, text):
-        if not isinstance(text, str) or not text.strip() or re.search(r"[\x00-\x1f\x7f]", text):
+        if not text.strip() or re.search(r"[\x00-\x1f\x7f]", text):
             out.append(f"{name}: must be one line of text")
             return False
         return True
@@ -870,26 +771,16 @@ def value_problems(a, root):
         if path.startswith(("/", "~")) or ".." in Path(path).parts:
             out.append(f"protect.paths: {path} must be a path from the top of the repository")
     out += [f"trust.people: {p} is no GitHub login" for p in a["trust"]["people"] if not re.fullmatch(r"[A-Za-z0-9-]+", p)]
-    for key, value, good in (("review.scope", a["review"]["scope"], ("agents", "all")), ("identity", a["identity"], ("app",)),
-                             ("method", a["method"], tuple(sorted(p.stem for p in (TEMPLATES / "pulsar/methods").glob("*.md"))))):
-        if value not in good:
-            out.append(f"{key}: {value} is not one of {', '.join(good)}")
+    if a["review"]["scope"] not in ("agents", "all"):
+        out.append(f"review.scope: {a['review']['scope']} is not one of agents, all")
     try:
         zoneinfo.ZoneInfo(a["timezone"])
     except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
         out.append(f"timezone: {a['timezone']!r} is no time zone. Give a name such as Europe/Paris")
-    known = constellations()
     for name, schedule in a["schedules"].items():
-        if name not in known:
-            out.append(f"schedules.{name}: unknown. Use {', '.join(known)}")
-        elif schedule is not False and not isinstance(schedule, str):
-            out.append(f"schedules.{name}: give a schedule, \"\" for by hand only, or false to leave it out")
-        elif schedule:
-            problem = calendar_problem(schedule)
-            if problem:
-                out.append(f"schedules.{name}: {problem}. An example: *-*-* 01:00:00")
-    if all(s is False for s in a["schedules"].values()):
-        out.append("schedules: keep one constellation, or no agent ever runs")
+        problem = P.connectors.timer().schedule_problem(schedule) if schedule else ""
+        if problem:
+            out.append(f"schedules.{name}: {problem}. An example: *-*-* 01:00:00")
     account = Path(a["account"]).expanduser()
     if not account.is_dir():
         out.append(f"account: {a['account']} is not a folder. Give the {the_agent().name} configuration folder, {the_agent().default_account()} by default")
@@ -913,52 +804,22 @@ def command_problems(command, root, setup):
 
 # --- TOML and front matter, one line at a time, so comments and the rest of a file stay --------
 
-def toml_value(value):
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, list):
-        return "[" + ", ".join(toml_value(v) for v in value) + "]"
-    return str(value) if isinstance(value, (int, float)) else json.dumps(value, ensure_ascii=False)
-
-
 def set_toml(text, section, key, value):
-    """`text` with `key` of `[section]` set ("" is the top); value None takes the key out. It takes the
-    line of the key, else the template's commented example, else a new line at the section's end."""
-    lines = text.splitlines()
-    heads = [i for i, line in enumerate(lines) if re.match(r"\s*\[", line)]
-    if section:
-        start = next((i for i in heads if lines[i].split("#")[0].strip() == f"[{section}]"), None)
-        if start is None:
-            lines += ["", f"[{section}]"]
-            start = len(lines) - 1
-            heads.append(start)
-        start += 1
-    else:
-        start = 0
-    end = next((i for i in heads if i >= start), len(lines))
-    new = f"{key} = {toml_value(value)}"
-    live = next((i for i in range(start, end) if re.match(rf'\s*"?{re.escape(key)}"?\s*=', lines[i])), None)
-    example = next((i for i in range(start, end) if re.match(rf"\s*#\s*{re.escape(key)}\s*=", lines[i])), None)
-    if value is None:
-        if live is not None:
-            del lines[live]
-    elif live is not None:
-        lines[live] = new
-    elif example is not None:
-        lines[example] = new
-    else:
-        while end > start and not lines[end - 1].strip():
-            end -= 1
-        lines.insert(end, new)
-    out = "\n".join(lines) + "\n"
+    """`text` with `key` of `[section]` set; None takes it out."""
+    out = P.edit_toml(text, section, key, value)
     try:
-        parsed = tomllib.loads(out)
-        good = (parsed.get(section, {}) if section else parsed).get(key) == value
+        good = tomllib.loads(out).get(section, {}).get(key) == value
     except ValueError:
         good = False
     if not good:
-        raise Stop(f"`{key}` under `[{section}]` cannot be set by program. Write by hand: {new}", "you")
+        raise Stop(f"`{key}` under `[{section}]` cannot be set by program. Write by hand: {key} = {json.dumps(value)}", "you")
     return out
+
+
+def set_schedule(text, schedule):
+    line = f"schedule = {json.dumps(schedule)}" if schedule else ""
+    out, there = re.subn(r"(?m)^schedule *=.*$", lambda _: line, text)
+    return out if there else f"{text.rstrip()}\n{line}\n"
 
 
 def set_front(text, key, value):
@@ -967,6 +828,7 @@ def set_front(text, key, value):
 
 # --- branch protection -------------------------------------------------------------------------
 
+AN_APP = "<the agents' app>"  # in a plan, which can come before the app
 FLAGS = ("required_linear_history", "allow_force_pushes", "allow_deletions", "block_creations",
          "required_conversation_resolution", "lock_branch", "allow_fork_syncing")
 
@@ -976,16 +838,17 @@ def names_of(holders):
             "apps": [a["slug"] for a in holders.get("apps", [])]}
 
 
-def protection_body(now, source, admins):
+def protection_body(now, source=None, admins=False):
     """What to send GitHub: the protection as it is, with what pulsar needs. GitHub replaces all of it, so
     each setting that is there now is sent again. `source` is the app that must post the review, -1
-    for any; None keeps the protection as it is, to show it."""
+    for any; None gives the protection as it is."""
     now = now or {}
     status = now.get("required_status_checks") or {}
     checks = [{"context": c["context"], "app_id": -1 if c.get("app_id") is None else c["app_id"]}
               for c in status.get("checks") or [{"context": c} for c in status.get("contexts", [])]]
     if source is not None:
         checks = [c for c in checks if c["context"] != P.REVIEW] + [{"context": P.REVIEW, "app_id": source}]
+    checks.sort(key=lambda c: c["context"])
     reviews = now.get("required_pull_request_reviews")
     if reviews is not None:
         kept = {k: reviews[k] for k in ("dismiss_stale_reviews", "require_code_owner_reviews", "required_approving_review_count",
@@ -1009,74 +872,47 @@ def protection_body(now, source, admins):
 
 def gate_tools(s):
     agent = the_agent()
-    tools = [agent.program, "git", "gh", *agent.sandbox_tools, "openssl"]
-    missing = [t for t in tools if not shutil.which(t)]
-    fixes = []
-    packages = [PACKAGES[t] for t in missing if t in PACKAGES]
-    if packages:
-        fixes.append("sudo apt install " + " ".join(packages) if shutil.which("apt") else "install " + ", ".join(packages))
-    if agent.program in missing:
-        fixes.append(agent.state(agent.default_account()).reason)
+    tools = ["git", "gh", *agent.sandbox_tools, "openssl"]
+    lacks_packages(*tools)
+    if not shutil.which(agent.program):
+        raise Stop(f"{agent.name} is not installed", "you", agent.install_command())
     hidden = [] if s.installed() else hidden_tools(s.record["answers"])
-    fixes += [f"sudo install -m 755 {Path(h).expanduser().resolve()} /usr/local/bin/   (the sandbox hides {h})" for h in hidden]
-    if fixes:
-        raise Stop("; ".join(fixes), "you")
-    return ", ".join(tools)
-
-
-def do_tools(s):
-    offer(packages_command(), "This computer lacks some packages")
-    if not shutil.which(the_agent().program):
-        offer(the_agent().install_command(), f"{the_agent().name} is not installed")
-        there = Path.home() / ".local/bin"  # where an installer puts a program, and this process does not look yet
-        if (there / the_agent().program).exists() and str(there) not in os.environ.get("PATH", "").split(os.pathsep):
-            os.environ["PATH"] = f"{there}{os.pathsep}{os.environ.get('PATH', '')}"
-    for hidden in [] if s.installed() else hidden_tools(s.record["answers"]):
-        offer(["sudo", "install", "-m", "755", str(Path(hidden).expanduser().resolve()), "/usr/local/bin/"], f"The sandbox hides {hidden}, which a check needs")
-
-
-def do_github(_s):
-    scopes = P.gh_scopes()
-    if scopes is not None and "workflow" not in scopes:
-        offer(["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"], "Your GitHub login cannot push a workflow file")
-
-
-def do_sandbox(_s):
-    if shutil.which("apt") and Path("/etc/apparmor.d").is_dir():
-        offer(["bash", "-c", APPARMOR], "Ubuntu keeps bubblewrap from making a sandbox. This allows it for bubblewrap alone")
+    if hidden:
+        raise Stop(f"the sandbox hides {', '.join(hidden)}, which a check needs", "you",
+                   ["sudo", "install", "-m", "755", *(str(Path(h).expanduser().resolve()) for h in hidden), "/usr/local/bin/"])
+    return ", ".join([agent.program, *tools])
 
 
 def gate_github(s):
+    lacks_github_login()
     try:
         about = s.api() or {}
     except (RuntimeError, OSError) as error:
-        raise Stop(f"{str(error).splitlines()[0] if str(error) else 'no answer'}. Run: gh auth login", "you") from None
+        raise Stop(f"{first_line(error)}. Run: gh auth login", "you") from None
     if not (about.get("permissions") or {}).get("admin"):
         raise Stop(f"your GitHub login is no administrator of {s.owner}/{s.name}, so it cannot protect a branch. "
                    "Log in as one: gh auth login", "you")
     scopes = P.gh_scopes()
     if scopes is not None and "workflow" not in scopes:
-        raise Stop("your login cannot push a workflow file. Run in a terminal: gh auth refresh -h github.com -s workflow", "you")
-    if s.record["answers"]["identity"] == "app":
-        with tempfile.TemporaryDirectory() as probe:  # where git would push, after insteadOf and pushInsteadOf
-            s.git("init", "-q", probe)
-            s.git("-C", probe, "remote", "add", "origin", f"https://github.com/{s.owner}/{s.name}.git")
-            pushed_to = s.git("-C", probe, "remote", "get-url", "--push", "origin").stdout.strip()
-        if not (pushed_to.startswith("https://github.com/") or Path(pushed_to).is_dir()):
-            raise Stop(f"your git config sends pushes for https://github.com/ to {pushed_to}, so the agents would push as you. "
-                       "Take that `insteadOf` line out of your git config", "you")
-    try:
+        raise Stop("your GitHub login cannot push a workflow file", "you", ["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"])
+    with tempfile.TemporaryDirectory() as probe:
+        s.git("init", "-q", probe)
+        s.git("-C", probe, "remote", "add", "origin", f"https://github.com/{s.owner}/{s.name}.git")
+        try:
+            P.straight(probe, s.owner, s.name)
+        except P.AppError as error:
+            raise Stop(str(error), "you") from None
+    with suppress(NoPlan):  # there pulsar holds the branch, with the app
         s.protection(s.default())
-    except NoPlan:
-        if s.record["answers"]["identity"] != "app" and not P.has_app(s.repo):
-            raise
     return f"administrator of {s.owner}/{s.name}"
 
 
 def gate_sandbox(_s):
     problem = the_agent().sandbox_problem()
     if problem:
-        raise Stop(f"bubblewrap cannot make a sandbox: {problem}. On Ubuntu, run in a terminal:\n{APPARMOR}", "you")
+        if not Path("/etc/apparmor.d").is_dir():
+            raise Stop(f"bubblewrap cannot make a sandbox: {problem}", "you")
+        raise Stop(f"bubblewrap cannot make a sandbox: {problem}. This allows it, for bubblewrap alone", "you", ["bash", "-c", APPARMOR])
     return "bubblewrap makes one"
 
 
@@ -1107,7 +943,7 @@ def gate_account(s):
     folder = P.account_dir(s.repo)
     agent = the_agent()
     if not agent.logged_in(folder):
-        raise Stop(f"no login in {folder}. {agent.login_step(folder)}", "you")
+        raise Stop(f"no login in {folder}", "you", agent.login_command(folder))
     state = agent.state(folder, sandbox=False)  # the sandbox has its own gate
     if not state.ready:
         raise Stop(state.reason, "you")
@@ -1117,9 +953,6 @@ def gate_account(s):
 def do_account(s):
     if not s.record.get("ready"):
         P.set_account(s.repo, Path(s.record["answers"]["account"]).expanduser())
-    folder = P.account_dir(s.repo)
-    if not the_agent().logged_in(folder):
-        offer(the_agent().login_command(folder), f"No login in {folder}")
 
 
 def gate_linger(_s):
@@ -1173,71 +1006,49 @@ def guard_works(s):
                           capture_output=True, text=True).returncode == 2
 
 
+def file_changes(s):
+    """Path -> text of each file that is not as the setup needs it. What a person wrote stays: a file that is there
+    is changed in the lines of the answers alone, and one that others share only gets pulsar's part."""
+    out = {path: (TEMPLATES / template).read_text() for path, template in s.templates().items() if s.read(path) is None}
+    def set_to(path, text):
+        if text != s.read(path):
+            out[path] = text
+    config = out.get(CONFIG) or s.read(CONFIG)
+    for (section, key), value in reversed(s.config_gaps(s.config() or tomllib.loads(config)).items()):  # a new line goes to the top of its section
+        config = set_toml(config, section, key, value)
+    set_to(CONFIG, config)
+    for name, schedule in s.record["answers"]["schedules"].items():
+        path = f".skills/pulsar/constellations/{name}.toml"
+        text = out.get(path) or s.read(path)
+        if text and tomllib.loads(text).get("schedule", "") != schedule:
+            set_to(path, set_schedule(text, schedule))
+    for path in s.SHARED:  # last: from the settings on, the guard is on
+        set_to(path, s.shared(path, s.read(path)))
+    return out
+
+
 def gate_files(s):
     if s.installed():
         return "on the default branch"
-    missing = [p for p, t in s.templates().items() if s.read(p) is None and t not in compare.DATA]
-    if missing:
-        raise Stop(f"{len(missing)} files are missing, such as {missing[0]}")
-    for path in s.SHARED:
-        text = s.read(path)
-        if text is None or s.shared(path, text) != text:
-            raise Stop(f"{path} has no part of pulsar's yet")
-    gaps, extra = s.config_gaps()
-    if gaps or extra:
-        raise Stop("config.toml differs from the answers: " + ", ".join([f"[{x}] {k}" for x, k in gaps] + [f"[checks] {k}" for k in extra]))
-    for name, schedule in s.record["answers"]["schedules"].items():
-        text = s.read(f".skills/pulsar/constellations/{name}.toml") if schedule is not False else None
-        if text is not None and tomllib.loads(text).get("schedule", "") != schedule:
-            raise Stop(f"the schedule of {name} differs from the answers")
-    method = P.parse_agent(s.read(".skills/pulsar/agents/builder.md"))[0].get("method")
-    if method != s.record["answers"]["method"]:
-        raise Stop(f"the builder's method is {method}")
+    changes = [*file_changes(s)]
+    if changes:
+        raise Stop(f"{len(changes)} files are not as the plan says, such as {changes[0]}")
     if not guard_works(s):
         raise Stop("the guard does not refuse an agent's edit of the rules: .skills/pulsar/hooks/guard.py is not the plugin's")
     return f"{len(s.templates())} files, and the guard refuses an agent's edit"
 
 
 def do_files(s):
-    if s.branch() != BRANCH:
-        if s.git("status", "--porcelain").stdout.strip():
-            raise Stop(f"the files are changed on `{BRANCH}`, and your checkout has other changes: git stash -u", "you")
-        do_branch(s)
-    for path in s.SHARED:  # first: a file that cannot be read stops the step before anything is written
-        file = s.root / path
-        if not file.resolve().is_relative_to(s.root.resolve()):
+    do_branch(s)
+    changes = file_changes(s)
+    for path in changes:  # before anything is written
+        if not (s.root / path).resolve().is_relative_to(s.root.resolve()):
             raise Stop(f"{path} is a link to a file outside the repository. Make it a file", "you")
-        s.shared(path, file.read_text() if file.is_file() else None)
-    for path, template in s.templates().items():
-        if not (s.root / path).exists():
-            write(s.root / path, (TEMPLATES / template).read_text())
-            shutil.copymode(TEMPLATES / template, s.root / path)
-    gone = {n for n, v in s.record["answers"]["schedules"].items() if v is False}
-    for name in gone:
-        (s.root / f".skills/pulsar/constellations/{name}.toml").unlink(missing_ok=True)
-    text = first = (s.root / CONFIG).read_text()
-    gaps, extra = s.config_gaps()
-    for (section, key), value in gaps.items():
-        text = set_toml(text, section, key, value)
-    for key in extra:
-        text = set_toml(text, "checks", key, None)
-    if text != first:
-        have = tomllib.loads(text)
-        if have.get("sandbox", {}).get("verified") and proof_of(s, have) != s.record.get("proof", {}).get("of"):
-            text = set_toml(text, "sandbox", "verified", "")  # what was verified is not what is written now
-        write(s.root / CONFIG, text)
-    for name, schedule in s.record["answers"]["schedules"].items():
-        file = s.root / f".skills/pulsar/constellations/{name}.toml"
-        if schedule is not False and tomllib.loads(file.read_text()).get("schedule", "") != schedule:
-            write(file, set_toml(file.read_text(), "", "schedule", schedule or None))
-    builder = s.root / ".skills/pulsar/agents/builder.md"
-    write(builder, set_front(builder.read_text(), "method", s.record["answers"]["method"]))
-    for path in s.SHARED:  # last: from the settings on, the guard is on
-        file = s.root / path
-        have = file.read_text() if file.is_file() else None
-        want = s.shared(path, have)
-        if want != have:
-            write(file, want)
+    for path, text in changes.items():
+        new = not (s.root / path).exists()
+        write(s.root / path, text)
+        if new and path in s.templates():
+            shutil.copymode(TEMPLATES / s.templates()[path], s.root / path)
 
 
 def gate_labels(s):
@@ -1273,13 +1084,13 @@ def gate_identity(s):
     wrong = [f"{item}: {detail}" if detail else item for ok, item, detail in P.app_checks(s.repo, s.url) if not ok]
     if wrong:
         raise Stop("; ".join(wrong) + ". Then run: pulsar app", "you")
-    if not s.installed() and ("identity", "github_app") in s.config_gaps()[0]:
+    if not s.installed() and ("identity", "github_app") in s.config_gaps(s.config()):
         raise Stop("config.toml does not name the app yet. Run: pulsar setup apply")
     return P.app_identity(s.repo)["login"]
 
 
 def do_identity(s):
-    if s.record["answers"]["identity"] == "app" and P.app_by_program():
+    if P.app_by_program():
         P.make_app(s.repo, s.url)
     if P.has_app(s.repo) and not s.installed():
         do_files(s)  # config.toml names the app
@@ -1293,37 +1104,41 @@ def proof_of(s, config):
 
 
 def gate_verify(s):
-    proof = s.record.get("proof", {})
-    if proof.get("of") != proof_of(s, s.config()):
+    proof, config = s.record.get("proof", {}), s.config()
+    if proof.get("of") != proof_of(s, config) or not config.get("sandbox", {}).get("verified"):
         raise Stop("the checks and the login did not run in a session yet, or the settings changed since")
     return f"checks and login passed in a session on {proof['on']}, {proof['minutes']} min"
 
 
 def do_verify(s):
+    """Reached only when every gate before it passes: the one place that writes the date."""
     before = proof_of(s, s.config())
-    folder, place = None, s.root
-    try:
-        if s.installed() or s.branch() != BRANCH:  # what will run, not what the person has open
-            folder = tempfile.mkdtemp(prefix="pulsar-setup-")
+    with tempfile.TemporaryDirectory(prefix="pulsar-setup-") as folder:
+        place = s.root
+        if s.installed():  # what will run, not what the person has open
             place = Path(folder) / "copy"
-            source, ref = (s.base, f"origin/{s.default()}") if s.installed() else (s.root, f"refs/heads/{BRANCH}")
-            sha = s.git("rev-parse", ref, cwd=source).stdout.strip()
-            for step in (("clone", "-q", "--no-checkout", str(source), str(place)), ("-C", str(place), "checkout", "-q", "--detach", sha),
-                         ("-C", str(place), "remote", "set-url", "origin", s.url)):
-                done = s.git(*step)
-                if done.returncode != 0:
-                    raise Stop(f"git could not make a copy to verify: {last_line(done)}")
+            made = s.git("worktree", "add", "-q", "--detach", str(place), f"origin/{s.default()}", cwd=s.base)
+            if made.returncode != 0:
+                raise Stop(f"git could not make a copy to verify: {last_line(made)}")
+        else:
+            do_branch(s)
         print("      the checks and the login run in real sessions now; this takes as long as the checks take", file=sys.stderr, flush=True)
         done = run(P.INSTALLED, "verify", place)
-    finally:
-        if folder:
-            shutil.rmtree(folder, ignore_errors=True)
+    s.git("worktree", "prune", cwd=s.fetch())
     if done.returncode != 0:
         said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
         fails = [line for line in said if line.startswith("FAIL")] or said[-6:]
         raise Stop("`pulsar verify` failed:\n" + "\n".join(fails[:12]))
     took = re.search(r"check_minutes = (\d+)", done.stdout)
-    s.save(proof={"of": before, "on": dt.date.today().isoformat(), "minutes": int(took.group(1)) if took else 0})
+    minutes, today = int(took.group(1)) if took else 0, dt.date.today().isoformat()
+    if not s.installed():
+        for agent, limits in limits_for(minutes, s.record["answers"]["ci"]["runs_checks"]).items():
+            file = s.root / f".skills/pulsar/agents/{agent}.md"
+            for key, value in limits.items():
+                write(file, set_front(file.read_text(), key, value))
+        text = set_toml((s.root / CONFIG).read_text(), "ci", "check_minutes", minutes)
+        write(s.root / CONFIG, set_toml(text, "sandbox", "verified", today))
+    s.save(proof={"of": before, "on": today, "minutes": minutes})
 
 
 def limits_for(minutes, ci_runs):
@@ -1334,41 +1149,12 @@ def limits_for(minutes, ci_runs):
             "reviewer": {"max_minutes": 60 if ci_runs else 30 + 2 * minutes}}
 
 
-def gate_verified(s):
-    config = s.config()
-    if not config.get("sandbox", {}).get("verified"):
-        raise Stop("`[sandbox] verified` is empty")
-    return config["sandbox"]["verified"]
+def uncommitted(s):
+    changed = s.branch() == BRANCH and s.git("status", "--porcelain", "-uall", "--", *s.managed()).stdout.strip()
+    return changed or [p for p in s.managed() if s.on_branch(p) is None]
 
 
-def do_verified(s):
-    """Reached only when every gate before it passes: the one place that writes the date."""
-    if s.installed():
-        return
-    do_branch(s)
-    proof = s.record["proof"]
-    for agent, limits in limits_for(proof["minutes"], s.record["answers"]["ci"]["runs_checks"]).items():
-        file = s.root / f".skills/pulsar/agents/{agent}.md"
-        text = file.read_text()
-        for key, value in limits.items():
-            text = set_front(text, key, value)
-        write(file, text)
-    text = set_toml((s.root / CONFIG).read_text(), "ci", "check_minutes", proof["minutes"])
-    write(s.root / CONFIG, set_toml(text, "sandbox", "verified", proof["on"]))
-
-
-def gate_commit(s):
-    if s.installed():
-        return "on the default branch"
-    if s.branch() == BRANCH and s.git("status", "--porcelain", "-uall", "--", *s.managed()).stdout.strip():
-        raise Stop("pulsar's files are not committed")
-    missing = [p for p in s.managed() if s.on_branch(p) is None] + s.left_out()
-    if missing:
-        raise Stop(f"not committed: {', '.join(missing[:3])}")
-    return s.git("log", "-1", "--format=%h", f"refs/heads/{BRANCH}").stdout.strip()
-
-
-def do_commit(s):
+def commit(s):
     do_branch(s)
     ignored = s.git("check-ignore", *s.managed()).stdout.split()
     if ignored:
@@ -1378,9 +1164,8 @@ def do_commit(s):
         old = before.stdout if before.returncode == 0 else None
         if (s.root / path).read_text() != s.shared(path, old):
             raise Stop(f"{path} has a change that is not pulsar's. Commit that change on your own branch first", "you")
-    paths = [*s.managed(), *s.left_out()]
-    s.git("add", "-A", "--", *paths)
-    done = s.git("commit", "-q", "-m", "Set up pulsar", "--", *paths)
+    s.git("add", "-A", "--", *s.managed())
+    done = s.git("commit", "-q", "-m", "Set up pulsar", "--", *s.managed())
     if done.returncode != 0:
         raise Stop(f"git could not commit: {last_line(done)}")
 
@@ -1389,18 +1174,9 @@ def remote_sha(s, branch):
     return (s.git("ls-remote", "origin", f"refs/heads/{branch}").stdout.split() or [""])[0]
 
 
-def gate_push(s):
-    if s.installed():
-        return "on the default branch"
-    if remote_sha(s, BRANCH) != s.git("rev-parse", f"refs/heads/{BRANCH}").stdout.strip():
-        raise Stop(f"`{BRANCH}` is not on GitHub as it is here")
-    return f"origin/{BRANCH}"
-
-
-def do_push(s):
-    done = s.git("push", "-q", "origin", f"refs/heads/{BRANCH}:refs/heads/{BRANCH}")
-    if done.returncode != 0:
-        raise Stop(f"git could not push `{BRANCH}`: {last_line(done)}")
+def on_github(s):
+    """Whether the branch of the setup is on GitHub as it is here."""
+    return remote_sha(s, BRANCH) == s.git("rev-parse", f"refs/heads/{BRANCH}").stdout.strip()
 
 
 def setup_pull(s):
@@ -1410,6 +1186,10 @@ def setup_pull(s):
 def gate_pr(s):
     if s.installed():
         return "merged"
+    if uncommitted(s):
+        raise Stop("pulsar's files are not committed")
+    if not on_github(s):
+        raise Stop(f"`{BRANCH}` is not on GitHub as it is here")
     pull = setup_pull(s)
     if not pull:
         raise Stop("no pull request is open")
@@ -1417,6 +1197,14 @@ def gate_pr(s):
 
 
 def do_pr(s):
+    if uncommitted(s):
+        commit(s)
+    if not on_github(s):
+        done = s.git("push", "-q", "origin", f"refs/heads/{BRANCH}:refs/heads/{BRANCH}")
+        if done.returncode != 0:
+            raise Stop(f"git could not push `{BRANCH}`: {last_line(done)}")
+    if setup_pull(s):
+        return
     last = next(iter(s.api(f"pulls?state=closed&head={s.owner}:{BRANCH}&base={s.default()}") or []), None)
     if last and not last.get("merged_at"):
         raise Stop(f"you closed the pull request {last.get('html_url', '')}. Open it again there to go on", "you")
@@ -1468,63 +1256,53 @@ def do_collection(s):
         raise Stop(problem)
 
 
-def protections(s):
-    """Branch -> (the app that must post the review, administrators too)."""
-    out = {s.default(): (-1, True)}
-    if P.has_app(s.repo):
-        out[P.COLLECT] = (P.app_identity(s.repo)["id"], False)
+def protections(s, app=None):
+    """(branch, its protection as it is, as it must be) for each branch that pulsar holds. `app` must post the
+    review on the agents' branches: administrators stay free there, because the runner writes as the owner."""
+    sources = {s.default(): -1}
+    app = app or P.has_app(s.repo) and P.app_identity(s.repo)["id"]
+    if app:
+        named = {r["target"] for r in P.all_routines(s.repo) if P.collection(r.get("target") or "")}
+        sources.update({branch: app for branch in sorted({P.COLLECT} | named)})
+    out = []
+    for branch, source in sources.items():
+        now = s.protection(branch)
+        out.append((branch, protection_body(now), protection_body(now, source, admins=source == -1)))
     return out
 
 
-def protection_gap(now, source, admins):
-    checks = (now or {}).get("required_status_checks") or {}
-    found = [c for c in checks.get("checks") or [{"context": c} for c in checks.get("contexts", [])] if c.get("context") == P.REVIEW]
-    if not now:
-        return "has no protection"
-    if not found:
-        return f"does not require {P.REVIEW}"
-    given = -1 if found[0].get("app_id") is None else found[0]["app_id"]
-    if given != source:
-        return f"takes {P.REVIEW} from " + ("any app" if given == -1 else f"app {given}") + ", not from " + ("any" if source == -1 else f"app {source}")
-    if now.get("required_pull_request_reviews") is None:
-        return "takes changes without a pull request"
-    if admins and not (now.get("enforce_admins") or {}).get("enabled"):
-        return "does not bind administrators"
-    return ""
-
-
 def gate_protect(s):
-    for branch, (source, admins) in protections(s).items():
-        try:
-            gap = protection_gap(s.protection(branch), source, admins)
-        except NoPlan as none:
-            from pulsar_core import desk
-            if desk.sessions_write(s.repo, s.url) is False:
-                return "pulsar's lock: no session can write code on GitHub, and GitHub has no protection for this repository"
-            raise none
-        if gap:
-            raise Stop(f"{branch} {gap}")
-    return ", ".join(protections(s))
+    try:
+        found = protections(s)
+    except NoPlan as none:
+        from pulsar_core import desk
+        if desk.sessions_write(s.repo, s.url) is False:
+            return "pulsar's lock: no session can write code on GitHub, and GitHub has no protection for this repository"
+        raise none
+    for branch, now, then in found:
+        if not any(now.values()):
+            raise Stop(f"{branch} has no protection")
+        if now != then:
+            raise Stop(f"{branch} is not protected as pulsar needs: {', '.join(k for k in then if now[k] != then[k])}")
+    return ", ".join(branch for branch, _, _ in found)
 
 
 def do_protect(s):
-    agreed = s.record["grants"]["protect"]
-    for branch, (source, admins) in protections(s).items():
-        now = s.protection(branch)
-        if not protection_gap(now, source, admins):
+    agreed = s.record.get("protect") or {}
+    seen = {branch: digest(then) for branch, _, then in protections(s, AN_APP)}  # as the plan showed it, before the app had an id
+    for branch, now, then in protections(s):
+        if now == then:
             continue
-        shown = protection_body(now, source if source == -1 else "<the agents' app>", admins)
-        if agreed.get(branch) != digest(shown):
+        if agreed.get(branch) != seen[branch]:
             raise Stop(f"the protection of {branch} is not what you saw when you said yes. Run `pulsar setup plan` again", "you")
-        s.api(f"branches/{branch}/protection", "PUT", protection_body(now, source, admins))
+        s.api(f"branches/{branch}/protection", "PUT", then)
 
 
 def gate_timers(s):
     if not s.record.get("ready"):
         raise Stop("the setup is not marked as finished")
     have = {r["constellation"] for r in P.all_routines(s.repo) if r.get("constellation")}
-    names = P.sh("git", "ls-tree", "--name-only", f"origin/{s.default()}", ".skills/pulsar/constellations/", cwd=s.fetch()).splitlines()
-    missing = [Path(n).stem for n in names if n.endswith(".toml") and Path(n).stem not in have]
+    missing = [name for name in s.constellations() if name not in have]
     missing += [r["id"] for r in P.all_routines(s.repo) if r.get("constellation") and r.get("schedule")
                 and not P.connectors.timer().has(r["id"])]
     if missing:
@@ -1548,87 +1326,78 @@ def gate_health(s):
     return "`pulsar doctor` finds no fault"
 
 
-# name, check, what makes it so, the action it needs in --allow, the gates it needs ("*": all before it)
+# name, check, what makes it so, the gates it needs ("*": all before it)
 GATES = (
-    ("tools", gate_tools, do_tools, "", ()),
-    ("github", gate_github, do_github, "", ()),
-    ("sandbox", gate_sandbox, do_sandbox, "", ("tools",)),
-    ("runner", gate_runner, do_runner, "", ()),
-    ("account", gate_account, do_account, "", ()),
-    ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), "", ()),
-    ("branch", gate_branch, do_branch, "", ("github",)),
-    ("files", gate_files, do_files, "", ("branch",)),
-    ("labels", gate_labels, do_labels, "labels", ("github",)),
-    ("identity", gate_identity, do_identity, "", ("files",)),
-    ("verify", gate_verify, do_verify, "", ("tools", "sandbox", "runner", "account", "files", "identity")),
-    ("verified", gate_verified, do_verified, "", "*"),
-    ("commit", gate_commit, do_commit, "", "*"),
-    ("push", gate_push, do_push, "push", "*"),
-    ("pull request", gate_pr, do_pr, "pr", "*"),
-    ("merge", gate_merged, do_merged, "", "*"),
-    ("collection", gate_collection, do_collection, "push", "*"),
-    ("protection", gate_protect, do_protect, "protect", "*"),
-    ("timers", gate_timers, do_timers, "", "*"),
-    ("health", gate_health, None, "", "*"),
+    ("tools", gate_tools, None, ()),
+    ("github", gate_github, None, ()),
+    ("sandbox", gate_sandbox, None, ("tools",)),
+    ("runner", gate_runner, do_runner, ()),
+    ("account", gate_account, do_account, ("tools",)),
+    ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), ()),
+    ("branch", gate_branch, do_branch, ("github",)),
+    ("files", gate_files, do_files, ("branch",)),
+    ("labels", gate_labels, do_labels, ("github",)),
+    ("identity", gate_identity, do_identity, ("files",)),
+    ("verify", gate_verify, do_verify, "*"),
+    ("pull request", gate_pr, do_pr, "*"),
+    ("merge", gate_merged, do_merged, "*"),
+    ("collection", gate_collection, do_collection, "*"),
+    ("protection", gate_protect, do_protect, "*"),
+    ("timers", gate_timers, do_timers, "*"),
+    ("health", gate_health, None, "*"),
 )
 
 
+def measure(step, s):
+    """(state, detail, the Stop) of a check or an action: pass, you, or FAIL."""
+    try:
+        return "pass", step(s) or "", None
+    except Stop as stop:
+        return stop.who, str(stop), stop
+    except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
+        return "FAIL", first_line(error), None
+    except SystemExit as stop:  # a helper of the runner that stops the program
+        return "FAIL", str(stop.code).removeprefix("pulsar: "), None
+
+
+def settle(s, check, do, change):
+    """Check. With `change`, offer the person's command, or do what is missing, each once, and check again."""
+    offered = []
+    while True:
+        state, detail, stop = measure(check, s)
+        if stop and change:
+            if stop.command not in offered and offer(stop):
+                offered.append(stop.command)
+                continue
+            if do:
+                action, do = do, None
+                now, why, _ = measure(action, s)
+                if now != "pass":
+                    return now, why
+                continue
+        return "todo" if stop and state == "FAIL" and do else state, detail
+
+
 def walk(s, change):
-    """Go through the gates. With `change`, do what is missing. Returns one result for each."""
-    results, passed, before = [], set(), []
-    for name, check, do, action, needs in GATES:
-        needs = tuple(before) if needs == "*" else needs
-        before.append(name)
-        waits = [n for n in needs if n not in passed]
-        if waits:
-            results.append({"gate": name, "state": "wait", "detail": f"after {waits[0]}"})
-            continue
-        def measure():
-            try:
-                return "pass", check(s)
-            except Stop as stop:
-                return ("you" if stop.who == "you" else "todo" if do else "FAIL"), str(stop)
-            except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
-                return "FAIL", f"could not be measured: {(str(error).splitlines() or [type(error).__name__])[0][:200]}"
-            except SystemExit as stop:  # a helper of the runner that stops the program
-                return "FAIL", str(stop.code).removeprefix("pulsar: ")
-        state, detail = measure()
-        if state in ("todo", "you") and do and change:
-            try:
-                if action:
-                    s.allowed(action)
-                do(s)
-                state, detail = measure()
-                state = "FAIL" if state == "todo" else state
-            except Stop as stop:
-                state, detail = stop.who, str(stop)
-            except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
-                state, detail = "FAIL", (str(error).splitlines() or [type(error).__name__])[0][:300]
-            except SystemExit as stop:
-                state, detail = "FAIL", str(stop.code).removeprefix("pulsar: ")
-        if state == "pass":
-            passed.add(name)
-        results.append({"gate": name, "state": state, "detail": detail or ""})
-        if change:
-            show(results[-1])
-    return results
+    """Go through the gates, and show each. Returns the state of each."""
+    states = {}
+    for name, check, do, needs in GATES:
+        waits = [gate for gate, state in states.items() if state != "pass" and (needs == "*" or gate in needs)]
+        states[name], detail = ("wait", f"after {waits[0]}") if waits else settle(s, check, do, change)
+        if not waits or not change:
+            print(f"{states[name]:5} {name}" + (f": {detail}" if detail else ""), flush=True)
+    return states
 
 
-def show(result):
-    print(f"{result['state']:5} {result['gate']}" + (f": {result['detail']}" if result["detail"] else ""), flush=True)
-
-
-def finish(results):
+def finish(states):
     """The last lines, and the exit code: 0 all pass, 3 the person's turn, 1 a fault."""
-    left = [r for r in results if r["state"] != "pass"]
-    if not left:
+    passed = [*states.values()].count("pass")
+    if passed == len(states):
         print("\nAll gates pass. The agents start at their next scheduled time.")
         return 0
-    yours = [r for r in left if r["state"] == "you"]
-    print(f"\n{len(results) - len(left)} of {len(results)} gates pass. "
-          + ("Waiting for you: " + ", ".join(r["gate"] for r in yours) + ". " if yours else "")
-          + "Go on with: pulsar setup apply")
-    return 1 if any(r["state"] == "FAIL" for r in left) else 3
+    yours = ", ".join(gate for gate, state in states.items() if state == "you")
+    print(f"\n{passed} of {len(states)} gates pass. " + (f"Waiting for you: {yours}. " if yours else "") + "Go on with: pulsar setup apply")
+    return 1 if "FAIL" in states.values() else 3
 
 
 def last_steps(s):
@@ -1655,21 +1424,16 @@ def main(runner, argv):
     P = runner
     parser = argparse.ArgumentParser(prog="pulsar setup", description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", nargs="?", default="", choices=["", "facts", "plan", "apply", "status"])
+    parser.add_argument("step", nargs="?", default="", choices=["", "plan", "apply", "status"])
     parser.add_argument("--path", default=".")
     parser.add_argument("--answers", default="", help="plan: a JSON file with what differs from the proposal")
     parser.add_argument("--plan", default="", help="apply: the number of the plan the person saw")
-    parser.add_argument("--allow", default="", help=f"apply: what may reach GitHub, of {','.join(ACTIONS)}")
-    parser.add_argument("--json", action="store_true", help="status: for a program")
     args = parser.parse_args(argv)
     if os.environ.get("PULSAR_CAN"):
         P.die("`pulsar setup` is the owner's; an agent session does not run it")
     if not args.step:
         prepare()
     s = Setup(args.path)
-    if args.step == "facts":
-        print(json.dumps(s.facts(), indent=1))
-        return 0
     if args.step == "plan":
         given = {}
         if args.answers:
@@ -1678,18 +1442,12 @@ def main(runner, argv):
             except (OSError, ValueError) as error:
                 P.die(f"{args.answers} cannot be read as JSON: {error}")
         number, text = s.plan(given)
-        print(f"{text}\n\nTo start: pulsar setup apply --plan {number} --allow {','.join(ACTIONS)}")
+        print(f"{text}\n\nTo start: pulsar setup apply --plan {number}")
         return 0
     if args.step == "status":
         if not s.record.get("answers"):
             P.die("no setup was started here: run `pulsar setup plan`")
-        results = walk(s, change=False)
-        if args.json:
-            print(json.dumps(results, indent=1))
-            return 0 if all(r["state"] == "pass" for r in results) else 1
-        for result in results:
-            show(result)
-        return finish(results)
+        return finish(walk(s, change=False))
     s.folder.mkdir(parents=True, exist_ok=True)
     with open(s.folder / f"{s.repo}.lock", "w") as lock:
         try:
@@ -1697,18 +1455,12 @@ def main(runner, argv):
         except OSError:
             P.die("another `pulsar setup` runs for this repository now")
         if args.step == "apply" and args.plan:
-            allow = [a for a in args.allow.split(",") if a]
-            unknown = [a for a in allow if a not in ACTIONS]
-            if unknown:
-                P.die(f"--allow does not know {unknown[0]}: use {', '.join(ACTIONS)}")
-            s.accept(args.plan, allow)
-        elif args.allow:
-            P.die("--allow needs --plan: the yes is for one plan")
+            s.accept(args.plan)
         elif not s.record.get("accepted"):
             if args.step == "apply" or P.in_agent_session() or not sys.stdin.isatty():
                 P.die("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command")
             number, _ = s.plan({})
-            s.accept(number, list(ACTIONS))
+            s.accept(number)
         s.first_commit()
         s.refuse_old()
         code = finish(walk(s, change=True))
