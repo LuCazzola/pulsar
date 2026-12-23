@@ -81,7 +81,9 @@ export async function connect(token, first) {
     async media(place, name) {
       const r = await call(file(`${place}/media/${name}`) + '?ref=main', {raw: true});
       if (!r.ok) throw new Problem('missing');
-      return r.blob();
+      const bytes = await r.arrayBuffer(), is = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+      if (is !== name.split('.')[0]) throw new Problem('missing');  // somebody put another picture under this name
+      return new Blob([bytes]);
     },
     // One new file in one commit. The same request can be sent again: its name is its id, and the computer runs an id once.
     async send(place, body, last) {

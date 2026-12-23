@@ -346,9 +346,7 @@ def take(repo, work, by):
                 continue
             for name, content in data.items():
                 if not (store(repo) / name).exists():
-                    part = store(repo) / (name + ".new")
-                    part.write_bytes(content)
-                    part.replace(store(repo) / name)
+                    core.write_whole(store(repo) / name, content)
             before = items.pop(id_of(item), {})
             items[id_of(item)] = {**item, "at": before.get("at") or time.time(), "by": by, "asked": asked or before.get("asked", False)}
             taken += 1

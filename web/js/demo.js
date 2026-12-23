@@ -99,7 +99,8 @@ function apply(s, b) {
 }
 function think(t) {
   if (t.count < STEPS.length) Object.assign(t, {status: 'asking', ask: {id: '', url: '', asked: ago(0), head: '', ...STEPS[t.count]}, count: t.count + 1});
-  else Object.assign(t, {status: 'draft', count: t.count + 1, ask: null, draft: {short: t.wish.slice(0, 60), plain: 'Your wish, in one sentence.', done_when: ['You see it work on your phone.', 'It works without a connection.'], due: day(60), tasks: 6}});
+  else Object.assign(t, {status: 'draft', count: t.count + 1, ask: null, draft: {short: t.wish.slice(0, 60), plain: 'Your wish, in one sentence.', done_when: ['You see it work on your phone.', 'It works without a connection.'], due: day(60), tasks: 2, title: t.wish.slice(0, 60), outcome: 'You can do what you asked for.',
+    parts: [{name: 'In scope', lines: ['The screen that you described', 'The same without a connection']}, {name: 'Decisions', lines: ['No account, because one person uses it']}]}});
 }
 
 export async function connect(kind) {

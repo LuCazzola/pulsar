@@ -11,8 +11,9 @@ const FAST = 5e3, SLOW = 20e3, LOOK = 10 * 60e3, SENT = 300;
 const params = new URLSearchParams(location.search), root = document.getElementById('page');
 // What one sign-in brings. `sealed`: what the QR code held. `fresh`: a sign-in that has no password yet. `key`: from the password, for what this device keeps.
 // `places`: the folders of each project, one for each computer. `parts`: what each of them said last. `answered`: questions that a computer took your answer to; another one may still show them.
+// `mine`: the computers of each project that this device takes the state from. `refused`: those that the person said no to. `newcomers`: those it did not hear of yet.
 // `merging`: pull requests that the person opened to merge. `sent`: the ids of the last requests from this device.
-const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
+const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
 const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null});
@@ -23,7 +24,7 @@ const app = {
 };
 
 // --- What this device keeps, under the password: the chosen project, the requests with no answer yet, and half-written texts.
-const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, sent: app.sent, text: app.ui.text});
+const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, sent: app.sent, mine: app.mine, refused: app.refused, text: app.ui.text});
 
 // --- Drawing.
 let focus = '', queued = false;
@@ -48,7 +49,7 @@ function paint() {
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, !view && space(), view ? views.sky(app, view, act) : views.welcome(app), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
-    h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act),
+    h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act), views.newcomers(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
       views.foot(app, act)));
   const {client, parts} = app;
@@ -73,10 +74,18 @@ async function poll() {
     }
     if (!app.repo) app.phase = 'empty';
     else {
-      const parts = [], faults = [], places = app.places[app.repo];
+      const parts = [], faults = [], all = app.places[app.repo], taken = app.mine[app.repo] ??= all;
+      // Who has the page's token can add a folder too. So a computer counts only after the person's yes; those of the first look count.
+      const places = all.filter(at => taken.includes(at));
+      app.newcomers = await Promise.all(all.filter(at => !places.includes(at) && !app.refused.includes(at)).map(async at => {
+        const known = app.newcomers.find(x => x.at === at);
+        return known ?? {at, name: await client.read(at).then(got => read(got.raw, app.repo).computer, () => '')};
+      }));
+      if (mine !== turn) return;
+      if (!places.length) { app.state = null; app.parts = []; app.phase = 'strangers'; next(SLOW); return draw(); }
       await Promise.all(places.map(async at => {
         const was = app.parts.find(p => p.at === at);
-        try { const got = await client.read(at, was?.etag); parts.push(got ? {at, etag: got.etag, state: read(got.raw)} : was); } catch (e) { faults.push(e); if (was && e.kind !== 'missing' && e.kind !== 'version') parts.push(was); }
+        try { const got = await client.read(at, was?.etag); parts.push(got ? {at, etag: got.etag, state: read(got.raw, app.repo)} : was); } catch (e) { faults.push(e); if (was && e.kind !== 'missing' && e.kind !== 'version') parts.push(was); }
       }));
       if (mine !== turn) return;
       if (faults.some(e => e.kind === 'missing')) app.looked = 0;  // a computer was taken off
@@ -191,6 +200,7 @@ async function unlocked({key, secret}) {
     if (mine !== turn) return;
     app.waiting = (Array.isArray(was.waiting) ? was.waiting : []).filter(p => p?.body?.id && p.repo && typeof p.at === 'string' && typeof p.label === 'string');
     app.merging = Array.isArray(was.merging) ? was.merging : [];
+    app.mine = Object.fromEntries(Object.entries(was.mine ?? {}).filter(([, v]) => Array.isArray(v))); app.refused = Array.isArray(was.refused) ? was.refused : [];
     app.sent = Array.isArray(was.sent) ? was.sent : app.waiting.map(p => p.body.id);
     app.wanted = was.repo; Object.assign(app.ui.text, was.text);
     begin({...secret, client});
@@ -267,10 +277,14 @@ const act = app.act = {
     app.client.opened?.(n); save(); next(FAST);
     setTimeout(() => draw('h2'));  // after the browser has followed the link
   },
+  mine(at, yes) {
+    if (yes) app.mine = {...app.mine, [app.repo]: [...app.mine[app.repo], at]}; else app.refused = [...app.refused, at];
+    app.newcomers = app.newcomers.filter(x => x.at !== at); save(); draw('h2'); poll();
+  },
   // Each computer remembers a "not now" itself.
   later(a) { app.state.computers.forEach(({at}) => ask('answer', {ask: a.id, value: 'no'}, 'Not now', {at, hide: about(a)})); draw('h2'); },
   reopen(a) { app.merging = app.merging.filter(m => m.repo !== app.repo || m.number !== pull(a)); save(); draw('h2'); },
-  repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
+  repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.newcomers = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
   star(key) { act.go('stars'); paint(); const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); },
   undo(one) {  // one tap can be a request to each computer
     take(p => p.phase === 'held' && p.repo === one.repo && slot(p.body) === slot(one.body));
@@ -285,7 +299,7 @@ const act = app.act = {
   },
   answer(a, value, label) {
     app.ui.write = app.ui.pick = null; delete app.ui.text[a.id];
-    ask('answer', {ask: a.id, value}, `Your answer: ${cut(label, 60)}`, {now: true, hide: about(a)});
+    ask('answer', {ask: a.id, value}, `Your answer: ${cut(label, 60)}`, {at: a.at, now: true, hide: about(a)});
     draw('h2');
   },
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label, {at: c.at}),

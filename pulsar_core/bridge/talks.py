@@ -107,6 +107,9 @@ def work_of(repo, talk):
     return state.folder(repo) / "talks" / talk / "work"
 
 
+PARTS = (("in_scope", "In scope"), ("out_of_scope", "Out of scope"), ("decisions", "Decisions"), ("limits", "Limits"))
+
+
 def shown(repo):
     """The talks as state.json carries them."""
     out = []
@@ -115,7 +118,8 @@ def shown(repo):
         out.append({"id": t["id"], "about": t["about"], "wish": t["wish"], "status": t["status"], "count": t["count"],
                     "ask": t.get("ask") if t["status"] == "asking" else None,
                     "draft": {"short": draft["short"], "plain": draft["plain"], "done_when": [plain_text(d) for d in draft["done_when"]], "due": draft["due"],
-                              "tasks": len(draft["in_scope"])} if draft else None,
+                              "tasks": len(draft["in_scope"]), "title": draft["title"], "outcome": plain_text(draft["outcome"]),
+                              "parts": [{"name": head, "lines": [plain_text(line) for line in draft[key]]} for key, head in PARTS if draft[key]]} if draft else None,
                     "why": t.get("why", "")})
     return out
 
@@ -177,7 +181,7 @@ def create(repo, base, talk):
 
 def milestone_file(draft):
     parts = [f"# {draft['title']}", f"Short: {draft['short']}", f"Plain: {draft['plain']}", f"Due: {draft['due'] or 'none'}", "", draft["outcome"]]
-    for key, head in (("done_when", "Done when"), ("in_scope", "In scope"), ("out_of_scope", "Out of scope"), ("decisions", "Decisions"), ("limits", "Limits")):
+    for key, head in (("done_when", "Done when"), *PARTS):
         if draft[key]:
             parts += ["", f"## {head}", *[f"- {item}" for item in draft[key]]]
     return "\n".join(parts) + "\n"
@@ -252,8 +256,9 @@ def refusal(call, work):
     asked, pattern = call["paths"] or [str(cwd)], call["pattern"]
     if pattern.startswith(("/", "~")) or ".." in pattern.split("/"):
         return "stay in your copy of the repository."
-    if any(not (cwd / Path(name).expanduser()).resolve().is_relative_to(own) for name in asked):
-        return "stay in your copy of the repository."
+    for target in ((cwd / Path(name).expanduser()).resolve() for name in asked):
+        if not target.is_relative_to(own) or core.context_link(target, own):
+            return "stay in your copy of the repository."
     return None
 
 
@@ -291,16 +296,23 @@ def first_words(repo, t, base):
 def prepare(repo, url, t, github):
     """A copy of the default branch for the talk: no login in it, and GitHub's data in a file."""
     work = work_of(repo, t["id"])
+    base = core.base_clone(repo, url)
+    from .. import consent
+    wrong = consent.check(repo, base)
+    if wrong:  # as for a run: this session starts the coding agent in the repository, with its account
+        raise No(line_of(wrong, 300))
     if not work.is_dir():
-        base = core.STATE / "repos" / repo / "base"
-        core.base_clone(repo, url)
         # The clone's own branches stay where they were when it was made: only `origin/` follows GitHub.
         core.sh("git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(base), str(work))
         core.sh("git", "fetch", "--quiet", "origin", f"refs/remotes/origin/{core.default_branch(base)}", cwd=work)
-        core.sh("git", "checkout", "--quiet", "--detach", "FETCH_HEAD", cwd=work)
+        core.sh("git", "checkout", "--quiet", "--detach", consent.kept(repo)["commit"], cwd=work)
         shutil.rmtree(work / ".git")  # the files are enough, and a search would list its objects
-    (work / NOTES).mkdir(exist_ok=True)
-    (work / NOTES / "github.json").write_text(facts(repo, github))
+    if core.context_link(work.resolve(), work.resolve()):
+        raise No("The repository has a file of instructions that is a link to a place outside it. Put a plain file there.")
+    # The repository can have this name too, also as a link to a place on this computer: it is made new each time.
+    notes = work / NOTES
+    core.new_folder(notes)
+    core.write_whole(notes / "github.json", facts(repo, github), inside=work)
     return work
 
 

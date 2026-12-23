@@ -11,7 +11,7 @@ import time
 
 from .. import locks
 from . import core, folder, inbox, load, save, show, signin, site, state, talks, trouble, utc
-from .plain import why_of
+from .plain import plain_text, why_of
 from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, page_on, page_setup, setup_file
 
 ALIVE_SECONDS = 8 * 60       # state.json is written again after this time, changed or not: the page shows the last sign of life
@@ -69,6 +69,11 @@ def computers_in(box, blob):
         return [c for c in json.loads(box.read(blob))["computers"] if isinstance(c, dict)] if blob else []
     except (ValueError, KeyError, TypeError):
         return []
+
+
+def blob_of(data):
+    """The name that git gives to this content."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def digest(data):
@@ -146,15 +151,16 @@ class Look:
         fresh = {}
         if asked:
             head = self.box.fetch()
-            files = self.box.files(head)
+            files = self.box.files(head, self.blobs())
             for repo in repos:
                 place = place_of(url_of(repo))
+                self.tell_odd(repo, files)
                 if self.strange(files, place):
                     self.tell_strange(repo)
                     self.memory.get("marks", {}).pop(repo, None)  # so it is written again now
                 if any(p.startswith(f"{place}/requests/") for p in files):
                     with self.apart(repo, "requests", f"Your requests for {full_of(url_of(repo))} wait"):
-                        policy = core.policy_of(core.base_clone(repo, url_of(repo)))
+                        policy = state.trust_of(repo, core.base_clone(repo, url_of(repo)))
                         gone, fresh[repo] = inbox.handle(self.box, repo, place, head, files, policy)
                         self.memory.setdefault("delete", []).extend(gone)
                         self.keep()
@@ -206,7 +212,28 @@ class Look:
         """Whether the state.json there is not the one that this computer wrote. The page's token may write in this
         repository, so who has it can change what the person reads."""
         known = self.ours().get(place)
-        return bool(files and known) and files.get(f"{place}/state.json") not in known
+        pictures = self.memory.get("pictures", {})
+        return bool(files and known) and (files.get(f"{place}/state.json") not in known or any(
+            files[p] != pictures[p] for p in files if p.startswith(f"{place}/media/") and p in pictures))
+
+    def blobs(self):
+        """Every blob of `ours`: one of them in the repository says that it is pulsar's."""
+        return {blob for blobs in self.memory.get("blobs", {}).values() for blob in blobs}
+
+    def tell_odd(self, repo, files):
+        """What stands in the state repository and is not from pulsar, or from a computer that was not there before."""
+        odd = self.box.odd
+        trouble.note(repo, "odd", f"{self.box.full} holds {len(odd)} file{'s' * (len(odd) > 1)} that pulsar did not write, such as `{plain_text(odd[0])[:60]}`. "
+                     "Pulsar leaves them alone. If you did not put them there, delete the tokens of the page on GitHub: " + signin.TOKENS if odd else "")
+        owner, name = full_of(url_of(repo)).split("/")
+        there = sorted({m[0] for p in files if (m := re.match(rf"{re.escape(owner)}\.[0-9a-f]{{32}}/{re.escape(name)}(?=/)", p))})
+        before = self.memory.setdefault("places", {}).get(repo)
+        new = [p for p in there if before is not None and p not in before and p != place_of(url_of(repo))]
+        if new:
+            names = [plain_text(str(c.get("name") or ""))[:40] for p in new for c in computers_in(self.box, files.get(f"{p}/state.json"))]
+            trouble.note(repo, "computer", f"A computer that was not there before writes to this page{': ' + ', '.join(names[:3]) if any(names) else ''}. If it is not yours, "
+                         f"delete the tokens of the page on GitHub: {signin.TOKENS}", 1)
+        self.memory["places"][repo] = sorted({*(before or []), *there})
 
     def tell_strange(self, repo):
         trouble.note(repo, "strange", "Somebody else changed what this page showed, and this computer wrote it again. If it was not you, "
@@ -220,15 +247,23 @@ class Look:
                 old |= {path for path in files if path.startswith(f"{full}/")}
         return old
 
+    def picture(self, path, here):
+        """The blob of a picture. Its name is the hash of what it holds, so the blob never changes."""
+        known = self.memory.setdefault("pictures", {})
+        if path not in known:
+            known[path] = blob_of(here.read_bytes())
+        return known[path]
+
     def new_files(self, files, media):
-        """({path: bytes} of the pictures that the state names and the repository lacks, whether more are left)."""
+        """({path: bytes} of the pictures that the state names and the repository lacks or holds changed, whether more are left)."""
         new, room = {}, SEND_BYTES
         for path, here in ((p, h) for named in media.values() for p, h in sorted(named.items())):
-            if path in files or not here.is_file():
+            if not here.is_file() or path in files and files[path] == self.picture(path, here):
                 continue
             if new and here.stat().st_size > room:
                 return new, True
             new[path] = here.read_bytes()
+            self.picture(path, here)
             room -= len(new[path])
         return new, False
 
@@ -269,7 +304,7 @@ class Look:
         self.keep()
         for _ in range(6):
             head = self.box.fetch()
-            files = self.box.files(head)
+            files = self.box.files(head, self.blobs())
             for repo in repos:
                 place = place_of(url_of(repo))
                 if self.strange(files, place):  # changed since the look began
@@ -291,6 +326,8 @@ class Look:
             raise BoxError("the state repository moves all the time: the next look writes")
         self.waits(self.left(repos, files))
         # `more`: the rest of the pictures goes with the next look, at once.
+        named = {path for of_place in media.values() for path in of_place}
+        self.memory["pictures"] = {p: blob for p, blob in self.memory.get("pictures", {}).items() if p in named or not p.startswith(tuple(f"{place}/" for place in media))}
         self.memory.update(head=commit, blobs_at=commit, written=time.time(), marks=marks, delete=[], more=left,
                            blobs={**known, **{place: [blob] for place, blob in sent.items()}})
         self.keep()
@@ -387,9 +424,9 @@ def release(box, place):
     try:
         for _ in range(6):
             head = box.fetch()
-            files = box.files(head)
-            old = {path: None for path in files if path.startswith(f"{place}/")}
             look = Look(box)
+            files = box.files(head, look.blobs())
+            old = {path: None for path in files if path.startswith(f"{place}/")}
             if look.memory.get("blobs", {}).pop(place, None):  # it is gone by our own hand
                 look.keep()
             try:

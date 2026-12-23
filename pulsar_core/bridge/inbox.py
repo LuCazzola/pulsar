@@ -328,6 +328,8 @@ class Actions:
         human = state.labels_at(base)["ready-for-human"]
         if issue.get("state") != "open" or human not in [label["name"] for label in issue.get("labels", [])]:
             raise No(f"#{n} does not wait for an answer any more.")
+        if core.changed_by(lambda *a: core.gh(base, *a), issue, self.policy)[0]:
+            raise No(f"Somebody who is not trusted changed #{n}. Read it on GitHub.")
         if not asks.waiting_ask(issue, core.comments_of(base, n), self.policy):
             raise No(f"#{n} has an answer already.")
         asks.post_answer(base, n, given["value"].strip(), self.login, self.policy)

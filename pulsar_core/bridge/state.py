@@ -21,6 +21,16 @@ def config_at(base):
         return {}
 
 
+def trust_of(repo, base):
+    """Who is trusted, as the settings say that somebody accepted on this computer: a merge that names a new person in
+    `[trust]` gives the page's buttons to nobody before that."""
+    from .. import consent
+    config, accepted = config_at(base), consent.kept(repo)
+    if accepted:
+        config = {**config, "trust": consent.config(base, accepted["commit"]).get("trust", {})}
+    return core.policy_of(base, config)
+
+
 def labels_at(base):
     """State -> label as the default branch has it now; the cache clone's own files can be old."""
     return core.labels_of(core.read_at_default(base, ".skills/azimuth/azimuth.toml"))
@@ -83,9 +93,11 @@ def merge_ask(base, listed, declined, policy):
         context.append("New: " + ". ".join(shown or [cut(names.pop(0), 300)]) + "." + (f" And {len(names)} more." if names else ""))
     context.append("All checks of this commit passed on GitHub." if checks == "success" else "No check ran on this commit on GitHub.")
     context += filter(None, [look_yourself(base, main, sha)])
-    why = core.vouch(base, pull) if review != "success" and gate_on(base, main) else ""
+    # Always looked at: everybody who can push can post the status that GitHub asks for.
+    why = core.vouch(base, pull)
     context.append("You merge it on GitHub: pulsar never does that itself." + (
-        f" GitHub asks for your approval first, because {why}. Read it, then run `pulsar approve {pull['number']}` in a terminal." if why else ""))
+        f" GitHub asks for your approval first, because {why}. Read it, then run `pulsar approve {pull['number']} {sha[:10]}` in a terminal." if why and review != "success" and gate_on(base, main)
+        else f" Read it first: pulsar does not vouch for it, because {why}." if why else ""))
     context.append("Until you answer, the changes wait there and the agents go on.")
     return {"id": f"merge-{pull['number']}", "kind": "merge", "title": f"Merge the agents' work into {main}?", "context": context,
             "options": [{"text": "Yes, merge", "effect": f"You press Merge on GitHub. {main} gets {'this change' if count == 1 else f'all {count} changes' if count else 'the work'}. The next tasks start from it."},
@@ -97,8 +109,11 @@ def read_github(repo, url):
     """The part of the state that GitHub knows. It costs calls, so it is kept and read again when
     something changed (`core_state`)."""
     base = core.base_clone(repo, url)
-    policy, labels, path = core.policy_of(base, config_at(base)), labels_at(base), "repos/{owner}/{repo}"
+    policy, labels, path = trust_of(repo, base), labels_at(base), "repos/{owner}/{repo}"
     issues = [i for i in core.gh_all(base, f"{path}/issues?state=open") if "pull_request" not in i]
+    known = [i for i in issues if core.may(i.get("user"), policy, "queue")]
+    hands = core.writers_of(lambda *a: core.gh(base, *a), known) if known else {}
+    changed = {i["number"]: core.changed_by(None, i, policy, hands.get(i["number"], []))[0] for i in known}
     names = {label: state for state, label in labels.items()}
     held = locks.workers(repo, url)
     asks, tasks, moved = [], [], []
@@ -106,8 +121,8 @@ def read_github(repo, url):
         state = next((names[label["name"]] for label in issue.get("labels", []) if label["name"] in names), None)
         if not state:
             continue
-        trusted = core.may(issue.get("user"), policy, "queue")
-        title = issue["title"] if trusted else "(opened by somebody who is not trusted)"
+        trusted = core.may(issue.get("user"), policy, "queue") and not changed.get(issue["number"])
+        title = issue["title"] if trusted else "(changed by somebody who is not trusted)" if issue["number"] in changed else "(opened by somebody who is not trusted)"
         by = ""
         tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or "",
                       "by": held.get(f"issue-{issue['number']}", "")})

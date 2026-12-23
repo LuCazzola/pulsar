@@ -75,6 +75,7 @@ class StateBox:
     def __init__(self, full):
         self.full = full
         self.folder = core.STATE / "page" / core.slug(full) / "state.git"
+        self.odd = []
 
     def git(self, *args, env=None, data=None, check=True):
         command = ["git", "-C", str(self.folder), "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", *args]
@@ -123,9 +124,12 @@ class StateBox:
         self.git("fetch", "-q", "--no-tags", url, f"+refs/heads/{BRANCH}:refs/state/{BRANCH}")
         return self.out("rev-parse", f"refs/state/{BRANCH}")
 
-    def files(self, head):
-        """{path: blob} of the commit. A repository that holds anything else than pulsar's own files
-        is somebody's work: its history is never replaced."""
+    def files(self, head, ours=()):
+        """{path: blob} of the commit. A repository without pulsar's README is somebody's work: its history is never
+        replaced. `ours`: blobs that this computer wrote there, which show that it is pulsar's when its README was changed.
+        `odd` keeps the names of the files that pulsar does not know. They stay, and they stop nothing: who has the page's
+        token could stop the page with one of them."""
+        self.odd = []
         if not head:
             return {}
         found = {}
@@ -134,9 +138,9 @@ class StateBox:
                 (mode, kind, blob), path = line.split("\t", 1)[0].split(), line.split("\t", 1)[1]
                 found[path] = blob if mode in ("100644", "100755") and kind == "blob" else ""
         readme = self.read(found["README.md"]).decode(errors="replace") if found.get("README.md") else ""
-        odd = [p for p in found if p != "README.md" and not re.fullmatch(r"[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+)", p)]
-        if odd or (found and not readme.startswith(MARK)):
-            raise BoxError(f"{self.full} holds other files than pulsar's ({(odd or ['README.md'])[0][:80]}), so nothing is written: "
+        self.odd = [p for p in found if p != "README.md" and not re.fullmatch(r"[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+)", p)]
+        if found and not readme.startswith(MARK) and not set(ours) & set(found.values()):
+            raise BoxError(f"{self.full} is not pulsar's own ({(self.odd or ['README.md'])[0][:80]}), so nothing is written: "
                            "give pulsar a repository of its own")
         return found
 
@@ -154,7 +158,7 @@ class StateBox:
         if the branch is still at `head`: else Moved, and nothing changed. While a request that was
         not handled is in it, the new commit keeps its history: the history says who pushed it."""
         self.private()
-        files = {"README.md": self.store(README.encode()), **files}
+        files = {**files, "README.md": self.store(README.encode())}
         for path, data in changes.items():
             if data is None:
                 files.pop(path, None)
@@ -189,7 +193,9 @@ class StateBox:
 
     def added_by(self, head, path, blob):
         """The commit that added a file: exactly one new file, on top of one commit. "" when the
-        history says anything else."""
+        history says anything else, or when somebody put another file in its place later."""
+        if len(self.out("log", "--format=%H", head, "--", path).split()) != 1:
+            return ""
         commit = self.out("log", "-1", "--format=%H", head, "--", path)
         if not commit or len(self.out("rev-list", "--parents", "-1", commit).split()) != 2:
             return ""

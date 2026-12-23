@@ -93,6 +93,13 @@ class Bridge(Installed):
         git(self.checkout, "commit", "-q", "--allow-empty", "-m", "files")
         git(self.checkout, "push", "-q", "origin", "main")
 
+    def accept(self):
+        """The person's yes to the settings as they are on the default branch now."""
+        from pulsar_core import consent
+        base = self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        head = consent.head_of(base)
+        consent.keep("demo", head, consent.binding(base, head))
+
     def about(self, private):
         (self.fake / "state.json").write_text(json.dumps({"full_name": STATE_REPO, "private": private}))
 
@@ -229,7 +236,7 @@ class Out(Bridge):
     def test_a_repository_with_somebodys_files_is_left_alone(self):
         self.put("README.md", "# My notes\n")
         self.put("notes.txt", "mine")
-        with self.assertRaisesRegex(self.statebox.BoxError, "other files than pulsar's"):
+        with self.assertRaisesRegex(self.statebox.BoxError, "is not pulsar's own"):
             self.look()
         self.assertEqual(self.box("rev-list", "--count", "main"), "2")
 
@@ -398,6 +405,8 @@ class In(Bridge):
         self.files({".skills/pulsar/config.toml": config + 'control = ["alice:99"]\n'})
         self.refused("may control pulsar here", "pause", token="ghs-alice")
         self.files({".skills/pulsar/config.toml": config + 'control = ["alice:2"]\n'})
+        self.refused("may control pulsar here", "pause", token="ghs-alice")  # nobody accepted this name on this computer yet
+        self.accept()
         self.done("pause", token="ghs-alice")
         self.assertTrue(self.state()["paused"])
 
@@ -787,7 +796,7 @@ class Merge(Bridge):
         self.assertNotIn("pulsar approve", " ".join(ask["context"]))
         ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}})
         self.assertIn("GitHub asks for your approval first, because this computer does not have its last commit", " ".join(ask["context"]))
-        self.assertIn("`pulsar approve 20`", " ".join(ask["context"]))
+        self.assertIn(f"`pulsar approve 20 {SHA[:10]}`", " ".join(ask["context"]))
         self.assertEqual(self.calls(f"POST {R}/statuses"), [])
         self.patch(self.pulsar, "unvouched", lambda *_: "")
         ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}, f"POST {R}/statuses/{SHA}": {}})
@@ -796,7 +805,7 @@ class Merge(Bridge):
 
     def test_a_test_that_goes_and_a_changed_ci_are_named(self):
         self.files({f"tests/test_{n}.py": f"{n}\n" * 9 for n in "abcde"} | {"src/old.py": "x\n", ".github/workflows/ci.yml": "on: push\n"})
-        self.assertNotIn("yourself", " ".join(self.asked()["context"]), "a commit that is not here yet")
+        self.assertNotIn("Look at that yourself", " ".join(self.asked()["context"]), "a commit that is not here yet")
 
         def asked(**changes):
             git(self.checkout, "switch", "-q", "-C", "agents/pulsar/main", "main")

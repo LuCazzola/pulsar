@@ -35,13 +35,15 @@ UNSEEN = "\u200b"  # a space of no width: a person sees no difference, and GitHu
 
 def quiet(text):
     """Words from the page, for a comment under the owner's name: no `@name` in them calls a person or a
-    bot, and no line starts a `/command`."""
-    return re.sub(r"^([\s>*+-]*)/", rf"\1{UNSEEN}/", text.replace("@", f"@{UNSEEN}"), flags=re.M)
+    bot, and no line starts a `/command`, also not after the signs of a list, a heading or a quote. An `&#64;` that
+    Markdown makes an `@` of stays as it is typed."""
+    text = re.sub(r"&(?=#|commat|sol)", f"&{UNSEEN}", text).replace("@", f"@{UNSEEN}")
+    return re.sub(r"^((?:[^\w\n/]|\d+[.)](?=\s)|\[[xX]\])*)/", rf"\1{UNSEEN}/", text, flags=re.M)
 
 
 def loud(text):
     """The words as the person wrote them, for an agent: a name that it copies holds no unseen sign."""
-    return text.replace(f"@{UNSEEN}", "@").replace(f"{UNSEEN}/", "/")
+    return text.replace(f"@{UNSEEN}", "@").replace(f"{UNSEEN}/", "/").replace(f"&{UNSEEN}", "&")
 
 
 def cut(text, most):
