@@ -237,11 +237,10 @@ class Terminal(S.SetupTest):
         self.assertIn("gh auth refresh -h github.com -s workflow", said)
         self.assertIn("goes on by itself after it", said)
         self.assertIn("All gates pass", said)
-        self.assertIn("timers: 3. By hand only: 2", said)
+        self.assertIn("timers: 3. By hand only: 1", said)
         self.assertIn("`pulsar page` sets up the page for it", said)
         self.assertIn("/pulsar:milestone", said)
         self.assertTrue((self.home / "units/pulsar-demo-nightly-dev.timer").is_file())
-        self.assertFalse((self.home / "units/pulsar-demo-morning-report.timer").exists(), "the page's report needs no paid session")
 
     def bare_repository(self):
         """acme/demo as GitHub makes it: no branch. The folder here has one file and no commit."""

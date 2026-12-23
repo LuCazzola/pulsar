@@ -23,7 +23,7 @@ wait_minutes = 45
 # Shell command run in the fresh working copy before each session.
 # setup = "conda activate myenv && pip install -e ."
 # Roles that need the setup. A `plan` session only reads, so it skips it by default.
-# Add "plan" when the planner or the reporter runs something the setup provides: a check
+# Add "plan" when the planner runs something the setup provides: a check
 # command, a dataset the setup links, a tool it installs. Without it those sessions see a
 # bare clone.
 # setup_roles = ["code", "review"]

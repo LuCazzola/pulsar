@@ -486,8 +486,7 @@ class Setup:
             "trust": {"people": people},
             "ci": {"runs_checks": False},
             "timezone": time_zone(),
-            # The control page shows a report that no model writes: the reporter's daily session is there, by hand.
-            "schedules": {**constellations(), "morning-report": ""},
+            "schedules": constellations(),
             "method": "lion",
             "account": account,
             "identity": "app",

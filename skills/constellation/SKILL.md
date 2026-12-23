@@ -21,7 +21,7 @@ A **constellation** is a set of agents that run one after another, in a fixed or
 - `runs`: how many runs follow one another at each start, 1 by default. It differs from `/pulsar:restless`, which repeats until a deadline.
 - `schedule`: a systemd calendar expression in the repository's time zone; check it with `systemd-analyze calendar "<expression>"`. Omit it for a constellation that runs only by hand or in a restless run.
 
-Ready-made ones are in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/constellations/`: `nightly-dev`, `morning-report`, `weekly-upkeep`, `midday-triage`, `hotfix`. Copy one, or write a new one from the same agents.
+Ready-made ones are in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/constellations/`: `nightly-dev`, `weekly-upkeep`, `midday-triage`, `hotfix`. Copy one, or write a new one from the same agents.
 
 ## Agent: `.skills/pulsar/agents/<name>.md`
 

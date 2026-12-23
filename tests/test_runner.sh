@@ -30,6 +30,9 @@ export PATH="$TMP/bin:$PATH" STUB_OUT="$TMP" ANTHROPIC_API_KEY=should-be-removed
 cd "$TMP" && git init -q --bare -b main demo.git && git clone -q demo.git checkout 2>/dev/null && cd checkout || exit 1
 git checkout -q -b main
 mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/ && cp "$ROOT/templates/claude/settings.json" .claude/
+# A constellation of the person's own, with one agent. Templates had it until 0.3, so repositories still do.
+printf 'description = "Write a report."\nagents = ["reporter"]\nschedule = "*-*-* 07:00:00"\n' > .skills/pulsar/constellations/morning-report.toml
+printf -- '---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite the report in .pulsar-run/report.md.\n' > .skills/pulsar/agents/reporter.md
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
 sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
