@@ -613,7 +613,7 @@
    "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
    "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
    "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "d8aef7280fc2aed5",
+   "pulsar/hooks/guard.py": "5f668ef26d2e1f6b",
    "pulsar/methods/elephant-goldfish.md": "27cbecc93461e547",
    "pulsar/methods/lion.md": "132e78723fe6e63a",
    "CLAUDE.section.md": "2463a1683357dae1"

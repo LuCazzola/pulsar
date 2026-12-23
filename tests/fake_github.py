@@ -148,6 +148,10 @@ class Handler(BaseHTTPRequestHandler):
         if found:
             return self.answer(*found)
         key = next((k for k in (f"{self.command} {plain}", plain if self.command == "GET" else "") if k in known), None)
+        if auth.startswith("ghs-read") and not known.get("loose") and self.command != "GET" and "/issues" not in plain:  # a session's token
+            return self.answer(403, {"message": "Resource not accessible by integration"})
+        if self.command == "DELETE" and path == "/installation/token":
+            return self.answer(204, {})
         page = re.search(r"(?:^|&)page=(\d+)", query)
         if key and auth:  # "<path>?page=2", when present, is the second page
             answer = known.get(f"{key}?page={page.group(1)}", known[key]) if page else known[key]
@@ -179,12 +183,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {"id": 7, "app_slug": SLUG, "repository_selection": "selected"})
         if path == "/app/installations/7/access_tokens" and self.command == "POST":
             issued += 1
-            kind = "write" if (data or {}).get("permissions", {}).get("statuses") == "write" else "read"
+            kind = "write" if (data or {}).get("permissions", {}).get("contents") == "write" else "read"
             return self.answer(201, {"token": f"ghs-{kind}-{issued}", "expires_at": "2099-01-01T00:00:00Z"})
         if path == f"/users/{SLUG}%5Bbot%5D":
             return self.answer(200, {"id": 4242, "login": f"{SLUG}[bot]"})
-        if "/statuses/" in path:
-            if auth.startswith("ghs-write"):
+        if "/statuses/" in path or path.endswith("/git/refs"):
+            if auth.startswith("ghs-write") or known.get("loose"):
                 return self.answer(422, {"message": "No commit found for SHA"})
             return self.answer(403, {"message": "Resource not accessible by integration"})
         if path.startswith("/repos/") and auth.startswith("ghs-"):

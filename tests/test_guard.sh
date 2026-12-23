@@ -40,9 +40,9 @@ git checkout -q -b agents/pulsar/builder/issue-1 && echo y >> src/a.py && commit
 expect 0 "push feature branch"            "$(bash_event 'git push -u origin agents/pulsar/builder/issue-1')"
 git worktree add -q "$TMP/tree" -b agents/pulsar/builder/issue-2 2>/dev/null
 tree_event() { printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$1" "$2"; }
-expect 0 "a plain push in a worktree is that worktree's branch" "$(tree_event "$TMP/tree" 'git push')" PULSAR_CAN=code
-expect 0 "a push after cd into a worktree" "$(bash_event "cd $TMP/tree && git push")" PULSAR_CAN=code
-expect 0 "a push with git -C a worktree"  "$(bash_event "git -C $TMP/tree push")" PULSAR_CAN=code
+expect 2 "a plain push in a worktree is that worktree's branch: refused, it is 'pulsar push'" "$(tree_event "$TMP/tree" 'git push')" PULSAR_CAN=code
+expect 2 "a push after cd into a worktree: refused, it is 'pulsar push'" "$(bash_event "cd $TMP/tree && git push")" PULSAR_CAN=code
+expect 2 "a push with git -C a worktree: refused, it is 'pulsar push'"  "$(bash_event "git -C $TMP/tree push")" PULSAR_CAN=code
 git -C "$TMP/tree" checkout -q -b notes
 expect 2 "a worktree on a foreign branch is still refused" "$(tree_event "$TMP/tree" 'git push')" PULSAR_CAN=code
 expect 0   "push feature to default branch" "$(bash_event 'git add -A && git push origin HEAD:main')"
@@ -66,7 +66,7 @@ expect 0 "a person edits outside the working copy" "$(edit_event "$HOME/.claude/
 expect 0 "a branch made before the rename is still an agent's" "$(bash_event 'gh api -X DELETE repos/o/r/git/refs/heads/claude/builder/issue-1')" PULSAR_CAN=review
 expect 2 "planner cannot push"            "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=plan
 expect 2 "reviewer cannot push"           "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=review
-expect 0 "builder can push"               "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=code
+expect 2 "builder can push: refused, it is 'pulsar push'"               "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=code
 expect 2 "builder cannot merge"           "$(bash_event 'gh api -X PUT repos/o/r/pulls/7/merge -f merge_method=squash')" PULSAR_CAN=code
 expect 2 "builder cannot post status"     "$(bash_event 'gh api repos/o/r/statuses/abc123 -f state=success -f context=pulsar/review')" PULSAR_CAN=code
 expect 0 "reviewer can post status"       "$(bash_event 'gh api repos/o/r/statuses/abc123 -f state=success -f context=pulsar/review')" PULSAR_CAN=review

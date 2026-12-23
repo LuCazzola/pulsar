@@ -16,13 +16,11 @@ The cases:
      on the default branch so a session cannot shorten the list. In an agent session also
      any file outside the working copy, but the temp folder. The runner denies the Bash
      sandbox writes to the same files, so a command cannot change them either
-  2. `git push` to the default branch, from a role that does not write code,
-     or of a branch whose diff against the default branch touches a protected file
-  3. in an agent session, a push to or a deletion of any branch that is not an agent's
-     work branch, `agents/pulsar/<agent>/<name>` (every other branch is the human's, and
-     a collection branch such as `agents/pulsar/main` changes only by a merged pull
-     request), and a pull request whose base is not the constellation's target branch
-     (PULSAR_TARGET)
+  2. `git push`: a session's token writes no code. `pulsar push` hands the branch to the
+     runner, which checks its name, its owner and its protected files, and pushes it
+  3. a change or deletion of any branch that is not an agent's work branch,
+     `agents/pulsar/<agent>/<name>`, and a pull request whose base is not the
+     constellation's target branch (PULSAR_TARGET)
   4. GitHub API writes outside the session's role: merging and commit statuses
      are for `review`; closing a milestone is for `plan`; every other milestone
      write and all branch-protection writes are for the human
@@ -567,44 +565,10 @@ def check_edit(root, tool_input, can):
         block(f"{rel} is a protected file (see .skills/pulsar/RULES.md).")
 
 
-def push_folder(root, cwd, command):
-    """Where the push runs: the folder of `git -C <dir>` or of a leading `cd <dir> &&`, else the
-    session's working directory. In a `git worktree` that is not the main checkout, and the
-    branch pushed is that folder's."""
-    named = re.search(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)[^|;&]*\bpush\b", command) \
-        or re.match(r"\s*cd\s+(\"[^\"]+\"|'[^']+'|[^\s;&|]+)\s*(?:&&|;)", command)
-    folder = os.path.join(cwd or root, os.path.expanduser(named.group(1).strip("\"'"))) if named else (cwd or root)
-    return folder if git(folder, "rev-parse", "--git-dir") else root
-
-
-def check_push(root, whole, can, cwd=""):
+def check_push(whole):
     for name, command in commands_of(whole):
         if name in ("", "git") and re.search(r"\bgit\b[^|;&]*\bpush\b", command):
-            check_one_push(root, whole, command, can, cwd)
-
-
-def check_one_push(root, whole, command, can, cwd):
-    if can and can != "code":
-        block(f"a '{can}' session does not push code.")
-    base = default_branch(root)
-    root = push_folder(root, cwd, command if re.search(r"\bgit\s+-C\b", command) else whole)
-    current = git(root, "rev-parse", "--abbrev-ref", "HEAD")
-    push_args = re.split(r"\bpush\b", command[re.search(r"\bgit\b[^|;&]*\bpush\b", command).start():], maxsplit=1)[1]
-    push_args = re.split(r"[|;&]", push_args, maxsplit=1)[0].split()
-    refspecs = [a for a in push_args if not a.startswith("-")][1:]  # drop the remote
-    targets = [r.split(":")[-1].lstrip("+") for r in refspecs] or [current]
-    targets = [t.replace("refs/heads/", "") for t in targets]
-    if base in targets or "HEAD" in targets and current == base:
-        block(f"pushing to the default branch '{base}' is not allowed; open a pull request.")
-    if can:  # an agent owns only the branches it makes; a deletion is a push too
-        resolved = [current if t == "HEAD" else t for t in targets]
-        foreign = [t for t in resolved if not work_branch(t)]
-        if foreign:
-            block("agents push and delete only their work branches, agents/pulsar/<agent>/<name>: " + ", ".join(foreign))
-    changed = git(root, "diff", "--name-only", f"origin/{base}...HEAD").splitlines()
-    touched = [f for f in changed if is_protected(root, f, bool(can))]
-    if touched:
-        block("this branch changes protected files: " + ", ".join(touched))
+            block("a session puts no code on GitHub by itself. Commit, then run `pulsar push`: the runner checks the branch and pushes it.")
 
 
 def check_github(command, can, root="."):
@@ -681,7 +645,7 @@ def main():
             if approves(command):
                 block("`pulsar approve` posts the owner's approval of a pull request, with no review.")
             return
-        check_push(root, command, can, event.get("cwd") or "")
+        check_push(command)
         check_github(command, can, root)
         check_raw_api(command, can)
     else:

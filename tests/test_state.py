@@ -39,9 +39,9 @@ elif path.endswith("{repo}"):
     print(json.dumps({"owner": {"login": "o", "id": 1, "type": "User"}}))
 elif path.endswith("/files?per_page=100"):
     print(json.dumps([{"filename": ".github/workflows/ci.yml" if "/pulls/7/" in path else "src/a.py"}]))
-elif path.endswith("/status"):
+elif path.split("?")[0].endswith("/status"):
     print(json.dumps({"statuses": [{"context": "pulsar/review", "state": "success"}] if "/bbb/" in path else []}))
-elif path.endswith("/check-runs"):
+elif path.split("?")[0].endswith("/check-runs"):
     print(json.dumps({"check_runs": [{"status": "completed", "conclusion": "failure" if "/ccc/" in path else "success"}]}))
 '''
 

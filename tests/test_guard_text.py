@@ -128,7 +128,8 @@ class Guard(unittest.TestCase):
                         "timeout 60 git push origin main", "env -u X git push origin main"):
             with self.subTest(command):
                 self.assertEqual(self.answer(command, "code"), "refused")
-        self.assertEqual(self.answer(f"git push -u origin {mine}", "code"), "passes")
+        self.assertEqual(self.answer(f"git push -u origin {mine}", "code"), "refused", "the runner pushes: `pulsar push`")
+        self.assertEqual(self.answer("pulsar push", "code"), "passes")
 
 
 if __name__ == "__main__":

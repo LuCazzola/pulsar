@@ -595,9 +595,13 @@ APP_NAME_MAX = 34  # GitHub's limit for the name of an app
 # The app's permissions. No role gets workflow files or administration.
 APP_PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write",
                    "statuses": "write", "checks": "read", "actions": "read"}
-# Each role's token: only the reviewer posts a commit status. The planner writes contents
-# because it deletes empty branches.
-ROLE_PERMISSIONS = {role: dict(APP_PERMISSIONS, statuses="write" if role == "review" else "read") for role in ROLES}
+# A session's token writes issues and nothing else: no code, and no commit status, so no review
+# passes but at the desk (`pulsar_core/desk.py`). A pull request is read-only too: GitHub lets
+# `pull_requests: write` merge a base into a head branch (`update-branch`), which writes code.
+# The runner's own token does what a session asks at the desk, lives for one request, and never
+# reaches a session.
+ROLE_PERMISSIONS = {role: dict(APP_PERMISSIONS, contents="read", pull_requests="read", statuses="read") for role in ROLES}
+TOKENS = {**ROLE_PERMISSIONS, "runner": APP_PERMISSIONS}
 RENEW_SECONDS = int(os.environ.get("PULSAR_RENEW_SECONDS") or 45 * 60)  # a token ends after 60 minutes
 
 
@@ -660,14 +664,14 @@ def github_call(path, token, method="GET", data=None):
 
 
 def app_token(repo, url, role):
-    """A token for one session of `role`: this repository only, the role's permissions."""
+    """A token for one session of `role`, or for one act of the runner: this repository only."""
     owner, name = github_name(url)
     if not owner:
         raise AppError(f"the app needs a GitHub remote, and the remote is {url}")
     jwt = app_jwt(repo)
     installation = github_call(f"/repos/{owner}/{name}/installation", jwt)
     got = github_call(f"/app/installations/{installation['id']}/access_tokens", jwt, "POST",
-                      {"repositories": [name], "permissions": ROLE_PERMISSIONS[role]})
+                      {"repositories": [name], "permissions": TOKENS[role]})
     return got["token"]
 
 
@@ -707,6 +711,16 @@ def write_gh_config(folder, token, login):
         part.replace(folder / name)
 
 
+def straight(folder, owner, name):  # `origin` of `folder` is the repository's https address
+    """Stop when the person's git config sends a push somewhere else (`url.<x>.insteadOf`,
+    `pushInsteadOf`), such as over SSH with the owner's key: it would not act as the app at all."""
+    pushed_to = sh("git", "-C", str(folder), "remote", "get-url", "--push", "origin", check=False)
+    # A local folder carries no credentials: the tests stand one in for GitHub.
+    if not (pushed_to.startswith("https://github.com/") or pushed_to and Path(pushed_to).is_dir()):
+        raise AppError(f"your git config sends pushes to {owner}/{name} to {pushed_to}, so they would leave with "
+                       "your own credentials: remove that `insteadOf` rewrite for https://github.com/")
+
+
 def app_session(repo, url, role, work, env):
     """Prepare a session to act as the app: a gh configuration with the role's token, git that
     asks gh for its password, the bot's name on commits. Returns the identity and a function
@@ -725,13 +739,7 @@ def app_session(repo, url, role, work, env):
     sh("git", "-C", str(work), "remote", "set-url", "origin", f"https://github.com/{owner}/{name}.git")
     sh("git", "-C", str(work), "config", "--local", "--replace-all", "credential.helper", "")
     sh("git", "-C", str(work), "config", "--local", "--add", "credential.helper", "!gh auth git-credential")
-    # A rewrite in the person's git config (`url.<x>.insteadOf`, `pushInsteadOf`) could send the
-    # push over SSH, with the owner's key: then the session would not act as the app at all.
-    pushed_to = sh("git", "-C", str(work), "remote", "get-url", "--push", "origin", check=False)
-    # A local folder carries no credentials: the tests stand one in for GitHub.
-    if not (pushed_to.startswith("https://github.com/") or Path(pushed_to).is_dir()):
-        raise AppError(f"your git config sends pushes to {owner}/{name} to {pushed_to}, so they would leave with "
-                       "your own credentials: remove that `insteadOf` rewrite for https://github.com/")
+    straight(work, owner, name)
     # The token is written last, so a run refused above leaves none on disk.
     write_gh_config(folder, app_token(repo, url, role), identity["login"])
     stop, writing = threading.Event(), threading.Lock()
@@ -1057,6 +1065,15 @@ def gh_call(words):
     return method, path.lstrip("/"), fields, given[-1] if given else ""
 
 
+def git_verb(words):
+    """The subcommand of a git command, or ""."""
+    at = next((i for i, w in enumerate(words) if w.split("/")[-1] == "git"), None)
+    rest = [] if at is None else words[at + 1:]
+    while rest and rest[0].startswith("-"):
+        rest = rest[2:] if rest[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else rest[1:]
+    return rest[0] if rest else ""
+
+
 def gh_words(words, *names):
     """The words after `gh <names>`, or None."""
     at = next((i for i, w in enumerate(words) if w.split("/")[-1] == "gh" and tuple(words[i + 1:i + 1 + len(names)]) == names), None)
@@ -1068,6 +1085,11 @@ HUMAN_STATE = "ready-for-human"
 HOW_TO_ASK = ("a person is asked with `pulsar ask <issue> --text \"<one short question>\" --context <file>` and one of `--yes-no \"<effect of yes>\" \"<effect of no>\"`, "
               "or `--choice \"<option>\" \"<its effect>\"` two to four times, "
               "or neither for a free answer. `--best <n>` recommends one. It also moves the issue to `ready-for-human`")
+HOW_TO_OPEN = ("a pull request is opened, and given a new text, with `pulsar pull --title \"<title>\" --body <file>`, after `pulsar push`. "
+               "It goes into your target branch")
+HOW_TO_DECIDE = ("a pull request is decided with `pulsar verdict <n> --approve --text <file>` or `--send-back`: it comments, posts the status and merges. "
+                 "`pulsar merge <n>` merges one that is approved already")
+HOW_TO_BRING_IN = "bring the target branch in here: `git fetch origin`, `git merge origin/<target>`, then `pulsar push`"
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
                       "Now the line")
@@ -1175,33 +1197,11 @@ class Guard:
                           "Start it as a part of a constellation")
         return found
 
-    def goes_into(self, bases, needed=True):
-        """The base that a command gives a pull request: the target, said in the command. GitHub takes
-        the default branch when none is said."""
-        if not (needed or bases):
-            return
-        target = self.target()
-        if needed and not bases or any(b != target for b in bases):
-            said = ", ".join(f"`{b}`" for b in bases if b != target) or "no base, which means the default branch"
-            raise Refused(f"your pull requests go into `{target}`, and this command says {said}. Write `-f base={target}` "
-                          f"(`--base {target}` with `gh pr`), in the command itself")
-
     def pull(self, number, doing):
         number = str(number).strip("'\"#")
         if not number.isdigit():
             raise Refused(f"{doing} needs the pull request's number in the command itself, not `{number}`: whose it is is checked first")
         self.own_pull(self.ask(f"repos/{{owner}}/{{repo}}/pulls/{number}"), doing)
-
-    def status(self, sha):
-        if not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise Refused(f"write the full commit id in the command itself, not `{sha}`: whose pull request it heads is checked first. "
-                          "`pulsar pulls` prints it")
-        heads = [p for p in self.ask(f"repos/{{owner}}/{{repo}}/commits/{sha}/pulls") or []
-                 if p.get("state") == "open" and p["head"]["sha"] == sha]
-        if not heads:
-            raise Refused(f"{sha[:10]} is not the head of an open pull request: read it again with `pulsar pulls`")
-        for pull in heads:
-            self.own_pull(pull, "posting its status")
 
     # -- the commands
 
@@ -1211,8 +1211,11 @@ class Guard:
         self.room(commands)
         for words in commands:
             for i, word in enumerate(words[:-1]):
-                if word.split("/")[-1] == "pulsar" and words[i + 1] == "reply" and first_number(words[i + 2:]).isdigit():
-                    self.memory.setdefault("replied", []).append(int(first_number(words[i + 2:])))
+                if word.split("/")[-1] == "pulsar" and first_number(words[i + 2:]).isdigit():
+                    if words[i + 1] == "reply":
+                        self.memory.setdefault("replied", []).append(int(first_number(words[i + 2:])))
+                    if words[i + 1] in ("record", "ask"):
+                        self.memory.setdefault("recorded", []).append(first_number(words[i + 2:]))
         for start, text in re.findall(r"^([^\n]*<<-?\s*['\"]?\w+[^\n]*)\n(.*?)\n\s*\w+\s*$", command, re.S | re.M):
             if re.search(r">\s*['\"]?\S*\.pulsar-run/report\.md", start):
                 self.report(text)
@@ -1221,13 +1224,13 @@ class Guard:
                 if word.split("/")[-1] == "pulsar" and words[i + 1] in OWNER_COMMANDS:
                     raise Refused(f"`pulsar {words[i + 1]}` is the owner's command")
             call = gh_call(words)
+            self.writes_code(words, call)
             if call:
                 self.api(*call, cwd)
             self.gh_verbs(words, cwd)
             self.states(words)
             if any(w.split("/")[-1] == "pulsar" for w in words) and "record" in words and option(words, "--ask"):
                 raise Refused(HOW_TO_ASK)
-            self.push(words, cwd, command)
             for word in words:
                 found = re.search(r"(?:^|[+:/])pull/([^/\s:]+)/(?:head|merge)", word)
                 if found and any(w.split("/")[-1] == "git" for w in words):
@@ -1298,7 +1301,29 @@ class Guard:
             self.memory["reminded"] = self.memory.get("reminded", 0) + 1
             raise Refused(f"the human asked something about {', '.join(f'#{n}' for n in left)}, and it has no reply yet. "
                           "Read it with `pulsar issue <n>`, and answer with `pulsar reply <n> --text \"...\"`. Then write the report")
+        noted, pulls = set(self.memory.get("recorded", [])), self.memory.get("pulls", {})
+        bare = [t for t in self.memory.get("tasks", []) if t not in noted and not any(p in noted for p, issue in pulls.items() if issue == t)]
+        if bare and self.memory.get("unrecorded", 0) < 2:
+            self.memory["unrecorded"] = self.memory.get("unrecorded", 0) + 1
+            raise Refused(f"you worked on {', '.join('#' + t for t in bare)} and left no record there, so the next session knows nothing. "
+                          "`pulsar record <n> --done \"...\" --left \"...\"` writes it. Then write the report")
         self.written("report", text)
+
+    def no_mention(self, texts):
+        for text in texts:
+            if mention(text):
+                raise Refused(mention(text))
+
+    def ready(self, number):
+        """What the planner queues can be taken by a session that knows nothing else of it."""
+        if self.session.get("can") != "plan":
+            return
+        found = self.ask(f"repos/{{owner}}/{{repo}}/issues/{number}")
+        body, own = found.get("body") or "", standing(found.get("user"), self.policy()) == "agents"
+        lacks = [f"the section \"{name}\"" for name, needed in (("Context", own), ("Acceptance checks", True)) if needed and not re.search(rf"(?im)^\W*{name}\b", body)]
+        lacks += ["a milestone"] if own and not found.get("milestone") else []
+        if lacks:
+            raise Refused(f"#{number} lacks {' and '.join(lacks)}: whoever takes it knows only what it says. Write that into the issue, then move it")
 
     def comment_body(self, bodies):
         """Without an app the agents write under the owner's login: a comment that does not start with
@@ -1307,6 +1332,11 @@ class Guard:
         if not self.session.get("app") and not (bodies and all(RECORD_LINE.match(body) for body in bodies)):
             raise Refused("without the header line this comment reads as the owner's own. "
                           "`pulsar record <n> --done \"...\" --left \"...\"` writes it, and `--text <file>` adds a longer text")
+
+    def by_script(self, labels):
+        """With azimuth one script moves an issue: a label by hand leaves the issue in two states."""
+        if self.session.get("azimuth") and labels & self.queue_labels(WORK_STATES):
+            raise Refused("move an issue with `python3 .skills/azimuth/tools/set_state.py <n> <state>`: it takes the old state's label away too")
 
     def queue_labels(self, states=QUEUE_STATES):
         labels = self.session.get("labels", {})
@@ -1325,10 +1355,14 @@ class Guard:
                 self.trusted_issue(one.group(1), "reading an issue")
             return
         if re.match(r"issues(/[^/?]+(/labels)?)?(\?|$)", tail) and method != "DELETE":
-            text = file_text(given, cwd) if given else ""
+            text = self.text(given, cwd) if given else ""
             if any(label in value for label in self.queue_labels((HUMAN_STATE,)) for key, value in fields if key.startswith("labels")) \
                     or any(f'"{label}"' in text for label in self.queue_labels((HUMAN_STATE,))):
                 raise Refused(HOW_TO_ASK)
+        self.no_mention([self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k in ("body", "title")])
+        if re.match(r"issues\b", tail):
+            given_labels = {v for k, v in fields if k.startswith("labels")} | ({urllib.parse.unquote(tail.split("/labels/", 1)[1].split("?")[0])} if "/labels/" in tail else set())
+            self.by_script(given_labels)
         issue = re.match(r"issues/([^/?]+)(/labels)?(\?|$)", tail)
         if issue and method != "DELETE":
             queued = any(label in value for label in self.queue_labels() for _, value in fields) \
@@ -1337,26 +1371,10 @@ class Guard:
             # A body that cannot be read here counts as one that queues: the author is then checked.
             if queued or given and (not text or any(label in text for label in self.queue_labels())):
                 self.trusted_issue(issue.group(1), "queueing an issue")
+                if re.fullmatch(r"\d+", issue.group(1)) and any(label in value for label in self.queue_labels(("ready-for-agent",)) for _, value in fields):
+                    self.ready(issue.group(1))
             if any(label in value for label in self.queue_labels(TAKE_STATES) for _, value in fields):
                 self.task(issue.group(1), True)
-        body = self.line + "\n" + "".join(self.text(v[1:], cwd) for _, v in fields if v.startswith("@")) + (self.text(given, cwd) if given else "")
-        if re.match(r"pulls(/[^/?]+)?(\?|$)", tail) and method != "DELETE":
-            bases = [v for k, v in fields if k == "base"]
-            if given:
-                try:
-                    inside = json.loads(self.text(given, cwd))
-                    bases += [inside["base"]] if "base" in inside.keys() else []
-                except (ValueError, AttributeError):
-                    raise Refused(f"`{given}` is not a file with a JSON object that can be read here, so the pull request's base "
-                                  "is not known. Write the file first, in the working copy, then send it") from None
-            self.goes_into(bases, needed=method == "POST" and not re.match(r"pulls/", tail))
-        if re.match(r"pulls(\?|$)", tail) and method == "POST":
-            files = [self.text(v[1:], cwd) for k, v in fields if k == "body" and v.startswith("@")]
-            try:
-                files.append(json.loads(self.text(given, cwd)).get("body") or "")
-            except (ValueError, AttributeError):
-                pass
-            self.pull_body(body, "\n\n".join(files + [v for k, v in fields if k == "body" and not v.startswith("@")]))
         if re.match(r"issues/[^/?]+/comments(\?|$)", tail) and method == "POST":
             bodies = [self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k == "body"]
             if given:
@@ -1365,25 +1383,14 @@ class Guard:
                 except (ValueError, KeyError, TypeError):
                     bodies.append("")
             self.comment_body(bodies)
-        merge = re.match(r"pulls/([^/?]+)/(merge|reviews)\b", tail)
-        if merge:
-            self.pull(merge.group(1), "merging it" if merge.group(2) == "merge" else "reviewing it")
-        status = re.match(r"statuses/([^/?]+)", tail)
-        if status:
-            self.status(status.group(1))
 
     def gh_verbs(self, words, cwd):
-        for verb in ("create", "new", "edit"):
-            rest = gh_words(words, "pr", verb)
-            if rest is not None:
-                self.goes_into(option(rest, "-B", "--base"), needed=verb != "edit")
-        for noun, verb in (("pr", "create"), ("issue", "comment"), ("pr", "comment")):
+        for noun, verb in (("issue", "comment"), ("pr", "comment"), ("issue", "create"), ("issue", "edit")):
             rest = gh_words(words, noun, verb)
             if rest is not None:
                 texts = [self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body")
-                if verb == "create":
-                    self.pull_body(self.line + "\n" + "".join(texts), "\n\n".join(texts))
-                else:
+                self.no_mention(texts + option(rest, "-t", "--title"))
+                if verb == "comment":
                     self.comment_body(texts)
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
@@ -1394,6 +1401,7 @@ class Guard:
                     self.trusted_issue(first_number(view), "reading an issue")
         edit = gh_words(words, "issue", "edit")
         labelled = [v for rest in (edit, gh_words(words, "issue", "create")) if rest is not None for v in option(rest, "--add-label", "--label", "-l")]
+        self.by_script({w for v in labelled + (option(edit, "--remove-label") if edit is not None else []) for w in v.split(",")})
         if any(set(v.split(",")) & self.queue_labels((HUMAN_STATE,)) for v in labelled):
             raise Refused(HOW_TO_ASK)
         if edit is not None and any(set(v.split(",")) & self.queue_labels() for v in option(edit, "--add-label")):
@@ -1401,10 +1409,9 @@ class Guard:
                 self.trusted_issue(number, "queueing an issue")
         if edit is not None and any(set(v.split(",")) & self.queue_labels(TAKE_STATES) for v in option(edit, "--add-label")):
             self.task(first_number(edit), True)
-        for verb, doing in (("checkout", "fetching it"), ("merge", "merging it"), ("review", "reviewing it")):
-            rest = gh_words(words, "pr", verb)
-            if rest is not None:
-                self.pull(first_number(rest), doing)
+        rest = gh_words(words, "pr", "checkout")
+        if rest is not None:
+            self.pull(first_number(rest), "fetching it")
 
     def states(self, words):
         """azimuth's scripts that move an issue: set_state.py <n> <state>, edit_ticket.py <n> --state <state>."""
@@ -1425,25 +1432,32 @@ class Guard:
         if state:
             numbers = [w for w in given if w not in QUEUE_STATES]
             self.trusted_issue(numbers[0] if numbers else "", "queueing an issue")
+            if state.removeprefix("--state=") == "ready-for-agent":
+                self.ready(numbers[0].strip("'\"#"))
         taken = next((w for w in given if w in TAKE_STATES), None)
         if taken:
             self.task(next((w for w in given if w not in TAKE_STATES), ""), True)
 
-    def push(self, words, cwd, command):
-        """A pushed branch `issue-<n>` is the claim of issue n."""
-        at = next((i for i, w in enumerate(words) if w.split("/")[-1] == "git"), None)
-        if at is None or "push" not in words[at:] or {"--delete", "-d"} & set(words):
+    def writes_code(self, words, call):
+        """What the session's token cannot do on GitHub, refused here with the way to do it."""
+        verb = git_verb(words)
+        if verb in ("push", "send-pack"):
+            raise Refused("a session puts no code on GitHub by itself. Commit, then run `pulsar push`: the runner checks the branch and pushes it")
+        for noun, verbs, how in (("pr", ("create", "new", "edit", "close", "reopen", "ready"), HOW_TO_OPEN), ("pr", ("merge", "review"), HOW_TO_DECIDE),
+                                 ("pr", ("update-branch",), HOW_TO_BRING_IN), ("release", ("create", "edit", "delete", "upload"), "a release is the human's"),
+                                 ("repo", ("sync", "edit", "delete", "rename", "archive"), "the repository's settings are the human's")):
+            if any(gh_words(words, noun, v) is not None for v in verbs):
+                raise Refused(how)
+        if not call or call[0] == "GET":
             return
-        branches = [w.split(":")[-1] for w in words if re.search(r"/issue-", w) and not w.startswith(":")]
-        if not branches:  # `git push`, or HEAD: the branch is made in the same line, or is the current one
-            folder = Path(cwd) / (option(words[at:], "-C") or ["."])[0]
-            branches = re.findall(r"[\w./-]+/issue-[^\s'\";&|)]+", command) or session_git(folder, "rev-parse", "--abbrev-ref", "HEAD").stdout.split()
-        for branch in branches:
-            found = re.search(r"/issue-([^/]+)$", branch.strip("'\""))
-            if found:
-                number = re.sub(r"^(\d+)[-_].*", r"\1", found.group(1))
-                self.trusted_issue(number, "claiming an issue")
-                self.task(number, False)
+        tail = re.sub(r"^repos/[^/]+/[^/]+/", "", call[1])
+        for path, how in ((r"pulls/[^/?]+/(merge|merge-async|reviews|comments|requested_reviewers)\b|statuses/", HOW_TO_DECIDE), (r"pulls/[^/?]+/update-branch\b", HOW_TO_BRING_IN),
+                          (r"pulls(/[^/?]+)?(\?|$)", HOW_TO_OPEN),
+                          (r"git/refs/", "a branch is deleted with `pulsar drop <branch>`, and changed with `pulsar push`") ,
+                          (r"(git|contents|merges|merge-upstream|branches|releases|dispatches|actions|stacks)\b",
+                           "a session puts no code on GitHub by itself. Commit, then run `pulsar push`")):
+            if re.match(path, tail):
+                raise Refused(how)
 
     def subagent(self, given):
         """A subagent names its own model, and thinks no harder than the session that starts it."""
@@ -1493,6 +1507,7 @@ def write_session(work, routine, config, tag, app, questions=()):
         "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
         "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
         "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work),
+        "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
         "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
         **limits_of(config)}))
     return note
@@ -1633,10 +1648,15 @@ def record_text(note, done, left, blocked, text, now):
     return "\n".join(lines).strip() + "\n"
 
 
-def refuse_mention(text):
+def mention(text):
+    """Why a text would notify somebody on GitHub, or ""."""
     named = re.search(r"(?<![\w/.`])@[A-Za-z0-9][\w-]*", re.sub(r"```.*?```|`[^`]*`", "", text, flags=re.S))
-    if named:
-        die(f"`{named.group(0)}` would notify a person: write the name without the @, or in backquotes")
+    return f"`{named.group(0)}` would notify a person: write the name without the @, or in backquotes" if named else ""
+
+
+def refuse_mention(text):
+    if mention(text):
+        die(mention(text))
 
 
 def cmd_record(args):
@@ -1649,10 +1669,11 @@ def cmd_record(args):
     text = Path(args.text).read_text().strip() if args.text else ""
     if not args.done and not text.strip():
         die("say what changed with --done \"...\", or give a text with --text <file>")
+    from pulsar_core import desk
     refuse_mention(f"{args.done} {args.left} {args.blocked_by} {text}")
     body = record_text(json.loads(Path(note_file).read_text()), args.done, args.left, args.blocked_by, text, dt.datetime.now())
     try:
-        gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/issues/{args.number}/comments", "POST", {"body": body})
+        desk.comment(Path.cwd(), args.number, body)
     except (RuntimeError, ValueError, OSError) as error:
         die(f"could not comment on #{args.number}: {(str(error).splitlines() or ['no answer'])[0]}")
     print(f"commented on #{args.number}")
@@ -1905,14 +1926,13 @@ def run_setup(config, work, env, log):
     return result.returncode == 0
 
 
-def guarded_names(work, config):
-    """The files the guard keeps from agents, as paths from the top of the working copy: pulsar's own,
-    the siblings' and the `[protect] paths` that name one path from the top. The lists are read from
-    the working copy's guard, which comes from the default branch."""
+def guard_lists(guard, config):
+    """The patterns of every file that only a person changes: the lists in the text of the guard
+    (pulsar's own files, the siblings') and `[protect] paths`."""
     try:
-        tree = ast.parse((work / ".skills/pulsar/hooks/guard.py").read_text())
-    except (OSError, SyntaxError, ValueError):
-        return []
+        tree = ast.parse(guard)
+    except (SyntaxError, ValueError):
+        tree = ast.Module([], [])
     paths = []
     for node in tree.body:
         if isinstance(node, ast.Assign) and [getattr(t, "id", "") for t in node.targets] in (["PROTECTED"], ["SIBLINGS"]):
@@ -1920,10 +1940,18 @@ def guarded_names(work, config):
                 paths += [p for p in ast.literal_eval(node.value) if isinstance(p, str)]
             except ValueError:
                 pass
+    return paths + [p for p in config.get("protect", {}).get("paths", []) if isinstance(p, str) and p]
+
+
+def guarded_names(work, config):
+    """Those that name one path, as paths from the top of the working copy, whose guard comes from
+    the default branch."""
+    guard = work / ".skills/pulsar/hooks/guard.py"
+    if not guard.is_file():
+        return []
     # A name with no "/" or one folder name ending in "/" matches at any depth: no single path.
-    paths += [p for p in config.get("protect", {}).get("paths", [])
-              if isinstance(p, str) and "/" in p.rstrip("/") and not p.startswith(("/", "~")) and ".." not in p]
-    return [p.rstrip("/") for p in dict.fromkeys(paths)]
+    return [p.rstrip("/") for p in dict.fromkeys(guard_lists(guard.read_text(), config))
+            if "/" in p.rstrip("/") and not p.startswith(("/", "~")) and ".." not in p]
 
 
 def guarded_paths(work, config):
@@ -2061,7 +2089,7 @@ def session_policy(config, work, agent):
     sandbox = config.get("sandbox", {})
     # Inside the runner's state, the session's own working copy and login stay readable, and so do
     # the runner itself (`pulsar issue`) and the note of who is trusted.
-    own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(ME.parent)]
+    own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(work.parent / "answers"), str(ME.parent)]
     if ME != INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
         own.append(str(ROOT / "pulsar_core"))
     return connectors.Policy(
@@ -2285,11 +2313,13 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     ends = dt.datetime.now() + dt.timedelta(seconds=timeout - GRACE_MINUTES * 60)
     prompt += f"\n\nThis session is stopped at {ends:%H:%M}; finish and record before then."
     end_watch = watch_size(work.parent, limits_of(config)["run_gb"])
+    from pulsar_core import desk
     try:
-        result = agent_program.run(connectors.Session(
-            prompt, work, env, account_dir(routine["repo"], agent_program), id=session_id, resume=bool(resume), name=f"pulsar/{rid}",
-            model=routine.get("model", ""), effort=routine.get("effort", ""), policy=policy, limit=timeout,
-            command_minutes=minutes, errors=run_dir / "stderr.log"))
+        with desk.Desk(work, routine, config):  # what the session asks of GitHub and its own token cannot do
+            result = agent_program.run(connectors.Session(
+                prompt, work, env, account_dir(routine["repo"], agent_program), id=session_id, resume=bool(resume), name=f"pulsar/{rid}",
+                model=routine.get("model", ""), effort=routine.get("effort", ""), policy=policy, limit=timeout,
+                command_minutes=minutes, errors=run_dir / "stderr.log"))
     except ConnectorError as error:
         return finish("preflight-failed", summary=str(error))
     except TimedOut:
@@ -3146,7 +3176,13 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
         rounds += 1
         again = found_work and not failed and not OVER_BUDGET and not stop_file(routine["id"]).exists() and rounds <= routine.get("max_rounds", 1)
         steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
-    for line in merge_approved(routine):
+    from pulsar_core import desk
+    broken = desk.broke_in(routine)
+    if broken:
+        stop_everything(routine["repo"], broken)
+        lines.insert(0, broken)
+        failed = True
+    for line in merge_approved(routine) + desk.sweep(routine):  # both do nothing in a pause
         lines.append(f"merge: {line}")
         print(f"{label}merge      {line}", flush=True)
     record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
@@ -3172,84 +3208,89 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     return worked, failed, False
 
 
+def stop_everything(repo, why):
+    """Pause a repository because a guarantee is broken, and tell the owner whatever `[notify]` says."""
+    flag = pause_flag(repo)
+    flag.parent.mkdir(parents=True, exist_ok=True)
+    flag.write_text(why + "\n")
+    print(f"{repo}: {why}", file=sys.stderr, flush=True)
+    notify(repo, f"{repo}: {why}"[:300])
+
+
+def checks_of(api, sha):
+    """What every check of a commit says, on all pages (`checks_said`)."""
+    return checks_said(each_page(api, f"/commits/{sha}/check-runs", "check_runs"), each_page(api, f"/commits/{sha}/status", "statuses"))
+
+
+def merge_rules(routine, base, api, every):
+    """What `merge_one` needs to know of the repository, from its default branch and GitHub."""
+    config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+    people, named = trust_settings(config)
+    app = app_identity(routine["repo"])["login"] if has_app(routine["repo"]) else named
+    return {"api": api, "every": every, "target": routine.get("target", ""), "default": default_branch(base), "merge": merge_policy(base),
+            "runs_checks": bool(config.get("ci", {}).get("runs_checks")),
+            "policy": {"people": people, "app": app, "owner": api("")["owner"], "scope": config.get("review", {}).get("scope", "")}}
+
+
+def merge_one(rules, number):
+    """Merge one pull request that the reviewer approved, or say why not: ("merged" | "wait" | "skip",
+    a line or ""). Only an agent's, into the constellation's own target and never the default branch;
+    its head, as it is now, carries `pulsar/review` = success posted by the reviewer, and no check of
+    it failed or runs. The merge names that head, so a push in between stops it."""
+    api, every, target, policy = rules["api"], rules["every"], rules["target"], rules["policy"]
+    if not target or target == rules["default"] or target in rules["merge"]["owner_branches"]:
+        return "skip", ""
+    pull = api(f"/pulls/{number}")
+    sha = pull["head"]["sha"]
+    if pull_kind(pull, policy) != "agent" or pull.get("draft") or pull["base"]["ref"] != target or pull.get("state") != "open":
+        return "skip", ""
+    # The newest status counts, and only this list says who posted it. The reviewer on GitHub is
+    # the app, or without one the owner's own account.
+    last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
+    if not last or last.get("state") != "success" or standing(last.get("creator"), policy) != ("agents" if policy["app"] else "owner"):
+        return "skip", ""
+    checks = checks_of(api, sha)
+    if checks in ("failure", "pending") or checks == "none" and rules["runs_checks"]:
+        return "wait", f"#{number} is approved and waits: " + ("no check ran, and `[ci] runs_checks` is true" if checks == "none" else "a check has not passed")
+    if rules["merge"]["owner_merges"]:
+        files = every(f"/pulls/{number}/files")
+        if len(files) < pull["changed_files"]:
+            raise ValueError("GitHub did not list all its files")
+        names = [n for f in files for n in (f["filename"], f.get("previous_filename")) if n]
+        if any(path_matches(n, p) for n in names for p in rules["merge"]["owner_merges"]):
+            return "skip", ""  # the page and `pulsar waiting` say that it waits for the owner
+    if pull.get("mergeable") is False:
+        return "wait", f"#{number} is approved and does not merge cleanly into {target}: the reviewer sends it back"
+    api(f"/pulls/{number}/merge", "PUT", {"merge_method": "squash", "sha": sha})
+    try:
+        api(f"/git/refs/heads/{pull['head']['ref']}", "DELETE")
+    except (AppError, RuntimeError, ValueError, OSError):
+        pass  # `desk.sweep` removes a leftover branch after the pass
+    return "merged", f"#{number} merged: the reviewer had approved it"
+
+
 def merge_approved(routine):
     """Merge what the reviewer approved and GitHub did not merge then (a wrong protection, an
-    outage): no reviewer looks at an approved head again. No model takes part. Only an agent's
-    pull request into this constellation's own target; its head, as it is now, carries
-    `pulsar/review` = success posted by the reviewer, and every check of it passed. The merge
-    names that head, so a push in between stops it. With an app it goes out as the app, so
-    GitHub's protection holds for it. Returns one line for each pull request it touched."""
-    repo, url, target = routine["repo"], routine["url"], routine.get("target", "")
-    owner, name = github_name(url)
-    if not owner or not target or pause_flag(repo).exists():
+    outage): no reviewer looks at an approved head again. No model takes part. With an app it
+    goes out as the app, so GitHub's protection holds for it. Returns one line for each pull
+    request it touched."""
+    from pulsar_core import desk
+    repo, target = routine["repo"], routine.get("target", "")
+    if not github_name(routine["url"])[0] or not target or pause_flag(repo).exists():
         return []
-    lines = []
+    lines, base = [], STATE / "repos" / repo / "base"
     try:
-        base = STATE / "repos" / repo / "base"
-        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
-        policy_merge = merge_policy(base)
-        if target == default_branch(base) or target in policy_merge["owner_branches"]:
-            return []
-        if has_app(repo):
-            token, me = app_token(repo, url, "review"), app_identity(repo)["login"]
-            def api(path, method="GET", data=None):
-                return github_call(f"/repos/{owner}/{name}{path}", token, method, data)
-        else:
-            env, me = session_env({"repo": repo, "can": "review"}), ""
-            def api(path, method="GET", data=None):
-                return gh(base, f"repos/{owner}/{name}{path}", method, data, env)
-
-        def every(path):
-            out, page = [], 1
-            while True:
-                got = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-                out += got
-                if len(got) < 100:
-                    return out
-                page += 1
-
-        people, named = trust_settings(config)
-        policy = {"people": people, "app": me or named, "owner": api("")["owner"]}
-        # Who the reviewer is on GitHub: the app, or without one the owner's own account.
-        reviewer = "agents" if policy["app"] else "owner"
-        found = [p for p in every("/pulls?state=open") if (p.get("base") or {}).get("ref") == target]
+        with desk.Hands(dict(routine, can="review"), base) as hands:
+            rules = merge_rules(routine, base, hands.api, hands.every)
+            for listed in [p for p in hands.every("/pulls?state=open") if (p.get("base") or {}).get("ref") == target]:
+                number = listed.get("number")
+                try:
+                    lines += filter(None, [merge_one(rules, number)[1]])
+                except (AppError, RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+                    lines.append(f"#{number} is approved or could be, and did not merge: {(str(error).splitlines() or ['no answer'])[0][:200]}. "
+                                 "`pulsar doctor` checks the branch protection")
     except (AppError, RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit) as error:
-        return [f"approved pull requests were not looked at: {(str(error).splitlines() or ['no answer'])[0][:160]}"]
-    for listed in found:
-        number = listed.get("number")
-        try:
-            pull = api(f"/pulls/{number}")
-            sha = pull["head"]["sha"]
-            if pull_kind(pull, policy) != "agent" or pull.get("draft") or pull["base"]["ref"] != target or pull.get("state") != "open":
-                continue
-            # The newest status counts, and only this list says who posted it.
-            last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
-            if not last or last.get("state") != "success" or standing(last.get("creator"), policy) != reviewer:
-                continue
-            checks = checks_said(each_page(api, f"/commits/{sha}/check-runs", "check_runs"), each_page(api, f"/commits/{sha}/status", "statuses"))
-            if checks in ("failure", "pending") or checks == "none" and config.get("ci", {}).get("runs_checks"):
-                lines.append(f"#{number} is approved and waits: " + ("no check ran, and `[ci] runs_checks` is true" if checks == "none" else "a check has not passed"))
-                continue
-            if policy_merge["owner_merges"]:
-                files = every(f"/pulls/{number}/files")
-                if len(files) < pull["changed_files"]:
-                    raise ValueError("GitHub did not list all its files")
-                names = [n for f in files for n in (f["filename"], f.get("previous_filename")) if n]
-                if any(path_matches(n, p) for n in names for p in policy_merge["owner_merges"]):
-                    continue  # the page and `pulsar waiting` say that it waits for the owner
-            if pull.get("mergeable") is False:
-                lines.append(f"#{number} is approved and does not merge cleanly into {target}: the reviewer sends it back")
-                continue
-            api(f"/pulls/{number}/merge", "PUT", {"merge_method": "squash", "sha": sha})
-            lines.append(f"#{number} merged: the reviewer had approved it")
-        except (AppError, RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-            lines.append(f"#{number} is approved or could be, and did not merge: {(str(error).splitlines() or ['no answer'])[0][:200]}. "
-                         "`pulsar doctor` checks the branch protection")
-            continue
-        try:
-            api(f"/git/refs/heads/{pull['head']['ref']}", "DELETE")
-        except (AppError, RuntimeError, ValueError, OSError):
-            pass  # the gardener removes a leftover branch
+        return lines + [f"approved pull requests were not looked at: {(str(error).splitlines() or ['no answer'])[0][:160]}"]
     return lines
 
 
@@ -3910,17 +3951,18 @@ def app_checks(repo, url):
                     if installation.get("repository_selection") == "all" else ""))
     except (AppError, KeyError, TypeError) as error:
         return out + [(False, "the app answers", str(error))]
-    for role in ROLES:
+    from pulsar_core import desk
+    for role in (*ROLES, "runner"):
+        want, who = role == "runner", "the runner's own token" if role == "runner" else f"a token for {role} sessions"
         try:
             token = app_token(repo, url, role)
         except (AppError, KeyError, TypeError) as error:
-            out.append((False, f"a token for {role} sessions", str(error)))
+            out.append((False, who, str(error)))
             continue
-        may = status_probe(owner, name, token)
-        want = role == "review"
-        out.append((may is want, f"a token for {role} sessions " + ("posts" if want else "cannot post") + " a commit status",
-                    "" if may is want else "not known" if may is None else
-                    "the app needs Commit statuses: Read and write" if want else "GitHub let it: report this as a fault of pulsar"))
+        for may, what, needs in ((desk.writes_code(owner, name, token), "write code", "Contents"),
+                                 (status_probe(owner, name, token), "post a commit status", "Commit statuses")):
+            out.append((may is want, f"{who} {'may' if want else 'cannot'} {what}", "" if may is want else "not known" if may is None else
+                        f"the app needs {needs}: Read and write" if want else "GitHub let it: report this as a fault of pulsar"))
     return out
 
 
@@ -4359,10 +4401,15 @@ def cmd_doctor(args):
     # GitHub
     full_name = "/".join(github_name(sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)))
     branch = default_branch(base)
-    protection = api(f"branches/{branch}/protection")
-    if not isinstance(protection, dict) or "_error" in protection:
-        say(False, f"branch protection on {branch}", (protection or {}).get("_error", "none") if isinstance(protection, dict) else "none")
-    else:
+    from pulsar_core import desk
+    writes = desk.sessions_write(repo, sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False))
+    def protected(name):
+        """GitHub's protection of a branch, {} without one."""
+        found = api(f"branches/{name}/protection")
+        return found if isinstance(found, dict) and "_error" not in found else {}
+    protection = protected(branch)
+    say(*desk.lock_line(branch, protection, writes))
+    if protection:
         checks = protection.get("required_status_checks") or {}
         contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
         say(REVIEW in contexts, f"{branch} requires the status {REVIEW}")
@@ -4391,7 +4438,10 @@ def cmd_doctor(args):
             ".skills/pulsar/config.toml yet. `/pulsar:init` writes it in a pull request, and this line passes once that "
             "merges. Until then the workflow passes a pull request of the agents on a branch outside agents/pulsar/")
         for target in sorted({r.get("target") for r in all_routines(repo) if collection(r.get("target") or "")} or {COLLECT}):
-            guard = api(f"branches/{target}/protection")
+            guard = protected(target)
+            say(*desk.lock_line(target, guard, writes))
+            if not guard and writes is False:
+                continue  # no session changes it, and the runner merges only what the reviewer approved
             checks = (guard.get("required_status_checks") or {}) if isinstance(guard, dict) else {}
             contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
             say(REVIEW in contexts and isinstance(guard, dict) and guard.get("required_pull_request_reviews") is not None,
@@ -4461,8 +4511,8 @@ def cmd_doctor(args):
 
 def login_test(repo, url, work, config, agent):
     """Start a real, short session with the settings of a run, and see whether the login works
-    inside its sandbox: `gh` reads the repository, `git` may push. The push is a dry run, so
-    nothing changes on GitHub. The commands write their own results, so no model reports them.
+    inside its sandbox: `gh` reads the repository, GitHub refuses code from the session itself,
+    and the runner takes a push from it. The push is a dry run, so nothing changes on GitHub. The commands write their own results, so no model reports them.
     Returns (ok, item, detail) lines."""
     owner, name = github_name(url)
     routine = {"id": "verify", "repo": repo, "url": url, "agent": "verify", "can": "code", "harness": agent.id}
@@ -4483,14 +4533,19 @@ def login_test(repo, url, work, config, agent):
         steps = [("`gh` reads the repository", f"gh api repos/{owner}/{name} --silent"),
                  ("`gh` reads the pull requests", f"gh api 'repos/{owner}/{name}/pulls?per_page=1' --silent"),
                  ("`git` reads the repository", "git ls-remote origin HEAD"),
-                 ("`git` may push a work branch (a dry run)", f"git push --dry-run origin HEAD:refs/heads/{PREFIX}verify/login"),
+                 ("the runner pushes a work branch (a dry run)", f"{shlex.quote(str(ME))} push --dry-run {PREFIX}verify/login"),
                  ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(ME))} pulls")]
+        if has_app(repo):  # a branch at a commit that does not exist: 403 comes before that is seen
+            steps.append(("GitHub refuses code from the session itself", f"gh api -X POST repos/{owner}/{name}/git/refs -f ref=refs/heads/{PREFIX}verify/login "
+                          f"-f sha={'0' * 40} 2>&1 | grep -E '403|not accessible' || {{ echo 'GitHub did not refuse it'; false; }}"))
+        from pulsar_core import desk
         (scratch / "login.sh").write_text("".join(
             f"if said=$({command} 2>&1); then echo {shlex.quote('pass|' + item + '|')}; else echo {shlex.quote('FAIL|' + item + '|')}"
             f"\"$(echo \"$said\" | tail -n 1)\"; fi >> {SCRATCH}/login.txt\n" for item, command in steps))
-        done = agent.run(connectors.Session(
-            f"Run this one command with {agent.shell_tool}: bash {SCRATCH}/login.sh\nThen answer with the one word done. Do nothing else, also when it fails.",
-            work, env, account_dir(repo, agent), model=agent.small_model, policy=policy, limit=600))
+        with desk.Desk(work, routine, config):
+            done = agent.run(connectors.Session(
+                f"Run this one command with {agent.shell_tool}: bash {SCRATCH}/login.sh\nThen answer with the one word done. Do nothing else, also when it fails.",
+                work, env, account_dir(repo, agent), model=agent.small_model, policy=policy, limit=600))
         lines = [line.split("|", 2) for line in results.read_text().splitlines()] if results.is_file() else []
         if len(lines) != len(steps):
             return [(False, "the login works inside a session", f"the session did not run the test: {(done.text or done.error)[-300:]}")]
@@ -4659,6 +4714,22 @@ def main():
     p.add_argument("number", type=int); p.set_defaults(fn=cmd_issue)
     sub.add_parser("issues", help="the open issues that trusted people opened").set_defaults(fn=cmd_issues)
     sub.add_parser("pulls", help="the open pull requests, and whose each one is").set_defaults(fn=cmd_pulls)
+    from pulsar_core import desk
+    p = sub.add_parser("push", help="put a branch of this session on GitHub: the runner checks it and pushes it (for an agent session)")
+    p.add_argument("branch", nargs="?", default="", help="the one that is checked out, when left out"); p.add_argument("--force", action="store_true", help="after a rebase of your own branch")
+    p.add_argument("--dry-run", action="store_true", help="check everything, change nothing"); p.set_defaults(fn=desk.cmd_push)
+    p = sub.add_parser("pull", help="open the pull request of a pushed branch into the target branch, or give an open one a new text (for an agent session)")
+    p.add_argument("branch", nargs="?", default="", help="the one that is checked out, when left out")
+    p.add_argument("--title", required=True); p.add_argument("--body", required=True, metavar="FILE", help="its text"); p.set_defaults(fn=desk.cmd_pull)
+    p = sub.add_parser("verdict", help="decide a pull request: the comment, the status, and the merge or the way back (for a review session)")
+    p.add_argument("number", type=int); q = p.add_mutually_exclusive_group(required=True)
+    q.add_argument("--approve", action="store_true"); q.add_argument("--send-back", action="store_true")
+    p.add_argument("--text", required=True, metavar="FILE", help="what you checked, or the numbered list of what must change")
+    p.add_argument("--commit", default="", metavar="SHA", help="the commit you read, when it is not the one checked out here"); p.set_defaults(fn=desk.cmd_verdict)
+    p = sub.add_parser("merge", help="merge a pull request that has the reviewer's approval (for a review session)")
+    p.add_argument("number", type=int); p.set_defaults(fn=desk.cmd_merge)
+    p = sub.add_parser("drop", help="delete a work branch that is yours, finished or empty (for an agent session)")
+    p.add_argument("branch"); p.set_defaults(fn=desk.cmd_drop)
     from pulsar_core.bridge import about, ask, page, show, talks
     p = sub.add_parser("ask", help="ask a person one short question on an issue (for an agent session)")
     p.add_argument("number", type=int); p.add_argument("--text", required=True, metavar="QUESTION", help="one question of 20 words at most")

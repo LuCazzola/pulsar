@@ -60,7 +60,7 @@ class GitHub(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         data = json.loads(self.rfile.read(length)) if length else None
         path, _, query = self.path.strip("/").partition("?")
-        if self.command != "GET" and "/statuses/" not in path and "access_tokens" not in path:
+        if self.command != "GET" and "/statuses/" not in path and not path.endswith("/git/refs") and "access_tokens" not in path:
             state["writes"].append(f"{self.command} {path}")
         code, answer = self.route(state, path, query, data, self.headers.get("Authorization", ""))
         body = json.dumps(answer).encode()
@@ -77,11 +77,11 @@ class GitHub(BaseHTTPRequestHandler):
         if path == f"{NAME}/installation":
             return 200, {"id": 7, "repository_selection": "selected"}
         if path.endswith("/access_tokens"):
-            return 201, {"token": "ghs-" + data["permissions"]["statuses"]}
+            return 201, {"token": "ghs-" + data["permissions"]["contents"]}
         if path.startswith("users/"):
             return 200, {"id": 4242}
-        if "/statuses/" in path:
-            return (422, {"message": "No commit found"}) if "ghs-write" in auth else (403, {"message": "Not accessible"})
+        if "/statuses/" in path or path.endswith("/git/refs"):
+            return (422, {"message": "No commit found"}) if "ghs-write" in auth or state.get("loose") else (403, {"message": "Not accessible"})
         if path == NAME:
             return 200, state["repo"]
         kind = path.removeprefix(NAME + "/")
@@ -509,9 +509,21 @@ class SetupTest(unittest.TestCase):
         self.yes({"checks": {"test": "mytool check"}})
         self.gate_says("tools", "you", "the sandbox hides ~/.local/bin/mytool")
 
-    def test_a_free_plan_with_no_protection_is_refused_at_the_plan(self):
+    def test_a_private_repository_on_a_free_plan_needs_the_app(self):
         self.github["free_plan"] = True
-        self.assertIn("no branch protection to a private repository", self.plan().stderr)
+        self.assertIn("no branch protection to a private repository", self.plan({"identity": "tokens"}).stderr)
+        self.assertIn("so pulsar holds the lock", self.plan().stdout)
+
+    def test_a_private_repository_on_a_free_plan_is_held_by_pulsar(self):
+        self.github["free_plan"] = True
+        self.to_pull()
+        self.merge()
+        done = self.setup_("apply")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.gate_says("protection", "pass", "pulsar's lock: no session can write code")
+        self.assertEqual(self.github["protection"], {})
+        self.github["loose"] = True  # the app hands a session a token that writes
+        self.gate_says("identity", "you", "a token for code sessions cannot write code")
 
     def test_changes_of_the_person_stop_the_branch_and_the_commit(self):
         self.put("mine.txt", "x")

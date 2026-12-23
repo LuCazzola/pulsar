@@ -71,6 +71,10 @@ class Stop(Exception):
         self.who = who
 
 
+class NoPlan(Stop):
+    """GitHub has no branch protection for this repository."""
+
+
 def run(*args, cwd=None):
     return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
 
@@ -362,7 +366,7 @@ class Setup:
     # the proposal
 
     def protection(self, branch):
-        """GitHub's answer for a branch, None when it has no protection; Stop when it cannot have one."""
+        """GitHub's answer for a branch, None when it has no protection; NoPlan when it cannot have one."""
         try:
             return self.api(f"branches/{branch}/protection")
         except RuntimeError as error:
@@ -370,8 +374,9 @@ class Setup:
             if "not protected" in said.lower() or ("404" in said and "Upgrade" not in said):
                 return None
             if "Upgrade" in said:
-                raise Stop("GitHub gives no branch protection to a private repository on a free plan. Make the repository "
-                           "public, or use a paid plan: without protection the agents do not start", "you") from None
+                raise NoPlan("GitHub gives no branch protection to a private repository on a free plan. With their own GitHub App "
+                             "(\"identity\": \"app\") the agents cannot write code by themselves, and pulsar holds the branches. "
+                             "Or make the repository public, or use a paid plan", "you") from None
             raise Stop(f"GitHub did not give the protection of {branch}: {said.splitlines()[0][:160]}") from None
 
     def siblings(self):
@@ -525,12 +530,14 @@ class Setup:
         if "checks" in given:
             notes = [n for n in notes if "test command" not in n]
         branch = self.default()
+        app, default_now, collect_now, protect = answers["identity"] == "app" or P.has_app(self.repo), None, None, {}
         try:
             default_now, collect_now = self.protection(branch), self.protection(P.COLLECT)
+            protect[branch] = protection_body(default_now, -1, True)
         except Stop as stop:
-            P.die(str(stop))
-        protect = {branch: protection_body(default_now, -1, True)}
-        if answers["identity"] == "app" or P.has_app(self.repo):
+            if not (app and isinstance(stop, NoPlan)):
+                P.die(str(stop))
+        if app and protect:
             protect[P.COLLECT] = protection_body(collect_now, "<the agents' app>", False)
         number = digest([P.VERSION, self.url, answers, protect, self.labels()])[:10]
         text = self.plan_text(number, answers, sources, notes, protect, {branch: default_now, P.COLLECT: collect_now}, about)
@@ -544,7 +551,7 @@ class Setup:
     def plan_text(self, number, a, sources, notes, protect, now, about):
         def source(key):
             return f"   (from: {sources[key]})" if key in sources else ""
-        branch, out = next(iter(protect)), []
+        branch, out = self.default(), []
         say = out.append
         say(f"Pulsar setup for {self.owner}/{self.name}, plan {number}\n")
         say("Scheduled agents will work on this repository. Their work waits on `agents/pulsar/main` until you take it.\n")
@@ -580,7 +587,10 @@ class Setup:
         say(f"- push: push `{BRANCH}`, and after your merge make the branch `{P.COLLECT}`")
         say(f"- pr: open a pull request from `{BRANCH}` into `{branch}`")
         say("- protect: after your merge, set branch protection. You then change "
-            f"`{branch}` only through pull requests, administrators too")
+            f"`{branch}` only through pull requests, administrators too" if protect else
+            "- protect: nothing. GitHub protects no branch of a private repository on a free plan, so pulsar holds the lock:\n"
+            "    the agents' login reads code and writes none, and the runner checks each push and merge.\n"
+            f"    Only you merge into `{branch}`. Nothing on GitHub stops a mistake of your own there")
         for name, body in protect.items():
             say(f"    now  {name}: {'no protection' if not now.get(name) else json.dumps(protection_body(now[name], None, False))}")
             say(f"    then {name}: {json.dumps(body)}")
@@ -962,7 +972,11 @@ def gate_github(s):
         if not (pushed_to.startswith("https://github.com/") or Path(pushed_to).is_dir()):
             raise Stop(f"your git config sends pushes for https://github.com/ to {pushed_to}, so the agents would push as you. "
                        "Take that `insteadOf` line out of your git config, or answer \"identity\": \"tokens\"", "you")
-    s.protection(s.default())
+    try:
+        s.protection(s.default())
+    except NoPlan:
+        if s.record["answers"]["identity"] != "app" and not P.has_app(s.repo):
+            raise
     return f"administrator of {s.owner}/{s.name}"
 
 
@@ -1364,7 +1378,13 @@ def protection_gap(now, source, admins):
 
 def gate_protect(s):
     for branch, (source, admins) in protections(s).items():
-        gap = protection_gap(s.protection(branch), source, admins)
+        try:
+            gap = protection_gap(s.protection(branch), source, admins)
+        except NoPlan as none:
+            from pulsar_core import desk
+            if desk.sessions_write(s.repo, s.url) is False:
+                return "pulsar's lock: no session can write code on GitHub, and GitHub has no protection for this repository"
+            raise none
         if gap:
             raise Stop(f"{branch} {gap}")
     return ", ".join(protections(s))

@@ -203,8 +203,7 @@ class Answers(Fake):
 class Claims(Fake):
     def test_queueing_and_claiming_take_a_trusted_author(self):
         for n in (5, 7, 8):
-            self.passes(f"python3 .skills/azimuth/tools/set_state.py {n} ready-for-agent",
-                        f"git checkout -b agents/pulsar/builder/issue-{n} && git push -u origin HEAD")
+            self.passes(f"python3 .skills/azimuth/tools/set_state.py {n} ready-for-agent", f"git checkout -b agents/pulsar/builder/issue-{n} && pulsar push")
 
     def test_a_strangers_issue_is_refused_every_way(self):
         self.refuses("#6 was opened by mallory",
@@ -215,27 +214,17 @@ class Claims(Fake):
                      "gh api repos/acme/demo/issues/6/labels -f labels[]=ready-for-agent",
                      "gh api -X PATCH repos/acme/demo/issues/6 --input .pulsar-run/not-written-yet.json",
                      "gh issue edit 6 --add-label afk,bug",
-                     "git push -u origin agents/pulsar/builder/issue-6",
-                     "cd . && git push origin HEAD:refs/heads/agents/pulsar/builder/issue-6",
-                     "git checkout -b agents/pulsar/builder/issue-6 && git push -u origin HEAD",
                      "x=$(python3 .skills/azimuth/tools/set_state.py 6 in-progress)",
-                     "bash -c 'git push origin agents/pulsar/builder/issue-6'",
                      "gh api repos/acme/demo/issues/6")
-
-    def test_the_current_branch_is_the_claim(self):
-        subprocess.run(["git", "-C", str(self.work), "checkout", "-q", "-b", "agents/pulsar/builder/issue-6"], check=True)
-        self.refuses("#6 was opened by mallory", "git push", "git push origin HEAD")
 
     def test_an_issue_assigned_to_a_person_is_theirs(self):
         self.serve({f"{R}/issues/5": issue(5, OWNER, assignees=[ALICE]), f"{R}/issues/7": issue(7, BOT, assignees=[BOT])})
-        self.refuses("assigned to Alice", "git push origin agents/pulsar/builder/issue-5",
-                     "python3 .skills/azimuth/tools/set_state.py 5 ready-for-agent")
-        self.passes("gh api repos/acme/demo/issues/5", "git push origin agents/pulsar/builder/issue-7")
+        self.refuses("assigned to Alice", "python3 .skills/azimuth/tools/set_state.py 5 ready-for-agent")
+        self.passes("gh api repos/acme/demo/issues/5", "python3 .skills/azimuth/tools/set_state.py 7 ready-for-agent")
 
     def test_a_number_the_hook_cannot_read_is_refused_with_the_way_to_do_it(self):
         self.refuses("Write one command for each issue",
-                     "for n in 5 6; do python3 .skills/azimuth/tools/set_state.py $n ready-for-agent; done",
-                     'n=6; git push origin "agents/pulsar/builder/issue-$n"')
+                     "for n in 5 6; do python3 .skills/azimuth/tools/set_state.py $n ready-for-agent; done")
 
     def test_an_author_that_cannot_be_read_is_refused(self):
         self.serve({f"{R}/issues/5": {"status": 500, "message": "boom"}})
@@ -243,7 +232,7 @@ class Claims(Fake):
 
     def test_other_moves_and_calls_pass(self):
         self.passes("python3 .skills/azimuth/tools/set_state.py 6 changes-requested --comment 'who?'",
-                    "python3 .skills/azimuth/tools/set_state.py --unblock", "git push origin --delete agents/pulsar/builder/issue-6",
+                    "python3 .skills/azimuth/tools/set_state.py --unblock",
                     "gh api -X PATCH repos/acme/demo/issues/6 -F milestone=4", "gh api repos/acme/demo/issues/5",
                     "gh api repos/acme/demo/issues/6/comments -F body=@.pulsar-run/c.md", "git status; ls | grep issue-6",
                     "cat > .pulsar-run/a.md <<'EOF'\nit's text: git push origin agents/pulsar/builder/issue-6\nEOF\nls")
@@ -276,77 +265,26 @@ class Forks(Fake):
         self.assertEqual(kind(pull(1, OWNER), {}), "agent", "without an app, by the branch")
         self.assertEqual(kind(pull(1, MALLORY, repo=77), {}), "fork")
 
-    def test_a_forks_code_is_never_fetched_reviewed_or_merged(self):
-        self.refuses("comes from a fork", "gh pr checkout 10", "git fetch origin pull/10/head:pr", "git fetch origin refs/pull/10/merge",
-                     f"gh api repos/acme/demo/statuses/{OTHER} -f state=success -f context=pulsar/review",
-                     "gh api -X PUT repos/acme/demo/pulls/10/merge -f merge_method=squash", "gh pr merge 11 --squash")
+    def test_a_forks_code_is_never_fetched(self):
+        self.refuses("comes from a fork", "gh pr checkout 10", "git fetch origin pull/10/head:pr", "git fetch origin refs/pull/10/merge")
         self.session(can="review", scope="all", app="")
-        self.refuses("comes from a fork", "gh pr checkout 10", "gh pr merge 10")
+        self.refuses("comes from a fork", "gh pr checkout 10")
 
     def test_an_agents_pull_request_passes(self):
-        self.passes("gh pr checkout 9", "git fetch origin pull/9/head", "gh api -X PUT repos/acme/demo/pulls/9/merge -f merge_method=squash",
-                    f"gh api repos/acme/demo/statuses/{SHA} -f state=success -f context=pulsar/review")
+        self.passes("gh pr checkout 9", "git fetch origin pull/9/head")
 
     def test_a_persons_pull_request_waits_for_the_scope(self):
-        self.refuses("not an agent's pull request", "gh pr merge 12")
+        decides = lambda: self.pulsar.Guard(self.work).pull(12, "posting its status")  # noqa: E731
+        self.assertRaisesRegex(self.pulsar.Refused, "not an agent's pull request", decides)
         self.session(can="review", scope="all")
-        self.passes("gh pr merge 12")
-
-    def test_a_commit_in_a_variable_is_refused_with_the_way_to_do_it(self):
-        self.refuses("full commit id", "gh api repos/acme/demo/statuses/$sha -f state=success")
+        decides()
 
     def test_a_fork_waits_for_nothing_of_pulsar(self):
         self.assertEqual(self.pulsar.waits_for({"kind": "fork", "branch": "agents/pulsar/main", "review": ""}), "")
 
 
 class Target(Fake):
-    """An agent's work merges into the constellation's target, never into the default branch."""
-
-    def setUp(self):
-        super().setUp()
-        into_main = pull(13, BOT, sha=OTHER, base="main")
-        self.serve({f"{R}/issues/5": issue(5, OWNER), f"{R}/pulls/9": pull(9, BOT), f"{R}/pulls/13": into_main, f"{R}/pulls/14": pull(14, OWNER, ref="fix", sha=OTHER, base="main"),
-                    f"{R}/commits/{SHA}/pulls": [pull(9, BOT)], f"{R}/commits/{OTHER}/pulls": [into_main]})
-        (self.work / "none.md").write_text("Fixes #5: x\n\n" + PERSON + "\n\nNo effect claimed: a rename.")
-
-    def test_a_pull_request_opens_into_the_target_only(self):
-        api, body = "gh api repos/acme/demo/pulls -f head=x -f title=x -F body=@none.md ", {"title": "x", "body": PERSON + "\n\nNo effect claimed: x"}
-        for name, more in (("into-main", {"base": "main"}), ("no-base", {}), ("good", {"base": "agents/pulsar/main"})):
-            (self.work / f"{name}.json").write_text(json.dumps(dict(body, **more)))
-        (self.work / "list.json").write_text("[1]")
-        self.refuses("Write `-f base=agents/pulsar/main`", api, api + "-f base=main", api + "-f base=$TARGET",
-                     "gh pr create --title x --body-file none.md", "gh pr create -B main --body-file none.md", "gh pr new --base=main --body-file none.md",
-                     "gh api repos/acme/demo/pulls --input into-main.json", "gh api repos/acme/demo/pulls --input no-base.json")
-        self.refuses("the pull request's base is not known", "gh api repos/acme/demo/pulls --input not-there.json", "gh api repos/acme/demo/pulls --input list.json",
-                     "gh api repos/acme/demo/pulls --input -")
-        self.passes(api + "-f base=agents/pulsar/main", "gh pr create --base agents/pulsar/main --body-file none.md",
-                    "gh api repos/acme/demo/pulls --input good.json")
-
-    def test_a_pull_request_is_not_moved_to_another_base(self):
-        self.refuses("this command says `main`", "gh pr edit 9 --base main", "gh api -X PATCH repos/acme/demo/pulls/9 -f base=main")
-        self.passes("gh pr edit 9 --title y", "gh api -X PATCH repos/acme/demo/pulls/9 -f state=closed")
-
-    def test_neither_the_status_nor_the_merge_reaches_the_default_branch(self):
-        self.session(can="review", agent="reviewer")
-        self.refuses("goes into `main`, and this session merges into `agents/pulsar/main` only", "gh pr merge 13 --squash", "gh pr review 13 --approve",
-                     "gh api -X PUT repos/acme/demo/pulls/13/merge -f merge_method=squash",
-                     f"gh api repos/acme/demo/statuses/{OTHER} -f state=success -f context=pulsar/review")
-        self.passes("gh pr merge 9", f"gh api repos/acme/demo/statuses/{SHA} -f state=success -f context=pulsar/review")
-
-    def test_one_commit_with_two_pull_requests_gets_no_status(self):
-        self.session(can="review")
-        self.serve(dict(self.data, **{f"{R}/commits/{SHA}/pulls": [pull(9, BOT), pull(15, BOT, ref="agents/pulsar/builder/again", base="main")]}))
-        self.refuses("#15 goes into `main`", f"gh api repos/acme/demo/statuses/{SHA} -f state=success")
-
-    def test_a_persons_pull_request_gets_a_status_and_no_merge_into_the_default_branch(self):
-        self.session(can="review", scope="all")
-        self.serve(dict(self.data, **{f"{R}/commits/{OTHER}/pulls": [pull(14, OWNER, ref="fix", sha=OTHER, base="main")]}))
-        self.passes(f"gh api repos/acme/demo/statuses/{OTHER} -f state=success -f context=pulsar/review")
-        self.refuses("goes into `main`", "gh pr merge 14")
-
-    def test_a_target_that_is_not_known_is_a_refusal(self):
-        self.session(can="review", target="")
-        self.refuses("has no target branch", "gh pr merge 9", f"gh api repos/acme/demo/statuses/{SHA} -f state=success")
+    """The target of a session started by hand. What goes into it: tests/test_desk.py."""
 
     def test_a_session_started_by_hand_takes_the_target_of_its_constellations(self):
         self.addCleanup(setattr, self.pulsar, "all_routines", self.pulsar.all_routines)
@@ -460,7 +398,9 @@ class Outside(Fake):
     # `app_session` does so before the session starts, with the configuration that the runner put there.
     PLAIN_GIT = {"session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
-                 "cmd_available", "read_github", "prepare", "fetch"}
+                 "cmd_available", "read_github", "prepare", "fetch",
+                 "straight", "git",  # the desk's own clone and its trays
+                 "own_git"}  # in the session itself, inside its sandbox
     GIT_TRY = {"follow_default", "open_collection_pulls", "as_left", "waiting_settings", "at"}  # in the runner's own clone
 
     def test_no_other_function_runs_git(self):
@@ -520,38 +460,38 @@ class Session(Fake):
         self.session(max_tasks=2)
         self.serve({f"{R}/issues/{n}": issue(n, OWNER) for n in (5, 7, 8)})
         move = "python3 .skills/azimuth/tools/set_state.py {} {}"
-        self.passes("git push origin agents/pulsar/builder/issue-5", move.format(5, "in-progress"), move.format(5, "in-review"),
-                    move.format(7, "in-progress"))
-        self.refuses("took its 2 task(s) (max_tasks): #5, #7", "git push origin agents/pulsar/builder/issue-8", move.format(8, "in-progress"))
-        self.passes("git push origin agents/pulsar/builder/issue-7", move.format(8, "ready-for-agent"))
+        self.passes(move.format(5, "in-progress"), move.format(5, "in-review"), move.format(7, "in-progress"))
+        self.refuses("took its 2 task(s) (max_tasks): #5, #7", move.format(8, "in-progress"))
+        self.passes(move.format(7, "in-review"), move.format(8, "ready-for-agent"))
         self.session(max_tasks=1, can="plan")
         self.passes(move.format(5, "in-progress"), move.format(7, "in-progress"))
 
+    def body(self, text):
+        """Why the text of a pull request is refused, or ""."""
+        try:
+            guard = self.pulsar.Guard(self.work)
+            guard.pull_body(text, text)
+        except self.pulsar.Refused as why:
+            return str(why)
+        finally:
+            guard.save()
+            guard.lock.close()
+        return ""
+
     def test_a_pull_request_shows_its_effect_or_says_that_it_claims_none(self):
-        (self.work / "bad.md").write_text("Fixes #5: faster now")
-        (self.work / "good.md").write_text(f"Fixes #5: faster\n\n{PERSON}\n\n## Before and after\n\n4.1 s, 1.3 s")
-        (self.work / "none.json").write_text(json.dumps({"title": "x", "base": "agents/pulsar/main", "body": f"Fixes #5: names\n\n{PERSON}\n\nNo effect claimed: a rename."}))
-        (self.work / "stranger.md").write_text(f"Fixes #6: x\n\n{PERSON}\n\nNo effect claimed: docs.")
-        start = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=agents/pulsar/builder/issue-5 -f title=x "
-        self.refuses("## Before and after", start + "-F body=@bad.md", "gh pr create -B agents/pulsar/main --title x --body-file bad.md", "gh pr create -B agents/pulsar/main --fill",
-                     start + "-F body=@not-there.md")
-        self.passes(start + "-F body=@good.md", "gh pr create --base agents/pulsar/main --body-file good.md", "gh api repos/acme/demo/pulls --input none.json",
-                    f"cat > new.md <<EOF\n{PERSON}\n## Before and after\n1 s, 2 s\nEOF\n" + start + "-F body=@new.md", "gh api repos/acme/demo/pulls?state=open")
-        self.refuses("#6 was opened by mallory", start + "-F body=@stranger.md")
+        self.assertIn("## Before and after", self.body("Fixes #5: faster now"))
+        self.assertEqual(self.body(f"Fixes #5: faster\n\n{PERSON}\n\n## Before and after\n\n4.1 s, 1.3 s"), "")
+        self.assertEqual(self.body(f"Fixes #5: names\n\n{PERSON}\n\nNo effect claimed: a rename."), "")
+        self.assertIn("#6 was opened by mallory", self.body(f"Fixes #6: x\n\n{PERSON}\n\nNo effect claimed: docs."))
 
     def test_a_pull_request_says_in_one_line_what_it_means_for_the_person(self):
-        start = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=agents/pulsar/builder/issue-5 -f title=x -F body=@pr.md"
+        text = "Fixes #5: x\n\n{}\n\nNo effect claimed: docs."
         for line, why in (("", "is missing"), ("For the person:", "is missing"), ("for the person: `load()` caches now.", "no code"), ("For the person: Closes #5.", "no code"),
                           ("For the person: See src/app/list.py for it.", "no code"), ("For the person: It is faster. It also saves.", "one sentence"),
                           ("For the person:" + " word" * 21 + ".", "21 words")):
-            (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{line}\n\nNo effect claimed: docs.")
-            self.refuses(why, start, start)
+            self.assertIn(why, self.body(text.format(line)))
         for line in (PERSON, "- **For the person:** The list opens faster", "for the person: Search and/or filter in 1.5 s, not 4."):
-            (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{line}\n\nNo effect claimed: docs.")
-            self.passes(start)
-        self.session(can="review")
-        (self.work / "pr.md").write_text("x")
-        self.passes(start)
+            self.assertEqual(self.body(text.format(line)), "")
 
     def test_without_an_app_a_comment_needs_the_header_line(self):
         say = "gh api repos/acme/demo/issues/5/comments -f body='{}'"
@@ -581,14 +521,13 @@ class Session(Fake):
 
     def test_a_text_for_the_human_is_sent_back_twice_at_most(self):
         long = "This one sentence " + "goes on and " * 9 + "ends."
-        (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{PERSON}\n\n{long}\n\nNo effect claimed: docs.")
+        opens = f"Fixes #5: x\n\n{PERSON}\n\n{long}\n\nNo effect claimed: docs."
         (self.work / "ask.md").write_text(long)
-        opens = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=x -F body=@pr.md"
         for _ in range(2):
-            said = self.ask(opens)
+            said = self.body(opens)
             self.assertIn("WRITING.md", said)
             self.assertIn('"This one sentence goes on', said)
-        self.passes(opens)
+        self.assertEqual(self.body(opens), "")
         self.passes("pulsar record 5 --text ask.md")
         def write(text, name=".pulsar-run/report.md"):
             return self.ask("", tool_name="Write", tool_input={"file_path": str(self.work / name), "content": text})
@@ -925,14 +864,14 @@ class Merges(Installed):
         self.assertTrue(done)
         self.assertIn("#9 merged", said)
         self.assertIn(f'"sha": "{SHA}"', self.calls("PUT")[0])
-        self.assertEqual(self.calls("DELETE"), [f"DELETE {R}/git/refs/heads/agents/pulsar/builder/issue-5 "])
+        self.assertEqual(self.calls("DELETE /repos"), [f"DELETE {R}/git/refs/heads/agents/pulsar/builder/issue-5 "])
 
     def test_a_head_that_changed_after_the_approval_is_not_merged(self):
         self.approved()
         self.serve(dict(self.data, moved=OTHER))  # a push between the look and the merge
         said = self.merged()[1]
         self.assertIn("did not merge", said)
-        self.assertEqual(self.calls("DELETE"), [])
+        self.assertEqual(self.calls("DELETE /repos"), [])
         # A push before the look: the new head carries no approval.
         self.approved()
         self.data[f"{R}/pulls/9"] = pull(9, BOT, sha=OTHER)
@@ -1193,6 +1132,34 @@ class Status(Installed):
         self.assertEqual(told, ["demo: nightly is blocked: builder: blocked: no login"])
 
 
+class Locks(Installed):
+    """Which lock holds each branch, in `pulsar doctor`."""
+
+    def doctor(self, **more):
+        self.serve(dict({f"{R}/labels": [], f"{R}/milestones": [], f"{R}/branches/main/protection": {"status": 403, "message": "Upgrade to GitHub Pro"},
+                         f"{R}/branches/agents/pulsar/main/protection": {"status": 403, "message": "Upgrade to GitHub Pro"}}, **more))
+        return subprocess.run([sys.executable, str(RUNNER), "doctor", str(self.checkout)], env=self.env, capture_output=True, text=True).stdout
+
+    def test_a_private_repository_without_protection_is_held_by_pulsar(self):
+        out = self.doctor()
+        for branch in ("main", "agents/pulsar/main"):
+            self.assertIn(f"pass  a lock on {branch}: pulsar's: no session token writes code", out)
+        self.assertNotIn("FAIL  agents/pulsar/main takes", out)
+        for role in ("code", "review", "plan"):
+            self.assertIn(f"pass  a token for {role} sessions cannot write code", out)
+        self.assertIn("pass  the runner's own token may write code", out)
+
+    def test_both_locks_are_named(self):
+        self.assertIn("pass  a lock on main: GitHub's branch protection and pulsar's", self.doctor(**{f"{R}/branches/main/protection": {"enforce_admins": {"enabled": True}}}))
+
+    def test_a_session_that_may_write_code_leaves_no_lock(self):
+        out = self.doctor(loose=True)
+        self.assertIn("FAIL  a lock on main: none", out)
+        self.assertIn("FAIL  a token for code sessions cannot write code", out)
+        (Path(self.env["PULSAR_CONFIG"]) / "demo.app.pem").unlink()
+        self.assertIn("FAIL  a lock on main: none", self.doctor())
+
+
 class Login(Installed):
     """`pulsar verify --login`, with a stand-in for claude that runs the command as its Bash tool would."""
 
@@ -1213,8 +1180,10 @@ class Login(Installed):
 
     def test_each_step_of_the_login_is_a_line(self):
         self.serve({f"{R}/pulls": []})
-        done, folder = self.verify(self.RUNS)
-        self.assertEqual(done.stdout.count("pass  in a session, "), 4, done.stdout + done.stderr)
+        done, folder = self.verify(self.RUNS, gh='case "$*" in *git/refs*) echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1;; esac')
+        self.assertIn("pass  in a session, GitHub refuses code from the session itself", done.stdout)
+        self.assertIn("pass  in a session, the runner pushes a work branch (a dry run)", done.stdout)
+        self.assertEqual(done.stdout.count("pass  in a session, "), 5, done.stdout + done.stderr)
         self.assertIn("FAIL  in a session, `pulsar` runs", done.stdout, "this gh answers nothing")
         self.assertRegex((folder / "gh.log").read_text(), r"state/verify/pulsar-verify-\w+/gh api repos/acme/demo --silent")
         self.assertIn('"failIfUnavailable": true', (folder / "args").read_text())
