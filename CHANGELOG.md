@@ -2,6 +2,34 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## Unreleased: 0.3.17
+
+A security release. The whole plugin was audited, and each problem found was fixed.
+
+**Do this after the update**
+
+- Update Claude Code to 2.1.314 or newer: an older one lacks locks that pulsar needs, and no session starts with it.
+- Look at `[environment] setup`. It now runs in a sandbox: it writes in the working copy and its cache only. `setup_writes` opens more folders. `setup_sandbox = false` switches the sandbox off.
+
+**Fixed**
+
+- The reviewer's own code run could approve a pull request. A `verdict` and a `merge` now count only when the reviewer typed the command itself.
+- `[sandbox] deny_read` held shell commands only. It now holds the file tools too.
+- `allowed_domains` was no hard limit, and a session could open a socket of the computer. Both are closed.
+- A session had web tools, cloud schedules and messages to other sessions. It now has a fixed list of tools.
+- `[environment] setup` ran with your whole computer. It now has a sandbox, and sees no key and no login.
+- Tokens and passwords of your terminal's variables went along into a session. They stay out.
+- An issue that a stranger changed still counted as its author's. It now counts as the stranger's.
+- The titles of CI runs, which a fork chooses, reached the agents. `pulsar runs` shows them without titles.
+- A repository's hook could start a script that an agent may change, outside the sandbox. Such a run does not start, and `pulsar doctor` names the hook.
+- A closed milestone that a session opened again was not told. It is.
+
+**New**
+
+- `pulsar runs`: the CI's runs of a branch, and with `--log <id>` what failed in one.
+- `pulsar verify --login` also tests four limits of the sandbox in a real session.
+- New repositories start with `deny_read = ["~"]`.
+
 ## 0.3.16 (2026-12-23)
 
 **Changed**
