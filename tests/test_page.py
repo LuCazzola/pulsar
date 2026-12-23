@@ -18,7 +18,7 @@ from pulsar_core.bridge import signin  # noqa: E402
 
 WEB = pathlib.Path(__file__).resolve().parents[1] / "web"
 TOKEN = "github_pat_" + "x1" * 20
-PASSWORD, CODE = "tide pool 47 Lamp", "ABCD2345"
+PASSWORD, CODE = "tide pool 47 Lamp", "ABCD2345EFGH"
 SHOTS = None
 HEAD = "c" * 40
 # The files of the example: two pictures and a clip, under the names that a real state repository gives them.
@@ -267,8 +267,8 @@ SIGNED = "!!document.querySelector('nav')"
 class Signing(Case):
     """How a sign-in comes in, and what of it can be found afterwards."""
 
-    def came(self, github=None, path="/", typed="abcd-2345", **more):
-        """The page, opened with the address of the QR code, and the 8 characters."""
+    def came(self, github=None, path="/", typed="abcd-2345-efgh", **more):
+        """The page, opened with the address of the QR code, and the characters."""
         page = self.open(f"{path}#{sealed(**{k: more.pop(k) for k in ('token', 'ends') if k in more})}", github or GitHub(), **more)
         self.type_code(page, typed)
         return page
@@ -288,13 +288,13 @@ class Signing(Case):
     def test_the_code_signs_in_and_leaves_nothing_in_the_clear(self):
         github = GitHub()
         page = self.open(f"/#{sealed()}", github)
-        page.says("Type the 8 characters")
+        page.says("Type the 12 characters")
         self.assertEqual((page.asked, page.js("location.hash")), ([], ""))
         self.assertEqual([e for e in page.call("Page.getNavigationHistory")["entries"] if "#" in e["url"]], [], "the sign-in is still in the tab's history")
-        self.type_code(page, "ABCD2346")
+        self.type_code(page, "ABCD2345EFGJ")
         page.says("Those are not the characters")
         self.assertEqual(page.asked, [])
-        self.type_code(page, "abcd 2345")
+        self.type_code(page, "abcd 2345 efgh")
         page.says("You sign in as me.")
         self.nowhere(page)
         self.new_password(page)
@@ -553,7 +553,7 @@ class Signing(Case):
 
     def test_the_app_of_an_iphone_gets_a_copy_that_is_encrypted(self):
         page = self.open(f"/#{sealed()}", GitHub())
-        page.says("Type the 8 characters")
+        page.says("Type the 12 characters")
         self.assertNotIn("Add to Home Screen", page.text())
         page.js("Object.defineProperty(navigator, 'standalone', {value: false}); Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window.clip = t; }}}); dispatchEvent(new Event('resize'))")
         page.press("Copy the sign-in")

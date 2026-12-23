@@ -122,6 +122,7 @@ class GitHub(http.server.ThreadingHTTPServer):
 
     def __init__(self):
         self.login, self.token, self.allow, self.asked, self.moved = "acme", TOKEN, set(), [], ""
+        self.limited = ["", {}, 0]  # a path, the headers of the limit, and how often it answers so
         self.ends, self.private, self.write = "2027-03-22 10:00:00 UTC", True, True
         self.repos = [{"full_name": FULL, "private": True, "owner": {"login": "acme"}}, {"full_name": "acme/site", "private": False, "owner": {"login": "acme"}},
                       {"full_name": "team/open", "private": False, "owner": {"login": "team"}}]
@@ -150,6 +151,9 @@ class Answer(http.server.BaseHTTPRequestHandler):
             return self.say(302, {}, Location=g.moved)
         if self.headers.get("Authorization") != f"Bearer {g.token}":
             return self.say(401)
+        if path == g.limited[0] and g.limited[2]:
+            g.limited[2] -= 1
+            return self.say(403, {"message": "You have exceeded a secondary rate limit."}, **{k.replace("-", "_"): v for k, v in g.limited[1].items()})
         if path == "/user":
             return self.say(200, {"login": g.login}, github_authentication_token_expiration=g.ends)
         if path == "/user/repos":
@@ -221,6 +225,26 @@ class Tokens(unittest.TestCase):
         self.github.allow = {"/repos/acme/site/git/refs"}
         self.refused("It can also change acme/site")
 
+    def test_each_public_repository_is_tried(self):
+        self.github.repos += [{"full_name": f"acme/open{n}", "private": False, "owner": {"login": "acme"}} for n in range(70)]
+        self.github.allow = {"/repos/acme/open69/git/refs"}
+        self.refused("It can also change acme/open69")
+        self.github.allow = set()
+        self.assertEqual(signin.check(TOKEN, FULL), "2027-03-22")
+        with mock.patch.object(signin, "PUBLIC_MOST", 70):
+            self.refused("71 public repositories, and pulsar tries 70 at most")
+
+    def test_the_limit_of_github_is_no_missing_permission(self):
+        self.github.allow = {"/repos/acme/site/git/refs"}
+        for heads, waits in (({"Retry-After": "3"}, 3), ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(time.time()) + 50)}, 50), ({}, 60)):
+            slept = []
+            with mock.patch.object(self.github, "limited", ["/repos/acme/site/git/refs", heads, 1]), mock.patch.object(signin.time, "sleep", slept.append):
+                self.refused("It can also change acme/site")
+            self.assertEqual(len(slept), 1)
+            self.assertAlmostEqual(slept[0], waits, delta=3)
+        with mock.patch.object(self.github, "limited", ["/repos/acme/site/git/refs", {"Retry-After": "3600"}, 9]), self.assertRaisesRegex(BoxError, "was not checked"):
+            signin.check(TOKEN, FULL)
+
     def test_each_other_permission_is_too_wide(self):
         paths = {**{n: f"/repos/{FULL}/{p}" for n, p in signin.MORE.items()}, **{n: f"/{p}" for n, p in signin.ACCOUNT.items()},
                  "Commit statuses": f"/repos/{FULL}/statuses/{signin.ZERO}", "Gists": "/gists"}
@@ -273,7 +297,7 @@ class Tokens(unittest.TestCase):
         url = urllib.parse.urlsplit(link)
         self.assertEqual((url.path, url.query), ("/", ""))
         self.assertRegex(url.fragment, r"^s=[\w-]+$")
-        self.assertRegex(code, r"^[2-9A-HJ-NP-Z]{8}$")
+        self.assertRegex(code, r"^[2-9A-HJ-NP-Z]{12}$")
         self.assertEqual(opened(url.fragment, code), f"{TOKEN} 2027-03-22")
         self.assertNotIn(code, link)
         again, other = signin.link("https://pulsar.example.org/", TOKEN, "2027-03-22")
@@ -345,9 +369,9 @@ class Terminal(T.Setup):
         before, _, screen = shown.partition("\x1b[?1049h")
         self.assertIn("https://github.com/settings/personal-access-tokens/new?", before)
         data, _ = read_code(on_screen(screen.split("Scan it with")[0]))
-        code = re.search(r"8 characters there: (?:\x1b\[[\d;]*m)?(\w{4})-(\w{4})", screen)
+        code = re.search(r"12 characters there: (?:\x1b\[[\d;]*m)?(\w{4})-(\w{4})-(\w{4})", screen)
         self.assertRegex(data.decode(), r"^https://lucazzola-pulsar\.github\.io/#s=[\w-]+$")
-        self.assertRegex(opened(data.decode().split("#")[1], code[1] + code[2]), rf"^{TOKEN} \d{{4}}-\d\d-\d\d$")
+        self.assertRegex(opened(data.decode().split("#")[1], code[1] + code[2] + code[3]), rf"^{TOKEN} \d{{4}}-\d\d-\d\d$")
         self.assertIn(data.decode(), screen, "the link, on request")
         self.assertNotIn(TOKEN, said)
         self.assertNotIn(code[0][-9:], before + after, "only the second screen shows the characters")

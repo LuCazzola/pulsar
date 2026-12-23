@@ -28,7 +28,7 @@ const tried = () => { const n = read(COUNT); return n === null ? 0 : /^\d+$/.tes
 // One try at a time, in all tabs together.
 const alone = f => navigator.locks ? navigator.locks.request('pulsar.pin', f) : f();
 
-// What the computer encrypted with its 8 characters (signin.py says how): {token, ends}, or null for other characters.
+// What the computer encrypted with its 12 characters (signin.py says how): {token, ends}, or null for other characters.
 export async function unwrap(sealed, code) {
   const b = unpack(sealed.replaceAll('-', '+').replaceAll('_', '/')), salt = b.slice(0, 16), data = b.slice(16, -16);
   const base = await crypto.subtle.importKey('raw', text.encode(code), 'PBKDF2', false, ['deriveBits']);

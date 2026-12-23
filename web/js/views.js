@@ -378,10 +378,10 @@ const reasons = () => h('details', {key: 'safe'}, h('summary', null, 'Safety and
   'It sets no cookies, shows no ads and tracks nobody. So no banner asks you.',
   'This browser keeps three things: your encrypted sign-in, the count of wrong passwords, and your encrypted answers and drafts. “Forget this device” deletes all of them.',
   'GitHub delivers this page, so GitHub sees your internet address, as on each of its sites.',
-  'Your sign-in opens one small repository, not your code. It ends after 90 days.',
+  'Your sign-in opens one small repository, not the one with your code. It ends after 90 days.',
   'The encryption is AES-256. Only your password opens it, and nobody else has that password.',
   'Ten wrong tries delete the sign-in from this device.',
-  'You lost the phone? Delete the token on GitHub. The sign-in is then dead everywhere.',
+  'You lost the phone? Delete the token on GitHub. The sign-in is then dead everywhere. Until then, a thief can give the agents work, and read parts of your project in an interview.',
   'What you must trust: pulsar\'s author can change this page. You can host your own copy instead.',
 ].map(x => h('li', null, x))));
 
@@ -407,9 +407,9 @@ const keep = (app, act) => there() && h('p', null, 'It takes the place of the si
 
 // `navigator.standalone` is false only in a browser on an iPhone or iPad. There, the app on the home screen has a storage of its own.
 export const code = (app, act) => h('div', {class: 'sign', key: 'code'},
-  h('div', {class: 'card'}, bad(app), h('section', null, head('Type the 8 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
-    form(e => act.code(e.code.value), h('input', {name: 'code', maxlength: 20, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'The 8 characters', placeholder: 'XXXX-XXXX'}), h('button', {class: 'go', disabled: app.busy}, 'Go on'))),
-  navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there. It asks for the 8 characters.'),
+  h('div', {class: 'card'}, bad(app), h('section', null, head('Type the 12 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
+    form(e => act.code(e.code.value), h('input', {name: 'code', maxlength: 20, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'The 12 characters', placeholder: 'XXXX-XXXX-XXXX'}), h('button', {class: 'go', disabled: app.busy}, 'Go on'))),
+  navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there. It asks for the 12 characters.'),
     press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy))), below());
 
 export const password = (app, act) => h('div', {class: 'sign', key: 'password'},

@@ -149,7 +149,7 @@ const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(
 const OVER = 'The sign-in is wrong, or it has ended. Run “pulsar page” on your computer, and scan the new code.';
 let retry = null;
 
-// From the QR code: the 8 characters on the computer open it.
+// From the QR code: the characters on the computer open it.
 function scanned(sealed) { quiet(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
 // A sign-in that is new here: whose it is comes first, then a password. What this device had stays until the new password is set.
 async function arrive(fresh) {
