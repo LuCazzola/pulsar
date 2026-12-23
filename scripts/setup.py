@@ -4,7 +4,6 @@
 installs: a scheduled run never needs it.
 
   pulsar setup                         in a terminal: show the plan, ask for one yes, do it to the end
-  pulsar setup facts                   what the repository and this computer say, as JSON; changes nothing
   pulsar setup plan [--answers FILE]   check the answers, print the exact changes and the plan's number
   pulsar setup apply --plan N --allow labels,push,pr,protect
                                        do the plan, after the person's yes
@@ -14,7 +13,7 @@ installs: a scheduled run never needs it.
 A gate is one thing that must be true. Its check measures the real state each time, so a gate
 passes because it is so, never because somebody said it. `apply` goes through the gates in
 order, does what is missing, and leaves what depends on a gate that does not pass. The answers
-file holds only what differs from the proposal of `facts`.
+file holds only what differs from the plan of `pulsar setup plan`.
 """
 import argparse
 import datetime as dt
@@ -430,14 +429,15 @@ class Setup:
                              "Or make the repository public, or use a paid plan", "you") from None
             raise Stop(f"GitHub did not give the protection of {branch}: {said.splitlines()[0][:160]}") from None
 
-    def siblings(self):
-        return {"azimuth": (self.root / ".skills/azimuth/azimuth.toml").is_file(),
-                "parallax": (self.root / "docs/parallax/parallax.toml").is_file()}
+    @property
+    def azimuth(self):
+        return (self.root / ".skills/azimuth/azimuth.toml").is_file()
 
     def propose(self, about):
-        """Every value of the setup with a good default, and where each came from."""
-        eco, ci, sources, look, notes = ecosystem(self.root), ci_commands(self.root), {}, [], []
-        if self.siblings()["azimuth"]:
+        """Every value of the setup with a good default, where those come from that could be wrong, and
+        what the person should read."""
+        eco, ci, sources, notes = ecosystem(self.root), ci_commands(self.root), {}, []
+        if self.azimuth:
             checks, sources["checks"] = {}, "azimuth's own check command"
         elif ci:
             checks = named([(kind, command) for kind, command, _ in ci])
@@ -448,10 +448,8 @@ class Setup:
             checks, sources["checks"] = named(eco["checks"]), eco["source"]
         else:
             checks, sources["checks"] = {"whitespace": "git show --check --format= HEAD"}, "nothing found"
-            look.append({"key": "checks", "why": "No test, lint or build command was found. Read the repository and give "
-                         "the commands that must pass. The proposed check sees only spaces at the end of a line."})
-            notes.append("No test command was found: the agents check only spaces until you name one in `[checks]`.")
-        sources["environment.setup"] = eco["source"] or "nothing to build"
+            notes.append("No test command was found: the agents check only spaces at the end of a line until you name one in `[checks]`.")
+        sources["environment"] = eco["source"] or "nothing to build"
         reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["reads"]
         for command in [*checks.values(), eco["setup"]]:
             where = tool_in_home(first_word(command))
@@ -472,9 +470,6 @@ class Setup:
         if (about.get("owner") or {}).get("type") == "Organization":
             me = json.loads(run("gh", "api", "user").stdout or "{}").get("login")
             people = [me] if me else []
-            sources["trust.people"] = "you: the owner is an organization"
-        sources.update({"sandbox": "the home folder is hidden", "timezone": "this computer",
-                        "schedules": "pulsar's defaults", "protect.paths": "the CI and the files that set the checks"})
         answers = {
             "checks": checks,
             "environment": {"setup": eco["setup"], "setup_roles": ["code", "review"]},
@@ -491,56 +486,12 @@ class Setup:
             "account": account,
             "identity": "app",
         }
-        return answers, sources, look, notes
-
-    def facts(self):
-        """Read-only: nothing is written, not even in the runner's own folder."""
-        errors = []
-        try:
-            about = self.api() or {}
-        except (RuntimeError, OSError) as error:
-            about = {}
-            errors.append(f"GitHub cannot be read: {str(error).splitlines()[0] if str(error) else 'no answer'}")
-        branch = about.get("default_branch", "")
-        answers, sources, look, notes = self.propose(about)
-        look += [dict(zip(("key", "why"), p.split(": ", 1))) for p in value_problems(answers, self.root)]
-        protection = "not read"
-        if branch:
-            try:
-                protection = "protected" if self.protection(branch) else "none"
-            except Stop as stop:
-                protection = str(stop)
-        def count(kind):
-            try:
-                return len([i for i in self.api(f"{kind}?state=open&per_page=100") or [] if "pull_request" not in i])
-            except (RuntimeError, OSError):
-                return None
-        text = self.git("show", f"origin/{branch}:{CONFIG}").stdout if branch else ""
-        have = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
-        scopes = P.gh_scopes() if shutil.which("gh") else None
-        return {
-            "repository": {"name": f"{self.owner}/{self.name}", "path": str(self.root), "default_branch": branch,
-                           "branch": self.branch(), "clean": not self.git("status", "--porcelain").stdout.strip(),
-                           "private": about.get("private"), "owner_type": (about.get("owner") or {}).get("type"),
-                           "you_are_admin": (about.get("permissions") or {}).get("admin"),
-                           "protection": protection, "open_issues": count("issues") if about else None,
-                           "open_milestones": count("milestones") if about else None, "source": "git and GitHub"},
-            "computer": {"tools": {t: bool(shutil.which(t)) for t in (the_agent().program, *PACKAGES)},
-                         "sandbox": the_agent().sandbox_problem() or "works" if shutil.which("bwrap") else "bwrap is missing",
-                         "linger": P.connectors.timer().outlives_login(),
-                         "gh_can_push_workflows": None if scopes is None else "workflow" in scopes,
-                         "accounts": [str(p) for p in the_agent().accounts()],
-                         **P.on_this_computer(Path(answers["account"]).expanduser()),
-                         "runner": P.file_version(P.INSTALLED) or "not installed", "source": "this computer"},
-            "existing": {"pulsar": have.group(1) if have else "old .pulsar folder" if (self.root / ".pulsar").is_dir() else None,
-                         **self.siblings(), "setup": "finished" if self.record.get("ready") else
-                         "started" if self.record.get("answers") else "not started"},
-            "proposed": answers, "sources": sources, "look": look, "notes": notes, "errors": errors}
+        return answers, sources, notes
 
     # the plan
 
     def labels(self):
-        return ["ci"] + ([] if self.siblings()["azimuth"] else list(P.WORK_STATES))
+        return ["ci"] + ([] if self.azimuth else list(P.WORK_STATES))
 
     def plan(self, given):
         """Checks the answers and writes the plan: the exact changes, under a number made from them."""
@@ -551,7 +502,7 @@ class Setup:
         if not about.get("default_branch"):
             P.die("GitHub gives no default branch for this repository")
         self.refuse_old()
-        answers, sources, _, notes = self.propose(about)
+        answers, sources, notes = self.propose(about)
         old = self.record.get("answers")
         if old:
             answers, sources, notes = old, {}, []
@@ -572,10 +523,7 @@ class Setup:
             problems = value_problems(answers, self.root)
         if problems:
             P.die("the answers are refused; nothing changed:\n" + "\n".join(f"- {p}" for p in problems))
-        for key in given:
-            sources.pop(key, None)
-            for part in given[key] if isinstance(given[key], dict) else ():
-                sources.pop(f"{key}.{part}", None)
+        sources = {key: source for key, source in sources.items() if key not in given}
         if "checks" in given:
             notes = [n for n in notes if "test command" not in n]
         branch = self.default()
@@ -622,7 +570,7 @@ class Setup:
         say("What the agents get")
         for name, command in a["checks"].items() or [("checks", "azimuth's")]:
             say(f"- check {name}: {command}{source('checks')}")
-        say(f"- setup of a fresh copy: {a['environment']['setup'] or 'none'}{source('environment.setup')}")
+        say(f"- setup of a fresh copy: {a['environment']['setup'] or 'none'}{source('environment')}")
         say(f"- network: only {', '.join(a['sandbox']['allowed_domains'])}")
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"
         say(f"- hidden files: {hidden}; open to read: {', '.join(a['sandbox']['allow_read']) or 'nothing'}")
@@ -1663,7 +1611,7 @@ def main(runner, argv):
     P = runner
     parser = argparse.ArgumentParser(prog="pulsar setup", description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", nargs="?", default="", choices=["", "facts", "plan", "apply", "status"])
+    parser.add_argument("step", nargs="?", default="", choices=["", "plan", "apply", "status"])
     parser.add_argument("--path", default=".")
     parser.add_argument("--answers", default="", help="plan: a JSON file with what differs from the proposal")
     parser.add_argument("--plan", default="", help="apply: the number of the plan the person saw")
@@ -1675,9 +1623,6 @@ def main(runner, argv):
     if not args.step:
         prepare()
     s = Setup(args.path)
-    if args.step == "facts":
-        print(json.dumps(s.facts(), indent=1))
-        return 0
     if args.step == "plan":
         given = {}
         if args.answers:

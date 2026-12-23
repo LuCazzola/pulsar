@@ -366,7 +366,7 @@ class SetupTest(unittest.TestCase):
         self.assertIsNone(self.hook("git status"))
 
     def test_an_agent_session_does_not_run_setup(self):
-        self.assertIn("the owner's", self.setup_("facts", PULSAR_CAN="code").stderr)
+        self.assertIn("the owner's", self.setup_("plan", PULSAR_CAN="code").stderr)
 
     def test_a_plan_that_no_longer_holds_is_refused(self):
         number = self.number()
@@ -428,38 +428,32 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.config()["checks"], {"test": "make test"})
         self.assertEqual(tomllib.loads((folder / "nightly-dev.toml").read_text())["schedule"], "*-*-* 02:00:00")
 
-    # facts
+    # what the plan finds by itself
 
-    def test_facts_change_nothing_and_read_the_ci(self):
+    def test_the_plan_reads_the_ci_and_changes_nothing(self):
         self.put(".github/workflows/ci.yml", "on: push\njobs:\n  a:\n    steps:\n      - run: pip install pytest\n      - name: x\n        run: |\n"
                  "          make test\n          echo ${{ x }}\n      - run: ruff check\n")
         self.put("requirements.txt", "pytest\nruff\n")
         self.commit("ci")
         self.github["repo"]["owner"]["type"] = "Organization"
-        facts = json.loads(self.setup_("facts").stdout)
-        self.assertEqual(facts["proposed"]["checks"], {"test": "make test", "lint": ".venv/bin/ruff check"})
-        self.assertIn("ci.yml", facts["sources"]["checks"])
-        self.assertIn("pypi.org", facts["proposed"]["sandbox"]["allowed_domains"])
-        self.assertEqual(facts["proposed"]["sandbox"]["deny_read"], ["~"])
-        self.assertEqual(facts["proposed"]["trust"]["people"], ["me"])
-        self.assertEqual(facts["proposed"]["protect"]["paths"], [".github/workflows/"])
-        self.assertEqual((facts["repository"]["protection"], facts["existing"]["pulsar"], facts["look"]), ("none", None, []))
-        self.assertFalse((self.home / "state").exists())
-        self.assertEqual(self.github["writes"], [])
+        before = self.tree()
+        text = self.plan().stdout
+        for line in ("- check test: make test   (from: the CI: ci.yml)", "- check lint: .venv/bin/ruff check", "pypi.org", "- hidden files: ~;",
+                     "- people they listen to: you, me", "- files only you change: pulsar's own, .github/workflows/", "    now  main: no protection"):
+            self.assertIn(line, text)
+        self.assertNotIn("Read this", text)
+        self.assertEqual(self.tree(), before)
 
     def test_a_repository_with_no_checks_says_so(self):
         self.git("rm", "-q", "Makefile")
         self.put("README.md", "x\n")
         self.commit("bare")
-        facts = json.loads(self.setup_("facts").stdout)
-        self.assertEqual(facts["look"][0]["key"], "checks")
-        self.assertIn("No test command was found", self.plan().stdout)
+        self.assertIn("Read this\n- No test command was found", self.plan().stdout)
 
-    def test_a_check_that_cannot_run_here_is_named_by_facts(self):
+    def test_a_check_that_cannot_run_here_is_named(self):
         self.put("Cargo.toml", "[package]\n")
         self.env["PATH"] = str(self.fake) + ":" + str(self.few())
-        look = json.loads(self.setup_("facts").stdout)["look"]
-        self.assertIn("`cargo` is not on this computer", look[0]["why"])
+        self.refused(None, "`cargo` is not on this computer")
 
     # each gate, refusing
 

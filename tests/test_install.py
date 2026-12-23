@@ -323,8 +323,8 @@ class Terminal(S.SetupTest):
         runner = self.home / "state/bin/pulsar"
         self.assertIn(f"run: {runner} setup", done.stderr)
         (self.fake / "claude").unlink()
-        facts = subprocess.run([str(runner), "setup", "facts"], cwd=self.repo, env=self.env, capture_output=True, text=True)
-        self.assertEqual(facts.returncode, 0, facts.stderr)
+        plan = subprocess.run([str(runner), "setup", "plan"], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(plan.returncode, 0, plan.stderr)
         for part in ("templates.lock.json", "web/index.html", "scripts/setup.py"):
             self.assertTrue((runner.resolve().parents[1] / part).is_file(), part)
 
