@@ -482,15 +482,34 @@ class Setup:
             "protect": {"paths": ([".github/workflows/"] if (self.root / ".github/workflows").is_dir() else [])
                         + [p for p in PROTECT if (self.root / p).is_file()]},
             "review": {"scope": "agents"},
-            "trust": {"people": people},
+            "trust": {"people": people, "control": []},
             "ci": {"runs_checks": False},
+            "second_person": self.pushers() > 1,
             "timezone": time_zone(),
             "schedules": constellations(),
             "account": account,
         }
         return answers, sources
 
+    def pushers(self):
+        """How many people can push to the repository, 1 when GitHub does not say."""
+        try:
+            return len(P.who_pushes(self.api("collaborators?per_page=100")))
+        except (RuntimeError, OSError, TypeError, ValueError):
+            return 1
+
     # the plan
+
+    def bound(self):
+        """(commit, settings) of a repository that has pulsar already: a yes to the plan accepts them on this computer."""
+        from pulsar_core import consent
+        if not self.installed():
+            return "", {}
+        try:
+            commit = consent.head_of(self.fetch())
+            return commit, consent.binding(self.base, commit)
+        except consent.Unknown as error:
+            P.die(f"the settings on the default branch cannot be read: {error}")
 
     def labels(self):
         return ["ci"] + ([] if self.azimuth else list(P.WORK_STATES))
@@ -507,7 +526,7 @@ class Setup:
         answers, sources = self.propose(about)
         account = answers["account"]
         if self.record.get("answers"):
-            answers, sources = self.record["answers"], {}
+            answers, sources = {"second_person": answers["second_person"], **self.record["answers"]}, {}
         if self.installed():  # the repository has its values, and this computer its account: they stay as they are
             config = self.merged_config()
             answers.update(account=account, schedules=self.constellations())
@@ -525,13 +544,15 @@ class Setup:
         sources = {key: source for key, source in sources.items() if key not in given}
         protect = []
         try:
-            protect = protections(self, AN_APP)
+            protect = protections(self, AN_APP, answers)
         except Stop as stop:
             if not isinstance(stop, NoPlan):
                 P.die(str(stop))
-        number = digest([P.VERSION, self.url, answers, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
+        # A yes is for exactly this runner and exactly these settings, so both are part of the number.
+        runner, settings = P.package.digest(P.ROOT), self.bound()[1]
+        number = digest([P.VERSION, runner, self.url, answers, settings, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
         notes = self.notes(answers, sources, about)
-        plan = {"answers": answers, "text": self.plan_text(number, answers, sources, notes, protect), "short": self.short_text(answers, protect, about),
+        plan = {"given": given, "answers": answers, "text": self.plan_text(number, answers, sources, notes, protect, runner, settings), "short": self.short_text(answers, protect, about),
                 "notes": len(notes), "protect": {branch: digest(then) for branch, _, then in protect}}
         write(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
         return number, plan["text"]
@@ -544,7 +565,10 @@ class Setup:
             if sources.get("checks") == NOTHING else "",
             f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in {P.BUCKET}. "
             "It closes an issue that the code has overtaken, with its evidence." if issues else "",
-            f"The sandbox hides {', '.join(hidden)}: the setup will tell you what to run." if hidden else ""]))
+            f"The sandbox hides {', '.join(hidden)}: the setup will tell you what to run." if hidden else "",
+            "The guard of the repository, .skills/pulsar/hooks/guard.py, is not the one that pulsar ships: "
+            f"{P.guard_changed(P.read_at_default(self.base, '.skills/pulsar/hooks/guard.py'), str(self.merged_config().get('version', '0')))}."
+            if self.installed() and P.guard_changed(P.read_at_default(self.base, ".skills/pulsar/hooks/guard.py"), str(self.merged_config().get("version", "0"))) else ""]))
 
     def persons_part(self):
         app = [] if P.has_app(self.repo) else ["press \"Create\" and \"Install\" on GitHub, for the agents' app"]
@@ -561,12 +585,12 @@ class Setup:
             f"- This computer: the runner and {starts} timers. They run while you are logged out, on your {the_agent().name} plan",
             "- GitHub: what is missing of the labels, the agents' branch and the protection" if self.installed() else
             f"- GitHub: labels, the branch `{BRANCH}`{f', a first commit on `{branch}`' if self.empty else ''} and a pull request",
-            f"- After your merge: you change `{branch}` only through pull requests" if protect else
+            f"- After your merge: you change `{branch}` only through pull requests{', which another person approves' if a['second_person'] else ''}" if protect else
             f"- After your merge: pulsar holds `{branch}`. GitHub protects no branch of a private repository on a free plan",
             "- You: " + ", then ".join(self.persons_part()),
             f"- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken" if issues else ""]))
 
-    def plan_text(self, number, a, sources, notes, protect):
+    def plan_text(self, number, a, sources, notes, protect, runner, settings):
         def source(key):
             return f"   (from: {sources[key]})" if key in sources else ""
         branch, out = self.default(), []
@@ -577,12 +601,19 @@ class Setup:
         for name, command in a["checks"].items() or [("checks", "azimuth's")]:
             say(f"- check {name}: {command}{source('checks')}")
         say(f"- setup of a fresh copy: {a['environment']['setup'] or 'none'}{source('environment')}")
+        if a["environment"]["setup"]:
+            say("    It runs before each session, outside the sandbox and with your login, as when you type it")
         say(f"- network: only {', '.join(a['sandbox']['allowed_domains'])}")
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"
         say(f"- hidden files: {hidden}; open to read: {', '.join(a['sandbox']['allow_read']) or 'nothing'}")
         say(f"- writes outside their copy: {', '.join(a['sandbox']['allow_write']) or 'none'}")
         say(f"- files only you change: pulsar's own{''.join(', ' + p for p in a['protect']['paths'])}")
         say(f"- people they listen to: you{''.join(', ' + p for p in a['trust']['people'])}")
+        if a["trust"].get("control"):
+            say(f"- people who start and set them from the page: you, {', '.join(a['trust']['control'])}")
+        roles = [f"{name[6:-5]} {value}" for name, value in settings.items() if name.startswith("agent ") and name.endswith(": can")]
+        if roles:
+            say(f"- agents of the repository, and what each may do: {', '.join(roles)}")
         say("- your own pull requests: " + ("no review; a small workflow passes them" if a["review"]["scope"] == "agents"
                                             else "the reviewer decides them too; a pause stops them"))
         starts = [f"{n} {s}" for n, s in a["schedules"].items() if s]
@@ -591,7 +622,7 @@ class Setup:
         say(f"- {the_agent().account_word}: {a['account']}{source('account')}")
         say("- GitHub identity: their own GitHub App")
         say("\nOn this computer")
-        say(f"- install the runner {P.VERSION} in {P.INSTALLED}")
+        say(f"- install the runner {P.VERSION} in {P.INSTALLED}. The SHA-256 of its files: {runner}")
         say(f"- run the checks once in the sandbox, on your {the_agent().name} plan; then make {len(starts)} timers")
         say("- let the timers run while you are logged out (linger)")
         if the_agent().skill_commands() and not P.plugin_copies():
@@ -615,6 +646,9 @@ class Setup:
             "- protect: nothing. GitHub protects no branch of a private repository on a free plan, so pulsar holds the lock:\n"
             "    the agents' login reads code and writes none, and the runner checks each push and merge.\n"
             f"    Only you merge into `{branch}`. Nothing on GitHub stops a mistake of your own there")
+        if protect and a["second_person"]:
+            say(f"    More than one person can push here, so another person approves each pull request into `{branch}`,\n"
+                "    and a new commit takes the approval back. `\"second_person\": false` in the answers leaves this out")
         for name, now, then in protect:
             say(f"    now  {name}: {json.dumps(now) if any(now.values()) else 'no protection'}")
             say(f"    then {name}: {json.dumps(then)}")
@@ -627,26 +661,28 @@ class Setup:
 
     # the yes
 
-    def accept(self, number):
+    def accept(self, number, yes=""):
         """Take a plan as accepted. In a coding agent's session the yes is the answer to the question that the
         plugin's hook shows; in a terminal the program asks. A caller with neither is refused."""
         try:
-            plan = json.loads((self.folder / "plans" / f"{number}.json").read_text())
-        except (OSError, ValueError):
+            given = json.loads((self.folder / "plans" / f"{number}.json").read_text())["given"]
+        except (OSError, ValueError, KeyError, TypeError):
             P.die(f"there is no plan {number} here: run `pulsar setup plan`")
-        fresh, _ = self.plan(plan["answers"])
+        fresh, text = self.plan(given)  # made again: the file is only where the given answers were kept
         if fresh != number:
             P.die(f"something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one")
+        plan = json.loads((self.folder / "plans" / f"{number}.json").read_text())
         if P.in_agent_session():
             note = self.folder / "plans" / f"{number}.asked"
             try:
                 shown = json.loads(note.read_text())
-                good = 0 <= time.time() - shown["at"] < ASKED_SECONDS
                 note.unlink()
+                good = (0 <= time.time() - shown["at"] < ASKED_SECONDS and bool(yes) and hashlib.sha256(yes.encode()).hexdigest() == shown["yes"]
+                        and hashlib.sha256(text.encode()).hexdigest() == shown["text"])
             except (OSError, ValueError, KeyError, TypeError):
                 good = False
             if not good:
-                P.die("no question was shown to the person for this plan, so nothing changed. The plugin's hook shows it "
+                P.die("the person was not asked about this plan as it is now, or did not say yes, so nothing changed. The plugin's hook shows it "
                       f"when this command runs by itself in {the_agent().shell_tool}. Or the person runs, in a terminal:\n"
                       f"cd {shlex.quote(str(self.root))} && {P.INSTALLED if P.INSTALLED.is_file() else Path(P.__file__).resolve()} "
                       f"setup apply --plan {number}")
@@ -656,9 +692,13 @@ class Setup:
             print("\n" + plan["short"])
             more = f"details ({plan['notes']} to read)" if plan["notes"] else "details"
             while (said := input(P.paint.text(f"\nStart? [Y/n], or {more}: ")).strip().lower()) == "details":
-                print("\n" + plan["text"])
+                print("\n" + text)
             if said not in ("", "y", "yes"):
                 P.die("nothing changed")
+        commit, settings = self.bound()
+        if commit:  # the number holds these settings, so the yes was for them
+            from pulsar_core import consent
+            consent.keep(self.repo, commit, settings)
         # A branch or a check that was good stays good: only the measured state counts.
         self.save(answers=plan["answers"], accepted=number, ready="", protect=plan["protect"])
 
@@ -675,7 +715,7 @@ class Setup:
                 want["identity", "github_app"] = P.app_identity(self.repo)["slug"]
             except (P.AppError, KeyError, OSError):
                 pass  # the identity gate says what is wrong
-        return {(section, key): value for (section, key), value in want.items() if have.get(section, {}).get(key) != value}
+        return {(section, key): value for (section, key), value in want.items() if have.get(section, {}).get(key, [] if key == "control" else None) != value}  # no `control` line names nobody
 
     def templates(self):
         """Installed path -> template."""
@@ -767,7 +807,8 @@ def value_problems(a, root):
     for path in a["protect"]["paths"]:
         if path.startswith(("/", "~")) or ".." in Path(path).parts:
             out.append(f"protect.paths: {path} must be a path from the top of the repository")
-    out += [f"trust.people: {p} is no GitHub login" for p in a["trust"]["people"] if not re.fullmatch(r"[A-Za-z0-9-]+", p)]
+    out += [f"trust.{key}: {p} is no GitHub login. Write it as `login` or `login:id`" for key in ("people", "control") for p in a["trust"].get(key, [])
+            if not re.fullmatch(r"[A-Za-z0-9-]+(:[1-9][0-9]*)?", p)]
     if a["review"]["scope"] not in ("agents", "all"):
         out.append(f"review.scope: {a['review']['scope']} is not one of agents, all")
     try:
@@ -830,10 +871,10 @@ def names_of(holders):
             "apps": [a["slug"] for a in holders.get("apps", [])]}
 
 
-def protection_body(now, source=None, admins=False):
+def protection_body(now, source=None, admins=False, second=False):
     """What to send GitHub: the protection as it is, with what pulsar needs. GitHub replaces all of it, so
     each setting that is there now is sent again. `source` is the app that must post the review, -1
-    for any; None gives the protection as it is."""
+    for any; None gives the protection as it is. `second`: another person approves the last commit."""
     now = now or {}
     status = now.get("required_status_checks") or {}
     checks = [{"context": c["context"], "app_id": -1 if c.get("app_id") is None else c["app_id"]}
@@ -849,6 +890,8 @@ def protection_body(now, source=None, admins=False):
         reviews = kept
     elif source is not None:
         reviews = {"required_approving_review_count": 0}
+    if second:
+        reviews.update(required_approving_review_count=max(1, reviews.get("required_approving_review_count") or 0), dismiss_stale_reviews=True)
     limits = now.get("restrictions")
     body = {"required_status_checks": {"strict": bool(status.get("strict")), "checks": checks} if checks or status else None,
             "enforce_admins": admins or bool((now.get("enforce_admins") or {}).get("enabled")),
@@ -1245,10 +1288,10 @@ def do_collection(s):
         raise Stop(problem)
 
 
-def protections(s, app=None):
+def protections(s, app=None, answers=None):
     """(branch, its protection as it is, as it must be) for each branch that pulsar holds. `app` must post the
     review on the agents' branches: administrators stay free there, because the runner writes as the owner."""
-    sources = {s.default(): -1}
+    sources, second = {s.default(): -1}, bool((answers or s.record.get("answers") or {}).get("second_person"))
     app = app or P.has_app(s.repo) and P.app_identity(s.repo)["id"]
     if app:
         named = {r["target"] for r in P.all_routines(s.repo) if P.collection(r.get("target") or "")}
@@ -1256,7 +1299,7 @@ def protections(s, app=None):
     out = []
     for branch, source in sources.items():
         now = s.protection(branch)
-        out.append((branch, protection_body(now), protection_body(now, source, admins=source == -1)))
+        out.append((branch, protection_body(now), protection_body(now, source, admins=source == -1, second=second and source == -1)))
     return out
 
 
@@ -1285,6 +1328,39 @@ def do_protect(s):
         if agreed.get(branch) != seen[branch]:
             raise Stop(f"the protection of {branch} is not what you saw when you said yes. Run `pulsar setup plan` again", "you")
         s.api(f"branches/{branch}/protection", "PUT", then)
+
+
+def gate_settings(s):
+    """What the default branch has now is what the person said yes to: the merge can hold more than the plan."""
+    from pulsar_core import consent
+    base = s.fetch()
+    try:
+        first = consent.kept(s.repo) is None
+    except consent.Unknown as error:
+        raise Stop(str(error), "you", [str(P.INSTALLED), "accept", s.repo]) from None
+    if first:
+        try:
+            same = consent.binding(base, consent.head_of(base)) == consent.binding(s.root, f"refs/heads/{BRANCH}")
+        except consent.Unknown:
+            same = False
+        if same:
+            raise Stop("the merged settings are not marked as accepted here")  # `do_settings` does it
+        why = "the merged settings are not those that this setup wrote, and they decide what runs here"
+    else:
+        why = consent.check(s.repo, base)
+    if why:
+        raise Stop(why.removesuffix(" Look at them and say yes in a terminal: pulsar accept"), "you", [str(P.INSTALLED), "accept", s.repo])
+    return "what runs here is what you accepted"
+
+
+def do_settings(s):
+    from pulsar_core import consent
+    base = s.fetch()
+    with suppress(consent.Unknown):  # the gate then says why, and offers the command
+        commit = consent.head_of(base)
+        settings = consent.binding(base, commit)
+        if consent.kept(s.repo) is None and settings == consent.binding(s.root, f"refs/heads/{BRANCH}"):
+            consent.keep(s.repo, commit, settings)
 
 
 def gate_timers(s):
@@ -1332,6 +1408,7 @@ GATES = (
     ("merge", gate_merged, do_merged, "*"),
     ("collection", gate_collection, do_collection, "*"),
     ("protection", gate_protect, do_protect, "*"),
+    ("settings", gate_settings, do_settings, "*"),
     ("timers", gate_timers, do_timers, "*"),
     ("health", gate_health, None, "*"),
 )
@@ -1417,6 +1494,7 @@ def main(runner, argv):
     parser.add_argument("--path", default=".")
     parser.add_argument("--answers", default="", help="plan: a JSON file with what differs from the proposal")
     parser.add_argument("--plan", default="", help="apply: the number of the plan the person saw")
+    parser.add_argument("--yes", default="", help=argparse.SUPPRESS)  # what the plugin's hook adds when the person said yes
     args = parser.parse_args(argv)
     if os.environ.get("PULSAR_CAN"):
         P.die("`pulsar setup` is the owner's; an agent session does not run it")
@@ -1444,7 +1522,7 @@ def main(runner, argv):
         except OSError:
             P.die("another `pulsar setup` runs for this repository now")
         if args.step == "apply" and args.plan:
-            s.accept(args.plan)
+            s.accept(args.plan, args.yes)
         elif not s.record.get("accepted"):
             if args.step == "apply" or P.in_agent_session() or not sys.stdin.isatty():
                 P.die("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command")

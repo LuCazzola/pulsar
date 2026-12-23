@@ -9,7 +9,9 @@ export PULSAR_PREFLIGHT=off  # the preflight has its own tests below; the others
 R="python3 $ROOT/bin/pulsar"
 fail=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; }
+# Each commit here is the person's, and this GitHub has no record of who pushed: the computer takes the settings anew.
+# tests/test_setup.py tests what happens when somebody else changed them.
+commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; rm -f "$PULSAR_HOME"/setup/*.accepted.json; }
 
 # Stub claude: records its arguments and working directory, prints a JSON result.
 mkdir -p "$TMP/bin"
@@ -405,18 +407,41 @@ out="$($R app demo-app 2>&1)"
 ok "an app not installed on the repo says which step is missing" 'echo "$out" | grep -q "FAIL  installed on acme/demo-app: not yet. On the app.s page on GitHub press \"Install App\""'
 rm "$TMP/fake/no-install"; mv "$TMP/bin/claude.before" "$TMP/bin/claude"; unset GIT_CONFIG_GLOBAL
 
-# The owner's workflow: no status for a pull request that the agents' app opened or changed.
+# The owner's workflow: a status for the owner's own pull requests alone, and with any doubt none.
 sed -n '/run: |/,$p' "$ROOT/templates/github/workflows/pulsar-owner.yml" | tail -n +2 | sed 's/^          //' > "$TMP/owner.sh"
-printf '#!/usr/bin/env bash\ncase "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; esac\n' > "$TMP/bin/gh"
-printf 'owner\nowner\n' > "$TMP/owner.commits"
+cat > "$TMP/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*page=1) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; *commits*) echo '[]';; esac
+EOF
+one() { printf '{"sha": "%s", "author": %s, "committer": %s}' "$1" "$2" "${3:-$2}"; }  # a commit as GitHub lists it
+OWN='{"login": "owner", "id": 7}' BOB='{"login": "bob", "id": 8}' WEB='{"login": "web-flow", "id": 9}' BOT='{"login": "pulsar-acme-demo[bot]", "id": 10}'
+echo "[$(one x "$OWN")]" > "$TMP/owner.commits"
 printf '[identity]\ngithub_app = "pulsar-acme-demo"\n[review]\nscope = "agents"\n' > "$TMP/owner.toml"
-posts() { : > "$TMP/owner.out"; AUTHOR="$1" SENDER="$2" REPO=a/b SHA=x BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null; [ -s "$TMP/owner.out" ]; }
-ok "the owner's pull request gets the status" 'posts owner owner'
-ok "the agents' app gets none, by author or by sender" '! posts "pulsar-acme-demo[bot]" "pulsar-acme-demo[bot]" && ! posts owner "pulsar-acme-demo[bot]"'
-ok "another bot is not the agents'" 'posts "dependabot[bot]" "dependabot[bot]"'
-printf 'owner\npulsar-acme-demo[bot]\n' > "$TMP/owner.commits"
-ok "a later push of the owner does not pass the bot's commits" '! posts owner owner'
-printf 'owner\n' > "$TMP/owner.commits"; touch "$TMP/owner.down"
-ok "without the list of commits, no status" '! posts owner owner'
-rm "$TMP/owner.down"
+posts() { : > "$TMP/owner.out"; env OWNER_TYPE="${KIND:-User}" OWNER_ID=7 AUTHOR="$1" AUTHOR_ID="$2" SENDER="$3" SENDER_ID="$4" REPO=a/b SHA=x NUMBER=5 BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null 2>&1; [ -s "$TMP/owner.out" ]; }
+ok "the owner's pull request gets the status" 'posts owner 7 owner 7'
+ok "one of another person who can push gets none" '! posts bob 8 bob 8'
+ok "nor one of the owner that another person changed" '! posts owner 7 bob 8'
+ok "nor one of an account that only has the owner's old name" '! posts owner 70 owner 70'
+ok "the agents' app gets none, by author or by sender" '! posts "pulsar-acme-demo[bot]" 10 "pulsar-acme-demo[bot]" 10 && ! posts owner 7 "pulsar-acme-demo[bot]" 10'
+ok "another bot gets none either" '! posts "dependabot[bot]" 11 "dependabot[bot]" 11'
+for by in "$BOT" "$BOB" null; do
+  echo "[$(one w "$by"), $(one x "$OWN")]" > "$TMP/owner.commits"
+  ok "a later push of the owner does not pass a commit of $by" '! posts owner 7 owner 7'
+done
+echo "[$(one x "$OWN" "$BOB")]" > "$TMP/owner.commits"
+ok "nor a commit that names the owner and that another person made" '! posts owner 7 owner 7'
+echo "[$(one x "$OWN" "$WEB")]" > "$TMP/owner.commits"
+ok "a commit that the owner made on GitHub's page passes" 'posts owner 7 owner 7'
+echo "[$(one y "$OWN")]" > "$TMP/owner.commits"
+ok "with another last commit than the one that gets the status, no status" '! posts owner 7 owner 7'
+echo "[$(one x "$OWN")]" > "$TMP/owner.commits"; touch "$TMP/owner.down"
+ok "without the list of commits, no status" '! posts owner 7 owner 7'
+rm "$TMP/owner.down"; sed -i 's/"agents"/"all"/' "$TMP/owner.toml"
+ok "with the reviewer for every pull request, no status" '! posts owner 7 owner 7'
+echo "[$(one x "$BOB")]" > "$TMP/owner.commits"; printf '[trust]\npeople = ["bob"]\n' > "$TMP/owner.toml"
+ok "in an organization nobody passes by default" '! KIND=Organization posts bob 8 bob 8'
+printf '[trust]\ncontrol = ["eve", "Bob:8"]\n' > "$TMP/owner.toml"
+ok "in an organization the people of control pass, by their id" 'KIND=Organization posts bob 8 bob 8 && ! KIND=Organization posts bob 80 bob 80'
+echo "[$(one x "$OWN")]" > "$TMP/owner.commits"; echo "not toml" > "$TMP/owner.toml"
+ok "with a config that cannot be read, no status" '! posts owner 7 owner 7'
 exit $fail
