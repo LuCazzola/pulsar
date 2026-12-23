@@ -69,7 +69,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.2.0"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.0"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the token files
@@ -1058,19 +1058,29 @@ def cmd_issue(args):
         die(f"could not read #{args.number} and its authors, so nothing of it is shown: {str(error).splitlines()[0] if str(error) else 'no answer'}")
 
 
+def held_by_others():
+    """{lock: computer} of what another computer works on. A session asks the runner; a person sees everything."""
+    from pulsar_core import desk
+    note = os.environ.get("PULSAR_SESSION")
+    return json.loads(desk.send("held")) if note and desk.served(Path(note).parent / "work") else {}
+
+
 def cmd_issues(args):
-    here = Path.cwd()
+    here, held = Path.cwd(), held_by_others()
     try:
         policy = policy_of(here)
         issues = [i for i in gh_all(here, "repos/{owner}/{repo}/issues?state=open") if "pull_request" not in i]
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         die(f"could not read the issues and their authors: {str(error).splitlines()[0] if str(error) else 'no answer'}")
     for issue in reversed(issues):
-        if may(issue.get("user"), policy, "queue") and not assigned(issue):
+        if may(issue.get("user"), policy, "queue") and not assigned(issue) and f"issue-{issue['number']}" not in held:
             print(f"#{issue['number']:<5} [{(issue.get('milestone') or {}).get('title', 'no milestone')}] "
                   f"[{', '.join(label['name'] for label in issue['labels'])}] {issue['title']}")
     others = [f"#{i['number']}" for i in issues if not may(i.get("user"), policy, "queue")]
     theirs = [f"#{i['number']}" for i in issues if may(i.get("user"), policy, "queue") and assigned(i)]
+    busy = [f"#{i['number']}" for i in issues if f"issue-{i['number']}" in held]
+    if busy:
+        print(f"left out, another computer works on them: {', '.join(busy)}")
     if theirs:
         print(f"left out, assigned to a person who works on them: {', '.join(theirs)}")
     if others:
@@ -1078,7 +1088,7 @@ def cmd_issues(args):
 
 
 def cmd_pulls(args):
-    here = Path.cwd()
+    here, held = Path.cwd(), held_by_others()
     says = {"agent": "an agent's", "collection": "the agents' work for the owner to merge", "person": "a person's",
             "stray": "the app's, on a branch where no agent works", "fork": "from a fork: never fetch or run it"}
     try:
@@ -1087,6 +1097,9 @@ def cmd_pulls(args):
             kind, sha = pull_kind(listed, policy), listed["head"]["sha"]
             if not reviewable(listed, policy):
                 print(f"#{listed['number']:<5} NOT YOURS to review, {says[kind]}")
+                continue
+            if f"pull-{listed['number']}" in held:
+                print(f"#{listed['number']:<5} NOT YOURS to review, another computer reviews it now")
                 continue
             review, checks = review_of(here, sha)
             print(f"#{listed['number']:<5} {says[kind]}, review: {review or 'none'}, checks: {checks}, head {sha}, "
@@ -1217,6 +1230,7 @@ class Guard:
 
     def __init__(self, work, efforts=()):
         self.efforts = list(efforts)  # of the coding agent, lowest first
+        self.starts = []  # what the session starts on with this call: the runner takes its lock
         self.work = Path(work)
         self.session = json.loads((self.work.parent / SESSION_FILE).read_text())
         self.memory_file = self.work.parent / "guard.json"
@@ -1300,6 +1314,7 @@ class Guard:
         if not number.isdigit():
             raise Refused(f"{doing} needs the pull request's number in the command itself, not `{number}`: whose it is is checked first")
         self.own_pull(self.ask(f"repos/{{owner}}/{{repo}}/pulls/{number}"), doing)
+        self.starts += [number] if self.session.get("can") == "review" else []
 
     # -- the commands
 
@@ -1329,6 +1344,9 @@ class Guard:
             self.states(words)
             if any(w.split("/")[-1] == "pulsar" for w in words) and "record" in words and option(words, "--ask"):
                 raise Refused(HOW_TO_ASK)
+            if git_verb(words) in ("switch", "checkout", "worktree"):
+                self.starts += [found.group(1) if self.session.get("can") == "code" else word.removeprefix("origin/") for word in words[1:]
+                                if (found := re.search(r"/issue-(\d+)$", word)) or self.session.get("can") == "review" and re.fullmatch(r"[0-9a-f]{7,40}", word)]
             for word in words:
                 found = re.search(r"(?:^|[+:/])pull/([^/\s:]+)/(?:head|merge)", word)
                 if found and any(w.split("/")[-1] == "git" for w in words):
@@ -1584,6 +1602,13 @@ def session_refusal(call, work, agent):
         return str(reason)
     finally:
         guard.save()
+        guard.lock.close()  # the runner's side of the desk needs it
+    from pulsar_core import desk
+    if guard.starts and desk.served(work):
+        for what in dict.fromkeys(guard.starts):
+            ok, text = desk.exchange(Path(work).parent, "take", wait=90, what=what)
+            if not ok:
+                return text
     return None
 
 
@@ -2296,8 +2321,11 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     if resume and not (Path(resume["work"]).is_dir() and resume["attempts"] < MAX_RESUMES):
         resume = None
     base = base_clone(routine["repo"], routine["url"])
+    from pulsar_core import desk
+    from pulsar_core.locks import Locks, Taken
+    held = Locks(routine)
     if resume:
-        why = as_left(Path(resume["work"]), base)
+        why = as_left(Path(resume["work"]), base) or ("" if held.still(resume.get("locks", {})) else "another computer took over what it worked on")
         if why:
             meta["not_resumed"] = why
             print(f"{rid}: the cut session is not taken up again, a new one starts: {why}", file=sys.stderr)
@@ -2317,10 +2345,11 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         if outcome in ("error", "timeout", "cut") and work.is_dir() and not extra.pop("lost", False):
             resume_file.parent.mkdir(parents=True, exist_ok=True)
             resume_file.write_text(json.dumps({"work": str(work), "session_id": session_id,
-                                               "attempts": (resume["attempts"] + 1 if resume else 0),
+                                               "attempts": (resume["attempts"] + 1 if resume else 0), "locks": held.mine,
                                                **({"harness": harness} if harness else {})}))
         elif not (outcome == "preflight-failed" and resume):  # a cut session that could not start yet stays to be resumed
             resume_file.unlink(missing_ok=True)
+            held.free()
             if work.is_dir():
                 meta["dropped"] = drop_big_folders(work)
         keep = {work.parent}
@@ -2419,9 +2448,16 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     ends = dt.datetime.now() + dt.timedelta(seconds=timeout - GRACE_MINUTES * 60)
     prompt += f"\n\nThis session is stopped at {ends:%H:%M}; finish and record before then."
     end_watch = watch_size(work.parent, limits_of(config)["run_gb"])
-    from pulsar_core import desk
     try:
-        with desk.Desk(work, routine, config):  # what the session asks of GitHub and its own token cannot do
+        if env["PULSAR_CAN"] == "plan":  # one planning round at a time, on all computers together
+            with held.hands() as hands:
+                held.take("plan-round", hands)
+    except (AppError, *desk.FAULTS, desk.No) as error:
+        end_app()
+        end_watch()
+        return finish("busy" if isinstance(error, Taken) else "preflight-failed", summary=str(error))
+    try:
+        with desk.Desk(work, routine, config, held):  # what the session asks of GitHub and its own token cannot do
             result = agent_program.run(connectors.Session(
                 prompt, work, env, account_dir(routine["repo"], agent_program), id=session_id, resume=bool(resume), name=f"pulsar/{rid}",
                 model=routine.get("model", ""), effort=routine.get("effort", ""), policy=policy, limit=timeout,
@@ -4585,6 +4621,8 @@ def cmd_doctor(args):
         return found if isinstance(found, dict) and "_error" not in found else {}
     protection = protected(branch)
     say(*desk.lock_line(branch, protection, writes))
+    from pulsar_core import locks
+    say(*locks.trial(repo, next((r["url"] for r in all_routines(repo)), "") or sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)))
     if protection:
         checks = protection.get("required_status_checks") or {}
         contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}

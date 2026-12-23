@@ -48,7 +48,7 @@ Move an issue only with `python3 .skills/azimuth/tools/set_state.py <n> <state>`
 
 Your branches are `agents/pulsar/<agent>/<name>`; every other branch is the human's. Your pull requests merge into your target branch, `agents/pulsar/main` unless your constellation names another, and the human brings that into the default branch. The runner deletes a branch when its pull request ends. When you close an issue without a merge, drop its branch.
 
-**Claiming.** The pushed branch is the lock. Create `agents/pulsar/<agent>/issue-<n>` from the target branch and `pulsar push` it before any other work. When the runner says that another session has the task, take the next one. Then move the issue to `in-progress`.
+**Claiming.** The runner holds one lock for each task, on all computers together. Create `agents/pulsar/<agent>/issue-<n>` from the target branch and `pulsar push` it before any other work. When the runner says that another session or computer has the task, take the next one. Then move the issue to `in-progress`.
 
 **Checkpoints.** A session can be cut at any moment: a spent usage limit, a timeout. The runner then continues the same session in the same working copy when usage returns. That can fail, so do not depend on it: commit and `pulsar push` after each step that leaves the tests green, and say in the issue what is done and what is next. A later session must be able to go on from GitHub alone.
 

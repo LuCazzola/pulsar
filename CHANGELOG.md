@@ -2,6 +2,16 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.0 (unreleased)
+
+**New**
+
+- **Several computers work on one repository together.** Each runs its own agents, and none takes what another has.
+  - The runner holds one lock for each task, each pull request under review and the planning round. A lock is a reference on the project, `refs/pulsar/locks/...`. GitHub lets one computer win.
+  - `pulsar issues` and `pulsar pulls` leave out what another computer works on.
+  - A computer that stops loses its locks after 30 minutes. Its session then sends nothing more. A wrong clock changes nothing.
+  - `pulsar doctor` takes one lock and frees it, to see that GitHub allows it.
+
 ## 0.2.0 (unreleased)
 
 - **No questions in your own sessions.** Pulsar asks nothing before an edit of its own files or before `pulsar approve`. `pulsar set questions on` turns both questions on, on one computer. Agent sessions keep each refusal.
