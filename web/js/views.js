@@ -27,7 +27,7 @@ export function sky(app, view, act) {
     top.push(press(view.paused ? 'Resume' : 'Pause', () => act.pause(!view.paused)));
   }
   const n = view ? needs(view).length : 0;
-  const title = !view ? TITLES[app.phase === 'trouble' ? app.trouble : app.phase] ?? TITLES.github : view.paused ? 'Paused' : headline(n);
+  const title = !view ? TITLES[app.phase === 'trouble' ? app.trouble : app.phase] ?? TITLES.github : view.paused ? 'Paused' : !n && wrong(app, view) ? 'Something went wrong' : headline(n);
   const old = view && isOld(view.written);
   return h('header', {class: 'sky'}, h('div', {class: 'in'},
     h('div', {class: 'top'}, top),
@@ -45,7 +45,9 @@ export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'i
   [['now', 'Now'], ['stars', 'Constellations'], ['report', 'Report'], ['work', 'Work']].map(([id, name]) => h('a', {href: `#${id}`, 'aria-current': id === tab && 'page'}, name))));
 
 // --- Requests that went wrong. Each stays until the person has seen it.
-export const notes = (app, act) => app.waiting.filter(p => p.repo === app.repo && ['silent', 'unsent', 'failed'].includes(p.phase)).map(p =>
+const lost = app => app.waiting.filter(p => p.repo === app.repo && ['silent', 'unsent', 'failed'].includes(p.phase));
+const wrong = (app, view) => view.troubles.length + lost(app).length > 0;
+export const notes = (app, act) => lost(app).map(p =>
   h('div', {class: 'note', key: p.body.id, role: 'alert'},
     h('p', null, h('b', null, cut(p.label, 80)), h('br'), p.phase === 'silent' ? 'The computer did not answer. It may be off. Your request waits there for 24 hours.'
       : p.phase === 'unsent' ? NOT_SENT[p.text] ?? NOT_SENT.github : p.text || 'This did not work.'),
@@ -53,8 +55,8 @@ export const notes = (app, act) => app.waiting.filter(p => p.repo === app.repo &
 // What stopped, and why. It stays until it works again: there is nothing to close.
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
   h('p', null, h('b', null, view.troubles.length === 1 ? 'Something does not run' : `${view.troubles.length} things do not run`)),
-  view.troubles.map(t => h('p', {key: `${t.at} ${t.text}`}, view.computers.length > 1 && `${t.computer}: `, t.text, t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
-const NOT_SENT = {offline: 'Not sent: no connection.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait.', github: 'Not sent: GitHub did not take it.'};
+  view.troubles.map(t => h('p', {key: `${t.at} ${t.text}`}, view.computers.length > 1 && `${t.computer}: `, t.text.trim().replace(/[^.!?]$/, '$&.'), t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
+const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
 export function needs(view) {
@@ -93,7 +95,7 @@ function merge(app, a, act, more) {
     media(a.media),
     url && h('div', {class: 'pick'}, go('', choice({text: waits ? 'Open it again' : 'OK', effect: a.options[0]?.effect, best: a.best === 0})),
       press(choice({text: 'Not now', effect: a.options[1]?.effect, best: a.best === 1}), () => act.later(a))),
-    h('p', {class: 'dim'}, 'OK opens it on GitHub. You merge it there, not here.'),
+    h('p', {class: 'dim'}, 'It opens on GitHub. You merge it there, not here.'),
     more);
 }
 
@@ -120,7 +122,7 @@ export function now(app, view, act) {
   // What the person merged is told once, when the computer has seen it.
   const over = app.merging.filter(m => m.repo === app.repo && !view.asks.some(a => pull(a) === m.number) && view.merged.some(x => x.number === m.number));
   const list = [...over.map(m => ({id: `over ${m.number}`, kind: 'over', m})), ...needs(view)], {ui} = app;
-  if (!list.length) return h('div', {class: 'one', key: 'none'}, h('h2', {tabindex: -1}, 'You are done.'), h('p', {class: 'dim'}, view.paused ? 'The agents wait for you to resume.' : 'The agents go on alone.'));
+  if (!list.length) return h('div', {class: 'one', key: 'none'}, h('h2', {tabindex: -1}, wrong(app, view) ? 'No question waits for you.' : 'You are done.'), !wrong(app, view) && h('p', {class: 'dim'}, view.paused ? 'The agents wait for you to resume.' : 'The agents go on alone.'));
   ui.cur = Math.min(Math.max(ui.cur, 0), list.length - 1);
   const a = list[ui.cur];
   const dots = list.length > 1 && h('div', {class: 'dots'}, list.map((x, k) =>
@@ -148,12 +150,12 @@ function constellation(app, view, act, c, ci) {
   const kit = a => agents.find(x => x.id === a.harness);
   const model = a => kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model;
   const time = when ? `${dayname(when.days)} at ${when.time}${place(c.timezone)}` : c.next ? `Next: ${moment(c.next)}` : c.schedule ? 'At its own times' : 'No time set';
-  const say = c.soon ? h('span', {class: 'live'}, c.soon) : r?.stopping ? h('span', {class: 'live'}, 'Stops after this session') : r?.restless_until ? h('span', {class: 'live'}, `Restless until ${moment(r.restless_until)}`)
+  const turns = c.to != null, say = c.soon ? h('span', {class: 'live'}, c.soon) : turns ? h('span', {class: 'live'}, `Turns ${c.to ? 'on' : 'off'} when your computer has it`) : r?.stopping ? h('span', {class: 'live'}, 'Stops after this session') : r?.restless_until ? h('span', {class: 'live'}, `Restless until ${moment(r.restless_until)}`)
     : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
   const busy = c.soon || r, rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand;
   return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
-      !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !c.on, `${name} is ${c.on ? 'off' : 'on'}`)})),
+      !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
     map(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), agent?.id, id => { ui.agent = agent?.id === id ? null : [c.key, id]; act.redo(); }),
     h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, /\/(\d+)$/.test(r.url) && !r.does.includes(`#${/\d+$/.exec(r.url)[0]}`) ? `#${/\d+$/.exec(r.url)[0]}` : 'See it')),
     h('p', {class: 'when'}, say),

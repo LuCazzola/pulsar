@@ -268,7 +268,7 @@ class SetupTest(unittest.TestCase):
         self.assertIn("All gates pass", third.stdout)
         config = tomllib.loads(self.git("show", "main:.skills/pulsar/config.toml", cwd=self.bare))
         self.assertEqual(config["checks"], {"test": "make test"})
-        self.assertEqual((config["identity"]["github_app"], config["ci"]["check_minutes"], config["report"]["sheet"]), ("pulsar-acme-demo", 2, ""))
+        self.assertEqual((config["identity"]["github_app"], config["ci"]["check_minutes"]), ("pulsar-acme-demo", 2))
         self.assertTrue(config["sandbox"]["verified"])
         self.assertTrue((self.home / "units/pulsar-demo-nightly-dev.timer").is_file())
         protection = self.github["protection"]
@@ -350,7 +350,7 @@ class SetupTest(unittest.TestCase):
     def test_the_question_counts_once_for_its_own_plan_and_list(self):
         number = self.number()
         asked = self.hook(f"pulsar setup apply --plan {number} --allow labels")
-        self.assertIn("On GitHub, each with its name", asked["permissionDecisionReason"], "the person reads the program's text")
+        self.assertIn("On GitHub", asked["permissionDecisionReason"], "the person reads the program's text")
         self.assertIn("no question", self.setup_("apply", "--plan", number, "--allow", "labels,push").stderr)
         self.hook(f"pulsar setup apply --plan {number} --allow labels")
         self.assertEqual(self.setup_("apply", "--plan", number, "--allow", "labels").returncode, 3)

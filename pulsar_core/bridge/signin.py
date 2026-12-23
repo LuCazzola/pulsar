@@ -190,7 +190,7 @@ def show(url, code):
 def sign_in(full, address, known=""):
     """Take the person from no token to a phone that is signed in. Returns the token's last day, or `known`."""
     login, name = full.split("/")
-    if known > dt.date.today().isoformat() and not input(f"\nA sign-in is good until {known}. Make one more, for another device? [y/N] ").strip().lower().startswith("y"):
+    if known > dt.date.today().isoformat() and not core.says_yes(f"\nA sign-in is good until {known}. Make one more, for another device?"):
         return known
     form = token_page(login, name)
     print(f"\nSign your phone in.\n1. On GitHub's form, at \"Repository access\", choose \"Only select repositories\", then {name}. The rest is filled in.\n"

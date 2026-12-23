@@ -83,12 +83,25 @@ def runs_mark(repo):
     return digest(marks)
 
 
+def answered_there(repo, known):
+    """Whether a pull request that waits for the person's merge changed on GitHub: one call for each."""
+    try:
+        for ask in [a for a in known["asks"] if a["kind"] == "merge"]:
+            pull = core.gh(core.STATE / "repos" / repo / "base", f"repos/{{owner}}/{{repo}}/pulls/{ask['id'].removeprefix('merge-')}")
+            if pull["state"] != "open" or pull["head"]["sha"] != ask["head"]:
+                return True
+    except FAULTS:
+        pass  # the next look asks again
+    return False
+
+
 def github_part(repo, url, again=False):
     """GitHub's part of the state, read again when something changed or it is old. What cannot be
     read now is as it was, and `troubles` says so."""
     path, note = state.folder(repo) / "github.json", state.folder(repo) / "github.note"
     known, mark = state.load(note, {}), runs_mark(repo)
-    due = again or not path.exists() or known.get("runs") != mark or time.time() - known.get("at", 0) > ALIVE_SECONDS
+    due = again or not path.exists() or known.get("runs") != mark or time.time() - known.get("at", 0) > ALIVE_SECONDS \
+        or answered_there(repo, state.load(path, state.EMPTY))
     if due and (again or time.time() - known.get("failed", 0) > AGAIN_SECONDS):
         try:
             state.save(path, state.read_github(repo, url))
@@ -287,7 +300,7 @@ def cmd_look(_args):
             trouble.outage_file().unlink(missing_ok=True)
         except FAULTS as error:  # GitHub does not answer, most often
             its_own_end(error)
-            trouble.outage(why_of(error), page_setup().get("repos", []))
+            trouble.outage(why_of(error))
             if not talking():
                 core.die(f"the control page: {why_of(error)}")
             print(f"the control page: {why_of(error)}. It tries again, because an interview runs", file=sys.stderr, flush=True)
@@ -308,15 +321,11 @@ def a_person():
     return core.at_terminal()
 
 
-def yes_to(question):
-    return input(f"{question} Type yes: ").strip().lower() in ("yes", "y")
-
-
 def yes_to_create(full, given):
     """The person's yes to a new repository, with its exact name in front of them."""
     if given:
         return given == full
-    return a_person() and yes_to(f"Create the PRIVATE repository {full} on GitHub? It holds what the page shows.")
+    return a_person() and core.says_yes(f"Create the PRIVATE repository {full} on GitHub? It holds what the page shows.")
 
 
 def write_setup(data):

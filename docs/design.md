@@ -44,7 +44,7 @@ The runner is `bin/pulsar` with the folder `pulsar_core/` beside it, using only 
 | `list`, `logs <id>` | Routines with last result; run history. |
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |
-| `publish [repo]` | Sends the project state to the page for the phone. |
+| `publish [repo]` | Writes the project state for the control page now. |
 | `app [repo] [--save] [--key <file>]` | The agents' own GitHub App: prints GitHub's page for a new app, filled in from the URL, and the steps; `--save` stores its Client ID and key with mode 600, in a person's terminal only, and tests the key, the installation and a token for each role. With an app, it runs the tests. |
 | `tokens [repo] [--save <kind>]` | Prints the token file each role reads, the GitHub page that makes each token (filled in from the URL), when each one ends, and what is wrong. `--save` (agents, review, code or plan) writes one from hidden input with mode 600, in a person's terminal only, and checks it with GitHub. |
 | `waiting [repo]` | Lists the open pull requests and what each waits for: the reviewer, the checks or the owner. |
@@ -311,7 +311,7 @@ A **constellation** is a set of agents that run one after another, in a fixed or
 
 **Target and collection branches.** Every branch of pulsar is under `agents/pulsar/`, so another tool can use `agents/` beside it. A work branch is `agents/pulsar/<agent>/<name>`. One level up, `agents/pulsar/<name>` is a collection branch: the agents' pull requests merge into it, and nobody pushes to it. A constellation names its collection branch (`target`; `agents/pulsar/main` when left out), and a release line gets its own. The default branch is the owner's: no agent merges into it.
 
-The runner does three things for a collection branch. It makes the branch from the default branch when it is missing. At each sync it brings the default branch in: a fast-forward, or a merge commit built with `git merge-tree`; when both changed the same lines the sync stops and names the files, and a person merges. After each pass it opens the pull request from the collection branch into the default branch when there is none, and the owner approves it with `pulsar approve`. With an app no session can push to it, with or without branch protection.
+The runner does three things for a collection branch. It makes the branch from the default branch when it is missing. At each sync it brings the default branch in: a fast-forward, or a merge commit built with `git merge-tree`; when both changed the same lines the sync stops and names the files, and a person merges. After each pass it opens the pull request from the collection branch into the default branch when there is none, and the owner merges it. The runner posts `pulsar/review` on its exact head when each part is approved already (`unvouched`). No protected file differs, no check failed, and each commit of the branch is the merge of a pull request that the reviewer approved, a merge of the default branch with the tree that `git merge-tree` makes, or a push that GitHub's activity record gives to the owner. Else there is no status: the page says why, and the owner reads it and runs `pulsar approve`. It needs the agents' app. A new commit is a new head, so it is looked at again. With an app no session can push to it, with or without branch protection.
 
 The desk holds an agent session to this: it pushes and deletes only work branches, and opens pull requests only against the target. Every other branch is the human's. A work branch is temporary: the runner deletes it at the merge, and `sweep` removes leftovers after each pass, so finished work leaves no branch behind. `claude/` was the prefix before; the guard and the workflow still take such a branch for an agent's, while the old ones are open.
 
@@ -339,6 +339,8 @@ The first repository ran on a single-script night runner before pulsar. A dry ru
 - **Project-protected files.** `[protect] paths` in `config.toml`, enforced by the guard and read from the default branch, so a branch cannot shorten its own list. `config.toml` is itself protected: it decides the sandbox and the checks.
 - **The siblings' files.** The guard's `SIBLINGS` keeps agent sessions from the files of azimuth and parallax that decide what passes: their settings, their tools, azimuth's rules and git hook, parallax's dependencies. Not `mkdocs.yml`: `/parallax:sync` puts each new page in its nav. Pulsar names paths only; it depends on neither plugin. A person's session is not asked about them.
 - **The same files in the Bash sandbox.** The guard sees file-editing tools and reads the text of commands. The runner reads `PROTECTED` and `SIBLINGS` from the working copy's guard, adds each `[protect]` path that names one path from the top, and gives the existing ones to the sandbox as `denyWrite`. A command then cannot change them, the guard included. An agent session also edits no file outside its working copy but the temp folder: a file-editing tool is not sandboxed, and could change Claude Code's own settings.
+- **Package caches** (`caches_in`): each session has its own, beside its working copy, and it goes when the session ends. So nothing that a builder writes there reaches the reviewer or the owner's builds. The setup command runs outside the sandbox, with one cache for each repository that no session can write. It copies from it and makes no hard link, because a link would let a session change the cached file. The owner's caches are closed for writing, also when an older config opens them. A copied environment costs its full size while the run lasts. With less than `[limits] free_gb` free, the setup's caches are deleted first.
+- **An update during a run** (`started_with`): a session keeps the runner that it started with. Its hooks and its `pulsar` commands go to that version, which stays in `bin/versions/`. A runner from before 0.2 is one file: it stays beside the new one as `before-0.2`. A restless run takes the new version at its next pass.
 - **Filesystem limits** for the sandbox (`deny_read`, `allow_read`, `allow_write`), for public repositories.
 - **Setup by role.** A `plan` session skips `[environment] setup`.
 - **A stop time in the prompt**, so a session records its work before the timeout.
@@ -375,24 +377,9 @@ In a target repository pulsar keeps everything in `.skills/pulsar/`, and azimuth
 
 ## The project on a phone
 
-The human must be able to check the project from a phone. The page `<repo>:Pulsar` does it: an artifact in the user's Claude account (`templates/artifact/index.html`), opened in the Claude app. It opens with the repository's logo and one status, then four figures, then three areas: Today (what waits for the human, the report), Work (milestones, queue, pull requests) and Agents (constellations, last passes). The areas are tabs on a phone and columns on a wide screen.
+The control page (`docs/control-page.md`) shows the project, with no model in between. A question of an agent names the owner in its comment, so GitHub's own app sends the notice.
 
-The runner feeds the page by itself: after each constellation pass (`pulsar publish` by hand) it writes the project state to a Claude Sheet in the user's account, named by `[report] sheet`. Setup makes no page since 0.1.11: a replacement comes later, and a page that exists goes on working. It is the same for a public and a private repository, and nothing goes to GitHub.
-
-- The sheet holds, in column A: a SHA-256 checksum, the number of pieces, then the state as JSON in pieces.
-- The runner cannot reach Claude Docs, so it starts one short session that copies the cells.
-- A model copies the cells and can lay them out wrong (it once put all pieces in one cell). So the page tries each plausible layout and the checksum picks: a wrong copy shows as an error, never as wrong data.
-- The logo is put into the page when the page is created, because it is too long to copy cell by cell.
-- The page is read-only and redraws every two minutes.
-- The state keeps runs of a constellation apart from sessions a person started alone, and says what each constellation does now, when its timer fires next, and the day's cost. The page shows constellations on a timer apart from those started by hand, and one entry for each run with a line for each agent.
-- `[notify] push = true` adds a push notification when something newly waits for the owner. It costs one short session for each notice, so it is off by default.
-
-Why this way (tested 2026-12-19):
-
-- A headless session cannot publish artifacts, so the runner cannot push a page; it can only feed one.
-- A headless session cannot create a Sheet but can write one: a real run copied the state in 15 seconds.
-- A second route was built and removed on 2026-12-20: `state.json` on a branch `pulsar-state`, read by the page through the GitHub connector. It cost no session and could not be copied wrong. But the connector answered "404 Not Found" on the owner's private repositories whatever access it was given, so it served public repositories only, and two routes meant a choice at setup. One route for every repository won.
-- A Claude Doc rewritten by the reporter was tried and dropped: a wall of text, and less than the page shows.
+Until 0.2 a page in the owner's Claude account read a Claude Sheet, and `[notify] push` sent notices. A short session with the owner's connectors did both. It read titles and reports that other people can write, so 0.2 removed both: no session has a connector.
 
 ## The control page
 
@@ -410,7 +397,7 @@ Since 0.2.0, `web/` is the page that shows and also steers. It takes the place o
 
 ## No local dashboard
 
-A local page with controls (`pulsar dashboard`) was built first and removed on 2026-12-20. The page for the phone shows the same state, and each control had a better home: `/pulsar:milestone` for milestones, `/pulsar:pause`, `pulsar run` and `pulsar disable` for the agents, GitHub for a task or an answer. Controls, if they come, belong on the phone page.
+A local page with controls (`pulsar dashboard`) was built first and removed on 2026-12-20. The control page has the state and the controls.
 
 ## Skills
 

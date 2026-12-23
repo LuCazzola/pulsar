@@ -72,6 +72,7 @@ The page never merges into the default branch. "OK" opens the pull request on Gi
 |---|---|
 | You answer a question | A tap selects, and "Confirm" sends at once. |
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
+| There is no connection | The request waits, and goes out by itself when the connection is back. A switch shows what is true, and what it waits for. |
 | You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
 | A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
 | The computer is off | The request waits on GitHub for 24 hours, and runs when the computer is back. After 3 minutes the page says that nobody answered. |

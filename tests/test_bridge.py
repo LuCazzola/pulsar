@@ -195,7 +195,6 @@ class Out(Bridge):
         self.assertEqual((state["runs"][0]["outcome"], state["runs"][0]["line"], state["runs"][0]["sessions"][0]["agent"]), ("blocked", "planner: blocked: gh fails", "planner"))
 
     def test_no_model_takes_part(self):
-        self.patch(self.pulsar, "to_sheet", lambda *a: self.fail("the old sheet is not written any more"))
         self.assertEqual(self.pulsar.publish_state("demo"), f"written to {STATE_REPO}")
         self.assertEqual(self.state()["repo"], FULL)
 
@@ -534,7 +533,13 @@ class Merge(Bridge):
         self.assertTrue(all(o["effect"] for o in ask["options"]))
         self.assertNotIn("pulsar approve", " ".join(ask["context"]))
         ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}})
-        self.assertIn("`pulsar approve 20`", " ".join(ask["context"]), "GitHub refuses the merge without it")
+        self.assertIn("GitHub asks for your approval first, because this computer does not have its last commit", " ".join(ask["context"]))
+        self.assertIn("`pulsar approve 20`", " ".join(ask["context"]))
+        self.assertEqual(self.calls(f"POST {R}/statuses"), [])
+        self.patch(self.pulsar, "unvouched", lambda *_: "")
+        ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}, f"POST {R}/statuses/{SHA}": {}})
+        self.assertNotIn("pulsar approve", " ".join(ask["context"]))
+        self.assertEqual(len(self.calls(f"POST {R}/statuses/{SHA}")), 1)
 
     def test_no_check_is_not_a_passed_check(self):
         none = {f"{R}/commits/{SHA}/check-runs": {"check_runs": []}}
@@ -565,7 +570,10 @@ class Merge(Bridge):
     def test_a_merge_on_github_is_told(self):
         self.asked()
         self.world(**{f"{R}/pulls": [dict(self.PULL, state="closed", merged_at="2026-12-22T09:00:00Z", title="Agents' work")]})
-        self.look(force=True)
+        self.look()
+        self.assertIn("merge-20", [a["id"] for a in self.state()["asks"]], "GitHub does not answer about it")
+        self.serve(dict(self.data, **{f"{R}/pulls/20": dict(self.PULL, state="closed")}))
+        self.look()  # the next look, not the next full reading
         state = self.state()
         self.assertNotIn("merge-20", [a["id"] for a in state["asks"]])
         self.assertIn((20, "2026-12-22T09:00:00Z"), [(m["number"], m["when"]) for m in state["merged"]])
@@ -638,6 +646,7 @@ class Ask(Bridge):
         self.assertTrue(body.startswith("**builder** · nightly-dev"))
         self.assertIn("1. **MIT -->** (recommended): Others may use it.\n2. **GPL**: Changes stay open.", body)
         self.assertEqual(body.split("<!--")[1].count("-->"), 1, "a text cannot end the block")
+        self.assertIn("@acme: Answer on the control page", body, "GitHub's app sends the owner a notice")
         self.assertEqual(self.ask_.read_ask(body), {"kind": "choice", "title": "Which licence do you want?", "context": CONTEXT, "best": 0,
                          "options": [{"text": "MIT -->", "effect": "Others may use it."}, {"text": "GPL", "effect": "Changes stay open."}]})
         self.assertIn('{"labels": ["bug", "ready-for-human"]}', self.calls(f"PUT {R}/issues/7/labels")[0])

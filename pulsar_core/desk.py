@@ -429,7 +429,7 @@ class Desk:
         ci = {f for f in changed if f.startswith(WORKFLOWS)}
         if ci and ci != changed:
             raise No(f"a change of the CI goes alone in its own pull request. Take {', '.join(sorted(ci)[:5])} out of this one")
-        opened = [p for p in hands.every("/pulls?state=open") if p["head"]["ref"] == branch and p["base"]["ref"] == self.target]
+        opened = [p for p in ours(hands.every("/pulls?state=open")) if p["head"]["ref"] == branch and p["base"]["ref"] == self.target]
         if opened:
             hands.api(f"/pulls/{opened[0]['number']}", "PATCH", {"title": title, "body": body})
             made = opened[0]
@@ -533,10 +533,15 @@ def move_issue(hands, labels, number, state):
     hands.api(f"/issues/{number}", "PATCH", {"labels": [n for n in now if n not in ours] + [labels.get(state, state)]})
 
 
+def ours(pulls):
+    """Those from a branch of this repository: a stranger's fork can use the name of any branch."""
+    return [p for p in pulls or [] if core.pull_kind(p, {}) != "fork"]
+
+
 def finished(hands, base, branch, sha, target):
     """Whether nothing is lost with a branch: its pull request ended at this very commit, or it has no
     commit of its own and nobody touched its issue for an hour."""
-    pulls = [p for p in hands.api(f"/pulls?state=all&head={hands.owner}:{branch}&per_page=100") or [] if p["head"]["ref"] == branch]
+    pulls = [p for p in ours(hands.api(f"/pulls?state=all&head={hands.owner}:{branch}&per_page=100")) if p["head"]["ref"] == branch]
     if any(p.get("state") == "open" for p in pulls):
         return False
     if any(p["head"]["sha"] == sha for p in pulls):
@@ -569,8 +574,8 @@ def sweep(routine):
         if not work:
             return []
         with Hands(routine, base) as hands:
-            ended = {(p["head"]["ref"], p["head"]["sha"]) for p in hands.api("/pulls?state=closed&sort=updated&direction=desc&per_page=100") or []}
-            opened = {p["head"]["ref"] for p in hands.every("/pulls?state=open")}
+            ended = {(p["head"]["ref"], p["head"]["sha"]) for p in ours(hands.api("/pulls?state=closed&sort=updated&direction=desc&per_page=100"))}
+            opened = {p["head"]["ref"] for p in ours(hands.every("/pulls?state=open"))}
             for branch, sha in work.items():
                 if (branch, sha) in ended and branch not in opened:
                     delete_branch(hands, base, branch, sha)
@@ -596,13 +601,12 @@ def broke_in(routine):
         base = core.base_clone(repo, url)
         branch, app = core.default_branch(base), core.app_identity(repo)["login"].lower()
         known = json.loads(note.read_text()) if note.exists() else {}
-        new, page = [], 1
-        while True:
+        new = []
+        for page in range(1, 11):
             got = core.gh(base, f"repos/{owner}/{name}/activity?ref=refs/heads/{branch}&per_page=100&page={page}") or []
             new += got
             if len(got) < 100 or not known or any(entry["id"] <= known["id"] for entry in got):
                 break
-            page += 1
         core.write_whole(note, json.dumps({"id": max([entry["id"] for entry in new], default=known.get("id", 0))}))
     except (core.AppError, *FAULTS) as error:
         return "", f"it is not known who changed the default branch: {(str(error).splitlines() or ['no answer'])[0][:160]}"

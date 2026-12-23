@@ -394,6 +394,19 @@ class Pull(Desk):
         self.assertIn("#9 has the new text", self.open())
         self.assertEqual(self.sent(), [])
 
+    def test_a_strangers_fork_with_the_same_branch_name_is_never_taken_for_it(self):
+        self.commit()
+        self.done("push")
+        stranger = pull(77, MALLORY, repo=66, sha=self.at(MINE))
+        self.serve(dict(self.data, **{f"{R}/pulls": [stranger], f"PATCH {R}/pulls/77": {}}))
+        self.assertIn("is open", self.open())
+        self.assertEqual(self.calls(f"PATCH {R}/pulls/77"), [])
+        self.serve(dict(self.data, **{f"{R}/pulls": [dict(stranger, state="closed")]}))
+        self.start(can="plan", agent="planner")
+        self.no("merged nowhere", "drop", MINE)
+        self.assertEqual(self.desk.sweep({"id": "demo-n", "repo": "demo", "url": URL, "target": MAIN}), [])
+        self.assertTrue(self.at(MINE))
+
 
 class Decide(Desk):
     TASK = issue(5, BOT, labels=[{"name": "in-review"}, {"name": "bug"}])
@@ -569,8 +582,7 @@ class Watch(Desk):
     def setUp(self):
         super().setUp()
         (Path(self.env["PULSAR_HOME"]) / "watch/demo.json").unlink(missing_ok=True)
-        self.told = []
-        for name, stand_in in (("notify", lambda *a: self.told.append(a[1])), ("publish_state", lambda repo: ""), ("open_collection_pulls", lambda repo: None)):
+        for name, stand_in in (("publish_state", lambda repo: ""), ("open_collection_pulls", lambda repo: None)):
             self.addCleanup(self.pulsar.__dict__.__setitem__, name, self.pulsar.__dict__[name])
             self.pulsar.__dict__[name] = stand_in
         self.addCleanup(lambda: self.pulsar.pause_flag("demo").unlink(missing_ok=True))
@@ -585,13 +597,12 @@ class Watch(Desk):
         self.assertEqual(self.desk.broke_in(self.ROUTINE)[0], "", "the owner's merge of the agents' work")
         for kind in ("push", "pr_merge", "force_push"):
             self.pulsar.pause_flag("demo").unlink(missing_ok=True)
-            self.told.clear()
             self.pushes((9, "push", OWNER), (8, kind, BOT), (3, "pr_merge", OWNER))
             (Path(self.env["PULSAR_HOME"]) / "watch/demo.json").write_text('{"id": 3}')
             worked, failed, paused = self.pulsar.run_pass(self.ROUTINE)
             self.assertTrue(failed)
             self.assertTrue(self.pulsar.pause_flag("demo").exists())
-            self.assertIn("the agents' app changed `main` itself", self.told[0])
+            self.assertIn("the agents' app changed `main` itself", self.pulsar.pause_flag("demo").read_text())
             record = sorted((Path(self.env["PULSAR_HOME"]) / "runs/demo-n").glob("*/meta.json"))[-1]
             self.assertIn("the agents' app changed `main` itself", record.read_text())
         self.pulsar.pause_flag("demo").unlink()

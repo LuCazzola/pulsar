@@ -3,7 +3,6 @@
 Most of it is read from the runs, so it goes away by itself when the next run works. What the
 page's loop meets itself is noted here, and the note goes when the same step works again."""
 import json
-import time
 
 from . import core, state
 
@@ -45,23 +44,12 @@ def shown(repo, routines):
 
 # --- the loop itself ------------------------------------------------------------
 
-OUTAGE_SECONDS = 30 * 60  # so long may GitHub, the line or the state repository fail before the person hears of it
-
-
 def outage_file():
     return core.STATE / "page" / "outage.json"
 
 
-def outage(why, repos):
-    """The loop could not write the page's state, so the page cannot say it. After half an hour a
-    notice does, for a repository that asks for notices, and again each half hour that it lasts
-    without having been sent."""
-    now = time.time()
-    known = state.load(outage_file(), {}) or {"since": now, "tried": 0, "told": False}
-    known["why"] = why
-    if now - known["since"] >= OUTAGE_SECONDS and not known["told"] and now - known["tried"] >= OUTAGE_SECONDS:
-        known["tried"] = now
-        repo = next((r for r in repos if core.push_on(r)), None)
-        known["told"] = bool(repo) and not core.notify(repo, f"{repo}: the control page gets no news from this computer: {why[:200]}")
+def outage(why):
+    """The loop could not write the page's state, so the page cannot say why it gets old:
+    `pulsar doctor` does."""
     outage_file().parent.mkdir(parents=True, exist_ok=True)
-    state.save(outage_file(), known)
+    state.save(outage_file(), {"why": why})

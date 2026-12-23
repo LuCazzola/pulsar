@@ -18,7 +18,7 @@ Commands:
   remove <id>
   pause|resume <repo>     stop or allow every run for a repository
   page                    set up the control page for the repository of this folder: a private state repository
-  publish [repo]          send the state to the page now
+  publish [repo]          write the state for the control page now
   stop <constellation>    end a run after its present session
   available [--json]      what is installed and configured on this computer: coding agents, their models, timers
   account [folder]        show or set the account (its configuration folder) of a repository's sessions
@@ -92,6 +92,21 @@ def die(message):
 ROOT = Path(__file__).resolve().parents[1]  # holds this version alone: an update makes another folder
 
 
+def started_with():
+    """Go on as the runner that this session started with: an update in the middle of a run must not
+    change what the session was told. The hooks of a session name its folder, its commands have the note.
+    A runner before 0.2 wrote no name in it: `package.install` keeps that one file beside this one."""
+    guard = sys.argv[1:2] in (["session-guard"], ["login-guard"]) and len(sys.argv) > 2
+    note = Path(sys.argv[2]).parent / "session.json" if guard else Path(os.environ.get("PULSAR_SESSION") or os.devnull)
+    me = Path(__file__).resolve()
+    try:
+        first = Path(json.loads(note.read_text()).get("runner") or me.with_name("before-0.2"))
+    except (OSError, ValueError, AttributeError):
+        return
+    if first != me and first.is_file():
+        os.execv(sys.executable, [sys.executable, str(first), *sys.argv[1:]])
+
+
 def complete():
     """The `pulsar install` of a version before 0.2 copies this file alone. The plugin's copy that it
     took the file from has the package too: install that whole one, and start again as it."""
@@ -105,11 +120,14 @@ def complete():
             if (copy.parents[1] / "pulsar_core/package.py").is_file() and copy.read_bytes() == me.read_bytes():
                 sys.path.insert(0, str(copy.resolve().parents[1]))
                 from pulsar_core import package
-                package.install(copy.resolve().parents[1], INSTALLED)
+                older = [p for p in copy.parents[2].glob("*/bin/pulsar") if not (p.parents[1] / "pulsar_core").exists()]
+                package.install(copy.resolve().parents[1], INSTALLED, max(older, key=lambda p: p.stat().st_mtime, default=None))
                 os.execv(sys.executable, [sys.executable, str(INSTALLED), *sys.argv[1:]])
     die(f"{me} is only a part of the runner {VERSION}: run `pulsar install` from the plugin's bin folder")
 
 
+if __name__ == "__main__":
+    started_with()
 if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
@@ -161,6 +179,11 @@ def in_agent_session():
 def at_terminal():
     """Whether a person sits at this program and can answer it."""
     return sys.stdin.isatty() and not in_agent_session()
+
+
+def says_yes(question):
+    """The one form of a yes or no in a terminal: Enter is yes."""
+    return input(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
 
 
 def browser_here():
@@ -510,9 +533,64 @@ def follow_default(base, target):
     return ""
 
 
+def reviewed(every, sha, policy):
+    """Whether the reviewer approved this commit. The newest status counts, and only this list says who
+    posted it. The reviewer on GitHub is the app, or without one the owner's own account."""
+    last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
+    return bool(last) and last.get("state") == "success" and standing(last.get("creator"), policy) == ("agents" if policy["app"] else "owner")
+
+
+def unvouched(base, target, head):
+    """Why the owner's word is needed before `head` of `target` merges into the default branch, or "".
+    It is not when no protected file differs and each commit of `target` since then is one of three:
+    the merge of a pull request that the reviewer approved, a merge of the default branch that holds what
+    git itself makes of it, or the owner's own push. GitHub's record says who pushed, never the author line."""
+    theirs, policy = f"origin/{default_branch(base)}", policy_of(base)
+    if not policy["app"]:
+        return "the agents have no app, so GitHub cannot tell their work from yours"
+    every = lambda path: gh_all(base, "repos/{owner}/{repo}" + path)  # noqa: E731
+    changed = git_try(base, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", f"{theirs}...{head}")
+    listed = git_try(base, "rev-list", "--first-parent", f"{theirs}..{head}")
+    if changed.returncode or listed.returncode:
+        return "this computer does not have its last commit yet"
+    config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+    rules = guard_lists(read_at_default(base, ".skills/pulsar/hooks/guard.py") or "", config)
+    touched = [f for f in changed.stdout.split("\0") if f and any(path_matches(f, r) for r in rules)]
+    if touched:
+        return f"it changes the protected file {touched[0]}"
+    pulls = {p["merge_commit_sha"]: p for p in every(f"/pulls?state=closed&base={target}") if p.get("merged_at")}
+    pushes = gh(base, f"repos/{{owner}}/{{repo}}/activity?ref=refs/heads/{target}&activity_type=push&actor={policy['owner']['login']}&per_page=100") or []
+    pushed = {sha for e in pushes if standing(e.get("actor"), policy) == "owner"
+              for sha in git_try(base, "rev-list", "--first-parent", f"{e['before']}..{e['after']}").stdout.split()}
+    for sha in listed.stdout.split():
+        ours, *brought = git_try(base, "rev-parse", f"{sha}^@").stdout.split() or [""]
+        if len(brought) == 1 and git_try(base, "merge-base", "--is-ancestor", brought[0], theirs).returncode == 0:
+            made = git_try(base, "merge-tree", "--write-tree", ours, brought[0])
+            if made.returncode == 0 and made.stdout.strip() == git_try(base, "rev-parse", f"{sha}^{{tree}}").stdout.strip():
+                continue
+        by = pulls.get(sha)
+        if sha not in pushed and not (by and pull_kind(by, policy) == "agent" and reviewed(every, by["head"]["sha"], policy)):
+            return f"the reviewer did not approve commit {sha[:7]}"
+    return ""
+
+
+def vouch(base, pull):
+    """Post `pulsar/review` on the head of the agents' collected work when each part of it is approved
+    already and no check failed, so the owner only presses Merge. Returns why not, or ""."""
+    sha = pull["head"]["sha"]
+    review, checks = review_of(base, sha)
+    if review == "success":
+        return ""
+    why = "the review refused it" if review == "failure" else f"its checks: {checks}" if checks in ("failure", "pending") else unvouched(base, pull["head"]["ref"], sha)
+    if not why:
+        gh(base, f"repos/{{owner}}/{{repo}}/statuses/{sha}", "POST",
+           {"state": "success", "context": REVIEW, "description": "The reviewer approved each change in it"})
+    return why
+
+
 def open_collection_pulls(repo):
     """Keep one pull request open for each collection branch that is ahead of the default
-    branch. The owner reads it and approves it: nothing reaches the default branch another way."""
+    branch. The owner merges it: nothing reaches the default branch another way."""
     routines = [r for r in all_routines(repo) if r.get("constellation") and collection(r.get("target", ""))]
     if not routines:
         return
@@ -524,14 +602,14 @@ def open_collection_pulls(repo):
             if not ahead.isdigit() or int(ahead) == 0:
                 continue
             owner = gh(base, "repos/{owner}/{repo}")["owner"]["login"]
-            if gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=open&head={owner}:{target}&base={default}"):
-                continue
-            gh(base, "repos/{owner}/{repo}/pulls", "POST", {
+            opened = gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=open&head={owner}:{target}&base={default}")
+            vouch(base, opened[0] if opened else gh(base, "repos/{owner}/{repo}/pulls", "POST", {
                 "title": f"Agents' work: {target} into {default}", "head": target, "base": default,
                 "body": (f"The work the agents merged into `{target}` and that `{default}` does not have yet. "
                          "Pulsar's reviewer approved each change on its own pull request.\n\n"
-                         "This pull request is yours. Read it, then run `pulsar approve <this number>` and merge it "
-                         "with a merge commit, so the two branches keep one history. It stays open and grows until you do.")})
+                         "This pull request is yours. Merge it with a merge commit, so the two branches keep one history. "
+                         "It stays open and grows until you do. The control page says when GitHub needs "
+                         "your approval first: `pulsar approve <this number>`.")}))
     except (RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit):
         pass  # the next pass tries again; a pass does not fail for it
 
@@ -646,12 +724,12 @@ def days_left(ends):
         return None
 
 
-def token_states(repo, url, probe=True):
+def token_states(repo, url):
     """One entry for each token file of a repository: the kind, who reads it, what GitHub says."""
     owner, name = github_name(url)
     if not owner or not shutil.which("gh"):
         return []
-    return [dict(token_check(owner, name, token_value(token_file(repo, kind)), probe), kind=kind, who=who)
+    return [dict(token_check(owner, name, token_value(token_file(repo, kind))), kind=kind, who=who)
             for kind, who in TOKEN_KINDS.items() if token_file(repo, kind).is_file()]
 
 
@@ -1200,6 +1278,7 @@ HOW_TO_OPEN = ("a pull request is opened, and given a new text, with `pulsar pul
                "It goes into your target branch")
 HOW_TO_DECIDE = ("a pull request is decided with `pulsar verdict <n> --approve --text <file>` or `--send-back`: it comments, posts the status and merges. "
                  "`pulsar merge <n>` merges one that is approved already")
+HOW_TO_LIST = "a list from GitHub has titles that anybody can write. `pulsar issues` and `pulsar pulls` list what the agents may read"
 HOW_TO_BRING_IN = "bring the target branch in here: `git fetch origin`, `git merge origin/<target>`, then `pulsar push`"
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
@@ -1463,6 +1542,8 @@ class Guard:
             raise Refused("agent sessions use GitHub's REST calls, which the rules can read: `gh api repos/...`, not `gh api graphql`")
         tail = re.sub(r"^repos/[^/]+/[^/]+/", "", path)
         if method == "GET":
+            if re.match(r"issues/?(\?|$)|search/", tail):
+                raise Refused(HOW_TO_LIST)
             if re.match(r"(issues|pulls)/([^/?]+/)?comments\b|pulls/[^/?]+/reviews\b", tail):
                 raise Refused("comments can be anybody's text. Read them with `pulsar issue <n>`, for an issue or a pull request: "
                               "it checks each author with GitHub and says whether the human answered")
@@ -1475,7 +1556,15 @@ class Guard:
             if any(label in value for label in self.queue_labels((HUMAN_STATE,)) for key, value in fields if key.startswith("labels")) \
                     or any(f'"{label}"' in text for label in self.queue_labels((HUMAN_STATE,))):
                 raise Refused(HOW_TO_ASK)
-        self.no_mention([self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k in ("body", "title")])
+        if re.match(r"issues/comments/", tail):
+            raise Refused("a comment stays as it was written, also one of the owner. Write a new one with `pulsar record <n>`")
+        try:
+            sent = json.loads(self.text(given, cwd)) if given else {}
+        except ValueError:
+            sent = {}
+        sent = sent if isinstance(sent, dict) else {}
+        self.no_mention([self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k in ("body", "title")]
+                        + [str(sent[k]) for k in ("body", "title") if k in sent])
         if re.match(r"issues\b", tail):
             given_labels = {v for k, v in fields if k.startswith("labels")} | ({urllib.parse.unquote(tail.split("/labels/", 1)[1].split("?")[0])} if "/labels/" in tail else set())
             self.by_script(given_labels)
@@ -1493,12 +1582,7 @@ class Guard:
                 self.task(issue.group(1), True)
         if re.match(r"issues/[^/?]+/comments(\?|$)", tail) and method == "POST":
             bodies = [self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k == "body"]
-            if given:
-                try:
-                    bodies.append(json.loads(self.text(given, cwd))["body"])
-                except (ValueError, KeyError, TypeError):
-                    bodies.append("")
-            self.comment_body(bodies)
+            self.comment_body(bodies + ([str(sent.get("body", ""))] if given else []))
 
     def gh_verbs(self, words, cwd):
         for noun, verb in (("issue", "comment"), ("pr", "comment"), ("issue", "create"), ("issue", "edit")):
@@ -1508,6 +1592,8 @@ class Guard:
                 self.no_mention(texts + option(rest, "-t", "--title"))
                 if verb == "comment":
                     self.comment_body(texts)
+        if any(gh_words(words, *listed) is not None for listed in (("issue", "list"), ("issue", "status"), ("search", "issues"), ("search", "prs"))):
+            raise Refused(HOW_TO_LIST)
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
             if view is not None:
@@ -1629,7 +1715,7 @@ def write_session(work, routine, config, tag, app, questions=()):
     people, named = trust_settings(config)
     note = Path(work).parent / SESSION_FILE
     note.write_text(json.dumps({
-        "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
+        "runner": str(Path(__file__).resolve()), "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
         "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
         "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
@@ -1656,9 +1742,12 @@ def limits_of(config):
 
 
 def disk_problem(config):
-    """Why no session may start for the disk, or ""."""
-    folder = STATE if STATE.is_dir() else STATE.parent
-    free, floor = shutil.disk_usage(folder if folder.is_dir() else Path.home()).free / 1e9, limits_of(config)["free_gb"]
+    """Why no session may start for the disk, or "". The setups' package caches go first: they are made again."""
+    folder, floor = STATE if STATE.is_dir() else STATE.parent, limits_of(config)["free_gb"]
+    room = lambda: shutil.disk_usage(folder if folder.is_dir() else Path.home()).free / 1e9  # noqa: E731
+    if room() < floor:
+        shutil.rmtree(STATE / "caches", ignore_errors=True)
+    free = room()
     return "" if free >= floor else (f"the disk has {free:.1f} GB free, and `[limits] free_gb` is {floor:g}: make room, "
                                      f"such as old working copies in {STATE / 'runs'}")
 
@@ -2014,14 +2103,12 @@ def harness_problem(step, budget=None):
 
 def refuse_start(routine, problems, outcome="preflight-failed"):
     """Record why a constellation did not start, or stopped in the middle (`outcome` "error"), where
-    the page and `pulsar logs` show it, and send the notice. No stop is silent."""
+    the page and `pulsar logs` show it. No stop is silent."""
     record_stop(routine, problems, outcome)
     publish_state(routine["repo"])
     said = "did not start" if outcome == "preflight-failed" else "stopped"
     for problem in problems:
         print(f"{'not started' if outcome == 'preflight-failed' else said}: {problem}", file=sys.stderr)
-    if push_on(routine["repo"]):
-        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} {said}: {problems[0][:150]}")
 
 
 def record_stop(routine, problems, outcome):
@@ -2036,22 +2123,28 @@ def record_stop(routine, problems, outcome):
         "summary": "\n".join(problems), "sessions": [], "cost_usd": 0}, indent=2) + "\n")
 
 
-def push_on(repo):
-    """Whether the repository asks for notifications: `[notify] push` on its default branch."""
-    try:
-        return bool(tomllib.loads(read_at_default(STATE / "repos" / repo / "base", ".skills/pulsar/config.toml") or "")
-                    .get("notify", {}).get("push"))
-    except (ValueError, SystemExit):
-        return False
+# The package caches: the variable that moves each one, and where the owner's own builds keep it.
+CACHES = {"UV_CACHE_DIR": "~/.cache/uv", "PIP_CACHE_DIR": "~/.cache/pip", "POETRY_CACHE_DIR": "~/.cache/pypoetry",
+          "npm_config_cache": "~/.npm", "npm_config_cache_dir": "~/.cache/pnpm", "npm_config_store_dir": "~/.local/share/pnpm/store",
+          "YARN_CACHE_FOLDER": "~/.cache/yarn", "GOMODCACHE": "~/go/pkg/mod", "GOCACHE": "~/.cache/go-build", "CARGO_HOME": "~/.cargo"}
 
 
-def run_setup(config, work, env, log):
+def caches_in(folder):
+    """The environment that keeps every package cache in `folder`. A session has one of its own, gone when
+    it ends: what it writes there reaches no build of the owner, no other session and no setup. The
+    setup runs outside the sandbox, so its cache is one that no session can write."""
+    return {**{name: str(folder / name) for name in CACHES}, "POETRY_VIRTUALENVS_IN_PROJECT": "true", "GOFLAGS": "-modcacherw"}
+
+
+def run_setup(config, work, env, log, repo):
     """Run `[environment] setup` in the working copy when this role needs it. False when it failed."""
     environment = config.get("environment", {})
     setup = environment.get("setup")
     # A session that only plans reads the code and does not need it built.
     if not setup or env["PULSAR_CAN"] not in environment.get("setup_roles", ["code", "review"]):
         return True
+    # A hard link would let the session change the cached file through its environment.
+    env = {**env, **caches_in(STATE / "caches" / repo), "UV_LINK_MODE": "copy", "npm_config_package_import_method": "copy"}
     result = subprocess.run(setup, shell=True, cwd=work, env=env, capture_output=True, text=True)
     log.write_text(result.stdout + result.stderr)
     return result.returncode == 0
@@ -2124,6 +2217,7 @@ def guarded_state(work, names):
 def note_start(work, config, agent):
     """Write down, beside the working copy, what no session may change in it. A cut session is taken
     up again only when that is still so."""
+    hold_git(work)
     names = list(dict.fromkeys(guarded_names(work, config) + list(agent.started_files)))
     shutil.copyfile(work / ".git/config", work.parent / "git-config")
     shutil.rmtree(work.parent / "git-hooks", ignore_errors=True)
@@ -2132,6 +2226,18 @@ def note_start(work, config, agent):
     (work.parent / "guarded.json").write_text(json.dumps(
         {"names": names, "state": guarded_state(work, names),
          "start": session_git(work, "rev-parse", "HEAD").stdout.strip()}))
+
+
+# What stays of a cut session's git folder: its work, and nothing that names a program or another folder.
+GIT_KEEPS = {"HEAD", "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "index", "objects", "refs", "packed-refs",
+             "logs", "shallow", "rebase-merge", "rebase-apply"}
+
+
+def hold_git(work):
+    """`.git/commondir` names the folder that git takes its configuration from. The coding agent runs
+    git there outside the sandbox. So the file is always there, it names this very folder, and the
+    sandbox denies a change of it (`session_policy`)."""
+    (work / ".git/commondir").write_text(".\n")
 
 
 def as_left(work, base):
@@ -2157,13 +2263,13 @@ def as_left(work, base):
     if listed.returncode != 0 or any(entry.startswith("160000 ") and os.path.lexists(work / entry.split("\t", 1)[-1] / ".git")
                                      for entry in listed.stdout.split("\0")):
         return "it has another repository on git's list of files"
-    git = work / ".git"
-    for name in ("config", "config.worktree", "hooks"):
-        put = git / name
-        if put.is_symlink() or put.is_file():
-            put.unlink()
-        elif put.is_dir():
-            shutil.rmtree(put)
+    git, ignored = work / ".git", plain_file(work / ".git", "info/exclude") or b""
+    for put in git.iterdir():
+        if put.name not in GIT_KEEPS:
+            shutil.rmtree(put) if put.is_dir() and not put.is_symlink() else put.unlink()
+    (git / "info").mkdir()
+    (git / "info/exclude").write_bytes(ignored)
+    hold_git(work)
     shutil.copyfile(work.parent / "git-config", git / "config")
     if (work.parent / "git-hooks").is_dir():
         shutil.copytree(work.parent / "git-hooks", git / "hooks", symlinks=True)
@@ -2217,16 +2323,21 @@ def cmd_login_guard(args):
 
 def session_policy(config, work, agent):
     """What an agent session may reach, from `[sandbox]`. The connector makes its settings from it."""
-    sandbox = config.get("sandbox", {})
+    sandbox, cache = config.get("sandbox", {}), str(work.parent / "cache")
+    owners = [Path(p).expanduser() for p in CACHES.values()]  # a config from before 0.2 opens them to every session
+    opened = [p for p in sandbox.get("allow_write", []) if not any(Path(p).expanduser().is_relative_to(o) for o in owners)]
+    if (work / ".git").is_dir():
+        hold_git(work)  # the sandbox can hold a file only when it is there: without it, git cannot run
     # Inside the runner's state, the session's own working copy and login stay readable, and so do
     # the runner itself (`pulsar issue`) and the note of who is trusted.
-    own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(work.parent / "answers"), str(ME.parent)]
+    own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(work.parent / "answers"), cache, str(ME.parent)]
     if ME != INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
         own.append(str(ROOT / "pulsar_core"))
     return connectors.Policy(
-        sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=sandbox.get("allow_write", []),
+        sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=opened + [cache],
         deny_read=list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths())),
-        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)), deny_write=guarded_paths(work, config),
+        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)),
+        deny_write=guarded_paths(work, config) + [str(work / ".git/commondir")] + [str(o) for o in owners if o.exists()],
         private=[f"{SECRETS}/", f"{STATE}/repos/", "~/.config/gh/", "~/.git-credentials", "~/.ssh/"], guards=session_guards(work, agent))
 
 
@@ -2340,6 +2451,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     work = Path(resume["work"]) if resume else run_dir / "work"
 
     def finish(outcome, **extra):
+        shutil.rmtree(work.parent / "cache", ignore_errors=True)
         meta.update(session_did(routine, work, by))
         meta.update(outcome=outcome, ended=dt.datetime.now().isoformat(timespec="seconds"), **extra)
         if outcome in ("error", "timeout", "cut") and work.is_dir() and not extra.pop("lost", False):
@@ -2393,8 +2505,9 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
 
     if disk_problem(config):
         return finish("preflight-failed", summary=disk_problem(config))
-    if not resume and not run_setup(config, work, env, run_dir / "setup.log"):
+    if not resume and not run_setup(config, work, env, run_dir / "setup.log", routine["repo"]):
         return finish("setup-failed")
+    env.update(caches_in(work.parent / "cache"))
 
     policy = session_policy(config, work, agent_program)
     if has_app(routine["repo"]):
@@ -2534,13 +2647,14 @@ def cmd_install(_args):
         print(f"the command `pulsar` in a terminal is {link}")
     elif link.exists() or link.is_symlink():
         print(f"{link} is another file, so it stays. In a terminal, run {INSTALLED}")
-    elif on_path:
+    else:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(INSTALLED)
         print(f"the command `pulsar` in a terminal is {link}")
-    else:
-        print(f"{link.parent} is not on the PATH, so a terminal does not find `pulsar`. Run {INSTALLED}, "
-              f"or add {link.parent} to the PATH and run `pulsar install` again")
+    if not on_path:
+        rc = "~/.zshrc" if os.environ.get("SHELL", "").endswith("zsh") else "~/.bashrc"
+        print(f"{link.parent} is not on the PATH, so a terminal does not find `pulsar`. This line repairs it:\n"
+              f"echo 'export PATH=\"{link.parent}:$PATH\"' >> {rc} && . {rc}")
 
 
 def setup_unfinished(repo, config):
@@ -3351,20 +3465,16 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     open_collection_pulls(routine["repo"])
     publish_state(routine["repo"])
     LAST_BLOCKED[:] = blocked
-    # Blocked at the start of a run is most often a login or a sandbox to repair, and no later pass
-    # repairs it. Told once for a run, not after each pass.
-    if blocked and info.get("run", 1) == 1 and push_on(routine["repo"]):
-        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} is blocked: {'; '.join(blocked)[:200]}")
     return worked, failed, False
 
 
 def stop_everything(repo, why):
-    """Pause a repository because a guarantee is broken, and tell the owner whatever `[notify]` says."""
+    """Pause a repository because a guarantee is broken, which the page then shows."""
     flag = pause_flag(repo)
     flag.parent.mkdir(parents=True, exist_ok=True)
     flag.write_text(why + "\n")
     print(f"{repo}: {why}", file=sys.stderr, flush=True)
-    notify(repo, f"{repo}: {why}"[:300])
+    publish_state(repo)
 
 
 def checks_of(api, sha):
@@ -3394,10 +3504,7 @@ def merge_one(rules, number):
     sha = pull["head"]["sha"]
     if pull_kind(pull, policy) != "agent" or pull.get("draft") or pull["base"]["ref"] != target or pull.get("state") != "open":
         return "skip", ""
-    # The newest status counts, and only this list says who posted it. The reviewer on GitHub is
-    # the app, or without one the owner's own account.
-    last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
-    if not last or last.get("state") != "success" or standing(last.get("creator"), policy) != ("agents" if policy["app"] else "owner"):
+    if not reviewed(every, sha, policy):
         return "skip", ""
     checks = checks_of(api, sha)
     if checks in ("failure", "pending") or checks == "none" and rules["runs_checks"]:
@@ -3784,28 +3891,6 @@ def state_labels(checkout):
     return {state: labels.get(state) or AZIMUTH_DEFAULTS.get(state, state) for state in WORK_STATES}
 
 
-def latest_report(routines):
-    """The newest successful reporter session: its whole final message, for the page."""
-    newest = None
-    for routine in routines:
-        if routine.get("agent") != "reporter":
-            continue
-        for run in reversed(run_dirs(routine["id"])):
-            try:
-                meta = json.loads((run / "meta.json").read_text())
-                if (run / "report.md").is_file():
-                    text = (run / "report.md").read_text().strip()
-                else:  # a record written before the report had its own file
-                    text = (json.loads((run / "result.json").read_text()).get("result") or "").strip()
-            except (OSError, ValueError):
-                continue
-            if meta.get("outcome") == "success" and text and not text.lower().startswith("nothing to do"):
-                if newest is None or meta["started"] > newest["written"]:
-                    newest = {"written": meta["started"], "text": text}
-                break
-    return newest
-
-
 def pull_policy(checkout):
     """The policy for telling pull requests apart; without GitHub's answer nobody is the owner."""
     try:
@@ -3855,10 +3940,7 @@ def active_now(routine):
     except OSError:  # also: another reader was here first, and told it
         return None
     else:
-        why = ENDED_OUTSIDE
-        record_stop(routine, [why], "error")
-        if push_on(routine["repo"]):
-            notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])}: {why}")
+        record_stop(routine, [ENDED_OUTSIDE], "error")
         return None
     try:
         return json.loads(note.read_text())
@@ -3917,140 +3999,12 @@ def waits_for(pull):
     return ""
 
 
-def project_state(checkout, repo):
-    base = "repos/{owner}/{repo}"
-    milestones = gh(checkout, f"{base}/milestones?state=all&per_page=100")
-    issues = gh(checkout, f"{base}/issues?state=open&per_page=100")
-    pulls = gh(checkout, f"{base}/pulls?state=open&per_page=100")
-    policy = pull_policy(checkout)
-    routines = all_routines(repo)
-    # A run of a constellation is one entry, with its agents' sessions inside it. A session
-    # somebody started by hand (`pulsar run <agent>`, `pulsar review`) is listed apart.
-    runs, sessions = [], []
-    for routine in routines:
-        for run in run_dirs(routine["id"])[-RUNS_SHOWN:]:
-            meta_file = run / "meta.json"
-            if not meta_file.exists():
-                continue
-            meta = json.loads(meta_file.read_text())
-            if routine.get("constellation"):
-                runs.append(meta)
-            elif not meta.get("by"):
-                sessions.append({k: meta.get(k) for k in ("id", "started", "ended", "outcome", "summary", "cost_usd")})
-    runs.sort(key=lambda m: m["started"], reverse=True)
-    sessions.sort(key=lambda m: m["started"], reverse=True)
-    budget = budget_of({"repo": repo}) if (STATE / "repos" / repo / "base").is_dir() else {}
-    return {
-        "repo": repo,
-        "paused": pause_flag(repo).exists(),
-        "labels": state_labels(checkout),
-        "milestones": [
-            dict({k: m.get(k) for k in ("number", "title", "description", "due_on", "state",
-                                        "open_issues", "closed_issues", "html_url")},
-                 bucket=(m.get("title") or "").strip().lower() == BUCKET.lower())
-            for m in milestones
-        ],
-        "issues": [
-            {"number": i["number"], "title": i["title"], "html_url": i["html_url"],
-             "labels": [label["name"] for label in i["labels"]],
-             "milestone": (i.get("milestone") or {}).get("number")}
-            for i in issues if "pull_request" not in i
-        ],
-        "pulls": owner_marks(checkout, [pull_state(checkout, p, policy) for p in pulls]),
-        "merge": merge_policy(checkout),
-        "routines": [dict(r, last=last_meta(r["id"]), next=next_start(r), active=active_now(r)) for r in routines],
-        "runs": runs[:RUNS_SHOWN],
-        "sessions": sessions[:8],
-        "cost": {"today_usd": spent_today(repo), "daily_usd": budget.get("daily_usd"), "run_usd": budget.get("run_usd")},
-        "report": latest_report(routines),
-    }
-
-
-SHEET_CHUNK = 1500
-
-
-def to_sheet(repo, sheet, state):
-    """Column A of the page's sheet: a checksum, the number of pieces, then the state in pieces.
-
-    The runner cannot reach the sheet, so a short session of the coding agent copies the cells. The page checks the checksum, so a wrong copy shows as an error, never as wrong data."""
-    text = json.dumps(state, separators=(",", ":"))
-    pieces, start = [], 0
-    while start < len(text):
-        end = min(len(text), start + SHEET_CHUNK)
-        # A cell may lose a space at its edge, so no piece starts or ends with one.
-        while end < len(text) and (text[end - 1].isspace() or text[end].isspace()):
-            end -= 1
-        pieces.append(text[start:end])
-        start = end
-    folder = STATE / "publish"
-    folder.mkdir(parents=True, exist_ok=True)
-    rows = folder / f"{repo}.json"
-    rows.write_text(json.dumps([[hashlib.sha256(text.encode()).hexdigest()], [str(len(pieces))]] + [["'" + p] for p in pieces]
-                               + [[None]] * 12))  # blank rows clear what a longer, older state left
-    agent = connectors.agent()
-    agent.write_sheet(rows, sheet, folder, account_dir(repo, agent), f"pulsar/{repo}-state")
-
-
-def notify(repo, text):
-    """A push notification to the owner's phone. Returns "" or why it was not sent; never raises."""
-    folder, agent = STATE / "publish", connectors.agent()
-    folder.mkdir(parents=True, exist_ok=True)
-    try:
-        return agent.notify(text, folder, account_dir(repo, agent), f"pulsar/{repo}-notice")
-    except (ConnectorError, TimedOut, OSError) as error:
-        return str(error) or "no answer"
-
-
-def notices(repo, state):
-    """What newly waits for the owner since the last look: one line each. The first look only
-    records what is there, so setting this up does not send a notice for every old item."""
-    label = state["labels"].get("ready-for-human", "ready-for-human")
-    now = {f"human:{i['number']}": f"#{i['number']} needs you: {i['title'][:70]}"
-           for i in state["issues"] if label in i["labels"]}
-    now.update({f"owner:{p['number']}": f"#{p['number']} is approved and waits for your merge: {p['title'][:60]}"
-                for p in state["pulls"] if p.get("waits") == "owner"})
-    seen_file = STATE / "notify" / f"{repo}.json"
-    seen = set(json.loads(seen_file.read_text())) if seen_file.exists() else None
-    seen_file.parent.mkdir(parents=True, exist_ok=True)
-    seen_file.write_text(json.dumps(sorted(now)))
-    return [] if seen is None else [text for key, text in now.items() if key not in seen]
-
-
 def publish_state(repo):
-    """Put the project state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
-
-    Off unless `[report] sheet` in the default branch's config names a sheet. With
-    `[notify] push = true` it also sends one notification for what newly waits for the owner.
-    Returns a one-line outcome and never raises: a failed publish must not fail a run."""
+    """Write what the control page shows. Returns a one-line outcome and never raises: a failed
+    publish must not fail a run."""
     from pulsar_core.bridge import page
     try:
-        routines = all_routines(repo)
-        if not routines:
-            return "no routines"
-        written = page.write_state(repo) if page.page_on(repo) else ""  # the sheet below is not written any more
-        base = base_clone(repo, routines[0]["url"])
-        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
-        report, push = config.get("report", {}), config.get("notify", {}).get("push")
-        if written and not push:
-            return written
-        if not (report.get("sheet") or push):
-            return "off"
-        state = project_state(base, repo)
-        if push:
-            new = notices(repo, state)
-            if new:
-                notify(repo, f"{repo}: " + "; ".join(new[:4]) + (f"; and {len(new) - 4} more" if len(new) > 4 else ""))
-        if written:
-            return written
-        if not report.get("sheet"):
-            return "off"
-        state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        # When each token ends, so the phone shows it before the agents stop. No file path leaves the machine.
-        state["tokens"] = [{k: t[k] for k in ("who", "ends", "reads")} for t in token_states(repo, routines[0]["url"], probe=False)]
-        for routine in state["routines"]:
-            routine.pop("url", None); routine.pop("prompt", None)
-        to_sheet(repo, report["sheet"], state)
-        return "published to the sheet"
+        return page.write_state(repo) if page.page_on(repo) else "off"
     except (Exception, SystemExit) as error:  # noqa: BLE001 - reported, never fatal
         return f"failed: {error}"
 
@@ -4364,7 +4318,7 @@ def cmd_waiting(args):
     pulls = owner_marks(base, pulls)
     waiting = [p for p in pulls if p["waits"]]
     for pull in waiting:
-        what = "the reviewer" if pull["waits"] == "review" else "you: approve, merge" if collection(pull["branch"]) else "you, to merge it"
+        what = "the reviewer" if pull["waits"] == "review" else "you, to merge it"
         print(f"#{pull['number']:<5} waits for {what:18} {pull['title'][:60]}  {pull['html_url']}")
     for pull in pulls:
         if pull["kind"] == "fork":
@@ -4438,16 +4392,6 @@ def cmd_review(args):
     sys.exit(0 if meta["outcome"] == "success" else 1)
 
 
-def approve_pull(here, number, sha="", why="Approved by the owner with `pulsar approve`"):
-    """Post the owner's approval on a pull request's head; with `sha`, only if that is its head still."""
-    pull = gh(here, f"repos/{{owner}}/{{repo}}/pulls/{number}")
-    if sha and pull["head"]["sha"] != sha:
-        raise RuntimeError(f"#{number} has new commits: nothing was approved")
-    gh(here, f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
-       {"state": "success", "context": REVIEW, "description": why[:140]})
-    return pull
-
-
 def cmd_approve(args):
     """The owner's own approval: the status that lets a pull request merge, posted by the owner
     and saying so. For when no reviewer can run (a pause, an update in progress) or the owner
@@ -4455,7 +4399,9 @@ def cmd_approve(args):
     if os.environ.get("PULSAR_CAN"):
         die("`pulsar approve` is the owner's command; an agent session does not approve")
     try:
-        pull = approve_pull(Path.cwd(), args.pr)
+        pull = gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
+        gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
+           {"state": "success", "context": REVIEW, "description": "Approved by the owner with `pulsar approve`"})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         die(f"could not approve pull request #{args.pr}: {str(error).splitlines()[0] if str(error) else 'no answer from gh'}")
     print(f"#{args.pr} \"{pull.get('title', '')}\": {REVIEW} is posted as approved by the owner. "
@@ -4709,23 +4655,11 @@ def cmd_doctor(args):
             state = ("restless run" if active and active.get("mode") == "restless" else "running" if active
                      else "on, " + routine["schedule"] if routine.get("schedule") and routine.get("enabled", True) else "off (by hand only)")
             say(None, f"constellation {routine['constellation']}", state)
-    # The control page, or the older page with its sheet
     from pulsar_core.bridge import page
     for ok, item, detail in page.doctor_lines(repo, url):
         say(ok, item, detail)
-    sheet = "" if page.page_on(repo) else config.get("report", {}).get("sheet")
-    if sheet:
-        say(True, "the page's sheet", sheet)
-    if sheet:
-        rows_file = STATE / "publish" / f"{repo}.json"
-        try:
-            rows = json.loads(rows_file.read_text())
-            text = "".join(row[0][1:] for row in rows[2:] if row[0])
-            good = rows[0][0] == hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0]) == len([r for r in rows[2:] if r[0]])
-            say(good, "the last state written", f"{json.loads(text).get('written', '')}, {rows[1][0]} pieces, checksum " + ("matches" if good else "does not match"))
-        except (OSError, ValueError, IndexError, TypeError):
-            say(False, "the last state written", "none yet: run `pulsar publish`")
-        say(None, "the page reads the sheet", "open the page <repo>:Pulsar once: only it can show whether its connector is allowed")
+    if config.get("report", {}).get("sheet") or config.get("notify", {}).get("push"):
+        say(None, "`[report] sheet` and `[notify] push`", "gone since 0.2: delete them. `pulsar page` shows the project, and GitHub's app tells you of a question")
     print(f"\n{len(failed)} failed" + (": " + ", ".join(failed) if failed else ""))
     sys.exit(1 if failed else 0)
 
@@ -4822,9 +4756,10 @@ def cmd_verify(args):
         env = session_env({"repo": repo, "can": "code", "agent": "verify", "harness": agent.id})
         # Nobody knows yet how long the checks take: give each one an hour before it is stopped.
         minutes = command_minutes(config, at_least=60)
-        if not run_setup(config, work, env, folder / "setup.log"):
+        if not run_setup(config, work, env, folder / "setup.log", repo):
             print(f"FAIL  setup: {config['environment']['setup']}\n" + (folder / "setup.log").read_text()[-1500:])
             sys.exit(1)
+        env.update(caches_in(folder / "cache"))
         write_session(work, {"id": "verify"}, config, "verify", "")
         listed = "\n".join(f"{n}. {c}" for n, c in enumerate(commands, 1))
         prompt = (f"Run each command below with {agent.shell_tool}, one at a time, in the foreground, with that tool's "
@@ -4865,9 +4800,6 @@ def cmd_verify(args):
 
 def cmd_publish(args):
     repo = args.repo or repo_here()
-    from pulsar_core.bridge import page
-    if not page.page_on(repo):
-        print(f"{repo}: writing the state to the sheet. A short session does it: two or three minutes.", flush=True)
     outcome = publish_state(repo)
     print(f"{repo}: state {outcome}")
     sys.exit(1 if outcome.startswith("failed") else 0)

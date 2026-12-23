@@ -234,14 +234,13 @@ class ClaudeCode(Agent):
         if session.effort:
             command += ["--effort", session.effort]
         env = self.environment(session.env, session.account)
-        if not session.personal_tools:
-            # An agent session gets no claude.ai connector (mail, files, GitHub...): on a public
-            # repository anyone can write the issue text an agent reads, and a connector acts outside
-            # the repository's rules.
-            env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
-            # Claude Code stops the background tasks of a print session 10 minutes after its last turn: a
-            # session that waits for a subagent would end in the middle. Every caller has its own limit.
-            env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
+        # No session gets a claude.ai connector (mail, files, GitHub...): on a public repository
+        # anyone can write the issue text an agent reads, and a connector acts outside the
+        # repository's rules.
+        env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+        # Claude Code stops the background tasks of a print session 10 minutes after its last turn: a
+        # session that waits for a subagent would end in the middle. Every caller has its own limit.
+        env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
         if session.command_minutes:  # by default it stops a shell command after 2 minutes, and 10 at most
             env["BASH_DEFAULT_TIMEOUT_MS"] = env["BASH_MAX_TIMEOUT_MS"] = str(session.command_minutes * 60_000)
         errors = open(session.errors, "w") if session.errors else None
@@ -304,35 +303,6 @@ class ClaudeCode(Agent):
 
     def plugin_copies(self):
         return list((self.session_account() / "plugins" / "cache").glob("*/pulsar/*/bin/pulsar"))
-
-    # --- the person's own tools, for the runner's small sessions ---
-
-    def _errand(self, prompt, model, folder, account, name, limit):
-        done = self.run(Session(prompt, folder, {k: v for k, v in os.environ.items() if k != "PULSAR_HUMAN"}, account, name=name, model=model, limit=limit, personal_tools=True))
-        return done.text if done.started else done.error or "no answer"
-
-    def write_sheet(self, rows, sheet, folder, account, name):
-        """Copy the rows of a file into column A of a Claude Sheet. Nothing but a session reaches Claude Docs."""
-        prompt = (
-            "Write cells to a Claude Sheet with the Claude Docs connector (its tools `read` and `update`; load them with "
-            f"ToolSearch). Read no guide. 1) Read the file {rows}: it holds a JSON list of rows. 2) Call read with ref "
-            f'{{"object":"project","id":"{sheet}"}} and take the id of files[0].content as NODE and the doc\'s id as DOC. '
-            '3) Call read with ref {"object":"node","id":NODE}, container {"kind":"project","id":DOC}, engine "workbook", '
-            'payload {"kind":"readSheets"}; take `revision` and the first sheet\'s name. 4) Call update with the same ref, '
-            'container and engine, and payload {"kind":"applyEdits","base":<revision>,"edits":[{"kind":"writeCells",'
-            '"sheet":<name>,"topLeft":"A1","rows":<the list from the file, copied exactly, character for character>}]}. '
-            "Each inner list is one row with one cell: keep the rows as they are, never join two of them, and write `null` as an empty cell. Do nothing else. Reply with the one word `written`, or with the exact error.")
-        answer = self._errand(prompt, "opus", folder, account, name, 600)
-        if "written" not in answer.lower():
-            raise ConnectorError(f"sheet: {answer[:200]}")
-
-    def notify(self, text, folder, account, name):
-        """A push notification to the person's phone, through the Claude app. Returns "" or why it was not sent."""
-        prompt = ("Send one push notification to the user with the PushNotification tool (load it with ToolSearch if it "
-                  f"is not loaded). Its message is exactly this text, nothing added: {json.dumps(text)} "
-                  "Do nothing else. Reply with the one word `sent`, or with the exact error.")
-        answer = self._errand(prompt, "haiku", folder, account, name, 300)
-        return "" if "sent" in answer.lower() else answer[:200]
 
 
 CONNECTOR = ClaudeCode()

@@ -33,6 +33,7 @@ import time
 import tomllib
 import zoneinfo
 from contextlib import redirect_stdout
+from functools import cached_property
 from io import StringIO
 from pathlib import Path
 
@@ -88,7 +89,7 @@ def offer(command, why):
         return False
     shown = command[-1] if command[:2] == ["bash", "-c"] else shlex.join(map(str, command))
     print(f"\n{why}:\n\n{shown}\n", flush=True)
-    if input("Run it now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+    if not P.says_yes("Run it now?"):
         return False
     return subprocess.run([str(c) for c in command]).returncode == 0
 
@@ -193,8 +194,8 @@ def named(commands):
 
 
 def ecosystem(root):
-    """What the manifests say: the checks, the setup command, the hosts and the caches."""
-    checks, setups, hosts, caches, reads, sources = [], [], [], [], [], []
+    """What the manifests say: the checks, the setup command and the hosts."""
+    checks, setups, hosts, reads, sources = [], [], [], [], []
     def text(name):
         return (root / name).read_text(errors="replace") if (root / name).is_file() else ""
     project, needs = text("pyproject.toml"), text("requirements.txt") + text("requirements-dev.txt")
@@ -205,12 +206,10 @@ def ecosystem(root):
         if text("uv.lock"):
             before = "uv run "
             setups.append("uv sync --locked")
-            caches.append("~/.cache/uv")
             reads += [p for p in ("~/.local/share/uv/python",) if Path(p).expanduser().is_dir()]
         elif text("poetry.lock"):
             before = "poetry run "
             setups.append("poetry install")
-            caches.append("~/.cache/pypoetry")
         else:
             before, venv = ".venv/bin/", True
             wants = [f"-r {n}" for n in ("requirements.txt", "requirements-dev.txt") if text(n)]
@@ -220,7 +219,6 @@ def ecosystem(root):
             tools = [t for t in ("pytest", "ruff") if t in project + needs or (t == "pytest" and (root / "tests").is_dir())]
             setups.append("python3 -m venv .venv && echo .venv >> .git/info/exclude && .venv/bin/pip install -q "
                           + " ".join(wants + tools))
-            caches.append("~/.cache/pip")
         if "pytest" in project + needs or (root / "pytest.ini").is_file() or list(root.glob("tests/test_*.py")):
             checks.append(("test", before + "pytest -q"))
         if "ruff" in project + needs or (root / "ruff.toml").is_file():
@@ -235,7 +233,6 @@ def ecosystem(root):
         setups.append({"npm": "npm ci" if text("package-lock.json") else "npm install",
                        "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --frozen-lockfile"}[tool])
         hosts.append("registry.yarnpkg.com" if tool == "yarn" else "registry.npmjs.org")
-        caches.append({"npm": "~/.npm", "pnpm": "~/.cache/pnpm", "yarn": "~/.cache/yarn"}[tool])
         checks += [(kind, f"{tool} run {name}") for name, kind in
                    (("test", "test"), ("lint", "lint"), ("typecheck", "types"), ("build", "build"))
                    if name in scripts and "no test specified" not in scripts[name]]
@@ -244,20 +241,18 @@ def ecosystem(root):
         checks.append(("test", "cargo test"))
         setups.append("cargo fetch")
         hosts += ["index.crates.io", "static.crates.io"]
-        caches += ["~/.cargo/registry", "~/.cargo/git"]
     if text("go.mod"):
         sources.append("go.mod")
         checks += [("test", "go test ./..."), ("lint", "go vet ./...")]
         setups.append("go mod download")
         hosts += ["proxy.golang.org", "sum.golang.org"]
-        caches += ["~/go/pkg/mod", "~/.cache/go-build"]
     if not checks:
         for name in ("test", "check"):
             if re.search(rf"(?m)^{name}:", text("Makefile")):
                 checks.append(("test", f"make {name}"))
                 sources.append("the Makefile")
                 break
-    return {"checks": checks, "setup": " && ".join(setups), "hosts": hosts, "caches": caches, "reads": reads,
+    return {"checks": checks, "setup": " && ".join(setups), "hosts": hosts, "reads": reads,
             "venv": venv, "source": " and ".join(sources)}
 
 
@@ -337,14 +332,42 @@ class Setup:
             self.base = P.base_clone(self.repo, self.url)
         return self.base
 
+    @cached_property
+    def empty(self):
+        """No branch on GitHub, and no commit here."""
+        there = self.git("ls-remote", "--heads", "origin")
+        if there.returncode != 0 or there.stdout.strip():
+            return False
+        if self.git("rev-parse", "--verify", "-q", "HEAD").returncode == 0:
+            P.die("the repository is empty on GitHub, and it has commits here. Push them, then run this again: git push -u origin HEAD")
+        return True
+
+    def first_commit(self):
+        """After the yes: a commit with no file, so nothing of the person's goes out unseen."""
+        if not self.empty:
+            return
+        if "push" not in self.record["grants"]:
+            P.die("the repository has no commit, and `push` is not in --allow: make the first commit yourself and push it")
+        branch = self.default()
+        tree = run("git", "hash-object", "-t", "tree", "-w", "/dev/null", cwd=self.root).stdout.strip()
+        made = self.git("commit-tree", tree, "-m", "chore: start the repository")
+        done = made if made.returncode else self.git("push", "-q", "origin", f"{made.stdout.strip()}:refs/heads/{branch}")
+        if done.returncode != 0:
+            P.die(f"the first commit did not go out: {last_line(done)}")
+        self.git("fetch", "-q", "origin")
+        self.git("update-ref", f"refs/heads/{branch}", made.stdout.strip())
+        self.empty = False
+
     def default(self):
-        return P.default_branch(self.fetch())
+        return self.branch() if self.empty else P.default_branch(self.fetch())
 
     def branch(self):
         return self.git("symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
 
     def merged_config(self):
         """config.toml on the default branch, or {}."""
+        if self.empty:
+            return {}
         try:
             return tomllib.loads(P.read_at_default(self.fetch(), CONFIG) or "")
         except ValueError:
@@ -429,7 +452,7 @@ class Setup:
                          "the commands that must pass. The proposed check sees only spaces at the end of a line."})
             notes.append("No test command was found: the agents check only spaces until you name one in `[checks]`.")
         sources["environment.setup"] = eco["source"] or "nothing to build"
-        reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["caches"] + eco["reads"]
+        reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["reads"]
         for command in [*checks.values(), eco["setup"]]:
             where = tool_in_home(first_word(command))
             if where and not P.opens_tools(os.path.dirname(where)):
@@ -450,13 +473,13 @@ class Setup:
             me = json.loads(run("gh", "api", "user").stdout or "{}").get("login")
             people = [me] if me else []
             sources["trust.people"] = "you: the owner is an organization"
-        sources.update({"sandbox": "the home folder is hidden; the package caches are open", "timezone": "this computer",
+        sources.update({"sandbox": "the home folder is hidden", "timezone": "this computer",
                         "schedules": "pulsar's defaults", "protect.paths": "the CI and the files that set the checks"})
         answers = {
             "checks": checks,
             "environment": {"setup": eco["setup"], "setup_roles": ["code", "review"]},
             "sandbox": {"allowed_domains": list(dict.fromkeys(["github.com", "api.github.com"] + eco["hosts"])),
-                        "deny_read": ["~"], "allow_read": reads, "allow_write": eco["caches"]},
+                        "deny_read": ["~"], "allow_read": reads, "allow_write": []},
             "protect": {"paths": ([".github/workflows/"] if (self.root / ".github/workflows").is_dir() else [])
                         + [p for p in PROTECT if (self.root / p).is_file()]},
             "review": {"scope": "agents"},
@@ -528,8 +551,6 @@ class Setup:
             P.die(f"GitHub cannot be read: {str(error).splitlines()[0] if str(error) else 'no answer'}. Run `gh auth login`")
         if not about.get("default_branch"):
             P.die("GitHub gives no default branch for this repository")
-        if not self.git("ls-remote", "--heads", "origin").stdout.strip():
-            P.die("the repository is empty on GitHub: commit one file, such as a README, and push it. Then run this again")
         self.refuse_old()
         answers, sources, _, notes = self.propose(about)
         old = self.record.get("answers")
@@ -573,9 +594,24 @@ class Setup:
         plans = self.folder / "plans"
         plans.mkdir(parents=True, exist_ok=True)
         write(plans / f"{number}.json", json.dumps({
-            "number": number, "repo": self.repo, "root": str(self.root), "answers": answers, "text": text,
+            "number": number, "repo": self.repo, "root": str(self.root), "answers": answers, "text": text, "short": self.short_text(answers, protect, about), "notes": len(notes),
             "protect": {b: digest(body) for b, body in protect.items()}}, indent=1))
         return number, text
+
+    def short_text(self, a, protect, about):
+        """What the yes is for, in 8 lines at most. `details` shows the plan itself."""
+        starts, branch = sum(bool(s) for s in a["schedules"].values()), self.default()
+        issues = about.get("open_issues_count") or 0
+        checks = ", ".join(a["checks"].values()) or "azimuth's checks"
+        return "\n".join(filter(None, [
+            f"Pulsar for {self.owner}/{self.name}: agents work here on a timer, and you merge what they make.\n",
+            f"- Checks that must pass: {checks[:80]}{'...' if len(checks) > 80 else ''}",
+            f"- This computer: the runner and {starts} timers. They run while you are logged out, on your {the_agent().name} plan",
+            f"- GitHub: labels, the branch `{BRANCH}`{f', a first commit on `{branch}`' if self.empty else ''} and a pull request",
+            f"- After your merge: you change `{branch}` only through pull requests" if protect else
+            f"- After your merge: pulsar holds `{branch}`. GitHub protects no branch of a private repository on a free plan",
+            "- You: " + ("press two buttons for the agents' app" if a["identity"] == "app" else "save two tokens") + ", then merge the pull request",
+            f"- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken" if issues else ""]))
 
     def plan_text(self, number, a, sources, notes, protect, now, about):
         def source(key):
@@ -613,7 +649,9 @@ class Setup:
         if not self.installed():
             say(f"- add .skills/pulsar/ and {', '.join(compare.SINGLE.values())}")
             say("- add a section to CLAUDE.md and two hooks to .claude/settings.json; everything else in them stays")
-        say("\nOn GitHub, each with its name in --allow")
+        say("\nOn GitHub")
+        if self.empty:
+            say(f"- push: the first commit of `{branch}`, with no file in it")
         say(f"- labels: create the labels {', '.join(self.labels())}, and the milestone {P.BUCKET}")
         say(f"- push: push `{BRANCH}`, and after your merge make the branch `{P.COLLECT}`")
         say(f"- pr: open a pull request from `{BRANCH}` into `{branch}`")
@@ -637,7 +675,6 @@ class Setup:
         say("- " + ("the agents' GitHub App: press \"Create\", then \"Install\", on GitHub" if a["identity"] == "app" else
                     "save two tokens: `pulsar tokens` shows the steps"))
         say("- merge the pull request in the browser. The setup waits for it and goes on by itself")
-        say(f"\nTo start: pulsar setup apply --plan {number} --allow {','.join(ACTIONS)}")
         return "\n".join(out)
 
     # the yes
@@ -670,8 +707,12 @@ class Setup:
         elif not asked:
             if not sys.stdin.isatty():
                 P.die("a person must say yes to this plan: run this command in a terminal")
-            print(plan["text"] + f"\n\nAllowed on GitHub: {', '.join(allow) or 'nothing'}")
-            if input("Type yes to start: ").strip().lower() != "yes":
+            without = [a for a in ACTIONS if a not in allow]
+            print("\n" + plan["short"] + (f"\n- Not allowed, so the setup waits there: {', '.join(without)}" if without else ""))
+            more = f"details ({plan['notes']} to read)" if plan["notes"] else "details"
+            while (said := input(f"\nStart? [Y/n], or {more}: ").strip().lower()) == "details":
+                print("\n" + plan["text"])
+            if said not in ("", "y", "yes"):
                 P.die("nothing changed")
         # A branch or a check that was good stays good: only the measured state counts.
         self.save(answers=plan["answers"], version=P.VERSION, accepted=number, root=str(self.root), ready="",
@@ -1497,7 +1538,8 @@ def gate_timers(s):
                 and not P.connectors.timer().has(r["id"])]
     if missing:
         raise Stop("no timer for " + ", ".join(missing))
-    return f"{len(have)} constellations"
+    timed = [r for r in P.all_routines(s.repo) if r.get("constellation") and r.get("schedule")]
+    return f"{len(timed)}. By hand only: {len(have) - len(timed)}"
 
 
 def do_timers(s):
@@ -1607,13 +1649,14 @@ def last_steps(s):
         print(f"pass  {the_agent().name} has pulsar's skills" if done[-1].returncode == 0 else
               f"note  {the_agent().name} did not take pulsar's skills. Run: " + " && ".join(shlex.join(c) for c in commands), flush=True)
     if not page.page_on(s.repo):
-        if P.at_terminal() and input("\nThe control page shows what the agents do, and takes your answers, on your phone too. Set it up now? [Y/n] ").strip().lower() in ("", "y", "yes"):
-            done = subprocess.run([str(P.INSTALLED), "page", "--repo", s.repo], cwd=s.root)
-            if done.returncode != 0:
-                print("The page is not ready yet, and the agents do not need it. Go on with: pulsar page")
-        else:
-            print("Next: `pulsar page` sets up the control page, where you see the agents' work and answer them.")
-    print("Then write the first milestone: `/pulsar:milestone`. The agents work on nothing else.")
+        me = json.loads(run("gh", "api", "user").stdout or "{}").get("login")
+        full = f"{me}/{page.STATE_REPO}"
+        if me and P.at_terminal() and P.says_yes("\nThe control page shows what the agents do, and takes your answers, on your phone too.\n"
+                                                 f"What it shows is in a PRIVATE repository on GitHub, {full}. Set it up now?"):
+            subprocess.run([str(P.INSTALLED), "page", "--repo", s.repo, "--create", full], cwd=s.root)
+    print("\nThe agents work on milestones only. Write the first one: "
+          + ("on the page, at Work, then New. Or" if page.page_on(s.repo) else "`pulsar page` sets up the page for it. Or")
+          + f" in {the_agent().name}: `/pulsar:milestone`")
 
 
 def main(runner, argv):
@@ -1643,7 +1686,8 @@ def main(runner, argv):
                 given = json.loads(Path(args.answers).read_text())
             except (OSError, ValueError) as error:
                 P.die(f"{args.answers} cannot be read as JSON: {error}")
-        print(s.plan(given)[1])
+        number, text = s.plan(given)
+        print(f"{text}\n\nTo start: pulsar setup apply --plan {number} --allow {','.join(ACTIONS)}")
         return 0
     if args.step == "status":
         if not s.record.get("answers"):
@@ -1674,6 +1718,7 @@ def main(runner, argv):
                 P.die("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command")
             number, _ = s.plan({})
             s.accept(number, list(ACTIONS))
+        s.first_commit()
         s.refuse_old()
         code = finish(walk(s, change=True))
     if code == 0:

@@ -317,7 +317,7 @@ class Terminal(T.Setup):
         return said.replace("\r\n", "\n"), run.returncode
 
     def test_from_nothing_to_the_code_and_nothing_stays(self):
-        said, code = self.talk(("Type yes:", "yes"), ("The name of this computer", ""), ("Paste the token", TOKEN), ("The word link", "link"), ("Send it to nobody", ""))
+        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("Paste the token", TOKEN), ("The word link", "link"), ("Send it to nobody", ""))
         self.assertEqual(code, 0, said)
         shown, _, after = said.partition("\x1b[?1049l")
         before, _, screen = shown.partition("\x1b[?1049h")
@@ -334,16 +334,16 @@ class Terminal(T.Setup):
             for file in (p for p in Path(folder).rglob("*") if p.is_file() and not p.is_symlink()):
                 self.assertNotIn(TOKEN.encode(), file.read_bytes(), file)
         ends = json.loads(self.statebox.setup_file().read_text())["sign_in_ends"]
-        said, code = self.talk((f"good until {ends}", ""))
+        said, code = self.talk((f"good until {ends}", "n"))
         self.assertEqual(code, 0, said)
         self.assertNotIn("Paste the token", said)
 
     def test_a_small_window_shows_no_half_code(self):
-        said, _ = self.talk(("Type yes:", "yes"), ("The name of this computer", ""), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("Send it to nobody", ""), lines=20)
+        said, _ = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("Send it to nobody", ""), lines=20)
         self.assertNotIn("▀", said)
 
     def test_later_is_possible(self):
-        said, code = self.talk(("Type yes:", "yes"), ("The name of this computer", ""), ("Paste the token", ""))
+        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("Paste the token", ""))
         self.assertEqual(code, 0)
         self.assertIn("Go on at any time with: pulsar page", said)
 

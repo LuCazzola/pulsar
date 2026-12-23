@@ -22,6 +22,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 - **No questions in your own sessions.** Pulsar asks nothing before an edit of its own files or before `pulsar approve`. `pulsar set questions on` turns both questions on, on one computer. Agent sessions keep each refusal.
 
+- **Removed: the old page with its sheet, and the notices on the phone** (`[report] sheet`, `[notify] push`). Both started a session with your own connectors, and gave it text that other people can write. `pulsar page` replaces the page. A question of an agent names you in its comment, so GitHub's app tells you. Delete the two settings: `pulsar doctor` names them.
+
 **New**
 
 - **No session can write code on GitHub.** With the agents' app, a session's login reads code and writes none. `pulsar push`, `pulsar pull`, `pulsar verdict`, `pulsar merge` and `pulsar drop` ask the runner, which checks the request and does it.
@@ -35,6 +37,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - It looks for your requests each minute, and each 5 seconds during an interview. Only a request that you or a trusted person sent counts: GitHub says who pushed it.
   - A request can answer, change a setting, start or stop a run, set a due date, and make a milestone. Nothing else.
   - No request merges into your default branch. The page opens the pull request on GitHub, and you merge it there.
+- You merge the agents' work with one tap. Pulsar approves that pull request itself when each part of it is approved already, no protected file differs and no check failed. Else the page says why, and you run `pulsar approve`. It needs the agents' app.
+- Your merge on GitHub shows on the page at the next look, not after 8 minutes.
+- Each session has its own package caches. No session writes in yours, also when your config opens them. You change nothing.
+- An update during a run no longer breaks it: a session keeps the version that it started with.
 - `pulsar ask <issue>`: an agent asks you one short question. It has its context, and says what follows from each answer. So you can answer from the page alone, with one tap. It is the agents' only way to ask. The planner takes your answer in a few minutes, not in the night.
 - A milestone can be made or changed on the page, in an interview. The session can only read. It runs on your plan.
 - The page's report says what each constellation did in the last 24 hours, one item for each task. No model takes part, so it costs nothing.
@@ -48,6 +54,9 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - In a terminal, the setup shows the command for a missing package or login, and runs it after your yes.
   - `pulsar app` makes the agents' app from GitHub's manifest: two buttons, and no key to copy. `--by-hand` is the old way.
   - The setup waits for your merge and goes on by itself. Then it offers the control page.
+  - The question before the start shows 8 lines at most. `details` shows the whole plan.
+  - A repository with no commit gets an empty first one, after your yes.
+  - When `~/.local/bin` is not on the PATH, `pulsar install` prints the one line that repairs it.
 - Several repositories of one person share one page and one `pulsar-state`.
 - The page says what does not run, and why.
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
