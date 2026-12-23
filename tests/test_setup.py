@@ -848,9 +848,17 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(reviews, {"main": {"required_approving_review_count": 1, "dismiss_stale_reviews": True, "require_last_push_approval": True}, "agents/pulsar/main": {"required_approving_review_count": 0}})
 
     def test_the_plan_says_where_the_setup_command_runs(self):
-        self.assertNotIn("setup of a fresh copy", self.plan().stdout)
+        self.assertIn("- setup of a fresh copy: none", self.plan().stdout)
         self.assertIn("- setup of a fresh copy: true\n    It runs before each session, in a sandbox of its own", self.plan({"environment": {"setup": "true"}}).stdout)
-        self.assertIn("with your login", self.plan({"environment": {"setup": "true", "setup_sandbox": False}}).stdout)
+        self.refused({"environment": {"setup": "true", "setup_sandbox": False}}, "environment.setup_sandbox: unknown")
+        self.to_pull({"environment": {"setup": "true"}})
+        config = (self.repo / ".skills/pulsar/config.toml").read_text()
+        self.put(".skills/pulsar/config.toml", config.replace("setup_sandbox = true", "setup_sandbox = false"))
+        self.commit("outside")
+        self.git("push", "-q", "origin", "pulsar-init")
+        self.merge()
+        shutil.rmtree(self.home / "state")
+        self.assertIn("outside any sandbox and with your logins", self.plan().stdout)
 
     def test_who_controls_from_the_page_is_a_login_or_a_login_with_its_id(self):
         self.refused({"trust": {"control": ["a b"]}}, "trust.control: a b is no GitHub login")

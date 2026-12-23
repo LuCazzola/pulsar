@@ -617,7 +617,7 @@ class Decide(Desk):
         self.assertEqual(len(self.calls(f"POST {R}/issues/9/comments")), 2)
 
     def test_the_log_of_a_run_of_this_repository_only(self):
-        run = {"id": 1, "conclusion": "failure", "repository": {"id": 10}, "head_repository": {"id": 10}}
+        run = {"id": 1, "conclusion": "failure", "event": "push", "repository": {"id": 10}, "head_repository": {"id": 10}}
         jobs = {f"{R}/actions/runs/{n}/jobs": {"jobs": [{"id": 7, "name": "gate", "conclusion": "failure"}, {"id": 8, "name": "docs", "conclusion": "success"}]} for n in (1, 2)}
         self.serve({f"{R}/actions/runs/1": run, f"{R}/actions/runs/2": dict(run, id=2, head_repository={"id": 77}), f"{R}/actions/runs/3": dict(run, id=3, head_repository=None),
                     f"{R}/actions/jobs/7/logs": "2026-12-23T01:00:00.1Z one\n2026-12-23T01:00:01.1Z E   assert 1 == 2", **jobs})

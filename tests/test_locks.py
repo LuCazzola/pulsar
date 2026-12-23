@@ -193,12 +193,12 @@ class Session(Two):
         with self.on(minutes=31):
             self.assertEqual(self.take(), "")
         self.commit(text="z")
-        self.no("went to another computer", "push")
+        self.no("went to another agent", "push")
         with self.on(minutes=31):  # the other one is done with it: still not this session's
             other = self.locks.Locks(BUILDER)
             other.still({"issue-5": ""})
             other.free()
-        self.no("went to another computer", "push")
+        self.no("went to another agent", "push")
         self.assertEqual(self.at(D.MINE), sha)
 
     def test_the_lists_leave_out_what_others_hold(self):
@@ -213,7 +213,7 @@ class Session(Two):
         self.assertNotIn("Issue 5", said)
         self.assertIn("another agent works on them: #5", said)
         said = self.done("pulls")
-        self.assertRegex(said, r"#9 +NOT YOURS to review, another computer reviews it now")
+        self.assertRegex(said, r"#9 +NOT YOURS to review, another agent reviews it now")
         self.assertRegex(said, r"#10 +an agent's")
 
     def test_the_guard_takes_the_lock_at_the_first_checkout(self):

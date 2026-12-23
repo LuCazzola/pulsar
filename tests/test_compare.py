@@ -26,6 +26,7 @@ class Compare(unittest.TestCase):
         self.plugin, self.repo = Path(tmp.name) / "plugin", Path(tmp.name) / "repo"
         (self.plugin / "scripts").mkdir(parents=True)
         shutil.copy(ROOT / "scripts/compare.py", self.plugin / "scripts/compare.py")
+        shutil.copytree(ROOT / "pulsar_core", self.plugin / "pulsar_core")
         self.release("0.0.1", {
             "pulsar/config.toml": "[sandbox]\nverified = \"\"\n",
             "pulsar/RULES.md": RULES.format(two="The author never reviews.", more=""),

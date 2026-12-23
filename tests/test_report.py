@@ -365,7 +365,7 @@ class Report(Shown):
         self.collect()
         self.pulsar.pause_flag("demo").parent.mkdir(exist_ok=True)
         self.pulsar.pause_flag("demo").touch()
-        self.patch(self.page.StateBox, "files", lambda box, head, real=self.statebox.StateBox.files: {p: b for p, b in real(box, head).items() if "/media/" not in p})
+        self.patch(self.page.StateBox, "files", lambda box, head, ours=(), real=self.statebox.StateBox.files: {p: b for p, b in real(box, head, ours).items() if "/media/" not in p})
         self.look()
         self.assertEqual(tried, [True, False])
         self.assertTrue(self.state()["paused"], "the state went without the pictures")

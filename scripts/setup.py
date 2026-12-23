@@ -76,7 +76,8 @@ class NoPlan(Stop):
 
 
 def run(*args, cwd=None):
-    return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
+    """A program whose output nobody sees, so it finds nobody to ask either."""
+    return subprocess.run([str(a) for a in args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
 def shown(command):

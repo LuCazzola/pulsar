@@ -132,7 +132,7 @@ ok "reviewer has the review role"   'grep -q "\"can\": \"review\"" "$PULSAR_HOME
 
 $R pause demo >/dev/null; : > "$TMP/args"
 ok "paused repo skips the session"  '$R run demo-builder 2>&1 | grep -q "paused" && [ ! -s "$TMP/args" ]'
-printf '#!/usr/bin/env bash\ncase "$*" in *pulls/7*) r=1;; *pulls/8*) r=2;; *) echo "{\\"owner\\":{\\"login\\":\\"o\\",\\"id\\":1,\\"type\\":\\"User\\"}}"; exit;; esac\necho "{\\"head\\":{\\"ref\\":\\"agents/pulsar/builder/issue-1\\",\\"repo\\":{\\"id\\":$r}},\\"base\\":{\\"repo\\":{\\"id\\":1}}}"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
+printf '#!/usr/bin/env bash\ncase "$*" in *pulls/7*) r=1;; *pulls/8*) r=2;; *) echo "{\\"owner\\":{\\"login\\":\\"o\\",\\"id\\":1,\\"type\\":\\"User\\"}}"; exit;; esac\necho "{\\"head\\":{\\"ref\\":\\"agents/pulsar/builder/issue-1\\",\\"repo\\":{\\"id\\":$r}},\\"user\\":{\\"login\\":\\"o\\",\\"id\\":1,\\"type\\":\\"User\\"},\\"base\\":{\\"repo\\":{\\"id\\":1}}}"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
 out="$($R review 8 2>&1)"
 ok "a review by hand refuses a fork with an agent's branch name" 'echo "$out" | grep -q "comes from a fork" && [ ! -s "$TMP/args" ]'
 out="$($R review 7 2>&1)"; rm "$TMP/bin/gh"
@@ -273,13 +273,13 @@ git revert --no-edit HEAD >/dev/null && git push -q origin main
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "it starts again when the two agree" 'echo "$out" | grep -q "^reporter"'
 git checkout -q side && git fetch -q origin && git reset -q --hard origin/agents/pulsar/main && echo more > more.txt && git add more.txt && commit -m "more agent work" && git push -q origin side:agents/pulsar/main && git checkout -q main
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.pulls"; case "$*" in *--input*) cat >> "$STUB_OUT/gh.pulls"; echo "{}";; *pulls?state=open*) echo "[]";; *) echo "{\\"owner\\":{\\"login\\":\\"o\\"}}";; esac\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.pulls"; case "$*" in *--input*) cat >> "$STUB_OUT/gh.pulls"; echo "{}";; *pulls?state=open*) echo "[]";; *" user"*) echo "{\\"id\\":1}";; *) echo "{\\"owner\\":{\\"login\\":\\"o\\"}}";; esac\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"
 $R run demo-morning-report >/dev/null 2>&1
 ok "the runner opens the pull request that brings the agents' work to the default branch" 'grep -q "head=o:agents/pulsar/main&base=main" "$TMP/gh.pulls" && grep -q "\"head\": \"agents/pulsar/main\", \"base\": \"main\"" "$TMP/gh.pulls"'
 rm -f "$TMP/bin/gh"
 ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.calls"; case "$*" in *--input*) cat > "$STUB_OUT/gh.input";; esac; echo "{\\"title\\":\\"A change\\",\\"head\\":{\\"sha\\":\\"abc123\\"}}"\n' > "$TMP/bin/gh"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.calls"; case "$*" in *--input*) cat > "$STUB_OUT/gh.input";; *activity*) echo "[]"; exit;; esac; echo "{\\"title\\":\\"A change\\",\\"head\\":{\\"sha\\":\\"abc123\\",\\"ref\\":\\"mine\\"},\\"base\\":{\\"ref\\":\\"main\\"}}"\n' > "$TMP/bin/gh"
 ok "approve posts the owner's approval on the head commit" '$R approve 7 | grep -q "approved by the owner" && grep -q "statuses/abc123" "$TMP/gh.calls" && grep -q "pulsar/review" "$TMP/gh.input" && grep -q "Approved by the owner" "$TMP/gh.input"'
 ok "an agent session cannot approve" '! PULSAR_CAN=review $R approve 7 2>/dev/null'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
@@ -425,14 +425,15 @@ rm "$TMP/fake/no-install"; mv "$TMP/bin/claude.before" "$TMP/bin/claude"; unset 
 sed -n '/run: |/,$p' "$ROOT/templates/github/workflows/pulsar-owner.yml" | tail -n +2 | sed 's/^          //' > "$TMP/owner.sh"
 cat > "$TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-case "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*page=1) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; *commits*) echo '[]';; esac
+case "$*" in *contents*) cat "$TMP/owner.toml";; *activity*) echo "[{\"after\": \"x\", \"activity_type\": \"branch_creation\", \"actor\": ${PUSHED:-{\"login\": \"$SENDER\", \"id\": $SENDER_ID\}}}]";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*page=1) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; *commits*) echo '[]';; esac
 EOF
 one() { printf '{"sha": "%s", "author": %s, "committer": %s}' "$1" "$2" "${3:-$2}"; }  # a commit as GitHub lists it
 OWN='{"login": "owner", "id": 7}' BOB='{"login": "bob", "id": 8}' WEB='{"login": "web-flow", "id": 9}' BOT='{"login": "pulsar-acme-demo[bot]", "id": 10}'
 echo "[$(one x "$OWN")]" > "$TMP/owner.commits"
 printf '[identity]\ngithub_app = "pulsar-acme-demo"\n[review]\nscope = "agents"\n' > "$TMP/owner.toml"
-posts() { : > "$TMP/owner.out"; env OWNER_TYPE="${KIND:-User}" OWNER_ID=7 AUTHOR="$1" AUTHOR_ID="$2" SENDER="$3" SENDER_ID="$4" REPO=a/b SHA=x NUMBER=5 BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null 2>&1; [ -s "$TMP/owner.out" ]; }
+posts() { : > "$TMP/owner.out"; env OWNER_TYPE="${KIND:-User}" OWNER_ID=7 AUTHOR="$1" AUTHOR_ID="$2" SENDER="$3" SENDER_ID="$4" REPO=a/b SHA=x HEAD=mine NUMBER=5 BASE=main TMP="$TMP" PUSHED="${PUSHED:-}" bash "$TMP/owner.sh" >/dev/null 2>&1; [ -s "$TMP/owner.out" ]; }
 ok "the owner's pull request gets the status" 'posts owner 7 owner 7'
+ok "nor does one with a push of somebody else in GitHub's record, whatever its commits say" '! PUSHED="{\"login\": \"bob\", \"id\": 8}" posts owner 7 owner 7'
 ok "one of another person who can push gets none" '! posts bob 8 bob 8'
 ok "nor one of the owner that another person changed" '! posts owner 7 bob 8'
 ok "nor one of an account that only has the owner's old name" '! posts owner 70 owner 70'

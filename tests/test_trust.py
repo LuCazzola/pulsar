@@ -256,7 +256,7 @@ class Answers(Fake):
         self.assertIn("assigned to a person who works on them: #8", out)
         out = self.show("pulls").stdout
         self.assertRegex(out, r"#9 +an agent's, review: none")
-        self.assertRegex(out, r"#10 +NOT YOURS to review, from a fork")
+        self.assertRegex(out, r"#10 +NOT YOURS to review, it comes from a fork")
         self.assertNotIn("Pull 10", out)
 
 
@@ -373,7 +373,7 @@ class Forks(Fake):
         self.assertEqual(kind(pull(1, BOT, ref="feature"), policy), "stray")
         self.assertEqual(kind(pull(1, OWNER, ref="agents/pulsar/main"), policy), "collection")
         self.assertEqual(kind(pull(1, MALLORY, ref="agents/pulsar/main", repo=77), policy), "fork")
-        self.assertEqual(kind(pull(1, BOT), {}), "person", "without an app, nobody's is an agent's")
+        self.assertEqual(kind(pull(1, BOT), {}), "stranger", "without an app, nobody's is an agent's")
 
     def test_a_forks_code_is_never_fetched(self):
         self.refuses("comes from a fork", "gh pr checkout 10", "git fetch origin pull/10/head:pr", "git fetch origin refs/pull/10/merge")
@@ -589,7 +589,7 @@ class Outside(Fake):
     PLAIN_GIT = {"names_at", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
-                 "straight", "git",  # the desk's own clone and its trays
+                 "verify_unaccepted", "straight", "git",  # the desk's own clone and its trays
                  "own_git"}  # in the session itself, inside its sandbox
     GIT_TRY = {"follow_default", "open_collection_pulls", "unvouched", "as_left", "waiting_settings", "at", "look_yourself", "files", "open_to_workflows", "writing_workflows"}  # in the runner's own clone
 
@@ -1731,8 +1731,8 @@ class Status(Installed):
         git(self.checkout, "switch", "-q", "main")
         self.config(self.CONFIG + "[sandbox]\nverified = true\n# main went on\n")
         def pull(number, repo):
-            return {"number": number, "title": f"PR {number}", "head": {"sha": sha, "repo": {"full_name": repo}},
-                    "base": {"repo": {"full_name": "acme/demo"}}}
+            return {"number": number, "title": f"PR {number}", "user": OWNER, "head": {"sha": sha, "ref": "faster", "repo": {"id": 10 if repo == "acme/demo" else 77}},
+                    "base": {"repo": {"id": 10}}}
         self.serve({f"{R}/pulls": [pull(4, "acme/demo"), pull(5, "mallory/demo")]})
         out = self.tool("status", "demo")
         self.assertEqual(out.returncode, 0, out.stderr)

@@ -1003,7 +1003,9 @@ class Talks(Bridge):
         self.done("talk-answer", talk=self.talk, count=2, value="no")
         now = self.settle()
         self.assertEqual((now["status"], now["ask"], now["draft"]), ("draft", None, {"short": "Export the list", "plain": "A user can save the list as a file.",
-                         "done_when": ["app export writes a CSV file"], "due": "2099-03-01", "tasks": 3}))
+                         "done_when": ["app export writes a CSV file"], "due": "2099-03-01", "tasks": 3, "title": "Export works",
+                         "outcome": now["draft"]["outcome"], "parts": now["draft"]["parts"]}))
+        self.assertIn("A button", json.dumps(now["draft"]["parts"]))
         self.done("talk-answer", talk=self.talk, count=2, value="Make it CSV only")  # a change to the draft
         self.assertEqual(self.settle()["status"], "draft")
         self.assertEqual(self.calls(f"POST {R}/milestones"), [])
