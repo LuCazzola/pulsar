@@ -54,8 +54,8 @@ paths = []
 [identity]
 # The GitHub App the agents act as, by the name in its address (github.com/apps/<name>).
 # `pulsar app` makes it with you; /pulsar:init writes the name here. The owner's workflow
-# reads it, so a pull request of the agents never gets the status meant for yours. Empty: the
-# agents act as you, with the personal tokens in ~/.config/pulsar/.
+# reads it, so a pull request of the agents never gets the status meant for yours. Without the
+# app, no agent starts.
 github_app = ""
 
 [trust]

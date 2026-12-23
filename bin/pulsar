@@ -365,8 +365,10 @@ def save_routine(routine):
 
 
 def delete_routine(rid):
+    """Its file stays beside the others as `<id>.removed`: one made by hand is nowhere else."""
     connectors.timer().remove(rid)
-    routine_path(rid).unlink(missing_ok=True)
+    if routine_path(rid).exists():
+        routine_path(rid).replace(routine_path(rid).with_suffix(".removed"))
 
 
 def start_apart(name, *command):
@@ -3115,7 +3117,7 @@ def sync_repo(repo_name, url):
         print(f"{action:10} {rid:30} {routine['schedule'] or '(no schedule)'}")
     for rid in existing.keys() - wanted.keys():
         delete_routine(rid)
-        print(f"{'remove':10} {rid}")
+        print(f"{'remove':10} {rid:30} no file on the default branch makes it. Kept: {routine_path(rid).with_suffix('.removed')}")
 
 
 def repo_here():

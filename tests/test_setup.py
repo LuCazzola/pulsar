@@ -690,7 +690,11 @@ class SetupTest(unittest.TestCase):
         done = self.yes()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual((len(self.github["labels"]), [*self.github["protection"]], self.sessions()), (7, ["main", "agents/pulsar/main", "agents/pulsar/release"], 1))
-        self.assertIn("morning-report *-*-* 07:00:00", self.plan().stdout)
+        plan = self.plan().stdout
+        self.assertIn("morning-report *-*-* 07:00:00", plan)
+        self.assertIn("Nothing changes in the repository", plan)
+        for wrong in ("open a pull request", "merge the pull request", "Create"):
+            self.assertNotIn(wrong, plan)
         self.gate_says("account", "pass", ".claude-other")
         for name, text in mine.items():
             self.assertEqual(self.git("show", f"main:.skills/pulsar/{name}", cwd=self.bare), text.strip())

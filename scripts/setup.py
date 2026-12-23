@@ -549,6 +549,10 @@ class Setup:
             "It closes an issue that the code has overtaken, with its evidence." if issues else "",
             f"The sandbox hides {', '.join(hidden)}: the setup will tell you what to run." if hidden else ""]))
 
+    def persons_part(self):
+        app = [] if P.has_app(self.repo) else ["press \"Create\" and \"Install\" on GitHub, for the agents' app"]
+        return app + ([] if self.installed() else ["merge the pull request"]) or ["nothing"]
+
     def short_text(self, a, protect, about):
         """What the yes is for, in 8 lines at most. `details` shows the plan itself."""
         starts, branch = sum(bool(s) for s in a["schedules"].values()), self.default()
@@ -558,10 +562,11 @@ class Setup:
             f"Pulsar for {self.owner}/{self.name}: agents work here on a timer, and you merge what they make.\n",
             f"- Checks that must pass: {checks[:80]}{'...' if len(checks) > 80 else ''}",
             f"- This computer: the runner and {starts} timers. They run while you are logged out, on your {the_agent().name} plan",
+            "- GitHub: what is missing of the labels, the agents' branch and the protection" if self.installed() else
             f"- GitHub: labels, the branch `{BRANCH}`{f', a first commit on `{branch}`' if self.empty else ''} and a pull request",
             f"- After your merge: you change `{branch}` only through pull requests" if protect else
             f"- After your merge: pulsar holds `{branch}`. GitHub protects no branch of a private repository on a free plan",
-            "- You: press two buttons for the agents' app, then merge the pull request",
+            "- You: " + ", then ".join(self.persons_part()),
             f"- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken" if issues else ""]))
 
     def plan_text(self, number, a, sources, notes, protect):
@@ -603,9 +608,12 @@ class Setup:
         if self.empty:
             say(f"- push: the first commit of `{branch}`, with no file in it")
         say(f"- labels: create the labels {', '.join(self.labels())}, and the milestone {P.BUCKET}")
-        say(f"- push: push `{BRANCH}`, and after your merge make the branch `{P.COLLECT}`")
-        say(f"- pr: open a pull request from `{BRANCH}` into `{branch}`")
-        say("- protect: after your merge, set branch protection. You then change "
+        if self.installed():
+            say(f"- push: make the branch `{P.COLLECT}` when it is missing")
+        else:
+            say(f"- push: push `{BRANCH}`, and after your merge make the branch `{P.COLLECT}`")
+            say(f"- pr: open a pull request from `{BRANCH}` into `{branch}`")
+        say("- protect: set branch protection, after your merge. You then change "
             f"`{branch}` only through pull requests, administrators too" if protect else
             "- protect: nothing. GitHub protects no branch of a private repository on a free plan, so pulsar holds the lock:\n"
             "    the agents' login reads code and writes none, and the runner checks each push and merge.\n"
@@ -615,9 +623,9 @@ class Setup:
             say(f"    then {name}: {json.dumps(then)}")
         if notes:
             say("\nRead this\n" + "\n".join(f"- {n}" for n in notes))
-        say("\nYour part after the yes")
-        say("- the agents' GitHub App: press \"Create\", then \"Install\", on GitHub")
-        say("- merge the pull request in the browser. The setup waits for it and goes on by itself")
+        say("\nYour part after the yes\n" + "\n".join(f"- {part}" for part in self.persons_part()))
+        if not self.installed():
+            say("The setup waits for your merge and goes on by itself")
         return "\n".join(out)
 
     # the yes

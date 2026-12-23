@@ -18,10 +18,11 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - **Personal tokens for the agents** (`pulsar tokens`). The agents act as their GitHub App, or do not start. `pulsar app` makes it.
 - `pulsar app --by-hand` and `--save`. A second computer takes its key with `pulsar app --key <file>`.
 - `pulsar enable` and `disable`. Use `pulsar set <constellation>.enabled on` or `off`. What is off stays off.
-- `pulsar add` and `remove`. An agent comes from a file in `.skills/pulsar/`. The next sync removes a routine without one.
+- `pulsar add` and `remove`. An agent comes from a file in `.skills/pulsar/`. The next sync removes a routine without one, and keeps its text as `<id>.removed`.
 - The special treatment of files from before 0.1.10. A missing `[review] scope` now means `agents`.
 - The `morning-report` constellation and its `reporter`: the control page has the report. A repository that has them keeps them.
 - `pulsar setup facts`, `pulsar setup status --json` and `--allow`. One yes covers the whole plan.
+- The setup answers `identity` and `method`, and `false` for a constellation. An empty schedule makes one that runs by hand only.
 
 ## 0.2.0 (unreleased)
 

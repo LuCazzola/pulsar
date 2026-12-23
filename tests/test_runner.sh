@@ -325,7 +325,7 @@ ok "nothing runs on files that fail the sync" 'echo "$out" | grep -q "sync faile
 sed -i 's/^verified = .*/verified = "x"/' .skills/pulsar/config.toml && git rm -q .skills/pulsar/agents/reporter.md && commit -am drop && git push -q origin main
 ok "sync refuses a constellation with a missing agent" '$R sync . 2>&1 | grep -q "no agent .reporter."'
 git rm -q .skills/pulsar/constellations/morning-report.toml && commit -am drop2 && git push -q origin main
-ok "sync removes what was deleted"  '$R sync . 2>&1 | grep -q "remove .*demo-morning-report$" && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-morning-report.timer" ]'
+ok "sync removes what was deleted"  '$R sync . 2>&1 | grep -q "^remove .*demo-morning-report .*Kept" && ls "$PULSAR_HOME"/routines/*morning-report.removed >/dev/null && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-morning-report.timer" ]'
 
 # The agents' GitHub App.
 cd "$TMP" && git init -q tok && cd tok && git remote add origin https://github.com/acme/Demo-Repo.git
