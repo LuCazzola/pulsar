@@ -581,6 +581,7 @@ class Signing(Case):
         page.js(f"document.querySelector('iframe').src = '/index.html#{self.sealed()}'; new Promise(done => setTimeout(done, 20000))")
         self.assertIn("Open this page alone", page.js("document.querySelector('iframe').contentDocument.body.innerText"))
         self.assertEqual(page.js("document.querySelector('iframe').contentWindow.location.hash"), "")
+        self.assertFalse(page.js("!!document.querySelector('iframe').contentDocument.querySelector('input')"))
         self.assertEqual((page.asked, page.js(KEPT)), ([], ""))
 
 
@@ -662,11 +663,6 @@ class Troubles(Case):
     def test_a_computer_that_is_off_is_named(self):
         page, _ = self.signed(GitHub(me__app=state(written=stamp(181), computers=[{"id": "x", "name": "desk", "serves": True, "seen": stamp(181)}])))
         page.says("The computer desk may be off.")
-
-    def test_a_page_in_a_frame_shows_nothing(self):
-        page = self.open("/frame")
-        page.wait("document.querySelector('iframe').contentDocument.body.innerText.includes('Open this page alone')")
-        self.assertFalse(page.js("!!document.querySelector('iframe').contentDocument.querySelector('input')"))
 
 
 class Reading(Case):
@@ -1417,7 +1413,7 @@ NAMELESS = """[...document.querySelectorAll('button, a, input, select, textarea,
 
 
 class Looks(Case):
-    """Each screen at three widths, by day and by night: no sideways scroll, names, contrast."""
+    """Each screen at three widths: no sideways scroll, names, contrast."""
 
     SCREENS = {
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
@@ -1441,24 +1437,23 @@ class Looks(Case):
         self.assertEqual(page.js("document.querySelectorAll('h1').length"), 1, name)
 
     def test_each_screen(self):
-        for width in (360, 400, 800):
-            for dark in (False, True):
-                for name, (path, button, code) in self.SCREENS.items():
-                    # On a high screen, all pictures of a report are in view.
-                    page = browser.Page(self.chrome, self.address + path, None, width=width, dark=dark, speed=1, height=4000 if "report" in name else 900)
-                    page.wait("!!document.querySelector(location.search ? 'nav' : 'form')")
-                    if button:
-                        page.press(button)
-                    if code:
-                        page.js(code)
-                    page.js("document.fonts.ready.then(() => new Promise(done => setTimeout(done, 60)))")
-                    if "report" in name:
-                        page.wait("document.querySelectorAll('[data-file]').length === document.querySelectorAll('.med[data-state]').length")
-                    self.inspect(page, name, width)
-                    if SHOTS:
-                        page.shot(SHOTS / f"{name}-{width}-{'night' if dark else 'day'}.png", whole=True)
-                    self.assertEqual(page.errors, [], name)
-                    page.close()
+        for width, dark in ((360, False), (400, True), (800, False)):  # the page has one look, by day and by night
+            for name, (path, button, code) in self.SCREENS.items():
+                # On a high screen, all pictures of a report are in view.
+                page = browser.Page(self.chrome, self.address + path, None, width=width, dark=dark, speed=1, height=4000 if "report" in name else 900)
+                page.wait("!!document.querySelector(location.search ? 'nav' : 'form')")
+                if button:
+                    page.press(button)
+                if code:
+                    page.js(code)
+                page.js("document.fonts.ready.then(() => new Promise(done => setTimeout(done, 60)))")
+                if "report" in name:
+                    page.wait("document.querySelectorAll('[data-file]').length === document.querySelectorAll('.med[data-state]').length")
+                self.inspect(page, name, width)
+                if SHOTS:
+                    page.shot(SHOTS / f"{name}-{width}-{'night' if dark else 'day'}.png", whole=True)
+                self.assertEqual(page.errors, [], name)
+                page.close()
 
     def test_the_interview_and_the_troubles(self):
         for width in (360, 800):

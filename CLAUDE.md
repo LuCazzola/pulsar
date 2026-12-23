@@ -25,7 +25,7 @@ All planned pieces are written and unit-tested. A dry run on a copy of a real re
 - `bash tests/test_guard.sh` tests the guard hook against a throwaway git repository.
 - `bash tests/test_runner.sh` tests the runner with a stub `claude` and no systemctl calls.
 - `python3 tests/test_trust.py` tests who is trusted, whose a pull request is, and the session guard, against `tests/fake_github.py`.
-- `python3 tests/test_state.py` tests what an open pull request waits for, with a stub `gh`.
+- `python3 tests/test_state.py` tests what an open pull request waits for.
 - `bash tests/test_runner.sh 2>/dev/null | grep -v "^ok"` shows only the runner tests that fail.
 - `python3 tests/test_setup.py` tests `pulsar setup` from facts to the last gate, with stand-ins for GitHub, Claude and systemd (about two minutes).
 - `python3 tests/test_connectors.py` tests the connectors, with an invented second coding agent (`tests/fake_agent.py`), and that the core knows no agent and no system.
