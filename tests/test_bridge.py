@@ -282,6 +282,13 @@ class Out(Bridge):
         self.look()
         self.assertEqual(self.state()["repo"], FULL, "one that was deleted is there again")
 
+    def test_a_repository_that_somebody_emptied_is_told(self):
+        self.look()
+        self.look()
+        self.box("update-ref", "refs/heads/main", self.box("commit-tree", self.box("hash-object", "-t", "tree", "-w", "/dev/null"), "-m", "x"))
+        self.look()
+        self.assertEqual((self.state()["repo"], len(self.told())), (FULL, 1))
+
     def test_a_repository_that_was_replaced_whole_is_written_again(self):
         """Nothing of this computer is left in it, and it knows by its own note that the repository is pulsar's."""
         self.look()
@@ -822,9 +829,10 @@ class Answers(Bridge):
         seen = self.state()["asks"][0]["asked"]
         self.world([comment(BOT, question(), "01:00"), comment(BOT, question(), "02:00")])
         self.refused("changed after you saw it", "answer", ask="issue-5", value="yes", asked=seen)
-        self.world([dict(comment(BOT, question(), "01:00"), updated_at="2026-12-22T03:00:00Z", node_id="IC_1")], editors={"IC_1": BOT["login"].removesuffix("[bot]")})
-        self.refused("changed after you saw it", "answer", ask="issue-5", value="yes", asked=seen)
         self.assertEqual(self.calls(f"POST {R}/issues"), [])
+        again = [dict(comment(BOT, question(), "01:00"), updated_at="2026-12-22T03:00:00Z")]
+        policy = {"owner": OWNER, "app": BOT["login"], "people": []}
+        self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), again, policy)["asked"], "2026-12-22T03:00:00Z", "a new text of the same comment is another question")
 
     def test_a_page_from_before_is_told_to_load_again(self):
         self.look()
