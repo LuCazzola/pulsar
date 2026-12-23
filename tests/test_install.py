@@ -84,7 +84,7 @@ class App(T.Fake):
 
     def test_what_did_not_come_from_github_is_refused(self):
         flow = self.flow()
-        for path, host in ((f"made?code=the-code&state={flow.state[:-1]}x", ""), ("made?code=the-code", ""), (f"made?code=other&state={flow.state}", ""),
+        for path, host in ((f"made?code=the-code&state=x{flow.state}", ""), ("made?code=the-code", ""), (f"made?code=other&state={flow.state}", ""),
                            (f"made?code=../../user&state={flow.state}", ""), (f"made?code=the-code&state={flow.state}", "evil.example"), ("", "evil.example")):
             with self.subTest(path=path, host=host):
                 self.assertEqual(self.get(flow.here + path, host)[0], 400)
