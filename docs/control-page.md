@@ -13,6 +13,10 @@ Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8
 - Several computers can work on one repository. The page shows the project once, and the agents of each computer under its name, with their own switches.
 - You choose that name at `pulsar page`; `--name` changes it. People who can read the project can read it. `--off` takes this computer off the page.
 - Who can change the page's files could read your token. For this page, that is pulsar's author. Host your own page when you do not want that.
+- Once a day, your computer compares the page that you use with the files of the pulsar that is installed. If they differ, it looks again after an hour. Then it tells you on the page, in `pulsar status` and in `pulsar doctor`.
+  - It cannot compare a page of another version. `pulsar doctor` says so. Who changes the page can give it another version, so this check does not stop everybody.
+  - It compares what your computer gets, not what your phone gets.
+  - Without a connection it says nothing, and tries again.
 
 ### A page of your own
 
@@ -24,7 +28,7 @@ The browser shares its storage between all pages of one address. So give your pa
 2. Run the command. It makes the public repository `<organization>/<organization>.github.io` and puts the page there. It holds no project data.
 
 - It refuses your own account, and an organization with another site. `pulsar doctor` checks this again.
-- After an update of pulsar, your page gets the new files by itself.
+- After an update of pulsar, your page gets the files of the new version by itself. Only the installed pulsar does that. A copy of the code that you run by hand publishes nothing, unless you type `pulsar page --site`.
 
 Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path, or at a `github.io` address that pulsar did not make, that page keeps nothing. You sign in each time. `pulsar page --address ""` goes back to the shared page.
 
@@ -34,12 +38,14 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 2. Give the device a nickname, such as `phone`. The token is then named `pulsar-page-phone`, so you know later which one to delete.
 3. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
 4. Generate the token, and paste it in the terminal. It does not show.
-5. Scan the QR code with your phone. Type the 8 characters that stand under it, and choose a password.
+5. Scan the QR code with your phone. Type the 12 characters that stand under it, and choose a password.
 
-- The computer tries the token first. It refuses one that opens another private repository, may change another repository, or has more permissions. It says why.
+- The computer tries the token first. It refuses one that opens another private repository, may change another repository of yours, or has more permissions. It says why.
+- It tries each public repository of your account, up to 500. With more, it refuses the token.
+- Your login must own the repository, or stand in `[trust] control` of its `config.toml`. A name in `[trust] people` answers on GitHub, and gets no page.
 - The computer does not keep the token. It keeps the day on which the token ends.
-- No phone at hand? Type `here` under the code, and the page opens on this computer. It asks for the 8 characters too.
-- The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 8 characters, so do not keep the two together.
+- No phone at hand? Type `here` under the code, and the page opens on this computer. It asks for the 12 characters too.
+- The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 12 characters, so do not keep the two together.
 - A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
 - When you lose the phone, or to end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
 - The page takes no bare token. Paste a token in the terminal only: there, the computer checks it first.
@@ -71,7 +77,7 @@ The page sets no cookies and tracks nobody. It keeps three things in the browser
 |---|---|---|
 | `pulsar.box` | the sign-in, encrypted | you forget the device, or ten wrong passwords |
 | `pulsar.tries` | the count of wrong passwords | the right password |
-| `pulsar.kept` | your answers that wait, your drafts and the project you chose, encrypted | you forget the device |
+| `pulsar.kept` | your answers that wait, your drafts, the project you chose and the ids of your last requests, encrypted | you forget the device |
 
 "Forget this device" deletes all of them. GitHub delivers the page, so its [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) holds for what GitHub sees, such as your internet address.
 
@@ -93,6 +99,8 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | The page is open | It reads each 20 seconds, and each 5 seconds during an interview or a request. |
 | The page is hidden | It reads nothing. |
 | The state is older than 20 minutes | It says "Last seen …", and names the computer that may be off. |
+| You want to see what was asked | "Last requests" under "Work" shows each one, its time and its result. One that this device did not send is marked. |
+| Somebody else changed the state | Your computer writes its own again within a minute, and the page says so for 3 days. |
 | Something stopped | It says what, why, and since when. The note goes when it works again. |
 
 ## How it stays safe
@@ -101,7 +109,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
 - A link from the data must lead to `https://github.com/`. The page makes the address of a merge itself.
 - A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
-- The sign-in in the QR code is encrypted with the 8 characters (40 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys. One is for an HMAC-SHA-256 stream over the token, the other signs the result. It is not AES, because Python's standard library has none.
+- The sign-in in the QR code is encrypted with the 12 characters (60 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys. One is for an HMAC-SHA-256 stream over the token, the other signs the result. It is not AES, because Python's standard library has none.
 - The page takes the sign-in out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
 - What waits to be sent is kept encrypted too.
 - Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header `frame-ancestors`, so the check is in the page.
