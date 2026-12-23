@@ -14,7 +14,7 @@ The builder's two methods, after a comparison with [Google's Elephant-Goldfish M
 **Changed**
 
 - The goldfish that checks a brief first says what it understood, so a clear brief for the wrong change shows. It also names a test that would pass although the change is wrong.
-- The builder checks a finding in the code before it obeys it. When the finding is wrong, it writes down why, with file and line. That holds for a review of its pull request too.
+- The builder checks a finding in the code before it obeys it. When the finding is wrong, it writes down why, with file and line. That holds for a review of its pull request too, and the reviewer then checks the point again.
 
 ## 0.3.4 (2026-12-23)
 
