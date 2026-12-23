@@ -170,7 +170,8 @@ class Case(unittest.TestCase):
         page.press("Save")
 
     def unlock(self, page, pin=PIN):
-        page.wait("!!document.querySelector('input[name=pin]') && !document.querySelector('.sign .go').disabled")
+        # A tab that was opened with the code loads again when it locks.
+        page.wait("!!document.querySelector('input[name=pin]') && !document.querySelector('.sign .go').disabled && !performance.getEntriesByType('navigation').some(e => e.name.includes('github_pat_'))")
         page.type("input[name=pin]", pin)
         page.press("Unlock")
 
@@ -395,6 +396,10 @@ class Signing(Case):
         self.assertEqual(got, "1")
         got = page.js("import('/js/vault.js').then(v => Promise.all(Array.from({length: 14}, (_, i) => v.open(String(99990002 + i)))).then(all => all.map(x => x.left)))")
         self.assertEqual(got, [8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(page.js(KEPT), "")
+        # The tenth wrong one itself erases it: nothing is left for an eleventh.
+        page, _ = self.signed()
+        page.js("import('/js/vault.js').then(async v => { for (let i = 0; i < 10; i++) await v.open(String(99990002 + i)); })")
         self.assertEqual(page.js(KEPT), "")
         # A count that somebody broke is no new start.
         page, _ = self.signed()

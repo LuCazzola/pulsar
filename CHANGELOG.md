@@ -23,8 +23,11 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
 - An agent starts only when its coding agent holds four rules: sandbox, list of hosts, guards, subscription. The refusal names the missing one.
 - [docs/connectors.md](docs/connectors.md): how to connect another coding agent or timer.
-- The control page, `web/`: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. Look at it with `?demo`. `docs/control-page.md` says how to host it and how to sign in.
-  - It is plain files for any static host. It speaks with GitHub only, with a token for the state repository alone.
+- The control page: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. [docs/control-page.md](docs/control-page.md) says how. Look at it with `?demo`.
+  - You need a GitHub account only. `pulsar page` opens GitHub's form for a small token, checks the token, and shows a QR code for your phone. The computer does not keep the token.
+  - The page opens with a PIN of 8 digits. It keeps the token encrypted, locks after 15 minutes, and forgets it after 10 wrong tries.
+  - It never merges. "OK" opens the pull request on GitHub.
+  - It is plain files. It speaks with GitHub only, with a token for the state repository alone.
   - A question comes with its context and the effect of each choice. You select, then confirm. A setting has 5 seconds for an Undo.
   - The report shows each task of the last day, with a clip, pictures or a chart when that helps. You can ask about each one.
   - Models, efforts, methods and coding agents come from your computer. The page names none.

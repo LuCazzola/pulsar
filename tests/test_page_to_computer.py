@@ -104,8 +104,8 @@ class PageToComputer(T.Talks):
         page.js("document.addEventListener('click', e => e.target.closest('a[target]') && e.preventDefault())")
         page.press("OK")
         page.says("Waiting for your merge")
-        merged = dict(work, state="closed", merged_at="2099-01-02T00:00:00Z")  # the person did it on GitHub
-        self.world([T.comment(T.OWNER, "yes", "02:00")], **{f"{T.R}/pulls": [merged]})
+        merged = dict(work, state="closed", merged_at="2099-01-02T00:00:00Z", base={"ref": "done"})  # the person did it on GitHub. The fake lists open and closed ones together: the base keeps it out of the open ones
+        self.world([T.comment(T.OWNER, "yes", "02:00")], **{f"{T.R}/pulls": [merged], f"{T.R}/pulls/20": merged})
         self.look(force=True)
         page.wait("document.querySelector('main h2').textContent === 'Merged'")
         self.assertEqual(self.calls("PUT /repos/acme/demo/pulls/20/merge"), [])

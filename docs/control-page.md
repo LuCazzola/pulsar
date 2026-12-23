@@ -4,35 +4,53 @@
 
 Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8000/?demo>. The example speaks with nobody.
 
-## Host it
-
-**Give the page an address of its own.** The browser shares its storage between all pages of one address. Another page there could read your token.
-
-The easiest free way:
-
-1. Open Cloudflare Pages and make a project with "Direct Upload".
-2. Drag the folder `web/` onto it.
-3. Your page is at `https://<name>.pages.dev`. Put nothing else in that project.
-
-Any other static host works, also from a sub-path. Two things to know:
-
-- **GitHub Pages:** all sites of one account share one address, your docs sites too. Use a free organisation that holds only this page.
-- On a sub-path or on `github.io`, the page keeps the token only until you close it. A check mark on the sign-in screen changes this. Set it only if nothing else is at that address. This lowers the risk; it does not remove it.
-
-To update the page, upload the folder again.
-
 ## Sign in
 
-1. On the page, tap "Open GitHub". The form is filled in.
-2. At "Repository access", choose "Only select repositories", then `pulsar-state`.
-3. Generate the token, and paste it into the page.
+You need a GitHub account, and nothing else. One page serves everybody: <https://lucazzola-pulsar.github.io>. It holds no data.
 
-- The token has one permission: Contents, read and write, for that one repository. GitHub adds Metadata, read.
-- It stays in that browser. The page sends it to `api.github.com` and to nobody else.
-- "Sign out" deletes it from the browser. To end it everywhere, delete it on GitHub.
-- It ends after a year. The page then asks for a new one.
+1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
+2. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
+3. Generate the token, and paste it in the terminal. It does not show.
+4. Scan the code with your phone, and choose a PIN of 8 digits or more.
 
-On a phone, choose "Add to Home Screen" first, and sign in there: the app can have a storage of its own.
+- The computer tries the token first. It refuses one that opens another private repository, may change another repository, or has more permissions. It says why.
+- The computer does not keep the token. It keeps the day on which the token ends.
+- For a laptop, type `link` under the code. Who has that link has your sign-in: do not send it.
+- A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
+- To end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
+- You can also paste a token in the page by hand. The page then sees only if it opens other private repositories.
+
+**As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app.
+
+**Clear one line.** Your browser writes the scanned address into its history, and the token is in it. A page cannot delete that. Delete the newest line for the page after you scan. Until then, a person who holds your open phone can sign in again from the history, without your PIN.
+
+## The PIN
+
+- The page asks for it at each new load, after 15 minutes without use, and after "Lock".
+- 10 wrong tries delete the sign-in from the device. A reload does not start the count again.
+- "Forget this device" deletes it at once.
+
+What it stops: a person who picks up your phone and opens the page.
+
+What it does not stop:
+
+- **A full copy of the phone's data.** The page keeps the token encrypted (AES-GCM, with a key from the PIN by a million rounds of PBKDF2). A PIN of 8 digits has only 100 million forms. A strong computer tries them all in hours, and no count stops it there. A longer PIN helps.
+- A program on the phone that reads the screen or the keys.
+- A changed page. Who controls the page's address can change its files, and could read each token that is used there. If you do not want to trust that, host the page yourself.
+
+If you lose the phone, delete the token on GitHub.
+
+## A merge
+
+The page never merges into the default branch. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The card says "Waiting for your merge", then "Merged" when your computer has seen it.
+
+## Host it yourself
+
+**Give the page an address of its own.** The browser shares its storage between all pages of one address, and another page there could read your sign-in.
+
+- `pulsar page --site <organization>` puts it on GitHub Pages of a free organization that holds only this page, and keeps it up to date.
+- `pulsar page --address https://<where it is>` is for a page that you host elsewhere. It is the folder `web/`.
+- On a sub-path, or at a `github.io` address that pulsar did not make, the page keeps nothing. You sign in each time.
 
 ## What it does when
 
@@ -53,6 +71,8 @@ On a phone, choose "Add to Home Screen" first, and sign in there: the app can ha
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
 - A link from the data must lead to `https://github.com/`.
 - A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
-- A selection holds for one commit. If a merge gets a new commit, nothing is selected any more.
-- The page does not open inside another page.
-- Who has the token can do what the page can do, a merge into the default branch too. Lock your phone.
+- The token leaves the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
+- The page makes the address of a merge itself, from the project and the number, never from the data.
+- What waits to be sent is kept encrypted too.
+- Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header that forbids the frame itself (`frame-ancestors`), so the check is in the page.
+- A page that opened this one in a new window can close it or send it elsewhere. It cannot read it. A sign-in that somebody else sends you shows whose it is, before you choose a PIN.
