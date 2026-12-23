@@ -11,6 +11,7 @@ from .base import ConnectorError, State, Timer
 class Systemd(Timer):
     id = "systemd"
     name = "systemd"
+    start_folders = ("~/.config/systemd", "~/.local/share/systemd")
     outlive_step = "run `loginctl enable-linger`"
 
     def __init__(self):

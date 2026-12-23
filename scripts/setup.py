@@ -762,16 +762,8 @@ def value_problems(a, root):
     out += [f"sandbox.allowed_domains: {d} is no host name. Give a name such as pypi.org, with no address or path" for d in domains
             if not re.fullmatch(r"(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*", d)]
     out += [f"sandbox.allowed_domains: {d} is missing, and no agent works without it" for d in ("github.com", "api.github.com") if d not in domains]
-    secret = [*P.hidden_paths(), "~/.aws", "~/.gnupg", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc",
-              *(str(folder) for agent in P.connectors.AGENTS.values() for folder in agent.private_folders())]
-    for key in ("allow_read", "allow_write"):
-        for path in a["sandbox"][key]:
-            if not re.match(r"[~/]", path) or ".." in Path(path).parts:
-                out.append(f"sandbox.{key}: {path} must start with ~/ or / and have no `..`")
-            elif P.opens_tools(path):
-                out.append(f"sandbox.{key}: {path} opens a folder of tools or keys that other programs use. Leave it out, or open a cache")
-            elif any(covers(path, s) or covers(s, path) for s in secret):
-                out.append(f"sandbox.{key}: {path} opens a login or a key. Leave it out")
+    from pulsar_core import places
+    out += places.problems(a["sandbox"])
     for path in a["protect"]["paths"]:
         if path.startswith(("/", "~")) or ".." in Path(path).parts:
             out.append(f"protect.paths: {path} must be a path from the top of the repository")
@@ -790,11 +782,6 @@ def value_problems(a, root):
     if not account.is_dir():
         out.append(f"account: {a['account']} is not a folder. Give the {the_agent().name} configuration folder, {the_agent().default_account()} by default")
     return out
-
-
-def covers(outer, inner):
-    outer, inner = (os.path.normpath(os.path.expanduser(p)) for p in (outer, inner))
-    return outer == inner or inner.startswith(outer.rstrip("/") + "/")
 
 
 def command_problems(command, root, setup):
@@ -1102,10 +1089,7 @@ def do_identity(s):
 
 
 def proof_of(s, config):
-    """What a passed `pulsar verify` is a proof of: the checks, the setup, the sandbox, and who the agents are."""
-    sandbox = {k: v for k, v in config.get("sandbox", {}).items() if k != "verified"}
-    return digest([config.get("checks", {}), config.get("environment", {}), sandbox, config.get("identity", {}),
-                   s.read(".skills/azimuth/azimuth.toml") is not None])
+    return P.proof_of(config, s.read(".skills/azimuth/azimuth.toml") is not None)
 
 
 def gate_verify(s):

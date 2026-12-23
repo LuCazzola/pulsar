@@ -232,6 +232,7 @@ class Timer:
     runner's ids; the connector keeps its own files under names that start with `pulsar-`."""
     id = ""
     name = ""
+    start_folders = ()         # folders under the home folder whose files it starts: no session writes there
 
     def state(self):
         raise NotImplementedError

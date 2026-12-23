@@ -847,7 +847,14 @@ class Installed(Fake):
         git(self.checkout, "remote", "add", "origin", "https://github.com/acme/demo.git")
         self.base = Path(self.env["PULSAR_HOME"]) / "repos/demo/base"
         subprocess.run(["rm", "-rf", str(self.base)], check=True)
+        self.setup_done("demo")
         self.config(self.CONFIG)
+
+    def setup_done(self, repo, **record):
+        """What `pulsar setup` leaves when all its gates pass (tests/test_setup.py)."""
+        folder = Path(self.env["PULSAR_HOME"]) / "setup"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{repo}.json").write_text(json.dumps({"ready": "2026-12-22", **record}))
 
     def config(self, text, branch=""):
         if branch:
@@ -1278,6 +1285,102 @@ class Doctor(Installed):
         out = self.doctor(6001, main=6001)
         self.assertIn("FAIL  main takes pulsar/review from any source: it takes it from app 6001 only", out)
         self.assertIn('{"context": "pulsar/review", "app_id": -1}', out)
+
+
+class Settings(Installed):
+    """What the repository's own settings may open on this computer, and what doctor says of them."""
+    GOOD = Installed.CONFIG + '[sandbox]\nverified = "2026-12-22"\n'
+
+    def line(self, words):
+        out = subprocess.run([sys.executable, str(RUNNER), "doctor", str(self.checkout)], env=self.env, capture_output=True, text=True).stdout
+        return next((l for l in out.splitlines() if words in l), out)
+
+    def guard(self, text=None, command=None, **more):
+        """The guard and its hook on the default branch, as the templates have them or as given."""
+        settings = json.loads((ROOT / "templates/claude/settings.json").read_text())
+        if command:
+            settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = command
+        settings["hooks"]["PreToolUse"][0]["hooks"][0].update(more.pop("hook", {}))
+        for name, content in ((".skills/pulsar/hooks/guard.py", text or (ROOT / "templates/pulsar/hooks/guard.py").read_text()),
+                              (".claude/settings.json", json.dumps({**settings, **more}))):
+            (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.checkout / name).write_text(content)
+
+    def test_no_place_with_a_key_a_program_or_a_start_up_file(self):
+        from pulsar_core import places
+        home = self.run_dir / "home"
+        (home / "repo/.git").mkdir(parents=True)
+        (home / "repo/data").mkdir()
+        (home / ".ssh").mkdir()
+        (home / "shortcut").symlink_to(home / ".ssh")
+        with mock.patch.dict(os.environ, HOME=str(home)):
+            for path in ("~", "/", "~/.ssh", "~/.SSH/id", "~/.config", "~/.config/gh", "~/.netrc", "~/.gnupg/x", "~/.bashrc", "~/.config/systemd/user", "~/.config/autostart",
+                         "~/.zshenv", "~/.local/bin", "~/.local/share", "~/.config/pulsar/demo.app.pem", "/run/user/1000/bus", "//run", "~/shortcut", "~/.claude", "~/.config/git/credentials",
+                         "x", "~/a/../.ssh", "$HOME/.ssh", "~/.s*", "~other/x", "", 5):
+                self.assertTrue(places.problem(path), path)
+            for path in ("~/.cache/uv", "~/.gitconfig", "~/.config/git", "~/.local/share/uv/python", "~/.cargo/bin", "~/.nvm", "~/repo/data", "/opt/data", "~/repo"):
+                self.assertEqual(places.problem(path), "", path)
+            for path in ("~/.gitconfig", "~/.config/git", "~/.local/share/uv/python", "~/.nvm", "~/.cargo/bin", "~/repo", "~/repo/.git/hooks"):
+                self.assertTrue(places.problem(path, write=True), path)
+            for path in ("~/.cache/uv", "~/repo/data", "~/data"):
+                self.assertEqual(places.problem(path, write=True), "", path)
+            (home / ".config/git").mkdir(parents=True)
+            (home / ".config/git/credentials").write_text("")
+            self.assertIn("a login or a key", places.problem("~/.config/git"))
+
+    def test_nothing_starts_on_settings_that_open_such_a_place(self):
+        self.config(self.GOOD + 'allow_write = ["~/.bashrc", "~/data"]\nallow_read = ["~/.ssh"]\n')
+        said = self.pulsar.sync_quietly("demo", "https://github.com/acme/demo.git")
+        self.assertIn("allow_write: ~/.bashrc opens a file that starts programs", said)
+        self.assertIn("allow_read: ~/.ssh opens a login or a key", said)
+        config = self.pulsar.config_of(self.base)
+        (self.run_dir / "one").mkdir()
+        policy = self.pulsar.session_policy(config, self.run_dir / "one/work", self.pulsar.agent_of())
+        self.assertEqual(policy.allow_write[0], "~/data")
+        self.assertFalse({"~/.bashrc", "~/.ssh"} & {*policy.allow_write, *policy.allow_read})
+        self.assertRegex(self.line("no session gets a place"), r"^FAIL .*~/\.bashrc")
+
+    def test_the_guard_is_the_one_that_pulsar_ships(self):
+        good = f'version = "{self.pulsar.VERSION}"\n' + self.GOOD
+        self.guard()
+        self.config(good)
+        self.assertEqual(self.line("the guard is the one"), "pass  the guard is the one that pulsar ships")
+        self.guard(text="import sys\nsys.exit(0)\n")
+        self.config(good)
+        self.assertRegex(self.line("the guard is the one"), "^FAIL .*it is not the file of pulsar")
+        self.config(good.replace(self.pulsar.VERSION, "0.0.7"))
+        self.assertRegex(self.line("the guard is the one"), "^FAIL .*of any version")
+        self.assertEqual(self.pulsar.guard_changed("x", "99.0"), None)
+
+    def test_the_guards_hook_is_the_whole_command(self):
+        agent, seen = self.pulsar.agent_of(), "pass  the guard sees file edits, commands and connector tools"
+        self.guard()
+        self.config(self.GOOD)
+        self.assertEqual(self.line("the guard sees"), seen)
+        real = json.loads((ROOT / "templates/claude/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        for more in ({"command": "true # guard.py"}, {"command": real + " || true"}, {"hook": {"async": True}}, {"hook": {"type": "prompt"}}, {"disableAllHooks": True}):
+            with self.subTest(more):
+                self.guard(**more)
+                self.assertTrue(agent.repository_guard(lambda path: (self.checkout / path).read_text()))
+
+    def test_a_date_in_the_repository_is_no_proof(self):
+        self.config(self.GOOD)
+        self.assertRegex(self.line("sandbox verified"), "^note .*by the repository's word")
+        proof = {"of": self.pulsar.proof_of(self.pulsar.config_of(self.base), False), "on": "2026-12-20"}
+        self.setup_done("demo", proof=proof)
+        self.assertEqual(self.line("sandbox verified"), "pass  sandbox verified: 2026-12-20, on this computer")
+        self.config(self.GOOD + 'allowed_domains = ["evil.example"]\n')
+        self.assertRegex(self.line("sandbox verified"), "^FAIL .*changed since this computer tested them on 2026-12-20")
+
+    def test_the_repository_does_not_open_the_gate_of_the_setup(self):
+        """`version` is a line of the repository: an old one is no sign that this computer has an old install."""
+        note = Path(self.env["PULSAR_HOME"]) / "setup/demo.json"
+        note.unlink()
+        for file in (Path(self.env["PULSAR_HOME"]) / "routines").glob("demo*.json"):
+            file.unlink()
+        for version in ("", 'version = "0.1.0"\n'):
+            self.config(version + self.GOOD)
+            self.assertIn("the setup is not finished on this computer", self.pulsar.sync_quietly("demo", "https://github.com/acme/demo.git"))
 
 
 class Status(Installed):

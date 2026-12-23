@@ -2338,7 +2338,10 @@ def cmd_login_guard(args):
 
 def session_policy(config, work, agent):
     """What an agent session may reach, from `[sandbox]`. The connector makes its settings from it."""
-    sandbox, cache = config.get("sandbox", {}), str(work.parent / "cache")
+    from pulsar_core import places
+    sandbox, cache = dict(config.get("sandbox", {})), str(work.parent / "cache")
+    for key in ("allow_read", "allow_write"):  # the sync refuses these places already: this is the last look
+        sandbox[key] = [p for p in sandbox.get(key, []) if not places.problem(p, key == "allow_write")]
     logins = [str(p) for a in connectors.AGENTS.values() for p in a.login_files()]
     owners = [Path(p).expanduser() for p in CACHES.values()]  # a config from before 0.2 opens them to every session
     opened = [p for p in sandbox.get("allow_write", []) if not any(Path(p).expanduser().is_relative_to(o) for o in owners)]
@@ -2673,11 +2676,11 @@ def cmd_install(_args):
               f"echo 'export PATH=\"{link.parent}:$PATH\"' >> {rc} && . {rc}")
 
 
-def setup_unfinished(repo, config):
+def setup_unfinished(repo):
     """Whether the first timers of a repository would start before `pulsar setup` measured every
     gate on this computer: the date in config.toml comes with the files, and anybody can write it.
-    A repository that has its timers here, or files from before 0.1.11, goes on as it was."""
-    if version_key(config.get("version", "0")) < [0, 1, 11] or any(r.get("constellation") for r in all_routines(repo)):
+    A repository that has its timers here goes on as it was."""
+    if any(r.get("constellation") for r in all_routines(repo)):
         return False
     try:
         return not json.loads((STATE / "setup" / f"{repo}.json").read_text()).get("ready")
@@ -3289,7 +3292,10 @@ def sync_repo(repo_name, url):
         die(f".skills/pulsar/config.toml on the default branch is not valid TOML: {error}")
     if not config.get("sandbox", {}).get("verified"):
         die("sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first")
-    if setup_unfinished(repo_name, config):
+    from pulsar_core import places
+    if places.problems(config["sandbox"]):
+        die("the settings on the default branch open what no session may have, so nothing starts: " + "; ".join(places.problems(config["sandbox"])))
+    if setup_unfinished(repo_name):
         die("the setup is not finished on this computer, so no agent starts here: run `pulsar setup` in the repository")
     timezone = config.get("schedule", {}).get("timezone", "")
     def zoned(schedule):
@@ -4412,16 +4418,52 @@ def cmd_approve(args):
           f"Nobody reviewed it for you; merge it when its other checks pass.")
 
 
-# Folders a session must not see: other projects run what is in them outside any sandbox, or
-# they hold credentials. Opening one of them, or a folder above one, fails `doctor`.
-SHUT = ("~/.local/share/pulsar", "~/.local/share/uv/tools", "~/.local/share/uv/credentials", "~/.local/bin", "~/.config/pulsar")
-
-
 def opens_tools(path):
-    def norm(p):
-        return os.path.normpath(os.path.expanduser(p.replace("$HOME", "~")))
-    mine = norm(path)
-    return any(mine == norm(s) or norm(s).startswith(mine.rstrip("/") + "/") or mine.startswith(norm(s) + "/") for s in SHUT)
+    """Whether no session may read this place."""
+    from pulsar_core import places
+    return bool(places.problem(path))
+
+
+def proof_of(config, azimuth):
+    """What a passed `pulsar verify` is a proof of: the checks, the setup, the sandbox, and who the agents are."""
+    sandbox = {k: v for k, v in config.get("sandbox", {}).items() if k != "verified"}
+    return hashlib.sha256(json.dumps([config.get("checks", {}), config.get("environment", {}), sandbox, config.get("identity", {}), azimuth],
+                                     sort_keys=True).encode()).hexdigest()
+
+
+def verified_line(repo, config, azimuth):
+    """(ok, detail) of the date in config.toml. Anybody can write a date, so the proof is this computer's own note."""
+    date = config.get("sandbox", {}).get("verified")
+    if not date:
+        return False, "finish /pulsar:init"
+    try:
+        proof = json.loads((STATE / "setup" / f"{repo}.json").read_text()).get("proof") or {}
+    except (OSError, ValueError, AttributeError):
+        proof = {}
+    if not proof:
+        return None, f"{date}, by the repository's word. This computer ran no test of it: `pulsar verify` does"
+    if proof.get("of") != proof_of(config, azimuth):
+        return False, (f"the checks, the setup or the sandbox changed since this computer tested them on {proof.get('on')}. "
+                       "Run in a terminal: pulsar setup apply")
+    return True, f"{proof.get('on')}, on this computer"
+
+
+def guard_changed(text, version):
+    """Why the guard of a repository, as `text`, is not the one that pulsar shipped, "" when it is, None
+    when this runner is older and cannot tell. Every other rule of the repository rests on that file."""
+    mine = ROOT / "templates/pulsar/hooks/guard.py"
+    if text is None:
+        return "there is no .skills/pulsar/hooks/guard.py on the default branch: `/pulsar:init` installs it"
+    if mine.is_file() and text == mine.read_text():
+        return ""
+    if version_key(version) > version_key(VERSION):
+        return None
+    try:
+        known = json.loads((ROOT / "templates.lock.json").read_text())[version]["files"]["pulsar/hooks/guard.py"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"it is not the file of any version that this runner knows ({version}): `/pulsar:init` puts it back"
+    return "" if hashlib.sha256(text.encode()).hexdigest()[:16] == known else (
+        f"it is not the file of pulsar {version}: read what differs, then `/pulsar:init` puts it back")
 
 
 ANY_SOURCE = (None, -1)  # how GitHub writes "any source" for a required check
@@ -4533,20 +4575,25 @@ def cmd_doctor(args):
         config = {}
         say(False, "config.toml", f"not valid TOML: {error}")
     sandbox = config.get("sandbox", {})
-    say(bool(sandbox.get("verified")), "sandbox verified", sandbox.get("verified") or "finish /pulsar:init")
+    good, detail = verified_line(repo, config, read_at_default(base, ".skills/azimuth/azimuth.toml") is not None)
+    say(good, "sandbox verified", detail)
     say(sandbox.get("bash_sandbox", True), "bash sandbox on")
     domains = sandbox.get("allowed_domains", [])
     say("github.com" in domains and "api.github.com" in domains, "network allows GitHub", ", ".join(domains))
     say(True if sandbox.get("deny_read") else None, "home folder hidden from sessions",
         ", ".join(sandbox.get("deny_read", [])) or "`deny_read` is empty; set it on a public repository")
-    opened = [p for p in sandbox.get("allow_read", []) + sandbox.get("allow_write", []) if opens_tools(p)]
-    say(not opened, "no tool folder is opened to sessions", ", ".join(opened) + ": take these out; a working copy stands alone. "
+    from pulsar_core import places
+    opened = places.problems(sandbox)
+    say(not opened, "no session gets a place with tools, keys or start-up files", "; ".join(opened) + ". A working copy stands alone. "
         "A Python that uv installed needs ~/.local/share/uv/python, and only that" if opened else "")
     setup_roles = config.get("environment", {}).get("setup_roles", ["code", "review"])
     say(None, "roles that run the setup", ", ".join(setup_roles))
     for agent in agents:
         uncovered = agent.repository_guard(lambda path: read_at_default(base, path))
         say(not uncovered, "the guard sees file edits, commands and connector tools", uncovered)
+    changed = guard_changed(read_at_default(base, ".skills/pulsar/hooks/guard.py"), str(config.get("version", "0")))
+    say(None if changed is None else not changed, "the guard is the one that pulsar ships",
+        "this runner is older than the repository's files, so it cannot tell" if changed is None else changed)
     say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
     # Who is trusted
     people = config.get("trust", {}).get("people", [])

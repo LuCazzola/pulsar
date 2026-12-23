@@ -278,9 +278,9 @@ ok "doctor says in one line that the old page and the notices are gone" '[ "$($R
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
 sed -i 's|^allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
-ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no tool folder is opened to sessions: ~/.local/share/uv: .*uv/python, and only that"'
+ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no session gets a place with tools, keys or start-up files: sandbox.allow_read: ~/.local/share/uv .*uv/python, and only that"'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
-ok "doctor passes the folder of uv's Pythons" 'sed -i "s|^allow_read = .*|allow_read = [\"~/.local/share/uv/python\"]|" .skills/pulsar/config.toml && commit -qam uvpy && git push -q origin main && $R doctor . 2>&1 | grep -q "^pass  no tool folder"'
+ok "doctor passes the folder of uv's Pythons" 'sed -i "s|^allow_read = .*|allow_read = [\"~/.local/share/uv/python\"]|" .skills/pulsar/config.toml && commit -qam uvpy && git push -q origin main && $R doctor . 2>&1 | grep -q "^pass  no session gets a place"'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 echo "# patched" >> "$PULSAR_HOME/bin/pulsar"
 ok "doctor finds a runner that differs from the plugin" '$R doctor . --plugin "$ROOT/bin/pulsar" 2>&1 | grep -q "^FAIL  runner is the plugin.s: the installed copy differs"'

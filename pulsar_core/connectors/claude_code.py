@@ -24,6 +24,8 @@ TOOLS = {"read": ("Read",), "edit": ("Edit", "Write", "MultiEdit", "NotebookEdit
 KIND = {"Read": "read", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "Write": "write", "Grep": "search",
         "Glob": "search", "Bash": "command", "Agent": "subagent", "Task": "subagent"}
 GUARD_SECONDS = float(os.environ.get("PULSAR_GUARD_SECONDS") or 120)  # a guard waits for GitHub at times
+GUARD_COMMAND = ('python3 "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"; said=$?; '
+                 '[ $said -eq 0 ] || [ -z "$PULSAR_CAN" ] || exit 2; exit $said')  # as in templates/claude/settings.json
 INSTALL = "Install it: https://code.claude.com/docs/en/setup"
 
 
@@ -318,14 +320,18 @@ class ClaudeCode(Agent):
         sys.exit(2)  # any other code lets the call run
 
     def repository_guard(self, read):
+        """The whole command must be the template's: `true # guard.py` names the guard and runs nothing."""
         try:
             settings = json.loads(read(".claude/settings.json") or "{}")
-            matchers = [entry.get("matcher", "") for entry in settings.get("hooks", {}).get("PreToolUse", [])
-                        if "guard.py" in json.dumps(entry)]
-        except ValueError:
-            matchers = []
-        covers = any(all(re.fullmatch(m, tool) for tool in ("Bash", "Edit", "Write", "mcp__x__y")) for m in matchers)
-        return "" if covers else "the PreToolUse matcher in .claude/settings.json must be `Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*`"
+            if settings.get("disableAllHooks"):
+                return "`disableAllHooks` in .claude/settings.json turns the guard off: take it out"
+            matchers = [entry.get("matcher", "") for entry in settings.get("hooks", {}).get("PreToolUse", []) for hook in entry["hooks"]
+                        if hook["command"] == GUARD_COMMAND and hook["type"] == "command" and not hook.keys() - {"type", "command"}]
+            covers = any(all(re.fullmatch(m, tool) for tool in ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "mcp__x__y")) for m in matchers)
+        except (ValueError, KeyError, TypeError, AttributeError, re.error):
+            covers = False
+        return "" if covers else ("no PreToolUse hook in .claude/settings.json runs the guard as pulsar's template does, for "
+                                  "`Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*`: `/pulsar:init` puts it back")
 
     # --- the program and its folders ---
 
