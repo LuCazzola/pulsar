@@ -157,7 +157,6 @@ class Look:
             self.memory["head"] = head
             self.waits(self.left(repos, files))
         near = False
-        self.memory["more"] = False
         for repo in repos:
             with self.apart(repo, "talks", "An interview does not go on"):
                 near = talks.tend(repo, url_of(repo)) or near
@@ -168,7 +167,7 @@ class Look:
             self.memory["etag"] = etag if self.memory.get("head") == sha else ""
         self.keep()
         young = time.time() - self.memory.get("waits_since", 0) < SOON_SECONDS
-        return near or self.memory.get("again", False) and young or self.memory["more"]
+        return near or self.memory.get("again", False) and young or self.memory.get("more", False)
 
     @contextlib.contextmanager
     def apart(self, repo, key, what):
@@ -216,7 +215,7 @@ class Look:
 
     def write(self, repos, fresh, force):
         """state.json of each repository that changed, in one commit, with the handled requests gone."""
-        due = force or self.memory.pop("short", False) or time.time() - self.memory.get("written", 0) > ALIVE_SECONDS
+        due = force or self.memory.pop("more", False) or time.time() - self.memory.get("written", 0) > ALIVE_SECONDS
         for repo in repos if due else ():
             show.prune(repo)
         built, marks, media = {}, dict(self.memory.get("marks", {})), {}
@@ -263,8 +262,8 @@ class Look:
         else:
             raise BoxError("the state repository moves all the time: the next look writes")
         self.waits(self.left(repos, files))
-        self.memory.update(short=left, more=left)  # the rest goes with the next look, at once
-        self.memory.update(head=commit, written=time.time(), marks=marks, delete=[])
+        # `more`: the rest of the pictures goes with the next look, at once.
+        self.memory.update(head=commit, written=time.time(), marks=marks, delete=[], more=left)
         self.keep()
 
 
