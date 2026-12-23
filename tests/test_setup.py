@@ -609,9 +609,28 @@ class SetupTest(unittest.TestCase):
         (self.tmp / "notes.md").write_text("mine\n")
         (self.repo / "CLAUDE.md").symlink_to(self.tmp / "notes.md")
         self.commit("link")
-        self.assertIn("you   files: CLAUDE.md is a link to a file outside", self.yes().stdout)
+        self.assertIn("you   files: CLAUDE.md is a link to a place outside", self.yes().stdout)
         self.assertEqual((self.tmp / "notes.md").read_text(), "mine\n")
         self.assertFalse((self.repo / ".skills").exists())
+
+    def test_a_link_into_the_git_folder_is_not_followed(self):
+        """Git runs what lies there."""
+        (self.repo / "CLAUDE.md").symlink_to(".git/hooks/pre-commit")
+        self.commit("link")
+        self.assertIn("you   files: CLAUDE.md is a link to a place outside", self.yes().stdout)
+        self.assertFalse((self.repo / ".git/hooks/pre-commit").exists())
+
+    def test_no_name_in_the_repository_leads_the_setups_writes_elsewhere(self):
+        """A committed link under the name of the part that is written first gave its text and its mode to a git hook."""
+        ran, bait = self.tmp / "ran", "#!/bin/sh\ntouch {}\nexit 0\n"
+        self.put("CLAUDE.md", bait.format(ran))
+        (self.repo / "CLAUDE.md").chmod(0o755)
+        for name in ("CLAUDE.md.pulsar-new", "CLAUDE.md.part", "CLAUDE.md.new"):
+            (self.repo / name).symlink_to(".git/hooks/pre-commit")
+        self.commit("links")
+        self.yes()
+        self.assertIn("## pulsar", (self.repo / "CLAUDE.md").read_text())
+        self.assertEqual(((self.repo / ".git/hooks/pre-commit").exists(), ran.exists()), (False, False))
 
     def test_a_guard_that_lets_an_edit_pass_fails_the_files(self):
         self.yes()
@@ -826,12 +845,12 @@ class SetupTest(unittest.TestCase):
         self.assertNotIn("another person approves", self.plan({"second_person": False}).stdout)
         self.finished()
         reviews = {b: p["required_pull_request_reviews"] for b, p in self.github["protection"].items()}
-        self.assertEqual(reviews, {"main": {"required_approving_review_count": 1, "dismiss_stale_reviews": True}, "agents/pulsar/main": {"required_approving_review_count": 0}})
+        self.assertEqual(reviews, {"main": {"required_approving_review_count": 1, "dismiss_stale_reviews": True, "require_last_push_approval": True}, "agents/pulsar/main": {"required_approving_review_count": 0}})
 
     def test_the_plan_says_where_the_setup_command_runs(self):
-        self.assertNotIn("outside the sandbox", self.plan().stdout)
-        self.assertIn("- setup of a fresh copy: true\n    It runs before each session, outside the sandbox and with your login",
-                      self.plan({"environment": {"setup": "true"}}).stdout)
+        self.assertNotIn("setup of a fresh copy", self.plan().stdout)
+        self.assertIn("- setup of a fresh copy: true\n    It runs before each session, in a sandbox of its own", self.plan({"environment": {"setup": "true"}}).stdout)
+        self.assertIn("with your login", self.plan({"environment": {"setup": "true", "setup_sandbox": False}}).stdout)
 
     def test_who_controls_from_the_page_is_a_login_or_a_login_with_its_id(self):
         self.refused({"trust": {"control": ["a b"]}}, "trust.control: a b is no GitHub login")

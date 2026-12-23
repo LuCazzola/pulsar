@@ -24,6 +24,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -107,17 +108,6 @@ def first_line(error):
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-
-
-def write(path, text):
-    """Whole or not at all, so a stop in the middle leaves the old file. A link stays a link."""
-    path = path.resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".pulsar-new")
-    part.write_text(text)
-    if path.exists():
-        shutil.copymode(path, part)
-    os.replace(part, path)
 
 
 # --- this computer ---
@@ -406,7 +396,7 @@ class Setup:
     def save(self, **changes):
         self.record.update(changes)
         self.folder.mkdir(parents=True, exist_ok=True)
-        write(self.record_file, json.dumps(self.record, indent=1) + "\n")
+        P.write_whole(self.record_file, json.dumps(self.record, indent=1) + "\n")
 
     def refuse_old(self):
         """An install of another version is an update, which this program does not do."""
@@ -511,6 +501,20 @@ class Setup:
         except consent.Unknown as error:
             P.die(f"the settings on the default branch cannot be read: {error}")
 
+    def boxed(self):
+        """Whether the setup command runs in its sandbox: no answer of the setup switches it off."""
+        return not self.installed() or self.merged_config().get("environment", {}).get("setup_sandbox", True) is not False
+
+    def unaccepted(self):
+        """The settings of a repository that has pulsar, as far as this computer did not accept them: lines for the person."""
+        from pulsar_core import consent
+        if not self.installed():
+            return []
+        try:
+            return consent.shown(self.repo, self.fetch())[2]
+        except consent.Unknown as error:
+            P.die(f"the settings on the default branch cannot be read: {error}")
+
     def labels(self):
         return ["ci"] + ([] if self.azimuth else list(P.WORK_STATES))
 
@@ -549,12 +553,12 @@ class Setup:
             if not isinstance(stop, NoPlan):
                 P.die(str(stop))
         # A yes is for exactly this runner and exactly these settings, so both are part of the number.
-        runner, settings = P.package.digest(P.ROOT), self.bound()[1]
+        runner, settings, unaccepted = P.package.digest(P.ROOT), self.bound()[1], self.unaccepted()
         number = digest([P.VERSION, runner, self.url, answers, settings, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
         notes = self.notes(answers, sources, about)
-        plan = {"given": given, "answers": answers, "text": self.plan_text(number, answers, sources, notes, protect, runner, settings), "short": self.short_text(answers, protect, about),
+        plan = {"given": given, "answers": answers, "text": self.plan_text(number, answers, sources, notes, protect, runner, settings, unaccepted), "short": self.short_text(answers, protect, about, unaccepted),
                 "notes": len(notes), "protect": {branch: digest(then) for branch, _, then in protect}}
-        write(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
+        P.write_whole(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
         return number, plan["text"]
 
     def notes(self, a, sources, about):
@@ -574,14 +578,18 @@ class Setup:
         app = [] if P.has_app(self.repo) else ["press \"Create\" and \"Install\" on GitHub, for the agents' app"]
         return app + ([] if self.installed() else ["merge the pull request"]) or ["nothing"]
 
-    def short_text(self, a, protect, about):
-        """What the yes is for, in 8 lines at most. `details` shows the plan itself."""
+    def short_text(self, a, protect, about, unaccepted=()):
+        """What the yes is for, in 10 lines at most. `details` shows the plan itself."""
+        from pulsar_core.bridge.plain import line_of
         starts, branch = sum(bool(s) for s in a["schedules"].values()), self.default()
         issues = about.get("open_issues_count") or 0
         checks = ", ".join(a["checks"].values()) or "azimuth's checks"
         return "\n".join(filter(None, [
             f"Pulsar for {self.owner}/{self.name}: agents work here on a timer, and you merge what they make.\n",
             f"- Checks that must pass: {checks[:80]}{'...' if len(checks) > 80 else ''}",
+            f"- Before each session, this runs{'' if self.boxed() else ' outside any sandbox'}: {line_of(a['environment']['setup'], 160)}" if a["environment"]["setup"] else "",
+            f"- The sandbox opens to read: {line_of(', '.join(a['sandbox']['allow_read']) or 'nothing', 160)}. To write: {line_of(', '.join(a['sandbox']['allow_write']) or 'nothing', 120)}",
+            "- READ `details` FIRST: this computer did not accept all settings of the repository yet, and they decide what runs here" if unaccepted else "",
             f"- This computer: the runner and {starts} timers. They run while you are logged out, on your {the_agent().name} plan",
             "- GitHub: what is missing of the labels, the agents' branch and the protection" if self.installed() else
             f"- GitHub: labels, the branch `{BRANCH}`{f', a first commit on `{branch}`' if self.empty else ''} and a pull request",
@@ -590,7 +598,7 @@ class Setup:
             "- You: " + ", then ".join(self.persons_part()),
             f"- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken" if issues else ""]))
 
-    def plan_text(self, number, a, sources, notes, protect, runner, settings):
+    def plan_text(self, number, a, sources, notes, protect, runner, settings, unaccepted=()):
         def source(key):
             return f"   (from: {sources[key]})" if key in sources else ""
         branch, out = self.default(), []
@@ -602,7 +610,8 @@ class Setup:
             say(f"- check {name}: {command}{source('checks')}")
         say(f"- setup of a fresh copy: {a['environment']['setup'] or 'none'}{source('environment')}")
         if a["environment"]["setup"]:
-            say("    It runs before each session, outside the sandbox and with your login, as when you type it")
+            say("    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login" if self.boxed() else
+                "    It runs before each session, outside any sandbox and with your logins (`setup_sandbox = false`)")
         say(f"- network: only {', '.join(a['sandbox']['allowed_domains'])}")
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"
         say(f"- hidden files: {hidden}; open to read: {', '.join(a['sandbox']['allow_read']) or 'nothing'}")
@@ -611,6 +620,11 @@ class Setup:
         say(f"- people they listen to: you{''.join(', ' + p for p in a['trust']['people'])}")
         if a["trust"].get("control"):
             say(f"- people who start and set them from the page: you, {', '.join(a['trust']['control'])}")
+        if unaccepted:
+            say("\nThis computer did not accept these settings of the repository yet. Your yes accepts them:")
+            for line in unaccepted:
+                say(f"    {line}")
+            say("")
         roles = [f"{name[6:-5]} {value}" for name, value in settings.items() if name.startswith("agent ") and name.endswith(": can")]
         if roles:
             say(f"- agents of the repository, and what each may do: {', '.join(roles)}")
@@ -648,7 +662,7 @@ class Setup:
             f"    Only you merge into `{branch}`. Nothing on GitHub stops a mistake of your own there")
         if protect and a["second_person"]:
             say(f"    More than one person can push here, so another person approves each pull request into `{branch}`,\n"
-                "    and a new commit takes the approval back. `\"second_person\": false` in the answers leaves this out")
+                "    and a new commit takes the approval back. Who pushed the last commit cannot approve it. `\"second_person\": false` in the answers leaves this out")
         for name, now, then in protect:
             say(f"    now  {name}: {json.dumps(now) if any(now.values()) else 'no protection'}")
             say(f"    then {name}: {json.dumps(then)}")
@@ -735,9 +749,15 @@ class Setup:
             present = compare.hooks_of(json.dumps(have))
         except (ValueError, AttributeError, TypeError) as error:
             raise Stop(f"{path} cannot be read as {the_agent().name} settings: {error}. Correct it; it is not changed", "you") from None
+        now = {compare.old_hook(h["command"]): h["command"] for entries in template["hooks"].values() for entry in entries for h in entry["hooks"]}
+        renewed = False
+        for hook in (h for entries in have.get("hooks", {}).values() for entry in entries for h in entry.get("hooks", [])):
+            if hook.get("command") and hook["command"] in now:  # the guard's hook of an earlier version
+                hook["command"], renewed = now[hook["command"]], True
+        present = compare.hooks_of(json.dumps(have))
         missing = [(event, entry) for event, entries in template["hooks"].items() for entry in entries
                    if any((event, entry.get("matcher", ""), h["command"]) not in present for h in entry["hooks"])]
-        if not missing:
+        if not missing and not renewed:
             return text
         for event, entry in missing:
             have.setdefault("hooks", {}).setdefault(event, []).append(entry)
@@ -890,8 +910,9 @@ def protection_body(now, source=None, admins=False, second=False):
         reviews = kept
     elif source is not None:
         reviews = {"required_approving_review_count": 0}
-    if second:
-        reviews.update(required_approving_review_count=max(1, reviews.get("required_approving_review_count") or 0), dismiss_stale_reviews=True)
+    if second:  # the last push too: who pushes the last commit cannot be the one who approves it
+        reviews.update(required_approving_review_count=max(1, reviews.get("required_approving_review_count") or 0), dismiss_stale_reviews=True,
+                       require_last_push_approval=True)
     limits = now.get("restrictions")
     body = {"required_status_checks": {"strict": bool(status.get("strict")), "checks": checks} if checks or status else None,
             "enforce_admins": admins or bool((now.get("enforce_admins") or {}).get("enabled")),
@@ -1089,13 +1110,24 @@ def do_files(s):
     do_branch(s)
     changes = file_changes(s)
     for path in changes:  # before anything is written
-        if not (s.root / path).resolve().is_relative_to(s.root.resolve()):
-            raise Stop(f"{path} is a link to a file outside the repository. Make it a file", "you")
+        place_in(s.root, s.root / path)
     for path, text in changes.items():
-        new = not (s.root / path).exists()
-        write(s.root / path, text)
-        if new and path in s.templates():
-            shutil.copymode(TEMPLATES / s.templates()[path], s.root / path)
+        new = not (s.root / path).exists() and path in s.templates()
+        write_in(s.root, s.root / path, text, stat.S_IMODE((TEMPLATES / s.templates()[path]).stat().st_mode) if new else None)
+
+
+def place_in(root, path):
+    """Where a file of the repository is: a link to another file of the repository stays a link, as `AGENTS.md` often
+    is. One that leads out of it, or into git's own folder, is refused: git runs what lies there."""
+    top, real = root.resolve(), path.resolve()
+    if not real.is_relative_to(top) or ".git" in real.relative_to(top).parts:
+        raise Stop(f"{path.relative_to(root)} is a link to a place outside the repository's files. Make it a file", "you")
+    return top, real
+
+
+def write_in(root, path, text, mode=None):
+    top, real = place_in(root, path)
+    P.write_whole(real, text, mode, inside=top)
 
 
 def gate_labels(s):
@@ -1185,9 +1217,9 @@ def do_verify(s):
         for agent, limits in limits_for(minutes, s.record["answers"]["ci"]["runs_checks"]).items():
             file = s.root / f".skills/pulsar/agents/{agent}.md"
             for key, value in limits.items():
-                write(file, set_front(file.read_text(), key, value))
+                write_in(s.root, file, set_front(file.read_text(), key, value))
         text = set_toml((s.root / CONFIG).read_text(), "ci", "check_minutes", minutes)
-        write(s.root / CONFIG, set_toml(text, "sandbox", "verified", today))
+        write_in(s.root, s.root / CONFIG, set_toml(text, "sandbox", "verified", today))
     s.save(proof={"of": before, "on": today, "minutes": minutes})
 
 
@@ -1371,6 +1403,14 @@ def gate_settings(s):
     return "what runs here is what you accepted"
 
 
+def gate_workflows(s):
+    from pulsar_core import desk
+    why = desk.open_to_workflows(s.repo, s.fetch())
+    if why:
+        raise Stop(why.partition(" Run: ")[0], "you", desk.narrow_workflows(s.owner, s.name))
+    return "no workflow changes the default branch by itself"
+
+
 def do_settings(s):
     from pulsar_core import consent
     base = s.fetch()
@@ -1426,6 +1466,7 @@ GATES = (
     ("merge", gate_merged, do_merged, "*"),
     ("collection", gate_collection, do_collection, "*"),
     ("protection", gate_protect, do_protect, "*"),
+    ("workflows", gate_workflows, None, "*"),
     ("settings", gate_settings, do_settings, "*"),
     ("timers", gate_timers, do_timers, "*"),
     ("health", gate_health, None, "*"),

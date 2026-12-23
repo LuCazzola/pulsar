@@ -28,7 +28,7 @@ import difflib
 import hashlib
 import json
 import re
-import shutil
+import stat
 import subprocess
 import sys
 import tomllib
@@ -37,6 +37,8 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 TEMPLATES = PLUGIN / "templates"
 LOCK = PLUGIN / "templates.lock.json"
+sys.path.insert(0, str(PLUGIN))
+from pulsar_core import files  # noqa: E402
 
 # ---- what this plugin installs, and where ---------------------------------------------
 MARKER = ".skills/pulsar/config.toml"           # holds `version = "<plugin version>"`
@@ -50,6 +52,13 @@ DATA = {"pulsar/SHOW.md"}                      # the repository's own content
 # ---------------------------------------------------------------------------------------
 
 ROW_ID = re.compile(r"^\|\s*`?([A-Za-z]+\d+|\d+)`?\s*\|")
+
+
+def put(repo, path, content, mode=None):
+    try:
+        files.write_whole(path, content, mode, inside=repo)
+    except files.Linked:
+        sys.exit(f"compare: {path.relative_to(repo)} is a link, or lies in one, so nothing was written: put a plain file there")
 
 
 def digest(data):
@@ -166,6 +175,11 @@ def hooks_of(text):
             for event, entries in events.items() for entry in entries for hook in entry.get("hooks", [])}
 
 
+def old_hook(command):
+    """The guard's hook as it was before 0.3.17, for the present one."""
+    return command.replace("python3 -I ", "python3 ", 1) if "hooks/guard.py" in command else ""
+
+
 def report(repo):
     lock = load_lock()
     installed = installed_version(repo)
@@ -210,7 +224,8 @@ def report(repo):
         missing = sorted(hooks_of((TEMPLATES / template).read_text()) - (hooks_of(path.read_text()) if path.is_file() else set()))
         out["files"].append({"state": "merge" if missing else "same", "path": target, "template": template})
         if missing:
-            out["hooks"][target] = [{"event": e, "matcher": m, "command": c} for e, m, c in missing]
+            have = hooks_of(path.read_text()) if path.is_file() else set()
+            out["hooks"][target] = [{"event": e, "matcher": m, "command": c, **({"replaces": old_hook(c)} if (e, m, old_hook(c)) in have else {})} for e, m, c in missing]
     return out
 
 
@@ -228,7 +243,8 @@ def print_report(result):
     for target, hooks in result.get("hooks", {}).items():
         print(f"\nhooks the template has and {target} lacks (add each; keep the file's other entries):")
         for hook in hooks:
-            print(f"  {hook['event']}  matcher: {hook['matcher'] or '(none)'}\n    {hook['command']}")
+            print(f"  {hook['event']}  matcher: {hook['matcher'] or '(none)'}\n    {hook['command']}"
+                  + (f"\n    in place of: {hook['replaces']}" if hook.get("replaces") else ""))
     for target, keys in result["keys"].items():
         if keys:
             print(f"\nkeys the template has and {target} lacks:")
@@ -260,7 +276,7 @@ def stamp(repo):
             break
     else:
         lines.append(line)
-    marker.write_text("\n".join(lines) + "\n")
+    put(repo, marker, "\n".join(lines) + "\n")
 
 
 def main():
@@ -296,8 +312,7 @@ def main():
             template, path = resolve(repo, name)
             if template in ROWS | KEYS | DATA and path.exists():
                 sys.exit(f"compare: {path.relative_to(repo)} holds this repository's own content; edit it, do not replace it")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(TEMPLATES / template, path)
+            put(repo, path, (TEMPLATES / template).read_bytes(), stat.S_IMODE((TEMPLATES / template).stat().st_mode))
             print(f"replaced {path.relative_to(repo)}")
     elif args.stamp:
         stamp(repo)
