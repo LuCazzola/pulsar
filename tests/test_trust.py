@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -828,7 +829,9 @@ class Installed(Fake):
         subprocess.run(["rm", "-rf", str(self.base)], check=True)
         self.config(self.CONFIG)
 
-    def config(self, text):
+    def config(self, text, branch=""):
+        if branch:
+            git(self.checkout, "switch", "-q", branch)
         (self.checkout / ".skills/pulsar").mkdir(parents=True, exist_ok=True)
         (self.checkout / ".skills/pulsar/config.toml").write_text(text)
         git(self.checkout, "add", "-A")
@@ -957,6 +960,25 @@ class Resumed(Installed):
         git(self.copy, "add", "inner")
         self.assertIn("another repository", self.why())
 
+    def test_a_session_writes_in_no_package_cache_but_its_own(self):
+        home = self.run_dir / "home"
+        (home / ".cache/uv").mkdir(parents=True)
+        with mock.patch.dict(os.environ, HOME=str(home)):
+            policy = self.pulsar.session_policy({"sandbox": {"allow_write": ["~/.cache/uv", "~/.cache/uv/x", "~/data"]}}, self.copy, self.pulsar.agent_of())
+        self.assertEqual(policy.allow_write, ["~/data", str(self.copy.parent / "cache")], "a config from before 0.2 moves by itself")
+        self.assertIn(str(home / ".cache/uv"), policy.deny_write, "also when a folder above it is open")
+        self.assertTrue(set(self.pulsar.caches_in(self.copy.parent / "cache")) >= {"UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache", "GOCACHE", "CARGO_HOME"})
+
+    def test_the_setup_fills_a_cache_that_no_session_can_write(self):
+        env, log = {"PATH": os.environ["PATH"], "PULSAR_CAN": "code"}, self.run_dir / "log"
+        self.assertTrue(self.pulsar.run_setup({"environment": {"setup": 'echo "$UV_CACHE_DIR $UV_LINK_MODE $PIP_CACHE_DIR"; mkdir -p "$UV_CACHE_DIR"'}}, self.copy, env, log, "demo"))
+        cache = Path(self.env["PULSAR_HOME"]) / "caches/demo"
+        self.assertEqual(log.read_text(), f"{cache}/UV_CACHE_DIR copy {cache}/PIP_CACHE_DIR\n")
+        policy = self.pulsar.session_policy({}, self.copy, self.pulsar.agent_of())
+        self.assertFalse([p for p in policy.allow_write + policy.allow_read if cache.is_relative_to(p) or Path(p).is_relative_to(cache)])
+        self.assertIn("free_gb", self.pulsar.disk_problem({"limits": {"free_gb": 10**9}}))
+        self.assertFalse(cache.exists(), "an almost full disk gets it back first")
+
     def test_a_copy_without_the_note_starts_new(self):
         (self.copy.parent / "guarded.json").unlink()
         self.assertIn("an earlier version", self.why())
@@ -983,16 +1005,17 @@ class Collected(Installed):
     def head(self, name="HEAD"):
         return subprocess.run(["git", "rev-parse", name], cwd=self.checkout, check=True, capture_output=True, text=True).stdout.strip()
 
-    def posted(self, merged=None, creator=BOT, state="success", opened=True, before=()):
-        """(who vouches for the head: the status that the runner posted, the commit that stopped it)"""
+    def posted(self, merged=None, creator=BOT, state="success", opened=True, before=(), author=BOT, activity=(), checks=()):
+        """(how many times the runner posted the status on the head, why not)"""
         git(self.checkout, "push", "-q", "-f", "origin", self.COLLECT)
         sha, listed, data = self.head(), [], {}
         for n, commit in enumerate([self.first] if merged is None else merged, 1):
-            listed.append(dict(pull(n, BOT, sha=f"{n:040d}"), state="closed", merged_at="2026-12-22T00:00:00Z", merge_commit_sha=commit))
+            listed.append(dict(pull(n, author, sha=f"{n:040d}"), state="closed", merged_at="2026-12-22T00:00:00Z", merge_commit_sha=commit))
             data[f"{R}/commits/{n:040d}/statuses"] = [{"context": "pulsar/review", "state": state, "creator": creator}]
         one = pull(20, OWNER, ref=self.COLLECT, base="main", sha=sha)
         self.serve({**data, f"{R}/pulls": listed + [one] * opened, f"POST {R}/pulls": one, f"POST {R}/statuses/{sha}": {},
-                    f"{R}/commits/{sha}/status": {"statuses": list(before)}, f"{R}/commits/{sha}/check-runs": {"check_runs": []}})
+                    f"{R}/commits/{sha}/status": {"statuses": list(before)}, f"{R}/commits/{sha}/check-runs": {"check_runs": list(checks)},
+                    f"{R}/activity": [{"actor": who, "before": old, "after": new, "activity_type": "push"} for who, old, new in activity]})
         (self.fake / "log").write_text("")
         self.pulsar.open_collection_pulls("demo")
         posts = self.calls("POST")
@@ -1015,7 +1038,9 @@ class Collected(Installed):
 
     def test_a_commit_that_came_another_way_stops_it_and_is_named(self):
         new = self.commit("a.py", "nobody saw this")
-        self.assertEqual(self.posted(), (0, new))
+        self.assertEqual(self.posted(), (0, f"the reviewer did not approve commit {new[:7]}"))
+        self.assertEqual(self.posted(activity=[(MALLORY, self.first, new)])[0], 0)
+        self.assertEqual(self.posted(activity=[(OWNER, self.first, new)]), (1, ""), "GitHub says that the owner pushed it")
         self.assertEqual(self.posted(merged=[self.first, new]), (1, ""), "a new look at the new head")
 
     def test_a_merge_with_more_in_it_than_git_makes_stops_it(self):
@@ -1025,7 +1050,7 @@ class Collected(Installed):
         git(self.checkout, "switch", "-q", self.COLLECT)
         git(self.checkout, "merge", "-q", "--no-commit", "main")
         changed = self.commit("b.py", "not the owner's")
-        self.assertEqual(self.posted(), (0, changed))
+        self.assertEqual(self.posted(), (0, f"the reviewer did not approve commit {changed[:7]}"))
 
     def test_a_merge_of_another_branch_stops_it(self):
         git(self.checkout, "switch", "-q", "-c", "side", "main")
@@ -1033,12 +1058,22 @@ class Collected(Installed):
         git(self.checkout, "switch", "-q", self.COLLECT)
         git(self.checkout, "merge", "-q", "--no-ff", "-m", "side", "side")
         self.assertEqual(self.posted()[0], 0)
-        self.assertEqual(self.posted(merged=[self.first, side]), (0, self.head()))
+        self.assertEqual(self.posted(merged=[self.first, side])[0], 0)
+
+    def test_a_protected_file_a_failed_check_and_a_missing_app_stop_it(self):
+        self.assertEqual(self.posted(checks=[{"status": "completed", "conclusion": "failure"}])[0], 0)
+        rules = self.commit("GOALS.md", "other goals")
+        self.config(self.CONFIG + '[protect]\npaths = ["GOALS.md"]\n', "main")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        self.assertEqual(self.posted(merged=[self.first, rules]), (0, "it changes the protected file GOALS.md"))
+        self.config("", "main")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        self.assertIn("no app", self.posted(merged=[self.first, rules])[1])
 
     def test_only_the_reviewers_success_counts(self):
-        for more in ({"state": "failure"}, {"creator": MALLORY}, {"creator": OWNER}, {"merged": []}):
+        for more in ({"state": "failure"}, {"creator": MALLORY}, {"creator": OWNER}, {"merged": []}, {"author": OWNER}):
             with self.subTest(more):
-                self.assertEqual(self.posted(**more), (0, self.first))
+                self.assertEqual(self.posted(**more), (0, f"the reviewer did not approve commit {self.first[:7]}"))
 
     def test_a_status_that_is_there_stays(self):
         for state in ("success", "failure"):

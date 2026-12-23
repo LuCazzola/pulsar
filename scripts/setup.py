@@ -193,8 +193,8 @@ def named(commands):
 
 
 def ecosystem(root):
-    """What the manifests say: the checks, the setup command, the hosts and the caches."""
-    checks, setups, hosts, caches, reads, sources = [], [], [], [], [], []
+    """What the manifests say: the checks, the setup command and the hosts."""
+    checks, setups, hosts, reads, sources = [], [], [], [], []
     def text(name):
         return (root / name).read_text(errors="replace") if (root / name).is_file() else ""
     project, needs = text("pyproject.toml"), text("requirements.txt") + text("requirements-dev.txt")
@@ -205,12 +205,10 @@ def ecosystem(root):
         if text("uv.lock"):
             before = "uv run "
             setups.append("uv sync --locked")
-            caches.append("~/.cache/uv")
             reads += [p for p in ("~/.local/share/uv/python",) if Path(p).expanduser().is_dir()]
         elif text("poetry.lock"):
             before = "poetry run "
             setups.append("poetry install")
-            caches.append("~/.cache/pypoetry")
         else:
             before, venv = ".venv/bin/", True
             wants = [f"-r {n}" for n in ("requirements.txt", "requirements-dev.txt") if text(n)]
@@ -220,7 +218,6 @@ def ecosystem(root):
             tools = [t for t in ("pytest", "ruff") if t in project + needs or (t == "pytest" and (root / "tests").is_dir())]
             setups.append("python3 -m venv .venv && echo .venv >> .git/info/exclude && .venv/bin/pip install -q "
                           + " ".join(wants + tools))
-            caches.append("~/.cache/pip")
         if "pytest" in project + needs or (root / "pytest.ini").is_file() or list(root.glob("tests/test_*.py")):
             checks.append(("test", before + "pytest -q"))
         if "ruff" in project + needs or (root / "ruff.toml").is_file():
@@ -235,7 +232,6 @@ def ecosystem(root):
         setups.append({"npm": "npm ci" if text("package-lock.json") else "npm install",
                        "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --frozen-lockfile"}[tool])
         hosts.append("registry.yarnpkg.com" if tool == "yarn" else "registry.npmjs.org")
-        caches.append({"npm": "~/.npm", "pnpm": "~/.cache/pnpm", "yarn": "~/.cache/yarn"}[tool])
         checks += [(kind, f"{tool} run {name}") for name, kind in
                    (("test", "test"), ("lint", "lint"), ("typecheck", "types"), ("build", "build"))
                    if name in scripts and "no test specified" not in scripts[name]]
@@ -244,20 +240,18 @@ def ecosystem(root):
         checks.append(("test", "cargo test"))
         setups.append("cargo fetch")
         hosts += ["index.crates.io", "static.crates.io"]
-        caches += ["~/.cargo/registry", "~/.cargo/git"]
     if text("go.mod"):
         sources.append("go.mod")
         checks += [("test", "go test ./..."), ("lint", "go vet ./...")]
         setups.append("go mod download")
         hosts += ["proxy.golang.org", "sum.golang.org"]
-        caches += ["~/go/pkg/mod", "~/.cache/go-build"]
     if not checks:
         for name in ("test", "check"):
             if re.search(rf"(?m)^{name}:", text("Makefile")):
                 checks.append(("test", f"make {name}"))
                 sources.append("the Makefile")
                 break
-    return {"checks": checks, "setup": " && ".join(setups), "hosts": hosts, "caches": caches, "reads": reads,
+    return {"checks": checks, "setup": " && ".join(setups), "hosts": hosts, "reads": reads,
             "venv": venv, "source": " and ".join(sources)}
 
 
@@ -429,7 +423,7 @@ class Setup:
                          "the commands that must pass. The proposed check sees only spaces at the end of a line."})
             notes.append("No test command was found: the agents check only spaces until you name one in `[checks]`.")
         sources["environment.setup"] = eco["source"] or "nothing to build"
-        reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["caches"] + eco["reads"]
+        reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["reads"]
         for command in [*checks.values(), eco["setup"]]:
             where = tool_in_home(first_word(command))
             if where and not P.opens_tools(os.path.dirname(where)):
@@ -450,13 +444,13 @@ class Setup:
             me = json.loads(run("gh", "api", "user").stdout or "{}").get("login")
             people = [me] if me else []
             sources["trust.people"] = "you: the owner is an organization"
-        sources.update({"sandbox": "the home folder is hidden; the package caches are open", "timezone": "this computer",
+        sources.update({"sandbox": "the home folder is hidden", "timezone": "this computer",
                         "schedules": "pulsar's defaults", "protect.paths": "the CI and the files that set the checks"})
         answers = {
             "checks": checks,
             "environment": {"setup": eco["setup"], "setup_roles": ["code", "review"]},
             "sandbox": {"allowed_domains": list(dict.fromkeys(["github.com", "api.github.com"] + eco["hosts"])),
-                        "deny_read": ["~"], "allow_read": reads, "allow_write": eco["caches"]},
+                        "deny_read": ["~"], "allow_read": reads, "allow_write": []},
             "protect": {"paths": ([".github/workflows/"] if (self.root / ".github/workflows").is_dir() else [])
                         + [p for p in PROTECT if (self.root / p).is_file()]},
             "review": {"scope": "agents"},

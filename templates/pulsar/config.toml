@@ -34,10 +34,11 @@ wait_minutes = 45
 bash_sandbox = true
 allowed_domains = ["github.com", "api.github.com"]
 # Optional filesystem limits, in Claude Code's sandbox path syntax. Typical for a public
-# repository: hide the home folder and open only the package cache.
+# repository: hide the home folder. The package caches of uv, pip, poetry, npm, pnpm, yarn, Go
+# and Cargo need nothing here: each session has its own, and never writes in yours.
 # deny_read = ["~"]
-# allow_read = ["~/.cache/uv", "~/.gitconfig"]
-# allow_write = ["~/.cache/uv"]
+# allow_read = ["~/.gitconfig"]
+# allow_write = []
 # Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
 # other projects run what is in it. Point such a tool at a folder in the working copy.
 # `pulsar setup` writes the date when the checks passed in the sandbox. While it is empty, no agent starts.

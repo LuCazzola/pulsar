@@ -48,8 +48,10 @@ def same(runner, other):
     return bool(mine) and mine == digest(root_of(other))
 
 
-def install(root, installed):
-    """Make `installed` the runner of `root`, in one step. Returns False when it was already."""
+def install(root, installed, before=None):
+    """Make `installed` the runner of `root`, in one step. Returns False when it was already. A runner
+    of one file, from before 0.2, stays beside the new one for the sessions that it started; `before`
+    is that file when `installed` is not it any more."""
     root, installed = Path(root), Path(installed)
     wanted = digest(root)
     if not wanted or not (root / "pulsar_core/__init__.py").is_file():
@@ -83,6 +85,9 @@ def install(root, installed):
                     raise
         finally:
             shutil.rmtree(part, ignore_errors=True)
+    before = before or (installed if installed.is_file() and not installed.is_symlink() else None)
+    if before:
+        shutil.copyfile(before, place / "bin/before-0.2")
     link = versions / f".link-{os.getpid()}"
     link.unlink(missing_ok=True)
     link.symlink_to(os.path.relpath(place / "bin/pulsar", installed.parent))

@@ -556,13 +556,12 @@ def broke_in(routine):
         base = core.base_clone(repo, url)
         branch, app = core.default_branch(base), core.app_identity(repo)["login"].lower()
         known = json.loads(note.read_text()) if note.exists() else {}
-        new, page = [], 1
-        while True:
+        new = []
+        for page in range(1, 11):
             got = core.gh(base, f"repos/{owner}/{name}/activity?ref=refs/heads/{branch}&per_page=100&page={page}") or []
             new += got
             if len(got) < 100 or not known or any(entry["id"] <= known["id"] for entry in got):
                 break
-            page += 1
         core.write_whole(note, json.dumps({"id": max([entry["id"] for entry in new], default=known.get("id", 0))}))
     except (core.AppError, *FAULTS) as error:
         return "", f"it is not known who changed the default branch: {(str(error).splitlines() or ['no answer'])[0][:160]}"

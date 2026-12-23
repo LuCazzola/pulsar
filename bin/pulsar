@@ -92,6 +92,21 @@ def die(message):
 ROOT = Path(__file__).resolve().parents[1]  # holds this version alone: an update makes another folder
 
 
+def started_with():
+    """Go on as the runner that this session started with: an update in the middle of a run must not
+    change what the session was told. The hooks of a session name its folder, its commands have the note.
+    A runner before 0.2 wrote no name in it: `package.install` keeps that one file beside this one."""
+    guard = sys.argv[1:2] in (["session-guard"], ["login-guard"]) and len(sys.argv) > 2
+    note = Path(sys.argv[2]).parent / "session.json" if guard else Path(os.environ.get("PULSAR_SESSION") or os.devnull)
+    me = Path(__file__).resolve()
+    try:
+        first = Path(json.loads(note.read_text()).get("runner") or me.with_name("before-0.2"))
+    except (OSError, ValueError, AttributeError):
+        return
+    if first != me and first.is_file():
+        os.execv(sys.executable, [sys.executable, str(first), *sys.argv[1:]])
+
+
 def complete():
     """The `pulsar install` of a version before 0.2 copies this file alone. The plugin's copy that it
     took the file from has the package too: install that whole one, and start again as it."""
@@ -105,11 +120,14 @@ def complete():
             if (copy.parents[1] / "pulsar_core/package.py").is_file() and copy.read_bytes() == me.read_bytes():
                 sys.path.insert(0, str(copy.resolve().parents[1]))
                 from pulsar_core import package
-                package.install(copy.resolve().parents[1], INSTALLED)
+                older = [p for p in copy.parents[2].glob("*/bin/pulsar") if not (p.parents[1] / "pulsar_core").exists()]
+                package.install(copy.resolve().parents[1], INSTALLED, max(older, key=lambda p: p.stat().st_mtime, default=None))
                 os.execv(sys.executable, [sys.executable, str(INSTALLED), *sys.argv[1:]])
     die(f"{me} is only a part of the runner {VERSION}: run `pulsar install` from the plugin's bin folder")
 
 
+if __name__ == "__main__":
+    started_with()
 if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
@@ -518,37 +536,51 @@ def reviewed(every, sha, policy):
 
 
 def unvouched(base, target, head):
-    """The first commit from the default branch to `head` that nobody approved, or "". Two kinds are
-    approved: the merge of a pull request into `target` that the reviewer approved, and a merge of the
-    default branch that holds what git itself makes of it, and nothing more."""
+    """Why the owner's word is needed before `head` of `target` merges into the default branch, or "".
+    It is not when no protected file differs and each commit of `target` since then is one of three:
+    the merge of a pull request that the reviewer approved, a merge of the default branch that holds what
+    git itself makes of it, or the owner's own push. GitHub's record says who pushed, never the author line."""
     theirs, policy = f"origin/{default_branch(base)}", policy_of(base)
+    if not policy["app"]:
+        return "the agents have no app, so GitHub cannot tell their work from yours"
     every = lambda path: gh_all(base, "repos/{owner}/{repo}" + path)  # noqa: E731
+    changed = git_try(base, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", f"{theirs}...{head}")
+    listed = git_try(base, "rev-list", "--first-parent", f"{theirs}..{head}")
+    if changed.returncode or listed.returncode:
+        return "this computer does not have its last commit yet"
+    config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+    rules = guard_lists(read_at_default(base, ".skills/pulsar/hooks/guard.py") or "", config)
+    touched = [f for f in changed.stdout.split("\0") if f and any(path_matches(f, r) for r in rules)]
+    if touched:
+        return f"it changes the protected file {touched[0]}"
     pulls = {p["merge_commit_sha"]: p for p in every(f"/pulls?state=closed&base={target}") if p.get("merged_at")}
-    listed = git_try(base, "rev-list", f"{theirs}..{head}")
-    if listed.returncode != 0:
-        return head
+    pushes = gh(base, f"repos/{{owner}}/{{repo}}/activity?ref=refs/heads/{target}&activity_type=push&actor={policy['owner']['login']}&per_page=100") or []
+    pushed = {sha for e in pushes if standing(e.get("actor"), policy) == "owner"
+              for sha in git_try(base, "rev-list", "--first-parent", f"{e['before']}..{e['after']}").stdout.split()}
     for sha in listed.stdout.split():
         ours, *brought = git_try(base, "rev-parse", f"{sha}^@").stdout.split() or [""]
         if len(brought) == 1 and git_try(base, "merge-base", "--is-ancestor", brought[0], theirs).returncode == 0:
             made = git_try(base, "merge-tree", "--write-tree", ours, brought[0])
             if made.returncode == 0 and made.stdout.strip() == git_try(base, "rev-parse", f"{sha}^{{tree}}").stdout.strip():
                 continue
-        if sha not in pulls or not reviewed(every, pulls[sha]["head"]["sha"], policy):
-            return sha
+        by = pulls.get(sha)
+        if sha not in pushed and not (by and pull_kind(by, policy) == "agent" and reviewed(every, by["head"]["sha"], policy)):
+            return f"the reviewer did not approve commit {sha[:7]}"
     return ""
 
 
 def vouch(base, pull):
     """Post `pulsar/review` on the head of the agents' collected work when each part of it is approved
-    already, so the owner only presses Merge. Returns the commit that stops it, or ""."""
+    already and no check failed, so the owner only presses Merge. Returns why not, or ""."""
     sha = pull["head"]["sha"]
-    if review_of(base, sha)[0]:
+    review, checks = review_of(base, sha)
+    if review == "success":
         return ""
-    found = unvouched(base, pull["head"]["ref"], sha)
-    if not found:
+    why = "the review refused it" if review == "failure" else f"its checks: {checks}" if checks in ("failure", "pending") else unvouched(base, pull["head"]["ref"], sha)
+    if not why:
         gh(base, f"repos/{{owner}}/{{repo}}/statuses/{sha}", "POST",
            {"state": "success", "context": REVIEW, "description": "The reviewer approved each change in it"})
-    return found
+    return why
 
 
 def open_collection_pulls(repo):
@@ -571,8 +603,8 @@ def open_collection_pulls(repo):
                 "body": (f"The work the agents merged into `{target}` and that `{default}` does not have yet. "
                          "Pulsar's reviewer approved each change on its own pull request.\n\n"
                          "This pull request is yours. Merge it with a merge commit, so the two branches keep one history. "
-                         "It stays open and grows until you do. A commit in it that the reviewer did not approve "
-                         "needs your word first: `pulsar approve <this number>`.")}))
+                         "It stays open and grows until you do. The control page says when GitHub needs "
+                         "your approval first: `pulsar approve <this number>`.")}))
     except (RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit):
         pass  # the next pass tries again; a pass does not fail for it
 
@@ -1653,7 +1685,7 @@ def write_session(work, routine, config, tag, app, questions=()):
     people, named = trust_settings(config)
     note = Path(work).parent / SESSION_FILE
     note.write_text(json.dumps({
-        "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
+        "runner": str(Path(__file__).resolve()), "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
         "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
         "people": people, "app": app or named, "scope": review_scope(work, config), "labels": state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
@@ -1680,9 +1712,12 @@ def limits_of(config):
 
 
 def disk_problem(config):
-    """Why no session may start for the disk, or ""."""
-    folder = STATE if STATE.is_dir() else STATE.parent
-    free, floor = shutil.disk_usage(folder if folder.is_dir() else Path.home()).free / 1e9, limits_of(config)["free_gb"]
+    """Why no session may start for the disk, or "". The setups' package caches go first: they are made again."""
+    folder, floor = STATE if STATE.is_dir() else STATE.parent, limits_of(config)["free_gb"]
+    room = lambda: shutil.disk_usage(folder if folder.is_dir() else Path.home()).free / 1e9  # noqa: E731
+    if room() < floor:
+        shutil.rmtree(STATE / "caches", ignore_errors=True)
+    free = room()
     return "" if free >= floor else (f"the disk has {free:.1f} GB free, and `[limits] free_gb` is {floor:g}: make room, "
                                      f"such as old working copies in {STATE / 'runs'}")
 
@@ -2058,13 +2093,28 @@ def record_stop(routine, problems, outcome):
         "summary": "\n".join(problems), "sessions": [], "cost_usd": 0}, indent=2) + "\n")
 
 
-def run_setup(config, work, env, log):
+# The package caches: the variable that moves each one, and where the owner's own builds keep it.
+CACHES = {"UV_CACHE_DIR": "~/.cache/uv", "PIP_CACHE_DIR": "~/.cache/pip", "POETRY_CACHE_DIR": "~/.cache/pypoetry",
+          "npm_config_cache": "~/.npm", "npm_config_cache_dir": "~/.cache/pnpm", "npm_config_store_dir": "~/.local/share/pnpm/store",
+          "YARN_CACHE_FOLDER": "~/.cache/yarn", "GOMODCACHE": "~/go/pkg/mod", "GOCACHE": "~/.cache/go-build", "CARGO_HOME": "~/.cargo"}
+
+
+def caches_in(folder):
+    """The environment that keeps every package cache in `folder`. A session has one of its own, gone when
+    it ends: what it writes there reaches no build of the owner, no other session and no setup. The
+    setup runs outside the sandbox, so its cache is one that no session can write."""
+    return {**{name: str(folder / name) for name in CACHES}, "POETRY_VIRTUALENVS_IN_PROJECT": "true", "GOFLAGS": "-modcacherw"}
+
+
+def run_setup(config, work, env, log, repo):
     """Run `[environment] setup` in the working copy when this role needs it. False when it failed."""
     environment = config.get("environment", {})
     setup = environment.get("setup")
     # A session that only plans reads the code and does not need it built.
     if not setup or env["PULSAR_CAN"] not in environment.get("setup_roles", ["code", "review"]):
         return True
+    # A hard link would let the session change the cached file through its environment.
+    env = {**env, **caches_in(STATE / "caches" / repo), "UV_LINK_MODE": "copy", "npm_config_package_import_method": "copy"}
     result = subprocess.run(setup, shell=True, cwd=work, env=env, capture_output=True, text=True)
     log.write_text(result.stdout + result.stderr)
     return result.returncode == 0
@@ -2243,16 +2293,19 @@ def cmd_login_guard(args):
 
 def session_policy(config, work, agent):
     """What an agent session may reach, from `[sandbox]`. The connector makes its settings from it."""
-    sandbox = config.get("sandbox", {})
+    sandbox, cache = config.get("sandbox", {}), str(work.parent / "cache")
+    owners = [Path(p).expanduser() for p in CACHES.values()]  # a config from before 0.2 opens them to every session
+    opened = [p for p in sandbox.get("allow_write", []) if not any(Path(p).expanduser().is_relative_to(o) for o in owners)]
     # Inside the runner's state, the session's own working copy and login stay readable, and so do
     # the runner itself (`pulsar issue`) and the note of who is trusted.
-    own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(work.parent / "answers"), str(ME.parent)]
+    own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(work.parent / "answers"), cache, str(ME.parent)]
     if ME != INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
         own.append(str(ROOT / "pulsar_core"))
     return connectors.Policy(
-        sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=sandbox.get("allow_write", []),
+        sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=opened + [cache],
         deny_read=list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths())),
-        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)), deny_write=guarded_paths(work, config) + [str(work / ".git/commondir")],
+        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)),
+        deny_write=guarded_paths(work, config) + [str(work / ".git/commondir")] + [str(o) for o in owners if o.exists()],
         private=[f"{SECRETS}/", f"{STATE}/repos/", "~/.config/gh/", "~/.git-credentials", "~/.ssh/"], guards=session_guards(work, agent))
 
 
@@ -2363,6 +2416,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     work = Path(resume["work"]) if resume else run_dir / "work"
 
     def finish(outcome, **extra):
+        shutil.rmtree(work.parent / "cache", ignore_errors=True)
         meta.update(session_did(routine, work, by))
         meta.update(outcome=outcome, ended=dt.datetime.now().isoformat(timespec="seconds"), **extra)
         if outcome in ("error", "timeout", "cut") and work.is_dir() and not extra.pop("lost", False):
@@ -2415,8 +2469,9 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
 
     if disk_problem(config):
         return finish("preflight-failed", summary=disk_problem(config))
-    if not resume and not run_setup(config, work, env, run_dir / "setup.log"):
+    if not resume and not run_setup(config, work, env, run_dir / "setup.log", routine["repo"]):
         return finish("setup-failed")
+    env.update(caches_in(work.parent / "cache"))
 
     policy = session_policy(config, work, agent_program)
     if has_app(routine["repo"]):
@@ -4648,9 +4703,10 @@ def cmd_verify(args):
         env = session_env({"repo": repo, "can": "code", "agent": "verify", "harness": agent.id})
         # Nobody knows yet how long the checks take: give each one an hour before it is stopped.
         minutes = command_minutes(config, at_least=60)
-        if not run_setup(config, work, env, folder / "setup.log"):
+        if not run_setup(config, work, env, folder / "setup.log", repo):
             print(f"FAIL  setup: {config['environment']['setup']}\n" + (folder / "setup.log").read_text()[-1500:])
             sys.exit(1)
+        env.update(caches_in(folder / "cache"))
         write_session(work, {"id": "verify"}, config, "verify", "")
         listed = "\n".join(f"{n}. {c}" for n, c in enumerate(commands, 1))
         prompt = (f"Run each command below with {agent.shell_tool}, one at a time, in the foreground, with that tool's "

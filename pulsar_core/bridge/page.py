@@ -66,12 +66,25 @@ def runs_mark(repo):
     return digest(marks)
 
 
+def answered_there(repo, known):
+    """Whether a pull request that waits for the person's merge changed on GitHub: one call for each."""
+    try:
+        for ask in [a for a in known["asks"] if a["kind"] == "merge"]:
+            pull = core.gh(core.STATE / "repos" / repo / "base", f"repos/{{owner}}/{{repo}}/pulls/{ask['id'].removeprefix('merge-')}")
+            if pull["state"] != "open" or pull["head"]["sha"] != ask["head"]:
+                return True
+    except FAULTS:
+        pass  # the next look asks again
+    return False
+
+
 def github_part(repo, url, again=False):
     """GitHub's part of the state, read again when something changed or it is old. What cannot be
     read now is as it was, and `troubles` says so."""
     path, note = state.folder(repo) / "github.json", state.folder(repo) / "github.note"
     known, mark = state.load(note, {}), runs_mark(repo)
-    due = again or not path.exists() or known.get("runs") != mark or time.time() - known.get("at", 0) > ALIVE_SECONDS
+    due = again or not path.exists() or known.get("runs") != mark or time.time() - known.get("at", 0) > ALIVE_SECONDS \
+        or answered_there(repo, state.load(path, state.EMPTY))
     if due and (again or time.time() - known.get("failed", 0) > AGAIN_SECONDS):
         try:
             state.save(path, state.read_github(repo, url))

@@ -529,7 +529,7 @@ class Merge(Bridge):
         self.assertTrue(all(o["effect"] for o in ask["options"]))
         self.assertNotIn("pulsar approve", " ".join(ask["context"]))
         ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}})
-        self.assertIn(f"did not approve commit {SHA[:7]}", " ".join(ask["context"]), "GitHub refuses the merge without it")
+        self.assertIn("GitHub asks for your approval first, because this computer does not have its last commit", " ".join(ask["context"]))
         self.assertIn("`pulsar approve 20`", " ".join(ask["context"]))
         self.assertEqual(self.calls(f"POST {R}/statuses"), [])
         self.patch(self.pulsar, "unvouched", lambda *_: "")
@@ -566,7 +566,10 @@ class Merge(Bridge):
     def test_a_merge_on_github_is_told(self):
         self.asked()
         self.world(**{f"{R}/pulls": [dict(self.PULL, state="closed", merged_at="2026-12-22T09:00:00Z", title="Agents' work")]})
-        self.look(force=True)
+        self.look()
+        self.assertIn("merge-20", [a["id"] for a in self.state()["asks"]], "GitHub does not answer about it")
+        self.serve(dict(self.data, **{f"{R}/pulls/20": dict(self.PULL, state="closed")}))
+        self.look()  # the next look, not the next full reading
         state = self.state()
         self.assertNotIn("merge-20", [a["id"] for a in state["asks"]])
         self.assertIn((20, "2026-12-22T09:00:00Z"), [(m["number"], m["when"]) for m in state["merged"]])
