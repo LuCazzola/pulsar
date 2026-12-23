@@ -3743,9 +3743,6 @@ def pull_state(checkout, p, policy):
     return pull
 
 
-RUNS_SHOWN = 12  # the runs of each constellation, and of the repository, that reach the page
-
-
 def next_start(routine):
     """When the routine's timer fires next, as the system says it; "" without a timer."""
     return connectors.timer().next_start(routine["id"]) if routine.get("schedule") and routine.get("enabled", True) else ""
