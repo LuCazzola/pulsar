@@ -211,7 +211,7 @@ class Session(Two):
         said = self.done("issues")
         self.assertIn("Issue 7", said)
         self.assertNotIn("Issue 5", said)
-        self.assertIn("another computer works on them: #5", said)
+        self.assertIn("another agent works on them: #5", said)
         said = self.done("pulls")
         self.assertRegex(said, r"#9 +NOT YOURS to review, another computer reviews it now")
         self.assertRegex(said, r"#10 +an agent's")

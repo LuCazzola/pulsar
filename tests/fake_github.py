@@ -250,6 +250,8 @@ class Handler(BaseHTTPRequestHandler):
             if auth.startswith("ghs-write") or known.get("loose"):
                 return self.answer(422, {"message": "No commit found for SHA"})
             return self.answer(403, {"message": "Resource not accessible by integration"})
+        if known and auth and self.command == "GET" and re.search(r"/(pulls|statuses|activity)$", plain):  # none that a test named
+            return self.answer(200, [])
         if path.startswith("/repos/") and auth.startswith("ghs-"):
             return self.answer(200, {"full_name": path.removeprefix("/repos/")})
         return self.answer(404, {"message": "Not Found"})

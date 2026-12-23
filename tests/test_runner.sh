@@ -50,7 +50,7 @@ printf 'description = "Write a report."\nagents = ["reporter"]\nschedule = "*-*-
 printf -- '---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite the report in .pulsar-run/report.md.\n' > .skills/pulsar/agents/reporter.md
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
-sed -i 's|^setup = .*|setup = "mkdir -p .pulsar-run; echo built >> .git/setup-ran"|; s|^deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
+sed -i 's|^setup = .*|setup = "mkdir -p .pulsar-run; echo built >> .pulsar-run/setup-ran"|; s|^deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
 # `pulsar setup` leaves this note when all its gates pass (tests/test_setup.py); without it, no first timer.
@@ -99,14 +99,14 @@ ok "the working copy borrows no objects" '[ ! -s "$(cat "$TMP/cwd")/.git/objects
 ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PULSAR_CONFIG\", \"$PULSAR_HOME\", " "$TMP/args"'
 ok "the sandbox cannot write the guarded files" 'grep -q "\"denyWrite\": \[\"$(cat "$TMP/cwd")/.skills/pulsar/RULES.md\"" "$TMP/args" && grep -q "$(cat "$TMP/cwd")/.skills/pulsar/hooks\"" "$TMP/args" && ! grep -q "denyWrite.*\.githooks" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
-ok "code session runs the setup"    '[ -s "$(cat "$TMP/cwd")/.git/setup-ran" ]'
+ok "code session runs the setup"    '[ -s "$(cat "$TMP/cwd")/.pulsar-run/setup-ran" ]'
 ok "a shell command may run 10 minutes when nobody measured the checks" '[ "$(cat "$TMP/bashmax")" = 600000 ] && ! grep -q "full checks take about" "$TMP/args"'
 sed -i 's/^check_minutes = 0/check_minutes = 30/' .skills/pulsar/config.toml && commit -qam slow && git push -q origin main
 $R run demo-builder >/dev/null 2>&1
 ok "slow checks get a longer shell timeout, and the session is told" '[ "$(cat "$TMP/bashmax")" = 2700000 ] && grep -q "The full checks take about 30 minutes, and a shell command may run 45 minutes" "$TMP/args"'
 sed -i 's/^check_minutes = 30/check_minutes = 0/' .skills/pulsar/config.toml && commit -qam fast && git push -q origin main
 $R run demo-planner >/dev/null 2>&1
-ok "plan session skips the setup"   '[ ! -e "$(cat "$TMP/cwd")/.git/setup-ran" ]'
+ok "plan session skips the setup"   '[ ! -e "$(cat "$TMP/cwd")/.pulsar-run/setup-ran" ]'
 $R run demo-builder >/dev/null 2>&1
 ok "API key is removed"             'grep -qx unset "$TMP/key"'
 ok "logs show the session id"       '$R logs demo-builder | grep -q "success .*session abc-123"'

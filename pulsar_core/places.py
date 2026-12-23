@@ -11,18 +11,27 @@ from .bridge import core
 # Closed also when the open folder lies above one. Other programs run what is in the first list outside
 # any sandbox, or it leads to them; the second holds logins and keys.
 TOOLS = ("~/.local/share/pulsar", "~/.config/pulsar", "~/.local/share/uv/tools", "~/.local/share/uv/credentials", "~/.local/bin", "~/bin", "/run", "/var/run")
-KEYS = ("~/.config/gh", "~/.git-credentials", "~/.ssh", "~/.aws", "~/.azure", "~/.gnupg", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc", "~/.pypirc",
-        "~/.config/gcloud", "~/.config/rclone", "~/.config/containers", "~/.password-store", "~/.local/share/keyrings", "~/.mozilla",
-        "~/.config/google-chrome", "~/.config/chromium", "~/Library/Keychains")
-# What a login, a shell or the desktop starts by itself.
+KEYS = ("~/.config/gh", "~/.git-credentials", "~/.ssh", "~/.aws", "~/.azure", "~/.gnupg", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc", "~/.yarnrc.yml", "~/.pypirc",
+        "~/.pgpass", "~/.my.cnf", "~/.vault-token", "~/.terraform.d", "~/.config/gcloud", "~/.config/rclone", "~/.config/containers", "~/.config/op", "~/.config/Bitwarden CLI",
+        "~/.config/hub", "~/.config/glab-cli", "~/.config/doctl", "~/.config/heroku", "~/.fly", "~/.config/sops", "~/.config/age", "~/.config/pypoetry", "~/.config/pip", "~/.pip",
+        "~/.password-store", "~/.local/share/keyrings", "~/.local/share/kwalletd", "~/.pki", "~/.mozilla", "~/.thunderbird", "~/.config/google-chrome", "~/.config/chromium",
+        "~/.config/BraveSoftware", "~/.config/microsoft-edge", "~/.config/vivaldi", "~/.var/app", "~/snap", "~/.codex", "~/.gemini", "~/.config/github-copilot",
+        "~/.bash_history", "~/.zsh_history", "~/.python_history", "~/Library/Keychains", "~/Library/Application Support")
+# What a login, a shell, the desktop, an editor or a terminal starts by itself.
 STARTS = ("~/.bashrc", "~/.bash_profile", "~/.bash_login", "~/.bash_logout", "~/.bash_aliases", "~/.profile", "~/.zshrc", "~/.zshenv",
-          "~/.zprofile", "~/.zlogin", "~/.zlogout", "~/.pam_environment", "~/.xprofile", "~/.xsession", "~/.xsessionrc", "~/.xinitrc",
-          "~/.config/fish", "~/.config/autostart", "~/.config/environment.d", "~/Library/LaunchAgents")
+          "~/.zprofile", "~/.zlogin", "~/.zlogout", "~/.pam_environment", "~/.xprofile", "~/.xsession", "~/.xsessionrc", "~/.xinitrc", "~/.inputrc",
+          "~/.config/fish", "~/.config/autostart", "~/.config/environment.d", "~/.config/nvim", "~/.config/Code", "~/.config/Cursor", "~/.config/VSCodium",
+          "~/.config/zsh", "~/.config/tmux", "~/.config/direnv", "~/.local/share/applications", "~/.local/share/nvim", "~/.local/share/dbus-1",
+          "~/.vim", "~/.vimrc", "~/.tmux", "~/.tmux.conf", "~/.ipython", "~/.jupyter", "~/.emacs", "~/.emacs.d", "~/.vscode", "~/.vscode-server", "~/.cursor",
+          "~/.oh-my-zsh", "~/.oh-my-bash", "~/.gdbinit", "~/Library/LaunchAgents")
 # These lie in a folder that is good to read, so such a folder is closed only while the file is there.
-KEY_FILES = ("~/.config/git/credentials", "~/.cargo/credentials", "~/.cargo/credentials.toml")
+KEY_FILES = ("~/.config/git/credentials", "~/.cargo/credentials", "~/.cargo/credentials.toml", "~/.cache/huggingface/token", "~/.cache/huggingface/stored_tokens",
+             "~/.huggingface/token")
 # Good to read. Who can write there chooses what the person's own commands run.
 READ_ONLY = ("~/.gitconfig", "~/.config/git", "~/.local/lib", "~/.local/share/uv", "~/.cargo/bin", "~/.nvm", "~/.pyenv", "~/.rustup", "~/.volta",
-             "~/.bun", "~/.deno", "~/miniconda3", "~/anaconda3", "~/go/bin")
+             "~/.bun", "~/.deno", "~/.asdf", "~/.fnm", "~/.local/share/fnm", "~/.local/share/mise", "~/.config/mise", "~/.sdkman", "~/.rbenv", "~/.rvm",
+             "~/.juliaup", "~/.ghcup", "~/.elan", "~/.opam", "~/miniconda3", "~/anaconda3", "~/miniforge3", "~/mambaforge", "~/micromamba", "~/go/bin")
+REPOSITORY_DEPTH, FOLDERS_MOST = 4, 20_000  # how far a folder is searched for a git repository
 
 
 def forms(path):
@@ -37,6 +46,20 @@ def within(inner, outer):
 
 def touches(path, places):
     return any(within(path, place) or within(place, path) for place in places)
+
+
+def repository_below(folder):
+    """A git repository in a folder, "" without one. It looks a few levels deep: a data folder can be large."""
+    seen = 0
+    for at, inner, files in os.walk(folder):
+        seen += 1
+        if ".git" in inner or ".git" in files:
+            return at
+        if seen > FOLDERS_MOST:
+            break
+        if len(Path(at).relative_to(folder).parts) >= REPOSITORY_DEPTH:
+            inner[:] = []
+    return ""
 
 
 def problem(path, write=False):
@@ -58,6 +81,9 @@ def problem(path, write=False):
     full = Path(os.path.realpath(os.path.expanduser(path)))
     if write and any(p.name == ".git" or (p / ".git").exists() and p == full for p in (full, *full.parents)):
         return "opens a git repository: what is written there runs with your next git command. Open the one folder in it that holds the data"
+    # The package caches hold repositories too, and no session gets the person's own (`session_policy`).
+    if write and not any(within(path, c) for c in core.CACHES.values()) and (found := repository_below(full)):
+        return f"holds the git repository {found}: what is written there runs with your next git command. Open a folder that holds data alone"
     return ""
 
 
@@ -71,3 +97,8 @@ def problems(sandbox):
             continue
         out += [f"sandbox.{key}: {path} {why}" for path in places if (why := problem(path, key == "allow_write"))]
     return out
+
+
+def keys():
+    """Every place of a login or a key, for the setup command, which sees what `allow_read` opens."""
+    return (*KEYS, *KEY_FILES, *core.hidden_paths(), "~/.local/share/uv/credentials", *(str(f) for a in core.connectors.AGENTS.values() for f in (*a.login_files(), *a.private_folders())))

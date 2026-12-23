@@ -24,7 +24,7 @@ FAULTS = (No, core.AppError, core.ConnectorError, RuntimeError, OSError, ValueEr
 
 
 class Taken(No):
-    """Another computer has it."""
+    """Another agent has it, here or on another computer."""
 
 
 def this_computer(name=""):
@@ -79,8 +79,14 @@ class Locks:
     def held(self, hands):
         """{name: the computer} of what others work on now."""
         with box() as folder:
-            return {n: k["computer"] or "another computer" for n, k in listed(self.repo, hands, folder).items()
+            return {n: self.whose(k) for n, k in listed(self.repo, hands, folder).items()
                     if k["owner"] != self.owner and k["age"] < LEASE_SECONDS}
+
+    def whose(self, lock):
+        """Who holds a lock, in words."""
+        if lock["owner"].split("/")[0] == self.computer["id"]:
+            return f"another agent of this computer ({core.slug(lock['owner'].split('/', 1)[-1])[:60]})"
+        return "another computer" + (f" ({lock['computer']})" if lock["computer"] else "")
 
     def take(self, name, hands):
         """Take a lock or give a new sign of it. Raises No when it is another's, or was lost meanwhile."""
@@ -89,13 +95,13 @@ class Locks:
             ours = found and found["owner"] == self.owner
             if name in self.lost or name in self.mine and not ours:
                 self.lose(name)
-                raise Taken(f"{said_of(name)} went to another computer, because this one gave no sign for a while. Leave it, and take the next one")
+                raise Taken(f"{said_of(name)} went to another agent, because this one gave no sign for a while. Leave it, and take the next one")
             if found and not ours and found["age"] < LEASE_SECONDS:
-                raise Taken(f"{said_of(name)} is taken by another computer{f' ({c})' if (c := found['computer']) else ''}. Take the next one")
+                raise Taken(f"{said_of(name)} is taken by {self.whose(found)}. Take the next one")
             try:
                 self.sign(name, found["sha"] if found else "", hands, folder)
             except Moved:
-                raise Taken(f"{said_of(name)} is taken by another computer at this moment. Take the next one") from None
+                raise Taken(f"{said_of(name)} is taken by another agent at this moment. Take the next one") from None
 
     def sign(self, name, old, hands, folder):
         """The one change of a lock: from the value `old` ("": there is none) to a new sign of ours."""

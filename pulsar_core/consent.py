@@ -4,10 +4,11 @@ Everybody who can merge changes those files, and a run reads them from the defau
 to them in `pulsar setup`. So each computer keeps what was accepted, and nothing starts on other settings,
 with one exception: GitHub's own record says that the account of this computer's `gh` login pushed or
 merged each change of them since. That is the person's yes, and a line tells what changed."""
-import difflib
 import hashlib
 import json
+import os
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -32,8 +33,41 @@ def kept_file(repo):
 
 
 def files():
-    """The files that count whole: the guard, and what names programs that run outside the sandbox."""
+    """The files that count whole: what names programs that run outside the sandbox."""
     return [GUARD, *(f for agent in core.connectors.AGENTS.values() for f in agent.started_files)]
+
+
+def folders():
+    """The folders that count whole. A program in one runs outside the sandbox, a file beside it can stand in for
+    a part that it imports, and an instruction file can name a program too."""
+    return [str(Path(GUARD).parent), *(f for agent in core.connectors.AGENTS.values() for f in agent.started_folders)]
+
+
+def started(folder, ref):
+    """The scripts of the repository that the coding agents start by themselves (hooks), as {name: hash}: each with
+    the whole folder it lies in."""
+    found = {}
+    with tempfile.TemporaryDirectory(prefix="pulsar-consent-") as made:
+        for place in (*files(), *folders()):
+            for entry in filter(None, git(folder, "ls-tree", "-r", "-z", ref, "--", place).stdout.split("\0")):
+                about, path = entry.split("\t", 1)
+                if about.split()[0] in ("100644", "100755"):  # never a link
+                    to = Path(made) / path
+                    to.parent.mkdir(parents=True, exist_ok=True)
+                    to.write_text(show(folder, ref, path) or "", errors="surrogateescape")
+        commands = [c for agent in core.connectors.AGENTS.values() for c in agent.started_commands(made)]
+    for word in dict.fromkeys(w for c in commands for w in core.words_of_command(c)):
+        path = os.path.normpath(word)
+        if path != "." and not path.startswith(("/", "~", "$", "..")) and (kind := hash_at(folder, ref, path)):
+            place = os.path.dirname(path) if git(folder, "cat-file", "-t", kind).stdout.strip() == "blob" else path
+            found[f"the folder {place}" if place else f"the file {path}"] = hash_at(folder, ref, place) if place else kind
+    return found
+
+
+def hash_at(folder, ref, path):
+    """Git's own hash of a file or a whole folder in a commit, "" when it is not there."""
+    done = git(folder, "rev-parse", "-q", "--verify", f"{ref}:{path}")
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def git(folder, *args):
@@ -59,14 +93,20 @@ def binding(folder, ref):
             table = whole.get(section, {})
             out.update({f"{section}.{key}": value for key, value in (table if isinstance(table, dict) else {"": table}).items()})
         out.pop("sandbox.verified", None)  # a date, and it proves nothing here
-        json.dumps(out)
+        out = json.loads(json.dumps(out, default=str))  # TOML has dates, and JSON has none
     except (ValueError, TypeError):
         out = {CONFIG: mark(text)}
+    named = {}
     for path in filter(lambda p: p.endswith(".md"), listed.stdout.split("\0")):
         meta, name = core.parse_agent(show(folder, ref, path) or "")[0], Path(path).stem
+        other = named.setdefault(core.slug(meta.get("name") or name), path)
+        if other != path:
+            raise Unknown(f"{other} and {path} are one agent to pulsar: rename one of them")
+        meta["can"] = meta.get("can") or "code"  # as a sync reads it: an agent without the line writes code
         out.update({f"agent {name}: {key}": meta[key] for key in ("name", "can", "harness") if meta.get(key)})
     out.update({f"the file {path}": mark(text) for path in files() if (text := show(folder, ref, path)) is not None})
-    return json.loads(json.dumps(out))
+    out.update({f"the folder {path}": found for path in folders() if (found := hash_at(folder, ref, path))})
+    return out | started(folder, ref)
 
 
 def config(folder, ref):
@@ -78,12 +118,19 @@ def mark(text):
     return hashlib.sha256(text.encode(errors="surrogateescape")).hexdigest()
 
 
+def whole(name):
+    """The path of a setting that is a file or a folder and counts by its hash, else ""."""
+    return name if name == CONFIG else name.split(" ", 2)[2] if name.startswith(("the file ", "the folder ")) else ""
+
+
 def differs(old, new):
     """One line for each setting that is not as it was."""
     def said(values, name):
         return "nothing" if name not in values else json.dumps(values[name])
-    return [f"{name} changed" if name.startswith("the file ") and name in old and name in new or name == CONFIG else f"{name}: {said(old, name)} -> {said(new, name)}"
-            for name in sorted({*old, *new}) if old.get(name) != new.get(name) or (name in old) != (name in new)]
+    names = [name for name in sorted({*old, *new}) if old.get(name) != new.get(name) or (name in old) != (name in new)]
+    files_too = [whole(name) for name in names if name.startswith("the file ")]
+    return [f"{name} {'changed' if name in old and name in new else 'is new' if name in new else 'is gone'}" if whole(name) else f"{name}: {said(old, name)} -> {said(new, name)}"
+            for name in names if not (name.startswith("the folder ") and any(f.startswith(whole(name) + "/") for f in files_too))]
 
 
 def head_of(base):
@@ -182,6 +229,31 @@ def lived_here(repo):
     return bool(isinstance(record, dict) and record.get("ready")) or any(r.get("constellation") for r in core.all_routines(repo))
 
 
+TEXT_LINES = 400  # of one file, on the first yes
+
+
+def texts(base, ref, paths):
+    """The lines of each file in `paths`, for a yes to something that has no text before it."""
+    out = []
+    for entry in filter(None, git(base, "ls-tree", "-r", "-z", ref, "--", *paths).stdout.split("\0")):
+        about, path = entry.split("\t", 1)
+        text = show(base, ref, path) or ""
+        if path == GUARD and not core.guard_changed(text, str(version_at(base, ref))):
+            out += ["", f"{path}: as pulsar ships it"]
+            continue
+        lines = [f"a link to {text}"] if about.startswith("120000") else ["another repository"] if about.startswith("160000") else text.splitlines()
+        out += ["", f"{path}:", *(f"    {line}" for line in lines[:TEXT_LINES])]
+        out += [f"    ... and {len(lines) - TEXT_LINES} more lines: git show {ref[:10]}:{path}"] if len(lines) > TEXT_LINES else []
+    return out
+
+
+def version_at(base, ref):
+    try:
+        return config(base, ref).get("version", "0")
+    except ValueError:
+        return "0"
+
+
 def shown(repo, base):
     """(commit, its settings, lines for the person): all that a yes would accept."""
     head = head_of(base)
@@ -191,16 +263,13 @@ def shown(repo, base):
     except Unknown:
         before = None
     if before is None:
-        return head, now, [f"{name}: {json.dumps(value)}" for name, value in now.items()]
-    lines = differs(before["settings"], now)
-    for path in files():
-        if before["settings"].get(f"the file {path}") == now.get(f"the file {path}"):
-            continue
-        try:
-            binding(base, before["commit"])
-            old = show(base, before["commit"], path) or ""
-        except Unknown:
-            old = ""
-        new = show(base, head, path) or ""
-        lines += ["", *difflib.unified_diff(old.splitlines(), new.splitlines(), f"{path}, accepted", f"{path}, now", lineterm="", n=1)]
+        lines = [f"{name}: {json.dumps(value)}" for name, value in now.items() if not whole(name)]
+        lines += texts(base, head, list(dict.fromkeys(whole(n) for n in now if whole(n))))
+    else:
+        old = before["settings"]
+        lines, paths = differs(old, now), [whole(n) for n in sorted({*old, *now}) if whole(n) and old.get(n) != now.get(n)]
+        if paths and git(base, "cat-file", "-e", f"{before['commit']}^{{commit}}").returncode == 0:
+            lines += ["", *git(base, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U1", before["commit"], head, "--", *dict.fromkeys(paths)).stdout.splitlines()]
+        elif paths:
+            lines += texts(base, head, list(dict.fromkeys(paths)))
     return head, now, ["".join(c if c.isprintable() or c == "\t" else "?" for c in line) for line in lines]

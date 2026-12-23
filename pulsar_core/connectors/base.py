@@ -110,6 +110,8 @@ class Agent:
     sandbox_tools = ()         # programs that its sandbox needs
     branch_prefixes = ()       # work branches that it names by itself
     started_files = ()         # files of a repository that name programs which it starts outside its sandbox
+    started_folders = ()       # folders that hold such files, whole
+    context_files = ()         # files, in the folder of a file that it reads and in each one above, whose text it takes by itself
 
     # what is here
     def state(self, account, env=None, sandbox=True):
@@ -224,6 +226,11 @@ class Agent:
         return ""
 
     # smaller things, with an answer for a coding agent that does not have them
+
+    def guard_note(self, read):
+        """What the person should know of a guard that works and has a newer form, or ""."""
+        return ""
+
     def sandbox_problem(self):
         """Why its sandbox cannot work on this computer, or ""."""
         return ""

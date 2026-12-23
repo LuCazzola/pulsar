@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -23,6 +24,7 @@ from .bridge.plain import cut
 
 ASKS, ANSWERS = "asks", "answers"  # in the session's scratch folder; beside the working copy, where a session cannot write
 WAIT_SECONDS = 240
+BEGUN_SECONDS = 7 * 86400  # after it, work of another agent that nobody merged and that no pull request has stops nobody
 DECISION_SECONDS = 600  # from the command that the guard saw to its request
 BUNDLE_BYTES = 300_000_000
 WORKFLOWS = ".github/workflows/"
@@ -69,18 +71,25 @@ def send(kind, bundle=None, **given):
 def exchange(beside, kind, bundle=None, wait=WAIT_SECONDS, **given):
     """(done, one text) of a request that is left for the runner beside `beside`."""
     name = str(uuid.uuid4())
-    folder = beside / "work" / core.SCRATCH / ASKS
-    # The session guard comes here too, outside the sandbox: a link would lead its writes elsewhere.
-    if any(p.is_symlink() for p in (folder, folder.parent)):
-        return False, f"`{core.SCRATCH}` is a link: remove it, and make the folder again"
-    folder.mkdir(parents=True, exist_ok=True)
     answer = beside / ANSWERS / f"{name}.json"
+    # The session guard comes here too, outside the sandbox, while programs of the session run: each folder
+    # is opened without following a link, and every write goes through that handle.
     try:
-        if bundle:
-            bundle(folder / f"{name}.bundle")
-        part = folder / f"{name}.part"
-        part.write_text(json.dumps(dict(given, do=kind)))
-        part.rename(folder / f"{name}.json")
+        at = os.open(beside / "work", os.O_RDONLY | os.O_DIRECTORY)
+        for part in (core.SCRATCH, ASKS):
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, dir_fd=at)
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            os.close(at)
+            at = inner
+    except OSError:
+        return False, f"`{core.SCRATCH}` is a link or no folder: remove it, and make the folder again"
+    try:
+        if bundle:  # only a session's own command brings one, and git runs in its sandbox
+            bundle(beside / "work" / core.SCRATCH / ASKS / f"{name}.bundle")
+        with os.fdopen(os.open(f"{name}.part", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=at), "w") as part:
+            part.write(json.dumps(dict(given, do=kind)))
+        os.rename(f"{name}.part", f"{name}.json", src_dir_fd=at, dst_dir_fd=at)
         end = time.monotonic() + wait
         while time.monotonic() < end:
             if answer.exists():
@@ -88,8 +97,10 @@ def exchange(beside, kind, bundle=None, wait=WAIT_SECONDS, **given):
                 return said["ok"], said["text"]
             time.sleep(0.1)
     finally:
-        for left in folder.glob(f"{name}.*"):
-            left.unlink(missing_ok=True)
+        for ending in ("bundle", "part", "json"):
+            with contextlib.suppress(OSError):
+                os.unlink(f"{name}.{ending}", dir_fd=at)
+        os.close(at)
     return False, ("the runner did not answer. Look at GitHub before you try again: it may be done")
 
 
@@ -189,10 +200,14 @@ class Hands:
         core.straight(folder, self.owner, self.name)
         for key in core.OWNERS_LOGIN:
             env.pop(key, None)
-        env["PULSAR_DESK_TOKEN"] = self.token
-        command = ["git", "-C", str(folder), "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=", "-c",
-                   'credential.helper=!f() { echo username=x-access-token; echo "password=$PULSAR_DESK_TOKEN"; }; f']
-        done = subprocess.run([*command, *args, url, spec], env=dict(env, GIT_TERMINAL_PROMPT="0", LC_ALL="C"), capture_output=True, text=True, timeout=WAIT_SECONDS / 2)
+        # By a file that only this user reads and that is gone after it: other programs of the user read the
+        # environment and the arguments of each program.
+        with tempfile.NamedTemporaryFile("w", prefix="login-", dir=private_folder()) as login:
+            login.write(f"username=x-access-token\npassword={self.token}\n")
+            login.flush()
+            command = ["git", "-C", str(folder), "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=", "-c",
+                       f"credential.helper=!f() {{ cat {shlex.quote(login.name)}; }}; f"]
+            done = subprocess.run([*command, *args, url, spec], env=dict(env, GIT_TERMINAL_PROMPT="0", LC_ALL="C"), capture_output=True, text=True, timeout=WAIT_SECONDS / 2)
         if check and done.returncode != 0:
             raise No(f"git {args[0]} failed: {core.last_line(done.stderr, 'no reason given')}")
         return done
@@ -206,6 +221,13 @@ class Hands:
                 raise Moved(f"`{ref.removeprefix('refs/heads/')}` changed on GitHub at the same moment. Run `git fetch origin`, look at it, then try again")
             said = [line.strip() for line in done.stderr.splitlines() if re.search(r"rejected|remote:|fatal:|error:", line)]
             raise (Declined if "[remote rejected]" in done.stderr else No)("GitHub refused the push: " + "; ".join(said[-3:] or ["no reason given"])[:400])
+
+
+def private_folder():
+    """In the runner's state, which no session reads with any tool."""
+    folder = core.STATE / "desk"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
 
 
 def git(folder, *args, check=True, data=None):
@@ -318,11 +340,12 @@ class Desk:
         sandbox, noted that very command. The code under review runs in the same sandbox as the reviewer's
         commands and can leave a request here too, so a request alone decides nothing."""
         with self.guard() as guard:
-            noted = guard.memory.pop("decision", None) or {}
+            noted, read = guard.memory.pop("decision", None) or {}, guard.memory.get("reading", {})
         if type(given["number"]) is not int or noted.get("act") != act or noted.get("number") != given["number"] \
                 or act == "verdict" and noted.get("approve") is not given["approve"] \
                 or not 0 <= time.time() - noted.get("at", 0) <= DECISION_SECONDS:
             raise No(f"nobody typed this decision. Write `pulsar {act} {given['number']} ...` as a command of its own, not in a script")
+        return read.get(str(given["number"]), "")
 
     def shut(self, base):
         """The branches that no request changes, whatever they are called."""
@@ -341,12 +364,15 @@ class Desk:
         """The files that a commit changes, and those of them that only a person changes. The rules come
         from the default branch. A file that is as it is on the default or the target branch is no change."""
         main = tip(folder, core.default_branch(base))
-        fork = git(folder, "merge-base", main, sha, check=False)
+        fork = git(folder, "merge-base", "--all", main, sha, check=False)
         if fork.returncode != 0:
             raise No("this branch has no commit in common with the default branch. Start it from your target branch")
-        starts = filter(None, [fork.stdout.strip(), main, self.target and tip(folder, self.target)])
-        changed = set.intersection(*[set(filter(None, git(folder, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", start, sha).split("\0")))
-                                     for start in starts])
+        def differs(start):
+            return set(filter(None, git(folder, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", start, sha).split("\0")))
+        # Two branches that were merged crosswise have several commits in common: a change since any of them counts.
+        changed = set.union(*map(differs, fork.stdout.split()))
+        for start in filter(None, [main, self.target and tip(folder, self.target)]):
+            changed &= differs(start)
         rules = core.guard_lists(core.read_at_default(base, ".skills/pulsar/hooks/guard.py") or "", self.config)
         rules += [f for a in core.connectors.AGENTS.values() for f in a.started_files]
         return changed, sorted(f for f in changed if any(core.path_matches(f, r) for r in rules))
@@ -355,24 +381,51 @@ class Desk:
 
     def take(self, given, name, base, hands):
         """The lock of what the session starts on: an issue, or a pull request by its number, its branch or a commit of it."""
-        wanted = str(given["what"])
+        wanted, pull = str(given["what"]), None
         if self.can == "review":
-            wanted = next((p["number"] for p in hands.every("/pulls?state=open")
-                           if wanted in (str(p["number"]), p["head"]["ref"]) or len(wanted) > 6 and p["head"]["sha"].startswith(wanted)), "")
+            pull = next((p for p in ours(hands.every("/pulls?state=open"), base)
+                         if wanted in (str(p["number"]), p["head"]["ref"]) or len(wanted) > 6 and p["head"]["sha"].startswith(wanted)), None)
+            wanted = pull["number"] if pull else ""
         if re.fullmatch(r"\d{1,9}", str(wanted)):
+            if self.can == "code":
+                self.not_begun(base, hands, wanted)
             self.locks.take(f"{'pull' if self.can == 'review' else 'issue'}-{wanted}", hands)
-        return ""
+        # The session guard keeps it, out of the session's reach: the commit that this review is about.
+        return f"{pull['number']} {pull['head']['sha']}" if pull else ""
+
+    def begun(self, base):
+        """{issue: [(branch, commit)]}: work of the project's other agents that is on GitHub and not in the target
+        yet. A lock ends with its session, and the label can still say that the issue is free."""
+        found, into = {}, [t for t in (self.target and tip(base, self.target), tip(base, core.default_branch(base))) if t]
+        for line in git(base, "for-each-ref", "--format=%(objectname) %(committerdate:unix) %(refname:lstrip=3)", f"refs/remotes/origin/{core.PREFIX}").splitlines():
+            sha, when, branch = line.split(" ", 2)
+            issue = re.fullmatch(re.escape(core.PREFIX) + r"[\w.-]+/issue-(\d+)", branch)
+            if issue and not branch.startswith(work_branch_of(self.agent)) and time.time() - int(when) < BEGUN_SECONDS \
+                    and git(base, "rev-list", "--max-count=1", sha, "--not", *into):
+                found.setdefault(issue.group(1), []).append((branch, sha))
+        return found
+
+    def not_begun(self, base, hands, issue):
+        """Refuse an issue that another agent has under way. Its branch stays that agent's: it goes on with it."""
+        there = self.begun(base).get(str(issue), [])
+        opened = ours(hands.every("/pulls?state=open"), base)
+        there += [(p["head"]["ref"], p["head"]["sha"]) for p in opened if re.fullmatch(re.escape(core.PREFIX) + rf"[\w.-]+/issue-{int(issue)}", p["head"]["ref"])
+                  and not p["head"]["ref"].startswith(work_branch_of(self.agent))]
+        for branch, sha in there:
+            if any(p["head"]["ref"] == branch for p in opened) or not finished(hands, base, branch, sha, self.target):
+                raise No(f"#{issue} is under way: the {branch.split('/')[-2]} has work for it on `{branch}`. Take the next one")
 
     def held(self, given, name, base, hands):
-        """What other computers work on: `pulsar issues` and `pulsar pulls` leave it out."""
-        return json.dumps(self.locks.held(hands))
+        """What other agents work on, here and on other computers: `pulsar issues` and `pulsar pulls` leave it out."""
+        begun = {f"issue-{n}": work[0][0] for n, work in self.begun(base).items()} if self.can == "code" else {}
+        return json.dumps({**begun, **self.locks.held(hands)})
 
     def log(self, given, name, base, hands):
         """The end of the log of each failed job of a run. The log lies on another host, which no session reaches."""
         if type(given["run"]) is not int:
             raise No("name the run by its id: `pulsar runs` lists them")
         run = hands.api(f"/actions/runs/{given['run']}")
-        if not core.own_run(run):
+        if not core.own_run(run, core.policy_of(base)):
             raise No("this run is of a fork or another repository, so its log is anybody's text: leave it")
         jobs = [j for j in hands.api(f"/actions/runs/{given['run']}/jobs?per_page=100").get("jobs", []) if j.get("conclusion") in ("failure", "timed_out")]
         out = []
@@ -418,6 +471,7 @@ class Desk:
                          + ". Take that change out: `git checkout origin/HEAD -- <file>`, then commit. To propose it, ask with `pulsar ask`")
             issue = re.search(r"/issue-(\d+)", branch)
             if issue and not given["dry"]:
+                self.not_begun(base, hands, issue.group(1))
                 self.locks.take(f"issue-{issue.group(1)}", hands)
                 with self.guard() as guard:
                     guard.trusted_issue(issue.group(1), "claiming an issue")
@@ -451,7 +505,7 @@ class Desk:
         ci = {f for f in changed if f.startswith(WORKFLOWS)}
         if ci and ci != changed:
             raise No(f"a change of the CI goes alone in its own pull request. Take {', '.join(sorted(ci)[:5])} out of this one")
-        opened = [p for p in ours(hands.every("/pulls?state=open")) if p["head"]["ref"] == branch and p["base"]["ref"] == self.target]
+        opened = [p for p in ours(hands.every("/pulls?state=open"), base) if p["head"]["ref"] == branch and p["base"]["ref"] == self.target]
         if opened:
             hands.api(f"/pulls/{opened[0]['number']}", "PATCH", {"title": title, "body": body})
             made = opened[0]
@@ -481,15 +535,18 @@ class Desk:
         """The reviewer's decision, whole: the comment, the status on the commit that was read, and then
         the merge, or the issue back to the builder."""
         self.role("review")
-        self.decided("verdict", given)
+        read = self.decided("verdict", given)
         pull, sha, number = self.reviewed(given, hands, "posting its status"), given["sha"], given["number"]
-        if pull["head"]["sha"] != sha:
-            raise No(f"#{number} is at {pull['head']['sha'][:10]}, and you read {str(sha)[:10]}. Check out its head and read that")
+        # `sha` comes from the working copy, where the code under review runs too. `read` is the commit that
+        # GitHub had when the reviewer checked it out, kept where no session writes.
+        if pull["head"]["sha"] != sha or read != sha:
+            raise No(f"#{number} is at {pull['head']['sha'][:10]}, and you {f'read {str(read or sha)[:10]}' if read or sha != pull['head']['sha'] else 'did not check it out in this session'}. "
+                     f"Run `git checkout --detach {pull['head']['sha']}` as a command, read that, then decide")
         if not str(given["body"]).strip():
             raise No("say in the text what you checked, or what must change")
         core.refuse_mention(given["body"])
         with self.guard() as guard:  # a status is the commit's, so it counts for each pull request with this head
-            for other in hands.api(f"/commits/{sha}/pulls") or []:
+            for other in ours(hands.api(f"/commits/{sha}/pulls"), base):
                 if other.get("state") == "open" and other["head"]["sha"] == sha:
                     guard.own_pull(other, "posting its status")
         rules = core.merge_rules(self.routine, base, hands.api, hands.every)
@@ -508,7 +565,7 @@ class Desk:
             note = guard.session
         hands.api(f"/issues/{number}/comments", "POST", {"body": core.record_text(note, "", "", "", given["body"], dt.datetime.now())})
         hands.api(f"/statuses/{sha}", "POST", {"state": "success" if given["approve"] else "failure", "context": core.REVIEW,
-                                              "description": "The reviewer approved it" if given["approve"] else "The reviewer sent it back"})
+                                              "description": core.approval(number, pull["base"]["ref"]) if given["approve"] else "The reviewer sent it back"})
         if given["approve"]:
             line = core.merge_one(rules, number)[1] if pull["base"]["ref"] == self.target else ""
             return line or f"#{number} is approved, and waits for the human to merge it"
@@ -559,15 +616,17 @@ def move_issue(hands, labels, number, state):
     hands.api(f"/issues/{number}", "PATCH", {"labels": [n for n in now if n not in ours] + [labels.get(state, state)]})
 
 
-def ours(pulls):
-    """Those from a branch of this repository: a stranger's fork can use the name of any branch."""
-    return [p for p in pulls or [] if core.pull_kind(p, {}) != "fork"]
+def ours(pulls, base):
+    """Those that somebody trusted opened from a branch of this repository. A stranger's fork can use the name of
+    any branch, and a stranger can open one from any branch that is there."""
+    policy = core.policy_of(base) if pulls else {}
+    return [p for p in pulls or [] if core.pull_kind(p, policy) not in core.STRANGERS]
 
 
 def finished(hands, base, branch, sha, target):
-    """Whether nothing is lost with a branch: its pull request ended at this very commit, or it has no
-    commit of its own and nobody touched its issue for an hour."""
-    pulls = [p for p in ours(hands.api(f"/pulls?state=all&head={hands.owner}:{branch}&per_page=100")) if p["head"]["ref"] == branch]
+    """Whether nothing is lost with a branch: its pull request ended at this very commit, and somebody trusted opened
+    it, or it has no commit of its own and nobody touched its issue for an hour."""
+    pulls = [p for p in ours(hands.api(f"/pulls?state=all&head={hands.owner}:{branch}&per_page=100"), base) if p["head"]["ref"] == branch]
     if any(p.get("state") == "open" for p in pulls):
         return False
     if any(p["head"]["sha"] == sha for p in pulls):
@@ -600,8 +659,8 @@ def sweep(routine):
         if not work:
             return []
         with Hands(routine) as hands:
-            ended = {(p["head"]["ref"], p["head"]["sha"]) for p in ours(hands.api("/pulls?state=closed&sort=updated&direction=desc&per_page=100"))}
-            opened = {p["head"]["ref"] for p in ours(hands.every("/pulls?state=open"))}
+            ended = {(p["head"]["ref"], p["head"]["sha"]) for p in ours(hands.api("/pulls?state=closed&sort=updated&direction=desc&per_page=100"), base)}
+            opened = {p["head"]["ref"] for p in ours(hands.every("/pulls?state=open"), base)}
             for branch, sha in work.items():
                 if (branch, sha) in ended and branch not in opened:
                     delete_branch(hands, base, branch, sha)
@@ -614,8 +673,8 @@ def sweep(routine):
 # --- the default branch, after the fact ----------------------------------------------------------
 
 def broke_in(routine):
-    """(what is broken, why it is not known): a sentence when the agents' app changed the default
-    branch since the last look, else "", and a sentence when GitHub gave no answer, else "". GitHub's
+    """(what is broken, why it is not known): a sentence when the agents' app or another program changed the
+    default branch since the last look, else "", and a sentence when GitHub gave no answer, else "". GitHub's
     own record says who pushed or merged; a commit's author line proves nothing."""
     repo, url = routine["repo"], routine["url"]
     owner, name = core.github_name(url)
@@ -625,6 +684,11 @@ def broke_in(routine):
     try:
         base = core.base_clone(repo, url)
         branch, app = core.default_branch(base), core.app_identity(repo)["login"].lower()
+        def program(entry):
+            """A bot. The login of a workflow is one, and an agent's branch can start a workflow."""
+            who = entry.get("actor") or {}
+            login = str(who.get("login") or "").lower()
+            return who.get("type") == "Bot" or login.endswith("[bot]") or login == app
         known = json.loads(note.read_text()) if note.exists() else {}
         new = []
         for page in range(1, 11):
@@ -637,9 +701,41 @@ def broke_in(routine):
         return "", f"it is not known who changed the default branch: {core.first_line(error)[:160]}"
     if not known:  # the first look only learns where it stands
         return "", ""
-    found = next((e for e in new if e["id"] > known["id"] and ((e.get("actor") or {}).get("login") or "").lower() == app), None)
-    return (f"the agents' app changed `{branch}` itself ({found.get('activity_type', 'push')}, commit {str(found.get('after'))[:10]}, {found.get('timestamp', '')}). "
-            "Only you may do that. Pulsar is paused. Look at the commit, then run `pulsar resume`") if found else "", ""
+    found = next((e for e in new if e["id"] > known["id"] and program(e)), None)
+    who = found and str((found.get("actor") or {}).get("login") or "")
+    who = "the agents' app" if found and who.lower() == app else f"the program {cut(who, 60)}" if found else ""
+    return (f"{who} changed `{branch}` itself ({found.get('activity_type', 'push')}, commit {str(found.get('after'))[:10]}, {found.get('timestamp', '')}). "
+            "Only people may do that. Pulsar is paused. Look at the commit, then run `pulsar resume`") if found else "", ""
+
+
+def open_to_workflows(repo, base):
+    """Why no agent may start, or "": GitHub gives each workflow a login that writes code, nothing protects the
+    default branch, and the agents' work starts workflows. An answer that does not come stops nothing here:
+    `broke_in` looks afterwards."""
+    owner, name = core.github_name(core.git_try(base, "remote", "get-url", "origin").stdout.strip())
+    try:
+        branch = core.default_branch(base)
+        if not owner or (core.gh(base, f"repos/{owner}/{name}/actions/permissions/workflow") or {}).get("default_workflow_permissions") != "write" \
+                or (core.gh(base, f"repos/{owner}/{name}/branches/{branch}") or {}).get("protected") is not False:
+            return ""
+    except FAULTS:
+        return ""
+    return (f"GitHub gives each workflow a login that writes code, and nothing protects `{branch}`, so the agents' work could change it. "
+            f"Run: {' '.join(narrow_workflows(owner, name))}")
+
+
+def narrow_workflows(owner, name):
+    return ["gh", "api", "-X", "PUT", f"repos/{owner}/{name}/actions/permissions/workflow", "-f", "default_workflow_permissions=read"]
+
+
+def writing_workflows(base):
+    """The workflows of the default branch that ask for a login that writes code or statuses, but pulsar's own."""
+    place, out = ".github/workflows/", []
+    for path in core.git_try(base, "ls-tree", "-r", "--name-only", f"origin/{core.default_branch(base)}", place).stdout.splitlines():
+        text = re.sub(r"(?m)#.*$", "", core.read_at_default(base, path) or "")
+        if path != f"{place}pulsar-owner.yml" and re.search(r"\b(contents|statuses|pull-requests)[\"']?\s*:\s*[\"']?write\b|\bpermissions\s*:\s*[\"']?write-all\b", text):
+            out.append(path.removeprefix(place))
+    return out
 
 
 # --- the milestones, after the fact --------------------------------------------------------------

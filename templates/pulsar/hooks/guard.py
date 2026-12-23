@@ -568,7 +568,8 @@ def check_push(whole):
 def check_github(command, can):
     if approves(command):
         block("`pulsar approve` is the owner's command; an agent session does not approve.")
-    for part in [part for _, text in commands_of(command) for part in re.split(r"[|;&\n]+", text)]:
+    # A call of `gh` that was read word by word is one command: a `|` in it stands in quotes, as in `--jq '.a | .b'`.
+    for part in [part for name, text in commands_of(command) for part in ([text] if name == "gh" else re.split(r"[|;&\n]+", text))]:
         if re.search(r"\bgit\s+branch\s+(-\S*[dD]\S*|--delete)\b", part):
             names = [a for a in part.split("branch", 1)[1].split() if not a.startswith("-")]
             if any(not work_branch(n) for n in names):
@@ -623,11 +624,32 @@ def main():
         check_edit(root, tool_input, can)
 
 
+def without_words(command, depth=0):
+    """A command without the text that it only carries: a pattern to search for, a commit message, the text of
+    a comment. What cannot be read is taken whole."""
+    if depth > 5:
+        return command
+    try:
+        lines, inner = pipelines(command)
+    except (Unsure, IndexError):
+        return command
+    out = [without_words(one, depth + 1) for one in inner]
+    for part in (part for line in lines for part in line):
+        name, args = program(part.words)
+        if name in ("grep", "egrep", "fgrep", "rg") or name == "pulsar":
+            args = []
+        elif name == "gh" or name == "git" and {"commit", "tag", "notes", "merge"} & set(args[:4]):
+            args = [a for i, a in enumerate(without_texts(args)) if not re.match(r"-\w*m|--message", a) and not re.fullmatch(r"-\w*m|--message", args[i - 1] if i else "")] \
+                if name == "git" else without_texts(args)
+        out.append(" ".join([*[w for w in part.words if ASSIGN.match(w)], name, *args, *part.input]))
+    return "\n".join(out)
+
+
 def check_raw_api(command, can):
     """The rules above read `gh` and `git` commands. An agent that reached GitHub's API another
     way (curl, a script) would pass them, so an agent session reaches it only through `gh`."""
     if can and re.search(r"api\.github\.com|GH_TOKEN|GITHUB_TOKEN|GH_CONFIG_DIR|\bgh\s+auth\s+(token|login|refresh|switch|setup-git)\b"
-                         r"|\bcredential\b", command):
+                         r"|\bgit\b[^\n]*\scredential(-\w+)?\b|\bgit-credential|\bcredential\.", without_words(command)):
         block("agent sessions reach GitHub only through gh and git, never with the token directly.")
 
 

@@ -1,9 +1,11 @@
 """The coding agent Claude Code. All that pulsar's program knows of it is here."""
+import contextlib
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,9 +32,26 @@ SESSION_TOOLS = ("Bash", "Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"
 OLDEST = (2, 1, 314)  # the first with all that the settings below rely on
 TEMP = Path(tempfile.gettempdir()) / f"pulsar-{os.getuid()}"  # one hidden folder with the temp folder of each session
 GUARD_SECONDS = float(os.environ.get("PULSAR_GUARD_SECONDS") or 120)  # a guard waits for GitHub at times
-GUARD_COMMAND = ('python3 "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"; said=$?; '
+GUARD_COMMAND = ('python3 -I "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"; said=$?; '
                  '[ $said -eq 0 ] || [ -z "$PULSAR_CAN" ] || exit 2; exit $said')  # as in templates/claude/settings.json
+OLD_GUARD_COMMAND = GUARD_COMMAND.replace("python3 -I ", "python3 ")  # before 0.3.17: Python then takes a module beside the guard too
 INSTALL = "Install it: https://code.claude.com/docs/en/setup"
+
+
+def run_group(command, limit=None, **more):
+    """`subprocess.run` in a process group of its own, and all of the group ends with it: a time limit that
+    stops one program alone leaves what that program started, and it would go on in the working copy."""
+    program = subprocess.Popen(command, start_new_session=True, **more)
+    try:
+        out, said = program.communicate(timeout=limit)
+        return subprocess.CompletedProcess(command, program.returncode, out, said)
+    finally:
+        for sign, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, None)):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(program.pid, sign)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                if program.poll() is None:
+                    program.wait(wait)
 
 
 def read_json(path):
@@ -55,6 +74,8 @@ class ClaudeCode(Agent):
     sandbox_tools = ("bwrap", "socat")
     branch_prefixes = ("claude/",)
     started_files = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
+    started_folders = (".claude",)
+    context_files = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules")
 
     # --- what is here ---
 
@@ -345,8 +366,8 @@ class ClaudeCode(Agent):
             env["BASH_DEFAULT_TIMEOUT_MS"] = env["BASH_MAX_TIMEOUT_MS"] = str(session.command_minutes * 60_000)
         errors = open(session.errors, "w") if session.errors else None
         try:
-            done = subprocess.run(command, cwd=session.work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=errors or subprocess.PIPE, text=True, timeout=session.limit)
+            done = run_group(command, cwd=session.work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=errors or subprocess.PIPE, text=True, limit=session.limit)
         except subprocess.TimeoutExpired:
             raise TimedOut from None
         finally:
@@ -385,16 +406,23 @@ class ClaudeCode(Agent):
     def repository_guard(self, read):
         """The whole command must be the template's: `true # guard.py` names the guard and runs nothing."""
         try:
-            settings = json.loads(read(".claude/settings.json") or "{}")
-            if settings.get("disableAllHooks"):
-                return "`disableAllHooks` in .claude/settings.json turns the guard off: take it out"
+            for name in (".claude/settings.local.json", ".claude/settings.json"):  # the last one has the hook
+                settings = json.loads(read(name) or "{}")
+                if settings.get("disableAllHooks"):
+                    return f"`disableAllHooks` in {name} turns the guard off: take it out"
             matchers = [entry.get("matcher", "") for entry in settings.get("hooks", {}).get("PreToolUse", []) for hook in entry["hooks"]
-                        if hook["command"] == GUARD_COMMAND and hook["type"] == "command" and not hook.keys() - {"type", "command"}]
+                        if hook["command"] in (GUARD_COMMAND, OLD_GUARD_COMMAND) and hook["type"] == "command" and not hook.keys() - {"type", "command"}]
             covers = any(all(re.fullmatch(m, tool) for tool in ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "mcp__x__y")) for m in matchers)
         except (ValueError, KeyError, TypeError, AttributeError, re.error):
             covers = False
         return "" if covers else ("no PreToolUse hook in .claude/settings.json runs the guard as pulsar's template does, for "
                                   "`Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*`: `/pulsar:init` puts it back")
+
+    def guard_note(self, read):
+        if json.dumps(OLD_GUARD_COMMAND) not in (read(".claude/settings.json") or ""):
+            return ""
+        return ("the hook in .claude/settings.json is the one from before 0.3.17. It works. The new one starts the guard with `python3 -I`, "
+                "so no file beside it can stand in for a part of Python: `/pulsar:init` updates it")
 
     # --- the program and its folders ---
 

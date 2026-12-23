@@ -6,7 +6,7 @@
 name: pulsar owner
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize]
+    types: [opened, synchronize]  # not `reopened`: who opens it again says nothing of the commits
 permissions:
   statuses: write
   contents: read
@@ -31,10 +31,11 @@ jobs:
           SENDER: ${{ github.event.sender.login }}
           SENDER_ID: ${{ github.event.sender.id }}
           NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
         # Every fault ends with no status: the pull request then waits, and nothing passes by mistake.
         run: |
           python3 -I - <<'END'
-          import json, os, re, subprocess, sys, tomllib
+          import json, os, re, subprocess, sys, time, tomllib, urllib.parse
           env = os.environ
 
           def gh(*args):
@@ -64,6 +65,21 @@ jobs:
           for what, login, number in (("opened", env["AUTHOR"], env["AUTHOR_ID"]), ("changed", env["SENDER"], env["SENDER_ID"])):
               if not passes(login, number):
                   no(f"{login} {what} this pull request, and only the owner's pass without a review. It waits for the reviewer or `pulsar approve`.")
+          # An author's line can name anybody. GitHub's own record says who pushed: each push since the branch left the base.
+          for wait in (0, 5, 15, 30):  # the record can come some seconds after the push
+              time.sleep(wait)
+              pushes = json.loads(gh(f"repos/{env['REPO']}/activity?ref=refs/heads/{urllib.parse.quote(env['HEAD'], safe='/')}&per_page=100"))
+              if pushes and pushes[0].get("after") == env["SHA"]:
+                  break
+          else:
+              no("GitHub's record of pushes does not show its last commit.")
+          made = [p for p in pushes if p.get("activity_type") == "branch_creation"][:1]
+          if not made and len(pushes) >= 100:
+              no("it has too many pushes to read them all.")
+          for push in pushes[:pushes.index(made[0]) + 1] if made else pushes:
+              who = push.get("actor") or {}
+              if not passes(who.get("login"), who.get("id")):
+                  no(f"{who.get('login')} pushed to this branch.")
           commits = [commit for page in (1, 2, 3)
                      for commit in json.loads(gh(f"repos/{env['REPO']}/pulls/{env['NUMBER']}/commits?per_page=100&page={page}"))]
           if not commits or len(commits) >= 250 or commits[-1]["sha"] != env["SHA"]:

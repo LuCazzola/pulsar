@@ -449,10 +449,16 @@ class Decide(Desk):
         one = one or pull(9, BOT, sha=self.head)
         sha = one["head"]["sha"]
         self.serve(dict({f"{R}/pulls/9": one, f"{R}/issues/5": self.TASK, f"PATCH {R}/issues/5": {}, f"POST {R}/statuses/{sha}": {},
-                         f"{R}/commits/{sha}/statuses": [{"context": "pulsar/review", "state": state, "creator": creator}] if state else [],
+                         f"{R}/commits/{sha}/statuses": [{"context": "pulsar/review", "state": state, "creator": creator, "description": self.pulsar.approval(9, one["base"]["ref"])}] if state else [],
                          f"{R}/commits/{sha}/status": {"statuses": []}, f"{R}/commits/{sha}/pulls": [one], f"{R}/commits/{sha}/check-runs": {"check_runs": list(runs)}}, **more))
+        self.checked_out(one["head"]["sha"])
         (self.fake / "log").write_text("")
         (self.work / "say.md").write_text("I ran the checks: 41 tests pass.")
+
+    def checked_out(self, sha):
+        """What the session guard keeps when the reviewer checks the pull request out."""
+        note = self.run_dir / "guard.json"
+        note.write_text(json.dumps(dict(json.loads(note.read_text()) if note.exists() else {}, reading={"9": sha})))
 
     def changed(self):
         return self.calls("PUT") + self.calls(f"POST {R}") + self.calls("PATCH") + self.calls(f"DELETE {R}")
@@ -530,7 +536,7 @@ class Decide(Desk):
     def test_only_the_commit_that_was_read(self):
         self.github(one=pull(9, BOT, sha=OTHER))
         for how in ("--approve", "--send-back"):
-            self.no("Check out its head", "verdict", "9", how, "--text", "say.md")
+            self.no(f"git checkout --detach {OTHER}", "verdict", "9", how, "--text", "say.md")
         self.assertEqual(self.changed(), [])
 
     def test_a_check_that_did_not_pass_holds_the_approval(self):
@@ -630,7 +636,7 @@ class Decide(Desk):
             self.assertFalse(self.raw(**given)[0])
 
 
-class Watch(Desk):
+class Closed(Desk):
     def test_a_closed_milestone_that_comes_back_is_told(self):
         """A session opens a finished milestone of the owner again, with orders of its own."""
         old = {"number": 3, "id": 33, "title": "Done", "description": "old", "state": "closed", "due_on": None, "creator": OWNER}

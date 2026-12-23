@@ -28,8 +28,10 @@ setup = ""
 # bare clone.
 setup_roles = ["code", "review"]
 # The setup runs in a sandbox of its own: it writes in the working copy and in its package cache, and
-# sees no login and no key. `setup_writes` opens more folders, such as ["~/.cache/ms-playwright"].
+# sees no login and no key. Your home folder is hidden, but for the usual toolchains and `allow_read` below:
+# `setup_reads` opens more of it for reading, and `setup_writes` for writing, such as ["~/.cache/ms-playwright"].
 # `setup_sandbox = false` gives it your whole computer: only for a setup that needs Docker or the like.
+setup_reads = []
 setup_writes = []
 setup_sandbox = true
 
