@@ -668,9 +668,9 @@ class Setup:
 
     # the files
 
-    def config_gaps(self):
+    def config_gaps(self, have):
         """(section, key) -> value for each line of config.toml that is not as the answers say; None takes a check out."""
-        a, have = self.record["answers"], self.config()
+        a = self.record["answers"]
         want = {(section, key): value for section in SECTIONS for key, value in a[section].items()}
         want["schedule", "timezone"] = a["timezone"]
         want.update({("checks", name): None for name in have.get("checks", {}) if name not in a["checks"]})
@@ -1020,60 +1020,52 @@ def guard_works(s):
                           capture_output=True, text=True).returncode == 2
 
 
+def file_changes(s):
+    """Path -> text of each file that is not as the setup needs it. What a person wrote stays: a file that is there
+    is changed in the lines of the answers alone, and one that others share only gets pulsar's part."""
+    out = {path: (TEMPLATES / template).read_text() for path, template in s.templates().items() if s.read(path) is None}
+    def set_to(path, text):
+        if text != s.read(path):
+            out[path] = text
+    config = out.get(CONFIG) or s.read(CONFIG)
+    gaps = s.config_gaps(s.config() or tomllib.loads(config))
+    for (section, key), value in reversed(gaps.items()):  # a new line goes to the top of its section
+        config = set_toml(config, section, key, value)
+    if gaps and s.record.get("proof", {}).get("of") != proof_of(s, tomllib.loads(config)):
+        config = set_toml(config, "sandbox", "verified", "")  # what was verified is not what is written now
+    set_to(CONFIG, config)
+    for name, schedule in s.record["answers"]["schedules"].items():
+        path = f".skills/pulsar/constellations/{name}.toml"
+        text = out.get(path) or s.read(path)
+        if text and tomllib.loads(text).get("schedule", "") != schedule:
+            set_to(path, set_schedule(text, schedule))
+    for path in s.SHARED:  # last: from the settings on, the guard is on
+        set_to(path, s.shared(path, s.read(path)))
+    return out
+
+
 def gate_files(s):
     if s.installed():
         return "on the default branch"
-    missing = [p for p, t in s.templates().items() if s.read(p) is None and t not in compare.DATA]
-    if missing:
-        raise Stop(f"{len(missing)} files are missing, such as {missing[0]}")
-    for path in s.SHARED:
-        text = s.read(path)
-        if text is None or s.shared(path, text) != text:
-            raise Stop(f"{path} has no part of pulsar's yet")
-    gaps = s.config_gaps()
-    if gaps:
-        raise Stop("config.toml differs from the answers: " + ", ".join(f"[{section}] {key}" for section, key in gaps))
-    for name, schedule in s.record["answers"]["schedules"].items():
-        text = s.read(f".skills/pulsar/constellations/{name}.toml")
-        if text is not None and tomllib.loads(text).get("schedule", "") != schedule:
-            raise Stop(f"the schedule of {name} differs from the answers")
+    changes = [*file_changes(s)]
+    if changes:
+        raise Stop(f"{len(changes)} files are not as the plan says, such as {changes[0]}")
     if not guard_works(s):
         raise Stop("the guard does not refuse an agent's edit of the rules: .skills/pulsar/hooks/guard.py is not the plugin's")
     return f"{len(s.templates())} files, and the guard refuses an agent's edit"
 
 
 def do_files(s):
-    if s.branch() != BRANCH:
-        if s.git("status", "--porcelain").stdout.strip():
-            raise Stop(f"the files are changed on `{BRANCH}`, and your checkout has other changes: git stash -u", "you")
-        do_branch(s)
-    for path in s.SHARED:  # first: a file that cannot be read stops the step before anything is written
-        file = s.root / path
-        if not file.resolve().is_relative_to(s.root.resolve()):
+    do_branch(s)
+    changes = file_changes(s)
+    for path in changes:  # before anything is written
+        if not (s.root / path).resolve().is_relative_to(s.root.resolve()):
             raise Stop(f"{path} is a link to a file outside the repository. Make it a file", "you")
-        s.shared(path, file.read_text() if file.is_file() else None)
-    for path, template in s.templates().items():
-        if not (s.root / path).exists():
-            write(s.root / path, (TEMPLATES / template).read_text())
-            shutil.copymode(TEMPLATES / template, s.root / path)
-    text = first = (s.root / CONFIG).read_text()
-    for (section, key), value in reversed(s.config_gaps().items()):  # a new line goes to the top of its section
-        text = set_toml(text, section, key, value)
-    if text != first:
-        have = tomllib.loads(text)
-        if have.get("sandbox", {}).get("verified") and proof_of(s, have) != s.record.get("proof", {}).get("of"):
-            text = set_toml(text, "sandbox", "verified", "")  # what was verified is not what is written now
-        write(s.root / CONFIG, text)
-    for name, schedule in s.record["answers"]["schedules"].items():
-        file = s.root / f".skills/pulsar/constellations/{name}.toml"
-        if file.is_file() and tomllib.loads(file.read_text()).get("schedule", "") != schedule:
-            write(file, set_schedule(file.read_text(), schedule))
-    for path in s.SHARED:  # last: from the settings on, the guard is on
-        file = s.root / path
-        have = file.read_text() if file.is_file() else None
-        want = s.shared(path, have)
-        if want != have:
-            write(file, want)
+    for path, text in changes.items():
+        new = not (s.root / path).exists()
+        write(s.root / path, text)
+        if new and path in s.templates():
+            shutil.copymode(TEMPLATES / s.templates()[path], s.root / path)
 
 
 def gate_labels(s):
@@ -1110,7 +1102,7 @@ def gate_identity(s):
         wrong = [f"{item}: {detail}" if detail else item for ok, item, detail in P.app_checks(s.repo, s.url) if not ok]
         if wrong:
             raise Stop("; ".join(wrong) + ". Then run: pulsar app", "you")
-        if not s.installed() and ("identity", "github_app") in s.config_gaps():
+        if not s.installed() and ("identity", "github_app") in s.config_gaps(s.config()):
             raise Stop("config.toml does not name the app yet. Run: pulsar setup apply")
         return P.app_identity(s.repo)["login"]
     problems = P.token_problems(s.repo)
@@ -1137,37 +1129,41 @@ def proof_of(s, config):
 
 
 def gate_verify(s):
-    proof = s.record.get("proof", {})
-    if proof.get("of") != proof_of(s, s.config()):
+    proof, config = s.record.get("proof", {}), s.config()
+    if proof.get("of") != proof_of(s, config) or not config.get("sandbox", {}).get("verified"):
         raise Stop("the checks and the login did not run in a session yet, or the settings changed since")
     return f"checks and login passed in a session on {proof['on']}, {proof['minutes']} min"
 
 
 def do_verify(s):
+    """Reached only when every gate before it passes: the one place that writes the date."""
     before = proof_of(s, s.config())
-    folder, place = None, s.root
-    try:
-        if s.installed() or s.branch() != BRANCH:  # what will run, not what the person has open
-            folder = tempfile.mkdtemp(prefix="pulsar-setup-")
+    with tempfile.TemporaryDirectory(prefix="pulsar-setup-") as folder:
+        place = s.root
+        if s.installed():  # what will run, not what the person has open
             place = Path(folder) / "copy"
-            source, ref = (s.base, f"origin/{s.default()}") if s.installed() else (s.root, f"refs/heads/{BRANCH}")
-            sha = s.git("rev-parse", ref, cwd=source).stdout.strip()
-            for step in (("clone", "-q", "--no-checkout", str(source), str(place)), ("-C", str(place), "checkout", "-q", "--detach", sha),
-                         ("-C", str(place), "remote", "set-url", "origin", s.url)):
-                done = s.git(*step)
-                if done.returncode != 0:
-                    raise Stop(f"git could not make a copy to verify: {last_line(done)}")
+            made = s.git("worktree", "add", "-q", "--detach", str(place), f"origin/{s.default()}", cwd=s.base)
+            if made.returncode != 0:
+                raise Stop(f"git could not make a copy to verify: {last_line(made)}")
+        else:
+            do_branch(s)
         print("      the checks and the login run in real sessions now; this takes as long as the checks take", file=sys.stderr, flush=True)
         done = run(P.INSTALLED, "verify", place)
-    finally:
-        if folder:
-            shutil.rmtree(folder, ignore_errors=True)
+    s.git("worktree", "prune", cwd=s.fetch())
     if done.returncode != 0:
         said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
         fails = [line for line in said if line.startswith("FAIL")] or said[-6:]
         raise Stop("`pulsar verify` failed:\n" + "\n".join(fails[:12]))
     took = re.search(r"check_minutes = (\d+)", done.stdout)
-    s.save(proof={"of": before, "on": dt.date.today().isoformat(), "minutes": int(took.group(1)) if took else 0})
+    minutes, today = int(took.group(1)) if took else 0, dt.date.today().isoformat()
+    if not s.installed():
+        for agent, limits in limits_for(minutes, s.record["answers"]["ci"]["runs_checks"]).items():
+            file = s.root / f".skills/pulsar/agents/{agent}.md"
+            for key, value in limits.items():
+                write(file, set_front(file.read_text(), key, value))
+        text = set_toml((s.root / CONFIG).read_text(), "ci", "check_minutes", minutes)
+        write(s.root / CONFIG, set_toml(text, "sandbox", "verified", today))
+    s.save(proof={"of": before, "on": today, "minutes": minutes})
 
 
 def limits_for(minutes, ci_runs):
@@ -1178,41 +1174,12 @@ def limits_for(minutes, ci_runs):
             "reviewer": {"max_minutes": 60 if ci_runs else 30 + 2 * minutes}}
 
 
-def gate_verified(s):
-    config = s.config()
-    if not config.get("sandbox", {}).get("verified"):
-        raise Stop("`[sandbox] verified` is empty")
-    return config["sandbox"]["verified"]
+def uncommitted(s):
+    changed = s.branch() == BRANCH and s.git("status", "--porcelain", "-uall", "--", *s.managed()).stdout.strip()
+    return changed or [p for p in s.managed() if s.on_branch(p) is None]
 
 
-def do_verified(s):
-    """Reached only when every gate before it passes: the one place that writes the date."""
-    if s.installed():
-        return
-    do_branch(s)
-    proof = s.record["proof"]
-    for agent, limits in limits_for(proof["minutes"], s.record["answers"]["ci"]["runs_checks"]).items():
-        file = s.root / f".skills/pulsar/agents/{agent}.md"
-        text = file.read_text()
-        for key, value in limits.items():
-            text = set_front(text, key, value)
-        write(file, text)
-    text = set_toml((s.root / CONFIG).read_text(), "ci", "check_minutes", proof["minutes"])
-    write(s.root / CONFIG, set_toml(text, "sandbox", "verified", proof["on"]))
-
-
-def gate_commit(s):
-    if s.installed():
-        return "on the default branch"
-    if s.branch() == BRANCH and s.git("status", "--porcelain", "-uall", "--", *s.managed()).stdout.strip():
-        raise Stop("pulsar's files are not committed")
-    missing = [p for p in s.managed() if s.on_branch(p) is None]
-    if missing:
-        raise Stop(f"not committed: {', '.join(missing[:3])}")
-    return s.git("log", "-1", "--format=%h", f"refs/heads/{BRANCH}").stdout.strip()
-
-
-def do_commit(s):
+def commit(s):
     do_branch(s)
     ignored = s.git("check-ignore", *s.managed()).stdout.split()
     if ignored:
@@ -1232,18 +1199,9 @@ def remote_sha(s, branch):
     return (s.git("ls-remote", "origin", f"refs/heads/{branch}").stdout.split() or [""])[0]
 
 
-def gate_push(s):
-    if s.installed():
-        return "on the default branch"
-    if remote_sha(s, BRANCH) != s.git("rev-parse", f"refs/heads/{BRANCH}").stdout.strip():
-        raise Stop(f"`{BRANCH}` is not on GitHub as it is here")
-    return f"origin/{BRANCH}"
-
-
-def do_push(s):
-    done = s.git("push", "-q", "origin", f"refs/heads/{BRANCH}:refs/heads/{BRANCH}")
-    if done.returncode != 0:
-        raise Stop(f"git could not push `{BRANCH}`: {last_line(done)}")
+def on_github(s):
+    """Whether the branch of the setup is on GitHub as it is here."""
+    return remote_sha(s, BRANCH) == s.git("rev-parse", f"refs/heads/{BRANCH}").stdout.strip()
 
 
 def setup_pull(s):
@@ -1253,6 +1211,10 @@ def setup_pull(s):
 def gate_pr(s):
     if s.installed():
         return "merged"
+    if uncommitted(s):
+        raise Stop("pulsar's files are not committed")
+    if not on_github(s):
+        raise Stop(f"`{BRANCH}` is not on GitHub as it is here")
     pull = setup_pull(s)
     if not pull:
         raise Stop("no pull request is open")
@@ -1260,6 +1222,14 @@ def gate_pr(s):
 
 
 def do_pr(s):
+    if uncommitted(s):
+        commit(s)
+    if not on_github(s):
+        done = s.git("push", "-q", "origin", f"refs/heads/{BRANCH}:refs/heads/{BRANCH}")
+        if done.returncode != 0:
+            raise Stop(f"git could not push `{BRANCH}`: {last_line(done)}")
+    if setup_pull(s):
+        return
     last = next(iter(s.api(f"pulls?state=closed&head={s.owner}:{BRANCH}&base={s.default()}") or []), None)
     if last and not last.get("merged_at"):
         raise Stop(f"you closed the pull request {last.get('html_url', '')}. Open it again there to go on", "you")
@@ -1403,10 +1373,7 @@ GATES = (
     ("files", gate_files, do_files, ("branch",)),
     ("labels", gate_labels, do_labels, ("github",)),
     ("identity", gate_identity, do_identity, ("files",)),
-    ("verify", gate_verify, do_verify, ("tools", "sandbox", "runner", "account", "files", "identity")),
-    ("verified", gate_verified, do_verified, "*"),
-    ("commit", gate_commit, do_commit, "*"),
-    ("push", gate_push, do_push, "*"),
+    ("verify", gate_verify, do_verify, "*"),
     ("pull request", gate_pr, do_pr, "*"),
     ("merge", gate_merged, do_merged, "*"),
     ("collection", gate_collection, do_collection, "*"),

@@ -547,7 +547,7 @@ class SetupTest(unittest.TestCase):
         (self.repo / "mine.txt").unlink()
         self.put("CLAUDE.md", "my note\n\n" + (self.repo / "CLAUDE.md").read_text())
         self.make_app()
-        self.assertIn("you   commit: CLAUDE.md has a change that is not pulsar's", self.setup_("apply").stdout)
+        self.assertIn("you   pull request: CLAUDE.md has a change that is not pulsar's", self.setup_("apply").stdout)
 
     def test_settings_that_cannot_be_read_stop_the_files(self):
         self.put(".claude/settings.json", "{ not json")
@@ -555,6 +555,14 @@ class SetupTest(unittest.TestCase):
         done = self.yes()
         self.assertIn("you   files: .claude/settings.json cannot be read", done.stdout)
         self.assertEqual((self.repo / ".claude/settings.json").read_text(), "{ not json")
+        self.assertFalse((self.repo / ".skills").exists())
+
+    def test_a_link_out_of_the_repository_is_not_followed(self):
+        (self.tmp / "notes.md").write_text("mine\n")
+        (self.repo / "CLAUDE.md").symlink_to(self.tmp / "notes.md")
+        self.commit("link")
+        self.assertIn("you   files: CLAUDE.md is a link to a file outside", self.yes().stdout)
+        self.assertEqual((self.tmp / "notes.md").read_text(), "mine\n")
         self.assertFalse((self.repo / ".skills").exists())
 
     def test_a_guard_that_lets_an_edit_pass_fails_the_files(self):
