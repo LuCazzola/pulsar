@@ -172,8 +172,8 @@ def waiting(box, head, files, prefix, policy):
         try:
             if not commit:
                 raise No("The request did not come alone in one commit, so nobody can say who sent it.")
-            if core.standing(user, policy) not in core.MAY["control"]:
-                raise No("The request was not sent by a person who is trusted in this repository.")
+            if not core.may(user, policy, "control"):
+                raise No("The request was not sent by a person who may control pulsar here. The owner names such a person in `[trust] control` of config.toml.")
             if box.size(files[path]) > LARGEST:
                 raise No("The request is too long.")
             given = read_shape(box.read(files[path]), name)

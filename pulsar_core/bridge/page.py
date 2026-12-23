@@ -424,7 +424,7 @@ def connect(args, repo, url, now):
         core.die(f"{full} is the page's own repository: it gets no agents")
     base = core.base_clone(repo, url)
     trusted = core.may(me, core.policy_of(base), "control")
-    step(trusted, "your login is trusted in this repository", "" if trusted else f"name {me['login']} in `[trust] people` of .skills/pulsar/config.toml")
+    step(trusted, "your login may control pulsar in this repository", "" if trusted else f"name {me['login']} in `[trust] control` of .skills/pulsar/config.toml")
     box = StateBox(full)
     status, _, about = ask_github(f"repos/{full}")
     if status == 404:
@@ -506,6 +506,13 @@ def doctor_lines(repo, url):
     if not page_on(repo):
         return [(None, "the control page", "not set up here: `pulsar page`")]
     out, full = [], page_setup()["state_repo"]
+    try:
+        login = full.split("/")[0]
+        good = core.may(ask_github("user")[2], core.policy_of(core.base_clone(repo, url)), "control")
+        out.append((good, "your login may control pulsar in this repository", "" if good else f"the page's requests are refused. Name {login} in `[trust] control` of .skills/pulsar/config.toml"))
+    except FAULTS as error:
+        its_own_end(error)
+        out.append((None, "your login may control pulsar in this repository", f"not known: {why_of(error)}"))
     box = StateBox(full)
     try:
         box.private()

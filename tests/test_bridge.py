@@ -327,10 +327,16 @@ class In(Bridge):
 
     def test_only_a_push_of_a_trusted_person_counts(self):
         self.look()
-        self.refused("not sent by a person who is trusted", "pause", token="ghs-mallory")
-        self.refused("not sent by a person who is trusted", "pause", token="ghs-mallory",
+        self.refused("not sent by a person who may control", "pause", token="ghs-mallory")
+        self.refused("not sent by a person who may control", "pause", token="ghs-mallory",
                      put={"author": {"name": "acme", "email": "acme@users.noreply.github.com"}})  # a commit's author is only text
         self.assertFalse(self.state()["paused"])
+        self.refused("may control pulsar here", "pause", token="ghs-alice")
+        self.assertFalse(self.state()["paused"], "a name in `people` answers questions, and controls nothing")
+        config = (self.checkout / ".skills/pulsar/config.toml").read_text()
+        self.files({".skills/pulsar/config.toml": config + 'control = ["alice:99"]\n'})
+        self.refused("may control pulsar here", "pause", token="ghs-alice")
+        self.files({".skills/pulsar/config.toml": config + 'control = ["alice:2"]\n'})
         self.done("pause", token="ghs-alice")
         self.assertTrue(self.state()["paused"])
 
@@ -1116,6 +1122,18 @@ class Setup(Bridge):
         self.assertTrue(self.result(name)[0])
         self.assertEqual(self.page_("--off").returncode, 0)
         self.assertFalse((units / "pulsar-page.timer").exists())
+
+    def test_a_login_that_only_answers_gets_no_page(self):
+        organization = {"id": 10, "owner": {"login": "acme", "id": 9, "type": "Organization"}, "default_branch": "main"}
+        self.serve({R: organization})
+        config = (self.checkout / ".skills/pulsar/config.toml").read_text().replace('["Alice"]', '["acme"]')
+        self.files({".skills/pulsar/config.toml": config})
+        self.assertIn("name acme in `[trust] control`", self.page_("--create", STATE_REPO).stdout)
+        self.files({".skills/pulsar/config.toml": config + 'control = ["acme:1"]\n'})
+        done = self.page_("--create", STATE_REPO)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.files({".skills/pulsar/config.toml": config})
+        self.assertIn("may control pulsar", str([line for line in self.page.doctor_lines("demo", "https://github.com/acme/demo.git") if line[0] is False]))
 
     def test_a_public_one_is_refused(self):
         subprocess.run(["git", "init", "-q", "--bare", str(self.fake / "state.git")], check=True)

@@ -170,6 +170,45 @@ class Answers(Fake):
         self.session(people=[])
         self.assertIn("last comment: none", self.read(comment(ALICE, "yes", "08:00")))
 
+    def test_a_login_with_an_id_is_that_account_alone(self):
+        """Somebody who takes a login that was given up is nobody here."""
+        taken = dict(ALICE, id=77)
+        self.session(people=["alice:2"])
+        self.assertIn("by Alice", self.read(comment(ALICE, "yes", "08:00")))
+        self.assertIn("last comment: none", self.read(comment(taken, "yes", "08:00")))
+        self.session(people=["alice"])
+        self.assertIn("by Alice", self.read(comment(taken, "yes", "08:00")))
+
+    def test_who_controls_also_answers_and_who_answers_does_not_control(self):
+        policy = dict(self.pulsar.trust_settings({"trust": {"people": ["Alice"], "control": ["Bob:3"]}}), owner=OWNER)
+        bob = {"login": "bob", "id": 3, "type": "User"}
+        rights = lambda user: [act for act in ("answer", "queue", "control") if self.pulsar.may(user, policy, act)]  # noqa: E731
+        self.assertEqual([rights(u) for u in (OWNER, ALICE, bob, dict(bob, id=4), MALLORY)],
+                         [["answer", "queue", "control"], ["answer", "queue"], ["answer", "queue", "control"], [], []])
+        self.assertFalse(self.pulsar.may(ALICE, {"people": ["alice"], "owner": MALLORY}, "control"), "a policy from before has no such list")
+        self.session(people=[], control=["alice:2"])
+        self.assertIn("by Alice (person)", self.read(comment(ALICE, "yes", "08:00")))
+
+    def test_an_entry_of_another_form_trusts_nobody(self):
+        for entry in ("alice:", "alice:x", "alice:02", "alice:2:3", ":2", "ali ce", "", 2, None, ["alice"]):
+            with self.subTest(entry):
+                self.assertEqual(self.pulsar.trust_settings({"trust": {"people": [entry], "control": [entry]}})["people"], [])
+                self.assertFalse(self.pulsar.trust_lines({"trust": {"control": [entry]}}, False, None)[0][0])
+        self.assertEqual(self.pulsar.trust_settings({"trust": {"people": "alice"}})["people"], [])
+
+    def test_doctor_offers_the_ids(self):
+        def account(login):
+            if login == "gone":
+                raise RuntimeError("Not Found")
+            return ALICE
+        lines = self.pulsar.trust_lines({"trust": {"people": ["Alice", "gone"], "control": ["bob:3"]}}, True, account)
+        self.assertEqual([line[0] for line in lines], [True, True, None, None])
+        self.assertIn('"alice:2"', lines[-1][2])
+        self.assertNotIn("bob", lines[-1][2])
+        self.assertIn("the account gone", lines[2][1])
+        nobody = self.pulsar.trust_lines({"trust": {"people": ["alice:2"]}}, True, account)
+        self.assertIn("name the logins in `[trust] control`", nobody[1][2])
+
     def test_without_an_app_the_header_line_tells_the_agents_from_the_owner(self):
         self.session(app="")
         self.assertIn("last comment: none", self.read(comment(OWNER, self.HEADER, "08:00")))
@@ -1254,6 +1293,13 @@ class Doctor(Installed):
         out = self.doctor(6001, contexts=["build"])
         self.assertIn("FAIL  main requires the status pulsar/review", out)
         self.assertIn("FAIL  agents/pulsar/main takes the agents' work only through a reviewed pull request: protect it", out)
+
+    def test_the_names_in_trust_are_read(self):
+        self.config(self.CONFIG + '[trust]\npeople = ["alice"]\ncontrol = ["bob:x"]\n')
+        out = self.doctor(6001)
+        self.assertIn("FAIL  the names in `[trust]`: `control` takes GitHub logins", out)
+        self.assertIn("pass  whose issues and answers the agents take: the owner, the agents, alice", out)
+        self.assertIn("note  the account alice in `[trust]`", out, "this GitHub does not know alice")
 
     def test_the_default_branch_takes_any_source_and_no_other(self):
         self.assertIn("pass  main takes pulsar/review from any source", self.doctor(6001))

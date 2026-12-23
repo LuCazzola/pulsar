@@ -899,13 +899,13 @@ def status_probe(owner, name, token):
 #
 # On a public repository anyone can open an issue, write a comment or send a pull request from
 # a fork. Who wrote a text comes from GitHub's own author data, never from the text. The owner
-# and the agents' app are trusted; other people only when `[trust] people` names them. Whoever
-# cannot be determined is not trusted.
+# and the agents' app are trusted; other people only when `[trust]` names them, in `people` or, for
+# more, in `control`. Whoever cannot be determined is not trusted.
 
 SESSION_FILE = "session.json"  # beside the working copy: what the runner knows of a session, out of its reach
 # What each standing may do. Roles for other people, if they come, are decided here alone.
-MAY = {"answer": ("owner", "person"), "queue": ("owner", "person", "agents"),
-       "control": ("owner", "person")}  # what the control page asks for, a merge into the default branch included
+MAY = {"answer": ("owner", "control", "person"), "queue": ("owner", "control", "person", "agents"),
+       "control": ("owner", "control")}  # what the control page asks for: starts, pauses, settings, milestones
 TAKE_STATES = ("in-progress", "in-review")  # the states a `code` session moves its own task to
 QUEUE_STATES = ("ready-for-agent", "in-progress")  # the states that make an issue the agents' work
 # How a comment of an agent, or of azimuth's scripts for it, starts. It never makes a text
@@ -913,18 +913,27 @@ QUEUE_STATES = ("ready-for-agent", "in-progress")  # the states that make an iss
 RECORD_LINE = re.compile(r"\s*(\*\*[\w .-]+\*\* · |\*\*Verified:\*\*|Blocked by #\d)")
 
 
+TRUSTED = re.compile(r"([A-Za-z0-9-]+)(?::([1-9][0-9]{0,18}))?")  # an entry of `[trust]`: `login`, or `login:id`
+
+
 def trust_settings(config):
-    """(people, app login) from config.toml. An entry that is not a plain login trusts nobody."""
-    people = config.get("trust", {}).get("people", [])
-    people = [p.lower() for p in people if isinstance(p, str) and p] if isinstance(people, list) else []
-    app = config.get("identity", {}).get("github_app", "")
-    return people, f"{app}[bot]" if isinstance(app, str) and app else ""
+    """{"people", "control", "app"} from config.toml. An entry of another form trusts nobody."""
+    trust, app = config.get("trust", {}), config.get("identity", {}).get("github_app", "")
+    named = {key: found if isinstance(found := trust.get(key, []), list) else [] for key in ("people", "control")}
+    return {**{key: [e.lower() for e in found if isinstance(e, str) and TRUSTED.fullmatch(e)] for key, found in named.items()},
+            "app": f"{app}[bot]" if isinstance(app, str) and app else ""}
+
+
+def is_named(user, entries):
+    """Whether one of the entries is this account. A login can be given up, and somebody else can take
+    it; the number of an account stays. So an entry with a number holds for that account alone."""
+    return any(user["login"].lower() == login and number in ("", str(user.get("id"))) for login, _, number in (e.partition(":") for e in entries))
 
 
 def standing(user, policy):
-    """"owner", "agents", "person" (named in `[trust] people`), or "" for everybody else. `user`
-    is the `user` object of GitHub's answer. An organization that owns the repository writes
-    nothing itself, so there only the people named are trusted."""
+    """"owner", "agents", "control" or "person" (named in that list of `[trust]`), or "" for everybody
+    else. `user` is the `user` object of GitHub's answer. An organization that owns the repository
+    writes nothing itself, so there only the people named are trusted."""
     login, kind = (user or {}).get("login"), (user or {}).get("type")
     if not isinstance(login, str) or not login:
         return ""
@@ -935,7 +944,32 @@ def standing(user, policy):
         return ""
     if owner.get("type") == "User" and owner.get("id") and user.get("id") == owner["id"]:
         return "owner"
-    return "person" if login.lower() in policy.get("people", []) else ""
+    return next((name for name, key in (("control", "control"), ("person", "people")) if is_named(user, policy.get(key, []))), "")
+
+
+def trust_lines(config, organization, account):
+    """(ok, item, detail) of `[trust]` for `pulsar doctor`. `account` gives GitHub's answer about a login."""
+    given = {key: config.get("trust", {}).get(key, []) for key in ("people", "control")}
+    wrong = [(key, e) for key, found in given.items() for e in (found if isinstance(found, list) else [found])
+             if not isinstance(e, str) or not TRUSTED.fullmatch(e)]
+    named, nobody = trust_settings(config), "an organization owns the repository, so nobody {} yet: name the logins in `[trust] {}`"
+    owner = [] if organization else ["the owner"]
+    out = [(False, "the names in `[trust]`", f"`{key}` takes GitHub logins, `login` or `login:id`, not {entry!r}, which trusts nobody") for key, entry in wrong]
+    trusted = list(dict.fromkeys(named["people"] + named["control"]))
+    out.append((True if owner or trusted else None, "whose issues and answers the agents take",
+                ", ".join([*owner, "the agents", *trusted]) if owner or trusted else nobody.format("is trusted", "people")))
+    out.append((True if owner or named["control"] else None, "who controls pulsar from the page",
+                ", ".join([*owner, *named["control"]]) or nobody.format("may do that", "control")))
+    ids = {}
+    for login in (e for e in trusted if ":" not in e):
+        try:
+            ids[login] = account(login)["id"]
+        except GH_FAULTS:
+            out.append((None, f"the account {login} in `[trust]`", "GitHub does not know it, or gave no answer. Whoever takes this login is trusted: take it out if it is gone"))
+    if ids:
+        out.append((None, "names in `[trust]` without an id", "a login can go to somebody else, and an id cannot. Write "
+                    + ", ".join(f'"{login}:{number}"' for login, number in ids.items())))
+    return out
 
 
 def may(user, policy, act):
@@ -951,8 +985,7 @@ def policy_of(checkout, config=None):
     else:
         if config is None:
             config = config_of(checkout)
-        people, app = trust_settings(config)
-        policy = {"people": people, "app": app, "scope": config.get("review", {}).get("scope", "agents")}
+        policy = {**trust_settings(config), "scope": config.get("review", {}).get("scope", "agents")}
     policy.setdefault("owner", gh(checkout, "repos/{owner}/{repo}")["owner"])
     return policy
 
@@ -1033,6 +1066,9 @@ def reviewable(pull, policy):
     return kind == "agent" or (kind == "person" and policy.get("scope") == "all")
 
 
+A_PERSON = {"control": "person"}  # an agent reads both as a person: neither one's text says more to it
+
+
 def issue_text(checkout, number, policy):
     """An issue or pull request as an agent reads it: the text of trusted people and of the
     agents. The text of anybody else is left out and counted."""
@@ -1041,7 +1077,7 @@ def issue_text(checkout, number, policy):
     who, login = standing(issue.get("user"), policy), (issue.get("user") or {}).get("login", "nobody")
     labels = ", ".join(label["name"] for label in issue.get("labels", [])) or "none"
     lines = [f"#{number} {issue.get('title', '')}" if who else f"#{number} (title left out)",
-             f"opened by {login} ({who or 'NOT TRUSTED'}), {issue.get('state')}, labels: {labels}, "
+             f"opened by {login} ({A_PERSON.get(who, who) or 'NOT TRUSTED'}), {issue.get('state')}, labels: {labels}, "
              f"milestone: {(issue.get('milestone') or {}).get('title', 'none')}"]
     if who:
         lines += ["", (issue.get("body") or "").strip() or "(no text)"]
@@ -1065,7 +1101,7 @@ def issue_text(checkout, number, policy):
             answer = answer if about.read(about.REPLY, comment.get("body")) is not None else []
         elif may(comment["user"], policy, "answer") and not about.is_question(comment, policy):
             answer.append(f"{comment.get('created_at')} by {login}")
-        lines += ["", f"--- {comment['said']} by {'an agent' if record else login + ' (' + who + ')'}, {comment.get('created_at')}",
+        lines += ["", f"--- {comment['said']} by {'an agent' if record else login + ' (' + A_PERSON.get(who, who) + ')'}, {comment.get('created_at')}",
                   plain.loud((comment.get("body") or "").strip())]
     lines += ["", "=== The human's answer since the agents' last comment: " + ("; ".join(answer) or "none")]
     if about.last_word(comments, policy) == "person":
@@ -1678,12 +1714,12 @@ def cmd_session_guard(args):
 def write_session(work, routine, config, tag, app, questions=()):
     """What the guard and `pulsar issue` need to know of a session, written where it cannot write.
     `app` is the login the session acts as, "" for one that only runs the checks."""
-    people, named = trust_settings(config)
+    trust = trust_settings(config)
     note = Path(work).parent / SESSION_FILE
     note.write_text(json.dumps({
         "runner": str(ROOT / "bin/pulsar"), "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
         "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
-        "people": people, "app": app or named, "scope": config.get("review", {}).get("scope", "agents"), "labels": state_labels(work),
+        **trust, "app": app or trust["app"], "scope": config.get("review", {}).get("scope", "agents"), "labels": state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
         "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
         **limits_of(config)}))
@@ -3648,10 +3684,10 @@ def checks_of(api, sha):
 def merge_rules(routine, base, api, every):
     """What `merge_one` needs to know of the repository, from its default branch and GitHub."""
     config = config_of(base)
-    people, app = trust_settings(config)[0], app_identity(routine["repo"])["login"]
+    app = app_identity(routine["repo"])["login"]
     return {"api": api, "every": every, "target": routine.get("target", ""), "default": default_branch(base), "merge": merge_policy(base),
             "runs_checks": bool(config.get("ci", {}).get("runs_checks")),
-            "policy": {"people": people, "app": app, "owner": api("")["owner"], "scope": config.get("review", {}).get("scope", "agents")}}
+            "policy": {**trust_settings(config), "app": app, "owner": api("")["owner"], "scope": config.get("review", {}).get("scope", "agents")}}
 
 
 def merge_one(rules, number):
@@ -4250,7 +4286,7 @@ def make_app(repo, url):
     owner, name = github_name(url)
     kind = sh("gh", "api", f"repos/{owner}/{name}", "--jq", ".owner.type", check=False) if shutil.which("gh") else ""
     base = base_clone(repo, url)
-    named = trust_settings(config_of(base))[1].removesuffix("[bot]")
+    named = trust_settings(config_of(base))["app"].removesuffix("[bot]")
     if named and not has_app(repo):  # a second app would be a stranger to the other computers
         place = f"organizations/{owner}/settings" if kind == "Organization" else "settings"
         raise AppError(f"this project has its app already, `{named}`, and the agents of each computer act as that one. Give this computer a key of its own: "
@@ -4543,14 +4579,10 @@ def cmd_doctor(args):
         say(not uncovered, "the guard sees file edits, commands and connector tools", uncovered)
     say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
     # Who is trusted
-    people = config.get("trust", {}).get("people", [])
-    wrong = [p for p in people if not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9-]+", p)] if isinstance(people, list) else [people]
     about = api("")
     owner_kind = (about.get("owner") or {}).get("type") if isinstance(about, dict) else None
-    say(False if wrong else None if owner_kind == "Organization" and not people else True, "whose issues and answers the agents take",
-        f"`[trust] people` takes GitHub logins, not {wrong[0]!r}, which trusts nobody" if wrong else
-        "an organization owns the repository, so nobody is trusted yet: name the logins in `[trust] people`"
-        if owner_kind == "Organization" and not people else ", ".join(["the owner", "the agents"] + people))
+    for line in trust_lines(config, owner_kind == "Organization", lambda login: gh(base, f"users/{login}")):
+        say(*line)
     # GitHub
     full_name = f"{owner}/{name}"
     branch = default_branch(base)
