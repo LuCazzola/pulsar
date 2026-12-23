@@ -404,17 +404,15 @@ class SetupTest(unittest.TestCase):
                      "is no GitHub login", "is no time zone", "not one of app, tokens")
 
     def test_answers_reach_the_files(self):
-        done = self.yes({"checks": {"test": "make test", "lint": "make -n test"}, "method": "elephant-goldfish", "timezone": "Europe/Paris",
-                         "schedules": {"hotfix": False, "weekly-upkeep": "", "nightly-dev": "*-*-* 23:30:00"}, "protect": {"paths": ["GOALS.md"]}})
+        done = self.yes({"checks": {"test": "make test", "lint": "make -n test"}, "timezone": "Europe/Paris",
+                         "schedules": {"weekly-upkeep": "", "nightly-dev": "*-*-* 23:30:00"}, "protect": {"paths": ["GOALS.md"]}})
         self.assertIn("pass  files", done.stdout, done.stdout + done.stderr)
         config = self.config()
         self.assertEqual((config["checks"], config["protect"]["paths"], config["schedule"]["timezone"]),
                          ({"test": "make test", "lint": "make -n test"}, ["GOALS.md"], "Europe/Paris"))
         folder = self.repo / ".skills/pulsar/constellations"
-        self.assertFalse((folder / "hotfix.toml").exists())
         self.assertNotIn("schedule", tomllib.loads((folder / "weekly-upkeep.toml").read_text()))
         self.assertEqual(tomllib.loads((folder / "nightly-dev.toml").read_text())["schedule"], "*-*-* 23:30:00")
-        self.assertIn("\nmethod: elephant-goldfish\n", (self.repo / ".skills/pulsar/agents/builder.md").read_text())
         self.assertIn("# Bash commands run in Claude Code's sandbox", (self.repo / ".skills/pulsar/config.toml").read_text())
         # A second yes with other answers changes the same files.
         self.yes({"checks": {"test": "make test"}, "schedules": {"nightly-dev": "*-*-* 02:00:00"}})

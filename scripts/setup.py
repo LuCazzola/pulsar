@@ -478,7 +478,6 @@ class Setup:
             "ci": {"runs_checks": False},
             "timezone": time_zone(),
             "schedules": constellations(),
-            "method": "lion",
             "account": account,
             "identity": "app",
         }
@@ -577,8 +576,7 @@ class Setup:
                                             else "the reviewer decides them too; a pause stops them"))
         starts = [f"{n} {s}" for n, s in a["schedules"].items() if s]
         say(f"- starts, {a['timezone']}: {'; '.join(starts) or 'none'}")
-        say(f"- by hand only: {', '.join(n for n, s in a['schedules'].items() if s == '') or 'none'}")
-        say(f"- builder's method: {a['method']}")
+        say(f"- by hand only: {', '.join(n for n, s in a['schedules'].items() if not s) or 'none'}")
         say(f"- {the_agent().account_word}: {a['account']}{source('account')}")
         say("- GitHub identity: " + ("their own GitHub App" if a["identity"] == "app" else "your personal tokens, one for each role"))
         say("\nOn this computer")
@@ -689,10 +687,8 @@ class Setup:
         return gaps, extra
 
     def templates(self):
-        """Installed path -> template, without the constellations the answers leave out."""
-        out = {t: s for s, t in compare.template_files().items()}
-        gone = {n for n, s in self.record["answers"]["schedules"].items() if s is False}
-        return {t: s for t, s in out.items() if not (s.startswith("pulsar/constellations/") and Path(s).stem in gone)}
+        """Installed path -> template."""
+        return {path: template for template, path in compare.template_files().items()}
 
     def shared(self, path, text):
         """The file the repository shares with others, with pulsar's part added; `text` is None when
@@ -723,10 +719,6 @@ class Setup:
     def managed(self):
         return [*self.templates(), *self.SHARED]
 
-    def left_out(self):
-        """Constellation files that an earlier commit has and the answers now leave out."""
-        return [p for p in compare.template_files().values() if p not in self.templates() and self.on_branch(p) is not None]
-
 
 # --- answers ---------------------------------------------------------------------------------
 
@@ -735,7 +727,7 @@ SCHEMA = {
     "checks": dict, "environment": {"setup": str, "setup_roles": STRINGS},
     "sandbox": {"allowed_domains": STRINGS, "deny_read": STRINGS, "allow_read": STRINGS, "allow_write": STRINGS},
     "protect": {"paths": STRINGS}, "review": {"scope": str}, "trust": {"people": STRINGS}, "ci": {"runs_checks": bool},
-    "timezone": str, "schedules": dict, "method": str, "account": str, "identity": str,
+    "timezone": str, "schedules": dict, "account": str, "identity": str,
 }
 WORDS = {str: "a text", bool: "true or false", dict: "an object", STRINGS: STRINGS}
 
@@ -808,8 +800,7 @@ def value_problems(a, root):
         if path.startswith(("/", "~")) or ".." in Path(path).parts:
             out.append(f"protect.paths: {path} must be a path from the top of the repository")
     out += [f"trust.people: {p} is no GitHub login" for p in a["trust"]["people"] if not re.fullmatch(r"[A-Za-z0-9-]+", p)]
-    for key, value, good in (("review.scope", a["review"]["scope"], ("agents", "all")), ("identity", a["identity"], ("app", "tokens")),
-                             ("method", a["method"], tuple(sorted(p.stem for p in (TEMPLATES / "pulsar/methods").glob("*.md"))))):
+    for key, value, good in (("review.scope", a["review"]["scope"], ("agents", "all")), ("identity", a["identity"], ("app", "tokens"))):
         if value not in good:
             out.append(f"{key}: {value} is not one of {', '.join(good)}")
     try:
@@ -820,14 +811,12 @@ def value_problems(a, root):
     for name, schedule in a["schedules"].items():
         if name not in known:
             out.append(f"schedules.{name}: unknown. Use {', '.join(known)}")
-        elif schedule is not False and not isinstance(schedule, str):
-            out.append(f"schedules.{name}: give a schedule, \"\" for by hand only, or false to leave it out")
+        elif not isinstance(schedule, str):
+            out.append(f"schedules.{name}: give a schedule, or \"\" for by hand only")
         elif schedule:
             problem = calendar_problem(schedule)
             if problem:
                 out.append(f"schedules.{name}: {problem}. An example: *-*-* 01:00:00")
-    if all(s is False for s in a["schedules"].values()):
-        out.append("schedules: keep one constellation, or no agent ever runs")
     account = Path(a["account"]).expanduser()
     if not account.is_dir():
         out.append(f"account: {a['account']} is not a folder. Give the {the_agent().name} configuration folder, {the_agent().default_account()} by default")
@@ -1125,12 +1114,9 @@ def gate_files(s):
     if gaps or extra:
         raise Stop("config.toml differs from the answers: " + ", ".join([f"[{x}] {k}" for x, k in gaps] + [f"[checks] {k}" for k in extra]))
     for name, schedule in s.record["answers"]["schedules"].items():
-        text = s.read(f".skills/pulsar/constellations/{name}.toml") if schedule is not False else None
-        if text is not None and tomllib.loads(text).get("schedule", "") != schedule:
+        text = s.read(f".skills/pulsar/constellations/{name}.toml")
+        if tomllib.loads(text).get("schedule", "") != schedule:
             raise Stop(f"the schedule of {name} differs from the answers")
-    method = P.parse_agent(s.read(".skills/pulsar/agents/builder.md"))[0].get("method")
-    if method != s.record["answers"]["method"]:
-        raise Stop(f"the builder's method is {method}")
     if not guard_works(s):
         raise Stop("the guard does not refuse an agent's edit of the rules: .skills/pulsar/hooks/guard.py is not the plugin's")
     return f"{len(s.templates())} files, and the guard refuses an agent's edit"
@@ -1150,9 +1136,6 @@ def do_files(s):
         if not (s.root / path).exists():
             write(s.root / path, (TEMPLATES / template).read_text())
             shutil.copymode(TEMPLATES / template, s.root / path)
-    gone = {n for n, v in s.record["answers"]["schedules"].items() if v is False}
-    for name in gone:
-        (s.root / f".skills/pulsar/constellations/{name}.toml").unlink(missing_ok=True)
     text = first = (s.root / CONFIG).read_text()
     gaps, extra = s.config_gaps()
     for (section, key), value in gaps.items():
@@ -1166,10 +1149,8 @@ def do_files(s):
         write(s.root / CONFIG, text)
     for name, schedule in s.record["answers"]["schedules"].items():
         file = s.root / f".skills/pulsar/constellations/{name}.toml"
-        if schedule is not False and tomllib.loads(file.read_text()).get("schedule", "") != schedule:
+        if tomllib.loads(file.read_text()).get("schedule", "") != schedule:
             write(file, set_toml(file.read_text(), "", "schedule", schedule or None))
-    builder = s.root / ".skills/pulsar/agents/builder.md"
-    write(builder, set_front(builder.read_text(), "method", s.record["answers"]["method"]))
     for path in s.SHARED:  # last: from the settings on, the guard is on
         file = s.root / path
         have = file.read_text() if file.is_file() else None
@@ -1308,7 +1289,7 @@ def gate_commit(s):
         return "on the default branch"
     if s.branch() == BRANCH and s.git("status", "--porcelain", "-uall", "--", *s.managed()).stdout.strip():
         raise Stop("pulsar's files are not committed")
-    missing = [p for p in s.managed() if s.on_branch(p) is None] + s.left_out()
+    missing = [p for p in s.managed() if s.on_branch(p) is None]
     if missing:
         raise Stop(f"not committed: {', '.join(missing[:3])}")
     return s.git("log", "-1", "--format=%h", f"refs/heads/{BRANCH}").stdout.strip()
@@ -1324,9 +1305,8 @@ def do_commit(s):
         old = before.stdout if before.returncode == 0 else None
         if (s.root / path).read_text() != s.shared(path, old):
             raise Stop(f"{path} has a change that is not pulsar's. Commit that change on your own branch first", "you")
-    paths = [*s.managed(), *s.left_out()]
-    s.git("add", "-A", "--", *paths)
-    done = s.git("commit", "-q", "-m", "Set up pulsar", "--", *paths)
+    s.git("add", "-A", "--", *s.managed())
+    done = s.git("commit", "-q", "-m", "Set up pulsar", "--", *s.managed())
     if done.returncode != 0:
         raise Stop(f"git could not commit: {last_line(done)}")
 
