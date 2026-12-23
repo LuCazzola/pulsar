@@ -370,7 +370,7 @@ class Setup:
 
     def constellations(self):
         """Name -> schedule of each constellation on the default branch, the repository's own too."""
-        names = P.sh("git", "ls-tree", "--name-only", f"origin/{self.default()}", ".skills/pulsar/constellations/", cwd=self.fetch()).splitlines()
+        names = P.sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{self.default()}", ".skills/pulsar/constellations/", cwd=self.fetch()).splitlines()
         return {Path(n).stem: tomllib.loads(P.read_at_default(self.base, n)).get("schedule", "") for n in names if n.endswith(".toml")}
 
     def on_branch(self, path):
@@ -469,7 +469,7 @@ class Setup:
             "checks": checks,
             "environment": {"setup": eco["setup"], "setup_roles": ["code", "review"]},
             "sandbox": {"allowed_domains": list(dict.fromkeys(["github.com", "api.github.com"] + eco["hosts"])),
-                        "deny_read": ["~"], "allow_read": reads, "allow_write": [], "allow_hooks": []},
+                        "deny_read": ["~"], "allow_read": reads, "allow_write": []},
             "protect": {"paths": ([".github/workflows/"] if (self.root / ".github/workflows").is_dir() else [])
                         + [p for p in PROTECT if (self.root / p).is_file()]},
             "review": {"scope": "agents"},
@@ -627,8 +627,6 @@ class Setup:
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"
         say(f"- hidden files: {hidden}; open to read: {', '.join(a['sandbox']['allow_read']) or 'nothing'}")
         say(f"- writes outside their copy: {', '.join(a['sandbox']['allow_write']) or 'none'}")
-        if a["sandbox"].get("allow_hooks"):
-            say(f"- hooks of yours that run outside the sandbox, as they are: {'; '.join(a['sandbox']['allow_hooks'])}")
         say(f"- files only you change: pulsar's own{''.join(', ' + p for p in a['protect']['paths'])}")
         say(f"- people they listen to: you{''.join(', ' + p for p in a['trust']['people'])}")
         if a["trust"].get("control"):
@@ -1082,9 +1080,9 @@ def do_branch(s):
         if got.returncode != 0:
             raise Stop(f"git could not fetch {default}: {last_line(got)}")
         from pulsar_core import consent
-        if digest(consent.binding(s.root, f"origin/{default}")) != s.record.get("seen"):
+        if digest(consent.binding(s.root, f"refs/remotes/origin/{default}")) != s.record.get("seen"):
             raise Stop(f"somebody changed on `{default}` what binds this computer, after your yes. Run `pulsar setup` again: it shows it", "you")
-        done = s.git("switch", "-q", "--no-track", "-c", BRANCH, f"origin/{default}")
+        done = s.git("switch", "-q", "--no-track", "-c", BRANCH, f"refs/remotes/origin/{default}")
     if done.returncode != 0:
         raise Stop(f"git could not go to `{BRANCH}`: {last_line(done)}")
 

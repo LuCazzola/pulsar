@@ -14,7 +14,6 @@ GUARANTEES = {
 }
 
 
-TOP = "\x02"  # stands for the top of the working copy in a command of `started_commands`: no command holds this sign
 
 
 class ConnectorError(Exception):
@@ -112,10 +111,9 @@ class Agent:
     account_word = "account"
     sandbox_tools = ()         # programs that its sandbox needs
     branch_prefixes = ()       # work branches that it names by itself
-    started_files = ()         # files of a repository that name programs which it starts outside its sandbox
-    started_folders = ()       # folders that hold such files, whole
-    top_word = "."             # how the repository's own files write the top of the working copy
-    context_files = ()         # files, in the folder of a file that it reads and in each one above, whose text it takes by itself
+    started_files = ()         # files of a repository from which the person's own sessions start programs: no agent changes them
+    instruction_files = ()     # patterns of a repository's files with instructions, and of its skills: a prompt names them,
+    skill_files = ()           # because a session of pulsar takes nothing from the repository by itself
 
     # what is here
     def state(self, account, env=None, sandbox=True):
@@ -161,13 +159,6 @@ class Agent:
 
     def own_files(self, work):
         """The folders where it keeps what a session in `work` reads again, such as a long result."""
-        return []
-
-    def started_commands(self, work, folders=()):
-        """The shell commands that the repository in `work` makes this agent start outside its sandbox, such as
-        hooks, but those that pulsar itself ships. The top of the working copy is `TOP` in them, not a variable
-        of the agent. A file whose commands cannot be read gives a text that says so. `folders`: its
-        `started_folders` that also lie lower in the repository, as paths from the top."""
         return []
 
     def shared_temp(self):

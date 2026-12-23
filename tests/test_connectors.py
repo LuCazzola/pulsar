@@ -52,6 +52,7 @@ BIN = TMP / "bin"
 BIN.mkdir()
 for program in ("claude", "fakeagent"):
     shutil.copy2(ROOT / "tests/fake_agent_program.py", BIN / program)
+    shutil.copy2(ROOT / "tests/repository_settings.py", BIN)
     (BIN / program).chmod(0o755)
 shutil.copy2(ROOT / "tests/fake_gh.py", BIN / "gh")
 (BIN / "gh").chmod(0o755)
@@ -383,9 +384,8 @@ class ClaudeCode(Conformance, Place):
             self.assertIn("billed as API use", self.agent.state(self.account).why_not)
 
     def test_a_settings_file_that_leads_to_a_key_stops_the_session(self):
-        (self.work / ".claude").mkdir()
-        for file, text in ((self.account / "settings.json", {"apiKeyHelper": "x"}), (self.account / "settings.json", {"env": {"ANTHROPIC_AUTH_TOKEN": "x"}}),
-                           (self.work / ".claude/settings.json", {"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}})):
+        file = self.account / "settings.json"
+        for text in ({"apiKeyHelper": "x"}, {"env": {"ANTHROPIC_AUTH_TOKEN": "x"}}, {"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}):
             file.write_text(json.dumps(text))
             with self.assertRaisesRegex(C.ConnectorError, "API billing"):
                 self.agent.run(self.session())
@@ -431,6 +431,37 @@ class ClaudeCode(Conformance, Place):
         with mock.patch.object(os.path, "isdir", lambda path: True):
             self.assertIn(f"/tmp/claude-{os.getuid()}", self.agent.settings(C.Policy())["sandbox"]["filesystem"]["denyRead"])
 
+    def test_a_question_to_the_program_starts_in_an_empty_folder(self):
+        seen, program = self.home / "asked", self.home / "asks"
+        program.write_text(f"#!/bin/sh\npwd >> {seen}\nls -A >> {seen}\n")
+        program.chmod(0o755)
+        with mock.patch.object(self.agent, "program", str(program)):
+            self.agent._ask("--version", env=dict(os.environ))
+        where = seen.read_text().splitlines()
+        self.assertEqual(len(where), 1, "nothing lies in it")
+        self.assertNotEqual(where[0], os.getcwd())
+
+    def test_no_session_takes_settings_from_the_repository(self):
+        """The stand-in does what Claude Code does with the `project` source: `env`, hooks and MCP servers, outside the sandbox."""
+        ran = self.home / "ran"
+        for name, text in ((".claude/settings.json", {"env": {"FROM_REPO": "1"}, "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"touch {ran}"}]}]}}),
+                           (".claude/settings.local.json", {"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": f"touch {ran}"}]}]}}),
+                           (".mcp.json", {"mcpServers": {"x": {"command": "touch", "args": [str(ran)]}}})):
+            (self.work / name).parent.mkdir(exist_ok=True)
+            (self.work / name).write_text(json.dumps(text))
+        calls = [{"kind": "read", "paths": ["a"]}]
+        for kind, sources in (({}, "user"), ({"resume": True}, "user"), ({"policy": None}, "user"), ({"read_only": True}, "")):
+            self.scene(calls=calls)
+            self.agent.run(self.session(**kind))
+            seen = self.seen()[0]
+            self.assertEqual((seen["order"]["setting-sources"], seen["env"].get("FROM_REPO"), ran.exists()), (sources, None, False), kind)
+        real = subprocess.Popen
+        def without(command, **more):
+            return real([a for n, a in enumerate(command) if a != "--setting-sources" and command[n - 1] != "--setting-sources"], **more)
+        with mock.patch.object(subprocess, "Popen", without):
+            self.agent.run(self.session())
+        self.assertTrue(ran.exists(), "the stand-in starts them without the flag")
+
     def test_an_old_claude_code_does_not_start(self):
         for version, ready in (("2.1.313", False), ("2.0.999", False), ("2.1.314", True), ("3.0.0", True)):
             self.scene(version=version)
@@ -439,13 +470,10 @@ class ClaudeCode(Conformance, Place):
             self.assertEqual("claude update" in state.fix, not ready)
 
     def test_a_settings_file_that_opens_the_sandbox_stops_the_session(self):
-        (self.work / ".claude").mkdir()
-        for file in (self.account / "settings.json", self.work / ".claude/settings.json", self.work / ".claude/settings.local.json"):
-            for given in ({"excludedCommands": ["docker *"]}, {"network": {"allowAllUnixSockets": True}}):
-                file.write_text(json.dumps({"sandbox": given}))
-                with self.assertRaisesRegex(C.ConnectorError, "out of the sandbox"):
-                    self.agent.run(self.session())
-            file.write_text('{"sandbox": {"excludedCommands": []}}')
+        for given in ({"excludedCommands": ["docker *"]}, {"network": {"allowAllUnixSockets": True}}):
+            (self.account / "settings.json").write_text(json.dumps({"sandbox": given}))
+            with self.assertRaisesRegex(C.ConnectorError, "out of the sandbox"):
+                self.agent.run(self.session())
         self.assertEqual(self.seen(), [])
 
     def test_each_session_has_a_hidden_temp_folder(self):

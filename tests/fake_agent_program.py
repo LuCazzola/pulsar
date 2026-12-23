@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+from repository_settings import from_repository
+
 scene = json.loads(Path(os.environ["SCENE"]).read_text())
 me = Path(sys.argv[0]).name
 ACT = {"read": "look", "edit": "change", "write": "save", "search": "seek", "command": "run", "subagent": "helper"}
@@ -46,7 +48,8 @@ def claude_allows(settings, call):
     for entry in settings.get("hooks", {}).get("PreToolUse", []):
         if re.fullmatch(entry["matcher"], event["tool_name"]):
             for hook in entry["hooks"]:
-                if subprocess.run(hook["command"], shell=True, input=json.dumps(event), capture_output=True, text=True).returncode == 2:
+                if subprocess.run(hook["command"], shell=True, input=json.dumps(event), capture_output=True, text=True,
+                                  env={**os.environ, "CLAUDE_PROJECT_DIR": os.getcwd()}).returncode == 2:
                     return False
     return True
 
@@ -78,9 +81,12 @@ if me == "claude":
             print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": asked["request_id"], "response": {"models": scene["models"]}}}))
         sys.exit()
     given = {k.lstrip("-"): v for k, v in zip(args, args[1:]) if k.startswith("-")}
+    theirs = from_repository(args)
     given_args = given
     tell(program=me, env=dict(os.environ), order=given, thread=given.get("resume") or given.get("session-id"), again="resume" in given)
-    play(claude_allows, json.loads(given.get("settings", "{}")))
+    settings = json.loads(given.get("settings", "{}"))
+    settings.setdefault("hooks", {}).setdefault("PreToolUse", []).extend(theirs)
+    play(claude_allows, settings)
     if scene.get("state") == "early":
         print("Background tasks still running after 600s; terminating", file=sys.stderr)
     print(json.dumps({"result": scene.get("text", "done"), "session_id": given.get("resume") or given.get("session-id") or "s-1",

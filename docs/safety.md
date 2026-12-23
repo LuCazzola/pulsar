@@ -11,6 +11,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | A fresh clone for each run | Agents that touch your own checkout. |
 | The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
 | The setup sandbox | What `[environment] setup` installs: it writes in the working copy and its cache only, and sees no key and no login. It has the whole network. |
+| No settings from the repository | A session loads no hook, variable, MCP server or permission that lies in the repository. The runner brings pulsar's guard itself, from the commit that you accepted, to a place where the session cannot write. |
 | A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
@@ -48,9 +49,9 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 
 ## Other people who can push
 
-Whoever can merge into your default branch changes what runs on your computer. `[environment] setup` runs before the sessions, and with `setup_sandbox = false` it has your whole computer. A repository's own hooks run outside the sandbox.
+Whoever can merge into your default branch changes what runs on your computer. `[environment] setup` runs before the sessions, and with `setup_sandbox = false` it has your whole computer.
 
-- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, what each agent may do, the guard, and the files that name programs, such as `.claude/settings.json`, also in lower folders.
+- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, what each agent may do, and the guard.
 - None of these may be a link: you would read the link, and not what it leads to. The setup, `pulsar verify` and each start refuse it.
 - When they change, it asks GitHub who pushed or merged. If it was the account of this computer's own `gh` login, it takes the change and tells you in one line.
 - In each other case nothing starts. The run history and the page say why. `pulsar accept` shows the difference and asks you, in a terminal only.
@@ -59,7 +60,7 @@ Whoever can merge into your default branch changes what runs on your computer. `
 - The settings may open no folder with keys, tools or start-up files. Then nothing starts, also after your yes.
 - The owner's workflow posts `pulsar/review` for the owner alone. In an organization it does so for `[trust] control`. Everybody else's pull request waits for `pulsar approve`, or for the reviewer with `[review] scope = "all"`. It posts none for a pull request into another branch than the default one.
 - That holds the agents, not a teammate. A person who can push can post the status too, or run `pulsar approve`. Only a second approval that GitHub asks for holds a person.
-- While your computer accepted nothing of a repository yet, `pulsar setup` shows all that lies there and decides what runs here: settings, hooks, agents. A guard that is not pulsar's own stops the setup. Pulsar never runs the repository's guard to test it.
+- While your computer accepted nothing of a repository yet, `pulsar setup` shows all that lies there and decides what runs here: settings, agents, constellations. A guard that is not pulsar's own stops the setup. Pulsar never runs the repository's guard to test it.
 - With two or more people who can push, let GitHub ask for one approval, and drop it at a new commit. `pulsar setup` offers that, and `pulsar doctor` tells you when it is missing.
 
 This does not cover the files that your setup command starts, such as a `Makefile` or a package's install script. A person who can merge can change those with no new question. Put them in `[protect] paths` against the agents, and let a second person approve against a teammate.
@@ -75,10 +76,9 @@ This does not cover the files that your setup command starts, such as a `Makefil
 
 - **Folders outside your home folder**, such as `/mnt` and `/var/log`, are readable when your user can read them. Add them to `[sandbox] deny_read`.
 - **`setup_sandbox = false`** gives the setup, and each package it installs, your whole computer.
-- **A hook script that starts another file.** Pulsar reads each hook line, and lets it pass only when every path in it lies in a folder that agents cannot change. What it cannot read, it refuses. It does not follow what the script itself starts.
-- **What Claude Code will load in a later version.** Pulsar checks the hooks of each `.claude` folder of the repository, also in lower folders. A new place for hooks would need a new check.
-- **A line in `[sandbox] allow_hooks`** runs as it is, outside the sandbox. An agent may be able to change what it starts.
-- **Your own `CLAUDE.md` and plugins** for the coding agent are loaded into each session too. A private note there can reach an agent that writes in public.
+- **Your own sessions.** A session that you start in the repository loads its `.claude/settings.json`, with the hooks in it, as it does without pulsar.
+- **What a session reads.** Its prompt names the `CLAUDE.md` and the skills of the commit that you accepted. The session reads the files themselves in its working copy, as text.
+- **Your own `CLAUDE.md`, settings and plugins** for the coding agent are loaded into each session too, with their hooks. A private note there can reach an agent that writes in public.
 - **`curl` and other programs** can read any page of the hosts in `allowed_domains`, also a stranger's issue. The guard refuses the plain forms, and a script gets past it.
 - **What the code brings.** Dependencies, commit messages, and a file that an instruction file names are read as they are. So is the output of the CI.
 - **azimuth's `open_ticket.py`** can print the title of a similar open issue, also a stranger's.
@@ -89,8 +89,9 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox.
 - **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
+- **Your own git filters.** A `.gitattributes` in the repository can choose one that you installed, such as git LFS. It runs as you when pulsar makes a copy.
 - **Filters of a submodule.** A filter that a session sets in a submodule can run at `git add`. It runs inside that session's sandbox only.
-- **Instructions that a session writes for itself.** A new instruction file in a lower folder can guide the rest of that one session. The runner does not push it, and a cut session that wrote one is not resumed.
+- **Instructions that a session writes for itself.** A new instruction file can guide the rest of that one session. The runner does not push it, and a cut session that wrote one is not resumed.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.

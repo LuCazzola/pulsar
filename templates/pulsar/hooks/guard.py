@@ -108,7 +108,7 @@ def project_config(root):
         import tomllib
     except ImportError:
         return {}
-    text = git(root, "show", f"origin/{default_branch(root)}:.skills/pulsar/config.toml")
+    text = git(root, "show", f"refs/remotes/origin/{default_branch(root)}:.skills/pulsar/config.toml")
     if not text:
         try:
             with open(os.path.join(root, ".skills/pulsar/config.toml")) as handle:
@@ -511,8 +511,7 @@ def git(root, *args):
 
 
 def default_branch(root):
-    ref = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    return ref.split("/", 1)[1] if "/" in ref else "main"
+    return git(root, "symbolic-ref", "refs/remotes/origin/HEAD").removeprefix("refs/remotes/origin/") or "main"
 
 
 NO_QUESTIONS = False  # the session runs in a mode that shows no permission question: refuse instead

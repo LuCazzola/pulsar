@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import struct
+import shutil
 import subprocess
 import sys
 import unittest
@@ -255,6 +256,7 @@ class Runner(Shown):
         self.assertEqual([i["task"] for i in self.items()], [2, 3], "the oldest goes first")
 
     def test_no_session_reads_or_writes_what_the_runner_keeps(self):
+        shutil.copyfile(ROOT / "templates/pulsar/hooks/guard.py", self.work.parent / self.pulsar.GUARD_COPY)
         agent = self.pulsar.connectors.agent()
         policy = agent.settings(self.pulsar.session_policy({}, self.work, agent))["sandbox"]["filesystem"]
         store = self.show_.store("demo")

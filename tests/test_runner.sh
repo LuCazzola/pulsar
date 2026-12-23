@@ -286,7 +286,7 @@ ok "approve posts the owner's approval on the head commit" '$R approve 7 | grep 
 ok "an agent session cannot approve" '! PULSAR_CAN=review $R approve 7 2>/dev/null'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
 out="$($R doctor . --plugin "$ROOT/bin/pulsar" 2>&1)"; code=$?
-ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  the guard sees file edits, commands and connector tools" && echo "$out" | grep -q "^pass  timers in step"'
+ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  your own sessions here start the guard too" && echo "$out" | grep -q "^pass  timers in step"'
 ok "doctor names the missing workflow for the owner's pull requests" 'echo "$out" | grep -q "^FAIL  the owner.s pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch"'
 ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
 ok "doctor fails a missing app" 'PULSAR_CONFIG="$TMP/none" $R doctor . 2>&1 | grep -q "^FAIL  the app answers: it is not on this computer.*pulsar app"'

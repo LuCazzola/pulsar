@@ -729,7 +729,7 @@ def narrow_workflows(owner, name):
 def writing_workflows(base):
     """The workflows of the default branch that ask for a login that writes code or statuses, but pulsar's own."""
     place, out = ".github/workflows/", []
-    for path in core.git_try(base, "ls-tree", "-r", "--name-only", f"origin/{core.default_branch(base)}", place).stdout.splitlines():
+    for path in core.git_try(base, "ls-tree", "-r", "--name-only", f"refs/remotes/origin/{core.default_branch(base)}", place).stdout.splitlines():
         text = re.sub(r"(?m)#.*$", "", core.read_at_default(base, path) or "")
         if path != f"{place}pulsar-owner.yml" and re.search(r"\b(contents|statuses|pull-requests)[\"']?\s*:\s*[\"']?write\b|\bpermissions\s*:\s*[\"']?write-all\b", text):
             out.append(path.removeprefix(place))

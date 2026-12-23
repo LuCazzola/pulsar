@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .base import GUARANTEES, TOP, Agent, ConnectorError, Result, Session, State, TimedOut
+from .base import GUARANTEES, Agent, ConnectorError, Result, Session, State, TimedOut
 
 BACKGROUND_CUT = "Background tasks still running"  # its line in stderr when it stops them
 LIMIT = re.compile(r"hit your [\w -]{0,40}limit|(usage|session|weekly) limit reached", re.I)
@@ -37,7 +37,6 @@ GUARD_COMMAND = ('python3 -I "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"
 OLD_GUARD_COMMAND = GUARD_COMMAND.replace("python3 -I ", "python3 ")  # before 0.3.17: Python then takes a module beside the guard too
 SYNC_COMMAND = ('[ -n "$PULSAR_CAN" ] || [ ! -x "$HOME/.local/share/pulsar/bin/pulsar" ] || '
                 '(cd "$CLAUDE_PROJECT_DIR" && "$HOME/.local/share/pulsar/bin/pulsar" sync . >/dev/null 2>&1 &)')
-OWN_HOOKS = (GUARD_COMMAND, OLD_GUARD_COMMAND, SYNC_COMMAND)  # compared whole: `hooks.py` does not read them
 INSTALL = "Install it: https://code.claude.com/docs/en/setup"
 
 
@@ -67,37 +66,6 @@ def read_json(path):
     return found if isinstance(found, dict) else {}
 
 
-def hooks_in(text, name):
-    """The commands of the hooks that the head of a skill or an agent brings. Pulsar reads no YAML in general, so only
-    the plain form counts: one `key: value` on each line. Any other form gives a line that no check lets pass."""
-    head = re.match(r"\s*---[ \t]*\n(.*?)\n---", text, re.S)
-    start = head and re.search(r"""^[ \t]*[{"'? ]*hooks["']?\s*:""", head[1], re.M)
-    if not start:
-        return []
-    found, strange = [], [f"(hooks in {name}, written in a form that pulsar does not read)"]
-    for n, line in enumerate(head[1][start.start():].split("\n")):
-        if n and line[:1].strip() not in ("", "-", "#"):
-            break  # the next key of the head
-        one = re.fullmatch(r"""[ \t-]*(\w+):(?:[ \t]+([^\s{\[|>&*!%@#?].*))?[ \t]*|[ \t]*(#.*)?""", line)
-        if not one or n == 0 and one[2]:
-            return strange
-        if one[1] == "command":
-            value = (one[2] or "").strip()
-            if value[:1] == '"':
-                try:
-                    value = json.loads(value)
-                except ValueError:
-                    return strange
-            elif value[:1] == "'":
-                if not re.fullmatch(r"'([^']|'')*'", value):
-                    return strange
-                value = value[1:-1].replace("''", "'")
-            if not value:
-                return strange
-            found.append(value)
-    return found
-
-
 class ClaudeCode(Agent):
     id = "claude-code"
     name = "Claude Code"
@@ -110,9 +78,8 @@ class ClaudeCode(Agent):
     sandbox_tools = ("bwrap", "socat")
     branch_prefixes = ("claude/",)
     started_files = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
-    started_folders = (".claude",)
-    top_word = "$CLAUDE_PROJECT_DIR"
-    context_files = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules")
+    instruction_files = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/rules/*.md")
+    skill_files = (".claude/skills/*/SKILL.md",)
 
     # --- what is here ---
 
@@ -121,7 +88,8 @@ class ClaudeCode(Agent):
 
     def _ask(self, *args, env, say=""):
         try:
-            return subprocess.run([self.program, *args], env=env, input=say, capture_output=True, text=True, timeout=30).stdout
+            with tempfile.TemporaryDirectory(prefix="pulsar-ask-") as empty:  # not the folder where the person is: it can be a repository
+                return subprocess.run([self.program, *args], cwd=empty, env=env, input=say, capture_output=True, text=True, timeout=30).stdout
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
@@ -161,29 +129,23 @@ class ClaudeCode(Agent):
         state.configured = True
         return state
 
-    def billing_problem(self, account, work=None):
-        """(what, fix) when a settings file sends sessions to a paid key, else None. It reads names, no value."""
-        files = [Path(account) / "settings.json"]
-        files += [Path(work) / ".claude" / name for name in ("settings.json", "settings.local.json")] if work else []
-        for file in files:
-            given = read_json(file)
-            env = given.get("env")
-            named = ["apiKeyHelper"] if given.get("apiKeyHelper") else [k for k in (env if isinstance(env, dict) else {}) if PAID.fullmatch(k)]
-            if named:
-                return (f"`{named[0]}` in {file} sends sessions to API billing, not to your plan", f"Take `{named[0]}` out of that file")
-        return None
+    def billing_problem(self, account):
+        """(what, fix) when the account's settings send sessions to a paid key, else None. It reads names, no value."""
+        file = Path(account) / "settings.json"
+        given = read_json(file)
+        env = given.get("env")
+        named = ["apiKeyHelper"] if given.get("apiKeyHelper") else [k for k in (env if isinstance(env, dict) else {}) if PAID.fullmatch(k)]
+        return (f"`{named[0]}` in {file} sends sessions to API billing, not to your plan", f"Take `{named[0]}` out of that file") if named else None
 
-    def open_sandbox(self, account, work=None):
-        """(what, fix) when a settings file opens the sandbox of every session, else None."""
-        files = [Path(account) / "settings.json"]
-        files += [Path(work) / ".claude" / name for name in ("settings.json", "settings.local.json")] if work else []
-        for file in files:
-            given = read_json(file).get("sandbox")
-            given = given if isinstance(given, dict) else {}
-            network = given.get("network") if isinstance(given.get("network"), dict) else {}
-            for name, on in (("excludedCommands", given.get("excludedCommands")), ("network.allowAllUnixSockets", network.get("allowAllUnixSockets"))):
-                if on:
-                    return (f"`sandbox.{name}` in {file} lets commands of an agent out of the sandbox", "Take it out of that file, or give the agents another account: `pulsar account`")
+    def open_sandbox(self, account):
+        """(what, fix) when the account's settings open the sandbox of every session, else None."""
+        file = Path(account) / "settings.json"
+        given = read_json(file).get("sandbox")
+        given = given if isinstance(given, dict) else {}
+        network = given.get("network") if isinstance(given.get("network"), dict) else {}
+        for name, on in (("excludedCommands", given.get("excludedCommands")), ("network.allowAllUnixSockets", network.get("allowAllUnixSockets"))):
+            if on:
+                return (f"`sandbox.{name}` in {file} lets commands of an agent out of the sandbox", "Take it out of that file, or give the agents another account: `pulsar account`")
         return None
 
     def sandbox_problem(self):
@@ -301,30 +263,6 @@ class ClaudeCode(Agent):
         name = re.sub(r"[^A-Za-z0-9]", "-", str(work))
         return [str(folder / part) for folder in {p.resolve() for p in self.private_folders() if p.is_dir()} for part in (f"projects/{name}", "plugins/cache")]
 
-    def started_commands(self, work, folders=()):
-        found = []
-
-        def look(value, key=""):
-            if isinstance(value, dict):
-                for name, one in value.items():
-                    if name == "command" and isinstance(one, str) and isinstance(value.get("args"), list):
-                        one = " ".join([one, *(f'"{arg}"' for arg in value["args"])])
-                    look(one, name)
-            elif isinstance(value, list):
-                for one in value:
-                    look(one, key)
-            elif isinstance(value, str) and (key == "command" or key.endswith(("Helper", "Refresh", "Export"))):
-                found.append(value)
-
-        for folder in (Path(work) / name for name in dict.fromkeys((*self.started_folders, *folders))):
-            for name in ("settings.json", "settings.local.json"):
-                look(read_json(folder / name))
-            for file in sorted(folder.rglob("*.md")):  # a skill or an agent can bring hooks too
-                if file.is_file():
-                    found += hooks_in(file.read_text(encoding="utf-8-sig", errors="replace"), file.relative_to(work))
-        return [f"(a hook of {self.name} with a control sign)" if TOP in line else re.sub(r"\$CLAUDE_PROJECT_DIR\b|\$\{CLAUDE_PROJECT_DIR\}", TOP, line)
-                for line in found if line not in OWN_HOOKS]
-
     def shared_temp(self):
         return [p for p in (f"/tmp/claude-{os.getuid()}", str(TEMP)) if os.path.isdir(p)]
 
@@ -369,13 +307,16 @@ class ClaudeCode(Agent):
             return self._run(session, own)
 
     def _run(self, session, own):
-        wrong = self.billing_problem(session.account, session.work) or session.policy and session.policy.sandbox and self.open_sandbox(session.account, session.work)
+        wrong = self.billing_problem(session.account) or session.policy and session.policy.sandbox and self.open_sandbox(session.account)
         if wrong:
             raise ConnectorError(". ".join(wrong))
         command = [self.program, "-p", session.prompt, "--permission-mode", "dontAsk" if session.read_only else "auto",
-                   "--permission-prompts", "none", "--output-format", "json"]
+                   "--permission-prompts", "none", "--output-format", "json",
+                   # Never the settings of the repository: its hooks, its programs and its variables would run outside the
+                   # sandbox. A talk leaves out the person's own settings too.
+                   "--setting-sources", "" if session.read_only else "user"]
         if session.read_only:  # the tools that read, and none from a settings file, a plugin or an MCP server
-            command += ["--tools", ",".join(TOOLS["read"] + TOOLS["search"]), "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
+            command += ["--tools", ",".join(TOOLS["read"] + TOOLS["search"]), "--strict-mcp-config", "--disable-slash-commands"]
         elif session.policy:
             command += ["--tools", ",".join(SESSION_TOOLS), "--strict-mcp-config"]
         if session.name:

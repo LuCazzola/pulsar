@@ -7,13 +7,10 @@ merged each change of them since. That is the person's yes, and a line tells wha
 import contextlib
 import hashlib
 import json
-import os
 import subprocess
-import tempfile
 import tomllib
 from pathlib import Path
 
-from . import hooks
 from .bridge import core, load, trouble
 from .bridge.plain import line_of
 
@@ -48,49 +45,10 @@ def paths_in(folder, ref):
 def refuse_links(listed):
     """No link, and no other repository, at a place that decides what runs here, inside one, or above one: a person
     would read the link and not what it leads to, and what it leads to could change without a yes."""
-    names = {f for agent in core.connectors.AGENTS.values() for f in agent.started_folders}
     for mode, path in listed:
-        if mode in ("120000", "160000") and (any(f"/{path}/".find(f"/{name}/") >= 0 for name in names) or any(
-                f"{place}/".startswith(f"{path}/") or path.startswith(f"{place}/") for place in (OWN.rstrip("/"), *files(), *names))):
+        if mode in ("120000", "160000") and (OWN.startswith(f"{path}/") or path.startswith(OWN)):
             raise Unknown(f"`{clean(path)}` is {'a link' if mode == '120000' else 'another repository'}, and what stands there decides what runs on "
                           "this computer. Put the files themselves there")
-
-
-def files():
-    """The files that count whole: what names programs that run outside the sandbox."""
-    return [GUARD, *(f for agent in core.connectors.AGENTS.values() for f in agent.started_files)]
-
-
-def folders(paths):
-    """The folders that count whole, among the paths of a commit. A program in one runs outside the sandbox, a file
-    beside it can stand in for a part that it imports, and an instruction file can name a program too."""
-    return [str(Path(GUARD).parent), *(f for agent in core.connectors.AGENTS.values() for f in hooks.folders_in(paths, agent))]
-
-
-def started(folder, ref, paths):
-    """The scripts of the repository that the coding agents start by themselves (hooks), as {name: hash}: each with
-    the whole folder it lies in."""
-    found = {}
-    with tempfile.TemporaryDirectory(prefix="pulsar-consent-") as made:
-        for place in (*files(), *folders(paths)):
-            for entry in filter(None, git(folder, "ls-tree", "-r", "-z", ref, "--", place).stdout.split("\0")):
-                about, path = entry.split("\t", 1)
-                if about.split()[0] in ("100644", "100755"):  # never a link
-                    to = Path(made) / path
-                    to.parent.mkdir(parents=True, exist_ok=True)
-                    to.write_text(show(folder, ref, path) or "", errors="surrogateescape")
-        commands = [c for agent in core.connectors.AGENTS.values() for c in agent.started_commands(made, hooks.folders_in(paths, agent))]
-    for path in dict.fromkeys(p for c in commands for p in hooks.paths_of(c)):
-        if kind := hash_at(folder, ref, path):
-            place = os.path.dirname(path) if git(folder, "cat-file", "-t", kind).stdout.strip() == "blob" else path
-            found[f"the folder {place}" if place else f"the file {path}"] = hash_at(folder, ref, place) if place else kind
-    return found
-
-
-def hash_at(folder, ref, path):
-    """Git's own hash of a file or a whole folder in a commit, "" when it is not there."""
-    done = git(folder, "rev-parse", "-q", "--verify", f"{ref}:{path}")
-    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def git(folder, *args):
@@ -133,9 +91,9 @@ def binding(folder, ref):
         with contextlib.suppress(ValueError):  # a file that is no TOML starts nothing
             spec = tomllib.loads(show(folder, ref, path) or "")
             out.update({f"constellation {Path(path).stem}: {key}": str(value) for key, value in spec.items() if key != "description"})
-    out.update({f"the file {path}": mark(text) for path in files() if (text := show(folder, ref, path)) is not None})
-    out.update({f"the folder {path}": found for path in folders(paths) if (found := hash_at(folder, ref, path))})
-    return out | started(folder, ref, paths)
+    if (text := show(folder, ref, GUARD)) is not None:  # each session starts it outside the sandbox
+        out[f"the file {GUARD}"] = mark(text)
+    return out
 
 
 def config(folder, ref):
@@ -159,8 +117,8 @@ def mark(text):
 
 
 def whole(name):
-    """The path of a setting that is a file or a folder and counts by its hash, else ""."""
-    return name if name == CONFIG else name.split(" ", 2)[2] if name.startswith(("the file ", "the folder ")) else ""
+    """The path of a setting that is a file and counts by its hash, else ""."""
+    return name if name == CONFIG else name.removeprefix("the file ") if name.startswith("the file ") else ""
 
 
 def differs(old, new):
@@ -168,13 +126,12 @@ def differs(old, new):
     def said(values, name):
         return "nothing" if name not in values else json.dumps(values[name])
     names = [name for name in sorted({*old, *new}) if old.get(name) != new.get(name) or (name in old) != (name in new)]
-    files_too = [whole(name) for name in names if name.startswith("the file ")]
     return [f"{name} {'changed' if name in old and name in new else 'is new' if name in new else 'is gone'}" if whole(name) else f"{name}: {said(old, name)} -> {said(new, name)}"
-            for name in names if not (name.startswith("the folder ") and any(f.startswith(whole(name) + "/") for f in files_too))]
+            for name in names]
 
 
 def head_of(base):
-    done = git(base, "rev-parse", "--verify", "-q", f"origin/{core.default_branch(base)}^{{commit}}")
+    done = git(base, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{core.default_branch(base)}^{{commit}}")
     if done.returncode != 0:
         raise Unknown("git cannot read the default branch")
     return done.stdout.strip()
@@ -292,9 +249,7 @@ def foreign_guard(repo, base):
     with contextlib.suppress(Unknown):
         if kept(repo) is not None:
             return ""
-    head, folder = head_of(base), str(Path(GUARD).parent)
-    if more := [n for n in git(base, "ls-tree", "-r", "--name-only", "-z", head, "--", folder).stdout.split("\0") if n and n != GUARD]:
-        return f"{clean(', '.join(more[:5]))}: pulsar ships guard.py alone in that folder, and a file beside it can stand in for a part of Python"
+    head = head_of(base)
     text = show(base, head, GUARD)
     changed = "" if text is None else core.guard_changed(text, str(version_at(base, head)))
     return "" if changed == "" else f"{GUARD}: {changed or 'the repository has a newer pulsar than this computer: update the plugin first'}"

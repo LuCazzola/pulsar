@@ -35,12 +35,12 @@ def state(**more):
     """A small state.json, each field of the contract present."""
     agent = {"id": "builder", "harness": "h1", "model": "m1", "effort": "high", "method": "lion", "methods": ["lion", "duo"], "max_minutes": 120, "max_tasks": 3}
     return {
-        "v": 1, "written": stamp(), "repo": "me/app", "runner": "0.2.0", "paused": False,
+        "v": 1, "written": stamp(), "repo": "me/app", "runner": "0.3.17", "paused": False,
         "available": {"agents": [{"id": "h1", "name": "Harness One", "ready": True, "why_not": "", "models": [{"id": "m1", "name": "Model One"}, {"id": "m2", "name": "Model Two"}], "efforts": ["high", "low"]},
                                  {"id": "h2", "name": "Harness Two", "ready": False, "why_not": "Not installed.", "models": [], "efforts": []}],
                       "accounts": [{"id": "a1", "name": "personal"}]},
         "asks": [{"id": "issue-12", "kind": "yes-no", "title": "May we?", "context": ["We tried it.", "It waits for you."], "media": None,
-                  "options": [{"text": "Yes", "effect": "It goes on."}, {"text": "No", "effect": "It stops."}], "best": 0, "url": "https://github.com/me/app/issues/12", "asked": stamp(9), "head": ""}],
+                  "options": [{"text": "Yes", "effect": "It goes on."}, {"text": "No", "effect": "It stops."}], "best": 0, "url": "https://github.com/me/app/issues/12", "asked": stamp(9), "head": "a" * 40}],
         "constellations": [{"id": "nightly", "does": "Builds.", "on": True, "by_hand": False, "schedule": "*-*-* 22:30:00", "timezone": "", "next": "", "rounds": 3,
                             "loop": ["builder", "reviewer"], "agents": [agent, {**agent, "id": "reviewer", "methods": ["lion"]}], "running": None}],
         "milestones": [{"number": 7, "short": "Fast", "title": "", "plain": "It is fast.", "done_when": ["It is."], "done": 1, "total": 2, "due": "2027-02-21", "url": "https://github.com/me/app/milestone/7"}],
@@ -136,7 +136,7 @@ class GitHub:
 
 
 # The requests of the contract: the keys of each, and nothing else.
-KEYS = {"pause": "", "resume": "", "answer": "ask value asked head", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
+KEYS = {"pause": "", "resume": "", "answer": "ask value head", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
         "stop": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
 
 
@@ -196,7 +196,7 @@ class Case(unittest.TestCase):
         page.type("input[name=password]", pin)
         page.press("Unlock")
 
-    def sent(self, page, github, count=1):
+    def sent(self, page, github, count=1, lacks=()):
         """Waits until GitHub holds this many requests, and gives the last one, checked against the contract."""
         for _ in range(300):
             if len(github.requests) >= count:
@@ -204,7 +204,7 @@ class Case(unittest.TestCase):
             page.js("new Promise(done => requestAnimationFrame(done))")
         self.assertEqual(len(github.requests), count)
         body = github.requests[-1]
-        self.assertEqual(set(body), {"v", "id", "made", "do", *KEYS[body["do"]].split()})
+        self.assertEqual(set(body), {"v", "id", "made", "do", *KEYS[body["do"]].split()} - set(lacks))
         self.assertEqual(body["v"], 1)
         self.assertRegex(body["made"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
         self.assertEqual(github.wrong, [])
@@ -890,8 +890,7 @@ class Asking(Case):
         self.assertFalse(page.js(ready))
         self.assertEqual(github.requests, [])
         self.confirm(page, "Yes")
-        asked = github.states["me/app"]["asks"][0]["asked"]
-        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "issue-12", "value": "yes", "asked": asked, "head": ""})
+        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "issue-12", "value": "yes", "head": "a" * 40})
         self.assertFalse(page.js("[...document.querySelectorAll('button')].some(b => b.textContent === 'Undo')"))
         page.says("You are done.")
         self.assertEqual(page.js("document.querySelector('#toast').textContent"), "", "the next question, and no message in the way")
@@ -952,7 +951,7 @@ class Asking(Case):
         page, github = self.signed(self.ask(**self.MERGE))
         page.press("Not now")
         asked = github.states["me/app"]["asks"][0]
-        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "merge-3", "value": "no", "asked": asked["asked"], "head": asked["head"]})
+        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "merge-3", "value": "no", "head": asked["head"]})
         # Also with another kind in the data, and from the code itself.
         page, github = self.signed(self.ask(**{**self.MERGE, "kind": "yes-no"}))
         page.says("Not now")
@@ -995,9 +994,9 @@ class Asking(Case):
     def test_undo_sends_nothing_and_takes_the_change_back(self):
         page, github = self.signed()
         page.press("Pause")
-        page.says("Nothing starts until you resume.")
+        page.says("Your computer pauses when it has your request.")
         page.press("Undo")
-        page.wait("!document.body.innerText.includes('Nothing starts')")
+        page.wait("!document.body.innerText.includes('Your computer pauses')")
         page.js("new Promise(done => setTimeout(done, 15000))")
         self.assertEqual(github.requests, [])
 
@@ -1286,11 +1285,24 @@ class Steering(Case):
     def test_pause_and_resume(self):
         page, github = self.signed()
         page.press("Pause")
-        page.says("Nothing starts until you resume.")
+        page.says("Your computer pauses when it has your request.")
         self.assertEqual(self.sent(page, github), {"do": "pause"})
+        page.says("Pausing")
+        self.assertNotIn("Nothing starts until you resume.", page.text(), "the computer did not say so yet")
         github.result(paused=True)
+        page.says("Nothing starts until you resume.")
         page.press("Resume")
+        page.says("The agents go on when your computer has your request.")
         self.assertEqual(self.sent(page, github, 2), {"do": "resume"})
+
+    def test_an_older_computer_gets_the_requests_that_it_knows(self):
+        """Everybody has the newest page at once, and a runner from before 0.3.17 refuses a key that it does not know."""
+        for runner, head in (("0.3.16", False), ("0.2.9", False), ("", False), ("0.3.17", True), ("0.10.0", True), ("1.0.0", True)):
+            with self.subTest(runner):
+                page, github = self.signed(GitHub(me__app=state(runner=runner)))
+                page.press("Yes")
+                page.press("Confirm")
+                self.assertEqual(self.sent(page, github, lacks=() if head else ("head",)), {"do": "answer", "ask": "issue-12", "value": "yes", **({"head": "a" * 40} if head else {})})
 
     def test_each_setting(self):
         page, github = self.signed()

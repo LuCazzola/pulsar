@@ -53,6 +53,7 @@ import hashlib
 import io
 import datetime as dt
 import fcntl
+import fnmatch
 import json
 import os
 import re
@@ -93,6 +94,7 @@ def die(message):
 
 # --- the package beside this file -------------------------------------------
 
+ISOLATED = ["-I"] if sys.flags.isolated else []  # a guard stays one after a new start: no variable of a session names code to load
 ROOT = Path(__file__).resolve().parents[1]  # holds this version alone: an update makes another folder
 
 
@@ -108,7 +110,7 @@ def started_with():
     except (OSError, ValueError, AttributeError):
         return
     if first != me and first.is_file():
-        os.execv(sys.executable, [sys.executable, str(first), *sys.argv[1:]])
+        os.execv(sys.executable, [sys.executable, *ISOLATED, str(first), *sys.argv[1:]])
 
 
 def complete():
@@ -136,10 +138,10 @@ if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
 import pulsar_core  # noqa: E402
-from pulsar_core import bridge, connectors, hooks, package, paint, pause, spend, watch  # noqa: E402
+from pulsar_core import bridge, connectors, package, paint, pause, spend, watch  # noqa: E402
 
 bridge.core.bind(globals())
-from pulsar_core.bridge.plain import person_line, sentence_faults  # noqa: E402
+from pulsar_core.bridge.plain import cut, person_line, sentence_faults  # noqa: E402
 from pulsar_core.connectors import ConnectorError, TimedOut  # noqa: E402
 from pulsar_core.files import link_to, new_folder, write_whole  # noqa: E402
 
@@ -148,7 +150,7 @@ if pulsar_core.VERSION != VERSION:
     if __name__ != "__main__" or os.environ.get("PULSAR_STARTED_AGAIN"):
         raise ImportError(f"bin/pulsar is version {VERSION} and pulsar_core/ is {pulsar_core.VERSION}")
     os.environ["PULSAR_STARTED_AGAIN"] = "1"
-    os.execv(sys.executable, [sys.executable, *sys.argv])
+    os.execv(sys.executable, [sys.executable, *ISOLATED, *sys.argv])
 os.environ.pop("PULSAR_STARTED_AGAIN", None)
 
 # What a hook, a session and a timer call. The installed runner is named by its stable path, so a
@@ -415,7 +417,8 @@ def check_schedule(schedule):
 # --- repositories ---------------------------------------------------------
 
 def base_clone(repo_name, url):
-    """A cache clone per repository, fetched before each use. A run, a sync and a publish can
+    """A cache clone per repository, fetched before each use. It has no tags, and each branch in it is asked for by its
+    whole name: git takes a tag `origin/main` before the branch. A run, a sync and a publish can
     reach it at the same moment, and two fetches of one clone fail on a locked ref: each takes
     the clone's lock for its fetch, and a fetch that still fails is tried again."""
     base = STATE / "repos" / repo_name / "base"
@@ -429,23 +432,25 @@ def base_clone(repo_name, url):
         if not base.exists():
             part = base.with_name("base.part")  # half a clone, after a stop, is no clone
             shutil.rmtree(part, ignore_errors=True)
-            sh("git", "clone", "--quiet", url, str(part), seconds=CLONE_SECONDS)
+            sh("git", "clone", "--quiet", "--no-tags", url, str(part), seconds=CLONE_SECONDS)
             part.rename(base)
             return base
+        if tags := sh("git", "tag", "--list", cwd=base).split():  # of a clone from before 0.3.17
+            sh("git", "tag", "--delete", *tags, cwd=base)
         for wait in FETCH_RETRIES:
-            if git_try(base, "fetch", "--quiet", "--prune", "origin", seconds=FETCH_SECONDS).returncode == 0:
+            if git_try(base, "fetch", "--quiet", "--no-tags", "--prune", "origin", seconds=FETCH_SECONDS).returncode == 0:
                 return base
             time.sleep(wait)
-        sh("git", "fetch", "--quiet", "--prune", "origin", cwd=base, seconds=FETCH_SECONDS)
+        sh("git", "fetch", "--quiet", "--no-tags", "--prune", "origin", cwd=base, seconds=FETCH_SECONDS)
     return base
 
 
 def default_branch(clone):
-    ref = sh("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=clone, check=False)
+    ref = sh("git", "symbolic-ref", "refs/remotes/origin/HEAD", cwd=clone, check=False)
     if not ref:  # the clone predates the remote's HEAD; ask the remote
         sh("git", "remote", "set-head", "origin", "--auto", cwd=clone, seconds=ASK_SECONDS)
-        ref = sh("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=clone)
-    return ref.split("/", 1)[1]
+        ref = sh("git", "symbolic-ref", "refs/remotes/origin/HEAD", cwd=clone)
+    return ref.removeprefix("refs/remotes/origin/")
 
 
 def moved_default(base):
@@ -559,7 +564,7 @@ def follow_default(base, target):
     if pause.on(base.parent.name):
         return ""  # nothing goes to GitHub in a pause
     default = default_branch(base)
-    ours, theirs = f"origin/{target}", f"origin/{default}"
+    ours, theirs = f"refs/remotes/origin/{target}", f"refs/remotes/origin/{default}"
     if git_try(base, "rev-parse", "--verify", "--quiet", ours).returncode != 0:
         sha = theirs
     elif git_try(base, "merge-base", "--is-ancestor", theirs, ours).returncode == 0:
@@ -581,7 +586,7 @@ def follow_default(base, target):
     pushed = git_try(base, "push", "--quiet", "origin", f"{sha}:refs/heads/{target}")
     if pushed.returncode != 0:
         return f"could not push `{target}`: {last_line(pushed.stderr)}"
-    git_try(base, "fetch", "--quiet", "origin", f"+refs/heads/{target}:refs/remotes/origin/{target}")
+    git_try(base, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{target}:refs/remotes/origin/{target}")
     return ""
 
 
@@ -611,7 +616,7 @@ def unvouched(base, target, head):
     It is not when no protected file differs and each commit of `target` since then is one of three:
     the merge of a pull request that the reviewer approved, a merge of the default branch that holds what
     git itself makes of it, or the owner's own push. GitHub's record says who pushed, never the author line."""
-    theirs, policy = f"origin/{default_branch(base)}", policy_of(base)
+    theirs, policy = f"refs/remotes/origin/{default_branch(base)}", policy_of(base)
     if not policy["app"]:
         return "`[identity] github_app` in config.toml names no app, so GitHub cannot tell the agents' work from yours"
     every = lambda path: gh_all(base, "repos/{owner}/{repo}" + path)  # noqa: E731
@@ -669,7 +674,7 @@ def open_collection_pulls(repo):
         if not policy["me"]:
             return  # it is not known which of them the runner opened
         for target in sorted({r["target"] for r in routines}):
-            ahead = git_try(base, "rev-list", "--count", f"origin/{default}..origin/{target}").stdout.strip()
+            ahead = git_try(base, "rev-list", "--count", f"refs/remotes/origin/{default}..refs/remotes/origin/{target}").stdout.strip()
             if not ahead.isdigit() or int(ahead) == 0:
                 continue
             owner = gh(base, "repos/{owner}/{repo}")["owner"]["login"]
@@ -691,7 +696,7 @@ def open_collection_pulls(repo):
 
 def read_at_default(base, path):
     result = subprocess.run(
-        ["git", "show", f"origin/{default_branch(base)}:{path}"],
+        ["git", "show", f"refs/remotes/origin/{default_branch(base)}:{path}"],
         cwd=base, capture_output=True, text=True,
     )
     return result.stdout if result.returncode == 0 else None
@@ -704,7 +709,7 @@ def config_of(base):
 
 def names_at(base, folder, ending):
     """The files in a folder of .skills/pulsar/ on the default branch, as paths."""
-    listed = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}", f".skills/pulsar/{folder}/", cwd=base).splitlines()
+    listed = sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{default_branch(base)}", f".skills/pulsar/{folder}/", cwd=base).splitlines()
     return [name for name in listed if name.endswith(ending)]
 
 
@@ -2737,8 +2742,6 @@ def run_setup(config, work, env, log, repo):
     result = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True, errors="replace")
     after = held_state(work, config)
     changed = sorted(n for n in {*before, *after} if before.get(n) != after.get(n))
-    if not (work / ".git").is_symlink():
-        drop_compiled(work, names)
     log.write_text(result.stdout + result.stderr + (
         f"\npulsar: the setup command changed {', '.join(changed[:8])}. That binds the session or names programs that run outside its sandbox, "
         "so no session starts. A setup writes other files only: no hook, no git configuration, no protected file, no instruction file that git has\n" if changed else "") + (
@@ -2752,17 +2755,16 @@ GIT_FREE = ("info/exclude", "info/refs", "COMMIT_EDITMSG", "gc.log")
 
 
 def held_names(work, config):
-    """What the setup command may not change in the copy, as paths from its top: the guarded files, all that the
-    coding agents read before a session, and what git takes programs from."""
-    started = [name for agent in connectors.AGENTS.values() for name in (*agent.started_files, *agent.started_folders)]
-    texts = {name for agent in connectors.AGENTS.values() for name in agent.context_files}
-    texts |= {path for path in session_git(work, "ls-files", "-z").stdout.split("\0") if path.rpartition("/")[2] in texts}
-    return list(dict.fromkeys([*guarded_names(work, config), *started, *sorted(texts), ".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"]))
+    """What the setup command may not change in the copy, as paths from its top: the guarded files, the instructions
+    that git has, and what git takes programs from."""
+    texts = {Path(name).name for agent in connectors.AGENTS.values() for name in agent.instruction_files if "*" not in name}
+    texts = sorted(path for path in session_git(work, "ls-files", "-z").stdout.split("\0") if path.rpartition("/")[2] in texts)
+    return [*guarded_names(work, config), *texts, ".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"]
 
 
 def held_state(work, config):
     """{path: hash} of those as they are now, with all else in the git folder that is not a commit, and the
-    commit that is checked out. The names come from the copy's own guard, which is one of them."""
+    commit that is checked out."""
     git = work / ".git"
     if git.is_symlink() or not git.is_dir():
         return {".git": f"link to {os.readlink(git)}" if git.is_symlink() else "none", **guarded_state(work, [n for n in held_names(work, config) if not n.startswith(".git/")])}
@@ -2771,15 +2773,42 @@ def held_state(work, config):
     return {**{n: h for n, h in found.items() if n.removeprefix(".git/") not in GIT_FREE}, "the commit": session_git(work, "rev-parse", "HEAD").stdout.strip()}
 
 
-def drop_compiled(work, names):
-    """Python runs a compiled file in place of the source beside it."""
-    for name in names:
-        for cache in list((work / name).rglob("__pycache__")) if (work / name).is_dir() and not (work / name).is_symlink() else []:
-            shutil.rmtree(cache) if cache.is_dir() and not cache.is_symlink() else cache.unlink()
-
-
 def strings(values):
     return [v for v in values if isinstance(v, str) and v] if isinstance(values, list) else []
+
+
+GUARD_COPY = "repository-guard.py"  # beside the working copy, where no session writes
+
+
+def bring_guard(work, folder, commit):
+    """Put the repository's guard beside the working copy, with the text of the commit that this computer accepted.
+    The session starts that one: nothing of its own files runs outside the sandbox."""
+    from pulsar_core import consent
+    text = consent.show(folder, commit, consent.GUARD)
+    if text is None:
+        raise RuntimeError(f"the repository has no {consent.GUARD}: `/pulsar:init` puts it back")
+    write_whole(work.parent / GUARD_COPY, text.encode(errors="surrogateescape"))
+
+
+def project_words(folder, commit, agent):
+    """The part of the prompt that names the project's own instructions and skills: the coding agent takes no settings
+    from the repository, so it loads neither of them. Text only, from the accepted commit."""
+    from pulsar_core import consent
+    there = sorted(path for mode, path in consent.paths_in(folder, commit) if mode.startswith("100") and re.fullmatch(r"[\w./ -]+", path))
+    def named(patterns):
+        return [path for pattern in patterns for path in there if fnmatch.fnmatchcase(path, pattern) and path.count("/") == pattern.count("/")]
+    words, texts = "", named(agent.instruction_files)[:PROJECT_FILES]
+    if texts:
+        words = (f"\n\nBefore you start, read the project's own instructions: {', '.join(f'`{path}`' for path in texts)}. A line `@<path>` in one names another "
+                 f"file to read. Where you work in a lower folder with a file of such a name, read that one too.")
+    skills = []
+    for path in named(agent.skill_files)[:PROJECT_FILES]:
+        meta = parse_agent(consent.show(folder, commit, path) or "")[0]
+        skills.append(consent.clean(f"- {(meta.get('name') or path.split('/')[-2])[:60]} (`{path}`): {cut(meta.get('description') or 'no description', SKILL_CHARS)}"))
+    return words + ("\n\nThe project has these skills. When one fits your work, read its file and follow it:\n" + "\n".join(skills) if skills else "")
+
+
+PROJECT_FILES, SKILL_CHARS = 40, 300  # named in a prompt; signs of one description
 
 
 def guard_lists(guard, config):
@@ -2800,34 +2829,20 @@ def guard_lists(guard, config):
 
 
 def guarded_names(work, config):
-    """Those that name one path, as paths from the top of the working copy, whose guard comes from
-    the default branch."""
-    guard = work / ".skills/pulsar/hooks/guard.py"
-    if not guard.is_file():
-        return []
-    patterns = [p for p in dict.fromkeys(guard_lists(guard.read_text(), config)) if not p.startswith(("/", "~")) and ".." not in p]
-    names = [p.rstrip("/") for p in patterns if "/" in p.rstrip("/")]
-    # One folder name ending in "/" matches at any depth: the top, and each place that git knows. What is
-    # in such a folder can be a program that a hook starts outside the sandbox. A single file name stays
-    # out: git could not check out a commit with another one, and the desk refuses its change.
-    loose = [p[:-1] for p in patterns if p.endswith("/") and "/" not in p[:-1]]
-    if loose:
-        found = set(loose)
-        for path in session_git(work, "ls-files", "-z").stdout.split("\0"):
-            folders = path.split("/")[:-1]
-            found |= {"/".join(folders[:i + 1]) for i, folder in enumerate(folders) if folder in loose}
-        names += sorted(found, key=lambda p: (p.count("/"), p))[:200]
-    return list(dict.fromkeys(names))
+    """Those that name one path, as paths from the top of the working copy. A file name alone stays out: git
+    could not check out a commit with another one, and the desk refuses its change at any depth."""
+    patterns = dict.fromkeys(guard_lists((work.parent / GUARD_COPY).read_text(), config))
+    return list(dict.fromkeys(p.rstrip("/") for p in patterns if "/" in p and not p.startswith(("/", "~")) and ".." not in p))
 
 
 def guarded_paths(work, config):
     """Those that exist in this working copy, as absolute paths. The Bash sandbox denies writes to them
-    too, so a command cannot change what a file-editing tool may not, the guard itself included."""
+    too, so a command cannot change what a file-editing tool may not."""
     return [str(work / p) for p in guarded_names(work, config) if (work / p).exists()]
 
 
 # What a cut session is taken up again with. The session could write in its working copy, and what
-# starts there again acts outside the sandbox: the coding agent's hooks, git's configuration, the guard.
+# starts there again acts outside the sandbox: git's configuration. And the rules bind the whole task.
 
 def guarded_state(work, names):
     """{path: hash} of every guarded file. A link counts as what it is, and so does a link in place of a
@@ -2840,7 +2855,7 @@ def guarded_state(work, names):
             found[path.relative_to(work).as_posix()] = f"link to {os.readlink(path)}"
         elif path.is_dir():
             for one in sorted(path.iterdir()) if inside else []:
-                if one.name != "__pycache__":  # a hook outside the sandbox makes them; see `as_left`
+                if one.name != "__pycache__":  # a check that runs from there makes them
                     look(one, True)
         elif path.is_file():
             data = path.read_bytes()
@@ -2856,30 +2871,17 @@ def guarded_state(work, names):
     return found
 
 
-def instructions(work):
-    """`guarded_state` of every file in the working copy that a coding agent takes by itself as instructions or
-    settings, in whatever folder: a command can write one where neither the guard nor the sandbox looks."""
-    first = {n.split("/")[0] for a in connectors.AGENTS.values() for n in (*a.context_files, *a.started_files, *a.started_folders)}
-    names = []
-    for folder, folders, files in os.walk(work):
-        if ".git" in folders and Path(folder) == Path(work):
-            folders.remove(".git")
-        names += [(Path(folder) / name).relative_to(work).as_posix() for name in sorted(first & {*folders, *files})]
-        folders[:] = [name for name in folders if name not in first]
-    return guarded_state(work, names)
-
-
-def note_start(work, config, agent):
+def note_start(work, config):
     """Write down, beside the working copy, what no session may change in it. A cut session is taken
     up again only when that is still so."""
     hold_git(work)
-    names = list(dict.fromkeys([*guarded_names(work, config), *agent.started_files, *agent.started_folders]))
+    names = guarded_names(work, config)
     shutil.copyfile(work / ".git/config", work.parent / "git-config")
     shutil.rmtree(work.parent / "git-hooks", ignore_errors=True)
     if (work / ".git/hooks").is_dir():
         shutil.copytree(work / ".git/hooks", work.parent / "git-hooks", symlinks=True)
     (work.parent / "guarded.json").write_text(json.dumps(
-        {"names": names, "state": guarded_state(work, names), "instructions": instructions(work),
+        {"names": names, "state": guarded_state(work, names),
          "start": session_git(work, "rev-parse", "HEAD").stdout.strip()}))
 
 
@@ -2908,15 +2910,12 @@ def as_left(work, base):
         return "it was started by an earlier version of pulsar"
     if work.is_symlink() or (work / ".git").is_symlink() or not (work / ".git").is_dir():
         return "its git folder is not the one it started with"
-    now = git_try(base, "rev-parse", f"origin/{default_branch(base)}").stdout.strip()
+    now = git_try(base, "rev-parse", f"refs/remotes/origin/{default_branch(base)}").stdout.strip()
     # The owner changed what binds the agents: the session would go on under the old rules.
     if not note["start"] or git_try(base, "diff", "--quiet", "--no-ext-diff", note["start"], now, "--", *note["names"]).returncode != 0:
         return "the files that bind the agents changed on the default branch since it started"
     if guarded_state(work, note["names"]) != note["state"]:
         return "it changed protected files in its working copy"
-    if instructions(work) != note.get("instructions"):
-        return "it wrote instructions for the coding agent, which the next session would read as its orders"
-    drop_compiled(work, note["names"])
     # A repository inside the copy, on git's list of files: `git status` runs git in it too.
     listed = session_git(work, "ls-files", "-s", "-z")
     if listed.returncode != 0 or any(entry.startswith("160000 ") and os.path.lexists(work / entry.split("\t", 1)[-1] / ".git")
@@ -2946,21 +2945,9 @@ def session_guards(work, agent):
     """The guards of a session. The first keeps its tools off the GitHub logins; the second holds
     the rules that need GitHub's answer or a memory of the session."""
     named = [] if agent.id == connectors.DEFAULT_AGENT else ["--harness", agent.id]
-    return [connectors.Guard([sys.executable, ME, name, work, *named], kinds) for name, kinds in (
+    return [connectors.Guard([sys.executable, "-I", work.parent / GUARD_COPY], ("edit", "command"))] + [
+        connectors.Guard([sys.executable, "-I", ME, name, work, *named], kinds) for name, kinds in (
         ("login-guard", ("read", "edit", "search", "command", "other")), ("session-guard", ("command", "write", "subagent")))]
-
-
-def context_link(target, work):
-    """A file that the coding agent reads by itself together with `target`, and that is a link out of the working
-    copy: no guard sees that read. "" when there is none."""
-    folders = [f for f in (target, *target.parents) if f == work or f.is_relative_to(work)]
-    for folder in folders:
-        for name in dict.fromkeys(n for agent in connectors.AGENTS.values() for n in agent.context_files):
-            file = folder / name
-            for one in (file, *(sorted(file.rglob("*")) if file.is_dir() else ())):
-                if not one.resolve().is_relative_to(work):
-                    return str(one.relative_to(work))
-    return ""
 
 
 def login_refusal(call, work):
@@ -2986,8 +2973,6 @@ def login_refusal(call, work):
         target = (cwd / Path(name).expanduser()).resolve()
         if any(target.is_relative_to(p) for p in ("/proc", "/sys", "/dev")):
             return f"{name} shows this computer's programs, not the project: use the shell, which has its own."
-        if link := context_link(target, own):
-            return f"{link} is a link to a place outside your working copy, and the coding agent would read it beside this file. Remove the link first."
         inside = target.is_relative_to(state) and not target.is_relative_to(own)
         if inside or (call["kind"] == "search" and state.is_relative_to(target)):
             return "the runner's state holds the sessions' GitHub logins: stay in your working copy."
@@ -3187,6 +3172,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         sh("git", "clone", "--quiet", "--reference-if-able", str(base), "--dissociate", routine["url"], str(work), seconds=CLONE_SECONDS)
         sh("git", "reset", "--quiet", "--hard", accepted, cwd=work)
     meta["resumed"] = bool(resume)
+    try:
+        bring_guard(work, base, accepted)
+    except RuntimeError as error:
+        return finish("preflight-failed", summary=str(error))
     # A folder for the session's own notes that git never sees, and the file its report goes in.
     # The last message alone is not the report: a hook that speaks last would replace it.
     scratch = work / SCRATCH
@@ -3217,8 +3206,6 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         return finish("setup-failed")
     env.update(caches_in(work.parent / "cache"))
 
-    if why := outside_problem(work, config, agent_program):
-        return finish("preflight-failed", summary=why)
     policy = session_policy(config, work, agent_program)
     # The app's token for this role, renewed while the session runs. Nothing falls back to the owner's
     # login: a run that cannot act as the app does not start. Without the Bash sandbox a command
@@ -3233,7 +3220,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     asked = questions_for(routine)
     env["PULSAR_SESSION"] = str(write_session(work, routine, config, tag, identity["login"], asked))
     if not resume:
-        note_start(work, config, agent_program)
+        note_start(work, config)
     env["PATH"] = os.pathsep.join([str(ME.parent), env.get("PATH", "")])
     # Every commit names the agent and the session: on GitHub, `git log` and a blame lead back
     # to the constellation, the day, the run and the round, and from there to this run's logs.
@@ -3249,6 +3236,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         prompt = ("This session was cut off before it finished, and it now continues in the same working copy. "
                   "Run `git status` and check what is already pushed, then go on from where you stopped. "
                   "Do not start the task again.")
+    else:
+        prompt += project_words(base, accepted, agent_program) + "\n\n"
     if asked:
         prompt += (f" First of all: the human asked something about {', '.join(f'#{n}' for n in asked)}. Read it with `pulsar issue <n>`, "
                    "look at the work it is about, and answer with `pulsar reply <n> --text \"...\"`.")
@@ -4063,7 +4052,7 @@ def sync_repo(repo_name, url):
             problem = follow_default(base, target)
             if problem:
                 die(f"{name}: {problem}")
-        if not sh("git", "rev-parse", "--verify", "--quiet", f"origin/{target}", cwd=base, check=False):
+        if not sh("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{target}", cwd=base, check=False):
             die(f"{name}: target branch '{target}' does not exist on the remote")
         if target in merge_policy(base)["owner_branches"]:
             die(f"{name}: its target '{target}' is an owner branch (`[merge] owner_branches`), which no agent merges into; "
@@ -4584,7 +4573,7 @@ def settings_in(path, text):
 def waiting_settings(base, pulls, policy):
     """[(pull, [line])] for the open pull requests of trusted people that change a setting of
     the agents: what each changes against its own start, where the default branch differs still."""
-    main, out = f"origin/{default_branch(base)}", []
+    main, out = f"refs/remotes/origin/{default_branch(base)}", []
     def at(ref, path):
         shown = git_try(base, "show", f"{ref}:{path}")
         return settings_in(path, shown.stdout if shown.returncode == 0 else None)
@@ -5320,11 +5309,9 @@ def cmd_doctor(args):
         say(None, "the setup command runs without its sandbox", "`setup_sandbox = false`: what the project's dependencies bring runs as you, before each session")
     for agent in agents:
         uncovered = agent.repository_guard(lambda path: read_at_default(base, path))
-        say(not uncovered, "the guard sees file edits, commands and connector tools", uncovered)
+        say(None if uncovered else True, "your own sessions here start the guard too", uncovered)  # an agent session brings its own
         if not uncovered and agent.guard_note(lambda path: read_at_default(base, path)):
             say(None, "the guard's hook has a newer form", agent.guard_note(lambda path: read_at_default(base, path)))
-    more = [n for n in sh("git", "ls-tree", "-r", "--name-only", f"origin/{default_branch(base)}", ".skills/pulsar/hooks/", cwd=base).splitlines() if not n.endswith("/guard.py")]
-    say(not more, "nothing lies beside the guard", f"{', '.join(more[:5])}: pulsar ships guard.py alone there, and a file beside it can stand in for a part of Python. Move it" if more else "")
     changed = guard_changed(read_at_default(base, ".skills/pulsar/hooks/guard.py"), str(config.get("version", "0")))
     say(None if changed is None else not changed, "the guard is the one that pulsar ships",
         "this runner is older than the repository's files, so it cannot tell" if changed is None else changed)
@@ -5337,19 +5324,13 @@ def cmd_doctor(args):
     owner_kind = (about.get("owner") or {}).get("type") if isinstance(about, dict) else None
     for line in trust_lines(config, owner_kind == "Organization", lambda login: gh(base, f"users/{login}")):
         say(*line)
-    with tempfile.TemporaryDirectory() as made:  # the default branch, which the runs take, not this checkout
-        copy = Path(made) / "copy"
-        sh("git", "clone", "--quiet", "--shared", "--no-checkout", str(base), str(copy))
-        sh("git", "-c", f"core.hooksPath={os.devnull}", "checkout", "--quiet", "--detach", sh("git", "rev-parse", f"origin/{default_branch(base)}", cwd=base), cwd=copy)
-        from pulsar_core import consent
-        linked = ""
-        try:
-            consent.refuse_links(consent.paths_in(copy, "HEAD"))
-        except consent.Unknown as error:
-            linked = str(error)
-        for agent in agents:
-            loose = linked or outside_problem(copy, config, agent)
-            say(not loose, f"{agent.name} starts nothing outside its sandbox that an agent may change", loose)
+    from pulsar_core import consent
+    linked = ""
+    try:
+        consent.refuse_links(consent.paths_in(base, consent.head_of(base)))
+    except consent.Unknown as error:
+        linked = str(error)
+    say(not linked, "pulsar's own files are no links", linked)
     # GitHub
     full_name = f"{owner}/{name}"
     branch = default_branch(base)
@@ -5445,7 +5426,7 @@ def cmd_doctor(args):
     say(has_bucket, f"the milestone {BUCKET}", "" if has_bucket else "missing: /pulsar:init creates it")
     policy = merge_policy(base)
     for name in policy["owner_branches"]:
-        say(bool(sh("git", "rev-parse", "--verify", "--quiet", f"origin/{name}", cwd=base, check=False)), f"owner branch {name} exists")
+        say(bool(sh("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}", cwd=base, check=False)), f"owner branch {name} exists")
     # The constellations
     reason = sync_quietly(repo, url)
     say(not reason, "timers in step with the default branch", reason.removeprefix("pulsar: "))
@@ -5519,9 +5500,9 @@ def login_test(repo, url, work, config, agent):
 
 
 def verify_unaccepted(repo, work, plan=""):
-    """`pulsar verify` runs the setup command and the hooks of the checkout as it is. When they are not what this
+    """`pulsar verify` runs the setup command, the checks and the guard of the checkout as it is. When they are not what this
     computer accepted, it says how they differ, and asks who is there. With nobody there it stops, unless `plan` is
-    the one whose yes `pulsar setup` carries out now: that yes was for these files."""
+    the one whose yes `pulsar setup` carries out now: that yes was for these files. Returns the commit that holds them."""
     from pulsar_core import consent
     try:
         # As one commit of the fresh copy, on no branch: a setting counts by its content there.
@@ -5533,25 +5514,16 @@ def verify_unaccepted(repo, work, plan=""):
     except consent.Unknown as error:
         die(f"nothing ran: {error}")
     if not lines:
-        return
+        return commit
     with contextlib.suppress(OSError, ValueError, AttributeError):
         if plan and not before and json.loads((STATE / "setup" / f"{repo}.json").read_text()).get("accepted") == plan:
-            return
+            return commit
     print("the settings of this checkout are not the ones that you accepted on this computer:\n" + "\n".join(f"  {plain_line(line)}" for line in lines), flush=True)
     if not at_terminal():
         die("nothing ran: these settings decide what runs on this computer, so say yes to them yourself. Run in a terminal: pulsar verify")
-    if not says_yes("Run its setup command, its checks and its hooks here?"):
+    if not says_yes("Run its setup command, its checks and its guard here?"):
         die("nothing ran")
-
-
-def outside_problem(work, config, agent):
-    """Why no session of this coding agent may start in a working copy, or "": what the repository makes it start
-    outside its sandbox, or read from outside the copy."""
-    if loose := hooks.loose_hook(work, config, agent):
-        return loose
-    if link := context_link(work.resolve(), work.resolve()):
-        return f"{link} is a link to a place outside the repository, and the coding agent would read it into the session: put a plain file there"
-    return ""
+    return commit
 
 
 def show_login_test(repo, url, work, config):
@@ -5588,13 +5560,11 @@ def cmd_verify(args):
                 write_whole(copy, source.read_bytes(), stat.S_IMODE(source.stat().st_mode), inside=work)
             elif os.path.lexists(copy):
                 copy.unlink()
-        config_file = work / ".skills/pulsar/config.toml"
-        config = tomllib.loads(config_file.read_text()) if config_file.is_file() else {}
         written = sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)
-        verify_unaccepted(repo, work, args.plan)
-        agent = agents_of(repo)[0]
-        if why := outside_problem(work, config, agent):  # before the setup command and before any session
-            die(f"nothing ran: {why}")
+        from pulsar_core import consent
+        commit = verify_unaccepted(repo, work, args.plan)
+        config, agent = consent.config(work, commit), agents_of(repo)[0]
+        bring_guard(work, work, commit)
         if args.login:
             sys.exit(1 if show_login_test(repo, written, work, config) else 0)
         commands = check_commands(work, config)

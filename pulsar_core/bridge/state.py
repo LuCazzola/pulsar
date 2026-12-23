@@ -49,7 +49,7 @@ def look_yourself(base, main, sha):
     """What a reviewer that is a model can let pass, from git and not from what an agent said: tests that
     go, and a changed CI. A sentence, or ""."""
     def files(*args):
-        return [f for f in core.git_try(base, "diff", "--name-only", "--no-ext-diff", "-z", *args[:-1], f"origin/{main}...{sha}", "--", args[-1]).stdout.split("\0") if f]
+        return [f for f in core.git_try(base, "diff", "--name-only", "--no-ext-diff", "-z", *args[:-1], f"refs/remotes/origin/{main}...{sha}", "--", args[-1]).stdout.split("\0") if f]
     said = []
     for what, found in (("deletes {n} test file{s}", [f for f in files("-M", "--diff-filter=D", ".") if TEST_FILE.search(f)]),
                         ("changes the CI", files("--no-renames", ".github/workflows/"))):
@@ -149,7 +149,7 @@ def read_github(repo, url):
     closed = core.gh(base, f"{path}/pulls?state=closed&sort=updated&direction=desc&per_page=100") or []
     merged = sorted([{"number": p["number"], "title": cut(p["title"], LINE_CHARS), "when": iso(p["merged_at"]), "url": p.get("html_url") or ""}
                      for p in closed if p.get("merged_at")], key=lambda p: p["when"], reverse=True)[:MERGED_SHOWN]
-    methods = [Path(m).stem for m in core.sh("git", "ls-tree", "--name-only", f"origin/{core.default_branch(base)}", ".skills/pulsar/methods/",
+    methods = [Path(m).stem for m in core.sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{core.default_branch(base)}", ".skills/pulsar/methods/",
                                              cwd=base).splitlines() if m.endswith(".md")]
     asks.sort(key=lambda a: a["asked"])
     asked = about.notes(repo)

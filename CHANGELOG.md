@@ -11,7 +11,9 @@ A security release. The whole plugin was audited, and each problem found was fix
 - Update Claude Code to 2.1.314 or newer: an older one lacks locks that pulsar needs, and no session starts with it.
 - When an organization owns the repository, name yourself in `[trust] control`. Without it, the requests of your page are refused.
 - Look at your open pull requests of the agents. One that changes a `CLAUDE.md`, an `AGENTS.md` or azimuth's `tickets/README.md` is now refused: these files are yours.
-- Look at the hooks in `.claude/settings.json`. Write each script from the top, `"$CLAUDE_PROJECT_DIR/<folder>/x.sh"`, and put the folder in `[protect] paths`. Another hook, such as a formatter, needs a line in `[sandbox] allow_hooks`.
+- The hooks, MCP servers, variables and permissions of the repository's own `.claude/` and `.mcp.json` do not work in agent sessions any more. Does an agent need a formatter? Name the command in its instructions. Your own sessions stay as they are.
+- Update pulsar on each computer. The page also works with a computer that still has 0.3.16: it takes your answers as before.
+- With a control page, run `pulsar page` once on each computer: only then the timer gets its time limit.
 - Does a bot change your default branch, such as a merge queue? Name it in `[trust] bots`, else pulsar pauses.
 - Look at `[environment] setup`. It now runs in a sandbox: it writes in the working copy and its cache only. `setup_writes` opens more folders. `setup_sandbox = false` switches the sandbox off.
 
@@ -25,7 +27,7 @@ A security release. The whole plugin was audited, and each problem found was fix
 - Tokens and passwords of your terminal's variables went along into a session. They stay out.
 - An issue that a stranger changed still counted as its author's. It now counts as the stranger's.
 - The titles of CI runs, which a fork chooses, reached the agents. `pulsar runs` shows them without titles.
-- A repository's hook could start a script that an agent may change, outside the sandbox. Such a run does not start, and `pulsar doctor` names the hook.
+- The repository's own settings could start programs outside the sandbox. An agent session takes no settings from the repository now. Pulsar brings its guard itself, and names the project's `CLAUDE.md` files and skills in the prompt.
 - A closed milestone that a session opened again was not told. It is.
 - A stranger's comment could put a blocked issue back into the queue. The new `pulsar unblock` believes the agents and trusted people only.
 - A tool that the guards cannot read, such as `Monitor`, passed them. It is refused.
@@ -65,8 +67,7 @@ A security release. The whole plugin was audited, and each problem found was fix
 - An agent could write a commit in another person's name. It is not pushed.
 - A session that wrote instructions for the coding agent, in any folder, is not resumed.
 - `pulsar setup` ran the guard that lay in the repository, whoever wrote it. It runs its own, and a foreign guard stops it.
-- The plan of a first setup did not show hooks, agents and settings that were there already. It shows them, before your yes.
-- Some forms of a hook hid that an agent may change its script. Pulsar now lets pass only a hook that it can read whole.
+- The plan of a first setup did not show agents and settings that were there already. It shows them, before your yes.
 - A verdict could count for a commit that the reviewer did not read. The reviewer now names the commit by its whole number.
 - A protected branch switched off the check for workflows that may write. Now only a required approval does.
 - A page state that somebody replaced whole stayed. Your computer writes its own again.
@@ -75,7 +76,7 @@ A security release. The whole plugin was audited, and each problem found was fix
 - `pulsar verify` could write through a link in the last commit.
 - The setup could change the root `CLAUDE.md`. It cannot change an instruction file that git has.
 - The old text of a milestone is kept on your computer when the page or a session changes it.
-- A link in place of `.claude` or of pulsar's files hid hooks from the plan. The setup, `pulsar verify` and each start refuse it now.
+- A link in place of pulsar's files hid from the plan what it leads to. The setup, `pulsar verify` and each start refuse it now.
 - `pulsar verify` ran settings that this computer did not accept. It asks you, and runs nothing without a terminal.
 - The times, models and agents of a constellation could change with no question. They count as settings now. What you change on the page or with `pulsar set` needs no second yes.
 - The owner's workflow passed a pull request into any branch. It passes those into the default branch only.
@@ -84,6 +85,11 @@ A security release. The whole plugin was audited, and each problem found was fix
 - Many broken requests could push real ones out of the lists. They cannot.
 - An answer could go to a question that changed after you read it. It is refused.
 - `pulsar review` could not post its verdict in a pause. It can now, and merges nothing.
+- A tag with the name of a branch could stand in for that branch. Pulsar names each branch in full, and its clones have no tags.
+- Agents could change a `.claude/` folder, an `AGENTS.md` or a `.mcp.json` in a lower folder. They cannot.
+- A question to GitHub or to git with no answer could hold pulsar for ever. Each has a time limit.
+- A run of several days went on when GitHub did not say who changed the default branch. It stops before the next session.
+- A result that could not be saved held up the requests after it, also a pause. It does not.
 - A full disk at the end of a session skipped the end of its login. It does not.
 
 **New**

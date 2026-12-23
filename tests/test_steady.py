@@ -136,6 +136,41 @@ class Runs(Steady):
         self.assertEqual(self.last(), {})
 
 
+class Limits(Steady):
+    """What asks GitHub ends, also when no answer comes."""
+
+    def slow(self, name):
+        bin_ = self.run_dir / "slow"
+        bin_.mkdir(exist_ok=True)
+        (bin_ / name).write_text("#!/bin/sh\nexec sleep 60\n")
+        (bin_ / name).chmod(0o755)
+        self.patch(os, "environ", {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+        self.patch(self.pulsar, "ASK_SECONDS", 1)
+
+    def test_gh_that_never_answers(self):
+        self.slow("gh")
+        with self.assertRaisesRegex(RuntimeError, "GitHub did not answer"):
+            self.pulsar.gh(self.checkout, "repos/acme/demo")
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.pulsar.moved_to("acme/demo")
+
+    def test_git_that_never_answers(self):
+        self.slow("git")
+        self.assertNotEqual(self.pulsar.git_try(self.checkout, "ls-remote", "origin").returncode, 0)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.pulsar.sh("git", "fetch", cwd=self.checkout, seconds=1)
+
+    def test_a_pass_stops_when_github_does_not_say_who_changed_the_branch(self):
+        """Also in the middle of a run, which can last for days."""
+        ran, answers = [], ["", "GitHub did not say 3 times in a row who changed the default branch"]
+        self.patch(self.pulsar, "do_run", lambda step, **_: ran.append(step["agent"]) or {"outcome": "success", "summary": "Did it."})
+        self.patch(self.pulsar.watch, "blind", lambda repo: answers.pop(0))
+        with contextlib.redirect_stdout(io.StringIO()):
+            worked, failed, _ = self.pulsar.run_pass(self.pulsar.load_routine("demo-nightly"))
+        self.assertEqual((ran, worked, failed), (["planner"], True, True))
+        self.assertIn("watch: GitHub did not say 3 times", self.last()["summary"])
+
+
 class Token(Steady):
     def renewed(self, clock, answers=()):
         """The times at which the token was asked for, when the clock shows `clock` at each look."""

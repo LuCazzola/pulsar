@@ -141,7 +141,7 @@ class Bridge(Installed):
         if do == "answer":  # to the question as the page shows it
             there = self.box("ls-tree", "-r", "--name-only", "main") if self.box("branch", "--list", "main") else ""
             shown = next((a for a in self.state()["asks"] if a["id"] == keys.get("ask")), {}) if f"{self.place()}/state.json" in there else {}
-            keys = {"asked": shown.get("asked", ""), "head": shown.get("head", ""), **keys}
+            keys = {"head": shown.get("head") or "0" * 40, **keys}
         given = dict({"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": do}, **keys)
         self.put(f"{self.place()}/requests/{name}.json", json.dumps(given), token, **put)
         return name
@@ -380,7 +380,7 @@ class In(Bridge):
     def test_the_fixed_list_and_its_keys(self):
         good = dict(v=1, id="0" * 8 + "-0000-0000-0000-" + "0" * 12, made="2026-12-22T00:00:00Z")
         talk = {"talk": str(uuid.uuid4())}
-        for do, keys in (("pause", {}), ("resume", {}), ("answer", {"ask": "issue-5", "value": "yes", "asked": "2026-12-22T01:00:00Z", "head": ""}), ("ask-about", {"item": "pull-8", "text": "Why?", "at": 3.2}),
+        for do, keys in (("pause", {}), ("resume", {}), ("answer", {"ask": "issue-5", "value": "yes", "head": "a" * 40}), ("ask-about", {"item": "pull-8", "text": "Why?", "at": 3.2}),
                          ("ask-about", {"item": "issue-5", "text": "Why?", "at": None}), ("run-once", {"constellation": "nightly"}),
                          ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
@@ -411,7 +411,7 @@ class In(Bridge):
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "model", "value": "--dangerous"}),
                          ("answer", {"ask": "issue-5", "value": "x" * 4001}), ("answer", {"ask": "issue-0", "value": "x"}), ("answer", {"ask": "issue-5/x", "value": "x"}),
                          ("answer", {"ask": "issue-5", "value": " "}), ("answer", {"ask": "issue-5", "value": None}),
-                         ("answer", {"ask": "merge-5", "value": "no", "asked": "", "head": "main"}), ("answer", {"ask": "issue-5", "value": "x", "asked": 3, "head": ""}),
+                         ("answer", {"ask": "merge-5", "value": "no", "head": "main"}), ("answer", {"ask": "issue-5", "value": "x", "head": ""}), ("answer", {"ask": "issue-5", "value": "x", "head": 3}),
                          ("ask-about", {"item": "merge-5", "text": "x", "at": None}), ("ask-about", {"item": "pull-5/x", "text": "x", "at": None}),
                          ("ask-about", {"item": "pull-5", "text": " ", "at": None}), ("ask-about", {"item": "pull-5", "text": "x", "at": True}),
                          ("ask-about", {"item": "pull-5", "text": "x", "at": -1}), ("ask-about", {"item": "pull-5", "text": "x", "at": float("nan")}),
@@ -422,6 +422,27 @@ class In(Bridge):
         for text in ("", "[]", "null", '{"v":1,"v":1,"id":"i","made":"x","do":"pause"}', "\xff"):
             with self.subTest(text), self.assertRaises(self.inbox.No):
                 self.inbox.read_shape(text.encode("latin-1"), "i")
+        for bad in (dict(good, do="answer", ask="issue-5", value="\ud800", head="a" * 40), dict(good, do="pause", **{"\udfff": 1})):
+            with self.assertRaises(self.inbox.No):  # half a sign: no file can hold it
+                self.inbox.read_shape(json.dumps(bad).encode(), "i")
+
+    def test_a_result_that_cannot_be_saved_holds_up_no_request(self):
+        self.look()
+        save, fails = self.inbox.save, []
+
+        def broken(path, value):
+            if path.name == "results.json" and not fails:
+                fails.append(path)
+                raise OSError("no space left on device")
+            return save(path, value)
+        self.patch(self.inbox, "save", broken)
+        first, then = self.request("set", constellation="nightly", agent=None, key="max_rounds", value=3), self.request("pause")
+        self.look()
+        self.assertTrue(fails)
+        self.assertTrue(self.pulsar.pause.on("demo"))
+        self.assertTrue(self.result(then)[0])
+        self.assertNotIn(first, self.box("ls-tree", "-r", "--name-only", "main"))
+        self.assertIn("could not be saved: no space left", " ".join(t["text"] for t in self.state()["troubles"]))
 
     def test_only_a_push_of_a_trusted_person_counts(self):
         self.look()
@@ -826,13 +847,21 @@ class Answers(Bridge):
     def test_an_answer_goes_only_to_the_question_that_was_seen(self):
         self.world([comment(BOT, question(), "01:00")])
         self.look()
-        seen = self.state()["asks"][0]["asked"]
-        self.world([comment(BOT, question(), "01:00"), comment(BOT, question(), "02:00")])
-        self.refused("changed after you saw it", "answer", ask="issue-5", value="yes", asked=seen)
+        seen = self.state()["asks"][0]["head"]
+        self.world([comment(BOT, question(title="May we delete it all?"), "01:00")])
+        self.refused("changed after you saw it", "answer", ask="issue-5", value="yes", head=seen)
         self.assertEqual(self.calls(f"POST {R}/issues"), [])
-        again = [dict(comment(BOT, question(), "01:00"), updated_at="2026-12-22T03:00:00Z")]
-        policy = {"owner": OWNER, "app": BOT["login"], "people": []}
-        self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), again, policy)["asked"], "2026-12-22T03:00:00Z", "a new text of the same comment is another question")
+
+    def test_an_issue_that_only_moved_is_still_the_same_question(self):
+        """It has no question of an agent: its own words are the question, and GitHub gives it a new time for each label."""
+        for who in (OWNER, MALLORY):  # of a stranger's issue the page shows no word
+            with self.subTest(who["login"]):
+                self.world()
+                before = dict(issue(5, who, labels=[{"name": "ready-for-human"}]), title="Which licence?", body="It is not named.", updated_at="2026-12-22T01:00:00Z")
+                now = dict(before, updated_at="2026-12-22T05:00:00Z")
+                self.serve({f"{R}/issues": [dict(before, comments=0)], f"{R}/issues/5": now, f"{R}/issues/5/comments": [], f"POST {R}/issues/5/comments": {}, f"{R}/milestones": [], f"{R}/pulls": []})
+                self.look(force=True)
+                self.done("answer", ask="issue-5", value="MIT")
 
     def test_a_page_from_before_is_told_to_load_again(self):
         self.look()
@@ -983,6 +1012,7 @@ class NoWayIn(Bridge):
         self.assertEqual(self.pulsar.preflight(routine), [])
 
     def test_the_sandbox_hides_the_copy_and_the_setup(self):
+        shutil.copyfile(ROOT / "templates/pulsar/hooks/guard.py", self.work.parent / self.pulsar.GUARD_COPY)
         agent = self.pulsar.connectors.agent()
         hidden = agent.settings(self.pulsar.session_policy({}, self.work, agent))["sandbox"]["filesystem"]["denyRead"]
         for path in (self.statebox.StateBox(STATE_REPO).folder, self.statebox.setup_file()):
@@ -1303,6 +1333,7 @@ class Setup(Bridge):
         self.assertIn("The page: https://lucazzola-pulsar.github.io/\nSign your phone in: run `pulsar page` in a terminal.", done.stdout)
         units = Path(self.env["PULSAR_UNIT_DIR"])
         self.assertIn("page-look", (units / "pulsar-page.service").read_text())
+        self.assertIn(f"TimeoutStartSec={self.page.LOOK_HOURS}h", (units / "pulsar-page.service").read_text())
         self.assertIn("OnCalendar=*-*-* *:*:00\nAccuracySec=5s\n", (units / "pulsar-page.timer").read_text())
         done = self.page_("--address", "https://pulsar.example.org")
         self.assertIn("The page: https://pulsar.example.org", done.stdout)

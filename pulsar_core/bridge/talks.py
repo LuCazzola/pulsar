@@ -268,7 +268,7 @@ def refusal(call, work):
     if pattern.startswith(("/", "~")) or ".." in pattern.split("/"):
         return "stay in your copy of the repository."
     for target in ((cwd / Path(name).expanduser()).resolve() for name in asked):
-        if not target.is_relative_to(own) or core.context_link(target, own):
+        if not target.is_relative_to(own):
             return "stay in your copy of the repository."
     return None
 
@@ -318,8 +318,6 @@ def prepare(repo, url, t, github):
         core.sh("git", "fetch", "--quiet", "origin", f"refs/remotes/origin/{core.default_branch(base)}", cwd=work)
         core.sh("git", "checkout", "--quiet", "--detach", consent.kept(repo)["commit"], cwd=work)
         shutil.rmtree(work / ".git")  # the files are enough, and a search would list its objects
-    if core.context_link(work.resolve(), work.resolve()):
-        raise No("The repository has a file of instructions that is a link to a place outside it. Put a plain file there.")
     # The repository can have this name too, also as a link to a place on this computer: it is made new each time.
     notes = work / NOTES
     core.new_folder(notes)
@@ -406,7 +404,7 @@ def ask_session(repo, work, say, session, resume):
     if connectors.missing(agent):
         raise RuntimeError(f"{agent.name} does not hold what pulsar needs")
     no_session(repo)
-    guard = connectors.Guard([sys.executable, core.ME, "talk-guard", work, "--harness", agent.id], ("read", "edit", "write", "search", "command", "subagent"))
+    guard = connectors.Guard([sys.executable, "-I", core.ME, "talk-guard", work, "--harness", agent.id], ("read", "edit", "write", "search", "command", "subagent"))
     # The person waits for the next question: no more than medium effort.
     line, done = spend.begin(repo, planner["agent"], TURN_SECONDS), None
     try:

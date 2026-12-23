@@ -311,7 +311,7 @@ class Sessions(B.Bridge):
         bin_ = self.run_dir / "agent"
         bin_.mkdir()
         self.does_ = bin_ / "does.py"
-        (bin_ / "claude").write_text(f"#!/bin/sh\nexec {sys.executable} {self.does_}\n")
+        (bin_ / "claude").write_text(f"#!/bin/sh\nexec {sys.executable} {self.does_} \"$@\"\n")
         (bin_ / "claude").chmod(0o755)
         path = os.environ["PATH"]
         os.environ["PATH"] = f"{bin_}:{path}"
