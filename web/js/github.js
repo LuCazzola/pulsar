@@ -3,6 +3,15 @@ export const API = 'https://api.github.com';
 export const STATE_REPO = 'pulsar-state';
 export const TOKENS = 'https://github.com/settings/personal-access-tokens';
 
+// Pulsar's own public repository, asked without a token: [stars, forks], or null.
+export const SOURCE = 'LuCazzola/skills';
+export async function counts() {
+  try {
+    const r = await fetch(`${API}/repos/${SOURCE}`, {credentials: 'omit', referrerPolicy: 'no-referrer'}), is = r.ok && await r.json(), n = [is.stargazers_count, is.forks_count];
+    return n.every(Number.isInteger) ? n : null;
+  } catch { return null; }
+}
+
 // `kind`: offline, token (wrong or ended), wide (it opens another private repository too), missing (no such repository for this token), readonly, limit, github (anything else).
 export class Problem extends Error {
   constructor(kind, wait = 0) { super(kind); this.kind = kind; this.wait = wait; }

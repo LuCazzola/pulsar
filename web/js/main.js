@@ -1,6 +1,6 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
-import {connect} from './github.js';
+import {connect, counts} from './github.js';
 import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, pull, read, request, settle, slot} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
@@ -336,4 +336,4 @@ addEventListener('pageshow', idle);
 
 const came = pulsarSignIn();
 if (window.top !== window.self) { app.phase = 'framed'; draw(); } else if (app.demo) import('./demo.js').then(d => d.connect(params.get('demo'))).then(client => begin({client}));
-else if (came) scanned(came); else refuse();
+else if (came) scanned(came); else { refuse(); counts().then(n => { app.counts = n; draw(); }); }

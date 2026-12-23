@@ -104,6 +104,7 @@ class Page:
 
     def __init__(self, browser, address, github=None, width=400, height=900, speed=20, dark=False, still=False, beside=None):
         self.browser, self.github, self.errors, self.asked = browser, github, [], []
+        self.counts = lambda request: None
         self.beside = beside
         self.profile = beside.profile if beside else browser.call("Target.createBrowserContext")["browserContextId"]  # `beside`: a second tab there
         self.target = browser.call("Target.createTarget", url="about:blank", browserContextId=self.profile)["targetId"]
@@ -125,8 +126,10 @@ class Page:
     def event(self, method, params):
         if method == "Fetch.requestPaused":
             request = params["request"]
-            self.asked.append((request["method"], request["url"]))
-            answer = self.github(request) if self.github and request["url"].startswith("https://api.github.com/") else None
+            counts = request["url"] == "https://api.github.com/repos/LuCazzola/skills"  # the public stars and forks, for the button
+            if not counts:
+                self.asked.append((request["method"], request["url"]))
+            answer = self.counts(request) if counts else self.github(request) if self.github and request["url"].startswith("https://api.github.com/") else None
             if answer is None:
                 self.browser.post("Fetch.failRequest", self.session, requestId=params["requestId"], errorReason="ConnectionFailed")
                 return

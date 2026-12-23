@@ -2,8 +2,8 @@
 import {h, safe} from './dom.js';
 import {chart} from './chart.js';
 import {there} from './vault.js';
-import {endless, map, mark, octocat, star, thinking, trace} from './sky.js';
-import {STATE_REPO, TOKENS} from './github.js';
+import {endless, icon, map, mark, star, thinking, trace} from './sky.js';
+import {SOURCE, STATE_REPO, TOKENS} from './github.js';
 import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
 
 const WEEK = 7 * 864e5;
@@ -45,10 +45,10 @@ export function sky(app, view, act) {
     app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
 // Before there is a project to show: what pulsar is, and the pulsar.
-export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div', {class: 'in'}, star(), h('p', {class: 'name'}, 'Pulsar'),
+export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div', {class: 'in'}, h('div', {class: 'sun'}, h('div', {class: 'beam', 'aria-hidden': 'true'}), star()), h('p', {class: 'name'}, 'Pulsar'),
   h('h1', null, TITLES[stage(app)] ?? TITLES.github), ['sign', 'lock'].includes(app.phase) && dim('Coding agents that plan, build and review. Nothing reaches main without you.')));
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
-const PITCH = ['Your agents ', h('b', null, 'work 24/7'), '. You stay in ', h('b', null, 'control'), '.'];
+const PITCH = ['Your agents ', h('b', null, 'work 24/7'), ',', h('br'), h('b', null, h('u', null, 'You')), ' stay in ', h('b', null, 'control')];
 const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
   version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
 
@@ -327,18 +327,21 @@ const reasons = () => h('details', null, h('summary', null, 'Why is this safe?')
   'What you must trust: pulsar\'s author can change this page. You can host your own copy instead.',
 ].map(x => h('li', null, x))));
 
-const SOURCE = 'https://github.com/LuCazzola/skills';
-const source = () => h('p', {class: 'after'}, link(SOURCE, [octocat(), 'LuCazzola/skills'], {class: 'src'}));
+const many = n => n < 1000 ? n : `${(Math.floor(n / 100) / 10).toFixed(n < 1e4 ? 1 : 0).replace('.0', '')}k`;
+const source = app => h('p', {class: 'after end'}, link(`https://github.com/${SOURCE}`, [icon('cat'), SOURCE,
+  app.counts?.map((n, i) => h('span', {class: 'num', key: i}, icon(['stars', 'forks'][i]), many(n), h('span', {class: 'sr'}, [' stars', ' forks'][i])))], {class: 'src'}));
 
 export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'}, bad(app),
   h('div', {class: 'card'}, h('section', null, head('Scan the code to sign in'),
-    h('ol', null, h('li', null, 'On your computer, run ', h('code', null, 'pulsar page'), '.'), h('li', null, 'Scan its code with your phone.'))),
+    h('ol', null, h('li', null, 'On your computer, open a terminal in your repository, and run ', h('code', null, 'pulsar page'), '.'),
+      h('li', null, 'Scan its code with your smartphone, and follow the instructions.'),
+      h('li', null, 'For easy access, save this page as an app: in the browser menu, tap “Add to Home Screen”.'))),
   // The app on an iPhone's home screen has a storage of its own, so the sign-in is carried there by hand.
   navigator.standalone ? h('section', null, h('h3', null, 'Or paste it'), h('p', {class: 'dim'}, 'You tapped “Copy the sign-in” in the browser? Paste it here.'),
     form(e => act.sign(e.address.value), h('input', {name: 'address', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Sign-in address', placeholder: 'https://…'}), h('button', {class: 'go'}, 'Sign in')))
     : h('section', null, h('h3', null, 'No phone at hand?'), h('p', {class: 'dim'}, 'Type ', h('code', null, 'here'), ' under the code in the terminal. This page then opens on that computer, and signs you in there.')),
     app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.')),
-  h('p', {class: 'after'}, h('a', {href: '?demo'}, 'Look at an example first')), reasons(), source());
+  h('p', {class: 'after'}, h('a', {href: '?demo'}, 'Look at an example first')), reasons(), source(app));
 
 const keep = (app, act) => there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt'));
 
@@ -357,7 +360,7 @@ export const password = (app, act) => h('div', {class: 'sign', key: 'password'},
 export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'}, bad(app),
   h('div', {class: 'card'}, h('section', null, head('Welcome back'), h('p', {class: 'dim'}, 'Your password opens your project on this device.'),
     form(e => { act.unlock(e.password.value); e.password.value = ''; }, secret('password', 'Password', 'current-password'), h('button', {class: 'go', disabled: app.busy}, 'Unlock')))),
-  h('p', {class: 'after'}, forgets(app, act)), reasons(), source());
+  h('p', {class: 'after'}, forgets(app, act)), reasons(), source(app));
 
 // Said on each screen from ten days before.
 export function ending(app) {
@@ -379,7 +382,7 @@ export const wait = (app, act) => {
 };
 
 export const foot = (app, act) => app.demo ? h('p', {class: 'dim foot', key: 'foot'}, 'An example with an invented project. ', h('a', {href: '?'}, 'Leave it'))
-  : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, app.key ? [press('Lock', act.lock, 'txt'), '. ', forgets(app, act)] : press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'), '. ', link(SOURCE, 'Pulsar on GitHub'));
+  : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, app.key ? [press('Lock', act.lock, 'txt'), '. ', forgets(app, act)] : press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'), '. ', link(`https://github.com/${SOURCE}`, 'Pulsar on GitHub'));
 
 // --- The one line at the bottom: what was just done, while it can be taken back. After that, the page itself shows it.
 export function toast(app, act) {

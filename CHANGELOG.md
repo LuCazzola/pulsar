@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.8 (2026-12-23)
+
+**Changed**
+
+- The sign-in says each step: where to run `pulsar page`, what to scan, and how to save the page as an app. The link to GitHub is a button at the bottom, with the stars and forks.
+
 ## 0.3.7 (2026-12-23)
 
 **Changed**

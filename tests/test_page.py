@@ -352,6 +352,21 @@ class Signing(Case):
         self.unlock(page)
         page.says("Signed in as me.")
 
+    def test_the_button_shows_the_stars_and_forks_and_works_without_them(self):
+        page = self.open(github=GitHub())
+        button = "document.querySelector('.src')"
+        self.assertEqual(page.js(f"{button}.textContent"), "LuCazzola/skills", "GitHub did not answer")
+        sent = []
+
+        def counts(request):
+            sent.append({k.lower() for k in request["headers"]})
+            return 200, {"Access-Control-Allow-Origin": "*", "Content-Type": "application/json"}, b'{"stargazers_count": 1234, "forks_count": 7}'
+        page.counts = counts
+        page.go(self.address + "/?again")
+        page.wait(f"{button}?.textContent.includes('1.2k')")
+        self.assertEqual(page.js(f"{button}.textContent"), "LuCazzola/skills1.2k stars7 forks")
+        self.assertFalse(sent[0] & {"authorization", "referer", "cookie"}, sent)
+
     def test_the_page_takes_no_token_by_hand(self):
         page = self.open(github=GitHub())
         page.says("No phone at hand?")
@@ -1473,7 +1488,7 @@ class Looks(Case):
     def inspect(self, page, name, width):
         wide = page.js("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         self.assertLessEqual(wide[0], wide[1], f"{name} scrolls sideways at {width}")
-        out = page.js("[...document.querySelectorAll('main *, header *, nav *')].filter(e => !e.closest('svg') && e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1)).map(e => e.outerHTML.slice(0, 80))")
+        out = page.js("[...document.querySelectorAll('main *, header *, nav *')].filter(e => !e.closest('svg') && !e.matches('.beam[aria-hidden]') && e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1)).map(e => e.outerHTML.slice(0, 80))")
         self.assertEqual(out, [], f"{name} at {width}")
         self.assertEqual(page.js(NAMELESS), [], name)
         self.assertEqual(page.js(CONTRAST), [], name)
