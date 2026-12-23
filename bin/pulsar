@@ -156,6 +156,9 @@ def sh(*args, cwd=None, check=True):
     return result.stdout.strip()
 
 
+GH_FAULTS = (RuntimeError, ValueError, OSError, KeyError, TypeError)  # `gh` failed, or its answer has another form
+
+
 def first_line(error):
     """The first line of what went wrong, for a message of one line."""
     return (str(error).removeprefix("pulsar: ").strip().splitlines() or [type(error).__name__])[0]
@@ -611,7 +614,7 @@ def open_collection_pulls(repo):
                          "This pull request is yours. Merge it with a merge commit, so the two branches keep one history. "
                          "It stays open and grows until you do. The control page says when GitHub needs "
                          "your approval first: `pulsar approve <this number>`.")}))
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit):
+    except (*GH_FAULTS, SystemExit):
         pass  # the next pass tries again; a pass does not fail for it
 
 
@@ -1043,8 +1046,8 @@ def cmd_issue(args):
     here = Path.cwd()
     try:
         print(issue_text(here, args.number, policy_of(here)))
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        die(f"could not read #{args.number} and its authors, so nothing of it is shown: {str(error).splitlines()[0] if str(error) else 'no answer'}")
+    except GH_FAULTS as error:
+        die(f"could not read #{args.number} and its authors, so nothing of it is shown: {first_line(error)}")
 
 
 def held_by_others():
@@ -1059,8 +1062,8 @@ def cmd_issues(args):
     try:
         policy = policy_of(here)
         issues = [i for i in gh_all(here, "repos/{owner}/{repo}/issues?state=open") if "pull_request" not in i]
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        die(f"could not read the issues and their authors: {str(error).splitlines()[0] if str(error) else 'no answer'}")
+    except GH_FAULTS as error:
+        die(f"could not read the issues and their authors: {first_line(error)}")
     for issue in reversed(issues):
         if may(issue.get("user"), policy, "queue") and not assigned(issue) and f"issue-{issue['number']}" not in held:
             print(f"#{issue['number']:<5} [{(issue.get('milestone') or {}).get('title', 'no milestone')}] "
@@ -1093,8 +1096,8 @@ def cmd_pulls(args):
             review, checks = review_of(here, sha)
             print(f"#{listed['number']:<5} {says[kind]}, review: {review or 'none'}, checks: {checks}, head {sha}, "
                   f"{listed['head']['ref']} into {listed['base']['ref']}: {listed['title']}")
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        die(f"could not read the pull requests and their authors: {str(error).splitlines()[0] if str(error) else 'no answer'}")
+    except GH_FAULTS as error:
+        die(f"could not read the pull requests and their authors: {first_line(error)}")
 
 
 # --- the guard of a session ------------------------------------------------
@@ -3719,7 +3722,7 @@ def pull_policy(checkout):
     """The policy for telling pull requests apart; without GitHub's answer nobody is the owner."""
     try:
         return policy_of(checkout)
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit):
+    except (*GH_FAULTS, SystemExit):
         return {}
 
 
@@ -4051,7 +4054,7 @@ def cmd_review(args):
     try:  # the reviewer runs the change's code, so a stranger's never reaches it
         pull = gh(base, f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
         kind = pull_kind(pull, policy_of(base))
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+    except GH_FAULTS as error:
         die(f"could not read whose pull request #{args.pr} is, so nothing ran: {first_line(error)}")
     if kind == "fork":
         die(f"pull request #{args.pr} comes from a fork: the reviewer would run a stranger's code on this machine. "
@@ -4074,7 +4077,7 @@ def cmd_approve(args):
         pull = gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
         gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
            {"state": "success", "context": REVIEW, "description": "Approved by the owner with `pulsar approve`"})
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+    except GH_FAULTS as error:
         die(f"could not approve pull request #{args.pr}: {first_line(error)}")
     print(f"#{args.pr} \"{pull.get('title', '')}\": {REVIEW} is posted as approved by the owner. "
           f"Nobody reviewed it for you; merge it when its other checks pass.")
