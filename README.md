@@ -52,8 +52,9 @@ Inside Claude Code, `/pulsar:init` does the same as a conversation. Install the 
 teach and call the program.
 
 **Several repos, several computers.** Run the setup in each repo. All of them are on one page, with
-one private repository, `pulsar-state`. One computer serves the page of a repo. A second one is
-refused, and `pulsar page --take-over` moves the page to it.
+one private repository, `pulsar-state`. Run the setup on each computer too: they work on one repo
+together, and no two take the same task. Each has its own name and switches on the page. The second
+computer needs its own key of the agents' app, and `pulsar app` says how.
 
 The setup changes three places. The plan shows each change before your yes.
 
@@ -306,7 +307,7 @@ that folder is not on your PATH, it prints the full path to use instead.
 </tr>
 <tr>
 <td><code>pulsar page</code></td>
-<td>Connects this computer with the control page. It asks before it makes the private repository <code>pulsar-state</code>, checks each step, and names the one step that you do in the browser. Everybody uses the same page, so you host nothing. <code>--take-over</code> moves a repo's page from another computer to this one, <code>--off</code> takes the repo off it. <code>--site &lt;organization&gt;</code> is for a page of your own, and <code>--address &lt;url&gt;</code> for one that you host. Its report of the last 24 hours needs no setup</td>
+<td>Connects this computer with the control page. It asks before it makes the private repository <code>pulsar-state</code>, checks each step, and names the one step that you do in the browser. Everybody uses the same page, so you host nothing. <code>--name</code> names this computer there, <code>--off</code> takes it off. <code>--site &lt;organization&gt;</code> is for a page of your own, and <code>--address &lt;url&gt;</code> for one that you host. Its report of the last 24 hours needs no setup</td>
 </tr>
 <tr>
 <td><code>pulsar stop &lt;constellation&gt;</code></td>

@@ -1,5 +1,5 @@
 // The example: an invented project, with a computer that answers. It speaks with nobody.
-// `?demo=` can also be: quiet, new, paused, old, silent, failing, two, long, plain (questions from an older runner), lost (the pictures do not load).
+// `?demo=` can also be: several (two computers), quiet, new, paused, old, silent, failing, two, long, plain (questions from an older runner), lost (the pictures do not load).
 const ago = min => new Date(Date.now() - min * 6e4).toISOString();
 const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const at = 'https://github.com/example/tidepool/';
@@ -109,28 +109,31 @@ export async function connect(kind) {
     Object.assign(s.milestones[0], {short: LONG, plain: LONG, done_when: [LONG, LONG]}); s.tasks[0].title = s.merged[0].title = s.runs[0].line = LONG;
   }
   if (kind === 'plain') s.asks.forEach(a => { a.why = a.context[0]; delete a.context; delete a.media; a.options = a.kind === 'choice' ? a.options.map(o => o.text) : []; });
-  const others = kind === 'two' ? ['example/lighthouse'] : [];
+  const main = 'example/tidepool', second = `example.${'2'.repeat(32)}/tidepool`, b2 = project();
+  Object.assign(b2, {computers: [{id: '2', name: 'Rigel', serves: true}], asks: [], paused: true, troubles: [], report: [], runs: [], constellations: b2.constellations.slice(1, 3)});
+  if (kind === 'several') { s.computers = [{id: '1', name: 'Vega', serves: true}]; s.tasks[0].by = 'Vega'; s.tasks.push({number: 32, title: 'A quiet sound at high tide', state: 'in-progress', url: at + 'issues/32', by: 'maren, Deneb'}); }
+  const all = {[main]: s, ...(kind === 'several' && {[second]: b2}), ...(kind === 'two' && {'example/lighthouse': {...project(), repo: 'example/lighthouse', asks: []}})};
   let count = 0;
   return {
     me: 'example',
-    projects: async () => [...others, 'example/tidepool'],
-    async read(repo, etag) {
+    projects: async () => kind === 'two' ? {'example/lighthouse': ['example/lighthouse'], [main]: [main]} : {[main]: Object.keys(all)},
+    async read(place, etag) {
       s.talks.forEach(t => { if (t.status === 'thinking' && Date.now() - (t.since ??= Date.now()) > 2500) { delete t.since; think(t); count++; } });
       if (kind !== 'old' && Date.now() - Date.parse(s.written) > 6e5) { s.written = ago(0); count++; }
-      if (etag === `${repo}${count}`) return null;
-      return {etag: `${repo}${count}`, raw: structuredClone(repo === 'example/tidepool' ? s : {...project(), repo, asks: []})};
+      if (etag === `${place}${count}`) return null;
+      return {etag: `${place}${count}`, raw: structuredClone(all[place])};
     },
-    async media(repo, name) {
+    async media(place, name) {
       if (kind === 'lost') throw new Error('lost');
       const {FILES} = await import('./demo-media.js');
       return new Blob([Uint8Array.from(atob(FILES[name]), c => c.charCodeAt(0))]);
     },
     // The person merges on GitHub. Here, that takes four seconds.
     opened(n) { setTimeout(() => { s.asks = s.asks.filter(a => a.id !== `merge-${n}`); s.merged.unshift({number: n, title: 'Three changes', when: ago(0), url: `${at}pull/${n}`}); count++; }, 4000); },
-    async send(repo, b) {
+    async send(place, b) {
       if (kind === 'silent') return;
       setTimeout(() => {
-        s.results.push(kind === 'failing' ? {id: b.id, ok: false, text: 'The branch has moved. Look again.'} : {id: b.id, ok: true, text: apply(s, b)}); count++;
+        all[place].results.push(kind === 'failing' ? {id: b.id, ok: false, text: 'The branch has moved. Look again.'} : {id: b.id, ok: true, text: apply(all[place], b)}); count++;
       }, 900);
     },
   };

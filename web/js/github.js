@@ -46,36 +46,38 @@ export async function connect(token, first) {
 
   return {
     me,
-    // The projects: each folder of the state repository that holds a state.json.
+    // The projects, each with its places: one folder of the state repository for each computer that works on it, `<owner>.<id of the computer>/<name>`.
+    // A computer with pulsar 0.2 writes to `<owner>/<name>`.
     async projects() {
       const r = await call(`${home}/git/trees/main?recursive=1`);
       if (r.status === 403) throw new Problem('missing');
       if (r.status === 404 || r.status === 409) {
         // The repository can be there and still be empty.
         if (!(await call(home)).ok) throw new Problem('missing');
-        return [];
+        return {};
       }
       if (!r.ok) throw new Problem('github');
       const tree = (await json(r)).tree;
-      return (Array.isArray(tree) ? tree : []).map(x => /^([\w-]+\/(?!\.+\/)[\w.-]+)\/state\.json$/.exec(x?.path)?.[1]).filter(Boolean).sort();
+      const found = (Array.isArray(tree) ? tree : []).map(x => /^([\w-]+)(\.[0-9a-f]{32})?(\/(?!\.+\/)[\w.-]+)\/state\.json$/.exec(x?.path)).filter(Boolean);
+      return Object.fromEntries([...new Set(found.map(m => m[1] + m[3]))].sort().map(repo => [repo, found.filter(m => m[1] + m[3] === repo).map(m => m[1] + (m[2] ?? '') + m[3]).sort()]));
     },
     // The state, or null when it is as before.
-    async read(repo, etag) {
-      const r = await call(file(`${repo}/state.json`) + '?ref=main', {etag, raw: true});
+    async read(place, etag) {
+      const r = await call(file(`${place}/state.json`) + '?ref=main', {etag, raw: true});
       if (r.status === 304) return null;
       if (r.status === 404 || r.status === 403) throw new Problem('missing');
       if (!r.ok) throw new Problem('github');
       return {etag: r.headers.get('etag'), raw: await json(r)};
     },
     // A picture or a video. Its name has passed `read` in logic.js.
-    async media(repo, name) {
-      const r = await call(file(`${repo}/media/${name}`) + '?ref=main', {raw: true});
+    async media(place, name) {
+      const r = await call(file(`${place}/media/${name}`) + '?ref=main', {raw: true});
       if (!r.ok) throw new Problem('missing');
       return r.blob();
     },
     // One new file in one commit. The same request can be sent again: its name is its id, and the computer runs an id once.
-    async send(repo, body, last) {
-      const path = file(`${repo}/requests/${body.id}.json`);
+    async send(place, body, last) {
+      const path = file(`${place}/requests/${body.id}.json`);
       for (let turn = 0; ; turn++) {
         const r = await call(path, {method: 'PUT', last, body: {message: 'request', branch: 'main', content: base64(JSON.stringify(body))}});
         if (r.ok) return;

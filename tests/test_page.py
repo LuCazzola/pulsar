@@ -59,6 +59,7 @@ class GitHub:
 
     def __init__(self, **files):
         self.states = {k.replace("__", "/"): v for k, v in files.items()} or {"me/app": state()}
+        self.places = []  # where each request went
         self.requests, self.wrong, self.token, self.files, self.fetched = [], [], TOKEN, dict(FILES), []
         self.reads = self.unchanged = self.conflicts = self.edition = 0
         self.private = ["me/pulsar-state"]
@@ -99,8 +100,10 @@ class GitHub:
             return say(200, {})
         if (method, path) == ("GET", f"{home}/git/trees/main?recursive=1"):
             return say(409) if self.empty else say(200, {"tree": [{"path": f"{r}/state.json"} for r in self.states] + [{"path": "../../state.json"}, {"path": "README.md"}]})
-        if method == "GET" and (m := re.fullmatch(home + r"/contents/(\w+/\w+)/state\.json\?ref=main", path)):
+        if method == "GET" and (m := re.fullmatch(home + r"/contents/([\w.]+/\w+)/state\.json\?ref=main", path)):
             self.reads += 1
+            if m[1] not in self.states:
+                return say(404)
             etag = f'"{m[1]}{self.edition}"'
             if heads.get("if-none-match") == etag:
                 self.unchanged += 1
@@ -109,7 +112,7 @@ class GitHub:
         if method == "GET" and (m := re.fullmatch(home + r"/contents/me/app/media/([0-9a-f]{64}\.\w+)\?ref=main", path)):
             self.fetched.append(m[1])
             return (200, {**open_to_all, "Content-Type": "text/html"}, self.files[m[1]]) if m[1] in self.files else say(404)
-        if method == "PUT" and (m := re.fullmatch(home + r"/contents/(\w+/\w+)/requests/([0-9a-f-]{36})\.json", path)):
+        if method == "PUT" and (m := re.fullmatch(home + r"/contents/([\w.]+/\w+)/requests/([0-9a-f-]{36})\.json", path)):
             if self.read_only:
                 return say(403)
             if self.conflicts:
@@ -122,10 +125,11 @@ class GitHub:
             if body["id"] in [x["id"] for x in self.requests]:
                 return say(422)
             self.requests.append(body)
+            self.places.append(m[1])
             if self.obey:
                 self.obey(body)
             return say(201)
-        if method == "GET" and (m := re.fullmatch(home + r"/contents/\w+/\w+/requests/([0-9a-f-]{36})\.json\?ref=main", path)):
+        if method == "GET" and (m := re.fullmatch(home + r"/contents/[\w.]+/\w+/requests/([0-9a-f-]{36})\.json\?ref=main", path)):
             return say(200 if m[1] in [x["id"] for x in self.requests] else 404)
         self.wrong.append((method, path))
         return say(404)
@@ -235,7 +239,7 @@ class Logic(Case):
         self.assertEqual(got, ["<a>x</a>", "<a>x</a>", '<a href="#work/7">x</a>', "<b>&lt;i&gt;x&lt;/i&gt;</b>"])
 
     def test_a_request_is_silent_after_three_minutes_and_over_after_a_day(self):
-        code = "const s = l.read({v: 1, results: []}), n = Date.now(), p = at => ({body: {id: 'x', do: 'pause'}, phase: 'sent', at: n - at}); return [179e3, 181e3, 864e5 + 1e3].map(a => l.settle(s, [p(a)], n).left.map(x => x.phase))"
+        code = "const s = l.read({v: 1, results: []}), n = Date.now(), p = ago => ({body: {id: 'x', do: 'pause'}, phase: 'sent', since: n - ago}); return [179e3, 181e3, 864e5 + 1e3].map(a => l.settle(s, [p(a)], n).left.map(x => x.phase))"
         self.assertEqual(self.run_js(code), [["sent"], ["silent"], []])
 
 
@@ -702,6 +706,88 @@ class Reading(Case):
         page.go(self.address + "/")
         self.unlock(page)
         page.says("You are done.")
+
+
+class Computers(Case):
+    """One person with two computers on one project: the project once, and the agents of each."""
+
+    A, B = (f"me.{x * 32}/app" for x in "ab")
+
+    def two(self, a={}, b={}):  # noqa: B006
+        named = lambda name: {"computers": [{"id": name, "name": name, "serves": True}]}  # noqa: E731
+        return GitHub(**{self.A: state(**named("Vega"), **a), self.B: state(written=stamp(2), **named("Rigel"), **b)})
+
+    def shown(self, page, what="h2, h3"):
+        return page.js(f"[...document.querySelectorAll('main {what}')].map(e => e.textContent)")
+
+    def test_the_project_once_and_a_group_for_each_computer(self):
+        page, github = self.signed(self.two(b={"asks": [], "paused": True, "troubles": [{"text": "It stopped.", "since": ""}]}), "/#stars")
+        page.wait("document.querySelectorAll('.map').length === 2")
+        self.assertEqual(self.shown(page, ".pc h2"), ["Vega", "Rigel"])
+        self.assertEqual(page.js("document.querySelectorAll('.top select').length"), 0, "one project, not two")
+        page.says("Paused. Nothing starts here.")
+        page.says("Rigel: It stopped.")
+        page.says("One thing needs you")
+        page.js("document.querySelectorAll('.map .sw')[1].click()")
+        page.wait("!!document.querySelector('#toast button')")
+        self.assertEqual(page.js("[...document.querySelectorAll('.map .sw')].map(e => e.getAttribute('aria-checked'))"), ["true", "false"], "only that one")
+        self.sent(page, github, 1)
+        self.assertEqual((github.places, github.requests[0]["do"], github.requests[0]["value"]), ([self.B], "set", False))
+        self.assertEqual(github.wrong, [])
+
+
+    def test_pause_one_and_pause_all(self):
+        page, github = self.signed(self.two(), "/#stars")
+        page.press("Pause Rigel")
+        self.sent(page, github, 1)
+        self.assertEqual(github.places, [self.B])
+        page.js("document.querySelector('.top button').click()")
+        page.press("Undo")
+        page.js("document.querySelector('.top button').click()")
+        self.sent(page, github, 3)
+        self.assertEqual((sorted(github.places[1:]), {r["do"] for r in github.requests}), ([self.A, self.B], {"pause"}))
+
+    def test_an_answer_goes_to_one_and_the_other_does_not_ask_again(self):
+        page, github = self.signed(self.two(), "/#now")
+        page.press("Yes")
+        page.press("Confirm")
+        self.sent(page, github, 1)
+        self.assertEqual(github.places, [self.A], "the newest state")
+        done = {"id": github.requests[0]["id"], "ok": True, "text": "Done."}
+        github.states[self.A].update(asks=[], results=[done], written=stamp(5))
+        github.states[self.B].update(written=stamp())
+        github.edition += 1
+        page.says("You are done.")
+
+    def test_not_now_goes_to_each(self):
+        ask = {**state()["asks"][0], "id": "merge-31", "kind": "merge", "head": HEAD}
+        page, github = self.signed(self.two({"asks": [ask]}, {"asks": [ask]}), "/#now")
+        page.press("Not now")
+        self.sent(page, github, 2)
+        self.assertEqual(sorted(github.places), [self.A, self.B])
+
+    def test_a_computer_that_is_off_or_gone(self):
+        page, github = self.signed(self.two(b={}), "/#stars")
+        page.wait("document.querySelectorAll('.map').length === 2")
+        github.states[self.B].update(written=stamp(200))
+        github.edition += 1
+        page.says("Last seen 3 hours ago. It may be off.")
+        del github.states[self.B]
+        page.wait("document.querySelectorAll('.map').length === 1")
+        self.assertEqual(self.shown(page, ".pc h2"), [])
+        old = self.two()
+        old.states[self.B].update(written=stamp(31 * 1440))
+        page, _ = self.signed(old, "/#stars")
+        self.assertEqual(page.js("document.querySelectorAll('.map').length"), 1, "after 30 days it is no part of the project")
+
+    def test_a_computer_with_the_version_before_beside_it(self):
+        github = self.two()
+        github.states = {"me/app": state(written=stamp(1)), self.A: github.states[self.A]}
+        page, github = self.signed(github, "/#stars")
+        page.wait("document.querySelectorAll('.map').length === 2")
+        page.press("Pause A computer")
+        self.sent(page, github, 1)
+        self.assertEqual(github.places, ["me/app"])
 
 
 class Asking(Case):
@@ -1287,6 +1373,7 @@ class Looks(Case):
         "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""), "plain": ("/?demo=plain#now", None, ""),
         "report": ("/?demo#report", None, ""), "report-lost": ("/?demo=lost#report", None, ""), "report-ask": ("/?demo#report", "Ask about it: The harbour view moves with the water", ""), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, ""),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
+        "several": ("/?demo=several#stars", None, ""), "several-work": ("/?demo=several#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "paused": ("/?demo=paused#now", None, ""), "old": ("/?demo=old#now", None, ""), "two": ("/?demo=two#work", None, ""),
         "long-now": ("/?demo=long#now", "Question 3 of 4", ""), "long-stars": ("/?demo=long#stars", None, ""), "long-work": ("/?demo=long#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"), "long-milestone": ("/?demo=long#work/2", None, ""),
     }

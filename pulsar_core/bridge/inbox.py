@@ -341,7 +341,7 @@ def act(actions, given):
         return False, "It did not work: " + state.line_of(str(error) or type(error).__name__, 250)
 
 
-def handle(box, repo, url, full, head, files, policy):
+def handle(box, repo, url, place, head, files, policy):
     """Run each request of one repository that waits. Returns ([paths to delete], whether GitHub's
     part changed). An id is written down before it runs: a crash never runs it twice."""
     where = state.folder(repo)
@@ -354,7 +354,7 @@ def handle(box, repo, url, full, head, files, policy):
         results.append({"id": name, "ok": ok, "text": said})
         state.save(where / "results.json", results[-RESULTS_KEPT:])
 
-    for path, name, given, login, why in waiting(box, head, files, f"{full}/requests/", policy):
+    for path, name, given, login, why in waiting(box, head, files, f"{place}/requests/", policy):
         gone.append(path)
         if not name:
             continue

@@ -64,6 +64,18 @@ class App(T.Fake):
     def nothing_kept(self):
         self.assertEqual([p.name for p in self.files_ if p.exists()], [])
 
+    def test_a_second_computer_gets_a_key_and_no_second_app(self):
+        asked, config = [], ['[identity]\ngithub_app = "pulsar-acme-demo"\n']
+        for thing, name, stand_in in ((self.new, "make", lambda *a: asked.append(a)), (self.pulsar, "base_clone", lambda *a: self.run_dir), (self.pulsar, "read_at_default", lambda *a: config[0])):
+            self.addCleanup(setattr, thing, name, getattr(thing, name))
+            setattr(thing, name, stand_in)
+        with self.assertRaisesRegex(self.pulsar.AppError, "https://github.com/settings/apps/pulsar-acme-demo.*pulsar app --save"):
+            self.pulsar.make_app("demo", URL)
+        self.assertEqual(asked, [])
+        config[0] = ""
+        self.pulsar.make_app("demo", URL)
+        self.assertEqual(len(asked), 1)
+
     def test_the_form_asks_for_what_the_roles_need_and_no_webhook(self):
         for org, where in ((False, "https://github.com/settings/apps/new"), (True, "https://github.com/organizations/acme/settings/apps/new")):
             flow = self.flow(org)

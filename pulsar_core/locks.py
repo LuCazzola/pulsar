@@ -37,7 +37,7 @@ def this_computer(name=""):
         known = {"id": known.get("id") or uuid.uuid4().hex, "name": name or known.get("name", "")}
         file.parent.mkdir(parents=True, exist_ok=True)
         save(file, known)
-    return {"id": known["id"], "name": known.get("name") or NAMES[int(known["id"], 16) % len(NAMES)]}
+    return {"id": known["id"], "chosen": bool(known.get("name")), "name": known.get("name") or NAMES[int(known["id"], 16) % len(NAMES)]}
 
 
 @contextlib.contextmanager
@@ -156,6 +156,15 @@ def sweep(repo, hands):
             if lock["age"] > LEFT_SECONDS:
                 with contextlib.suppress(No):
                     hands.push(folder, f":{PLACE}{name}", lock["sha"])
+
+
+def workers(repo, url):
+    """{lock: who holds it} for the page: a computer of this person by its name, another person's with the login."""
+    me = load(core.SECRETS / "page.json", {}).get("state_repo", "").split("/")[0]
+    with contextlib.suppress(*FAULTS), Locks({"id": "page", "repo": repo, "url": url, "can": "plan"}).hands() as hands, box() as folder:
+        return {name: ", ".join(filter(None, [k["person"] if k["person"] != me else "", k["computer"]])) or "another computer"
+                for name, k in listed(repo, hands, folder).items() if k["age"] < LEASE_SECONDS}
+    return {}
 
 
 def trial(repo, url):

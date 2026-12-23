@@ -98,6 +98,8 @@ body:has(.stars,.report,.work .hd){background:#dbe2f7;--dim:#444b73}
 
 /* A constellation has its own piece of the night sky on top. */
 .stars{padding-top:20px}
+.pc{max-width:620px;margin:28px auto 14px;padding:0 4px;display:flex;gap:12px;align-items:center}.pc>div{flex:1}.pc h2{font-size:22px}.pc small{display:block;color:var(--dim)}
+.pc:first-child{margin-top:0}
 .map{max-width:620px;scroll-margin-top:76px}
 .map header{display:flex;gap:12px;align-items:flex-start;background:#1b2250;color:#f4f6ff;padding:16px 18px 4px}.map header>div{flex:1}
 .map header small{color:#cdd4f3}

@@ -35,7 +35,7 @@ export function trace(list, W, go) {
       const [fx, cy, k] = spot(i), cx = fx * W, live = !!c.running, lit = live || (c.on && !c.by_hand), col = live ? AMBER : lit ? BLUE : GREY;
       const at = shape(c.agents.length, i).map(([x, y]) => [cx + x * k, cy + y * k]), when = schedule(c.schedule);
       const word = live ? 'at work' : c.by_hand ? 'by hand' : !c.on ? 'off' : when ? when.time + place(c.timezone) : 'on';
-      return h('g', {key: c.id, tabindex: 0, role: 'link', 'aria-label': `${cap(c.id)}, ${word}`, onclick: () => go(c.id), onkeydown: key(() => go(c.id))},
+      return h('g', {key: c.key, tabindex: 0, role: 'link', 'aria-label': `${cap(c.id)}, ${word}`, onclick: () => go(c.key), onkeydown: key(() => go(c.key))},
         h('path', {d: path(at), fill: 'none', stroke: col, 'stroke-width': 2, 'stroke-dasharray': lit ? null : '2 5', opacity: lit ? null : .7}),
         at.map(([x, y]) => [live && h('circle', {class: 'pulse', cx: x, cy: y, r: 9, fill: col}), live && h('circle', {cx: x, cy: y, r: 15, fill: col, 'fill-opacity': .25}), h('circle', {cx: x, cy: y, r: live ? 7 : 5, fill: col})]),
         text(cx, cy + 36 * k, live ? 16 : 14, WHITE, cut(cap(c.id), i > 4 ? 13 : i ? 15 : 18), 1), text(cx, cy + 36 * k + 17, 13, live ? col : PALE, cut(word, 18)),

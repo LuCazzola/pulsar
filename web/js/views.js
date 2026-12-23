@@ -53,7 +53,7 @@ export const notes = (app, act) => app.waiting.filter(p => p.repo === app.repo &
 // What stopped, and why. It stays until it works again: there is nothing to close.
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
   h('p', null, h('b', null, view.troubles.length === 1 ? 'Something does not run' : `${view.troubles.length} things do not run`)),
-  view.troubles.map(t => h('p', {key: t.text}, t.text, t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
+  view.troubles.map(t => h('p', {key: `${t.at} ${t.text}`}, view.computers.length > 1 && `${t.computer}: `, t.text, t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
 const NOT_SENT = {offline: 'Not sent: no connection.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait.', github: 'Not sent: GitHub did not take it.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
@@ -134,24 +134,30 @@ export function now(app, view, act) {
 
 // --- Constellations.
 export const stars = (app, view, act) => view.constellations.length
-  ? view.constellations.map((c, i) => constellation(app, view, act, c, i))
+  ? view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))])
   : h('div', {class: 'one', key: 'none'}, h('h2', {tabindex: -1}, 'No constellations yet.'), h('p', {class: 'dim'}, 'Set one up on your computer. It shows here.'));
 
+// With several computers, each has its own agents and its own switches.
+const computer = (view, act, m) => h('header', {class: 'pc', key: `pc ${m.at}`}, h('div', null, h('h2', null, m.name),
+  h('small', null, isOld(m.written) ? `Last seen ${ago(m.written)}. It may be off.` : m.paused ? 'Paused. Nothing starts here.' : 'Its own agents')),
+press(m.paused ? 'Resume' : 'Pause', () => act.pause(!m.paused, m), null, {'aria-label': `${m.paused ? 'Resume' : 'Pause'} ${m.name}`}));
+
 function constellation(app, view, act, c, ci) {
-  const {ui} = app, name = cap(c.id), r = c.running, when = schedule(c.schedule), agent = ui.agent?.[0] === c.id && c.agents.find(a => a.id === ui.agent[1]);
-  const kit = a => view.agents.find(x => x.id === a.harness);
+  const {agents, paused} = view.computers.find(m => m.at === c.at);
+  const {ui} = app, name = cap(c.id), r = c.running, when = schedule(c.schedule), agent = ui.agent?.[0] === c.key && c.agents.find(a => a.id === ui.agent[1]);
+  const kit = a => agents.find(x => x.id === a.harness);
   const model = a => kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model;
   const time = when ? `${dayname(when.days)} at ${when.time}${place(c.timezone)}` : c.next ? `Next: ${moment(c.next)}` : c.schedule ? 'At its own times' : 'No time set';
   const say = c.soon ? h('span', {class: 'live'}, c.soon) : r?.stopping ? h('span', {class: 'live'}, 'Stops after this session') : r?.restless_until ? h('span', {class: 'live'}, `Restless until ${moment(r.restless_until)}`)
     : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
-  const busy = c.soon || r, rests = ui.rest === c.id && !busy && !view.paused, edits = ui.time === c.id && !c.by_hand;
-  return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.id, id: `star-${ci}`},
+  const busy = c.soon || r, rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand;
+  return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !c.on, `${name} is ${c.on ? 'off' : 'on'}`)})),
-    map(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), agent?.id, id => { ui.agent = agent?.id === id ? null : [c.id, id]; act.redo(); }),
+    map(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), agent?.id, id => { ui.agent = agent?.id === id ? null : [c.key, id]; act.redo(); }),
     h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, /\/(\d+)$/.test(r.url) && !r.does.includes(`#${/\d+$/.exec(r.url)[0]}`) ? `#${/\d+$/.exec(r.url)[0]}` : 'See it')),
     h('p', {class: 'when'}, say),
-    agent && panel(view, act, c, agent, kit(agent)),
+    agent && panel(agents, act, c, agent, kit(agent)),
     rests && h('div', {class: 'pan'}, h('b', null, 'Work without a pause for'),
       h('div', {class: 'chips'}, [2, 8, 24, 72].map(n => press(hours(n), () => { ui.hours = n; act.redo(); }, null, {'aria-pressed': String(ui.hours === n)}))),
       h('label', null, 'Work first on', select([['', 'The usual order'], ...view.milestones.map(m => [String(m.number), m.short])], ui.prefer, v => { ui.prefer = v; })),
@@ -159,8 +165,8 @@ function constellation(app, view, act, c, ci) {
       h('small', null, 'It uses your plan until the time is over.')),
     h('div', {class: 'act'},
       r && !r.stopping && press('Stop after this session', () => act.stop(c)),
-      !busy && !rests && !view.paused && [c.loop.length > 0 && press('Restless', () => { ui.rest = c.id; act.redo(); }), press('Run once', () => act.once(c))],
-      !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.id; act.redo(); }, null, {'aria-expanded': String(edits)})),
+      !busy && !rests && !paused && [c.loop.length > 0 && press('Restless', () => { ui.rest = c.key; act.redo(); }), press('Run once', () => act.once(c))],
+      !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.key; act.redo(); }, null, {'aria-expanded': String(edits)})),
     edits && times(act, c, when, name)));
 }
 
@@ -173,9 +179,9 @@ function times(act, c, when, name) {
     h('label', null, 'Days', h('select', {value: days, onchange: e => save(e.target.value, time || '22:00')}, list.map(([id, n]) => h('option', {value: id}, n))))));
 }
 
-function panel(view, act, c, a, kit) {
+function panel(agents, act, c, a, kit) {
   const set = (key, value) => act.set(c, a, key, value, `${cap(a.id)} changed in ${cap(c.id)}`);
-  const ready = view.agents.filter(x => x.ready), pair = l => l.map(x => [x, cap(x).replaceAll('-', ' ')]);
+  const ready = agents.filter(x => x.ready), pair = l => l.map(x => [x, cap(x).replaceAll('-', ' ')]);
   const count = (key, min, max) => h('input', {type: 'number', inputmode: 'numeric', min: Math.min(min, a[key]), max: Math.max(max, a[key]), value: a[key],
     onchange: e => { if (e.target.checkValidity() && e.target.value) set(key, Number(e.target.value)); else e.target.value = a[key]; }});
   return h('div', {class: 'pan', key: a.id}, h('b', null, `${cap(a.id)} in ${cap(c.id)}`),
@@ -190,13 +196,16 @@ function panel(view, act, c, a, kit) {
     h('small', null, 'For this constellation only, from the next session.'));
 }
 
+// Which computer, when there are several.
+const on = (view, x) => view.computers.length > 1 && x.computer ? ` on ${x.computer}` : '';
+
 // --- Report: what each constellation did in the last day.
 const ENDS = {merged: 'Merged', 'in-review': 'In review', waits: 'Waits for you', 'in-progress': 'In progress', stopped: 'Stopped'};
 export function report(app, view, act) {
   if (!view.report) return h('div', {class: 'one', key: 'none'}, h('h2', {tabindex: -1}, 'No report yet.'), h('p', {class: 'dim'}, 'It comes when pulsar on your computer is updated.'));
-  const quiet = view.constellations.filter(c => !view.report.some(p => p.constellation === c.id));
+  const quiet = view.constellations.filter(c => !view.report.some(p => p.constellation === c.id && p.at === c.at));
   return [h('h2', {class: 'rh', tabindex: -1, key: 'rh'}, 'Last 24 hours'),
-    view.report.map(p => [h('section', {class: 'proc', key: `p ${p.constellation}`}, h('h3', null, cap(p.constellation)), h('p', {class: 'dim'}, p.line)), p.items.map(i => result(app, act, i))]),
+    view.report.map(p => [h('section', {class: 'proc', key: `p ${p.at} ${p.constellation}`}, h('h3', null, cap(p.constellation), on(view, p)), h('p', {class: 'dim'}, p.line)), p.items.map(i => result(app, act, i))]),
     quiet.length > 0 && h('section', {class: 'proc', key: 'quiet'}, h('h3', null, view.report.length ? 'Other constellations' : 'All constellations'), h('p', {class: 'dim'}, 'They did not run.')),
     !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.')];
 }
@@ -249,10 +258,10 @@ const fold = (name, items, none) => h('details', {key: name}, h('summary', null,
 function lists(view) {
   const cost = r => r.cost ? `$${r.cost.toFixed(2)}` : '';
   return h('div', {class: 'rest', key: 'rest'},
-    fold('Tasks in progress', view.tasks.map(t => line(t.title, WORDS[t.state] ?? cap(t.state).replaceAll('-', ' '), number(t), 'tag')), 'No task is in progress.'),
+    fold('Tasks in progress', view.tasks.map(t => line(t.title, (WORDS[t.state] ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : ''), number(t), 'tag')), 'No task is in progress.'),
     fold('Merged', view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.'),
     fold('Runs', [...view.runs.map(r => [
-      line(cap(r.constellation), [moment(r.started), r.line].filter(Boolean).join('. '), r.outcome === 'running' ? 'At work' : r.outcome === 'ok' ? cost(r) || 'OK' : cap(r.outcome), r.outcome === 'ok' ? 'tag' : 'tag w'),
+      line(cap(r.constellation) + (on(view, r) || ''), [moment(r.started), r.line].filter(Boolean).join('. '), r.outcome === 'running' ? 'At work' : r.outcome === 'ok' ? cost(r) || 'OK' : cap(r.outcome), r.outcome === 'ok' ? 'tag' : 'tag w'),
       r.sessions.length > 0 && h('details', null, h('summary', null, 'What each agent did'), r.sessions.map(s => line(cap(s.agent), s.line, cost(s), 'tag')))]),
       view.runs.length > 0 && h('p', {class: 'dim'}, 'Costs are at list price. They are not a bill.')].filter(Boolean), 'No runs yet.'));
 }

@@ -4229,6 +4229,13 @@ def make_app(repo, url):
     from pulsar_core import newapp
     owner, name = github_name(url)
     kind = sh("gh", "api", f"repos/{owner}/{name}", "--jq", ".owner.type", check=False) if shutil.which("gh") else ""
+    base = base_clone(repo, url)
+    named = trust_settings(tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or ""))[1].removesuffix("[bot]")
+    if named and not has_app(repo):  # a second app would be a stranger to the other computers
+        place = f"organizations/{owner}/settings" if kind == "Organization" else "settings"
+        raise AppError(f"this project has its app already, `{named}`, and the agents of each computer act as that one. Give this computer a key of its own: "
+                       f"{owner} opens https://github.com/{place}/apps/{named}, then \"Credentials\", \"Key pairs\", \"New key\". "
+                       "Then run here: pulsar app --save --key <the downloaded file>. The Client ID is on the same page")
     return newapp.make(repo, url, kind == "Organization")
 
 
@@ -4967,7 +4974,7 @@ def main():
     p = sub.add_parser("page", help="set up the control page for the repository of this folder")
     p.add_argument("--create", default="", metavar="OWNER/NAME", help="your yes to make the private state repository, by its exact name")
     p.add_argument("--site", default="", metavar="ORG", help="also put the page at an address of your own: GitHub Pages of this organization, which holds nothing else")
-    p.add_argument("--take-over", action="store_true", help="serve this repository's page from this computer, and no longer from the other one")
+    p.add_argument("--name", default="", help="the name of this computer on the page, to tell your computers apart")
     p.add_argument("--address", default=None, metavar="URL", help="where you host the page yourself; \"\" for the shared page")
     p.add_argument("--off", action="store_true", help="take this repository off the page"); p.add_argument("--repo", default="")
     p.set_defaults(fn=page.cmd_page)

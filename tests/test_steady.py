@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -173,10 +174,10 @@ class Loop(Steady):
         self.look(force=True)
         self.assertEqual(self.state()["repo"], T.FULL)
         name = self.request("pause")
-        self.put(f"acme/none/requests/{uuid.uuid4()}.json", "{}")
+        self.put(f"{self.place('none')}/requests/{uuid.uuid4()}.json", "{}")
         self.look()
         self.assertTrue(self.result(name)[0])
-        shown = json.loads(self.box("show", "main:acme/none/state.json"))
+        shown = json.loads(self.box("show", f"main:{self.place('none')}/state.json"))
         said = json.dumps(shown["troubles"])
         self.assertIn("Your requests for acme/none wait", said)
         self.assertIn("A part of this page is missing: no routine named", said, "its constellation names agents that are gone")
@@ -288,7 +289,7 @@ class TwoRepositories(Steady):
                       f"{there}/milestones": [], f"{there}/pulls": []})
 
     def of(self, full):
-        return json.loads(self.box("show", f"main:{full}/state.json"))
+        return json.loads(self.box("show", f"main:{self.place(full.split('/')[1])}/state.json"))
 
     def test_each_has_its_own_state(self):
         self.look(force=True)
@@ -301,7 +302,7 @@ class TwoRepositories(Steady):
         self.look(force=True)
         name = str(uuid.uuid4())
         given = {"v": 1, "id": name, "made": T.dt.datetime.now(T.dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": "pause"}
-        self.put(f"acme/other/requests/{name}.json", json.dumps(given))
+        self.put(f"{self.place('other')}/requests/{name}.json", json.dumps(given))
         self.look()
         self.addCleanup(self.pulsar.pause_flag("other").unlink, True)
         self.assertEqual((self.of("acme/other")["paused"], self.state()["paused"]), (True, False))
@@ -312,7 +313,7 @@ class TwoRepositories(Steady):
         done = subprocess.run([sys.executable, str(RUNNER), "page", "--repo", "demo", "--off"], cwd=self.checkout, env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.statebox.page_setup()["repos"], ["other"])
-        self.assertEqual((self.state()["computers"], len(self.of("acme/other")["computers"])), ([], 1))
+        self.assertEqual((self.place() in self.box("ls-tree", "-r", "--name-only", "main"), len(self.of("acme/other")["computers"])), (False, 1))
 
 
 class Computers(Steady):
@@ -320,7 +321,8 @@ class Computers(Steady):
 
     def setUp(self):
         super().setUp()
-        self.here = "a"
+        from pulsar_core import locks
+        self.here, self.locks, self.stars = "a", locks, locks.NAMES
         self.addCleanup(lambda: [shutil.rmtree(self.home / f"page.{c}", True) for c in "ab"])
 
     def on(self, computer):
@@ -335,46 +337,100 @@ class Computers(Steady):
     def cli(self, *args):
         return subprocess.run([sys.executable, str(RUNNER), "page", "--repo", "demo", *args], cwd=self.checkout, env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
-    def test_a_request_runs_on_one_computer(self):
-        runs, handle = [], self.inbox.handle
-        self.patch(self.inbox, "handle", lambda *a, **k: runs.append(self.here) or handle(*a, **k))
+    def folders(self):
+        return sorted({p.split("/")[0] for p in self.box("ls-tree", "-r", "--name-only", "main").splitlines() if p.endswith("/state.json")})
+
+    def test_each_has_its_own_state_and_its_own_requests(self):
         self.look(force=True)
+        first = self.place()
+        name = self.request("pause")  # for the first one
         self.on("b")
         self.look(force=True)
-        name = self.request("pause")
-        self.look()
-        self.assertEqual(runs, [])
+        self.assertNotEqual(self.place(), first)
+        self.assertEqual(self.folders(), sorted(p.split("/")[0] for p in (first, self.place())))
+        self.assertEqual((self.state()["results"], self.state()["paused"]), ([], False), "a request for the other computer is not this one's")
         self.on("a")
         self.look()
-        self.assertEqual((runs, self.result(name)[0]), (["a"], True))
-
-    def test_the_second_computer_is_refused_until_it_takes_over(self):
-        done = self.cli()
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        first = self.state()["computers"][0]["id"]
+        self.assertTrue(self.result(name)[0])
+        self.assertTrue(self.state()["paused"])
         self.on("b")
-        done = self.cli()
-        self.assertNotEqual(done.returncode, 0)
-        self.assertRegex(done.stdout, r"serves it \(last sign 20\d\d-")
-        self.assertIn("pulsar page --take-over", done.stdout)
-        self.assertEqual(self.state()["computers"][0]["id"], first, "nothing was written")
-        done = self.cli("--take-over")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        second = self.state()["computers"][0]["id"]
-        self.assertNotEqual(second, first)
-        self.on("a")
+        kept = self.box("show", f"main:{first}/state.json")
         self.look(force=True)
-        self.look(force=True)
-        self.assertEqual(self.state()["computers"][0]["id"], second, "the first one leaves it alone")
-        self.assertEqual(len([t for t in self.told if "serves the control page now" in t]), 1, self.told)
-        self.assertIn("take-over", str([line for line in self.page.doctor_lines("demo", URL) if line[0] is False]))
+        self.assertEqual(self.box("show", f"main:{first}/state.json"), kept, "and nobody writes over another")
 
-    def test_a_computer_that_is_taken_off_leaves_the_place_free(self):
+    def test_two_that_write_at_the_same_moment(self):
+        self.look(force=True)
+        commit, first = self.statebox.StateBox.commit, self.place()
+        self.on("b")
+
+        def late(box, *args):
+            """The first computer writes between the second one's read and its push."""
+            made = commit(box, *args)
+            self.statebox.StateBox.commit = commit
+            self.on("a")
+            self.pulsar.pause_flag("demo").parent.mkdir(exist_ok=True)
+            self.pulsar.pause_flag("demo").touch()
+            self.look(force=True)
+            self.on("b")
+            return made
+        self.patch(self.statebox.StateBox, "commit", late)
+        self.look(force=True)
+        self.assertEqual(len(self.folders()), 2)
+        self.assertTrue(json.loads(self.box("show", f"main:{first}/state.json"))["paused"])
+
+    def test_the_names_differ_and_are_never_the_host_name(self):
+        self.patch(self.locks, "NAMES", ("Vega", "Rigel"))
+        for computer in "ab":
+            self.on(computer)
+            self.assertEqual(self.cli("--name", "Vega").returncode == 0, computer == "a")
+        done = self.cli()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        name = self.state()["computers"][0]["name"]
+        self.assertIn(name, self.stars)
+        self.assertNotEqual(name, "Vega")
+        self.assertNotIn(name, (socket.gethostname(), ""))
+        self.assertNotEqual(self.cli("--name", "bad\nname").returncode, 0)
+        self.assertEqual(self.cli("--name", "The big one").returncode, 0)
+        self.assertEqual(self.state()["computers"][0]["name"], "The big one")
+        self.assertEqual(self.cli().returncode, 0)
+        self.assertEqual(self.state()["computers"][0]["name"], "The big one", "it stays")
+
+    def test_beside_a_computer_with_the_version_before(self):
+        old = {"v": 1, "written": "2026-12-22T01:00:00Z", "repo": T.FULL, "computers": [{"id": "0" * 32, "name": "old", "serves": True}]}
+        self.look(force=True)
+        self.put(f"{T.FULL}/state.json", json.dumps(old))
+        self.put(f"{T.FULL}/requests/{uuid.uuid4()}.json", "{}")
+        self.look(force=True)
+        self.assertEqual(self.folders(), sorted(["acme", self.place().split("/")[0]]))
+        self.assertIn(f"{T.FULL}/requests/", self.box("ls-tree", "-r", "--name-only", "main"), "its requests are its own")
+        for path in self.box("ls-tree", "-r", "--name-only", "main").splitlines():  # what 0.2 takes for pulsar's own files
+            self.assertRegex(path, r"^(README\.md|[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+))$")
+
+    def test_after_an_update_the_old_folder_of_this_computer_goes(self):
+        self.look(force=True)
+        self.put(f"{T.FULL}/state.json", json.dumps({"v": 1, "computers": [{"id": self.locks.this_computer()["id"], "name": "x", "serves": True}]}))
+        self.put(f"{T.FULL}/media/{'a' * 64}.png", "x")
+        self.look(force=True)
+        self.assertEqual(self.folders(), [self.place().split("/")[0]])
+        self.assertNotIn(f"{T.FULL}/", self.box("ls-tree", "-r", "--name-only", "main"))
+
+    def test_a_computer_that_is_taken_off_leaves_nothing(self):
+        self.assertEqual(self.cli().returncode, 0)
+        self.on("b")
         self.assertEqual(self.cli().returncode, 0)
         done = self.cli("--off")
-        self.assertEqual((done.returncode, self.state()["computers"]), (0, []), done.stdout + done.stderr)
-        self.on("b")
-        self.assertEqual(self.cli().returncode, 0)
+        self.assertEqual((done.returncode, len(self.folders())), (0, 1), done.stdout + done.stderr)
+        self.on("a")
+        self.assertIn(self.place().split("/")[0], self.folders())
+
+    def test_the_page_says_who_works_on_what(self):
+        self.look(force=True)
+        for name, person in (("Rigel", "acme"), ("Mira", "alice")):
+            note = json.dumps({"owner": "x/y", "computer": name, "person": person})
+            sha = git(self.checkout, "commit-tree", "HEAD^{tree}", "-m", note).stdout.strip()
+            git(self.checkout, "push", "-q", "--force", "origin", f"{sha}:refs/pulsar/locks/issue-7")
+            self.look(force=True)
+            self.assertEqual({t["number"]: t["by"] for t in self.state()["tasks"]}, {5: "", 7: name if person == "acme" else "alice, Mira"})
 
 
 class Names(Steady):
@@ -493,7 +549,7 @@ class Address(Steady):
         self.assertIn("another site already", self.troubles())
 
     def page_(self, **more):
-        args = dict(repo="demo", off=False, address=None, site="", take_over=False, create="")
+        args = dict(repo="demo", off=False, address=None, site="", name="", create="")
         return self.said(self.page.cmd_page, SimpleNamespace(**{**args, **more}))
 
     def test_a_user_hosts_nothing(self):

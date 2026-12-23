@@ -32,7 +32,8 @@ All planned pieces are written and unit-tested. A dry run on a copy of a real re
 - `python3 tests/test_bridge.py` tests the computer's side of the control page: state, requests, `pulsar ask`, milestone talks, `pulsar page` (about a minute).
 - `python3 tests/test_report.py` tests `pulsar show`, the report, and a person's question about it.
 - `python3 tests/test_page_to_computer.py` runs the real page in Chrome against the real loop, with `tests/fake_github.py` between them.
-- `python3 tests/test_steady.py` tests that no stop is silent, two computers, two repositories, and `pulsar page --site`.
+- `python3 tests/test_steady.py` tests that no stop is silent, two computers on one page, two repositories, and `pulsar page --site`.
+- `python3 tests/test_locks.py` tests the locks of several computers: a race, a dead computer, a cut line, a wrong clock, and one with 0.2.
 - `python3 tests/test_install.py` tests `install.sh`, `pulsar setup` in a terminal, the app from GitHub's manifest, and the wait for the merge.
 - `python3 tests/test_guard_text.py` tests that the guard reads the commands that run and no other text.
 - `python3 tests/test_package.py` tests that the runner is installed and updated whole, also from a version of one file.
@@ -65,7 +66,8 @@ Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bi
 - The public site is on the branch `gh-pages`, alone: `index.html` (one static file with inline styles, no build step, no dependency) and its `assets/`. GitHub Pages serves that branch from its root, and a push to it publishes. Keep `main` free of site files. `assets/site-hero.png` in the README is a screenshot of the site's top. The README is the manual, not a copy of the site: what init changes, the files, the settings, the commands, what to do when something is wrong. Render the site and look at it at phone, tablet and desktop width before you push a change to it.
 - There is no local dashboard (removed 2026-12-20). The screen is the control page, `web/`: plain modules, no build. `js/logic.js` reads the state and shows each request's effect ahead of its result, `js/views.js` draws, `js/github.js` is the only way out. `js/fragment.js` runs first and takes a sign-in out of the address; `js/vault.js` is all that the device keeps, encrypted under the PIN. The page never merges: `request()` refuses it. Data becomes elements only through `h()` in `js/dom.js`, which makes text nodes; a link goes through `safe()`. The page names no coding agent: models, efforts and harnesses come from the state.
 - No stop is silent. A run that does not start or breaks goes through `refuse_start`. A fault of the page's loop goes through `trouble.note`. Both reach the page as `troubles`.
-- `computers` in state.json is a list, so that several can work on one repository later. Today one entry has `serves`.
+- Several computers work on one project. `pulsar_core/locks.py` keeps one lock for each task, pull request under review and planning round. A new thing that two computers must not do twice takes a lock there. Never compare the clocks of two computers.
+- Each computer has its own folder in `pulsar-state`, and `join()` in `js/logic.js` makes one view of them.
 - The control page and the runner share one contract (state.json and requests). A change of a field is a change on both sides.
 - In a target repository pulsar's files live in `.skills/pulsar/` (from `templates/pulsar/`), and azimuth's in `.skills/azimuth/`: one shared folder for the set. Parallax stays in `docs/parallax/`.
 - A skill exists only for something a person invokes when they need it, or something the model invokes to force a behaviour. Anything a run needs lives in `templates/`, never in a skill.

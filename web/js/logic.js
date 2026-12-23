@@ -1,5 +1,6 @@
 // What the page knows about the data, without the page: reading the state, requests, times and words.
 export const VERSION = 1;
+export const GONE = 30 * 864e5;
 export const HOLD = 5e3, SILENT = 3 * 60e3, OLD = 20 * 60e3, ENDED = 24 * 36e5;
 export const IDLE = 15 * 60e3, SOON = 10, LIFE = 90 * 864e5;
 
@@ -60,7 +61,7 @@ export function read(raw) {
     }).filter(c => c.id),
     milestones: list(raw.milestones, m => (m = obj(m), {number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
       done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), url: str(m.url)})),
-    tasks: list(raw.tasks, t => (t = obj(t), {number: num(t.number), title: str(t.title), state: str(t.state), url: str(t.url)})),
+    tasks: list(raw.tasks, t => (t = obj(t), {number: num(t.number), title: str(t.title), state: str(t.state), url: str(t.url), by: str(t.by, 90)})),
     merged: list(raw.merged, t => (t = obj(t), {number: num(t.number), title: str(t.title), when: str(t.when), url: str(t.url)})),
     runs: list(raw.runs, r => (r = obj(r), {constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
       cost: num(r.cost_usd), sessions: list(r.sessions, s => (s = obj(s), {agent: str(s.agent), line: str(s.line), cost: num(s.cost_usd)}))})),
@@ -76,6 +77,17 @@ export function read(raw) {
         say: list(i.say, s => (s = obj(s), {who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
     results: list(raw.results, r => (r = obj(r), {id: str(r.id), ok: r.ok === true, text: str(r.text)})),
   };
+}
+
+// One view of the project from each of the person's computers. What GitHub knows comes from the newest one; what a computer does is its own, with its place `at`.
+export function join(parts, now = Date.now()) {
+  const newest = parts.toSorted((a, b) => (Date.parse(b.state.written) || 0) - (Date.parse(a.state.written) || 0));
+  const all = newest.filter((p, i) => !i || now - Date.parse(p.state.written) < GONE).sort((a, b) => a.at < b.at ? -1 : 1), top = newest[0].state;
+  const many = f => all.flatMap(p => (p.state[f] ?? []).map(x => ({...x, at: p.at, key: `${p.at} ${x.id}`, computer: p.state.computer}))), seen = new Set();
+  return {...top, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, paused: p.state.paused, agents: p.state.agents})),
+    paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'),
+    runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
+    report: all.some(p => p.state.report) ? many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))})) : null};
 }
 
 // --- Requests. `phase`: held (Undo is possible), sending, sent, silent (no answer), unsent (did not reach GitHub), failed (refused).
@@ -105,8 +117,8 @@ export function settle(state, waiting, now = Date.now()) {
       p.phase = 'failed'; p.text = r.text; return true;
     }
     if (state && ['sent', 'silent'].includes(p.phase) && answered(state, p)) return false;
-    if (p.phase === 'sent' && now - p.at > SILENT) p.phase = 'silent';
-    return !(p.phase === 'silent' && now - p.at > ENDED);
+    if (p.phase === 'sent' && now - p.since > SILENT) p.phase = 'silent';
+    return !(p.phase === 'silent' && now - p.since > ENDED);
   });
   return {left, over};
 }
@@ -116,15 +128,18 @@ export function ahead(state, waiting) {
   const s = structuredClone(state);
   for (const p of waiting) {
     if (p.phase === 'failed') continue;
-    const b = p.body, c = s.constellations.find(x => x.id === b.constellation), t = s.talks.find(x => x.id === b.talk);
-    if (b.do === 'pause' || b.do === 'resume') s.paused = b.do === 'pause';
+    const b = p.body, c = s.constellations.find(x => x.id === b.constellation && x.at === p.at), here = s.computers.find(x => x.at === p.at), t = s.talks.find(x => x.id === b.talk);
+    if (b.do === 'pause' || b.do === 'resume') {
+      if (here) here.paused = b.do === 'pause';
+      s.paused = s.computers.every(x => x.paused);
+    }
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
     if (b.do === 'milestone-due') s.milestones.filter(m => m.number === b.number).forEach(m => { m.due = b.due; });
     if (b.do === 'set' && c) {
       const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
       if (to) to[b.key] = b.value;
       if (to && b.key === 'harness') {
-        const h = s.agents.find(x => x.id === b.value);
+        const h = here?.agents.find(x => x.id === b.value);
         if (h && !h.models.some(m => m.id === to.model)) to.model = h.models[0]?.id ?? '';
         if (h && !h.efforts.includes(to.effort)) to.effort = h.efforts[0] ?? '';
       }
@@ -132,7 +147,7 @@ export function ahead(state, waiting) {
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
     if (b.do === 'restless' && c) c.soon = `Restless for ${hours(b.hours)}, from now`;
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
-    if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
+    if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
     if (b.do === 'ask-about') (s.report ?? []).flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
     if (b.do === 'talk-create' || b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);

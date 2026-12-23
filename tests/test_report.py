@@ -324,8 +324,8 @@ class Report(Shown):
         self.assertEqual((item["media"]["kind"], item["media"]["alt"]), ("compare", "The new list. The left side is new."))
         self.assertEqual(set(item["media"]), {"kind", "alt", "before", "after"})
         there = [p for p in self.box("ls-tree", "-r", "--name-only", "main").splitlines() if "/media/" in p]
-        self.assertEqual(there, sorted(f"{T.FULL}/media/{item['media'][k]}" for k in ("before", "after")))
-        sent = subprocess.run(["git", "-C", str(self.fake / "state.git"), "show", f"main:{T.FULL}/media/{item['media']['before']}"], capture_output=True).stdout
+        self.assertEqual(there, sorted(f"{self.place()}/media/{item['media'][k]}" for k in ("before", "after")))
+        sent = subprocess.run(["git", "-C", str(self.fake / "state.git"), "show", f"main:{self.place()}/media/{item['media']['before']}"], capture_output=True).stdout
         self.assertEqual(sent, png())
         self.assertEqual(self.box("rev-list", "--count", "main"), "1")
         self.github()
@@ -385,7 +385,7 @@ class Report(Shown):
         self.look()
         media = self.state()["asks"][0]["media"]
         self.assertEqual((media["kind"], (self.show_.store("demo") / media["file"]).read_bytes()), ("image", png()))
-        self.assertIn(f"{T.FULL}/media/{media['file']}", self.box("ls-tree", "-r", "--name-only", "main"))
+        self.assertIn(f"{self.place()}/media/{media['file']}", self.box("ls-tree", "-r", "--name-only", "main"))
         self.world([comment(BOT, body.replace('"media": "', '"media": "../'), "01:00")])
         self.look(force=True)
         self.assertIsNone(self.state()["asks"][0]["media"])

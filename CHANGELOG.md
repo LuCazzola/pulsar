@@ -11,6 +11,12 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - `pulsar issues` and `pulsar pulls` leave out what another computer works on.
   - A computer that stops loses its locks after 30 minutes. Its session then sends nothing more. A wrong clock changes nothing.
   - `pulsar doctor` takes one lock and frees it, to see that GitHub allows it.
+  - A second computer needs its own key of the same app. `pulsar app` says how, and makes no second app.
+- **The page shows the agents of each computer under its name**, with their own switches. The project is there once, with who works on what.
+  - `pulsar page` asks for the name of the computer. It is never the host name. `--name` changes it.
+  - "Pause" at the top is for all your computers. Each one also has its own.
+  - `pulsar page --take-over` is gone: each computer has its own place.
+  - A computer with 0.2 can work beside one with 0.3. Update the control page before the runner, or the page does not find the new state.
 
 ## 0.2.0 (unreleased)
 
@@ -43,7 +49,6 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - `pulsar app` makes the agents' app from GitHub's manifest: two buttons, and no key to copy. `--by-hand` is the old way.
   - The setup waits for your merge and goes on by itself. Then it offers the control page.
 - Several repositories of one person share one page and one `pulsar-state`.
-- One computer serves the page of a repository. A second one is refused and names the first. `pulsar page --take-over` moves it.
 - The page says what does not run, and why.
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
 - An agent starts only when its coding agent holds four rules: sandbox, list of hosts, guards, subscription. The refusal names the missing one.

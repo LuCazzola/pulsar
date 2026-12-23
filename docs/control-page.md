@@ -11,7 +11,8 @@ Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8
 - The page is the same files for everybody. What you see comes from your own private repository, `pulsar-state`, with your own token.
 - Nobody else sees it: your browser speaks to GitHub, and to no other server.
 - Several repositories are on the same page. Choose one at the top. An answer goes only to the repository that you see.
-- One computer serves the page of a repository. A second one is refused, with the name of the first. `pulsar page --take-over` moves the page. `pulsar page --off` leaves the place free.
+- Several of your computers can work on one repository. The page shows the project once, and the agents of each computer under its name, each with its own switches.
+- You choose the name at `pulsar page`; `--name` changes it. People who can read the project can read it. `pulsar page --off` takes this computer off the page.
 - Who can change the page's files could read your token. For this page, that is pulsar's author. Host your own page when you do not want that.
 
 ### A page of your own

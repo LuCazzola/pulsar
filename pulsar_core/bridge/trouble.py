@@ -3,9 +3,7 @@
 Most of it is read from the runs, so it goes away by itself when the next run works. What the
 page's loop meets itself is noted here, and the note goes when the same step works again."""
 import json
-import socket
 import time
-import uuid
 
 from . import core, state
 
@@ -43,30 +41,6 @@ def of_runs(routines):
 
 def shown(repo, routines):
     return sorted([*state.load(note_file(repo), {}).values(), *of_runs(routines)], key=lambda t: t["since"])
-
-
-# --- which computer serves a repository's page --------------------------------
-
-def this_computer():
-    """This computer as `computers` in state.json names it. The list has one entry today: the
-    computer that serves the page. A later version can add others that work beside it."""
-    file = core.STATE / "page" / "computer.json"
-    known = state.load(file, {})
-    if not known.get("id"):
-        known = {"id": uuid.uuid4().hex}
-        file.parent.mkdir(parents=True, exist_ok=True)
-        state.save(file, known)
-    return {"id": known["id"], "name": socket.gethostname()[:60] or "a computer", "serves": True}
-
-
-def served_elsewhere(data):
-    """{"name", "seen"} of another computer that serves the page of this state.json, or None."""
-    try:
-        listed = json.loads(data).get("computers") or []
-        other = next((c for c in listed if c.get("serves") is True and c.get("id") != this_computer()["id"]), None)
-        return {"name": state.line_of(str(other.get("name") or "another computer"), 60), "seen": str(other.get("seen") or "")[:30]} if other else None
-    except (ValueError, AttributeError, TypeError):
-        return None
 
 
 # --- the loop itself ------------------------------------------------------------

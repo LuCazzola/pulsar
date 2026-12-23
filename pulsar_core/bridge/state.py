@@ -124,6 +124,8 @@ def read_github(repo, url):
     policy, labels, path = core.policy_of(base, config_at(base)), labels_at(base), "repos/{owner}/{repo}"
     issues = [i for i in core.gh_all(base, f"{path}/issues?state=open") if "pull_request" not in i]
     names = {label: state for state, label in labels.items()}
+    from .. import locks
+    held = locks.workers(repo, url)
     asks, tasks, moved = [], [], []
     for issue in issues:
         state = next((names[label["name"]] for label in issue.get("labels", []) if label["name"] in names), None)
@@ -132,7 +134,8 @@ def read_github(repo, url):
         trusted = core.may(issue.get("user"), policy, "queue")
         title = issue["title"] if trusted else "(opened by somebody who is not trusted)"
         by = ""
-        tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or ""})
+        tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or "",
+                      "by": held.get(f"issue-{issue['number']}", "")})
         if state == "ready-for-human":
             comments = core.gh_all(base, f"{path}/issues/{issue['number']}/comments") if issue.get("comments", 1) else []
             ask = waiting_ask(dict(issue, title=title, body=issue.get("body") if trusted else ""), comments, policy)
@@ -274,11 +277,13 @@ def available(repo):
 def build(repo, full, github, talks, bare=False):
     """The whole of state.json but its times (`written`, and `seen` of the computer), so that two
     equal states compare equal. `bare`: without the constellations, when their files do not fit together."""
+    from .. import locks
     from . import trouble
+    here = locks.this_computer()
     routines, media = [] if bare else core.all_routines(repo), show.index(repo)
     return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
-            "computers": [trouble.this_computer()], "troubles": trouble.shown(repo, routines),
+            "computers": [{"id": here["id"], "name": here["name"], "serves": True}], "troubles": trouble.shown(repo, routines),
             "available": available(repo), "asks": [dict(a, media=show.medium(media, a["media"])) for a in github["asks"]],
-            "constellations": constellations_of(repo, routines, github), "milestones": github["milestones"], "tasks": github["tasks"],
+            "constellations": constellations_of(repo, routines, dict(github, tasks=[t for t in github["tasks"] if t.get("by", "") in ("", here["name"])])), "milestones": github["milestones"], "tasks": github["tasks"],
             "merged": github["merged"], "runs": runs_of(routines),
             "report": report.build(routines, github.get("work", []), media, load, run_line), "talks": talks, "results": load(folder(repo) / "results.json", [])}

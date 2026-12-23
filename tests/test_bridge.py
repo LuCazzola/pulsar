@@ -124,7 +124,11 @@ class Bridge(Installed):
         return git(self.fake / "state.git", *args).stdout.strip()
 
     def state(self):
-        return json.loads(self.box("show", f"main:{FULL}/state.json"))
+        return json.loads(self.box("show", f"main:{self.place()}/state.json"))
+
+    def place(self, name="demo"):
+        """The folder of this computer in the state repository."""
+        return self.page.place_of(f"https://github.com/acme/{name}.git")
 
     def put(self, path, text, token="ghs-owner", **more):
         """A file, as the page writes it."""
@@ -136,7 +140,7 @@ class Bridge(Installed):
     def request(self, do, token="ghs-owner", name="", put={}, **keys):  # noqa: B006
         name = name or str(uuid.uuid4())
         given = dict({"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": do}, **keys)
-        self.put(f"{FULL}/requests/{name}.json", json.dumps(given), token, **put)
+        self.put(f"{self.place()}/requests/{name}.json", json.dumps(given), token, **put)
         return name
 
     def result(self, name):
@@ -342,9 +346,9 @@ class In(Bridge):
         self.look()
         clone, name = self.run_dir / "clone", str(uuid.uuid4())
         git(self.run_dir, "clone", "-q", "-b", "main", str(self.fake / "state.git"), str(clone))
-        (clone / FULL / "requests").mkdir(parents=True)
-        (clone / FULL / f"requests/{name}.json").write_text(json.dumps({"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat(), "do": "pause"}))
-        (clone / FULL / "requests/more.json").write_text("{}")
+        (clone / self.place() / "requests").mkdir(parents=True)
+        (clone / self.place() / f"requests/{name}.json").write_text(json.dumps({"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat(), "do": "pause"}))
+        (clone / self.place() / "requests/more.json").write_text("{}")
         git(clone, "add", "-A")
         git(clone, "commit", "-q", "-m", "two")
         git(clone, "push", "-q", "origin", "HEAD:main")

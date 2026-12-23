@@ -180,13 +180,13 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 
 `pulsar_core/bridge/`, since 0.2.0. Tested against `tests/fake_github.py`, and with the real page in Chrome. It has not run against the real GitHub.
 
-- **One private repository, `<login>/pulsar-state`.** `<owner>/<repo>/state.json` goes out, `<owner>/<repo>/requests/<id>.json` comes in. The runner writes nothing when GitHub does not say "private", or when a file of somebody else is there.
+- **One private repository, `<login>/pulsar-state`.** For each project, each computer has a folder of its own, `<owner>.<id of the computer>/<repo>/`. There `state.json` goes out, and `requests/<id>.json` comes in. The runner writes nothing when GitHub does not say "private", or when a file of somebody else is there.
 - **One commit that is replaced**, so the history keeps nothing. The push has a lease on the commit that was read. A request that arrives in between makes the push fail, and the runner reads again. While a request waits, its commit stays in the history: it proves who sent it.
 - **Who writes the state: the person's own `gh` login on this computer.** It does the runner's other work already, so there is no new secret. A session cannot use it: the sandbox hides it. The tokens of the agents' app name the project's repository alone. `pulsar page` and `pulsar doctor` ask GitHub with each token whether it reads the state repository, and it must not.
 - **Who sent a request.** The author of a commit is only text. GitHub's activity list names the login that pushed, and `standing()` decides on that login. The request must be the one new file of its commit. What GitHub does not name yet waits for 24 hours; then it is refused.
 - **A question gets a decision.** The person must be able to answer from the page alone. So `pulsar ask` refuses a question without a context of 40 to 120 words, an option without its effect, a second question, a long one, or one that names no choice. The context of a merge comes from data: the titles of the merged pull requests in it, checks and review. An old question gets the text of its comment or its issue.
 - **One fault stops one thing.** Each repository, and each step for it, is on its own. What fails becomes a line in `troubles`, and what was known stays. An outage that keeps the state from GitHub cannot be on the page, so a notice tells it after half an hour.
-- **One computer serves a repository's page.** Its state.json names it in `computers`: `id`, `name`, `serves`, `seen`. Another computer leaves that repository alone, and takes it over only at the person's word. The list is made for several computers at work later. That needs a lock for each task on GitHub, which is not here yet.
+- **Each computer writes only its own folder, and answers only the requests in it.** So a request names its computer by its place, and nobody writes over another. The page shows the project once, from the newest state, and the agents of each computer under its name. A login has no dot, so a folder is never that of a computer with 0.2, `<owner>/<repo>/`. Both work beside each other.
 - **What a request can do** is a fixed list with exact keys. An id is noted before it runs, so a crash never runs it twice. After 24 hours a request is dropped.
 - **An answer is the person's own comment**, sent with that `gh` login, never as the app. `standing()` then takes it like any other comment. When the login is not trusted, nothing is sent.
 - **A merge** is checked again: the agents' pull request into the default branch, the commit that the page showed, green checks. GitHub gets the same commit, and refuses another one.
@@ -215,6 +215,27 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 - Start runs that use up the plan, pause the agents, change models and times.
 
 The thief cannot reach the code or another repository with that token. No request changes trust, the sandbox, protected files, accounts or tokens. No request merges another branch or another commit. So the way to bad code is through the agents, their reviewer and the checks. The defence is the token's small reach, a page at an address of its own, and its end on GitHub: delete the token there, and `pulsar pause` stops the agents.
+
+## Several computers on one project
+
+`pulsar_core/locks.py`, since 0.3.0. Tested with two processes against a bare git repository. It has not run against the real GitHub: `pulsar doctor` takes one lock there and frees it.
+
+- **A lock is a reference on the project**, `refs/pulsar/locks/issue-<n>`, `pull-<n>` or `plan-round`. It points at an empty commit that names the computer, the person and the time. Labels are only for people.
+- **Each change is a `git push` with a lease on the value that it replaces.** So taking, renewing, taking over and freeing are one atomic step each on GitHub. GitHub's REST call to make a reference is atomic too, but its calls to change and delete one take no expected value.
+- **GitHub's documents** do not limit references to branches and tags, and the app's permission "Contents: write" covers them. They do not promise it either. When GitHub refuses them, the work goes on without locks, and the page and the doctor say so.
+- **No clocks are compared.** The holder gives a new sign each 5 minutes. A lock is over when one computer saw the same sign for 30 minutes on its own clock.
+- **The runner holds them, never the session.** `pulsar push`, `verdict` and `merge` take the lock first. So does the session guard at the checkout of an issue's branch or of a pull request. A lock that was lost stays lost for that session: nothing more goes to GitHub.
+- **A session that was cut keeps its locks** until another computer takes one over. Then it is not resumed.
+- **A computer with 0.2** knows no locks. The branch of an issue has the same name on both, and only one push can make it.
+
+### Several people
+
+- **Works now.** Each person runs pulsar with an own `gh` login, subscription, switches, questions and `pulsar-state`. The runner reads the project and the locks, and writes them into that person's own state. So the page needs no other token, and shows who works on what.
+- **What it needs.** The owner names the person in `[trust] people`, as a collaborator. The owner also gives that person a key of the project's app: one key for each person, so one can be taken back. Without the app's key, their agents write as that person, and other runners read their comments as a person's answers.
+- **What a page alone cannot do.** A fine-grained token reaches one owner's repositories. GitHub names collaborators on a personal repository as a gap. So the token of a collaborator's page cannot read a private project of somebody else.
+- **An app's key opens each repository where that app is installed**, so give each shared project an app of its own.
+- **Each computer writes a report of its own runs.** The merged changes come from GitHub, so everybody sees all of them.
+- **Recommendation.** Keep it so for two or three people who trust each other. For more, move the project to a free organization: it owns the app, and its owners can remove a person. That is a new account, so it is the owner's decision.
 
 ## Settings of one machine
 
