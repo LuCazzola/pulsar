@@ -1310,7 +1310,7 @@
    "pulsar/agents/gardener.md": "df413416ccc64366",
    "pulsar/agents/planner.md": "43cc807483451da7",
    "pulsar/agents/reviewer.md": "7b11ccc5affeffbc",
-   "pulsar/config.toml": "13d497b64e8f37b8",
+   "pulsar/config.toml": "e788eeac15e05a8e",
    "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
    "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
    "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",

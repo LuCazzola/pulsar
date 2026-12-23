@@ -136,7 +136,7 @@ if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
 import pulsar_core  # noqa: E402
-from pulsar_core import bridge, connectors, package, paint  # noqa: E402
+from pulsar_core import bridge, connectors, package, paint, pause, spend, watch  # noqa: E402
 
 bridge.core.bind(globals())
 from pulsar_core.bridge.plain import person_line, sentence_faults  # noqa: E402
@@ -296,23 +296,35 @@ def load_routine(rid):
     path = routine_path(rid)
     if not path.exists():
         die(f"no routine named '{rid}' (see `pulsar list`)")
-    return json.loads(path.read_text())
+    return read_routine(path) or die(f"{path} is damaged: `pulsar sync` in the repository writes it again")
+
+
+def read_routine(path):
+    try:
+        found = json.loads(path.read_text())
+        return found if isinstance(found, dict) and found.get("id") and found.get("repo") else None
+    except (OSError, ValueError):
+        return None
 
 
 def all_routines(repo=None):
-    routines = [json.loads(p.read_text()) for p in sorted((STATE / "routines").glob("*.json"))]
-    return [r for r in routines if repo is None or r.get("repo") == repo]
+    """One damaged file holds up nothing but itself: it is named, and the next sync writes it again."""
+    found = {path: read_routine(path) for path in sorted((STATE / "routines").glob("*.json"))}
+    for path in (path for path, routine in found.items() if not routine):
+        print(f"pulsar: {path} is damaged and was left out: `pulsar sync` in its repository writes it again", file=sys.stderr)
+    return [r for r in found.values() if r and (repo is None or r["repo"] == repo)]
 
 
 def unit_path():
     """The PATH a timer gets: the runner's folder, then this session's PATH without the folders
     that belong to one session or one version of a program. An update or a cleanup removes them,
-    and the timer would go on naming them."""
+    and the timer would go on naming them. A folder that is not named from the top would be one of the working
+    copy of a session, and one that every user can write holds anybody's programs: neither is kept."""
     temporary = [Path(p).resolve() for p in {tempfile.gettempdir(), "/tmp", "/var/tmp", os.environ.get("XDG_RUNTIME_DIR", "")} if p]
     kept = [str(INSTALLED.parent)]
     for entry in os.environ.get("PATH", "").split(os.pathsep):
-        folder = Path(entry).resolve() if entry else None
-        if not folder or not folder.is_dir() or str(folder) in kept or entry in kept:
+        folder = Path(entry).resolve() if entry.startswith("/") else None
+        if not folder or not folder.is_dir() or folder.stat().st_mode & 0o002 or str(folder) in kept or entry in kept:
             continue
         if any(folder == t or t in folder.parents for t in temporary) or any(a.own_folder(folder) for a in connectors.AGENTS.values()):
             continue
@@ -388,10 +400,6 @@ def check_schedule(schedule):
         die(problem)
 
 
-def pause_flag(repo):
-    return STATE / "paused" / repo
-
-
 # --- repositories ---------------------------------------------------------
 
 def base_clone(repo_name, url):
@@ -424,6 +432,17 @@ def default_branch(clone):
         sh("git", "remote", "set-head", "origin", "--auto", cwd=clone)
         ref = sh("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=clone)
     return ref.split("/", 1)[1]
+
+
+def moved_default(base):
+    """The default branch on GitHub when it is not the one of this clone any more, else "". A fetch does not tell."""
+    said = re.match(r"ref: refs/heads/(\S+)\tHEAD", git_try(base, "ls-remote", "--symref", "origin", "HEAD").stdout)
+    return said[1] if said and said[1] != default_branch(base) else ""
+
+
+def other_default(now, was):
+    return (f"GitHub's default branch is `{now}` now, and this computer works with `{was}`: the settings and the protection of the two differ. "
+            "Look at who changed it, then run `pulsar accept` in a terminal")
 
 
 PREFIX = "agents/pulsar/"         # every branch of pulsar is under it
@@ -518,6 +537,8 @@ def follow_default(base, target):
     It is made from the default branch when it does not exist, moved forward when it is only
     behind, and given a merge commit when both moved. Returns "" or why it could not be done:
     the two changed the same lines, and a person merges them."""
+    if pause.on(base.parent.name):
+        return ""  # nothing goes to GitHub in a pause
     default = default_branch(base)
     ours, theirs = f"origin/{target}", f"origin/{default}"
     if git_try(base, "rev-parse", "--verify", "--quiet", ours).returncode != 0:
@@ -605,10 +626,11 @@ def vouch(base, pull):
     """Post `pulsar/review` on the head of the agents' collected work when each part of it is approved
     already and no check failed, so the owner only presses Merge. Returns why not, or ""."""
     sha, target = pull["head"]["sha"], pull["head"]["ref"]
-    review, checks = review_of(base, sha)
+    policy = policy_of(base)
+    review, checks = review_of(base, sha, policy)
     if review == "success":  # a status is not believed for its state: the record is looked at each time
-        return "" if owner_approved(lambda path: gh_all(base, "repos/{owner}/{repo}" + path), sha, policy_of(base)) else unvouched(base, target, sha)
-    why = "the review refused it" if review == "failure" else f"its checks: {checks}" if checks in ("failure", "pending") else unvouched(base, pull["head"]["ref"], sha)
+        return "" if owner_approved(lambda path: gh_all(base, "repos/{owner}/{repo}" + path), sha, policy) else unvouched(base, target, sha)
+    why = "pulsar is paused" if pause.on(base.parent.name) else "the review refused it" if review == "failure" else f"its checks: {checks}" if checks in ("failure", "pending") else unvouched(base, pull["head"]["ref"], sha)
     if not why:
         gh(base, f"repos/{{owner}}/{{repo}}/statuses/{sha}", "POST",
            {"state": "success", "context": REVIEW, "description": "The reviewer approved each change in it"})
@@ -619,7 +641,7 @@ def open_collection_pulls(repo):
     """Keep one pull request open for each collection branch that is ahead of the default
     branch. The owner merges it: nothing reaches the default branch another way."""
     routines = [r for r in all_routines(repo) if r.get("constellation") and collection(r.get("target", ""))]
-    if not routines:
+    if not routines or pause.on(repo):
         return
     try:
         base = base_clone(repo, routines[0]["url"])
@@ -633,7 +655,7 @@ def open_collection_pulls(repo):
             owner = gh(base, "repos/{owner}/{repo}")["owner"]["login"]
             opened = gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=open&head={owner}:{target}&base={default}")
             for theirs in [p for p in opened if pull_kind(p, policy) != "collection"]:
-                # GitHub allows one for two branches. A stranger's would carry the runner's word, and its text is theirs.
+                # GitHub allows one for two branches. Somebody else's would carry the runner's word, and its text is theirs.
                 gh(base, f"repos/{{owner}}/{{repo}}/pulls/{theirs['number']}", "PATCH", {"state": "closed"})
                 opened.remove(theirs)
             vouch(base, opened[0] if opened else gh(base, "repos/{owner}/{repo}/pulls", "POST", {
@@ -1054,7 +1076,9 @@ def each_page(ask, path, key=""):
     out, page = [], 1
     while True:
         got = ask(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-        got = (got.get(key) if key and got else got) or []
+        if key and (not isinstance(got, dict) or key not in got):  # not the end of the list: nothing is known
+            raise ValueError(f"GitHub's answer has no `{key}`")
+        got = (got[key] if key else got) or []
         out += got
         if len(got) < 100:
             return out
@@ -1068,9 +1092,11 @@ def gh_all(checkout, path):
 # `Comment` is a comment on an issue, one on a line of a pull request, and a review.
 EDITORS = "query($ids: [ID!]!) {nodes(ids: $ids) {... on Comment {... on Node {id} lastEditedAt editor {login __typename}}}}"
 WRITERS = ("query($ids: [ID!]!) {nodes(ids: $ids) {... on Issue {id lastEditedAt editor {login __typename ... on User {databaseId}} "
-           "timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}} "
+           "userContentEdits(first: 100) {totalCount nodes {editor {login __typename ... on User {databaseId}}}} "
+           "timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT]) {totalCount nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}} "
            "... on PullRequest {id lastEditedAt editor {login __typename ... on User {databaseId}} "
-           "timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}}}}")
+           "userContentEdits(first: 100) {totalCount nodes {editor {login __typename ... on User {databaseId}}}} "
+           "timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT]) {totalCount nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}}}}")
 
 
 def account_of(user):
@@ -1080,7 +1106,7 @@ def account_of(user):
 
 
 def writers_of(ask, issues):
-    """{number: [who wrote the present title and text besides its author]}, as `user` objects.
+    """{number: [who changed the title or the text besides its author, each with `last`: wrote what is there now]}.
     GitHub goes on to name the author of an issue after somebody else changed it."""
     found, asked = {}, list(issues)
     for part in (asked[i:i + 50] for i in range(0, len(asked), 50)):
@@ -1090,20 +1116,26 @@ def writers_of(ask, issues):
             one = about.get(issue["node_id"])
             if one is None:
                 raise RuntimeError(f"GitHub did not say who wrote #{issue['number']}")
-            titles = [t.get("actor") for t in (one.get("timelineItems") or {}).get("nodes") or [] if t]
-            hands = [h or {"login": "somebody"} for h in ([one.get("editor")] if one.get("lastEditedAt") else []) + titles]
+            edits, titles = one.get("userContentEdits") or {}, one.get("timelineItems") or {}
+            hands = [(one.get("editor"), True)] if one.get("lastEditedAt") else []
+            hands += [(e.get("editor"), False) for e in edits.get("nodes") or [] if e]
+            renames = [t.get("actor") for t in titles.get("nodes") or [] if t]
+            hands += [(who, who is renames[-1]) for who in renames]
+            if any(part.get("totalCount", 0) > len(part.get("nodes") or []) for part in (edits, titles)):
+                hands.append((None, False))  # more changes than GitHub lists at once: one can be anybody's
             author = account_of(issue.get("user"))
-            found[issue["number"]] = [{"login": h["login"] + ("[bot]" if h.get("__typename") == "Bot" else ""), "type": h.get("__typename", ""), "id": h.get("databaseId")}
-                                      for h in hands if account_of(h) != author]
+            found[issue["number"]] = [{"login": h["login"] + ("[bot]" if h.get("__typename") == "Bot" else ""), "type": h.get("__typename", ""), "id": h.get("databaseId"), "last": last}
+                                      for h, last in ((h or {"login": "somebody"}, last) for h, last in hands) if account_of(h) != author]
     return found
 
 
 def changed_by(ask, issue, policy, hands=None):
-    """(a stranger who wrote in this issue, whether the agents did): the login or "", and True or False.
+    """(a stranger who ever wrote in this issue, whether the agents wrote what is there now): the login or "", and
+    True or False. A later change of a trusted person can be one box: it does not make the rest theirs.
     `hands`: what `writers_of` said of it already."""
     hands = writers_of(ask, [issue]).get(issue["number"], []) if hands is None else hands
     stranger = next((h["login"] for h in hands if not standing(h, policy)), "")
-    return stranger, any(standing(h, policy) == "agents" for h in hands)
+    return stranger, any(h["last"] and standing(h, policy) == "agents" for h in hands)
 
 
 def comments_of(checkout, number):
@@ -1149,7 +1181,8 @@ def work_ref(name):
 
 def pull_kind(pull, policy):
     """Whose a pull request is, from GitHub's data and never from the branch name alone:
-    "agent"; "collection" (the agents' work on its way to the default branch); "person", on a
+    "agent"; "collection" (the agents' work on its way to the default branch, which the owner or this
+    computer's own login opened: everybody who can push can make such a branch); "person", on a
     branch of this repository; "stray" (the app's, on a branch where no agent works); "fork",
     for another repository's branch, whatever its name, and for a head that cannot be read;
     "stranger", for one by somebody who is not trusted: in a public repository everybody can open
@@ -1161,9 +1194,9 @@ def pull_kind(pull, policy):
     ref, user = head.get("ref", ""), pull.get("user") or {}
     if not standing(user, policy) and not (user.get("id") and user["id"] == policy.get("me")):
         return "stranger"
-    if collection(ref):
+    if collection(ref) and (standing(user, policy) == "owner" or user.get("id") and user["id"] == policy.get("me")):
         return "collection"
-    if standing(pull.get("user"), policy) == "agents":
+    if standing(user, policy) == "agents":
         return "agent" if work_ref(ref) else "stray"
     return "person"
 
@@ -1295,7 +1328,7 @@ def cmd_pulls(args):
             if f"pull-{listed['number']}" in held:
                 print(f"#{listed['number']:<5} NOT YOURS to review, another agent reviews it now")
                 continue
-            review, checks = review_of(here, sha)
+            review, checks = review_of(here, sha, policy)
             print(f"#{listed['number']:<5} {says[kind]}, review: {review or 'none'}, checks: {checks}, head {sha}, "
                   f"{listed['head']['ref']} into {listed['base']['ref']}: "
                   + ("(title left out: somebody who is not trusted changed it)" if any(not standing(h, policy) for h in hands.get(listed["number"], [])) else listed["title"]))
@@ -2390,8 +2423,7 @@ def write_milestone(here, text, number=None):
         data["due_on"] = due_on(due)
     try:
         if number:
-            not_the_bucket(here, number)
-            data["description"] = with_rank(description, rank_of(gh(here, f"{path}/{number}")))
+            data["description"] = with_rank(description, rank_of(before_change(here, number)))
             made = gh(here, f"{path}/{number}", "PATCH", data)
         else:
             made = gh(here, path, "POST", {k: v for k, v in data.items() if v is not None})
@@ -2401,9 +2433,21 @@ def write_milestone(here, text, number=None):
     return dict(made or {}, title=title)
 
 
-def not_the_bucket(here, number):
-    if (gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}").get("title") or "").lower() == BUCKET.lower():
+def before_change(here, number, issues=False):
+    """The milestone as it is, kept in a file before pulsar changes it: with the page's token somebody else can ask
+    for that. `pulsar milestone edit <n> <file>` puts the text back. `issues`: its open ones go to another place."""
+    from pulsar_core import desk
+    found = gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}")
+    if (found.get("title") or "").lower() == BUCKET.lower():
         die(f"milestone {number} is `{BUCKET}`, pulsar's own: it is never edited")
+    title, text, due, _ = desk.words_in(found)
+    kept = STATE / "milestones/before" / f"{number}-{slug(title)[:40]}-{dt.datetime.now():%Y%m%d-%H%M%S}.md"
+    write_whole(kept, f"# {title}\n\nDue: {due or 'none'}\n\n{text}\n")
+    listed = [i["number"] for i in gh_all(here, f"repos/{{owner}}/{{repo}}/issues?state=open&milestone={number}") if "pull_request" not in i] if issues else []
+    if listed:
+        write_whole(kept.with_suffix(".issues"), "".join(f"{n}\n" for n in listed))
+    print(f"the milestone as it was: {kept}")
+    return found
 
 
 RANK = re.compile(r"\n*^Rank:[ \t]*(\d{1,3})[ \t]*$", re.M)  # the last line of a milestone's text: the owner's ranking, on all computers
@@ -2462,7 +2506,7 @@ def fill_the_bucket(here, milestones):
 def close_milestone(here, number):
     """The owner closes a milestone. Returns how many open issues went to `Issueless`."""
     from pulsar_core import desk
-    not_the_bucket(here, number)
+    before_change(here, number, issues=True)
     desk.person_wrote(gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}", "PATCH", {"state": "closed"}) or {})
     return fill_the_bucket(here, gh_all(here, "repos/{owner}/{repo}/milestones?state=all"))
 
@@ -2471,7 +2515,7 @@ def milestone_due(here, number, day):
     """Change the due date alone. `day` is YYYY-MM-DD, or "" for none."""
     if day and dt.date.fromisoformat(day) < dt.date.today():
         die(f"the due date {day} is in the past")
-    not_the_bucket(here, number)
+    before_change(here, number)
     from pulsar_core import desk
     desk.person_wrote(gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}", "PATCH", {"due_on": due_on(day)}) or {})
 
@@ -2551,12 +2595,8 @@ def preflight(routine):
         problems += app_problems(routine["repo"], routine["url"])
     from pulsar_core import desk
     problems += filter(None, [desk.open_to_workflows(routine["repo"], STATE / "repos" / routine["repo"] / "base")])
-    broken, unknown = ("", "") if problems else desk.broke_in(routine)  # since the last look, which can be days ago
-    if unknown:
-        print(f"watch: {unknown}", file=sys.stderr)
-    if broken:
-        stop_everything(routine["repo"], broken)
-        problems.append(broken)
+    if not problems:  # the last look can be days ago
+        problems += filter(None, [watch.look(routine)[0] or watch.blind(routine["repo"])])
     return list(dict.fromkeys(problems or state_repo_reach(routine["repo"], routine["url"])))
 
 
@@ -2565,21 +2605,20 @@ def run_alone(routine, **more):
     and the look at the default branch after it. A start that is refused is recorded and told."""
     from pulsar_core import desk
     from pulsar_core.bridge import trouble
-    if pause_flag(routine["repo"]).exists() and not more.get("even_paused"):
+    if pause.on(routine["repo"]) and not more.get("even_paused"):
         return {"id": routine["id"], "outcome": "paused"}
+    over = spend.over(routine["repo"])
+    if over:
+        refuse_start(routine, [over], "budget")
+        return {"id": routine["id"], "outcome": "budget", "summary": over}
     problems, key = preflight(routine), f"start-{routine['id']}"
     trouble.note(routine["repo"], key, f"The {routine.get('agent') or routine['id']} did not start: {'; '.join(problems)}" if problems else "", desk.NOTE_DAYS)
     if problems:
         refuse_start(routine, problems)
         return {"id": routine["id"], "outcome": "preflight-failed", "summary": "; ".join(problems)}
     meta = do_run(routine, **more)
-    broken, unknown = desk.broke_in(routine)
-    if unknown:
-        print(f"watch: {unknown}", file=sys.stderr)
-    if broken:
-        stop_everything(routine["repo"], broken)
-        meta = dict(meta, outcome="error", summary=broken)
-    return meta
+    broken, _ = watch.look(routine)
+    return dict(meta, outcome="error", summary=broken) if broken else meta
 
 
 def harness_problem(step, budget=None):
@@ -2817,6 +2856,19 @@ def guarded_state(work, names):
     return found
 
 
+def instructions(work):
+    """`guarded_state` of every file in the working copy that a coding agent takes by itself as instructions or
+    settings, in whatever folder: a command can write one where neither the guard nor the sandbox looks."""
+    first = {n.split("/")[0] for a in connectors.AGENTS.values() for n in (*a.context_files, *a.started_files, *a.started_folders)}
+    names = []
+    for folder, folders, files in os.walk(work):
+        if ".git" in folders and Path(folder) == Path(work):
+            folders.remove(".git")
+        names += [(Path(folder) / name).relative_to(work).as_posix() for name in sorted(first & {*folders, *files})]
+        folders[:] = [name for name in folders if name not in first]
+    return guarded_state(work, names)
+
+
 def note_start(work, config, agent):
     """Write down, beside the working copy, what no session may change in it. A cut session is taken
     up again only when that is still so."""
@@ -2827,7 +2879,7 @@ def note_start(work, config, agent):
     if (work / ".git/hooks").is_dir():
         shutil.copytree(work / ".git/hooks", work.parent / "git-hooks", symlinks=True)
     (work.parent / "guarded.json").write_text(json.dumps(
-        {"names": names, "state": guarded_state(work, names),
+        {"names": names, "state": guarded_state(work, names), "instructions": instructions(work),
          "start": session_git(work, "rev-parse", "HEAD").stdout.strip()}))
 
 
@@ -2862,6 +2914,8 @@ def as_left(work, base):
         return "the files that bind the agents changed on the default branch since it started"
     if guarded_state(work, note["names"]) != note["state"]:
         return "it changed protected files in its working copy"
+    if instructions(work) != note.get("instructions"):
+        return "it wrote instructions for the coding agent, which the next session would read as its orders"
     drop_compiled(work, note["names"])
     # A repository inside the copy, on git's list of files: `git status` runs git in it too.
     listed = session_git(work, "ls-files", "-s", "-z")
@@ -3044,7 +3098,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     run started it; a session started by hand has none. `tag` says which session it is
     (session_tag); a session started by hand is tagged so."""
     rid = routine["id"]
-    if pause_flag(routine["repo"]).exists() and not even_paused:
+    if pause.on(routine["repo"]) and not even_paused:
         return {"id": rid, "outcome": "paused"}
     lock_path = STATE / "locks" / f"{rid}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3066,7 +3120,11 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     # A session cut short (spent usage limit, timeout, fault) is taken up again by the next
     # run of this routine: same working copy, same conversation. This note is its memory.
     resume_file = STATE / "resume" / f"{rid}.json"
-    resume = json.loads(resume_file.read_text()) if resume_file.exists() else None
+    try:
+        resume = json.loads(resume_file.read_text())
+        resume = resume if {"work", "session_id", "attempts"} <= set(resume) else None
+    except (OSError, ValueError, TypeError):  # none, or a damaged one
+        resume = None
     harness = routine.get("harness", "")
     if resume and resume.get("harness", "") != harness:  # another coding agent cannot go on with its conversation
         resume = None
@@ -3097,7 +3155,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
             write_whole(resume_file, json.dumps({"work": str(work), "session_id": session_id,
                                              "attempts": (resume["attempts"] + 1 if resume else 0), "locks": held.mine,
                                              **({"harness": harness} if harness else {})}))
-        elif not (outcome == "preflight-failed" and resume):  # a cut session that could not start yet stays to be resumed
+        elif not (outcome in ("preflight-failed", "paused") and resume):  # a cut session that could not start yet stays to be resumed
             resume_file.unlink(missing_ok=True)
             held.free()
             if work.is_dir():
@@ -3226,13 +3284,20 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
             fill_the_bucket(STATE / "repos" / routine["repo"] / "base", goals.values())
     if not resume and NO_ORDER not in extra_prompt and ranking((goals or {}).values()):
         prompt += "\n\n" + ranking(goals.values())
+    if pause.on(routine["repo"]) and not even_paused:  # it came during the setup
+        end_app()
+        end_watch()
+        return finish("paused", summary="a pause came before the session started")
+    line, usd = spend.begin(routine["repo"], agent, by), None
     try:
         with desk.Desk(work, routine, config, held):  # what the session asks of GitHub and its own token cannot do
             result = agent_program.run(connectors.Session(
                 prompt, work, env, account_dir(routine["repo"], agent_program), id=session_id, resume=bool(resume), name=f"pulsar/{rid}",
                 model=routine.get("model", ""), effort=routine.get("effort", ""), policy=policy, limit=timeout,
                 command_minutes=minutes, errors=run_dir / "stderr.log"))
+        usd = result.cost_usd if result.started else 0
     except ConnectorError as error:
+        usd = 0
         return finish("preflight-failed", summary=str(error))
     except TimedOut:
         checks = check_minutes(config)
@@ -3241,6 +3306,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
                "when the checks are slow, `pulsar verify` measures them for `[ci] check_minutes`")
         return finish("timeout", summary=f"stopped at its limit of {routine.get('max_minutes', 120)} min; {why}")
     finally:
+        spend.end(routine["repo"], line, usd)
         end_app()
         end_watch()
         watched = desk.changed_milestones(routine, goals, run_dir)
@@ -3917,6 +3983,8 @@ def cmd_available(args):
 
 def sync_repo(repo_name, url):
     base = base_clone(repo_name, url)
+    if moved_default(base):
+        die(other_default(moved_default(base), default_branch(base)))
     config_text = read_at_default(base, ".skills/pulsar/config.toml")
     if config_text is None:
         die("no .skills/pulsar/config.toml on the default branch yet; sync again after it merges")
@@ -4073,46 +4141,6 @@ def members(routine):
     return out
 
 
-def spent_today(repo):
-    """What the repository's agent sessions cost since midnight, in dollars."""
-    today = dt.date.today().isoformat()
-    total = 0.0
-    for routine in all_routines(repo):
-        if routine.get("constellation"):
-            continue  # a run's record repeats the cost of its sessions
-        for run in run_dirs(routine["id"]):
-            if run.name[:8] != today.replace("-", ""):
-                continue
-            try:
-                total += json.loads((run / "meta.json").read_text()).get("cost_usd") or 0
-            except (OSError, ValueError):
-                pass
-    return round(total, 2)
-
-
-def budget_of(routine):
-    """`[budget]` of the repository's config on the default branch: daily_usd, run_usd."""
-    base = STATE / "repos" / routine["repo"] / "base"
-    try:
-        return config_of(base).get("budget", {})
-    except (ValueError, OSError):
-        return {}
-
-
-def over_budget(routine, run_cost):
-    """The reason no further session may start, or "". Costs are what the coding agent reports for a
-    session; on a subscription they are the price the same use would have by the token."""
-    budget = budget_of(routine)
-    daily, per_run = budget.get("daily_usd"), budget.get("run_usd")
-    if per_run and run_cost >= per_run:
-        return f"this run reached its budget (${run_cost:.2f} of ${per_run:g})"
-    if daily:
-        spent = spent_today(routine["repo"])
-        if spent >= daily:
-            return f"today's budget is spent (${spent:.2f} of ${daily:g})"
-    return ""
-
-
 def active_file(rid):
     return STATE / "active" / f"{rid}.json"
 
@@ -4185,7 +4213,7 @@ def wait_turn(step, routine, info, deadline, label):
     and the deadline end the wait, and what follows sees them."""
     told = False
     while (free := pass_lock(step["id"])) is None:
-        if stop_file(routine["id"]).exists() or pause_flag(routine["repo"]).exists() or deadline and dt.datetime.now() >= deadline:
+        if stop_file(routine["id"]).exists() or pause.on(routine["repo"]) or deadline and dt.datetime.now() >= deadline:
             return
         if not told:
             set_active(routine["id"], **info, agent=step["agent"], agent_since=dt.datetime.now().isoformat(timespec="seconds"), waits=True)
@@ -4219,7 +4247,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
             if stop_file(routine["id"]).exists():
                 lines.append("stopped by the person")
                 break
-            stop = over_budget(routine, sum(s["cost_usd"] or 0 for s in sessions))
+            stop = spend.over(routine["repo"], routine["id"], started)
             if stop:
                 lines.append(f"budget: {stop}")
                 print(f"{label}budget     {stop}", flush=True)
@@ -4254,12 +4282,10 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
         again = found_work and not failed and not OVER_BUDGET and not stop_file(routine["id"]).exists() and rounds <= routine.get("max_rounds", 1)
         steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
     from pulsar_core import desk
-    broken, unknown = desk.broke_in(routine)
+    broken, unknown = watch.look(routine)
     if unknown:
         lines.append(f"watch: {unknown}")
-        print(f"{label}watch      {unknown}", flush=True)
     if broken:
-        stop_everything(routine["repo"], broken)
         lines.insert(0, broken)
         failed = True
     for line in merge_approved(routine) + desk.sweep(routine):  # both do nothing in a pause
@@ -4275,27 +4301,24 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     return worked, failed, False
 
 
-def stop_everything(repo, why):
-    """Pause a repository because a guarantee is broken, which the page then shows."""
-    flag = pause_flag(repo)
-    flag.parent.mkdir(parents=True, exist_ok=True)
-    flag.write_text(why + "\n")
-    print(f"{repo}: {why}", file=sys.stderr, flush=True)
-    publish_state(repo)
-
-
 def checks_of(api, sha):
     """What every check of a commit says, on all pages (`checks_said`)."""
     return checks_said(each_page(api, f"/commits/{sha}/check-runs", "check_runs"), each_page(api, f"/commits/{sha}/status", "statuses"))
 
 
-def merge_rules(routine, base, api, every):
+def merge_rules(routine, base, hands):
     """What `merge_one` needs to know of the repository, from its default branch and GitHub."""
-    config = config_of(base)
+    from pulsar_core import desk
+    config, there = config_of(base), hands.api("")
+    if there["default_branch"] != default_branch(base):
+        raise ValueError(other_default(there["default_branch"], default_branch(base)))
     app = app_identity(routine["repo"])["login"]
-    return {"api": api, "every": every, "target": routine.get("target", ""), "default": default_branch(base), "merge": merge_policy(base),
+    def drop(branch, sha):
+        with contextlib.suppress(desk.No, *desk.FAULTS):  # else `desk.sweep` does it after the pass
+            desk.delete_branch(hands, base, branch, sha)  # not when something was pushed there since
+    return {"api": hands.api, "every": hands.every, "drop": drop, "target": routine.get("target", ""), "default": default_branch(base), "merge": merge_policy(base),
             "runs_checks": bool(config.get("ci", {}).get("runs_checks")),
-            "policy": {**trust_settings(config), "app": app, "owner": api("")["owner"], "me": my_id(), "scope": config.get("review", {}).get("scope", "agents")}}
+            "policy": {**trust_settings(config), "app": app, "owner": there["owner"], "me": my_id(), "scope": config.get("review", {}).get("scope", "agents")}}
 
 
 def merge_one(rules, number):
@@ -4325,10 +4348,7 @@ def merge_one(rules, number):
     if pull.get("mergeable") is False:
         return "wait", f"#{number} is approved and does not merge cleanly into {target}: the reviewer sends it back"
     api(f"/pulls/{number}/merge", "PUT", {"merge_method": "squash", "sha": sha})
-    try:
-        api(f"/git/refs/heads/{pull['head']['ref']}", "DELETE")
-    except (AppError, RuntimeError, ValueError, OSError):
-        pass  # `desk.sweep` removes a leftover branch after the pass
+    rules["drop"](pull["head"]["ref"], sha)
     return "merged", f"#{number} merged: the reviewer had approved it"
 
 
@@ -4339,12 +4359,12 @@ def merge_approved(routine):
     request it touched."""
     from pulsar_core import desk
     repo, target = routine["repo"], routine.get("target", "")
-    if not github_name(routine["url"])[0] or not target or pause_flag(repo).exists():
+    if not github_name(routine["url"])[0] or not target or pause.on(repo):
         return []
     lines, base = [], STATE / "repos" / repo / "base"
     try:
         with desk.Hands(routine) as hands:
-            rules = merge_rules(routine, base, hands.api, hands.every)
+            rules = merge_rules(routine, base, hands)
             for listed in [p for p in hands.every("/pulls?state=open") if (p.get("base") or {}).get("ref") == target]:
                 number = listed.get("number")
                 try:
@@ -4532,7 +4552,7 @@ def cmd_list(_args):
         last = last_meta(rid)
         last_text = f"{last['outcome']} at {last['started']}" if last else "never ran"
         state = "on " if routine.get("enabled", True) and routine.get("schedule") else "off"
-        if pause_flag(routine["repo"]).exists():
+        if pause.on(routine["repo"]):
             state = "pau"
         print(f"{state} {rid:30} {routine.get('schedule') or '(manual)':32} last: {last_text}")
 
@@ -4595,7 +4615,7 @@ def cmd_status(args):
     if not routines:
         die(f"no routines for '{repo}'")
     base = base_clone(repo, routines[0]["url"])
-    print(f"{repo}: {'paused' if pause_flag(repo).exists() else 'not paused'}. The settings in use, from `{default_branch(base)}`:")
+    print(f"{repo}: {'paused' if pause.on(repo) else 'not paused'}. The settings in use, from `{default_branch(base)}`:")
     for routine in routines:
         if not routine.get("constellation"):
             continue
@@ -4651,14 +4671,14 @@ def cmd_logs(args):
 
 
 def cmd_pause(args):
-    args.repo = args.repo or repo_here()
-    flag = pause_flag(args.repo)
+    repo = pause.known(args.repo)
     if args.command == "pause":
-        flag.parent.mkdir(parents=True, exist_ok=True)
-        flag.touch()
+        pause.put(repo)
+    elif pause.why(repo) and not at_terminal():
+        die(f"pulsar itself stopped {repo}: {pause.why(repo)}")
     else:
-        flag.unlink(missing_ok=True)
-    print(f"{args.repo}: {args.command}d")
+        pause.lift(repo)
+    print(f"{repo}: {args.command}d")
 
 
 # --- the state of a project, for the page on the phone -------------------
@@ -4712,7 +4732,7 @@ def pull_state(checkout, p, policy):
     sha = p["head"].get("sha")
     if sha:
         try:
-            pull["review"], pull["checks"] = review_of(checkout, sha)
+            pull["review"], pull["checks"] = review_of(checkout, sha, policy)
         except RuntimeError:
             pass
     pull["waits"] = waits_for(pull)
@@ -4771,12 +4791,13 @@ def checks_said(runs, statuses):
     return "success" if "success" in ended + others else "none"
 
 
-def review_of(checkout, sha):
-    """(review, checks) of a head commit: the state of the review status ("" when nobody
-    posted one), and what `checks_said` makes of every check."""
+def review_of(checkout, sha, policy):
+    """(review, checks) of a head commit: the state of the newest review status when the reviewer or the owner
+    posted it, else "", because everybody who can push can post one; and what `checks_said` makes of every check."""
     ask, path = lambda one: gh(checkout, one), f"repos/{{owner}}/{{repo}}/commits/{sha}"
     statuses = each_page(ask, f"{path}/status", "statuses")
-    review = next((s.get("state", "") for s in statuses if s.get("context") == REVIEW), "")
+    last = next((s for s in each_page(ask, f"{path}/statuses") if s.get("context") == REVIEW), {})
+    review = last.get("state", "") if standing(last.get("creator"), policy) in ("agents", "owner") else ""
     return review, checks_said(each_page(ask, f"{path}/check-runs", "check_runs"), statuses)
 
 
@@ -4831,9 +4852,10 @@ def app_checks(repo, url):
             return out + [(False, f"installed on {owner}/{name}",
                            "not yet. On the app's page on GitHub press \"Install App\", then \"Install\", choose "
                            f"\"Only select repositories\" and {owner}/{name}. Then run `pulsar app` again")]
-        out.append((True, f"installed on {owner}/{name}",
-                    "on all repositories of the account; each token is still for this one alone"
-                    if installation.get("repository_selection") == "all" else ""))
+        everywhere = installation.get("repository_selection") == "all"  # who has the key makes a token for each of them
+        out.append((not everywhere, f"installed on {owner}/{name}{'' if everywhere else ' alone or with others that you chose'}",
+                    f"the app is on all repositories of the account, so its key opens each of them. On the app's page press \"Configure\", then \"Only select repositories\" and {owner}/{name}"
+                    if everywhere else ""))
     except (AppError, KeyError, TypeError) as error:
         return out + [(False, "the app answers", str(error))]
     from pulsar_core import desk
@@ -4946,6 +4968,8 @@ def state_repo_reach(repo, url):
     """Why no session may start: its token reads the private state repository of the control page, where
     a request is taken as the owner's. Asked each time. Empty when none does."""
     from pulsar_core.bridge import statebox
+    if statebox.damaged():
+        return [f"{statebox.setup_file()} cannot be read, so it is not known where the control page's requests are: set up the page again with `pulsar page`, or delete the file"]
     if not statebox.page_on(repo):
         return []
     full = statebox.page_setup()["state_repo"]
@@ -4977,7 +5001,7 @@ def cmd_waiting(args):
             print(f"#{pull['number']:<5} {STRANGERS[pull['kind']]}: pulsar leaves it alone, you decide  {pull['html_url']}")
     if not waiting:
         print("no pull request waits")
-    elif pause_flag(repo).exists() and any(p["waits"] == "review" for p in waiting):
+    elif pause.on(repo) and any(p["waits"] == "review" for p in waiting):
         print(f"{repo} is paused, so the reviewer does not run and these cannot merge: "
               "`pulsar review <pr>` reviews one now, `pulsar resume` starts the agents again")
 
@@ -5082,6 +5106,11 @@ def cmd_accept(args):
     if not url:
         die(f"this computer does not know '{repo}': run this in the folder of the repository")
     base = base_clone(repo, url)
+    if now := moved_default(base):
+        if not says_yes(f"GitHub's default branch is `{now}` now, and it was `{default_branch(base)}`. Is that your change?"):
+            die("nothing was accepted, and nothing starts here")
+        sh("git", "remote", "set-head", "origin", now, cwd=base)
+        watch.note_of(repo).unlink(missing_ok=True)  # its record of the other branch says nothing about this one
     try:
         commit, settings, lines = consent.shown(repo, base)
         if not lines:
@@ -5341,7 +5370,7 @@ def cmd_doctor(args):
             lacks = (f"{len(team)} people can push, and GitHub asks for no approval: each of them alone can change what runs on your computer"
                      if not asks.get("required_approving_review_count") else "an approval stays when a new commit comes after it" if not asks.get("dismiss_stale_reviews")
                      else "who pushes the last commit can approve it too" if not asks.get("require_last_push_approval") else "")
-            say(None if not asks.get("required_approving_review_count") else not lacks, f"no single person changes {branch}",
+            say(not lacks, f"no single person changes {branch}",
                 f"{lacks}. `pulsar setup` offers the protection that asks for it" if lacks else "")
     # GitHub tells the agents from the owner: the collection branch takes the
     # agents' work only through a reviewed pull request. Administrators stay free of it,

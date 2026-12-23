@@ -11,6 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
+from .. import pause, spend
 from . import core, state
 from .ask import clean_talk, talk_faults
 from .plain import cut, line_of, plain_text, without_words, words_of
@@ -126,9 +127,18 @@ def shown(repo):
 
 # --- what the page can ask for ----------------------------------------------
 
+def no_session(repo):
+    """Stops when no session may start for a talk: it is paid work like any other."""
+    if pause.on(repo):
+        raise No("Pulsar is paused here. Resume it first.")
+    if over := spend.over(repo):
+        raise No(f"No session starts now: {over}.")
+
+
 def start(repo, talk, about, wish):
     if path_of(repo, talk).exists():
         raise No("This talk exists already.")
+    no_session(repo)
     if len([t for t in every(repo) if t["status"] in OPEN]) >= OPEN_MOST:
         raise No(f"{OPEN_MOST} talks are open. End one of them first.")
     save(repo, {"id": talk, "about": about, "wish": wish, "status": "thinking", "count": 0, "ask": None, "draft": None, "why": "",
@@ -140,6 +150,7 @@ def answer(repo, talk, count, value):
     t = load(repo, talk)
     if t["status"] not in ("asking", "draft") or count != t["count"]:
         raise No("This question is not open any more. Look at the page again.")
+    no_session(repo)
     if t["status"] == "draft":
         say = "The person read the draft and wants a change. Ask one question if it opens a decision, else send the whole new draft."
     else:
@@ -394,13 +405,18 @@ def ask_session(repo, work, say, session, resume):
     agent = core.agent_of(planner)
     if connectors.missing(agent):
         raise RuntimeError(f"{agent.name} does not hold what pulsar needs")
+    no_session(repo)
     guard = connectors.Guard([sys.executable, core.ME, "talk-guard", work, "--harness", agent.id], ("read", "edit", "write", "search", "command", "subagent"))
     # The person waits for the next question: no more than medium effort.
-    done = agent.run(connectors.Session(
-        say, work, talk_env(work), core.account_dir(repo, agent), session, resume, f"pulsar/{repo}-talk", planner.get("model") or "",
-        planner["effort"] if planner.get("effort") in ("low", "medium") else "medium" if "medium" in agent.efforts() else "",
-        connectors.Policy(sandbox=False, private=private_of(work), guards=[guard]),
-        limit=TURN_SECONDS, read_only=True))
+    line, done = spend.begin(repo, planner["agent"]), None
+    try:
+        done = agent.run(connectors.Session(
+            say, work, talk_env(work), core.account_dir(repo, agent), session, resume, f"pulsar/{repo}-talk", planner.get("model") or "",
+            planner["effort"] if planner.get("effort") in ("low", "medium") else "medium" if "medium" in agent.efforts() else "",
+            connectors.Policy(sandbox=False, private=private_of(work), guards=[guard]),
+            limit=TURN_SECONDS, read_only=True))
+    finally:
+        spend.end(repo, line, None if not done else done.cost_usd if done.started else 0)
     if not done.started or done.failed:
         raise RuntimeError(done.text or done.error or "it did not start")
     return done.text, done.session_id
@@ -416,6 +432,8 @@ def drop(repo, talk):
 def tend(repo, url):
     """Start the sessions that a talk waits for, and let old talks go. True while one is open and
     the person is there, so the loop looks more often."""
+    if pause.on(repo):
+        return False  # an answer that came before the pause is taken after it
     near = False
     for t in every(repo):
         talk, quiet = t["id"], (time.time() - t["touched"]) / 3600

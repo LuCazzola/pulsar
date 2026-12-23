@@ -503,10 +503,12 @@ class Timer(Place):
             timer = type(self.timer)()
             timer.install("a", ["x"], {}, "*-*-* 01:00:00", enabled=False)
             timer.start_detached("a-now", ["x", "y"], {"K": "v"})
+            timer.start_detached("b", ["x", "--prefer=${NPM_TOKEN} $HOME"], {})  # a word of somebody's title
             state = timer.state()
         told = (self.home / "told").read_text()
         self.assertIn("systemctl --user disable --now pulsar-a.timer", told)
         self.assertIn("systemd-run --user --collect --quiet --unit=pulsar-a-now --setenv=K=v x y", told)
+        self.assertIn("--unit=pulsar-b x --prefer=$${NPM_TOKEN} $$HOME", told)
         self.assertTrue(state.installed and not state.configured)
         self.assertIn("loginctl enable-linger", state.fix)
 

@@ -209,8 +209,8 @@ class Out(Bridge):
         first = self.box("rev-parse", "main")
         self.look()
         self.assertEqual(self.box("rev-parse", "main"), first, "nothing changed, so nothing was written")
-        self.pulsar.pause_flag("demo").parent.mkdir(exist_ok=True)
-        self.pulsar.pause_flag("demo").touch()
+        self.pulsar.pause.flag("demo").parent.mkdir(exist_ok=True)
+        self.pulsar.pause.flag("demo").touch()
         self.look()
         self.assertTrue(self.state()["paused"])
         self.assertEqual(self.box("rev-list", "--count", "main"), "1")
@@ -495,7 +495,7 @@ class In(Bridge):
         self.look()
         name = self.request("pause")
         self.look()
-        self.pulsar.pause_flag("demo").unlink()
+        self.pulsar.pause.flag("demo").unlink()
         self.request("pause", name=name)
         self.look()
         self.assertFalse(self.state()["paused"])
@@ -656,9 +656,15 @@ class In(Bridge):
         real = self.pulsar.gh_all
         lists = {"milestones?state=all": [closed, {"number": 1, "title": "Issueless", "state": "open"}], "milestone=none": [issue(8, OWNER)], "milestone=3": [issue(9, BOT), dict(issue(10, BOT), pull_request={})]}
         self.patch(self.pulsar, "gh_all", lambda here, path: next((v for k, v in lists.items() if path.endswith(k)), None) or real(here, path))
+        shutil.rmtree(Path(self.env["PULSAR_HOME"]) / "milestones/before", ignore_errors=True)
         self.assertIn("Its 2 open tasks went to Issueless", self.done("milestone-close", number=3))
         self.assertEqual(self.calls("PATCH"), [f'PATCH {R}/milestones/3 {{"state": "closed"}}', f'PATCH {R}/issues/8 {{"milestone": 1}}', f'PATCH {R}/issues/9 {{"milestone": 1}}'])
         self.refused("never edited", "milestone-close", number=1)
+        kept = sorted((Path(self.env["PULSAR_HOME"]) / "milestones/before").glob("3-*"))
+        self.assertEqual([p.suffix for p in kept], [".issues", ".md"])
+        self.assertEqual(kept[0].read_text(), "9\n", "so the tasks find their way back")
+        self.assertIn(MILESTONE["description"], kept[1].read_text())
+        self.assertTrue(kept[1].read_text().startswith(f"# {MILESTONE['title']}\n"))
 
     def test_the_bucket_is_always_there(self):
         self.world(**{f"POST {R}/milestones": {"number": 12}, f"PATCH {R}/milestones/1": {}, f"PATCH {R}/issues/8": {}})
@@ -1018,6 +1024,23 @@ class Talks(Bridge):
         self.assertIn("--session-id", runs[0]["args"])
         self.assertTrue(all(run["args"][run["args"].index("--resume") + 1] == "s-1" for run in runs[1:]), "one session, resumed for each answer")
         self.assertIn('{"answer": "A person"}', runs[1]["args"][1])
+
+    def test_no_interview_starts_in_a_pause_or_over_the_budget(self):
+        from pulsar_core import pause, spend
+        self.assertEqual(self.begin(ASK)["status"], "asking")
+        self.assertEqual([line["agent"] for line in spend.lines("demo").values()][-1], "planner", "its cost counts")
+        heard = len(self.heard())
+        pause.put("demo")
+        self.addCleanup(pause.lift, "demo")
+        other = str(uuid.uuid4())
+        self.refused("paused", "talk-start", talk=other, about="new", wish="x")
+        self.refused("paused", "talk-answer", talk=self.talk, count=1, value="A person")
+        pause.lift("demo")
+        self.patch(spend, "over", lambda *a: "today's budget is spent")
+        self.refused("today's budget is spent", "talk-start", talk=other, about="new", wish="x")
+        self.refused("today's budget is spent", "talk-answer", talk=self.talk, count=1, value="A person")
+        self.look()
+        self.assertEqual(len(self.heard()), heard)
 
     def test_the_session_reads_on_the_subscription_and_has_no_login(self):
         self.begin(ASK)

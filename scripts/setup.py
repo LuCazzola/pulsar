@@ -558,7 +558,7 @@ class Setup:
         number = digest([P.VERSION, runner, self.url, answers, settings, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
         notes = self.notes(answers, sources, about)
         plan = {"given": given, "answers": answers, "text": self.plan_text(number, answers, sources, notes, protect, runner, settings, unaccepted), "short": self.short_text(answers, protect, about, unaccepted),
-                "notes": len(notes), "protect": {branch: digest(then) for branch, _, then in protect}}
+                "unaccepted": unaccepted, "notes": len(notes), "protect": {branch: digest(then) for branch, _, then in protect}}
         P.write_whole(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
         return number, plan["text"]
 
@@ -590,7 +590,7 @@ class Setup:
             f"- Checks that must pass: {checks[:80]}{'...' if len(checks) > 80 else ''}",
             f"- Before each session, this runs{'' if self.boxed() else ' outside any sandbox'}: {line_of(a['environment']['setup'], 160)}" if a["environment"]["setup"] else "",
             f"- The sandbox opens to read: {line_of(', '.join(a['sandbox']['allow_read']) or 'nothing', 160)}. To write: {line_of(', '.join(a['sandbox']['allow_write']) or 'nothing', 120)}",
-            "- READ `details` FIRST: this computer did not accept all settings of the repository yet, and they decide what runs here" if unaccepted else "",
+            "- READ FIRST: this computer did not accept all settings of the repository yet, and they decide what runs here. `details` has them too" if unaccepted else "",
             f"- This computer: the runner and {starts} timers. They run while you are logged out, on your {the_agent().name} plan",
             "- GitHub: what is missing of the labels, the agents' branch and the protection" if self.installed() else
             f"- GitHub: labels, the branch `{BRANCH}`{f', a first commit on `{branch}`' if self.empty else ''} and a pull request",
@@ -626,7 +626,8 @@ class Setup:
             for line in unaccepted:
                 say(f"    {line}")
             say("")
-        roles = [f"{name[6:-5]} {value}" for name, value in settings.items() if name.startswith("agent ") and name.endswith(": can")]
+        from pulsar_core.consent import clean
+        roles = [clean(f"{name[6:-5]} {value}") for name, value in settings.items() if name.startswith("agent ") and name.endswith(": can")]
         if roles:
             say(f"- agents of the repository, and what each may do: {', '.join(roles)}")
         say("- your own pull requests: " + ("no review; a small workflow passes them" if a["review"]["scope"] == "agents"
@@ -705,6 +706,8 @@ class Setup:
             if not sys.stdin.isatty():
                 P.die("a person must say yes to this plan: run this command in a terminal")
             print("\n" + plan["short"])
+            if plan.get("unaccepted"):  # they run here after the yes, so they are not behind the word `details`
+                print("\nThe settings of the repository that this computer did not accept yet:\n" + "\n".join(f"  {line}" for line in plan["unaccepted"]))
             more = f"details ({plan['notes']} to read)" if plan["notes"] else "details"
             while (said := input(P.paint.text(f"\nStart? [Y/n], or {more}: ")).strip().lower()) == "details":
                 print("\n" + text)
@@ -825,6 +828,13 @@ def value_problems(a, root):
     out += [f"sandbox.allowed_domains: {d} is missing, and no agent works without it" for d in ("github.com", "api.github.com") if d not in domains]
     from pulsar_core import places
     out += places.problems(a["sandbox"])
+    def strings(value):
+        if isinstance(value, (dict, list)):
+            for one in [*value, *(value.values() if isinstance(value, dict) else ())]:
+                yield from strings(one)
+        elif isinstance(value, str):
+            yield value
+    out += [f"{text!r} holds a sign that cannot be shown. Take it out" for text in dict.fromkeys(strings(a)) if not text.isprintable()]  # it could hide a line of the plan
     for path in a["protect"]["paths"]:
         if path.startswith(("/", "~")) or ".." in Path(path).parts:
             out.append(f"protect.paths: {path} must be a path from the top of the repository")

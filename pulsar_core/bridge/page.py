@@ -9,10 +9,10 @@ import re
 import sys
 import time
 
-from .. import locks
+from .. import locks, pause, spend
 from . import core, folder, inbox, load, save, show, signin, site, state, talks, trouble, utc
 from .plain import plain_text, why_of
-from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, page_on, page_setup, setup_file
+from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, damaged, page_on, page_setup, setup_file
 
 ALIVE_SECONDS = 8 * 60       # state.json is written again after this time, changed or not: the page shows the last sign of life
 TALK_SECONDS = float(os.environ.get("PULSAR_TALK_LOOK") or 5)
@@ -122,10 +122,10 @@ def planner_soon(repo):
     that agent works, not over the day's budget. Then it waits, and is not forgotten."""
     note = folder(repo) / "planner.json"
     since = load(note, {}).get("since")
-    if since is None or time.time() - since < PLANNER_QUIET or core.pause_flag(repo).exists():
+    if since is None or time.time() - since < PLANNER_QUIET or pause.on(repo):
         return False
     planner = talks.planner_of(repo)
-    if not planner.get("id") or core.over_budget(planner, 0):
+    if not planner.get("id") or spend.over(repo):
         return False
     held = lock_of(f"{planner['id']}.lock", wait=False)
     if held is None:
@@ -349,6 +349,8 @@ def write_state(repo):
 
 def cmd_look(_args):
     """One look; while a talk is open, a look each few seconds. The timer starts it each minute."""
+    if damaged():
+        core.die(f"the control page: {setup_file()} cannot be read. Set up the page again with `pulsar page`")
     if not page_setup().get("repos"):
         return
     held = lock_of("page.lock", wait=False)

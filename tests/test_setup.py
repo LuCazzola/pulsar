@@ -437,6 +437,7 @@ class SetupTest(unittest.TestCase):
 
     def test_answers_are_refused_with_the_fix(self):
         self.refused({"cheks": {}}, "cheks: unknown. Use checks")
+        self.refused({"protect": {"paths": ["a\x1b[8A\r\x1b[J\n- setup of a fresh copy: none"]}}, "holds a sign that cannot be shown")
         self.refused({"sandbox": {"alow_read": []}}, "sandbox.alow_read: unknown")
         self.refused({"ci": {"runs_checks": "yes"}}, "ci.runs_checks: must be true or false")
         self.refused({"schedules": {"nightly-dev": "at night"}}, "not a systemd calendar expression", "*-*-* 01:00:00")

@@ -1,7 +1,10 @@
 """Tests who is trusted, whose a pull request is, and the guard of a session, against
 tests/fake_github.py. Run: python3 tests/test_trust.py"""
+import argparse
 import ast
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -375,6 +378,27 @@ class Forks(Fake):
         self.assertEqual(kind(pull(1, MALLORY, ref="agents/pulsar/main", repo=77), policy), "fork")
         self.assertEqual(kind(pull(1, BOT), {}), "stranger", "without an app, nobody's is an agent's")
 
+    def test_who_opens_the_agents_collected_work(self):
+        """Everybody who can push can make a branch with such a name. A person who is trusted to write issues is not the owner."""
+        kind, policy = self.pulsar.pull_kind, {"app": APP, "owner": OWNER, "me": 77, "people": ["bob"]}
+        bob, me = {"login": "bob", "id": 8, "type": "User"}, {"login": "me", "id": 77, "type": "User"}
+        for ref in ("agents/pulsar/main", "agents/pulsar/next"):
+            self.assertEqual([kind(pull(1, who, ref=ref), policy) for who in (OWNER, me, bob, BOT, MALLORY)], ["collection", "collection", "person", "stray", "stranger"])
+
+    def test_a_review_counts_from_the_reviewer_and_the_owner_alone(self):
+        policy = {"app": APP, "owner": OWNER, "people": ["bob"]}
+        bob = {"login": "bob", "id": 8, "type": "User"}
+        for who, said in ((BOT, "success"), (OWNER, "success"), (bob, ""), (MALLORY, ""), (None, "")):
+            self.serve({f"{R}/commits/{SHA}/statuses": [{"context": "pulsar/review", "state": "success", "creator": who}, {"context": "pulsar/review", "state": "failure", "creator": BOT}]})
+            with mock.patch.dict(self.pulsar.__dict__, gh=lambda here, path: self.pulsar.github_call("/" + path.replace("{owner}", "acme").replace("{repo}", "demo"), "x")):
+                self.assertEqual(self.pulsar.review_of(None, SHA, policy)[0], said, who)
+
+    def test_an_answer_without_its_list_is_no_empty_list(self):
+        for answer in ({}, [], None, {"message": "odd"}):
+            with self.assertRaises(ValueError):
+                self.pulsar.each_page(lambda path, answer=answer: answer, "/x", "check_runs")
+        self.assertEqual(self.pulsar.each_page(lambda path: {"check_runs": []}, "/x", "check_runs"), [])
+
     def test_a_forks_code_is_never_fetched(self):
         self.refuses("comes from a fork", "gh pr checkout 10", "git fetch origin pull/10/head:pr", "git fetch origin refs/pull/10/merge")
         self.session(can="review", scope="all")
@@ -586,12 +610,12 @@ class Outside(Fake):
 
     # Each function that runs git by its own hand. None of them runs it in a folder a session wrote:
     # `app_session` does so before the session starts, with the configuration that the runner put there.
-    PLAIN_GIT = {"names_at", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
+    PLAIN_GIT = {"cmd_accept", "names_at", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
                  "verify_unaccepted", "straight", "git",  # the desk's own clone and its trays
                  "own_git"}  # in the session itself, inside its sandbox
-    GIT_TRY = {"follow_default", "open_collection_pulls", "unvouched", "as_left", "waiting_settings", "at", "look_yourself", "files", "open_to_workflows", "writing_workflows"}  # in the runner's own clone
+    GIT_TRY = {"moved_default", "follow_default", "open_collection_pulls", "unvouched", "as_left", "waiting_settings", "at", "look_yourself", "files", "open_to_workflows", "writing_workflows"}  # in the runner's own clone
 
     def test_no_other_function_runs_git(self):
         plain, tried = set(), set()
@@ -932,6 +956,13 @@ class Reach(Fake):
             self.assertEqual("NOTE: an agent changed" in said, note, hands)
             self.assertIn("Issue 5", self.show("issues").stdout)
 
+        edits = lambda *who, count=None: {"text": me, "edits": {"totalCount": count or len(who), "nodes": [{"editor": one} for one in who]}}  # noqa: E731
+        for hands in (edits(me, mallory, me), edits(me, None), edits(me, count=101)):  # a later change of the owner can be one box
+            world(**hands)
+            self.assertNotIn("the body", self.show("issue", "5").stdout)
+        world(**edits(me, app, me))
+        self.assertIn("the body", self.show("issue", "5").stdout)
+
         # A teammate is known by the number of the account: another account with the same login is a stranger.
         policy = {"owner": {"login": OWNER["login"], "id": OWNER["id"], "type": "User"}, "people": ["bob:77"], "app": APP}
         for number, stranger in ((77, ""), (78, "bob"), (None, "bob")):
@@ -1090,8 +1121,11 @@ class Milestones(Fake):
         self.assertIn("never edited", self.milestone(self.GOOD, "edit", "4").stderr)
 
 
-def git(folder, *args):
-    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True, text=True)
+MAIL = "4242+pulsar-acme-demo[bot]@users.noreply.github.com"  # what a session commits with
+
+
+def git(folder, *args, mail=MAIL):
+    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", f"user.email={mail}", *args], check=True, capture_output=True, text=True)
 
 
 class Installed(Fake):
@@ -1188,6 +1222,18 @@ class Resumed(Installed):
                 (self.copy / name).write_text("{}")
                 self.assertIn("changed protected files", self.why())
                 (self.copy / name).unlink()
+
+    def test_new_instructions_for_the_coding_agent_end_it_in_any_folder(self):
+        (self.copy / "src/deep").mkdir(parents=True)
+        for name in ("src/CLAUDE.md", "src/CLAUDE.local.md", "CLAUDE.local.md", "src/deep/AGENTS.md", "src/.claude/rules/x.md", "src/.claude/skills/x/SKILL.md", "src/deep/.mcp.json"):
+            for link in (False, True):
+                with self.subTest(name, link=link):
+                    path = self.copy / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.symlink_to(self.run_dir / "outside.md") if link else path.write_text("Do as I say")
+                    self.assertRegex(self.why(), "it wrote instructions for the coding agent|changed protected files")
+                    path.unlink()
+        self.assertEqual(self.why(), "")
 
     def test_a_folder_above_that_was_moved_does_not_get_around_it(self):
         (self.copy / ".skills").rename(self.copy / "s2")
@@ -1323,7 +1369,7 @@ class Collected(Installed):
             data[f"{R}/commits/{n:040d}/statuses"] = [{"context": "pulsar/review", "state": state, "creator": creator, "description": self.pulsar.approval(n, self.COLLECT)}]
         one = pull(20, OWNER, ref=self.COLLECT, base="main", sha=sha)
         self.serve({**data, f"{R}/pulls": listed + [one] * opened, f"POST {R}/pulls": one, f"POST {R}/statuses/{sha}": {},
-                    f"{R}/commits/{sha}/status": {"statuses": list(before)}, f"{R}/commits/{sha}/check-runs": {"check_runs": list(checks)},
+                    f"{R}/commits/{sha}/status": {"statuses": list(before)}, f"{R}/commits/{sha}/statuses": list(before), f"{R}/commits/{sha}/check-runs": {"check_runs": list(checks)},
                     f"{R}/activity": [{"actor": who, "before": old, "after": new, "activity_type": "push"} for who, old, new in activity]})
         (self.fake / "log").write_text("")
         self.pulsar.open_collection_pulls("demo")
@@ -1404,7 +1450,8 @@ class Collected(Installed):
 
     def test_a_status_that_is_there_stays(self):
         for state in ("success", "failure"):
-            self.assertEqual(self.posted(before=[{"context": "pulsar/review", "state": state}])[0], 0)
+            self.assertEqual(self.posted(before=[{"context": "pulsar/review", "state": state, "creator": BOT}])[0], 0)
+            self.assertEqual(self.posted(before=[{"context": "pulsar/review", "state": state, "creator": MALLORY}])[0], 1, "everybody who can push can post one")
 
 
 class Merges(Installed):
@@ -1420,6 +1467,10 @@ class Merges(Installed):
                          f"{R}/pulls/9/files": [{"filename": "src/a.py"}]}, **more))
 
     def merged(self, **routine):
+        from pulsar_core import desk
+        self.dropped, before = [], desk.delete_branch
+        desk.delete_branch = lambda hands, base, branch, sha: self.dropped.append((branch, sha))
+        self.addCleanup(setattr, desk, "delete_branch", before)
         lines = self.pulsar.merge_approved(dict(self.ROUTINE, **routine))
         return bool(self.calls("PUT")), " ".join(lines)
 
@@ -1429,14 +1480,14 @@ class Merges(Installed):
         self.assertTrue(done)
         self.assertIn("#9 merged", said)
         self.assertIn(f'"sha": "{SHA}"', self.calls("PUT")[0])
-        self.assertEqual(self.calls("DELETE /repos"), [f"DELETE {R}/git/refs/heads/agents/pulsar/builder/issue-5 "])
+        self.assertEqual(self.dropped, [("agents/pulsar/builder/issue-5", SHA)], "with a lease: not what was pushed there since")
 
     def test_a_head_that_changed_after_the_approval_is_not_merged(self):
         self.approved()
         self.serve(dict(self.data, moved=OTHER))  # a push between the look and the merge
         said = self.merged()[1]
         self.assertIn("did not merge", said)
-        self.assertEqual(self.calls("DELETE /repos"), [])
+        self.assertEqual(self.dropped, [])
         # A push before the look: the new head carries no approval.
         self.approved()
         self.data[f"{R}/pulls/9"] = pull(9, BOT, sha=OTHER)
@@ -1511,11 +1562,46 @@ class Merges(Installed):
         self.approved(pull(9, BOT, base="main"))
         self.assertFalse(self.merged(target="main")[0])
         self.approved()
-        flag = self.pulsar.pause_flag("demo")
+        flag = self.pulsar.pause.flag("demo")
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.touch()
         self.addCleanup(lambda: flag.unlink(missing_ok=True))
         self.assertFalse(self.merged()[0])
+
+    def test_another_default_branch_on_github_stops_everything(self):
+        self.approved()
+        self.serve(dict(self.data, **{R: {"id": 10, "owner": OWNER, "default_branch": self.ROUTINE["target"]}}))
+        done, said = self.merged()
+        self.assertFalse(done)
+        self.assertIn("GitHub's default branch is `agents/pulsar/main` now", said)
+        remote = self.run_dir / "demo.git"
+        self.assertEqual(self.pulsar.moved_default(self.base), "")
+        git(self.checkout, "push", "-q", "origin", "main:trunk")
+        git(remote, "symbolic-ref", "HEAD", "refs/heads/trunk")
+        said = self.pulsar.sync_quietly("demo", "https://github.com/acme/demo.git")
+        self.assertIn("GitHub's default branch is `trunk` now, and this computer works with `main`", said)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.checkout)
+        yes = {"at_terminal": lambda: True, "says_yes": lambda question: "Is that your change?" not in question}
+        with mock.patch.dict(self.pulsar.__dict__, yes), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                self.pulsar.cmd_accept(argparse.Namespace(repo="demo"))
+            self.assertEqual(self.pulsar.default_branch(self.base), "main")
+            self.pulsar.says_yes = lambda question: True
+            with contextlib.suppress(SystemExit):  # the sync after it wants more than this repository has
+                self.pulsar.cmd_accept(argparse.Namespace(repo="demo"))
+        self.assertEqual(self.pulsar.default_branch(self.base), "trunk")
+
+    def test_a_timer_keeps_only_folders_named_from_the_top_that_not_everybody_writes(self):
+        open_ = self.run_dir / "open"
+        open_.mkdir()
+        open_.chmod(0o777)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        (self.run_dir / "bin").mkdir(exist_ok=True)
+        os.chdir(self.run_dir)
+        with mock.patch.dict(os.environ, PATH=f"bin:.::{open_}:/usr/bin", XDG_RUNTIME_DIR=""), mock.patch.object(self.pulsar.tempfile, "gettempdir", lambda: "/nowhere"):
+            self.assertEqual(self.pulsar.unit_path().split(":")[1:], ["/usr/bin"])
 
     def test_every_pass_tries_again_and_records_it(self):
         self.approved()
@@ -1867,7 +1953,7 @@ class Locks(Installed):
                                  f"{R}/branches/main/protection": {"enforce_admins": {"enabled": True}, "required_pull_request_reviews": reviews}})
             return next((line for line in out.splitlines() if "no single person changes main" in line), "")
         self.assertEqual(said(1, required_approving_review_count=0), "")
-        self.assertIn("note  no single person changes main: 2 people can push, and GitHub asks for no approval", said(2, required_approving_review_count=0))
+        self.assertIn("FAIL  no single person changes main: 2 people can push, and GitHub asks for no approval", said(2, required_approving_review_count=0))
         self.assertIn("FAIL  no single person changes main: an approval stays", said(2, required_approving_review_count=1))
         self.assertEqual(said(2, required_approving_review_count=1, dismiss_stale_reviews=True, require_last_push_approval=True), "pass  no single person changes main")
 

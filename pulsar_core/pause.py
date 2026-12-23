@@ -1,0 +1,41 @@
+"""The pause of a repository on this computer: one file, which each start and each write on GitHub looks for.
+
+A person's pause is an empty file. When the runner itself stops a repository because a guarantee is broken, the
+reason is in it, and only a person at a terminal ends such a pause: who has the page's token cannot."""
+from .bridge import core
+
+
+def flag(repo):
+    return core.STATE / "paused" / repo
+
+
+def on(repo):
+    return flag(repo).exists()
+
+
+def why(repo):
+    """The guarantee that is broken, "" for a person's own pause and for none."""
+    try:
+        return flag(repo).read_text(errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def put(repo, reason=""):
+    if reason or not on(repo):  # a person's pause does not hide the runner's
+        core.write_whole(flag(repo), f"{reason}\n" if reason else "")
+
+
+def lift(repo):
+    flag(repo).unlink(missing_ok=True)
+
+
+def known(name=""):
+    """The repository that a person means: its short name here or `owner/name`, in any case of the letters. With no
+    name it is that of the present folder. A name that is not known stops the command: nothing would be paused."""
+    repos = sorted({routine["repo"] for routine in core.all_routines()})
+    asked = (name or core.repo_here()).lower()
+    found = [repo for repo in repos if asked in (repo.lower(), core.owner_of(repo).lower())]
+    if len(found) != 1:
+        core.die(f"no repository `{asked}` on this computer, so nothing changed. " + (f"There is: {', '.join(repos)}" if repos else "There is none yet"))
+    return found[0]

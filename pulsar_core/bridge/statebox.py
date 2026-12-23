@@ -41,6 +41,11 @@ def page_setup():
         return {}
 
 
+def damaged():
+    """Whether there is a file of the page's setup that says nothing: that is not the same as no page."""
+    return setup_file().exists() and not page_setup()
+
+
 def page_on(repo):
     return repo in page_setup().get("repos", [])
 

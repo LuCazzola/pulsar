@@ -4,6 +4,7 @@ Everybody who can merge changes those files, and a run reads them from the defau
 to them in `pulsar setup`. So each computer keeps what was accepted, and nothing starts on other settings,
 with one exception: GitHub's own record says that the account of this computer's `gh` login pushed or
 merged each change of them since. That is the person's yes, and a line tells what changed."""
+import contextlib
 import hashlib
 import json
 import os
@@ -15,8 +16,9 @@ from pathlib import Path
 from .bridge import core, load, trouble
 from .bridge.plain import line_of
 
-SECTIONS = ("environment", "checks", "sandbox", "trust", "identity", "protect")
+SECTIONS = ("environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review")
 AGENTS = ".skills/pulsar/agents/"
+CONSTELLATIONS = ".skills/pulsar/constellations/"
 CONFIG = ".skills/pulsar/config.toml"
 GUARD = ".skills/pulsar/hooks/guard.py"
 NOTE_DAYS = 3  # how long the page shows what this computer took
@@ -104,6 +106,10 @@ def binding(folder, ref):
             raise Unknown(f"{other} and {path} are one agent to pulsar: rename one of them")
         meta["can"] = meta.get("can") or "code"  # as a sync reads it: an agent without the line writes code
         out.update({f"agent {name}: {key}": meta[key] for key in ("name", "can", "harness") if meta.get(key)})
+    for path in filter(lambda p: p.endswith(".toml"), git(folder, "ls-tree", "--name-only", "-z", ref, CONSTELLATIONS).stdout.split("\0")):
+        with contextlib.suppress(ValueError):  # a file that is no TOML starts nothing
+            spec = tomllib.loads(show(folder, ref, path) or "")
+            out.update({f"constellation {Path(path).stem}: {key}": str(spec[key]) for key in ("runs", "max_rounds") if key in spec})  # how often this computer pays
     out.update({f"the file {path}": mark(text) for path in files() if (text := show(folder, ref, path)) is not None})
     out.update({f"the folder {path}": found for path in folders() if (found := hash_at(folder, ref, path))})
     return out | started(folder, ref)
@@ -272,4 +278,9 @@ def shown(repo, base):
             lines += ["", *git(base, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U1", before["commit"], head, "--", *dict.fromkeys(paths)).stdout.splitlines()]
         elif paths:
             lines += texts(base, head, list(dict.fromkeys(paths)))
-    return head, now, ["".join(c if c.isprintable() or c == "\t" else "?" for c in line) for line in lines]
+    return head, now, [clean(line) for line in lines]
+
+
+def clean(line):
+    """One line of a text that somebody else wrote, for a terminal: no sign in it moves the cursor or hides a line."""
+    return "".join(c if c.isprintable() or c == "\t" else "?" for c in line)

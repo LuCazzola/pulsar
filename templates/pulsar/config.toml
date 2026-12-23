@@ -101,7 +101,8 @@ owner_branches = []
 # Stops new sessions once reached; a session that runs is never cut for it. The amounts are
 # what Claude Code reports for each session: on a subscription, the price the same use would
 # have by the token, so read them as a measure of usage. Empty or 0 means no limit.
-# daily_usd = 60     # all the repository's agent sessions since midnight
+# A session that was killed tells no cost. It counts at the highest cost of its agent in 14 days.
+# daily_usd = 60     # all the repository's agent sessions and interviews since midnight
 # run_usd = 25       # one run of a constellation
 
 [limits]

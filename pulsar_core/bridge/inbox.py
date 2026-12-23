@@ -10,6 +10,7 @@ import io
 import json
 import re
 
+from .. import pause
 from . import about, core, folder, load, save, state, talks, utc
 from . import ask as asks
 from .plain import line_of
@@ -208,11 +209,13 @@ class Actions:
         return routine
 
     def pause(self, _):
-        core.cmd_pause(argparse.Namespace(command="pause", repo=self.repo))
+        pause.put(self.repo)
         return "Paused. A session that runs now ends its work."
 
     def resume(self, _):
-        core.cmd_pause(argparse.Namespace(command="resume", repo=self.repo))
+        if pause.why(self.repo):  # who has the page's token is not known to be the person
+            raise No(f"Pulsar itself stopped here: {pause.why(self.repo)}")
+        pause.lift(self.repo)
         return "Resumed."
 
     def set(self, given):
@@ -259,7 +262,7 @@ class Actions:
 
     def startable(self, given):
         routine = self.constellation(given["constellation"])
-        if core.pause_flag(self.repo).exists():
+        if pause.on(self.repo):
             raise No("Pulsar is paused here. Resume it first.")
         if core.active_now(routine):
             raise No(f"{given['constellation']} runs already.")
@@ -350,7 +353,7 @@ class Actions:
     def planner_soon(self):
         """The planner takes the person's words, when `page.planner_soon` can start it."""
         save(folder(self.repo) / "planner.json", {"since": dt.datetime.now().timestamp()})
-        return "The planner takes it when you resume pulsar." if core.pause_flag(self.repo).exists() else "The planner takes it in a few minutes."
+        return "The planner takes it when you resume pulsar." if pause.on(self.repo) else "The planner takes it in a few minutes."
 
     def merge(self, n, value):
         """A no is kept until there is new work. A yes is never taken from the page: what reaches the

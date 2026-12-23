@@ -5,7 +5,7 @@ import tomllib
 from pathlib import Path
 
 from . import about, core, folder, iso, load, report, save, show, trouble
-from .. import locks
+from .. import locks, pause
 from .ask import waiting_ask
 from .plain import LINE_CHARS, cut, line_of, words_of
 
@@ -76,7 +76,7 @@ def merge_ask(base, listed, declined, policy):
     sha, main = pull["head"]["sha"], pull["base"]["ref"]
     if pull.get("mergeable") is False or declined.get(str(pull["number"])) == sha:
         return None
-    review, checks = core.review_of(base, sha)
+    review, checks = core.review_of(base, sha, policy)
     if checks in ("failure", "pending") or checks == "none" and config_at(base).get("ci", {}).get("runs_checks"):
         return None  # with `runs_checks`, a commit without a check is one that GitHub did not come to yet
     inside = {commit["sha"] for commit in core.gh_all(base, f"{path}/commits")}
@@ -263,7 +263,7 @@ def build(repo, full, github, talks, bare=False):
     equal states compare equal. `bare`: without the constellations, when their files do not fit together."""
     here = locks.this_computer()
     routines, media = [] if bare else core.all_routines(repo), show.index(repo)
-    return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
+    return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": pause.on(repo),
             "computers": [{"id": here["id"], "name": here["name"], "serves": True}], "troubles": trouble.shown(repo, routines),
             "available": available(repo), "asks": [dict(a, media=show.medium(media, a["media"])) for a in github["asks"]],
             "constellations": constellations_of(repo, routines, dict(github, tasks=[t for t in github["tasks"] if t.get("by", "") in ("", here["name"])])), "crew": crew(routines), "removed": [] if bare else core.constellations_removed(repo),

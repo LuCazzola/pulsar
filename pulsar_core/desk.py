@@ -13,12 +13,14 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import uuid
 from pathlib import Path
 
+from . import pause
 from .bridge import core, load, trouble
 from .bridge.plain import cut
 
@@ -297,7 +299,10 @@ class Desk:
             for name in sorted(set(self.names()) - self.seen):
                 self.seen.add(name)
                 ok, text = self.answer(name)
-                core.write_whole(self.answers / f"{name}.json", json.dumps({"ok": ok, "text": text}))
+                try:
+                    core.write_whole(self.answers / f"{name}.json", json.dumps({"ok": ok, "text": text}))
+                except (OSError, ValueError) as error:  # a full disk ends no later request, nor the locks' signs
+                    print(f"{self.routine['id']}: an answer could not be written: {core.first_line(error)}", file=sys.stderr)
 
     def answer(self, name):
         """(done, one text) of a request. Whatever goes wrong is an answer: a doubt does nothing."""
@@ -305,7 +310,7 @@ class Desk:
             given = json.loads(core.plain_file(self.work, f"{core.SCRATCH}/{ASKS}/{name}.json", 1_000_000) or b"")
             act = {"push": self.push, "pull": self.pull, "verdict": self.verdict, "merge": self.merge, "drop": self.drop,
                    "comment": self.comment, "take": self.take, "held": self.held, "log": self.log}[given["do"]]
-            if core.pause_flag(self.routine["repo"]).exists():
+            if pause.on(self.routine["repo"]):
                 raise No("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end")
             base = core.base_clone(self.routine["repo"], self.routine["url"])
             with Hands(self.routine) as hands:
@@ -376,6 +381,16 @@ class Desk:
         rules = core.guard_lists(core.read_at_default(base, ".skills/pulsar/hooks/guard.py") or "", self.config)
         rules += [f for a in core.connectors.AGENTS.values() for f in a.started_files]
         return changed, sorted(f for f in changed if any(core.path_matches(f, r) for r in rules))
+
+    def not_ours(self, folder, sha):
+        """The first new commit that names another address than the agents' app, or "". A commit of somebody else that
+        a rebase or a cherry-pick made again keeps its author and the time, so it is on GitHub too."""
+        def named(*which):
+            return [line.split("\0") for line in git(folder, "log", "--format=%h%x00%ce%x00%ae%x00%at", *which).splitlines()]
+        ours = core.app_identity(self.routine["repo"])["email"]
+        odd = [commit for commit in named(sha, "--not", "--remotes=origin") if commit[1:3] != [ours, ours]]
+        there = {tuple(commit[2:]) for commit in named("--remotes=origin")} if odd else set()
+        return next((commit[0] for commit in odd if commit[1] != ours or tuple(commit[2:]) not in there), "")
 
     # -- the requests
 
@@ -460,6 +475,9 @@ class Desk:
                     raise No("the commits that arrived are not the one that was named")
             elif git(folder, "cat-file", "-t", sha, check=False).stdout.strip() != "commit":
                 raise No("GitHub does not have this commit. Run `git fetch origin`, then try again")
+            if name := self.not_ours(folder, sha):
+                raise No(f"commit {name} names somebody else as who made it. Commit with the name and the address that the session has: "
+                         "`git rebase --exec 'git commit --amend --no-edit --reset-author' <the commit before it>`")
             if tip(folder, branch) != was:
                 raise No(f"`{branch}` exists already: another session has this task. Take the next one" if not was else
                          f"`{branch}` changed on GitHub since you read it. Run `git fetch origin`, and bring its commits into yours")
@@ -549,7 +567,7 @@ class Desk:
             for other in ours(hands.api(f"/commits/{sha}/pulls"), base):
                 if other.get("state") == "open" and other["head"]["sha"] == sha:
                     guard.own_pull(other, "posting its status")
-        rules = core.merge_rules(self.routine, base, hands.api, hands.every)
+        rules = core.merge_rules(self.routine, base, hands)
         agents = core.pull_kind(pull, rules["policy"]) == "agent"
         if given["approve"]:
             checks = core.checks_of(hands.api, sha)
@@ -579,7 +597,7 @@ class Desk:
         self.role("review")
         self.decided("merge", given)
         self.reviewed(given, hands, "merging it")
-        state, line = core.merge_one(core.merge_rules(self.routine, base, hands.api, hands.every), given["number"])
+        state, line = core.merge_one(core.merge_rules(self.routine, base, hands), given["number"])
         if state != "merged":
             raise No(line or f"#{given['number']} is not merged: its last commit has no approval of the reviewer (`pulsar verdict` gives it), or the human merges it")
         return line
@@ -646,7 +664,7 @@ def delete_branch(hands, base, branch, sha):
 
 def sweep(routine):
     """After a pass: delete each work branch whose pull request ended. No session has to remember it."""
-    if not core.github_name(routine["url"])[0] or core.pause_flag(routine["repo"]).exists():
+    if not core.github_name(routine["url"])[0] or pause.on(routine["repo"]):
         return []
     from . import locks
     lines = []
@@ -672,46 +690,10 @@ def sweep(routine):
 
 # --- the default branch, after the fact ----------------------------------------------------------
 
-def broke_in(routine):
-    """(what is broken, why it is not known): a sentence when the agents' app or another program changed the
-    default branch since the last look, else "", and a sentence when GitHub gave no answer, else "". GitHub's
-    own record says who pushed or merged; a commit's author line proves nothing."""
-    repo, url = routine["repo"], routine["url"]
-    owner, name = core.github_name(url)
-    if not owner:
-        return "", ""
-    note = core.STATE / "watch" / f"{repo}.json"
-    try:
-        base = core.base_clone(repo, url)
-        branch, app = core.default_branch(base), core.app_identity(repo)["login"].lower()
-        def program(entry):
-            """A bot. The login of a workflow is one, and an agent's branch can start a workflow."""
-            who = entry.get("actor") or {}
-            login = str(who.get("login") or "").lower()
-            return who.get("type") == "Bot" or login.endswith("[bot]") or login == app
-        known = json.loads(note.read_text()) if note.exists() else {}
-        new = []
-        for page in range(1, 11):
-            got = core.gh(base, f"repos/{owner}/{name}/activity?ref=refs/heads/{branch}&per_page=100&page={page}") or []
-            new += got
-            if len(got) < 100 or not known or any(entry["id"] <= known["id"] for entry in got):
-                break
-        core.write_whole(note, json.dumps({"id": max([entry["id"] for entry in new], default=known.get("id", 0))}))
-    except (core.AppError, *FAULTS) as error:
-        return "", f"it is not known who changed the default branch: {core.first_line(error)[:160]}"
-    if not known:  # the first look only learns where it stands
-        return "", ""
-    found = next((e for e in new if e["id"] > known["id"] and program(e)), None)
-    who = found and str((found.get("actor") or {}).get("login") or "")
-    who = "the agents' app" if found and who.lower() == app else f"the program {cut(who, 60)}" if found else ""
-    return (f"{who} changed `{branch}` itself ({found.get('activity_type', 'push')}, commit {str(found.get('after'))[:10]}, {found.get('timestamp', '')}). "
-            "Only people may do that. Pulsar is paused. Look at the commit, then run `pulsar resume`") if found else "", ""
-
-
 def open_to_workflows(repo, base):
     """Why no agent may start, or "": GitHub gives each workflow a login that writes code, nothing protects the
     default branch, and the agents' work starts workflows. An answer that does not come stops nothing here:
-    `broke_in` looks afterwards."""
+    `watch.look` looks afterwards."""
     owner, name = core.github_name(core.git_try(base, "remote", "get-url", "origin").stdout.strip())
     try:
         branch = core.default_branch(base)

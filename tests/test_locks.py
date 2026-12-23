@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as B  # noqa: E402
 import test_desk as D  # noqa: E402
-from test_trust import BOT, OWNER, R, RUNNER, SHA, git, issue, pull  # noqa: E402
+from test_trust import BOT, MAIL, OWNER, R, RUNNER, SHA, git, issue, pull  # noqa: E402
 
 BUILDER, REVIEWER = [{"id": f"demo-{a}", "agent": a, "can": c, "repo": "demo", "url": D.URL, "target": D.MAIN} for a, c in (("builder", "code"), ("reviewer", "review"))]
 RACE = """
@@ -301,7 +301,7 @@ class Older(Two):
         self.assertTrue(new)
 
 
-class Runs(B.Bridge):
+class Sessions(B.Bridge):
     """Whole sessions of the runner, with a stand-in for the coding agent."""
 
     def setUp(self):
@@ -326,6 +326,8 @@ class Runs(B.Bridge):
         listed = subprocess.run(["git", "ls-remote", D.URL, "refs/pulsar/*"], capture_output=True, text=True, env=self.env).stdout
         return [line.split("\t")[1].removeprefix("refs/pulsar/locks/") for line in listed.splitlines()]
 
+
+class Runs(Sessions):
     other = Two.on
 
     def test_one_planning_round_at_a_time(self):
@@ -345,7 +347,7 @@ class Runs(B.Bridge):
 
     def test_a_cut_session_keeps_its_task_and_leaves_it_when_another_took_over(self):
         work = f"""
-for line in ("git config user.name t", "git config user.email t@e", "git switch -q -c {D.MINE} origin/{D.MAIN}", "{sys.executable} {RUNNER} push"):
+for line in ("git config user.name t", "git config user.email {MAIL}", "git switch -q -c {D.MINE} origin/{D.MAIN}", "{sys.executable} {RUNNER} push"):
     done = subprocess.run(line.split(), capture_output=True, text=True)
     assert not done.returncode, done.stderr
 """

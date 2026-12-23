@@ -224,7 +224,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/graphql" and "RENAMED_TITLE_EVENT" in str(data):  # {issue: {"text": user, "title": user}}, for each that was changed
             def one(i):
                 hands = known.get("writers", {}).get(i, {})
-                return {"id": i, "lastEditedAt": "x" if "text" in hands else None, "editor": hands.get("text"),
+                return {"id": i, "lastEditedAt": "x" if "text" in hands else None, "editor": hands.get("text"), "userContentEdits": hands.get("edits"),
                         "timelineItems": {"nodes": [{"actor": hands["title"]}] if "title" in hands else []}}
             return self.answer(200, {"data": {"nodes": [one(i) for i in data["variables"]["ids"]]}})
         if path == "/graphql" and "editors" in known:  # {comment: login}, for each comment that was changed
@@ -252,6 +252,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(403, {"message": "Resource not accessible by integration"})
         if known and auth and self.command == "GET" and re.search(r"/(pulls|statuses|activity)$", plain):  # none that a test named
             return self.answer(200, [])
+        lists = re.search(r"/commits/[^/]+/(status|check-runs)$", plain)
+        if known and auth and self.command == "GET" and lists:
+            return self.answer(200, {"statuses": []} if lists[1] == "status" else {"check_runs": []})
         if path.startswith("/repos/") and auth.startswith("ghs-"):
             return self.answer(200, {"full_name": path.removeprefix("/repos/")})
         return self.answer(404, {"message": "Not Found"})

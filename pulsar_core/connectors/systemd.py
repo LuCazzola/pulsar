@@ -82,13 +82,15 @@ class Systemd(Timer):
         return done.stdout.strip() if done and done.returncode == 0 else ""
 
     def start_detached(self, name, command, env):
+        """systemd puts its own variables in the place of `$NAME`, and a word can come from a title on GitHub."""
         command = [str(part) for part in command]
         if not self.live:
             subprocess.Popen(command, env={**os.environ, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
             return
         done = subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit=pulsar-{name}",
-                               *(f"--setenv={key}={value}" for key, value in env.items()), *command], capture_output=True, text=True)
+                               *(f"--setenv={key}={value}" for key, value in env.items()),
+                               *(part.replace("$", "$$") for part in command)], capture_output=True, text=True)
         if done.returncode != 0:
             raise ConnectorError(f"systemd did not start {name}: {done.stderr.strip()}")
 

@@ -299,7 +299,7 @@ class TwoRepositories(Steady):
         given = {"v": 1, "id": name, "made": T.dt.datetime.now(T.dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": "pause"}
         self.put(f"{self.place('other')}/requests/{name}.json", json.dumps(given))
         self.look()
-        self.addCleanup(self.pulsar.pause_flag("other").unlink, True)
+        self.addCleanup(self.pulsar.pause.flag("other").unlink, True)
         self.assertEqual((self.of("acme/other")["paused"], self.state()["paused"]), (True, False))
         self.assertEqual(([r["id"] for r in self.of("acme/other")["results"]], self.state()["results"]), ([name], []))
 
@@ -363,8 +363,8 @@ class Computers(Steady):
             made = commit(box, *args)
             self.statebox.StateBox.commit = commit
             self.on("a")
-            self.pulsar.pause_flag("demo").parent.mkdir(exist_ok=True)
-            self.pulsar.pause_flag("demo").touch()
+            self.pulsar.pause.flag("demo").parent.mkdir(exist_ok=True)
+            self.pulsar.pause.flag("demo").touch()
             self.look(force=True)
             self.on("b")
             return made
