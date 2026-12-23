@@ -118,7 +118,7 @@ def complete():
     # No connector is here yet to ask, so this looks where any coding agent keeps its plugins.
     homes = [Path(value) for key, value in os.environ.items() if key.endswith("_CONFIG_DIR") and value]
     for home in [*homes, *sorted(p for p in Path.home().glob(".*") if (p / "plugins/cache").is_dir())]:
-        for copy in sorted(home.glob("plugins/cache/*/pulsar/*/bin/pulsar")):
+        for copy in sorted(home.glob("plugins/cache/lucazzola/pulsar/*/bin/pulsar")):
             if (copy.parents[1] / "pulsar_core/package.py").is_file() and copy.read_bytes() == me.read_bytes():
                 sys.path.insert(0, str(copy.resolve().parents[1]))
                 from pulsar_core import package
@@ -578,7 +578,7 @@ def unvouched(base, target, head):
             made = git_try(base, "merge-tree", "--write-tree", ours, brought[0])
             if made.returncode == 0 and made.stdout.strip() == git_try(base, "rev-parse", f"{sha}^{{tree}}").stdout.strip():
                 continue
-        by = pulls.get(sha)
+        by = None if brought else pulls.get(sha)  # `merge_one` squashes: a merge commit holds more than was reviewed
         if sha not in pushed and not (by and pull_kind(by, policy) == "agent" and reviewed(every, by["head"]["sha"], policy)):
             return f"the reviewer did not approve commit {sha[:7]}"
     return ""
@@ -4328,15 +4328,21 @@ def cmd_waiting(args):
               "`pulsar review <pr>` reviews one now, `pulsar resume` starts the agents again")
 
 
+def from_top(path, place):
+    """Whether a changed file touches `place`: it is that file or folder, it is in it, or it stands where
+    a folder above it was, as a link does. Without the case, because some disks do not tell it apart."""
+    path, place = path.casefold(), place.casefold().rstrip("/")
+    return path == place or path.startswith(place + "/") or place.startswith(path + "/")
+
+
 def path_matches(path, pattern):
     """As in the guard: a name with no `/` is that file at any depth; a single name ending in
     `/` is that folder at any depth; anything else is one path, or one folder, from the top."""
-    parts = path.split("/")
     if "/" not in pattern:
-        return parts[-1] == pattern
+        return path.casefold().split("/")[-1] == pattern.casefold()
     if pattern.endswith("/") and "/" not in pattern[:-1]:
-        return pattern[:-1] in parts[:-1]
-    return path == pattern or (pattern.endswith("/") and path.startswith(pattern))
+        return pattern[:-1].casefold() in path.casefold().split("/")
+    return from_top(path, pattern)
 
 
 def merge_policy(base):

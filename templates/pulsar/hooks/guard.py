@@ -79,15 +79,21 @@ READ_METHOD = re.compile(r"(?:-X|--method)[\s=]*GET\b", re.I)
 FIELD_FLAG = re.compile(r"(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:\s|=)")
 
 
+def from_top(path, place):
+    """Whether a changed file touches `place`: it is that file or folder, it is in it, or it stands where
+    a folder above it was, as a link does. Without the case, because some disks do not tell it apart."""
+    path, place = path.casefold(), place.casefold().rstrip("/")
+    return path == place or path.startswith(place + "/") or place.startswith(path + "/")
+
+
 def matches(path, pattern):
     """A name with no `/` is that file at any depth; a single name ending in `/` is that
     folder at any depth; anything else is one path, or one folder, from the top."""
-    parts = path.split("/")
     if "/" not in pattern:
-        return parts[-1] == pattern
+        return path.casefold().split("/")[-1] == pattern.casefold()
     if pattern.endswith("/") and "/" not in pattern[:-1]:
-        return pattern[:-1] in parts[:-1]
-    return path == pattern or (pattern.endswith("/") and path.startswith(pattern))
+        return pattern[:-1].casefold() in path.casefold().split("/")
+    return from_top(path, pattern)
 
 
 def project_config(root):
@@ -447,7 +453,7 @@ def approves(command):
 
 def is_protected(root, rel_path, agent=True):
     rel_path = rel_path.replace(os.sep, "/")
-    own = any(rel_path == p or (p.endswith("/") and rel_path.startswith(p)) for p in PROTECTED + (SIBLINGS if agent else ()))
+    own = any(from_top(rel_path, p) for p in PROTECTED + (SIBLINGS if agent else ()))
     return own or any(matches(rel_path, p) for p in project_paths(root))
 
 
@@ -526,7 +532,7 @@ def check_edit(root, tool_input, can):
     rel = os.path.relpath(os.path.realpath(os.path.join(root, path)), os.path.realpath(root))
     if not can:  # a person's session: only pulsar's own files, which decide what the agents do
         rel = rel.replace(os.sep, "/")
-        if any(rel == p or (p.endswith("/") and rel.startswith(p)) for p in PROTECTED):
+        if any(from_top(rel, p) for p in PROTECTED):
             block(f"{rel} is one of pulsar's own files: it decides what the agents do.")
         return
     if rel == ".." or rel.startswith(".." + os.sep):

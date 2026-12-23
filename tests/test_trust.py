@@ -1074,6 +1074,24 @@ class Collected(Installed):
         changed = self.commit("b.py", "not the owner's")
         self.assertEqual(self.posted(), (0, f"the reviewer did not approve commit {changed[:7]}"))
 
+    def test_a_merge_commit_of_a_reviewed_pull_request_stops_it(self):
+        """The runner squashes. A merge commit can hold text that no parent has, and no reviewer saw."""
+        git(self.checkout, "switch", "-q", "-c", "side", "main")
+        self.commit("c.py", "reviewed")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        git(self.checkout, "merge", "-q", "--no-commit", "--no-ff", "side")
+        merged = self.commit("d.py", "nobody saw this")
+        self.assertEqual(len(self.head("HEAD^@").split()), 2)
+        self.assertEqual(self.posted(merged=[self.first, merged]), (0, f"the reviewer did not approve commit {merged[:7]}"))
+
+    def test_a_link_or_another_case_in_place_of_a_protected_folder_counts(self):
+        matches = self.pulsar.path_matches
+        for path, rule in (("deploy", "deploy/"), ("a/deploy", "deploy/"), ("Deploy/x", "deploy/"), ("docs/tools", "docs/tools/"), ("docs", "docs/tools/"),
+                           ("Docs/Tools/x", "docs/tools/"), (".CLAUDE/settings.json", ".claude/settings.json"), (".claude", ".claude/settings.json"), ("goals.md", "GOALS.md")):
+            self.assertTrue(matches(path, rule), (path, rule))
+        for path, rule in (("deployer/x", "deploy/"), ("docs/toolset/x", "docs/tools/"), ("doc", "docs/tools/"), ("docs/pages/x", "docs/tools/"), ("MY-GOALS.md", "GOALS.md")):
+            self.assertFalse(matches(path, rule), (path, rule))
+
     def test_a_merge_of_another_branch_stops_it(self):
         git(self.checkout, "switch", "-q", "-c", "side", "main")
         side = self.commit("c.py", "nobody saw this")

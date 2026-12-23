@@ -62,6 +62,9 @@ expect 0 "an agent may use the temp folder" "$(edit_event "$(python3 -c 'import 
 for f in .claude/hooks/x.py .claude/skills/x/SKILL.md .claude/agents/x.md .claude/settings.local.json .mcp.json; do
   expect 2 "an agent does not edit $f" "$(edit_event "$f")" PULSAR_CAN=code
 done
+for f in .claude docs/parallax/tools docs/parallax .githooks .github .GitHub/workflows/x.yml .Claude/settings.json .skills/Pulsar/RULES.md; do
+  expect 2 "a file or a link in place of a protected folder, or another case: $f" "$(edit_event "$f")" PULSAR_CAN=code
+done
 expect 0 "a person edits their own skills" "$(edit_event ".claude/skills/x/SKILL.md")"
 expect 0 "a person edits outside the working copy" "$(edit_event "$HOME/.claude/settings.json")"
 expect 2 "reviewer cannot push"           "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=review
