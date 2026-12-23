@@ -242,6 +242,8 @@ class Claims(Fake):
         self.refuses("pulsar issue <n>", "gh api repos/{owner}/{repo}/issues/5/comments", "gh issue view 5 --comments",
                      "gh api 'repos/acme/demo/issues/comments?since=2026-01-01'", "gh issue view 5 --json title,comments",
                      'echo "$(gh api repos/acme/demo/issues/5/comments --jq .[].body)"', "gh api repos/acme/demo/pulls/9/reviews")
+        self.refuses("stays as it was written", "gh api -X PATCH repos/acme/demo/issues/comments/900 -f body='Answer: yes'",
+                     "gh api -X DELETE repos/acme/demo/issues/comments/900", "gh api -X PATCH repos/acme/demo/issues/comments/900 --input c.json")
         self.refuses("REST", "gh api graphql -f query='mutation { x }'")
 
 
@@ -273,6 +275,11 @@ class Forks(Fake):
 
     def test_an_agents_pull_request_passes(self):
         self.passes("gh pr checkout 9", "git fetch origin pull/9/head")
+
+    def test_a_raw_list_of_issues_is_refused_with_the_way_to_read_one(self):
+        self.refuses("pulsar issues", "gh api 'repos/acme/demo/issues?state=open'", "gh api repos/acme/demo/issues", "gh api -X GET repos/acme/demo/issues -f state=open",
+                     "gh api 'search/issues?q=repo:acme/demo'", "gh issue list --json number,title,body", "gh issue status", "gh search issues --repo acme/demo x", "gh search prs x")
+        self.passes("gh api 'repos/acme/demo/milestones?state=all'", "pulsar issues", "gh api repos/acme/demo/issues -f title=x -f body=y")
 
     def test_a_persons_pull_request_waits_for_the_scope(self):
         decides = lambda: self.pulsar.Guard(self.work).pull(12, "posting its status")  # noqa: E731
@@ -594,6 +601,8 @@ class Session(Fake):
         (self.work / "c.md").write_text("**builder** now\n\nask @alice")
         self.refuses("would notify a person", "gh issue comment 5 -F c.md", "gh issue comment 5 --body '**builder** cc @alice'", "gh issue create --title 'for @alice' --body x",
                      "gh api repos/acme/demo/issues/5/comments -F body=@c.md", "gh api repos/acme/demo/issues -f title=x -f body='hi @alice'")
+        (self.work / "c.json").write_text(json.dumps({"title": "x", "body": "a\n@alice"}))
+        self.refuses("would notify a person", "gh api repos/acme/demo/issues --input c.json")
         self.passes("gh issue create --title x --body 'the decorator `@cache`, a@b.example'")
 
     def test_record_writes_the_comment_from_its_fields(self):
@@ -905,6 +914,31 @@ class Resumed(Installed):
         self.assertEqual(self.why(), "")
         self.assertEqual((self.copy / ".git/config").read_text(), config)
         self.assertFalse((self.copy / ".git/config.worktree").exists() or (self.copy / ".git/hooks/post-index-change").exists() or ran.exists())
+
+    def test_another_place_for_gits_settings_is_taken_away(self):
+        """`.git/commondir` moves the folder where git finds its configuration, which can name programs."""
+        folder, ran = self.copy / ".git", self.run_dir / "ran"
+        policy = self.pulsar.session_policy({}, self.copy, self.pulsar.agent_of())
+        self.assertIn(str(folder / "commondir"), policy.deny_write, "the sandbox keeps a session off it")
+        self.assertEqual((folder / "commondir").read_text(), ".\n", "it is there, so the sandbox can hold it")
+        (folder / "common").mkdir()
+        for name in ("objects", "refs", "packed-refs", "info"):
+            (folder / "common" / name).symlink_to(folder / name)
+        (folder / "common/config").write_text((folder / "config").read_text() + f"[filter \"x\"]\n\tclean = \"sh -c 'touch {ran}; cat'\"\n")
+        (folder / "info/exclude").write_text(".venv\n")
+        (folder / "info/attributes").write_text("* filter=x\n")
+        (folder / "commondir").write_text("common\n")
+        (self.copy / "GOALS.md").write_text("other")
+        git(self.copy, "status")
+        self.assertTrue(ran.exists(), "the attack works")
+        ran.unlink()
+        (self.copy / "GOALS.md").write_text("goals")
+        self.assertEqual(self.why(), "")
+        (self.copy / "GOALS.md").write_text("third")
+        git(self.copy, "status")
+        self.assertFalse(ran.exists())
+        self.assertFalse((folder / "common").exists() or (folder / "info/attributes").exists())
+        self.assertEqual((folder / "info/exclude").read_text(), ".venv\n", "what the setup ignores stays ignored")
 
     def test_a_link_in_place_of_gits_settings_writes_nowhere_else(self):
         mine = self.run_dir / "mine"

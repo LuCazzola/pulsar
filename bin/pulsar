@@ -1187,6 +1187,7 @@ HOW_TO_OPEN = ("a pull request is opened, and given a new text, with `pulsar pul
                "It goes into your target branch")
 HOW_TO_DECIDE = ("a pull request is decided with `pulsar verdict <n> --approve --text <file>` or `--send-back`: it comments, posts the status and merges. "
                  "`pulsar merge <n>` merges one that is approved already")
+HOW_TO_LIST = "a list from GitHub has titles that anybody can write. `pulsar issues` and `pulsar pulls` list what the agents may read"
 HOW_TO_BRING_IN = "bring the target branch in here: `git fetch origin`, `git merge origin/<target>`, then `pulsar push`"
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
@@ -1445,6 +1446,8 @@ class Guard:
             raise Refused("agent sessions use GitHub's REST calls, which the rules can read: `gh api repos/...`, not `gh api graphql`")
         tail = re.sub(r"^repos/[^/]+/[^/]+/", "", path)
         if method == "GET":
+            if re.match(r"issues/?(\?|$)|search/", tail):
+                raise Refused(HOW_TO_LIST)
             if re.match(r"(issues|pulls)/([^/?]+/)?comments\b|pulls/[^/?]+/reviews\b", tail):
                 raise Refused("comments can be anybody's text. Read them with `pulsar issue <n>`, for an issue or a pull request: "
                               "it checks each author with GitHub and says whether the human answered")
@@ -1457,7 +1460,15 @@ class Guard:
             if any(label in value for label in self.queue_labels((HUMAN_STATE,)) for key, value in fields if key.startswith("labels")) \
                     or any(f'"{label}"' in text for label in self.queue_labels((HUMAN_STATE,))):
                 raise Refused(HOW_TO_ASK)
-        self.no_mention([self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k in ("body", "title")])
+        if re.match(r"issues/comments/", tail):
+            raise Refused("a comment stays as it was written, also one of the owner. Write a new one with `pulsar record <n>`")
+        try:
+            sent = json.loads(self.text(given, cwd)) if given else {}
+        except ValueError:
+            sent = {}
+        sent = sent if isinstance(sent, dict) else {}
+        self.no_mention([self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k in ("body", "title")]
+                        + [str(sent[k]) for k in ("body", "title") if k in sent])
         if re.match(r"issues\b", tail):
             given_labels = {v for k, v in fields if k.startswith("labels")} | ({urllib.parse.unquote(tail.split("/labels/", 1)[1].split("?")[0])} if "/labels/" in tail else set())
             self.by_script(given_labels)
@@ -1475,12 +1486,7 @@ class Guard:
                 self.task(issue.group(1), True)
         if re.match(r"issues/[^/?]+/comments(\?|$)", tail) and method == "POST":
             bodies = [self.text(v[1:], cwd) if v.startswith("@") else v for k, v in fields if k == "body"]
-            if given:
-                try:
-                    bodies.append(json.loads(self.text(given, cwd))["body"])
-                except (ValueError, KeyError, TypeError):
-                    bodies.append("")
-            self.comment_body(bodies)
+            self.comment_body(bodies + ([str(sent.get("body", ""))] if given else []))
 
     def gh_verbs(self, words, cwd):
         for noun, verb in (("issue", "comment"), ("pr", "comment"), ("issue", "create"), ("issue", "edit")):
@@ -1490,6 +1496,8 @@ class Guard:
                 self.no_mention(texts + option(rest, "-t", "--title"))
                 if verb == "comment":
                     self.comment_body(texts)
+        if any(gh_words(words, *listed) is not None for listed in (("issue", "list"), ("issue", "status"), ("search", "issues"), ("search", "prs"))):
+            raise Refused(HOW_TO_LIST)
         for noun in ("issue", "pr"):
             view = gh_words(words, noun, "view")
             if view is not None:
@@ -2088,6 +2096,7 @@ def guarded_state(work, names):
 def note_start(work, config, agent):
     """Write down, beside the working copy, what no session may change in it. A cut session is taken
     up again only when that is still so."""
+    hold_git(work)
     names = list(dict.fromkeys(guarded_names(work, config) + list(agent.started_files)))
     shutil.copyfile(work / ".git/config", work.parent / "git-config")
     shutil.rmtree(work.parent / "git-hooks", ignore_errors=True)
@@ -2096,6 +2105,18 @@ def note_start(work, config, agent):
     (work.parent / "guarded.json").write_text(json.dumps(
         {"names": names, "state": guarded_state(work, names),
          "start": session_git(work, "rev-parse", "HEAD").stdout.strip()}))
+
+
+# What stays of a cut session's git folder: its work, and nothing that names a program or another folder.
+GIT_KEEPS = {"HEAD", "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "index", "objects", "refs", "packed-refs",
+             "logs", "shallow", "rebase-merge", "rebase-apply"}
+
+
+def hold_git(work):
+    """`.git/commondir` names the folder that git takes its configuration from. The coding agent runs
+    git there outside the sandbox. So the file is always there, it names this very folder, and the
+    sandbox denies a change of it (`session_policy`)."""
+    (work / ".git/commondir").write_text(".\n")
 
 
 def as_left(work, base):
@@ -2121,13 +2142,13 @@ def as_left(work, base):
     if listed.returncode != 0 or any(entry.startswith("160000 ") and os.path.lexists(work / entry.split("\t", 1)[-1] / ".git")
                                      for entry in listed.stdout.split("\0")):
         return "it has another repository on git's list of files"
-    git = work / ".git"
-    for name in ("config", "config.worktree", "hooks"):
-        put = git / name
-        if put.is_symlink() or put.is_file():
-            put.unlink()
-        elif put.is_dir():
-            shutil.rmtree(put)
+    git, ignored = work / ".git", plain_file(work / ".git", "info/exclude") or b""
+    for put in git.iterdir():
+        if put.name not in GIT_KEEPS:
+            shutil.rmtree(put) if put.is_dir() and not put.is_symlink() else put.unlink()
+    (git / "info").mkdir()
+    (git / "info/exclude").write_bytes(ignored)
+    hold_git(work)
     shutil.copyfile(work.parent / "git-config", git / "config")
     if (work.parent / "git-hooks").is_dir():
         shutil.copytree(work.parent / "git-hooks", git / "hooks", symlinks=True)
@@ -2190,7 +2211,7 @@ def session_policy(config, work, agent):
     return connectors.Policy(
         sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=sandbox.get("allow_write", []),
         deny_read=list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths())),
-        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)), deny_write=guarded_paths(work, config),
+        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)), deny_write=guarded_paths(work, config) + [str(work / ".git/commondir")],
         private=[f"{SECRETS}/", f"{STATE}/repos/", "~/.config/gh/", "~/.git-credentials", "~/.ssh/"], guards=session_guards(work, agent))
 
 

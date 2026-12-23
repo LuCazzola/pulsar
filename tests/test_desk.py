@@ -394,6 +394,19 @@ class Pull(Desk):
         self.assertIn("#9 has the new text", self.open())
         self.assertEqual(self.sent(), [])
 
+    def test_a_strangers_fork_with_the_same_branch_name_is_never_taken_for_it(self):
+        self.commit()
+        self.done("push")
+        stranger = pull(77, MALLORY, repo=66, sha=self.at(MINE))
+        self.serve(dict(self.data, **{f"{R}/pulls": [stranger], f"PATCH {R}/pulls/77": {}}))
+        self.assertIn("is open", self.open())
+        self.assertEqual(self.calls(f"PATCH {R}/pulls/77"), [])
+        self.serve(dict(self.data, **{f"{R}/pulls": [dict(stranger, state="closed")]}))
+        self.start(can="plan", agent="planner")
+        self.no("merged nowhere", "drop", MINE)
+        self.assertEqual(self.desk.sweep({"id": "demo-n", "repo": "demo", "url": URL, "target": MAIN}), [])
+        self.assertTrue(self.at(MINE))
+
 
 class Decide(Desk):
     TASK = issue(5, BOT, labels=[{"name": "in-review"}, {"name": "bug"}])
