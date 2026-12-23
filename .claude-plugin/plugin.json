@@ -1,7 +1,7 @@
 {
   "name": "pulsar",
   "description": "Scheduled agents that ship while you sleep, in workflows you design, on your machine.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": {
     "name": "Luca Cazzola"
   },

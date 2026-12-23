@@ -135,7 +135,7 @@ class StateBox:
                 found[path] = blob if mode in ("100644", "100755") and kind == "blob" else ""
         readme = self.read(found["README.md"]).decode(errors="replace") if found.get("README.md") else ""
         odd = [p for p in found if p != "README.md" and not re.fullmatch(r"[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+)", p)]
-        if odd or not readme.startswith(MARK):
+        if odd or (found and not readme.startswith(MARK)):
             raise BoxError(f"{self.full} holds other files than pulsar's ({(odd or ['README.md'])[0][:80]}), so nothing is written: "
                            "give pulsar a repository of its own")
         return found

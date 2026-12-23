@@ -233,6 +233,14 @@ class Out(Bridge):
             self.look()
         self.assertEqual(self.box("rev-list", "--count", "main"), "2")
 
+    def test_a_repository_whose_files_were_all_deleted_is_empty(self):
+        self.put("trial.txt", "x")
+        head = self.box("rev-parse", "main")
+        tree = self.box("hash-object", "-t", "tree", "-w", "/dev/null")
+        self.box("update-ref", "refs/heads/main", self.box("commit-tree", tree, "-p", head, "-m", "remove the trial"))
+        self.look()
+        self.assertIn("state.json", self.box("ls-tree", "-r", "--name-only", "main"))
+
     def test_a_request_between_the_read_and_the_write_survives(self):
         self.look()
         names, private = [], self.statebox.StateBox.private

@@ -2,6 +2,10 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.1 (2026-12-23)
+
+- `pulsar page` accepts a state repository whose files were all deleted. Before, it took the empty repository for somebody else's.
+
 ## 0.3.0 (2026-12-23)
 
 - **Several computers work on one repository together**, and none takes what another has.
