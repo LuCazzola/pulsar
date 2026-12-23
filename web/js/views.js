@@ -37,7 +37,7 @@ export function sky(app, view, act) {
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     view && app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
-const TITLES = {sign: 'Your agents, from here', pin: 'Almost there', lock: 'Locked', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
+const TITLES = {sign: 'Your agents, from here', code: 'Almost there', pin: 'Almost there', lock: 'Locked', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
   version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
 const WHY = {offline: 'No connection.', missing: 'The token cannot see this project now.', limit: 'GitHub asks us to wait.', version: 'This page and your computer have different versions.', github: 'GitHub does not answer.'};
 
@@ -298,15 +298,19 @@ export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'}, bad(app
     app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.')),
   h('p', null, h('a', {href: '?demo'}, 'Look at an example first')));
 
+const keep = (app, act) => there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt'));
+
 // `navigator.standalone` is false only in a browser on an iPhone or iPad. There, the app on the home screen has a storage of its own.
-export const pin = (app, act) => h('div', {class: 'sign', key: 'pin'}, bad(app),
-  h('section', null, h('h2', {tabindex: -1}, 'Choose a PIN'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'),
-    there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt')),
-    form(e => act.choose(e.pin.value, e.again.value), digits('pin', 'New PIN, 8 digits or more'), digits('again', 'The same PIN again'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
-    h('small', null, 'It opens the page on this device only. Pulsar cannot tell it to you later.')),
-  app.fresh.scanned && h('section', null, h('h2', null, 'Then clear one line'), h('p', null, 'Your browser wrote the scanned address into its history, with the sign-in in it. A page cannot delete that. Open the history, and delete the newest line for this page.')),
-  navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there.'),
+export const code = (app, act) => h('div', {class: 'sign', key: 'code'}, bad(app),
+  h('section', null, h('h2', {tabindex: -1}, 'Type the 8 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
+    form(e => act.code(e.code.value), h('input', {name: 'code', maxlength: 20, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'The 8 characters', placeholder: 'XXXX-XXXX'}), h('button', {class: 'go', disabled: app.busy}, 'Go on'))),
+  navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there. It asks for the 8 characters.'),
     press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy)));
+
+export const pin = (app, act) => h('div', {class: 'sign', key: 'pin'}, bad(app),
+  h('section', null, h('h2', {tabindex: -1}, 'Choose a PIN'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
+    form(e => act.choose(e.pin.value, e.again.value), digits('pin', 'New PIN, 8 digits or more'), digits('again', 'The same PIN again'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
+    h('small', null, 'It opens the page on this device only. Pulsar cannot tell it to you later.')));
 
 export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'}, bad(app),
   h('section', null, h('h2', {tabindex: -1}, 'Your PIN'),

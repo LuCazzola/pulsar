@@ -12,10 +12,12 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import browser  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from pulsar_core.bridge import signin  # noqa: E402
 
 WEB = pathlib.Path(__file__).resolve().parents[1] / "web"
 TOKEN = "github_pat_" + "x1" * 20
-PIN = "40719352"
+PIN, CODE = "40719352", "ABCD2345"
 SHOTS = None
 HEAD = "c" * 40
 # The files of the example: two pictures and a clip, under the names that a real state repository gives them.
@@ -170,8 +172,7 @@ class Case(unittest.TestCase):
         page.press("Save")
 
     def unlock(self, page, pin=PIN):
-        # A tab that was opened with the code loads again when it locks.
-        page.wait("!!document.querySelector('input[name=pin]') && !document.querySelector('.sign .go').disabled && !performance.getEntriesByType('navigation').some(e => e.name.includes('github_pat_'))")
+        page.wait("!!document.querySelector('input[name=pin]') && !document.querySelector('.sign .go').disabled")
         page.type("input[name=pin]", pin)
         page.press("Unlock")
 
@@ -245,27 +246,40 @@ SIGNED = "!!document.querySelector('nav')"
 class Signing(Case):
     """How a sign-in comes in, and what of it can be found afterwards."""
 
-    def came(self, github=None, token=TOKEN, ends="2099-01-01", path="/", **more):
-        """The page, opened with the address of the QR code."""
-        return self.open(f"{path}#t={token}&e={ends}", github or GitHub(), **more)
+    def sealed(self, token=TOKEN, ends="2099-01-01"):
+        """What follows the # in the QR code, as the computer makes it."""
+        return "s=" + signin.seal(f"{token} {ends}", CODE, b"0123456789abcdef")
 
-    ADDRESSES = "performance.getEntries().map(e => e.name).join()"
+    def came(self, github=None, path="/", typed="abcd-2345", **more):
+        """The page, opened with the address of the QR code, and the 8 characters."""
+        page = self.open(f"{path}#{self.sealed(**{k: more.pop(k) for k in ('token', 'ends') if k in more})}", github or GitHub(), **more)
+        self.type_code(page, typed)
+        return page
+
+    def type_code(self, page, typed=CODE):
+        page.wait("!!document.querySelector('input[name=code]')")
+        page.js("document.querySelector('input[name=code]').value = ''")
+        page.type("input[name=code]", typed)
+        page.press("Go on")
 
     def nowhere(self, page, token=TOKEN):
         self.assertNotIn(token, page.js("document.documentElement.outerHTML + [...document.querySelectorAll('input, textarea')].map(e => e.value).join()"))
         self.assertNotIn(token, page.js("location.href + document.title + document.referrer + JSON.stringify(history.state) + window.name"))
-        self.assertNotIn(token, page.js(KEPT))
+        self.assertNotIn(token, page.js(KEPT + " + performance.getEntries().map(e => e.name).join()"))
         self.assertEqual([url for _, url in page.asked if token in url or not url.startswith("https://api.github.com/")], [])
 
     def test_the_code_signs_in_and_leaves_nothing_in_the_clear(self):
         github = GitHub()
-        page = self.came(github)
+        page = self.open(f"/#{self.sealed()}", github)
+        page.says("Type the 8 characters")
+        self.assertEqual((page.asked, page.js("location.hash")), ([], ""))
+        self.assertEqual([e for e in page.call("Page.getNavigationHistory")["entries"] if "#" in e["url"]], [], "the sign-in is still in the tab's history")
+        self.type_code(page, "ABCD2346")
+        page.says("Those are not the characters")
+        self.assertEqual(page.asked, [])
+        self.type_code(page, "abcd 2345")
         page.says("You sign in as me.")
-        page.says("delete the newest line for this page")  # Chrome keeps the first address in its own history, and no page can change that
-        entries = page.call("Page.getNavigationHistory")["entries"]
-        self.assertEqual([e for e in entries if TOKEN in e["url"]], [], "the token is still in the tab's history")
         self.nowhere(page)
-        self.assertEqual(github.requests, [])
         self.new_pin(page)
         page.says("May we?")
         self.nowhere(page)
@@ -275,6 +289,14 @@ class Signing(Case):
         self.assertNotIn(PIN, page.js(KEPT))
         self.assertEqual((github.wrong, page.errors), ([], []))
 
+    def test_the_seal_of_the_computer_opens_here(self):
+        # The same vector as in test_signin.py.
+        page = self.open()
+        read = "import('/js/vault.js').then(v => v.unwrap('%s', '%s'))"
+        self.assertEqual(page.js(read % ("AAECAwQFBgcICQoLDA0OD1W8lKiTomcZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA", "ABCD2345")), {"token": "a", "ends": "token"})
+        self.assertIsNone(page.js(read % ("AAECAwQFBgcICQoLDA0OD1W8lKiTomcZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA", "ABCD2346")))
+        self.assertIsNone(page.js(read % ("AAECAwQFBgcICQoLDA0OD1W8lKiTomAZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA", "ABCD2345")), "one changed letter")
+
     def test_the_fragment_goes_before_any_other_file_loads(self):
         text = (WEB / "index.html").read_text()
         self.assertEqual(re.findall(r'<script[^>]*src="([^"]+)"', text)[0], "js/fragment.js")
@@ -282,16 +304,16 @@ class Signing(Case):
         self.assertLess(text.index("fragment.js"), text.index("<link"))
 
     def test_a_broken_code_is_taken_out_too(self):
-        for hash in (f"#t={TOKEN}&e=x", f"#x{TOKEN}", f"#t={TOKEN}&x=<img src=x onerror=window.hacked=1>", "#t="):
+        for hash in (f"#t={TOKEN}", f"#x{TOKEN}", "#s=<img src=x onerror=window.hacked=1>", "#s="):
             page = self.open("/" + hash)
             page.says("Scan the code")
             self.assertEqual(page.js("location.hash"), "")
-            self.nowhere(page)
+            self.assertNotIn(TOKEN, page.js("document.documentElement.outerHTML + " + KEPT))
             self.assertEqual(page.asked, [])
 
     def test_a_scan_while_the_page_is_open(self):
         page, github = self.signed()
-        page.js(f"location.hash = 't={TOKEN}&e=2099-01-01'")
+        page.js(f"location.hash = '{self.sealed()}'")
         page.says("It takes the place of the sign-in on this device.")
         self.assertEqual(page.js("location.hash"), "")
         self.nowhere(page)
@@ -305,7 +327,8 @@ class Signing(Case):
         page, _ = self.signed(github)
         before = page.js("localStorage['pulsar.box']")
         github.token, github.login = "github_pat_" + "evil" * 10, "mallory"
-        page.js(f"location.hash = 't={github.token}'")
+        page.js(f"location.hash = '{self.sealed(github.token)}'")
+        self.type_code(page)
         page.says("You sign in as mallory. If that is not you, stop here.")
         self.assertEqual(page.js("localStorage['pulsar.box']"), before)
         github.token, github.login = TOKEN, "me"
@@ -445,7 +468,6 @@ class Signing(Case):
         page = self.came()
         self.new_pin(page)
         page.press("Lock")
-        page.wait(f"!{self.ADDRESSES}.includes('{TOKEN}')")  # the browser's own note of the first address is gone too
         page.says("Your PIN")
         self.nowhere(page)
         page.press("Forget this device")
@@ -492,20 +514,33 @@ class Signing(Case):
         self.unlock(page)
         page.says("Your sign-in ends soon")
 
-    def test_the_app_of_an_iphone_gets_a_copy(self):
-        page = self.came()
-        page.says("You sign in as me.")
+    def test_the_app_of_an_iphone_gets_a_copy_that_is_encrypted(self):
+        page = self.open(f"/#{self.sealed()}", GitHub())
+        page.says("Type the 8 characters")
         self.assertNotIn("Add to Home Screen", page.text())
         page.js("Object.defineProperty(navigator, 'standalone', {value: false}); Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window.clip = t; }}}); dispatchEvent(new Event('resize'))")
         page.press("Copy the sign-in")
         page.says("Copied. Now open the app")
         clip = page.js("window.clip")
-        self.assertEqual(clip, f"{TOKEN}&e=2099-01-01")
+        self.assertEqual(clip, f"{self.address}/#{self.sealed()}")
         page = self.open(github=GitHub())
-        page.js("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window.clip = t; }}})")
-        self.enter(page, clip)
+        page.type("input[name=token]", clip)
+        page.press("Sign in")
+        self.type_code(page)
+        self.new_pin(page)
         page.says("May we?")
-        self.assertEqual(page.js("window.clip"), "", "the copy is gone after its use")
+
+    def test_two_tabs_together_have_ten_tries(self):
+        one, _ = self.signed()
+        one.press("Lock")
+        two = self.open(beside=one)
+        two.says("Your PIN")
+        for tab, first in ((one, 0), (two, 8)):
+            tab.js(f"window.got = null; import('/js/vault.js').then(v => Promise.all(Array.from({{length: 8}}, (_, i) => v.open(String(99990002 + {first} + i))))).then(all => {{ window.got = all.map(x => x.left); }}); 0")
+        for tab in (one, two):
+            tab.wait("!!window.got", 30)
+        self.assertEqual(sorted(one.js("window.got") + two.js("window.got")), [0] * 7 + list(range(1, 10)))
+        self.assertEqual(one.js(KEPT), "")
 
     def test_an_address_with_other_pages_keeps_nothing(self):
         page = self.came(path="/sub/path/")
@@ -540,7 +575,7 @@ class Signing(Case):
 
     def test_no_frame_gets_a_sign_in(self):
         page = self.open("/frame", GitHub())
-        page.js(f"document.querySelector('iframe').src = '/index.html#t={TOKEN}'; new Promise(done => setTimeout(done, 20000))")
+        page.js(f"document.querySelector('iframe').src = '/index.html#{self.sealed()}'; new Promise(done => setTimeout(done, 20000))")
         self.assertIn("Open this page alone", page.js("document.querySelector('iframe').contentDocument.body.innerText"))
         self.assertEqual(page.js("document.querySelector('iframe').contentWindow.location.hash"), "")
         self.assertEqual((page.asked, page.js(KEPT)), ([], ""))

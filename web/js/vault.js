@@ -29,6 +29,19 @@ const tried = () => { const n = read(COUNT); return n === null ? 0 : /^\d+$/.tes
 // One try at a time, in all tabs together.
 const alone = f => navigator.locks ? navigator.locks.request('pulsar.pin', f) : f();
 
+// What the computer encrypted with its 8 characters (signin.py says how): {token, ends}, or null for other characters.
+export async function unwrap(sealed, code) {
+  const b = unpack(sealed.replaceAll('-', '+').replaceAll('_', '/')), salt = b.slice(0, 16), data = b.slice(16, -16);
+  const base = await crypto.subtle.importKey('raw', text.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const both = await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ROUNDS}, base, 512);
+  const [stream, mark] = await Promise.all([[0, 32], [32, 64]].map(x => crypto.subtle.importKey('raw', both.slice(...x), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign'])));
+  const mac = async (key, bytes) => new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes));
+  if (pack((await mac(mark, b.slice(0, -16))).slice(0, 16)) !== pack(b.slice(-16))) return null;
+  for (let i = 0; i * 32 < data.length; i++) (await mac(stream, new Uint8Array([0, 0, 0, i]))).forEach((x, k) => { if (i * 32 + k < data.length) data[i * 32 + k] ^= x; });
+  const [token, ends] = new TextDecoder().decode(data).split(' ');
+  return {token, ends};
+}
+
 export const there = () => !!box();
 // Why this PIN is not taken, or ''.
 export function weak(pin) {

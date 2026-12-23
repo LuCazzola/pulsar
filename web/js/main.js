@@ -11,8 +11,8 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const app = {
   phase: 'load', trouble: '', client: null, repos: [], repo: '', state: null, etag: null, waiting: [], done: '', said: '',
   demo: params.has('demo'),
-  // `fresh`: a sign-in that came and has no PIN yet. `key`: from the PIN, for what this device keeps. `merging`: pull requests that the person opened to merge.
-  fresh: null, key: null, ends: {}, busy: false, sure: false, merging: [],
+  // `sealed`: what the QR code held. `fresh`: a sign-in that has no PIN yet. `key`: from the PIN, for what this device keeps. `merging`: pull requests that the person opened to merge.
+  sealed: '', fresh: null, key: null, ends: {}, busy: false, sure: false, merging: [],
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
   shared: location.pathname.replace(/[^/]*$/, '') !== '/' || location.hostname.endsWith('.github.io') && document.documentElement.dataset.own !== location.hostname,
   looked: 0, width: 320, route: {tab: 'now', rest: []},
@@ -40,7 +40,7 @@ function paint() {
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
     h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act),
-      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'pin', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
+      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'pin', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
       views.foot(app, act)),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)));
   const {client, repo} = app;
@@ -127,6 +127,8 @@ const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(
 const OVER = 'The sign-in is wrong, or it has ended. Run “pulsar page” on your computer, and scan the new code.';
 let retry = null;
 
+// From the QR code: the 8 characters on the computer open it.
+function scanned(sealed) { quiet(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
 // A sign-in that is new here: whose it is comes first, then a PIN. What this device had stays until the new PIN is set.
 async function arrive(fresh) {
   quiet();
@@ -150,7 +152,7 @@ function trouble(e, again) {
 function quiet() {
   clearTimeout(clock); turn++; retry = null;
   app.waiting.forEach(p => clearTimeout(p.timer));
-  Object.assign(app, {client: null, fresh: null, key: null, ends: {}, state: null, etag: null, repo: '', wanted: '', repos: [], waiting: [], merging: [], looked: 0, trouble: '', done: '', busy: false, sure: false, copied: false});
+  Object.assign(app, {client: null, sealed: '', fresh: null, key: null, ends: {}, state: null, etag: null, repo: '', wanted: '', repos: [], waiting: [], merging: [], looked: 0, trouble: '', done: '', busy: false, sure: false, copied: false});
   Object.assign(app.ui, {cur: 0, write: null, pick: null, text: {}, agent: null, rest: null, time: null, about: null});
 }
 function refuse(said = '') { quiet(); app.said = said; app.phase = vault.there() ? 'lock' : 'sign'; draw(app.phase === 'lock' ? 'input[name=pin]' : 'h2'); }
@@ -177,12 +179,7 @@ async function unlocked({key, secret}) {
 }
 function lock() {
   if (app.demo || !(app.client || app.key || app.fresh || retry)) return;
-  const last = [save(), flush()];
-  refuse(); wipe(last);
-}
-// The browser keeps the address with which this tab was opened, for the page's own scripts, until the next load. So the tab loads again.
-function wipe(last = []) {
-  if (performance.getEntriesByType('navigation').some(e => e.name.includes('github_pat_'))) Promise.allSettled(last).then(() => location.reload());
+  save(); flush(); refuse();
 }
 function forget(said = '') { vault.clear(); refuse(said); history.replaceState(null, '', location.pathname + location.search); }
 
@@ -198,18 +195,27 @@ const act = app.act = {
   redo: to => draw(to),
   go(to) { location.hash = to; },
   retry() { app.looked = 0; app.phase = 'load'; draw(); if (app.client) poll(); else retry?.(); },
-  // By hand: the token alone, or all that the page copied for the app on the home screen.
+  // By hand: a token, or what the page copied for the app on the home screen.
   sign(text) {
     text = text.trim();
-    const m = /^(?:https:\/\/\S+#t=)?(github_pat_\w{20,240})(?:&e=(\d{4}-\d\d-\d\d))?$/.exec(text);
-    if (!m) {
+    const sealed = /^https?:\/\/\S+#s=([\w-]{60,400})$/.exec(text);
+    if (sealed) return scanned(sealed[1]);
+    if (!/^github_pat_\w{20,240}$/.test(text)) {
       app.said = !text ? 'Paste the token first.' : /^gh[a-z]_/.test(text) ? 'That token can open too much. Make one with the link below.' : 'That is not a complete token. It starts with github_pat_.';
       return draw('input[name=token]');
     }
     navigator.clipboard?.writeText('').catch(() => {});  // the next app must not find it there
-    arrive({token: m[1], ends: m[2] ?? ''});
+    arrive({token: text, ends: ''});
   },
-  copy() { navigator.clipboard.writeText(app.fresh.token + (app.fresh.ends && `&e=${app.fresh.ends}`)).then(() => { app.copied = true; draw(); }, () => {}); },
+  async code(typed) {
+    if (app.busy) return;
+    app.busy = true; app.said = ''; draw();
+    const mine = turn, {sealed} = app, fresh = await vault.unwrap(sealed, typed.toUpperCase().replace(/[^A-Z0-9]/g, '')).catch(() => null);
+    if (mine !== turn) return;
+    if (fresh) return arrive(fresh);
+    app.busy = false; app.said = 'Those are not the characters that belong to this code.'; draw('input[name=code]');
+  },
+  copy() { navigator.clipboard.writeText(`${location.origin}${location.pathname}#s=${app.sealed}`).then(() => { app.copied = true; draw(); }, () => {}); },
   async choose(pin, again) {
     const {fresh} = app;
     if (app.busy || !fresh?.client) return;
@@ -237,7 +243,7 @@ const act = app.act = {
   },
   back: () => refuse(),
   lock,
-  async leave() { if (vault.there() && !app.sure) { app.sure = true; return draw(); } if (app.client) await flush(); forget(); wipe(); },
+  async leave() { if (vault.there() && !app.sure) { app.sure = true; return draw(); } if (app.client) await flush(); forget(); },
   opened(a, n) {
     app.merging = [...app.merging.filter(m => m.repo !== app.repo || m.number !== n), {repo: app.repo, number: n, head: a.head, title: a.title, at: Date.now()}];
     app.client.opened?.(n); save();
@@ -287,7 +293,7 @@ const act = app.act = {
 // --- Start.
 addEventListener('hashchange', () => {
   const came = pulsarSignIn();  // the code was scanned while the page was open
-  if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return arrive({...came, scanned: true}); }
+  if (came && !app.demo && window.top === window.self) { if (app.client) { save(); flush(); } return scanned(came); }
   app.ui.write = app.ui.pick = null; if (location.hash.includes('/')) scrollTo(0, 0); draw(location.hash.includes('/') ? 'h2' : '');
 });
 addEventListener('resize', () => draw());
@@ -305,4 +311,4 @@ addEventListener('pageshow', idle);
 
 const came = pulsarSignIn();
 if (window.top !== window.self) { app.phase = 'framed'; draw(); } else if (app.demo) import('./demo.js').then(d => d.connect(params.get('demo'))).then(client => begin({client}));
-else if (came) arrive({...came, scanned: true}); else refuse();
+else if (came) scanned(came); else refuse();

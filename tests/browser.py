@@ -98,9 +98,10 @@ Object.defineProperty(document, 'hidden', {get: () => !!window.away});}"""
 class Page:
     """One tab in a profile of its own. `github` answers what the tab asks from api.github.com."""
 
-    def __init__(self, browser, address, github=None, width=400, height=900, speed=20, dark=False, still=False):
+    def __init__(self, browser, address, github=None, width=400, height=900, speed=20, dark=False, still=False, beside=None):
         self.browser, self.github, self.errors, self.asked = browser, github, [], []
-        self.profile = browser.call("Target.createBrowserContext")["browserContextId"]
+        self.beside = beside
+        self.profile = beside.profile if beside else browser.call("Target.createBrowserContext")["browserContextId"]  # `beside`: a second tab there
         self.target = browser.call("Target.createTarget", url="about:blank", browserContextId=self.profile)["targetId"]
         self.session = browser.call("Target.attachToTarget", targetId=self.target, flatten=True)["sessionId"]
         browser.pages[self.session] = self
@@ -186,7 +187,10 @@ class Page:
 
     def close(self):
         self.browser.pages.pop(self.session, None)
-        self.browser.call("Target.disposeBrowserContext", browserContextId=self.profile)
+        if self.beside:
+            self.browser.call("Target.closeTarget", targetId=self.target)
+        else:
+            self.browser.call("Target.disposeBrowserContext", browserContextId=self.profile)
 
 
 FIND = """words => [...document.querySelectorAll('button, a, summary, [role=button], [role=link]')]

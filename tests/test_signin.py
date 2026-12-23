@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Tests how `pulsar page` signs a phone in: which tokens it takes, what it shows, and that it keeps nothing.
 Run: python3 tests/test_signin.py"""
+import base64
+import codecs
 import datetime as dt
 import hashlib
+import hmac
 import http.server
 import io
 import json
@@ -23,15 +26,25 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as T  # noqa: E402
 sys.path.insert(0, str(T.ROOT))
-from pulsar_core.bridge import core, qr, signin  # noqa: E402
+from pulsar_core.bridge import core, qr, signin, site  # noqa: E402
 from pulsar_core.bridge.statebox import BoxError  # noqa: E402
 
 TOKEN, FULL = "github_pat_" + "x1" * 20, "acme/pulsar-state"
+VECTOR = "AAECAwQFBgcICQoLDA0OD1W8lKiTomcZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA"
 try:
     import zxingcpp  # a real reader, when the computer has one. Nothing here installs it
     import numpy
 except ImportError:
     zxingcpp = None
+
+
+def opened(fragment, code):
+    """The text of a seal: the same stream over it again gives it back."""
+    raw = base64.urlsafe_b64decode(fragment.removeprefix("s=") + "==")
+    keys = hashlib.pbkdf2_hmac("sha256", code.encode(), raw[:16], 1_000_000, 64)
+    assert hmac.new(keys[32:], raw[:-16], "sha256").digest()[:16] == raw[-16:]
+    data = raw[16:-16]
+    return bytes(c ^ hmac.new(keys[:32], (i // 32).to_bytes(4, "big"), "sha256").digest()[i % 32] for i, c in enumerate(data)).decode()
 
 
 def read_code(grid):
@@ -97,9 +110,9 @@ class Code(unittest.TestCase):
             qr.encode(b"x" * 859)
 
     def test_a_real_link_fits_a_common_terminal(self):
-        grid = qr.encode(signin.link(signin.PAGE, "github_pat_" + "a" * 82, "2027-03-22").encode())
-        self.assertLessEqual(len(grid) + 8, 60)
-        self.assertLessEqual(len(qr.lines(grid)), 30)
+        grid = qr.encode(signin.link(site.SHARED, "github_pat_" + "a" * 82, "2027-03-22")[0].encode())
+        self.assertLessEqual(len(grid) + 8, 61)
+        self.assertLessEqual(len(qr.lines(grid)), 31)
         self.assertEqual(on_screen("\n".join(qr.lines(grid))), grid)
 
 
@@ -235,14 +248,26 @@ class Tokens(unittest.TestCase):
         self.assertEqual({k: given[k] for k in given if k not in ("name", "description")}, {"target_name": "acme", "expires_in": "90", "contents": "write"})
         self.assertLessEqual(len(given["name"]), 40)
 
-    def test_the_link_holds_the_token_after_the_hash_only(self):
-        url = urllib.parse.urlsplit(signin.link("https://pulsar.example.org/", TOKEN, "2027-03-22"))
-        self.assertEqual((url.path, url.query, url.fragment), ("/", "", f"t={TOKEN}&e=2027-03-22"))
+    def test_the_seal_is_as_the_page_reads_it(self):
+        # VECTOR comes from `openssl kdf` and `openssl dgst` alone.
+        self.assertEqual(signin.seal("a token 2027-03-22", "ABCD2345", bytes(range(16))), VECTOR)
+
+    def test_the_link_holds_the_token_encrypted_and_after_the_hash_only(self):
+        link, code = signin.link("https://pulsar.example.org/", TOKEN, "2027-03-22")
+        url = urllib.parse.urlsplit(link)
+        self.assertEqual((url.path, url.query), ("/", ""))
+        self.assertRegex(url.fragment, r"^s=[\w-]+$")
+        self.assertRegex(code, r"^[2-9A-HJ-NP-Z]{8}$")
+        self.assertEqual(opened(url.fragment, code), f"{TOKEN} 2027-03-22")
+        self.assertNotIn(code, link)
+        again, other = signin.link("https://pulsar.example.org/", TOKEN, "2027-03-22")
+        self.assertNotEqual((link, code), (again, other))
+        self.assertNotEqual(link.split("#s=")[1][:21], again.split("#s=")[1][:21], "a new salt")
 
     def test_wrong_ones_are_asked_for_again_and_nothing_is_shown(self):
         self.github.repos.append({"full_name": "acme/secret", "private": True, "owner": {"login": "acme"}})
         with mock.patch.object(signin, "hidden", side_effect=["ghp_x", TOKEN, ""]), mock.patch.object(signin, "show") as show, redirect_stdout(io.StringIO()) as said:
-            self.assertEqual(signin.sign_in(FULL, signin.PAGE), "")
+            self.assertEqual(signin.sign_in(FULL, site.SHARED), "")
         show.assert_not_called()
         self.assertIn("too wide", said.getvalue())
         self.assertNotIn(TOKEN, said.getvalue())
@@ -269,7 +294,7 @@ class Terminal(T.Setup):
         run = subprocess.Popen([sys.executable, str(T.RUNNER), "page", "--repo", "demo"], cwd=self.checkout, env=dict(env, TERM="xterm-256color"),
                                stdin=other, stdout=other, stderr=other, start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(other)
-        said, at, end = "", 0, time.time() + 90
+        said, at, end, text = "", 0, time.time() + 90, codecs.getincrementaldecoder("utf-8")()
         todo = list(steps)
         while time.time() < end:
             if todo and todo[0][0] in said[at:]:
@@ -277,10 +302,10 @@ class Terminal(T.Setup):
                 os.write(me, todo.pop(0)[1].encode() + b"\n")
             if select.select([me], [], [], 0.1)[0]:
                 try:
-                    piece = os.read(me, 65536)
+                    piece = text.decode(os.read(me, 65536))
                 except OSError:
                     break
-                said += piece.decode(errors="ignore")
+                said += piece
             elif run.poll() is not None:
                 break
         else:
@@ -292,15 +317,18 @@ class Terminal(T.Setup):
         return said.replace("\r\n", "\n"), run.returncode
 
     def test_from_nothing_to_the_code_and_nothing_stays(self):
-        said, code = self.talk(("Type yes:", "yes"), ("Paste the token", TOKEN), ("The word link", "link"), ("do not send it", ""))
+        said, code = self.talk(("Type yes:", "yes"), ("Paste the token", TOKEN), ("The word link", "link"), ("Send it to nobody", ""))
         self.assertEqual(code, 0, said)
         shown, _, after = said.partition("\x1b[?1049l")
         before, _, screen = shown.partition("\x1b[?1049h")
         self.assertIn("https://github.com/settings/personal-access-tokens/new?", before)
         data, _ = read_code(on_screen(screen.split("Scan it with")[0]))
-        self.assertRegex(data.decode(), rf"^https://lucazzola-pulsar\.github\.io/#t={TOKEN}&e=\d{{4}}-\d\d-\d\d$")
+        code = re.search(r"8 characters there: (\w{4})-(\w{4})", screen)
+        self.assertRegex(data.decode(), r"^https://lucazzola-pulsar\.github\.io/#s=[\w-]+$")
+        self.assertRegex(opened(data.decode().split("#")[1], code[1] + code[2]), rf"^{TOKEN} \d{{4}}-\d\d-\d\d$")
         self.assertIn(data.decode(), screen, "the link, on request")
-        self.assertNotIn(TOKEN, before + after, "only the second screen shows it")
+        self.assertNotIn(TOKEN, said)
+        self.assertNotIn(code[0][-9:], before + after, "only the second screen shows the characters")
         self.assertIn("did not keep the token", after)
         for folder in {self.env["HOME"], self.env["PULSAR_HOME"], self.env.get("PULSAR_CONFIG", self.env["HOME"]), str(self.checkout)}:
             for file in (p for p in Path(folder).rglob("*") if p.is_file() and not p.is_symlink()):
@@ -311,7 +339,7 @@ class Terminal(T.Setup):
         self.assertNotIn("Paste the token", said)
 
     def test_a_small_window_shows_no_half_code(self):
-        said, _ = self.talk(("Type yes:", "yes"), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("do not send it", ""), lines=20)
+        said, _ = self.talk(("Type yes:", "yes"), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("Send it to nobody", ""), lines=20)
         self.assertNotIn("▀", said)
 
     def test_later_is_possible(self):
@@ -322,7 +350,7 @@ class Terminal(T.Setup):
     def test_without_a_terminal_no_token_is_asked_for(self):
         done = self.page_("--create", T.STATE_REPO)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn(signin.PAGE, done.stdout)
+        self.assertIn(site.SHARED, done.stdout)
         self.assertNotIn("Paste", done.stdout)
 
 

@@ -33,18 +33,17 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
 2. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
 3. Generate the token, and paste it in the terminal. It does not show.
-4. Scan the code with your phone, and choose a PIN of 8 digits or more.
+4. Scan the QR code with your phone. Type the 8 characters that stand under it, and choose a PIN of 8 digits or more.
 
 - The computer tries the token first. It refuses one that opens another private repository, may change another repository, or has more permissions. It says why.
 - The computer does not keep the token. It keeps the day on which the token ends.
-- For a laptop, type `link` under the code. Who has that link has your sign-in: do not send it.
+- For a laptop, type `link` under the code. It needs the 8 characters too.
+- The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 8 characters, so do not keep the two together.
 - A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
 - To end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
 - You can also paste a token in the page by hand. The page then sees only if it opens other private repositories.
 
-**As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app.
-
-**Clear one line.** Your browser writes the scanned address into its history, and the token is in it. A page cannot delete that. Delete the newest line for the page after you scan. Until then, a person who holds your open phone can sign in again from the history, without your PIN.
+**As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.
 
 ## The PIN
 
@@ -58,7 +57,7 @@ What it does not stop:
 
 - **A full copy of the phone's data.** The page keeps the token encrypted (AES-GCM, with a key from the PIN by a million rounds of PBKDF2). A PIN of 8 digits has only 100 million forms. A strong computer tries them all in hours, and no count stops it there. A longer PIN helps.
 - A program on the phone that reads the screen or the keys.
-- A changed page. Who controls the page's address can change its files, and could read each token that is used there. If you do not want to trust that, host the page yourself.
+- A changed page: see [Where it is](#where-it-is).
 
 If you lose the phone, delete the token on GitHub.
 
@@ -86,7 +85,8 @@ The page never merges into the default branch. "OK" opens the pull request on Gi
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
 - A link from the data must lead to `https://github.com/`.
 - A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
-- The token leaves the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
+- The sign-in in the QR code is encrypted with 8 random characters (40 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys from them. One makes an HMAC-SHA-256 stream over the token, the other signs the result (encrypt, then MAC). It is not AES, because Python's standard library has none. A guess costs a million rounds, and the token ends after 90 days.
+- The page takes it out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
 - The page makes the address of a merge itself, from the project and the number, never from the data.
 - What waits to be sent is kept encrypted too.
 - Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header that forbids the frame itself (`frame-ancestors`), so the check is in the page.

@@ -1,9 +1,16 @@
 """The sign-in of a phone to the control page: a token for the state repository alone, that the person
-makes on GitHub, pastes once here, and scans as a QR code. This computer keeps its last day only."""
+makes on GitHub, pastes once here, and scans as a QR code. This computer keeps its last day only.
+
+A browser writes each address that it opens into its history. So the QR code holds the token encrypted,
+and the terminal shows 8 characters that open it. `web/js/vault.js` (unwrap) is the other side."""
+import base64
 import datetime as dt
 import getpass
+import hashlib
+import hmac
 import json
 import re
+import secrets
 import shutil
 import sys
 import urllib.error
@@ -14,7 +21,8 @@ import warnings
 from . import core, qr
 from .statebox import BoxError
 
-PAGE = "https://lucazzola-pulsar.github.io/"  # the shared page. It holds no data of anybody
+LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # 32, without 0 O 1 I: 8 of them are 40 bits
+ROUNDS = 1_000_000  # as in web/js/vault.js
 DAYS = 90
 TOKENS = "https://github.com/settings/personal-access-tokens"
 TOKEN = re.compile(r"github_pat_\w{20,240}", re.A)
@@ -128,9 +136,20 @@ def names(found):
     return ", ".join(found[:3]) + (f" and {len(found) - 3} more" if len(found) > 3 else "")
 
 
+def seal(text, code, salt):
+    """`text` encrypted and signed with `code`, standard library only (it has no AES). PBKDF2-SHA-256 gives
+    two keys. The first makes a stream, HMAC-SHA-256 of 0, 1, 2 and so on, that is xored with the text. The
+    second signs salt and result (encrypt, then MAC). A new salt each time makes each stream new."""
+    keys, data = hashlib.pbkdf2_hmac("sha256", code.encode(), salt, ROUNDS, 64), text.encode()
+    stream = b"".join(hmac.digest(keys[:32], i.to_bytes(4, "big"), "sha256") for i in range(len(data) // 32 + 1))
+    body = salt + bytes(a ^ b for a, b in zip(data, stream))
+    return base64.urlsafe_b64encode(body + hmac.digest(keys[32:], body, "sha256")[:16]).decode().rstrip("=")
+
+
 def link(address, token, ends):
-    """The page with the token after the #: a browser never sends that part to a server."""
-    return f"{address.rstrip('/')}/#t={token}&e={ends}"
+    """(the page's address with the encrypted token after the #, the 8 characters that open it)."""
+    code = "".join(secrets.choice(LETTERS) for _ in range(8))
+    return f"{address.rstrip('/')}/#s={seal(f'{token} {ends}', code, secrets.token_bytes(16))}", code
 
 
 def hidden(prompt):
@@ -143,19 +162,20 @@ def hidden(prompt):
             raise BoxError("this terminal cannot hide what you paste. Use another one") from None
 
 
-def show(url):
+def show(url, code):
     """The code on the terminal's second screen, which leaves nothing to scroll back to."""
-    code, plain, out = qr.lines(qr.encode(url.encode())), False, sys.stdout
-    wide, high = len(qr.encode(url.encode())) + 8, len(code) + 3
+    grid, plain, out = qr.encode(url.encode()), False, sys.stdout
+    drawn, said = qr.lines(grid), f"Then type these 8 characters there: {code[:4]}-{code[4:]}\nKeep them on this screen until you are in. Nobody else may see them.\n"
+    wide, high = len(grid) + 8, len(drawn) + 5
     out.write("\x1b[?1049h")
     try:
         while True:
             size = shutil.get_terminal_size()
-            fits = plain or size.columns >= max(wide, 60) and size.lines >= high
+            fits = plain or size.columns >= wide and size.lines >= high
             out.write("\x1b[2J\x1b[H" + (
-                f"Open this on your computer. Who has this link has your sign-in: do not send it, and do not save it.\n\n{url}\n\n" if plain else
-                "\n".join(code) + "\nScan it with your phone's camera. Nobody else may see it.\n" if fits else
-                f"This window is too small for the code. Make it {max(wide, 60)} columns wide and {high} lines high.\n"))
+                f"Open this on your computer. Send it to nobody.\n\n{url}\n\n{said}" if plain else
+                "\n".join(drawn) + f"\nScan it with your phone's camera. {said}" if fits else
+                f"This window is too small for the code. Make it {wide} columns wide and {high} lines high.\n"))
             out.flush()
             word = input("Then press Enter: " if not fits else "Enter: done. " if plain else "Enter: done. The word link: a link for a laptop. ").strip().lower()
             if word == "link":
@@ -186,8 +206,8 @@ def sign_in(full, address, known=""):
             print(f"FAIL  {error}\n      Delete a token that is wrong: {TOKENS}", flush=True)
             continue
         print(f"pass  the token opens {full} and nothing else that pulsar can see. It ends on {ends}", flush=True)
-        show(link(address, token, ends))
-        print("The phone asks for a new PIN. Then it is signed in. This computer did not keep the token.")
+        show(*link(address, token, ends))
+        print("This computer did not keep the token.")
         return ends
     print("No phone is signed in. Go on at any time with: pulsar page")
     return known
