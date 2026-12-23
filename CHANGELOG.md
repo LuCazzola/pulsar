@@ -2,6 +2,20 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.5 (2026-12-23)
+
+The builder's two methods, after a comparison with [Google's Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model). Run `/pulsar:init` for the new texts.
+
+**Fixed**
+
+- The builder reviews its whole change. Both methods used a plain diff, which leaves out new files and all that is already committed.
+- The brief of `elephant-goldfish` goes on the issue. Before, it was lost with a session that was cut for good.
+
+**Changed**
+
+- The goldfish that checks a brief first says what it understood, so a clear brief for the wrong change shows. It also names a test that would pass although the change is wrong.
+- The builder checks a finding in the code before it obeys it. When the finding is wrong, it writes down why, with file and line. That holds for a review of its pull request too.
+
 ## 0.3.4 (2026-12-23)
 
 **Security**: smaller gaps, from the list in [docs/safety.md](docs/safety.md). Update the runner, then run `/pulsar:init` for the new guard.

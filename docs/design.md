@@ -59,6 +59,8 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
 
 **Methods** say how an agent does one task. In `lion`, one session does everything. In `elephant-goldfish`, the session writes a brief, and subagents without its memory check and implement it. That one follows [Google's Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model) (Apache-2.0). Changed here: no human approves the design, because nobody is awake, and goldfish also implement.
 
+No goldfish reviews the diff before the pull request, as Google's does: the reviewer agent is that fresh look, and a second one costs more than it is known to find.
+
 ## From a milestone to a merge
 
 Milestones go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`.

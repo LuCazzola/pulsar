@@ -635,6 +635,15 @@ class Session(Fake):
         self.session()
         self.assertEqual(write("blocked: " + long) + write(long, "notes.md") + write("Merged #4. Main is green."), "")
 
+    def test_the_commands_of_the_methods_pass(self):
+        texts = [(ROOT / f"templates/pulsar/methods/{name}.md").read_text() for name in ("lion", "elephant-goldfish")]
+        for text in texts:
+            self.assertIn("`git diff origin/<target branch>...HEAD`", text)
+        self.assertIn("`gh issue comment <issue> -F .pulsar-run/brief-<issue>.md`", texts[1])
+        (self.work / ".pulsar-run").mkdir(exist_ok=True)
+        (self.work / ".pulsar-run/brief-5.md").write_text("**Changes**: `src/io/parser.py` (changed): `@cache` on `parse()`.")
+        self.passes("git diff origin/agents/pulsar/main...HEAD", "gh issue comment 5 -F .pulsar-run/brief-5.md")
+
     def test_a_subagent_names_its_model_and_stays_within_the_effort(self):
         self.session(effort="high")
         def start(**given):
