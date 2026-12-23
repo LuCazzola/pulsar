@@ -4,7 +4,7 @@ import {chart} from './chart.js';
 import {there} from './vault.js';
 import {endless, icon, map, mark, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
+import {ago, ahead, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
 
 const WEEK = 7 * 864e5;
 const out = {target: '_blank', rel: 'noopener noreferrer'};
@@ -38,7 +38,7 @@ export function sky(app, view, act) {
   const old = isOld(view.written);
   return h('header', {class: 'sky'}, h('div', {class: 'in'},
     h('div', {class: 'top'}, top),
-    h('h1', null, title),
+    h('h1', null, title.split(/(\d+)/).map((t, i) => i % 2 ? h('b', null, t) : t)),
     view.paused && dim('Nothing starts until you resume.'),
     app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : TITLES[app.trouble] ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
@@ -65,7 +65,7 @@ export const notes = (app, act) => lost(app).map(p =>
     acts(p.phase !== 'failed' && press('Send again', () => act.again(p)), press(p.phase === 'unsent' ? 'Drop it' : 'Close', () => act.drop(p)))));
 // What stopped, and why. It stays until it works again: there is nothing to close.
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
-  h('p', null, h('b', null, view.troubles.length === 1 ? 'Something needs a look' : `${view.troubles.length} things need a look`)),
+  h('p', null, h('b', null, view.troubles.length === 1 ? 'Something needs a look' : `There are ${view.troubles.length} things to look at`)),
   view.troubles.map(t => h('p', {key: `${t.at} ${t.text}`}, view.computers.length > 1 && `${t.computer}: `, t.text.trim().replace(/[^.!?]$/, '$&.'), t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
 const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.'};
 
@@ -143,36 +143,63 @@ function question(app, view, act) {
 
 // --- Constellations.
 export function stars(app, view, act) {
-  const able = view.computers.filter(m => m.crew.length);
-  if (app.route.rest[0] === 'new' && able.length) return making(app, view, act, able);
+  const able = view.computers.filter(m => m.crew.length), [what] = app.route.rest;
+  if (able.length && (what === 'edit' || what === 'new')) return editing(app, view, act, what);
   if (!view.constellations.length && !able.length) return empty('No constellations yet.', 'Set one up on your computer. It shows here.');
-  return [able.length > 0 && h('div', {class: 'hd', key: 'hd'}, head('Constellations'), press('New', () => act.go('stars/new'), 'go')),
-    !view.constellations.length && dim('No constellations yet. Make one from your agents.'),
-    view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i)),
-      m.removed.map(id => h('p', {class: 'dim back-in', key: `gone ${m.at} ${id}`}, `${cap(id)} is removed here. `, press('Bring it back', () => act.bring(m, id), 'txt', {'aria-label': `Bring back ${id}`})))])];
+  return [able.length > 0 && h('div', {class: 'hd', key: 'hd'}, head('Constellations'), press(app.ui.draft.length ? 'Edit: not saved yet' : 'Edit', () => act.go('stars/edit'))),
+    !view.constellations.length && dim('No constellations yet. Tap “Edit” to make one.'),
+    view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))])];
 }
 
-// A new constellation: agents that the project has, in the order of the taps.
+// All constellations in a list. What the person changes is a draft on this page, until "Save".
+function editing(app, view, act, what) {
+  const {draft} = app.ui, of = (at, id, did) => draft.some(d => d.at === at && d.body.constellation === id && d.what === `constellation-${did}`);
+  const then = ahead(view, draft.filter(d => !/-(remove|back)$/.test(d.what)));
+  if (what === 'new') return making(app, then, act, then.computers.filter(m => m.crew.length));
+  const line = (key, name, small, ...buttons) => h('div', {class: 'mrow ed', key}, h('div', null, h('b', null, name), small.map(x => x && h('small', null, x))), acts(buttons));
+  const one = (c, m) => {
+    const name = cap(c.id), more = {'aria-label': `Remove ${name}`}, who = c.agents.map(a => cap(a.id)).join(', '), time = c.by_hand ? 'By hand only' : times(c);
+    if (of(c.at, c.id, 'remove')) return line(c.key, name, [live(c.own ? 'Deleted for good when you save' : 'Removed when you save')], press('Keep it', () => act.undraft(c.at, c.id), null, {'aria-label': `Keep ${name}`}));
+    if (of(c.at, c.id, 'add')) return line(c.key, name, [who, time, live('New when you save')], press('Remove', () => act.undraft(c.at, c.id), 'end', more));
+    return line(c.key, name, [who, time, c.soon ? live(c.soon) : draft.some(d => d.at === c.at && d.body.constellation === c.id) ? live('Changed when you save') : c.running && 'It runs now. Stop it before you remove it.'],
+      m.crew.length > 0 && !c.soon && press('Change', () => act.change(c), null, {'aria-label': `Change ${name}`}), m.crew.length > 0 && !c.soon && !c.running && press('Remove', () => act.remove(c), 'end', more));
+  };
+  return [h('div', {class: 'hd', key: 'hd'}, back('stars', 'Constellations'), head('Edit constellations'), press('New', act.fresh, 'hot')),
+    then.computers.map(m => [then.computers.length > 1 && h('h3', {class: 'pc', key: `pc ${m.at}`}, m.name), then.constellations.filter(c => c.at === m.at).map(c => one(c, m)),
+      m.removed.map(id => of(m.at, id, 'back') ? line(`gone ${m.at} ${id}`, cap(id), [live('Comes back when you save')], press('Leave it out', () => act.undraft(m.at, id), null, {'aria-label': `Leave ${id} out`}))
+        : line(`gone ${m.at} ${id}`, cap(id), ['Removed'], press('Bring back', () => act.bring(m, id), null, {'aria-label': `Bring back ${id}`})))]),
+    h('div', {class: 'save', key: 'save'}, acts(press('Save', act.saveAll, 'go', {disabled: !draft.length}), press('Cancel', act.leaveAll)))];
+}
+
+// When it starts, in words.
+function times(c) {
+  const when = schedule(c.schedule);
+  return when ? `${dayname(when.days)} at ${when.time}${place(c.timezone)}` : c.next ? `Next: ${moment(c.next)}` : c.schedule ? 'At its own times' : 'No time set';
+}
+
+// A new constellation, or one with other agents or another time: agents that the project has, in the order of the taps.
 const CAN = {code: 'Writes code', review: 'Reviews', plan: 'Plans'};
 function making(app, view, act, able) {
   const m = app.ui.made ??= {at: able[0].at, name: '', agents: [], days: 'hand', time: '22:00'}, {crew, removed} = able.find(x => x.at === m.at) ?? able[0];
   const of = id => crew.find(a => a.id === id), picked = m.agents.map(of).filter(Boolean), id = named(m.name), set = more => { Object.assign(m, more); act.redo(); };
   const tap = a => set({agents: m.agents.includes(a) ? m.agents.filter(x => x !== a) : [...m.agents, a]});
-  const taken = view.constellations.some(c => c.at === m.at && c.id === id) || of(id), gone = removed.includes(id), k = picked.findIndex((a, i) => a.can === 'code' && picked[i + 1]?.can === 'review');
-  return [back('stars', 'Cancel'), h('article', {class: 'map make', key: 'make'},
-    h('header', null, h('div', null, head(id ? cap(id) : 'A new constellation'), h('small', null, 'Tap the agents in the order in which they work.'))),
+  const old = view.constellations.find(c => c.key === m.of), when = [['hand', 'By hand only'], ...(m.days === 'own' ? [['own', 'At its own times']] : []), ...DAYS];
+  const taken = !old && (view.constellations.some(c => c.at === m.at && c.id === id) || of(id)), gone = !old && removed.includes(id), k = picked.findIndex((a, i) => a.can === 'code' && picked[i + 1]?.can === 'review');
+  return [h('article', {class: 'map make', key: 'make'},
+    h('header', null, back('stars/edit', 'Edit constellations'), h('div', null, head(id ? cap(id) : 'A new constellation'), h('small', null, 'Tap the agents in the order in which they work.'))),
     picked.length > 0 && map({id: id || 'new', agents: picked, loop: k < 0 ? [] : [picked[k].id, picked[k + 1].id], on: true, by_hand: false, running: null}, 0, app.width, a => CAN[a.can] ?? '', null, tap),
     h('div', {class: 'low'},
       h('div', {class: 'pick'}, crew.map(a => { const n = m.agents.indexOf(a.id) + 1; return h('button', {type: 'button', key: a.id, 'aria-pressed': String(n > 0), onclick: () => tap(a.id)}, h('span', null, h('strong', null, cap(a.id)), h('i', null, n ? `Number ${n}` : CAN[a.can])), a.does && h('em', null, a.does)); })),
       picked.some(a => a.can === 'code') && !picked.some(a => a.can === 'review') && dim('Nobody reviews here. Its changes wait until a constellation with a reviewer runs.'),
       h('div', {class: 'pan'},
-        h('label', null, 'Name', h('input', {id: 'name', maxlength: 40, autocomplete: 'off', value: m.name, placeholder: 'For example: evening tests', oninput: e => set({name: e.target.value})})),
+        !old && h('label', null, 'Name', h('input', {id: 'name', maxlength: 40, autocomplete: 'off', value: m.name, placeholder: 'For example: evening tests', oninput: e => set({name: e.target.value})})),
         (taken || gone) && h('p', {class: 'bad', role: 'alert'}, gone ? 'You removed one with this name. Bring it back, or choose another name.' : 'This name is taken.'),
-        able.length > 1 && h('label', null, 'Computer', select(able.map(x => [x.at, x.name]), m.at, at => set({at, agents: []}))),
-        h('div', {class: 'two'}, h('label', null, 'When', select([['hand', 'By hand only'], ...DAYS], m.days, days => set({days}))),
-          m.days !== 'hand' && h('label', null, 'Time', h('input', {type: 'time', value: m.time, onchange: e => { if (e.target.value) set({time: e.target.value}); }})))),
-      acts(press('Create', () => act.make(m), 'go', {disabled: !id || taken || gone || !picked.length})),
-      dim('It is on this computer only. For a new kind of agent, type /pulsar:agent in your coding agent.')))];
+        !old && able.length > 1 && h('label', null, 'Computer', select(able.map(x => [x.at, x.name]), m.at, at => set({at, agents: []}))),
+        h('div', {class: 'two'}, h('label', null, 'When', select(DAYS.some(d => d[0] === m.days) || ['hand', 'own'].includes(m.days) ? when : [...when, [m.days, dayname(m.days)]], m.days, days => set({days}))),
+          !['hand', 'own'].includes(m.days) && h('label', null, 'Time', h('input', {type: 'time', value: m.time, onchange: e => { if (e.target.value) set({time: e.target.value}); }})))),
+      acts(old ? press('OK', () => act.keep(old, m), 'go', {disabled: !picked.length}) : press('Add', () => act.make(m), 'go', {disabled: !id || taken || gone || !picked.length}),
+        old?.changed && press('Use the project’s own agents', () => act.reset(old))),
+      dim(old ? 'It holds for this computer only, from the next pass. ' : 'It is on this computer only. ', 'For a new kind of agent, type /pulsar:agent in your coding agent.')))];
 }
 
 // With several computers, each has its own agents and its own switches.
@@ -181,14 +208,14 @@ const computer = (view, act, m) => h('header', {class: 'pc', key: `pc ${m.at}`},
 press(m.paused ? 'Resume' : 'Pause', () => act.pause(!m.paused, m), null, {'aria-label': `${m.paused ? 'Resume' : 'Pause'} ${m.name}`}));
 
 function constellation(app, view, act, c, ci) {
-  const {agents, paused, crew} = view.computers.find(m => m.at === c.at), able = crew.length > 0;
+  const {agents, paused} = view.computers.find(m => m.at === c.at);
   const {ui} = app, name = cap(c.id), r = c.running, when = schedule(c.schedule), agent = ui.agent?.[0] === c.key && c.agents.find(a => a.id === ui.agent[1]);
   const kit = a => agents.find(x => x.id === a.harness);
   const model = a => (kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model).split(',')[0];
-  const time = when ? `${dayname(when.days)} at ${when.time}${place(c.timezone)}` : c.next ? `Next: ${moment(c.next)}` : c.schedule ? 'At its own times' : 'No time set';
+  const time = times(c);
   const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r?.stopping && 'Stops after this session';
   const say = soon ? live(soon) : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
-  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !r?.stopping && !!(c.rest || r?.restless_until), rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand, going = ui.gone === c.key && !busy;
+  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !r?.stopping && !!(c.rest || r?.restless_until), rests = ui.rest === c.key && !busy && !paused;
   return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
@@ -196,14 +223,7 @@ function constellation(app, view, act, c, ci) {
     h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it')),
     (soon || !rest) && h('p', {class: 'when'}, say),
     agent && panel(agents, act, c, agent, kit(agent)),
-    acts(
-      r ? !r.stopping && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}),
-      !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.key; act.redo(); }, null, {'aria-expanded': String(edits)}),
-      able && !busy && press('Remove', () => { ui.gone = going ? null : c.key; act.redo(); }, 'end', {'aria-expanded': String(!!going), 'aria-label': `Remove ${name}`})),
-    going && h('div', {class: 'pan'}, h('b', null, `Remove ${name}${view.computers.length > 1 ? ' from this computer' : ''}?`),
-      h('p', null, c.own ? 'It is deleted. What its agents made stays.' : 'It starts no more. You can bring it back at the bottom of this list.'),
-      acts(press('Yes, remove it', () => act.remove(c), 'halt'), press('Keep it', () => { ui.gone = null; act.redo(); }))),
-    edits && times(act, c, when, name)),
+    acts(r ? !r.stopping && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}))),
     // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
     h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: rest ? !r : !!busy || paused,
       onclick: () => { if (rest) act.stop(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); act.redo(); } }},
@@ -214,15 +234,6 @@ function constellation(app, view, act, c, ci) {
         ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
       acts(press('Start restless run', () => act.restless(c), 'hot', {disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
       h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.')));
-}
-
-function times(act, c, when, name) {
-  const days = when?.days ?? '', time = when?.time ?? '';
-  const save = (d, t) => t && act.set(c, null, 'schedule', timer(d, t), `${name}: ${dayname(d).toLowerCase()} at ${t}`);
-  const list = DAYS.some(d => d[0] === days) ? DAYS : [...DAYS, [days, dayname(days)]];
-  return h('div', {class: 'pan'}, h('div', {class: 'two'},
-    h('label', null, 'Time', h('input', {type: 'time', value: time, onchange: e => save(days, e.target.value)})),
-    h('label', null, 'Days', select(list, days, d => save(d, time || '22:00')))));
 }
 
 function panel(agents, act, c, a, kit) {
@@ -250,26 +261,32 @@ const ENDS = {merged: 'Merged', 'in-review': 'In review', waits: 'Waits for you'
 export function report(app, view, act) {
   const quiet = view.constellations.filter(c => !view.report.some(p => p.constellation === c.id && p.at === c.at));
   return [h('h2', {class: 'rh', tabindex: -1, key: 'rh'}, 'Last 24 hours'),
-    view.report.map(p => [h('section', {class: 'proc', key: `p ${p.at} ${p.constellation}`}, h('h3', null, cap(p.constellation), on(view, p)), dim(p.line)), p.items.map(i => result(app, act, i))]),
-    quiet.length > 0 && h('section', {class: 'proc', key: 'quiet'}, h('h3', null, view.report.length ? 'Other constellations' : 'All constellations'), dim('They did not run.')),
+    // Closed, each constellation is one line. Open, each of its results is one line, and opens too.
+    view.report.map(p => { const top = [h('h3', null, cap(p.constellation), on(view, p)), h('small', null, p.line)], key = `p ${p.at} ${p.constellation}`;
+      return p.items.length ? h('details', {class: 'proc', key}, h('summary', null, top), p.items.map(i => result(app, act, i))) : h('section', {class: 'proc', key}, top); }),
+    quiet.length > 0 && h('section', {class: 'proc', key: 'quiet'}, h('h3', null, 'Did not run'), h('small', null, quiet.map(c => cap(c.id) + on(view, c)).join(', '))),
     !view.report.length && !quiet.length && h('p', {class: 'dim proc', key: 'none'}, 'Nothing ran.')];
 }
 
+const SHOWS = {image: 'picture', compare: 'picture', video: 'video', chart: 'chart'};
 function result(app, act, i) {
   const {ui} = app, id = `about ${i.id}`, open = ui.about?.id === i.id && ui.about;
-  return h('article', {class: 'res', key: i.id},
-    h('div', null, h('h3', null, i.title), h('p', null, i.text), h('small', null, ENDS[i.state] ?? cap(i.state), i.number > 0 && [', ', number(i)])),
+  return h('details', {class: 'res', key: i.id},
+    h('summary', null, h('b', null, i.title), h('small', {class: i.state === 'waits' && 'live'}, [ENDS[i.state] ?? cap(i.state), SHOWS[i.media?.kind] && `with a ${SHOWS[i.media.kind]}`, i.say.at(-1)?.who === 'agent' && 'your question has an answer'].filter(Boolean).join(', '))),
+    h('article', null, h('p', null, i.text, i.number > 0 && [' ', number(i)]),
     media(i.media),
     i.say.length > 0 && h('div', {class: 'say'}, i.say.map(s => h('p', {class: s.who === 'person' ? 'me' : 'it'}, s.text)), i.say.at(-1).who === 'person' && h('small', null, 'The agent answers at its next session.')),
     open ? [field(app, id, 'Your question', 2, open.at != null && {placeholder: `What about this moment, at ${second(open.at)}?`}),
       acts(press('Send', () => written(ui.text[id], v => act.about(i, v, id)), 'go'), press('Cancel', () => { ui.about = null; act.redo(); }))]
-      : h('div', null, press('Ask about it', e => act.wonder(i, e.target), 'txt', {'aria-label': `Ask about it: ${i.title}`})));
+      : h('div', null, press('Ask about it', e => act.wonder(i, e.target), 'txt', {'aria-label': `Ask about it: ${i.title}`}))));
 }
 
 // --- Work: the milestones first, the rest folded under them.
 const bar = m => h('span', {class: 'bar'}, h('i', {'width%': m.total ? Math.min(100, m.done / m.total * 100) : 0}));
 const far = m => !m.total ? 'Not started' : m.done === m.total ? `All ${m.total} tasks done` : `${m.done} of ${m.total} tasks done`;
-const back = (to, text) => h('p', {class: 'back'}, h('a', {href: `#${to}`}, text));
+// Before the title of each screen that lies inside another one. `to` is an address, or what the tap does.
+const back = (to, text) => { const more = {class: 'to', key: 'to', 'aria-label': `Back to ${text}`}, arrow = h('svg', {viewBox: '0 0 12 20', 'aria-hidden': 'true'}, h('path', {d: 'M10 2L2 10l8 8'}));
+  return typeof to === 'string' ? h('a', {href: `#${to}`, ...more}, arrow) : h('button', {type: 'button', onclick: to, ...more}, arrow); };
 
 export function work(app, view, act) {
   const [what, id] = app.route.rest, m = view.milestones.find(x => String(x.number) === what);
@@ -279,7 +296,7 @@ export function work(app, view, act) {
   const {order, sure} = app.ui, many = view.milestones.length > 1, now = ranks(view.milestones), groups = order ? arranged(view.milestones, order) : now;
   const numbers = groups.map(g => g.map(x => x.number)), said = g => JSON.stringify(g.map(x => x.map(m => m.number).sort())), same = said(groups) === said(now);
   return [
-    h('div', {class: 'hd', key: 'hd'}, head('Milestones'), !order && many && press('Change order', () => act.move(numbers)), !order && press('New', () => act.go('work/new'), 'go')),
+    h('div', {class: 'hd', key: 'hd'}, order && back(act.stay, 'Milestones'), head(order ? 'Change the order' : 'Milestones'), !order && many && press('Change order', () => act.move(numbers)), !order && press('New', () => act.go('work/new'), 'hot')),
     view.talks.filter(t => t.status !== 'done').map(t => h('button', {type: 'button', class: 'mrow', key: t.id, onclick: () => act.go(`work/talk/${t.id}`)}, h('b', null, cut(t.wish || 'Interview', 90)),
       live({asking: 'The planner has a question', draft: 'The draft waits for your yes', failed: 'The interview stopped', saving: 'The planner writes it'}[t.status] ?? 'The planner thinks'))),
     many && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
@@ -297,7 +314,7 @@ export function work(app, view, act) {
 
 function milestone(view, act, m) {
   const open = view.talks.find(t => t.about === String(m.number) && t.status !== 'done');
-  return h('div', {class: 'mile', key: `m${m.number}`}, back('work', 'All milestones'), head(m.short), h('p', null, m.plain),
+  return h('div', {class: 'mile', key: `m${m.number}`}, h('div', {class: 'hd'}, back('work', 'Milestones'), head(m.short)), h('p', null, m.plain),
     h('div', {class: 'far'}, bar(m), h('small', null, far(m))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
     h('label', {class: 'due'}, 'Due', h('input', {type: 'date', value: m.due, onchange: e => { if (goodDate(e.target.value)) act.due(m, e.target.value); }})),
@@ -323,7 +340,7 @@ function lists(view) {
 // --- The interview for a milestone.
 function wish(app, act, m) {
   const about = String(m?.number ?? 'new'), id = `wish ${about}`;
-  return [back(m ? `work/${m.number}` : 'work', 'Cancel'), h('article', {class: 'one', key: id}, head(m ? 'What should change?' : 'What do you want?'), m && dim(m.short),
+  return [back(m ? `work/${m.number}` : 'work', m ? cut(m.short, 40) : 'Milestones'), h('article', {class: 'one', key: id}, head(m ? 'What should change?' : 'What do you want?'), m && dim(m.short),
     field(app, id, 'Your wish', 3, {placeholder: m ? 'For example: leave out the export' : 'For example: search in all my notes'}),
     acts(press('Start', () => written(app.ui.text[id], v => act.start(about, v, id)), 'go')), dim('The planner then asks you a few short questions.'))];
 }
@@ -345,7 +362,7 @@ function talk(app, act, t) {
     if (t.status === 'done') return one(head(edit ? 'The change is saved.' : 'The milestone is there.'));
     return one(thinking(), head('The planner thinks.'), dim('You can leave. The next question waits for you.'));
   };
-  return [back('work', 'All milestones'), body(), t.status !== 'done' && h('p', {class: 'links'}, stop)];
+  return [back('work', 'Milestones'), body(), t.status !== 'done' && h('p', {class: 'links'}, stop)];
 }
 
 // --- Before there is a state to show.

@@ -2,6 +2,17 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.14 (2026-12-23)
+
+**Changed**
+
+- "Edit" on the page is the one place where constellations change. It has "New", "Change", "Remove" and "Bring back", so the constellations themselves show less. Nothing goes out before "Save" at the bottom.
+- Each screen inside another one has an arrow back, before its title.
+- The title counts in digits: "Your call on 4 things".
+- The two "New" buttons are orange.
+- The report is a list that opens. Each constellation is one line with what it shipped. A tap shows its results, and a tap on a result shows the text, the picture and your questions.
+- "Change" gives a constellation other agents, another order or another time, on one computer. One that starts by hand can get a time. In a terminal: `pulsar constellation agents`.
+
 ## 0.3.13 (2026-12-23)
 
 **Added**

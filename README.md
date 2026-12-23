@@ -117,7 +117,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 |---|---|
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `nightly-dev.enabled off` |
-| `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `remove` and `back` too. The page does the same |
+| `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every timer of the repo |
 | `pulsar review <pr>` | Reviews one pull request now, also during a pause |
@@ -198,7 +198,7 @@ with an older runner stops at its next start, and says so.
 
 ## Status
 
-Version 0.3.13. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
+Version 0.3.14. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
 of what came since 0.2 has passed its tests only, against a stand-in for GitHub. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes, [docs/design.md](docs/design.md) holds the reasons, and
 [CLAUDE.md](CLAUDE.md) says how to develop pulsar.

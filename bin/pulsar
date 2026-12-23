@@ -31,7 +31,7 @@ Commands:
   set <setting> <value>   change a setting on this machine only: `set nightly.enabled off`, `set nightly.builder.model
                           opus` (in that constellation), `set builder.model opus` (in all). --unset takes the
                           repository's value again; no argument lists them; --json is for another program
-  constellation add|remove|back <name>
+  constellation add|agents|remove|back <name>
                           a constellation on this machine only, from the agents that the repository has
   agent <file>            what is wrong with an agent's file, before it is merged
   status [repo]           the settings the agents run with, and those that wait in an open pull request
@@ -70,7 +70,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.13"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.14"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
@@ -2745,7 +2745,7 @@ def cmd_sync(args):
 AGENT_KEYS = ("harness", "model", "effort", "method", "max_minutes", "max_tasks")
 CONSTELLATION_KEYS = ("schedule", "enabled", "max_rounds", "runs", "prefer")
 # What `pulsar constellation` writes there, never `pulsar set`: `order`, the agents of a constellation that
-# this machine alone has, and `removed`, for one of the repository that this machine leaves out.
+# this machine alone has or runs with other agents than the repository, and `removed`, for one of the repository that this machine leaves out.
 MADE_KEYS = ("order", "description", "removed")
 
 
@@ -3037,7 +3037,7 @@ def without_table(text, table):
 
 
 def change_constellations(repo, action, name, agents=(), description="", schedule=""):
-    """Add, remove or bring back a constellation on this machine only: no commit, and no other computer changes.
+    """Add, change, remove or bring back a constellation on this machine only: no commit, and no other computer changes.
     It can only put the repository's agents in an order. What an agent may do stays in the repository."""
     if os.environ.get("PULSAR_CAN"):
         die("constellations are the owner's; an agent session changes none")
@@ -3055,11 +3055,18 @@ def change_constellations(repo, action, name, agents=(), description="", schedul
         if action == "add":
             if there or own.get("removed") or routine_path(rid).exists():
                 die(f"'{name}' was removed here: bring it back, or choose another name" if own.get("removed") else f"the name '{name}' is taken")
+        if action in ("add", "agents"):
             unknown = [a for a in agents if "agent" not in routines.get(f"{repo}-{slug(a)}", {})]
             if unknown:
                 die(f"there is no agent '{unknown[0]}' in this repository")
-            changes = {"order": list(agents), "description": description, "schedule": schedule}
-            problem = next(filter(None, (local_problem(MADE_KEYS + CONSTELLATION_KEYS, k, v) for k, v in changes.items())), "")
+            if action == "agents" and not there.get("constellation"):
+                die(f"there is no constellation '{name}' here")
+            if not agents and not there.get("changed"):
+                die(f"'{name}' has the repository's own agents" if there and not there.get("own") else "name one agent or more")
+            changes = {"order": list(agents), **({"description": description, "schedule": schedule} if action == "add" else {})}
+            if not agents:
+                changes = {"order": None}
+            problem = next(filter(None, (local_problem(MADE_KEYS + CONSTELLATION_KEYS, k, v) for k, v in changes.items() if v is not None)), "")
             if problem:
                 die(problem)
         elif action == "remove":
@@ -3067,7 +3074,7 @@ def change_constellations(repo, action, name, agents=(), description="", schedul
                 die(f"there is no constellation '{name}' here")
             if there and active_now(there):
                 die(f"'{name}' runs now: stop it first")
-            changes = {} if "order" in own else {"removed": True}
+            changes = {"removed": True} if there and not there.get("own") else {}
         elif not own.get("removed"):
             die(f"'{name}' was not removed here")
         else:
@@ -3126,7 +3133,8 @@ def cmd_agent(args):
 
 def cmd_constellation(args):
     change_constellations(args.repo or repo_here(), args.action, args.name, getattr(args, "agents", ()), getattr(args, "description", ""), getattr(args, "schedule", ""))
-    print({"add": f"{args.name} is there, on this machine only", "remove": f"{args.name} is removed on this machine", "back": f"{args.name} is back"}[args.action])
+    print({"add": f"{args.name} is there, on this machine only", "remove": f"{args.name} is removed on this machine",
+           "agents": f"{args.name} runs {', '.join(getattr(args, 'agents', ())) or 'the agents of the repository'}, from its next pass", "back": f"{args.name} is back"}[args.action])
 
 
 def set_questions(args):
@@ -3337,18 +3345,26 @@ def sync_repo(repo_name, url):
             if "constellation" in wanted.get(rid, {}):
                 del wanted[rid]
         elif "order" in table:
-            problem = ("the repository has that name now" if rid in wanted else
+            problem = (f"an agent has the name '{name}'" if "agent" in wanted.get(rid, {}) else
                        next((f"the repository has no agent '{a}'" for a in table["order"] if "agent" not in wanted.get(f"{repo_name}-{slug(a)}", {})), "")
-                       or follow_default(base, COLLECT))
+                       or ("" if rid in wanted else follow_default(base, COLLECT)))
             if problem:
-                print(f"note: this machine's constellation '{name}' is left out: {problem}")
+                print(f"note: this machine's agents of '{name}' are left out: {problem}")
                 continue
-            # An agent that writes code and the reviewer right after it answer each other in the same run.
-            can = [wanted[f"{repo_name}-{slug(a)}"]["can"] for a in table["order"]]
-            pair = next((i for i in range(len(can) - 1) if can[i:i + 2] == ["code", "review"]), None)
-            loop = [] if pair is None else table["order"][pair:pair + 2]
-            wanted[rid] = {"id": rid, "repo": repo_name, "url": url, "constellation": name, "description": table.get("description", ""), "agents": table["order"],
-                           "loop": loop, "max_rounds": 3 if loop else 1, "schedule": "", "target": COLLECT, "runs": 1, "prefer": [], "own": True}
+            ours = wanted.get(rid) or {"id": rid, "repo": repo_name, "url": url, "constellation": name, "description": table.get("description", ""), "agents": [], "loop": [],
+                                       "max_rounds": 1, "schedule": "", "target": COLLECT, "runs": 1, "prefer": [], "own": True}
+            if ours["agents"]:
+                ours["changed"] = True
+            order, count = table["order"], len(ours["loop"])
+            if not count or not any(order[i:i + count] == ours["loop"] for i in range(len(order))):
+                # An agent that writes code and the reviewer right after it answer each other in the same run.
+                can = [wanted[f"{repo_name}-{slug(a)}"]["can"] for a in order]
+                pair = next((i for i in range(len(can) - 1) if can[i:i + 2] == ["code", "review"]), None)
+                ours["loop"] = [] if pair is None else order[pair:pair + 2]
+                ours["max_rounds"] = 3 if ours["loop"] else 1
+            named = {m.split(":")[0]: m for m in ours["agents"]}  # with the method that the repository's file picks
+            ours["agents"] = [named.get(a, a) for a in order]
+            wanted[rid] = ours
     existing = {r["id"]: r for r in all_routines(repo_name)}
     for rid, routine in wanted.items():
         old = existing.get(rid)
@@ -4796,10 +4812,12 @@ def main():
     p = sub.add_parser("agent", help="what is wrong with an agent's file, before it is merged"); p.add_argument("file"); p.set_defaults(fn=cmd_agent)
     p = sub.add_parser("constellation", help="add or remove a constellation on this machine only, from the agents that the repository has")
     actions = p.add_subparsers(dest="action", required=True)
-    for action, what in (("add", "a new one"), ("remove", "leave one out; its history stays"), ("back", "bring back one of the repository")):
+    for action, what in (("add", "a new one"), ("agents", "other agents, or another order; without a name, the repository's again"),
+                         ("remove", "leave one out; its history stays"), ("back", "bring back one of the repository")):
         q = actions.add_parser(action, help=what); q.add_argument("name")
+        if action in ("add", "agents"):
+            q.add_argument("agents", nargs="+" if action == "add" else "*", help="in the order in which they run")
         if action == "add":
-            q.add_argument("agents", nargs="+", help="in the order in which they run")
             q.add_argument("--description", default=""); q.add_argument("--schedule", default="", help="a calendar expression, such as \"Mon..Fri *-*-* 22:00:00\"; without it, it starts by hand only")
         q.add_argument("--repo", default=""); q.set_defaults(fn=cmd_constellation)
     p = sub.add_parser("status", help="the settings in use, and those that wait in an open pull request")

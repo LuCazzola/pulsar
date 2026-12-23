@@ -150,6 +150,8 @@ class PageToComputer(T.Talks):
         page.says("May I add a package?")
         page.wait("document.querySelector('.one .med img')?.naturalWidth === 64")
         page.js("location.hash = 'report'")
+        page.wait("!!document.querySelector('.report .res')")
+        page.js("document.querySelectorAll('.report details').forEach(d => d.open = true)")
         for words in ("The boat moves with the water.", "One change merged. One task waits for you. Three tasks in progress.", "Result 8", "You see number 10."):
             page.says(words)
         page.wait("document.querySelector('video')?.videoWidth === 64")

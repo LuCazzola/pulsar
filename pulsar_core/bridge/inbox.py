@@ -52,6 +52,7 @@ def or_none(check):
 
 
 NAME, ISSUE = matching(r"[a-z0-9][a-z0-9-]{0,80}"), number(1, 10**9)
+AGENTS = lambda v: isinstance(v, list) and len(v) <= 12 and all(map(NAME, v)) and len(set(v)) == len(v)  # noqa: E731
 TALK = matching(UUID.pattern)
 AGENT_SET = {"harness": NAME, "model": matching(r"[A-Za-z0-9][\w.:/\[\]-]{0,80}"), "effort": matching(r"[a-z]{1,12}"),
              "method": matching(r"[A-Za-z0-9][\w-]{0,60}"), "max_minutes": number(5, 24 * 60), "max_tasks": number(1, 100)}
@@ -65,8 +66,8 @@ SHAPES = {
     "run-once": {"constellation": NAME},
     "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in core.ORDERS or ISSUE(v)},
     "stop": {"constellation": NAME},
-    "constellation-add": {"constellation": matching(r"[a-z0-9][a-z0-9-]{0,39}"), "does": text(200, 0), "schedule": SCHEDULE,
-                          "agents": lambda v: isinstance(v, list) and 0 < len(v) <= 12 and all(map(NAME, v)) and len(set(v)) == len(v)},
+    "constellation-add": {"constellation": matching(r"[a-z0-9][a-z0-9-]{0,39}"), "does": text(200, 0), "schedule": SCHEDULE, "agents": lambda v: bool(v) and AGENTS(v)},
+    "constellation-agents": {"constellation": NAME, "agents": lambda v: AGENTS(v)},
     "constellation-remove": {"constellation": NAME}, "constellation-back": {"constellation": NAME},
     "rank": {"order": lambda v: isinstance(v, list) and 0 < len(v) <= 100 and all(isinstance(g, list) and g and all(map(ISSUE, g)) for g in v)
              and len(all_ := [n for g in v for n in g]) == len(set(all_))},
@@ -285,6 +286,11 @@ class Actions:
     def constellation_add(self, given):
         core.change_constellations(self.repo, "add", given["constellation"], given["agents"], given["does"].strip(), given["schedule"])
         return f"{given['constellation']} is there, on this computer."
+
+    def constellation_agents(self, given):
+        """Other agents, or another order. With no agent, the repository's again."""
+        core.change_constellations(self.repo, "agents", given["constellation"], given["agents"])
+        return f"{given['constellation']} has its new agents from its next pass."
 
     def constellation_remove(self, given):
         core.change_constellations(self.repo, "remove", given["constellation"])

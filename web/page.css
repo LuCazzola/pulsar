@@ -27,7 +27,7 @@ textarea{width:100%;padding:12px;font-weight:400;resize:vertical}
 .sky{background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24);color:#f4f6ff;--dim:#cdd4f3;--blue:#86c4ff}
 .sky :focus-visible,.map svg :focus-visible{outline-color:var(--amber)}
 .sky .in{padding-bottom:20px}
-.sky h1{padding-block:12px 6px}
+.sky h1{padding-block:12px 6px}.sky h1 b{color:var(--amber);-webkit-text-stroke:.025em}
 .top{display:flex;align-items:center;gap:12px;padding-block:14px}
 .top svg{width:38px;height:38px;flex:none}
 .top b{font:700 19px var(--big);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -85,8 +85,12 @@ button:disabled,button.go:disabled{background:#e4e8f6;border-color:#e4e8f6;color
 .ch{width:100%;height:auto;display:block}.ch text{font:600 15px var(--text)}
 
 .rh{margin:26px auto 0;max-width:var(--col)}
-.proc{max-width:var(--col);margin:18px auto 0;padding:0 2px 14px}.proc h3{font-size:19px}
-.res{padding:18px 18px 8px;display:grid;gap:12px;max-width:var(--col)}.res h3{font-size:21px}
+.proc{max-width:var(--col);background:#fff;border-radius:20px;overflow:hidden;margin:14px auto 0}.proc h3{font-size:19px}.proc small{display:block;font-weight:400}
+section.proc,.proc summary{padding:14px 18px}
+.proc summary{position:relative;display:block;padding-right:48px;color:var(--ink)}.proc summary::-webkit-details-marker{display:none}
+.proc summary::after{content:"";position:absolute;right:22px;top:50%;width:9px;height:9px;margin-top:-7px;border:solid var(--blue);border-width:0 2.4px 2.4px 0;transform:rotate(45deg)}
+.proc details[open]>summary::after,.proc[open]>summary::after{margin-top:-2px;transform:rotate(225deg)}
+.res{border-top:1px solid var(--line)}.res article{padding:0 18px 12px;display:grid;gap:12px}.res summary small{font-weight:400}
 .res .med :is(video,img){border-radius:12px}
 .say{display:grid;gap:8px}
 .say p{padding:10px 14px;border-radius:14px;max-width:85%;background:var(--soft);justify-self:start}
@@ -95,14 +99,15 @@ button:disabled,button.go:disabled{background:#e4e8f6;border-color:#e4e8f6;color
 .links a{padding:10px 0}
 
 /* Lists of things: a tinted ground, and one white card for each thing. */
-body:has(.stars,.report,.work .hd){background:#dbe2f7;--dim:#444b73}
-.map,.mrow,.res,.rest>details{background:#fff;border:0;border-radius:20px;overflow:hidden;margin:0 auto 16px}
+body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
+.map,.mrow,.rest>details{background:#fff;border:0;border-radius:20px;overflow:hidden;margin:0 auto 16px}
 
 /* A constellation has its own piece of the night sky on top. */
 .stars{padding-top:20px}
-.stars .hd{max-width:var(--col);margin:0 auto 14px}.act .end{margin-left:auto;color:#a3231c}
-.back-in{max-width:var(--col);margin:0 auto 12px;padding:0 4px}
-.stars .back{max-width:var(--col);margin:auto}.stars .back a{padding-top:0}.make .pick{max-width:none}.make .low>*+*{margin-top:14px}
+.stars .save{max-width:var(--col);margin:0 auto 16px}.stars .hd{max-width:var(--col);margin:0 auto 14px}.act .end{margin-left:auto;color:#a3231c}
+.ed{max-width:var(--col);grid-template-columns:1fr auto;align-items:center;gap:10px 14px}.ed small{display:block}
+@media(max-width:480px){.ed:has(.act){grid-template-columns:1fr}}
+.make .pick{max-width:none}.make .low>*+*{margin-top:14px}
 .pc{max-width:var(--col);margin:28px auto 14px;padding:0 4px;display:flex;gap:12px;align-items:center}.pc>div{flex:1}.pc h2{font-size:22px}.pc small{display:block;color:var(--dim)}
 .pc:first-child{margin-top:0}
 .map{max-width:var(--col);scroll-margin-top:76px}
@@ -157,7 +162,7 @@ body:has(.stars,.report,.work .hd){background:#dbe2f7;--dim:#444b73}
 .rank .open{display:grid;gap:6px;text-align:left;border:0;padding:0;background:none;font-weight:400}
 .rank .nr{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#ffb84d44;color:var(--brown);font-size:16px}
 .rank .bar{grid-column:1/-1}
-.hd{gap:10px}.hd :first-child{flex:1}
+.hd{gap:10px}.hd h2{flex:1}
 .save{position:sticky;bottom:12px;z-index:2;display:grid;gap:10px;margin:0 0 16px;padding:14px 18px;border-radius:20px;background:var(--bg);box-shadow:0 8px 30px #11163a33}
 .move{display:grid;gap:4px}.move button{width:44px;padding:0;border:0;background:var(--soft);color:var(--blue)}
 .move button:disabled{background:none;color:#aab2d6}
@@ -165,7 +170,11 @@ body:has(.stars,.report,.work .hd){background:#dbe2f7;--dim:#444b73}
 .mrow b{font:700 19px/1.3 var(--big)}
 .bar{display:block;height:10px;border-radius:5px;background:var(--soft);overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;background:var(--blue)}
-.back a{display:inline-block;padding:18px 0 8px}
+.to{flex:none;display:grid;place-items:center start;width:32px;min-height:44px;margin-right:-8px;padding:0;border:0;background:none;color:inherit}
+.to svg{width:12px;height:20px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.map header .to{margin-top:-9px}
+/* A title in the middle: the arrow stands beside it. */
+.work{position:relative}.work>.to{position:absolute;left:0;top:20px;z-index:1}.work>.to~.one>h2{padding-inline:36px}
 .mile h2{font-size:28px;margin:6px 0 10px}.mile>p{font-size:18px}
 .mile .far{margin:18px 0}
 .mile ul{padding-left:20px;margin:8px 0 20px}.mile li{margin:6px 0}

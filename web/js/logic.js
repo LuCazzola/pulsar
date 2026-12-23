@@ -51,7 +51,7 @@ export function read(raw) {
     asks: rows(raw.asks, ask).filter(a => a.id),
     constellations: rows(raw.constellations, c => {
       const r = c.running;
-      return {id: str(c.id), own: c.own === true, does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
+      return {id: str(c.id), own: c.own === true, changed: c.changed === true, does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
         next: str(c.next), loop: strs(c.loop),
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
@@ -120,6 +120,7 @@ export function settle(state, waiting, now = Date.now()) {
   return {left, over};
 }
 
+const star = id => ({id, harness: '', model: '', effort: '', method: '', methods: [], max_minutes: 0, max_tasks: 0});  // an agent that the computer has to add first
 // The state as it will be: each request that is on its way already shows its effect.
 export function ahead(state, waiting) {
   const s = structuredClone(state);
@@ -139,6 +140,7 @@ export function ahead(state, waiting) {
       const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
       if (to && b.key === 'on') to.to = b.value === c.on ? null : b.value;  // a switch tells what is true, and what it waits for
       else if (to) to[b.key] = b.value;
+      if (to && b.key === 'schedule') to.by_hand = !b.value;
       if (to && b.key === 'harness') {
         const h = here?.agents.find(x => x.id === b.value);
         if (h && !h.models.some(m => m.id === to.model)) to.model = h.models[0]?.id ?? '';
@@ -150,7 +152,9 @@ export function ahead(state, waiting) {
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
     if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,
       timezone: '', next: '', loop: [], running: null, soon: 'Your computer makes it now',
-      agents: b.agents.map(id => ({id, harness: '', model: '', effort: '', method: '', methods: [], max_minutes: 0, max_tasks: 0}))});
+      agents: b.agents.map(star)});
+    if (b.do === 'constellation-agents' && c && !b.agents.length) c.soon = 'Gets the project’s own agents';
+    if (b.do === 'constellation-agents' && c && b.agents.length) c.agents = b.agents.map(id => c.agents.find(a => a.id === id) ?? star(id));
     if (b.do === 'constellation-remove') { s.constellations = s.constellations.filter(x => x !== c); if (here && c && !c.own) here.removed.push(c.id); }
     if (b.do === 'constellation-back' && here) here.removed = here.removed.filter(x => x !== b.constellation);
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
@@ -232,8 +236,7 @@ export const daysLeft = (ends, now = Date.now()) => Math.max(0, Math.ceil((Date.
 export const second = at => `${at.toFixed(1)} s`;
 const moments = at => at == null ? '' : `At ${second(at)}: `;
 export const cap = s => s && s[0].toUpperCase() + s.slice(1);
-const COUNT = ['Nothing', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
-export const headline = n => `${COUNT[n] ?? n} ${n === 0 ? 'needs' : n === 1 ? 'thing needs' : 'things need'} you`;
+export const headline = n => n ? `Your call on ${n} thing${n === 1 ? '' : 's'}` : 'Clear skies';
 export const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
 // The pull request behind a question about a merge: 0 for any other question.
 export const pull = a => Number(/^merge-([1-9]\d{0,8})$/.exec(a.id)?.[1] ?? 0);

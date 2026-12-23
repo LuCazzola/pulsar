@@ -78,6 +78,7 @@ function apply(s, b) {
       return 'It is at work.';
     case 'constellation-add': s.constellations.push({id: b.constellation, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule, timezone: '', next: '', rounds: 1, loop: [], running: null,
       agents: b.agents.map(id => ({id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}))}); return 'It is there.';
+    case 'constellation-agents': c.agents = b.agents.map(id => c.agents.find(a => a.id === id) ?? {id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}); return 'It has its new agents.';
     case 'constellation-remove': s.constellations = s.constellations.filter(x => x !== c); if (!c.own) { s.removed.push(c.id); GONE[c.id] = c; } return 'It is removed.';
     case 'constellation-back': s.removed = s.removed.filter(x => x !== b.constellation); s.constellations.push(GONE[b.constellation]); return 'It is back.';
     case 'stop': c.running.stopping = true; return 'It stops after this session.';

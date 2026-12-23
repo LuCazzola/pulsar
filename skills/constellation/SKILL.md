@@ -11,7 +11,7 @@ Request: $ARGUMENTS
 
 A **constellation** is a set of agents that run one after another, in a fixed order. It runs on a schedule, or pass after pass with `/pulsar:restless`. An agent runs only as a member of one.
 
-**For this computer only**, no file changes: `~/.local/share/pulsar/bin/pulsar constellation add <name> <agent> <agent> --schedule "<expression>"`, `remove <name>`, or `back <name>`. The control page does the same. The rest of this text is for a constellation that every computer gets. A new kind of agent is `/pulsar:agent`.
+**For this computer only**, no file changes: `~/.local/share/pulsar/bin/pulsar constellation add <name> <agent> <agent> --schedule "<expression>"`, `agents <name> <agent> <agent>`, `remove <name>`, or `back <name>`. The control page does the same. The rest of this text is for a constellation that every computer gets. A new kind of agent is `/pulsar:agent`.
 
 Use the existing files as the model for tone and length. When an edit is refused, `pulsar set questions` is on: tell the user to turn it off with `pulsar set questions off`, and stop.
 

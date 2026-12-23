@@ -137,7 +137,7 @@ class GitHub:
 
 # The requests of the contract: the keys of each, and nothing else.
 KEYS = {"pause": "", "resume": "", "answer": "ask value", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
-        "stop": "constellation", "constellation-add": "constellation does agents schedule", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
+        "stop": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
 
 
 @functools.cache
@@ -229,7 +229,7 @@ class Logic(Case):
         self.assertEqual(self.run_js("return ['', 'Sun', 'Sat', 'Mon,Wed', 'Tue..Thu'].map(l.dayname)"), ["Every day", "Sundays", "Saturdays", "Mon, Wed", "Tue to Thu"])
 
     def test_words_for_counts_and_times(self):
-        self.assertEqual(self.run_js("return [0, 1, 4, 12].map(l.headline)"), ["Nothing needs you", "One thing needs you", "Four things need you", "12 things need you"])
+        self.assertEqual(self.run_js("return [0, 1, 4, 12].map(l.headline)"), ["Clear skies", "Your call on 1 thing", "Your call on 4 things", "Your call on 12 things"])
         self.assertEqual(self.run_js("const n = Date.parse('2027-01-10T12:00:00Z'); return ['2027-01-10T11:59:30Z', '2027-01-10T11:59:00Z', '2027-01-10T09:00:00Z', '2027-01-07T12:00:00Z', 'x'].map(t => l.ago(t, n))"),
                          ["just now", "1 minute ago", "3 hours ago", "3 days ago", "a long time ago"])
         self.assertEqual(self.run_js("const n = Date.now(), t = m => new Date(n - m * 6e4).toISOString(); return [t(19), t(21), ''].map(x => l.isOld(x, n))"), [False, True, True])
@@ -683,7 +683,7 @@ class Troubles(Case):
         page, github = self.signed(GitHub(me__app=state(troubles=[{"text": "nightly did not start: could not fetch", "since": stamp(125)}])))
         page.says("Something needs a look")
         page.says("nightly did not start: could not fetch. First seen 2 hours ago.")
-        page.says("One thing needs you")
+        page.says("Your call on 1 thing")
         github.change(asks=[])
         page.says("Something went wrong")
         page.says("No question waits for you.")
@@ -691,7 +691,7 @@ class Troubles(Case):
         self.assertTrue(page.js("!!document.querySelector('.note[role=alert]')"))
         github.change(troubles=[])
         page.wait("!document.body.innerText.includes('Something needs a look')")
-        page.says("Nothing needs you")
+        page.says("Clear skies")
         page.says("You are done.")
 
     def test_a_computer_that_is_off_is_named(self):
@@ -783,7 +783,7 @@ class Computers(Case):
         self.assertEqual(page.js("document.querySelectorAll('.top select').length"), 0, "one project, not two")
         page.says("Paused. Nothing starts here.")
         page.says("Rigel: It stopped.")
-        page.says("One thing needs you")
+        page.says("Your call on 1 thing")
         page.mouse("document.querySelectorAll('.map .sw')[1]")
         page.wait("!!document.querySelector('#toast button')")
         self.assertEqual(page.js("[...document.querySelectorAll('.map .sw')].map(e => e.getAttribute('aria-busy'))"), ["false", "true"], "only that one")
@@ -913,11 +913,11 @@ class Asking(Case):
         for _ in range(2):
             page.says("#3 waits for your merge on GitHub.")
             page.says("You are done.")
-            page.says("Nothing needs you")
+            page.says("Clear skies")
             page.press("Lock")
             self.unlock(page)
         page.press("ask me again")
-        page.says("One thing needs you")
+        page.says("Your call on 1 thing")
         page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
         page.press("OK")
         page.says("#3 waits for your merge on GitHub.")
@@ -954,7 +954,7 @@ class Asking(Case):
         page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
         page.press("OK")
         page.says("May we?")
-        page.says("One thing needs you")
+        page.says("Your call on 1 thing")
 
     def test_a_text_in_place_of_a_choice(self):
         page, github = self.signed()
@@ -1069,21 +1069,41 @@ class Reporting(Case):
     """What each process did in the last day, with what it shows."""
     CLIP = {"kind": "video", "alt": "A clip", "file": CLIP}
 
+    def unfold(self, page):
+        self.tab(page, "report")
+        page.js("document.querySelectorAll('.report details').forEach(d => { d.open = true; })")
+
     def reported(self, *items, **more):
         page, github = self.signed(GitHub(me__app=state(report=report(*items))), **more)
-        self.tab(page, "report")
+        self.unfold(page)
         return page, github
 
     def test_each_task_has_a_title_and_a_sentence(self):
         page, _ = self.reported(item(), item("r2", state="waits", number=0))
-        for words in ("Last 24 hours", "One change merged.", "Title r1", "It works.", "Merged, #5", "Waits for you"):
+        for words in ("Last 24 hours", "One change merged.", "Title r1", "It works.", "It works. #5", "Waits for you"):
             page.says(words)
         self.assertEqual(page.js("document.querySelectorAll('.res :is(img, video, svg)').length"), 0)
 
+    def test_each_constellation_and_each_result_opens_with_a_tap(self):
+        page, github = self.signed(GitHub(me__app=state(report=report(item(media=self.CLIP), item("r2")))))
+        self.tab(page, "report")
+        seen = lambda what: page.js(f"[...document.querySelectorAll('{what}')].filter(e => e.checkVisibility()).length")  # noqa: E731
+        page.says("One change merged.")
+        self.assertEqual((seen(".res > summary"), seen(".res article"), github.fetched), (0, 0, []))
+        page.mouse("document.querySelector('.proc > summary')")
+        self.assertEqual((seen(".res > summary"), seen(".res article")), (2, 0))
+        page.says("Merged, with a video")
+        page.mouse("document.querySelector('.res > summary')")
+        page.wait("document.querySelector('video').currentTime > 0")
+        self.assertEqual(seen(".res article"), 1)
+        github.change()
+        page.js("dispatchEvent(new Event('resize'))")
+        self.assertEqual(seen(".res article"), 1, "it stays open when the state is read again")
+
     def test_a_day_without_runs(self):
         page, _ = self.signed()
-        self.tab(page, "report")
-        page.says("They did not run.")
+        self.unfold(page)
+        page.says("Did not run")
 
     def test_a_video_plays_muted_and_in_its_place(self):
         page, _ = self.reported(item(media=self.CLIP))
@@ -1114,7 +1134,7 @@ class Reporting(Case):
     def test_a_lost_or_broken_file_shows_a_calm_sign(self):
         page, github = self.signed(GitHub(me__app=state(report=report(item(media={"kind": "compare", "alt": "A screen", "before": IMAGE, "after": "0" * 64 + ".png"}), item("r2", media=self.CLIP)))))
         github.files[CLIP] = b"<html>not a video</html>"
-        self.tab(page, "report")
+        self.unfold(page)
         page.wait("[...document.querySelectorAll('.lost')].filter(e => e.getClientRects().length).length === 2")
         page.says("This one did not load.")
         self.assertEqual(page.js("document.querySelector('figure img').alt"), "Before: A screen")
@@ -1122,7 +1142,7 @@ class Reporting(Case):
     def test_a_file_that_is_too_large_is_not_shown(self):
         page, github = self.signed(GitHub(me__app=state(report=report(item(media={"kind": "image", "alt": "A", "file": IMAGE})))))
         github.files[IMAGE] = FILES[IMAGE] + b"\0" * (9 << 20)
-        self.tab(page, "report")
+        self.unfold(page)
         page.says("This one did not load.", 20)
 
     def test_only_pictures_and_videos_with_a_hash_for_a_name(self):
@@ -1207,12 +1227,6 @@ class Steering(Case):
             self.assertEqual(self.sent(page, github, count), {**base, "agent": agent, "key": key, "value": value})
         page.press("Nightly timer")
         check(None, "on", False)
-        page.press("Set time")
-        page.pick(".pan input[type=time]", "07:15")
-        check(None, "schedule", "*-*-* 07:15:00")
-        page.pick(".pan select", "Mon..Fri")
-        check(None, "schedule", "Mon..Fri *-*-* 07:15:00")
-        page.press("Set time")
         page.js("document.querySelector('.map g[role=button]').dispatchEvent(new MouseEvent('click', {bubbles: true}))")
         page.says("Builder in Nightly")
         labels = page.js("[...document.querySelectorAll('.pan label')].map(l => l.firstChild.data)")
@@ -1310,9 +1324,10 @@ class Making(Case):
     def test_a_new_constellation_from_the_agents_there_are(self):
         page, github = self.signed(GitHub(me__app=state(crew=self.CREW, removed=["hotfix"])))
         self.tab(page, "stars")
+        page.press("Edit")
         page.press("New")
         page.says("A new constellation")
-        go = "[...document.querySelectorAll('.make button')].find(b => b.textContent === 'Create').disabled"
+        go = "[...document.querySelectorAll('.make button')].find(b => b.textContent === 'Add').disabled"
         tap = lambda n: page.js(f"document.querySelectorAll('.make .pick button')[{n}].click()")  # noqa: E731
         tap(2)
         tap(0)
@@ -1331,30 +1346,105 @@ class Making(Case):
         page.pick(".make select", "Mon..Fri")
         page.wait("!!document.querySelector('.make input[type=time]')")
         page.pick(".make input[type=time]", "18:30")
-        page.press("Create")
+        page.press("Add")
+        page.says("New when you save")
+        self.assertEqual(github.requests, [], "a draft stays on the page")
+        page.press("Save")
         page.says("Your computer makes it now")
         self.assertEqual(self.sent(page, github), {"do": "constellation-add", "constellation": "evening-tests", "does": "", "agents": ["planner", "builder", "reviewer"], "schedule": "Mon..Fri *-*-* 18:30:00"})
 
-    def test_remove_asks_and_can_be_taken_back(self):
+    def saved(self, page):
+        page.wait("document.querySelector('.save .go')?.disabled === false")
+        page.press("Save")
+        page.wait("location.hash === '#stars'")
+
+    def test_remove_waits_for_save_and_can_be_taken_back(self):
         page, github = self.signed(GitHub(me__app=state(crew=self.CREW, removed=[])))
-        self.tab(page, "stars")
+        self.tab(page, "stars/edit")
+        page.wait("document.querySelector('.save .go').disabled")
         page.press("Remove Nightly")
-        page.says("You can bring it back")
-        self.assertEqual(github.requests, [], "nothing goes out before the yes")
-        page.press("Yes, remove it")
-        page.says("Nightly is removed here.")
+        page.says("Removed when you save")
+        page.press("Keep Nightly")
+        page.wait("document.querySelector('.save .go').disabled")
+        page.press("Remove Nightly")
+        page.press("Cancel")
+        page.wait("location.hash === '#stars'")
+        self.assertEqual(github.requests, [], "nothing goes out before the save")
+        page.press("Edit")
+        page.wait("!!document.querySelector('.save') && document.querySelector('.save .go').disabled")
+        page.press("Remove Nightly")
+        self.saved(page)
         self.assertEqual(self.sent(page, github), {"do": "constellation-remove", "constellation": "nightly"})
         github.result(constellations=[], removed=["nightly"])
+        page.press("Edit")
         page.press("Bring back nightly")
+        page.says("Comes back when you save")
+        self.saved(page)
         self.assertEqual(self.sent(page, github, 2), {"do": "constellation-back", "constellation": "nightly"})
+
+    def test_each_inner_screen_has_an_arrow_back(self):
+        page = self.open("/?demo#stars", speed=1)
+        page.wait("!!document.querySelector('main section')")
+        for inner, outer in (("stars/edit", "stars"), ("stars/new", "stars/edit"), ("work/2", "work"), ("work/new", "work"), ("work/2/change", "work/2")):
+            self.tab(page, inner)
+            page.wait("!!document.querySelector('.to svg')")
+            page.mouse("document.querySelector('.to')")
+            page.wait(f"location.hash === '#{outer}'")
+        self.tab(page, "work")
+        page.press("Change order")
+        page.press("Back to Milestones")
+        page.wait("!document.querySelector('.to') && !document.querySelector('.move')")
+
+    def test_the_arrow_keeps_the_draft(self):
+        page, github = self.signed(GitHub(me__app=state(crew=self.CREW)))
+        self.tab(page, "stars/edit")
+        page.press("Remove Nightly")
+        page.press("Back to Constellations")
+        page.press("Edit: not saved yet")
+        page.says("Removed when you save")
+        self.assertEqual(github.requests, [])
 
     def test_no_button_while_it_runs_or_with_an_older_runner(self):
         busy = {**state()["constellations"][0], "running": {"agent": "builder", "since": stamp(3), "does": "Writes.", "url": "", "restless_until": None, "stopping": False}}
         for more in ({"crew": self.CREW, "constellations": [busy]}, {}):
             page, _ = self.signed(GitHub(me__app=state(**more)))
             self.tab(page, "stars")
+            self.assertEqual(page.js("[...document.querySelectorAll('main button')].some(b => b.textContent === 'Edit')"), bool(more))
+            self.tab(page, "stars/edit")
             self.assertFalse(page.js("[...document.querySelectorAll('main button')].some(b => b.textContent === 'Remove')"))
-            self.assertEqual(page.js("[...document.querySelectorAll('main button')].some(b => b.textContent === 'New')"), bool(more))
+
+    def test_other_agents_and_another_time(self):
+        nightly = state()["constellations"][0]
+        page, github = self.signed(GitHub(me__app=state(crew=self.CREW, constellations=[{**nightly, "changed": True}])))
+        self.tab(page, "stars")
+        self.assertFalse(page.js("[...document.querySelectorAll('main button')].some(b => ['Remove', 'Change', 'New', 'Set time'].includes(b.textContent))"), "the list itself stays clean")
+        page.press("Edit")
+        page.press("Change Nightly")
+        page.wait("document.querySelectorAll('.make svg g[role]').length === 2")
+        self.assertEqual(page.js("[!!document.querySelector('#name'), document.querySelector('.make select').value, document.querySelector('.make input[type=time]').value]"), [False, "", "22:30"])
+        page.press("OK")
+        page.wait("document.querySelector('.save .go')?.disabled")  # nothing changed, so there is nothing to save
+        page.press("Change Nightly")
+        page.wait("document.querySelectorAll('.make .pick button').length === 3")
+        page.js("document.querySelectorAll('.make .pick button')[2].click()")
+        page.pick(".make select", "Mon..Fri")
+        page.pick(".make input[type=time]", "07:15")
+        page.press("OK")
+        for words in ("Builder, Reviewer, Planner", "Weekdays at 07:15", "Changed when you save"):
+            page.says(words)
+        self.assertEqual(github.requests, [])
+        self.saved(page)
+        self.sent(page, github, 2)
+        self.assertEqual([{k: v for k, v in b.items() if k not in ("v", "id", "made")} for b in github.requests], [
+            {"do": "constellation-agents", "constellation": "nightly", "agents": ["builder", "reviewer", "planner"]},
+            {"do": "set", "constellation": "nightly", "agent": None, "key": "schedule", "value": "Mon..Fri *-*-* 07:15:00"}])
+        github.result(at=0)
+        github.result(at=1)
+        page.press("Edit")
+        page.press("Change Nightly")
+        page.press("Use the project’s own agents")
+        self.saved(page)
+        self.assertEqual(self.sent(page, github, 3), {"do": "constellation-agents", "constellation": "nightly", "agents": []})
 
 
 class Ranking(Case):
@@ -1435,7 +1525,7 @@ class Talking(Case):
 
     def test_a_waiting_question_shows_on_the_first_screen(self):
         page, _ = self.signed(GitHub(me__app=state(asks=[], talks=[self.talk(id="t9", ask={"kind": "text", "title": "Which?", "options": [], "best": None})])))
-        page.says("One thing needs you")
+        page.says("Your call on 1 thing")
         page.press("Answer")
         page.says("Which?")
 
@@ -1573,9 +1663,10 @@ class Looks(Case):
     SCREENS = {
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
-        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "time": ("/?demo#stars", "Set time", ""), "remove": ("/?demo#stars", "Remove Weekly-upkeep", ""), "make": ("/?demo#stars/new", None, "setTimeout(() => [...document.querySelectorAll('.make .pick button')].slice(0, 3).forEach(b => b.click()))"), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
+        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "edit": ("/?demo#stars", "Edit", ""), "several-edit": ("/?demo=several#stars/edit", None, ""), "long-edit": ("/?demo=long#stars/edit", None, ""), "change": ("/?demo#stars/edit", "Change Weekly-upkeep", ""), "remove": ("/?demo#stars/edit", "Remove Weekly-upkeep", ""), "make": ("/?demo#stars/new", None, "setTimeout(() => [...document.querySelectorAll('.make .pick button')].slice(0, 3).forEach(b => b.click()))"), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
         "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""),
-        "report": ("/?demo#report", None, ""), "report-lost": ("/?demo=lost#report", None, ""), "report-ask": ("/?demo#report", "Ask about it: The harbour view moves with the water", ""), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, ""),
+        "report-closed": ("/?demo#report", None, ""), "report": ("/?demo#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"), "report-lost": ("/?demo=lost#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"),
+        "report-ask": ("/?demo#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true); document.querySelectorAll('.res')[1].querySelector('button').click()"), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "several": ("/?demo=several#stars", None, ""), "several-work": ("/?demo=several#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "paused": ("/?demo=paused#now", None, ""), "old": ("/?demo=old#now", None, ""), "two": ("/?demo=two#work", None, ""),
@@ -1603,7 +1694,7 @@ class Looks(Case):
                 if code:
                     page.js(code)
                 page.js("document.fonts.ready.then(() => new Promise(done => setTimeout(done, 60)))")
-                if "report" in name:
+                if "report" in name and name != "report-closed":
                     page.wait("document.querySelectorAll('[data-file]').length === document.querySelectorAll('.med[data-state]').length")
                 self.inspect(page, name, width)
                 if SHOTS:
@@ -1668,7 +1759,7 @@ class Looks(Case):
 
     def test_the_files_work_from_a_sub_path_and_as_an_app(self):
         page = self.open("/sub/path/?demo")
-        page.says("Four things need you")
+        page.says("Your call on 4 things")
         self.assertTrue(page.js("document.fonts.ready.then(() => document.fonts.check('16px \"Red Hat Text\"') && [...document.fonts].some(f => f.status === 'loaded'))"))
         manifest = json.loads((WEB / "manifest.webmanifest").read_text())
         self.assertFalse(manifest["start_url"].startswith("/"))

@@ -288,7 +288,7 @@ class In(Bridge):
                          ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
                          ("restless", {"constellation": "nightly", "until": "2026-12-24T07:00:00.000Z", "prefer": None}), ("stop", {"constellation": "nightly"}),
-                         ("constellation-add", {"constellation": "mine", "does": "", "agents": ["builder"], "schedule": ""}), ("constellation-remove", {"constellation": "nightly"}), ("constellation-back", {"constellation": "nightly"}),
+                         ("constellation-add", {"constellation": "mine", "does": "", "agents": ["builder"], "schedule": ""}), ("constellation-remove", {"constellation": "nightly"}), ("constellation-agents", {"constellation": "nightly", "agents": []}), ("constellation-back", {"constellation": "nightly"}),
                          ("milestone-due", {"number": 3, "due": "2099-01-01"}), ("talk-start", dict(talk, about="new", wish="x")),
                          ("talk-answer", dict(talk, count=1, value="x")), ("talk-create", talk), ("talk-cancel", talk)):
             with self.subTest(do):
@@ -449,6 +449,30 @@ class In(Bridge):
         self.refused("was not removed", "constellation-back", constellation="nightly")
         self.patch(self.pulsar, "active_now", lambda routine: {"agent": "builder"})
         self.refused("runs now", "constellation-remove", constellation="nightly")
+
+    def test_other_agents_on_this_computer(self):
+        self.addCleanup(self.pulsar.local_file("demo").unlink, True)
+        self.look()
+        nightly = lambda: (lambda c: ([a["id"] for a in c["agents"]], c["loop"], c["changed"], c["own"]))(self.state()["constellations"][0])  # noqa: E731
+        theirs = (["planner", "builder"], ["builder"], False, False)
+        self.assertEqual(nightly(), theirs)
+        self.refused("repository's own agents", "constellation-agents", constellation="nightly", agents=[])
+        self.done("constellation-agents", constellation="nightly", agents=["builder", "planner"])
+        self.assertEqual(nightly(), (["builder", "planner"], ["builder"], True, False))
+        self.done("constellation-agents", constellation="nightly", agents=["planner"])
+        self.assertEqual(nightly(), (["planner"], [], True, False))
+        self.refused("no agent 'ghost'", "constellation-agents", constellation="nightly", agents=["ghost"])
+        self.refused("no constellation", "constellation-agents", constellation="other", agents=["planner"])
+        self.done("constellation-remove", constellation="nightly")
+        self.assertEqual(self.state()["removed"], ["nightly"], "one of the repository can come back, also with other agents")
+        self.done("constellation-back", constellation="nightly")
+        self.done("constellation-agents", constellation="nightly", agents=[])
+        self.assertEqual(nightly(), theirs)
+        self.done("constellation-add", constellation="mine", does="", agents=["builder"], schedule="")
+        self.done("constellation-agents", constellation="mine", agents=["planner", "builder"])
+        mine = next(c for c in self.state()["constellations"] if c["id"] == "mine")
+        self.assertEqual(([a["id"] for a in mine["agents"]], mine["own"], mine["changed"]), (["planner", "builder"], True, False))
+        self.refused("one agent or more", "constellation-agents", constellation="mine", agents=[])
 
     def test_an_agent_that_the_repository_lost_leaves_the_rest_in_order(self):
         self.addCleanup(self.pulsar.local_file("demo").unlink, True)

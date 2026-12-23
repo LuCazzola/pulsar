@@ -214,7 +214,7 @@ def constellations_of(repo, routines, github):
         steps = [core.in_constellation(step, routine["constellation"]) for step in core.members(routine)]
         when, zone = split_zone(routine.get("schedule"))
         out.append({
-            "id": name, "own": bool(routine.get("own")), "does": line_of(routine.get("description")), "on": bool(routine.get("enabled", True)), "by_hand": not routine.get("schedule"),
+            "id": name, "own": bool(routine.get("own")), "changed": bool(routine.get("changed")), "does": line_of(routine.get("description")), "on": bool(routine.get("enabled", True)), "by_hand": not routine.get("schedule"),
             "schedule": when, "timezone": zone or github.get("timezone", ""), "next": next_iso(routine),
             "rounds": routine.get("max_rounds") or 1, "loop": routine.get("loop") or [],
             "agents": [{"id": core.slug(s["agent"]), "harness": s.get("harness") or core.connectors.DEFAULT_AGENT, "model": s.get("model") or "", "effort": s.get("effort") or "",
