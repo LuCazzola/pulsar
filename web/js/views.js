@@ -1,9 +1,10 @@
 // Each screen, as a function of the state. `act` holds what the person can do.
 import {h, safe} from './dom.js';
 import {chart} from './chart.js';
+import {there} from './vault.js';
 import {map, mark, thinking, trace} from './sky.js';
 import {NEW_TOKEN, STATE_REPO, TOKENS} from './github.js';
-import {ago, cap, cut, date, DAYS, dayname, goodDate, headline, hours, isOld, moment, place, schedule, second, short, timer} from './logic.js';
+import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, hours, isOld, moment, place, pull, schedule, second, short, SOON, timer} from './logic.js';
 
 const out = {target: '_blank', rel: 'noopener noreferrer'};
 const link = (url, text, more) => safe(url) && h('a', {href: url, ...out, ...more}, text);
@@ -36,7 +37,7 @@ export function sky(app, view, act) {
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     view && app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
-const TITLES = {sign: 'Your agents, from here', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
+const TITLES = {sign: 'Your agents, from here', code: 'Almost there', pin: 'Almost there', lock: 'Locked', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
   version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
 const WHY = {offline: 'No connection.', missing: 'The token cannot see this project now.', limit: 'GitHub asks us to wait.', version: 'This page and your computer have different versions.', github: 'GitHub does not answer.'};
 
@@ -53,7 +54,7 @@ export const notes = (app, act) => app.waiting.filter(p => p.repo === app.repo &
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
   h('p', null, h('b', null, view.troubles.length === 1 ? 'Something does not run' : `${view.troubles.length} things do not run`)),
   view.troubles.map(t => h('p', {key: t.text}, t.text, t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
-const NOT_SENT = {offline: 'Not sent: no connection.', readonly: 'Not sent: the token may read but not write. Sign out, and make a new one.', limit: 'Not sent: GitHub asks us to wait.', github: 'Not sent: GitHub did not take it.'};
+const NOT_SENT = {offline: 'Not sent: no connection.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait.', github: 'Not sent: GitHub did not take it.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
 export function needs(view) {
@@ -74,17 +75,33 @@ export function media(m) {
 }
 
 // The two answers of a yes or no. The agent's words may stand on a button only if they say the same as the button does.
-const two = (a, yes, no) => (a.kind === 'merge' ? [[yes, /^yes\b.*\bmerge\b/i], [no, /^not now\b/i]] : [[yes, /^yes\b/i], [no, /^no\b/i]]).map(([[name, value], fits], k) => {
+const two = a => [['Yes', 'yes', /^yes\b/i], ['No', 'no', /^no\b/i]].map(([name, value, fits], k) => {
   const o = a.options[k];
-  return value && {text: o && fits.test(o.text) ? o.text : name, effect: o?.effect ?? '', value, best: a.best === k};
-}).filter(Boolean);
+  return {text: o && fits.test(o.text) ? o.text : name, effect: o?.effect ?? '', value, best: a.best === k};
+});
+const choice = o => [h('span', null, h('strong', null, o.text), o.best && h('i', null, 'Recommended')), o.effect && h('em', null, o.effect)];
+
+// A merge into the default branch. The page cannot do it: the person does it on GitHub. The address is made here, from the project and the number, never from the data.
+const opened = (app, a) => app.merging.find(m => m.repo === app.repo && m.number === pull(a) && m.head === a.head);
+function merge(app, a, act, more) {
+  const n = pull(a), url = n && safe(`https://github.com/${app.repo}/pull/${n}`), waits = opened(app, a);
+  const go = (cls, ...kids) => h('a', {key: 'ok', class: cls, onclick: () => act.opened(a, n), ...(app.demo ? {href: '#now'} : {href: url, ...out})}, kids);
+  return h('article', {class: 'one', key: a.id},
+    h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title),
+    waits && h('p', {class: 'live', role: 'status'}, 'Waiting for your merge'),
+    a.context.length ? h('div', {class: 'ctx'}, a.context.map(x => h('p', null, x))) : a.why && h('p', {class: 'dim'}, a.why),
+    media(a.media),
+    url && h('div', {class: 'pick'}, go('', choice({text: waits ? 'Open it again' : 'OK', effect: a.options[0]?.effect, best: a.best === 0})),
+      press(choice({text: 'Not now', effect: a.options[1]?.effect, best: a.best === 1}), () => act.later(a))),
+    h('p', {class: 'dim'}, 'OK opens it on GitHub. You merge it there, not here.'),
+    more);
+}
 
 function card(app, a, id, send, more) {
   const {ui} = app, texts = a.kind === 'text', writing = texts || ui.write === id, redo = app.act.redo;
   const typed = ui.text[id] ?? (texts ? a.options[a.best ?? 0]?.text ?? '' : '');
   const reply = () => { const v = typed.trim(); if (v) send(v, v); else document.getElementById('answer')?.focus(); };
-  const picks = a.kind === 'merge' ? two(a, ['Yes, merge', a.head], ['Not now', 'no']) : a.kind === 'yes-no' ? two(a, ['Yes', 'yes'], ['No', 'no']) : a.options.map((o, k) => ({...o, value: o.text, best: k === a.best}));
-  // The choice holds by its value: when a merge gets a new commit, it is another choice, and nothing is selected.
+  const picks = a.kind === 'yes-no' ? two(a) : a.options.map((o, k) => ({...o, value: o.text, best: k === a.best}));
   const mine = picks.find(o => ui.pick?.id === id && ui.pick.value === o.value);
   return h('article', {class: 'one', key: id},
     h('h2', {tabindex: -1, class: a.title.length > 110 && 'long'}, a.title),
@@ -92,15 +109,17 @@ function card(app, a, id, send, more) {
     media(a.media),
     writing ? [h('textarea', {id: 'answer', rows: 3, maxlength: 4000, 'aria-label': 'Your answer', placeholder: 'Your answer', value: typed, oninput: e => { ui.text[id] = e.target.value; redo(); }}),
       h('div', {class: 'act'}, press('Send', reply, 'go'))]
-      : [h('div', {class: 'pick'}, picks.map(o => press([h('span', null, h('strong', null, o.text), o.best && h('i', null, 'Recommended')), o.effect && h('em', null, o.effect)],
+      : [h('div', {class: 'pick'}, picks.map(o => press(choice(o),
         () => { ui.pick = o === mine ? null : {id, value: o.value}; redo(); }, null, {'aria-pressed': String(o === mine)}))),
       h('div', {class: 'act'}, press('Confirm', () => mine && send(mine.value, mine.text), 'go', {disabled: !mine}))],
-    h('p', {class: 'links'}, link(a.url, 'Read all of it'), !texts && a.kind !== 'merge' && press(writing ? 'Back to the choices' : 'Write instead', () => { ui.write = writing ? null : id; ui.pick = null; redo('#answer'); }, 'txt')),
+    h('p', {class: 'links'}, link(a.url, 'Read all of it'), !texts && press(writing ? 'Back to the choices' : 'Write instead', () => { ui.write = writing ? null : id; ui.pick = null; redo('#answer'); }, 'txt')),
     more);
 }
 
 export function now(app, view, act) {
-  const list = needs(view), {ui} = app;
+  // What the person merged is told once, when the computer has seen it.
+  const over = app.merging.filter(m => m.repo === app.repo && !view.asks.some(a => pull(a) === m.number) && view.merged.some(x => x.number === m.number));
+  const list = [...over.map(m => ({id: `over ${m.number}`, kind: 'over', m})), ...needs(view)], {ui} = app;
   if (!list.length) return h('div', {class: 'one', key: 'none'}, h('h2', {tabindex: -1}, 'You are done.'), h('p', {class: 'dim'}, view.paused ? 'The agents wait for you to resume.' : 'The agents go on alone.'));
   ui.cur = Math.min(Math.max(ui.cur, 0), list.length - 1);
   const a = list[ui.cur];
@@ -108,6 +127,8 @@ export function now(app, view, act) {
     h('button', {type: 'button', 'aria-label': `Question ${k + 1} of ${list.length}`, 'aria-current': k === ui.cur && 'true', onclick: () => { ui.cur = k; ui.write = ui.pick = null; act.redo(); }})));
   if (a.kind === 'talk') return h('article', {class: 'one', key: a.id}, h('h2', {tabindex: -1}, a.title), h('p', {class: 'dim'}, a.why),
     h('div', {class: 'act'}, press(a.talk.status === 'draft' ? 'Look at it' : 'Answer', () => act.go(`work/talk/${a.talk.id}`), 'go')), dots);
+  if (a.kind === 'over') return h('article', {class: 'one', key: a.id}, h('h2', {tabindex: -1}, 'Merged'), h('p', {class: 'dim'}, a.m.title), h('div', {class: 'act'}, press('Close', () => act.merged(a.m), 'go')), dots);
+  if (a.kind === 'merge' || a.id.startsWith('merge')) return merge(app, a, act, dots);
   return card(app, a, a.id, (value, label) => act.answer(a, value, label), dots);
 }
 
@@ -265,24 +286,47 @@ function talk(app, act, t) {
 }
 
 // --- Before there is a state to show.
-export function sign(app, act) {
-  return h('div', {class: 'sign', key: 'sign'},
-    app.said && h('p', {class: 'bad', role: 'alert'}, app.said),
-    h('section', null, h('h2', null, '1. Make a token on GitHub'), h('p', null, 'At “Repository access”, choose “Only select repositories”, then ', h('b', null, STATE_REPO), '. The rest is filled in.'),
-      h('a', {class: 'btn', href: NEW_TOKEN, ...out}, 'Open GitHub')),
-    h('section', null, h('h2', null, '2. Paste it here'),
-      h('form', {onsubmit: e => { e.preventDefault(); act.sign(e.target.elements.token.value, !app.shared || e.target.elements.keep.checked); }},
-        h('input', {name: 'token', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Token', placeholder: 'github_pat_…'}),
-        app.shared && h('label', null, h('input', {type: 'checkbox', name: 'keep'}), h('span', null, 'Keep me signed in. Only if you have no other page at this address.')),
-        h('button', {class: 'go'}, 'Sign in')),
-      h('small', null, app.shared ? 'Without the check mark, the token is gone when you close the page.' : 'The token stays in this browser. “Sign out” deletes it.')),
-    h('p', null, h('a', {href: '?demo'}, 'Look at an example first')));
+const bad = app => app.said && h('p', {class: 'bad', role: 'alert'}, app.said);
+const digits = (name, label) => h('input', {name, type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 64, autocomplete: 'off', 'aria-label': label, placeholder: label});
+const form = (send, ...kids) => h('form', {onsubmit: e => { e.preventDefault(); send(e.target.elements); }}, kids);
+const forgets = (app, act) => press(app.sure ? 'Tap again to forget the sign-in' : 'Forget this device', act.leave, 'txt');
+
+export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'}, bad(app),
+  h('section', null, h('h2', {tabindex: -1}, 'Scan the code'), h('p', null, 'On your computer, run ', h('b', null, 'pulsar page'), '. Scan its code with this phone.')),
+  h('section', null, h('h2', null, 'Or paste a token'), h('p', null, h('a', {href: NEW_TOKEN, ...out}, 'Open GitHub'), '. At “Repository access”, choose “Only select repositories”, then ', h('b', null, STATE_REPO), '. The rest is filled in.'),
+    form(e => act.sign(e.token.value), h('input', {name: 'token', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Token', placeholder: 'github_pat_…'}), h('button', {class: 'go'}, 'Sign in')),
+    app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.')),
+  h('p', null, h('a', {href: '?demo'}, 'Look at an example first')));
+
+const keep = (app, act) => there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt'));
+
+// `navigator.standalone` is false only in a browser on an iPhone or iPad. There, the app on the home screen has a storage of its own.
+export const code = (app, act) => h('div', {class: 'sign', key: 'code'}, bad(app),
+  h('section', null, h('h2', {tabindex: -1}, 'Type the 8 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
+    form(e => act.code(e.code.value), h('input', {name: 'code', maxlength: 20, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'The 8 characters', placeholder: 'XXXX-XXXX'}), h('button', {class: 'go', disabled: app.busy}, 'Go on'))),
+  navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there. It asks for the 8 characters.'),
+    press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy)));
+
+export const pin = (app, act) => h('div', {class: 'sign', key: 'pin'}, bad(app),
+  h('section', null, h('h2', {tabindex: -1}, 'Choose a PIN'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
+    form(e => act.choose(e.pin.value, e.again.value), digits('pin', 'New PIN, 8 digits or more'), digits('again', 'The same PIN again'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
+    h('small', null, 'It opens the page on this device only. Pulsar cannot tell it to you later.')));
+
+export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'}, bad(app),
+  h('section', null, h('h2', {tabindex: -1}, 'Your PIN'),
+    form(e => { act.unlock(e.pin.value); e.pin.value = ''; }, digits('pin', 'PIN'), h('button', {class: 'go', disabled: app.busy}, 'Unlock'))),
+  h('p', null, forgets(app, act)));
+
+// Said on each screen from ten days before.
+export function ending(app) {
+  const n = app.demo ? SOON + 1 : daysLeft(app.ends);
+  return n <= SOON && h('div', {class: 'note', key: 'ending'}, h('p', null, h('b', null, date(app.ends.ends) ? `Your sign-in ends on ${date(app.ends.ends)}` : 'Your sign-in ends soon'), h('br'), 'On your computer, run “pulsar page”, and scan the new code.'));
 }
 
 const HELP = {
   empty: 'Start pulsar on your computer. Your project then shows here.',
   offline: 'The page tries again when you are online.',
-  missing: `Set up pulsar on your computer first. If you did, your token is for another repository: sign out, and choose ${STATE_REPO}.`,
+  missing: `Set up pulsar on your computer first. If you did, your token is for another repository: make one for ${STATE_REPO}.`,
   version: 'Update this page, or update pulsar on your computer.',
   framed: 'Another page shows this one inside it. That is not safe.',
 };
@@ -293,7 +337,7 @@ export const wait = (app, act) => {
 };
 
 export const foot = (app, act) => app.demo ? h('p', {class: 'dim foot', key: 'foot'}, 'An example with an invented project. ', h('a', {href: '?'}, 'Leave it'))
-  : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'));
+  : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, app.key ? [press('Lock', act.lock, 'txt'), '. ', forgets(app, act)] : press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'));
 
 // --- The one line at the bottom: what was just done, and where it is.
 export function toast(app, act) {

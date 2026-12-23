@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests `pulsar setup` from facts to the last gate: a throwaway repository, home and GitHub, and
 stand-ins for claude, gh, bwrap, systemctl and loginctl. Nothing of the real computer is written."""
+import importlib.util
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -527,6 +529,25 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.github["protection"], {})
         self.github["loose"] = True  # the app hands a session a token that writes
         self.gate_says("identity", "you", "a token for code sessions cannot write code")
+
+    def test_a_lock_that_is_not_known_is_no_lock(self):
+        """The gate of the protection by itself: the gate before it asks GitHub nearly the same."""
+        spec = importlib.util.spec_from_file_location("pulsar_setup", ROOT / "scripts/setup.py")
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        def none(_branch):
+            raise setup.NoPlan("GitHub gives no branch protection", "you")
+        here = types.SimpleNamespace(protection=none, repo="demo", url="https://github.com/acme/demo.git")
+        setup.protections = lambda _s: {"main": (-1, True)}
+        sys.path.insert(0, str(ROOT))
+        from pulsar_core import desk
+        self.addCleanup(setattr, desk, "sessions_write", desk.sessions_write)
+        for writes, passes in ((False, True), (None, False), (True, False)):
+            desk.sessions_write = lambda *_, writes=writes: writes
+            if passes:
+                self.assertIn("pulsar's lock", setup.gate_protect(here))
+            else:
+                self.assertRaises(setup.NoPlan, setup.gate_protect, here)
 
     def test_changes_of_the_person_stop_the_branch_and_the_commit(self):
         self.put("mine.txt", "x")

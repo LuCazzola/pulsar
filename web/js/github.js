@@ -1,10 +1,10 @@
 // The one way out: GitHub's API, for the one small repository where the page and the computer meet.
 export const API = 'https://api.github.com';
 export const STATE_REPO = 'pulsar-state';
-export const NEW_TOKEN = 'https://github.com/settings/personal-access-tokens/new?name=Pulsar+page&description=For+the+Pulsar+control+page.+Choose+only+pulsar-state.&expires_in=366&contents=write';
+export const NEW_TOKEN = 'https://github.com/settings/personal-access-tokens/new?name=Pulsar+page&description=For+pulsar%27s+control+page.+Choose+only+the+repository+pulsar-state.&expires_in=90&contents=write';
 export const TOKENS = 'https://github.com/settings/personal-access-tokens';
 
-// `kind`: offline, token (wrong or ended), missing (no such repository for this token), readonly, limit, github (anything else).
+// `kind`: offline, token (wrong or ended), wide (it opens another private repository too), missing (no such repository for this token), readonly, limit, github (anything else).
 export class Problem extends Error {
   constructor(kind, wait = 0) { super(kind); this.kind = kind; this.wait = wait; }
 }
@@ -12,7 +12,8 @@ export class Problem extends Error {
 const base64 = text => btoa(Array.from(new TextEncoder().encode(text), b => String.fromCharCode(b)).join(''));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
-export async function connect(token) {
+// `first`: this token is new here, so what it opens is looked at.
+export async function connect(token, first) {
   async function call(path, {method = 'GET', etag, raw, body, last} = {}) {
     let r;
     try {
@@ -34,6 +35,13 @@ export async function connect(token) {
   const who = await call('/user');
   if (!who.ok) throw new Problem(who.status === 403 ? 'token' : 'github');
   const me = String((await json(who)).login), home = `/repos/${encodeURIComponent(me)}/${STATE_REPO}`;
+  if (first) {
+    const r = await call('/user/repos?visibility=private&per_page=100');
+    if (!r.ok) throw new Problem('github');
+    const listed = await json(r);
+    if (!Array.isArray(listed)) throw new Problem('github');
+    if (listed.some(x => x?.private !== false && String(x?.full_name).toLowerCase() !== `${me}/${STATE_REPO}`.toLowerCase())) throw new Problem('wide');
+  }
   const file = path => `${home}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
 
   return {

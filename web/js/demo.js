@@ -21,7 +21,7 @@ function project() {
     asks: [
       {id: 'merge-31', kind: 'merge', title: 'Put three changes into main?', best: 0, url: at + 'pull/31', asked: ago(50), head: 'a'.repeat(40), media: null,
         context: ['The agents finished three changes since your last merge. All tests pass, and the reviewer approved each one.', 'New: the first screen opens with today, and heights show in feet too. A test now covers the change to summer time.', 'Until you answer, the changes wait on their own branch.'],
-        options: [{text: 'Yes, merge', effect: 'Main gets all three. The next tasks start from it.'}, {text: 'Not now', effect: 'The agents go on. The changes wait.'}]},
+        options: [{text: 'OK', effect: 'Main gets all three. The next tasks start from it.'}, {text: 'Not now', effect: 'The agents go on. The changes wait.'}]},
       {id: 'issue-12', kind: 'yes-no', title: 'May the app keep the last tide table?', best: 0, url: at + 'issues/12', asked: ago(90), head: '', media: null,
         context: ['The app must work at sea, with no connection. For this, the phone keeps the tables of one week.', 'They take 2 MB. The privacy page says that the app stores nothing, so only you can decide this.', 'Until you answer, the app shows an empty screen at sea.'],
         options: [{text: 'Yes', effect: 'The agent stores one week, and corrects the privacy page.'}, {text: 'No', effect: 'The app asks for a connection. The milestone text then needs a change.'}]},
@@ -67,7 +67,7 @@ function apply(s, b) {
   const c = s.constellations.find(x => x.id === b.constellation), a = c?.agents.find(x => x.id === b.agent), t = s.talks.find(x => x.id === b.talk);
   switch (b.do) {
     case 'pause': case 'resume': s.paused = b.do === 'pause'; return s.paused ? 'Paused.' : 'Resumed.';
-    case 'answer': s.asks = s.asks.filter(x => x.id !== b.ask); return b.ask.startsWith('merge') && b.value !== 'no' ? 'The changes are in main.' : 'Your answer is there.';
+    case 'answer': s.asks = s.asks.filter(x => x.id !== b.ask); return 'Your answer is there.';
     case 'set': {
       const to = a ?? c; to[b.key] = b.value;
       if (b.key === 'harness') { const kit = s.available.agents.find(x => x.id === b.value); to.model = kit.models[0].id; to.effort = kit.efforts[0]; }
@@ -125,6 +125,8 @@ export async function connect(kind) {
       const {FILES} = await import('./demo-media.js');
       return new Blob([Uint8Array.from(atob(FILES[name]), c => c.charCodeAt(0))]);
     },
+    // The person merges on GitHub. Here, that takes four seconds.
+    opened(n) { setTimeout(() => { s.asks = s.asks.filter(a => a.id !== `merge-${n}`); s.merged.unshift({number: n, title: 'Three changes', when: ago(0), url: `${at}pull/${n}`}); count++; }, 4000); },
     async send(repo, b) {
       if (kind === 'silent') return;
       setTimeout(() => {

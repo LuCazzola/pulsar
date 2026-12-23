@@ -26,20 +26,44 @@ The browser shares its storage between all pages of one address. So give your pa
 - It refuses your own account, and an organization with another site. `pulsar doctor` checks this again.
 - After an update of pulsar, your page gets the new files by itself.
 
-Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path or on `github.io`, that page keeps the token only until you close it, but for a check mark on the sign-in screen. `pulsar page --address ""` goes back to the shared page.
+Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path, or at a `github.io` address that pulsar did not make, that page keeps nothing: you sign in each time. `pulsar page --address ""` goes back to the shared page.
 
 ## Sign in
 
-1. On the page, tap "Open GitHub". The form is filled in.
-2. At "Repository access", choose "Only select repositories", then `pulsar-state`.
-3. Generate the token, and paste it into the page.
+1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
+2. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
+3. Generate the token, and paste it in the terminal. It does not show.
+4. Scan the QR code with your phone. Type the 8 characters that stand under it, and choose a PIN of 8 digits or more.
 
-- The token has one permission: Contents, read and write, for that one repository. GitHub adds Metadata, read.
-- It stays in that browser. The page sends it to `api.github.com` and to nobody else.
-- "Sign out" deletes it from the browser. To end it everywhere, delete it on GitHub.
-- It ends after a year. The page then asks for a new one.
+- The computer tries the token first. It refuses one that opens another private repository, may change another repository, or has more permissions. It says why.
+- The computer does not keep the token. It keeps the day on which the token ends.
+- For a laptop, type `link` under the code. It needs the 8 characters too.
+- The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 8 characters, so do not keep the two together.
+- A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
+- To end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
+- You can also paste a token in the page by hand. The page then sees only if it opens other private repositories.
 
-On a phone, choose "Add to Home Screen" first, and sign in there: the app can have a storage of its own.
+**As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.
+
+## The PIN
+
+- The page asks for it at each new load, after 15 minutes without use, and after "Lock".
+- 10 wrong tries delete the sign-in from the device. A reload does not start the count again.
+- "Forget this device" deletes it at once.
+
+What it stops: a person who picks up your phone and opens the page.
+
+What it does not stop:
+
+- **A full copy of the phone's data.** The page keeps the token encrypted (AES-GCM, with a key from the PIN by a million rounds of PBKDF2). A PIN of 8 digits has only 100 million forms. A strong computer tries them all in hours, and no count stops it there. A longer PIN helps.
+- A program on the phone that reads the screen or the keys.
+- A changed page: see [Where it is](#where-it-is).
+
+If you lose the phone, delete the token on GitHub.
+
+## A merge
+
+The page never merges into the default branch. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The card says "Waiting for your merge", then "Merged" when your computer has seen it.
 
 ## What it does when
 
@@ -61,6 +85,9 @@ On a phone, choose "Add to Home Screen" first, and sign in there: the app can ha
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
 - A link from the data must lead to `https://github.com/`.
 - A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
-- A selection holds for one commit. If a merge gets a new commit, nothing is selected any more.
-- The page does not open inside another page.
-- Who has the token can do what the page can do, a merge into the default branch too. Lock your phone.
+- The sign-in in the QR code is encrypted with 8 random characters (40 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys from them. One makes an HMAC-SHA-256 stream over the token, the other signs the result (encrypt, then MAC). It is not AES, because Python's standard library has none. A guess costs a million rounds, and the token ends after 90 days.
+- The page takes it out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
+- The page makes the address of a merge itself, from the project and the number, never from the data.
+- What waits to be sent is kept encrypted too.
+- Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header that forbids the frame itself (`frame-ancestors`), so the check is in the page.
+- A page that opened this one in a new window can close it or send it elsewhere. It cannot read it. A sign-in that somebody else sends you shows whose it is, before you choose a PIN.

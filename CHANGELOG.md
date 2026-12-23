@@ -18,7 +18,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - The computer writes there what the page shows. No model takes part, so it costs nothing.
   - It looks for your requests each minute, and each 5 seconds during an interview. Only a request that you or a trusted person sent counts: GitHub says who pushed it.
   - A request can answer, change a setting, start or stop a run, set a due date, and make a milestone. Nothing else.
-  - Pulsar never merges into your default branch. You merge on GitHub, and the page then shows it.
+  - No request merges into your default branch. The page opens the pull request on GitHub, and you merge it there.
 - `pulsar ask <issue>`: an agent asks you one short question. It has its context, and says what follows from each answer. So you can answer from the page alone, with one tap. It is the agents' only way to ask. The planner takes your answer in a few minutes, not in the night.
 - A milestone can be made or changed on the page, in an interview. The session can only read. It runs on your plan.
 - The page's report says what each constellation did in the last 24 hours, one item for each task. No model takes part, so it costs nothing.
@@ -38,9 +38,11 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
 - An agent starts only when its coding agent holds four rules: sandbox, list of hosts, guards, subscription. The refusal names the missing one.
 - [docs/connectors.md](docs/connectors.md): how to connect another coding agent or timer.
-- The control page, `web/`: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. Look at it with `?demo`. `docs/control-page.md` says how to sign in.
+- The control page: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. [docs/control-page.md](docs/control-page.md) says how. Look at it with `?demo`.
   - Everybody uses one page, <https://lucazzola-pulsar.github.io>. You host nothing, and need only a GitHub account.
-  - It is plain files for any static host. It speaks with GitHub only, with a token for the state repository alone.
+  - `pulsar page` opens GitHub's form for a small token, checks the token, and shows a QR code and 8 characters for your phone. The QR code holds the token encrypted. The computer does not keep it.
+  - The page opens with a PIN of 8 digits. It keeps the token encrypted, locks after 15 minutes, and forgets it after 10 wrong tries.
+  - It is plain files. It speaks with GitHub only, with a token for the state repository alone.
   - A question comes with its context and the effect of each choice. You select, then confirm. A setting has 5 seconds for an Undo.
   - The report shows each task of the last day, with a clip, pictures or a chart when that helps. You can ask about each one.
   - Models, efforts, methods and coding agents come from your computer. The page names none.

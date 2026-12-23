@@ -247,7 +247,8 @@ class Conformance:
         good, refuses, breaks, hangs = (self.dir / f"{n}.py" for n in ("good", "refuses", "breaks", "hangs"))
         hangs.write_text("import time\ntime.sleep(30)\n")
         waits = sys.modules[type(self.agent).__module__]
-        self.addCleanup(setattr, waits, "GUARD_SECONDS", getattr(waits, "GUARD_SECONDS", None))
+        ends = getattr(waits, "GUARD_SECONDS", None)
+        self.addCleanup(setattr, waits, "GUARD_SECONDS", ends)
         waits.GUARD_SECONDS = 2
         good.write_text("")
         refuses.write_text(f"import sys\nsys.path.insert(0, {str(RUNNER)!r})\nfrom pulsar_core import connectors as C\nC.agent({self.id!r}).refuse('no')\n")
@@ -255,7 +256,8 @@ class Conformance:
         for command, ran in (([sys.executable, good], ["command"]), ([sys.executable, refuses], []), ([sys.executable, breaks], []), ([sys.executable, hangs], []), (["/no/such/program"], [])):
             with self.subTest(command):
                 self.scene(calls=[{"kind": "command", "command": "ls"}])
-                with contextlib.suppress(C.TimedOut):  # a guard that never ends may also end the session
+                # A guard that never ends may also end the session, unless the connector itself ends the guard.
+                with contextlib.suppress(*[C.TimedOut] if not ends else []):
                     self.agent.run(self.session(limit=20, policy=C.Policy(guards=[C.Guard(command, ("command",))])))
                 self.assertEqual(self.ran(), ran)
 

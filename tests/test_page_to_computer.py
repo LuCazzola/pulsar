@@ -64,6 +64,10 @@ class PageToComputer(T.Talks):
         self.addCleanup(page.close)
         page.type("input[name=token]", TOKEN)
         page.press("Sign in")
+        page.says("You sign in as acme.")
+        for name in ("pin", "again"):
+            page.type(f"input[name={name}]", "40719352")
+        page.press("Save")
         return page
 
     def answered(self, page, sent, ok=True):
@@ -96,10 +100,16 @@ class PageToComputer(T.Talks):
         self.world([T.comment(T.BOT, T.question(best=0), "01:00"), T.comment(T.OWNER, "yes", "02:00")], work, **{f"POST {T.R}/statuses/{T.SHA}": {}})
         self.look(force=True)
         page.says("Merge the agents' work into main?")
-        page.press("Yes, merge")
-        page.press("Confirm")
-        self.answered(page, "Pulsar never merges into the default branch. Open #20 on GitHub and merge it there.", ok=False)
-        self.assertEqual(self.calls("PUT /repos/acme/demo/pulls"), [])
+        self.assertEqual(page.js("[...document.links].find(a => a.textContent.startsWith('OK')).href"), "https://github.com/acme/demo/pull/20")
+        page.js("document.addEventListener('click', e => e.target.closest('a[target]') && e.preventDefault())")
+        page.press("OK")
+        page.says("Waiting for your merge")
+        merged = dict(work, state="closed", merged_at="2099-01-02T00:00:00Z", base={"ref": "done"})  # the person did it on GitHub. The fake lists open and closed ones together: the base keeps it out of the open ones
+        self.world([T.comment(T.OWNER, "yes", "02:00")], **{f"{T.R}/pulls": [merged], f"{T.R}/pulls/20": merged})
+        self.look(force=True)
+        page.wait("document.querySelector('main h2').textContent === 'Merged'")
+        self.assertEqual(self.calls("PUT /repos/acme/demo/pulls/20/merge"), [])
+        page.press("Close")
         page.js("location.hash = 'stars'")
         page.says("Builds at night.")
         page.press("Nightly timer")

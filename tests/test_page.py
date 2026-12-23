@@ -12,9 +12,12 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import browser  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from pulsar_core.bridge import signin  # noqa: E402
 
 WEB = pathlib.Path(__file__).resolve().parents[1] / "web"
 TOKEN = "github_pat_" + "x1" * 20
+PIN, CODE = "40719352", "ABCD2345"
 SHOTS = None
 HEAD = "c" * 40
 # The files of the example: two pictures and a clip, under the names that a real state repository gives them.
@@ -58,8 +61,9 @@ class GitHub:
         self.states = {k.replace("__", "/"): v for k, v in files.items()} or {"me/app": state()}
         self.requests, self.wrong, self.token, self.files, self.fetched = [], [], TOKEN, dict(FILES), []
         self.reads = self.unchanged = self.conflicts = self.edition = 0
+        self.private = ["me/pulsar-state"]
         self.down = self.no_repo = self.empty = self.read_only = self.limited = False
-        self.obey = None
+        self.obey, self.login = None, "me"
 
     def change(self, repo="me/app", **more):
         self.states[repo].update(written=stamp(), **more)
@@ -86,7 +90,9 @@ class GitHub:
             return say(403, x_ratelimit_remaining="0", x_ratelimit_reset="0")
         home = "/repos/me/pulsar-state"
         if (method, path) == ("GET", "/user"):
-            return say(200, {"login": "me"})
+            return say(200, {"login": self.login})
+        if (method, path) == ("GET", "/user/repos?visibility=private&per_page=100"):
+            return say(200, [{"full_name": n.replace("me/", f"{self.login}/"), "private": True} for n in self.private])
         if self.no_repo:
             return say(404)
         if (method, path) == ("GET", home):
@@ -148,10 +154,27 @@ class Case(unittest.TestCase):
         """A page that is signed in, with the state on it."""
         github = github or GitHub()
         page = self.open(path, github, **more)
-        page.type("input[name=token]", TOKEN)
-        page.press("Sign in")
+        self.enter(page)
         page.wait("!!document.querySelector('nav')")
         return page, github
+
+    def enter(self, page, token=TOKEN):
+        """The token by hand, then a new PIN."""
+        page.type("input[name=token]", token)
+        page.press("Sign in")
+        self.new_pin(page)
+
+    def new_pin(self, page, pin=PIN, again=None):
+        page.wait("!!document.querySelector('input[name=again]')")
+        page.js("document.querySelectorAll('input').forEach(e => { e.value = ''; })")
+        page.type("input[name=pin]", pin)
+        page.type("input[name=again]", again or pin)
+        page.press("Save")
+
+    def unlock(self, page, pin=PIN):
+        page.wait("!!document.querySelector('input[name=pin]') && !document.querySelector('.sign .go').disabled")
+        page.type("input[name=pin]", pin)
+        page.press("Unlock")
 
     def sent(self, page, github, count=1):
         """Waits until GitHub holds this many requests, and gives the last one, checked against the contract."""
@@ -216,33 +239,106 @@ class Logic(Case):
         self.assertEqual(self.run_js(code), [["sent"], ["silent"], []])
 
 
+KEPT = "Object.entries({...localStorage, ...sessionStorage}).map(String).join()"
+SIGNED = "!!document.querySelector('nav')"
+
+
 class Signing(Case):
-    def test_the_token_opens_the_page_and_stays(self):
-        page, github = self.signed()
-        page.says("May we?")
-        self.assertEqual(page.js("localStorage['pulsar.token']"), TOKEN)
-        page.go(self.address + "/")
-        page.says("May we?")
-        self.assertEqual((github.wrong, page.errors), ([], []))
-        self.assertTrue(all(url.startswith("https://api.github.com/") for _, url in page.asked), page.asked)
+    """How a sign-in comes in, and what of it can be found afterwards."""
 
-    def test_sign_out_deletes_all(self):
-        page, _ = self.signed()
-        page.press("Sign out")
-        page.says("Paste it here")
-        self.assertEqual(page.js("Object.keys(localStorage).length + Object.keys(sessionStorage).length"), 0)
-        self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
+    def sealed(self, token=TOKEN, ends="2099-01-01"):
+        """What follows the # in the QR code, as the computer makes it."""
+        return "s=" + signin.seal(f"{token} {ends}", CODE, b"0123456789abcdef")
 
-    def test_the_link_asks_for_the_smallest_token(self):
-        page = self.open()
-        link = page.js("[...document.links].find(a => a.textContent === 'Open GitHub').href")
-        self.assertRegex(link, r"^https://github\.com/settings/personal-access-tokens/new\?")
-        self.assertEqual(re.findall(r"[?&]([a-z_]+)=(?:read|write|admin)\b", link), ["contents"])
+    def came(self, github=None, path="/", typed="abcd-2345", **more):
+        """The page, opened with the address of the QR code, and the 8 characters."""
+        page = self.open(f"{path}#{self.sealed(**{k: more.pop(k) for k in ('token', 'ends') if k in more})}", github or GitHub(), **more)
+        self.type_code(page, typed)
+        return page
 
-    def test_a_wrong_text_is_not_sent(self):
+    def type_code(self, page, typed=CODE):
+        page.wait("!!document.querySelector('input[name=code]')")
+        page.js("document.querySelector('input[name=code]').value = ''")
+        page.type("input[name=code]", typed)
+        page.press("Go on")
+
+    def nowhere(self, page, token=TOKEN):
+        self.assertNotIn(token, page.js("document.documentElement.outerHTML + [...document.querySelectorAll('input, textarea')].map(e => e.value).join()"))
+        self.assertNotIn(token, page.js("location.href + document.title + document.referrer + JSON.stringify(history.state) + window.name"))
+        self.assertNotIn(token, page.js(KEPT + " + performance.getEntries().map(e => e.name).join()"))
+        self.assertEqual([url for _, url in page.asked if token in url or not url.startswith("https://api.github.com/")], [])
+
+    def test_the_code_signs_in_and_leaves_nothing_in_the_clear(self):
         github = GitHub()
-        page = self.open(github=github)
-        for text, words in (("", "Paste the token first."), ("ghp_" + "a" * 36, "can open too much"), ("hello", "not a complete token")):
+        page = self.open(f"/#{self.sealed()}", github)
+        page.says("Type the 8 characters")
+        self.assertEqual((page.asked, page.js("location.hash")), ([], ""))
+        self.assertEqual([e for e in page.call("Page.getNavigationHistory")["entries"] if "#" in e["url"]], [], "the sign-in is still in the tab's history")
+        self.type_code(page, "ABCD2346")
+        page.says("Those are not the characters")
+        self.assertEqual(page.asked, [])
+        self.type_code(page, "abcd 2345")
+        page.says("You sign in as me.")
+        self.nowhere(page)
+        self.new_pin(page)
+        page.says("May we?")
+        self.nowhere(page)
+        kept = json.loads(page.js("localStorage['pulsar.box']"))
+        self.assertEqual(set(kept), {"v", "rounds", "salt", "iv", "data"})
+        self.assertGreaterEqual(kept["rounds"], 600_000)
+        self.assertNotIn(PIN, page.js(KEPT))
+        self.assertEqual((github.wrong, page.errors), ([], []))
+
+    def test_the_seal_of_the_computer_opens_here(self):
+        # The same vector as in test_signin.py.
+        page = self.open()
+        read = "import('/js/vault.js').then(v => v.unwrap('%s', '%s'))"
+        self.assertEqual(page.js(read % ("AAECAwQFBgcICQoLDA0OD1W8lKiTomcZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA", "ABCD2345")), {"token": "a", "ends": "token"})
+        self.assertIsNone(page.js(read % ("AAECAwQFBgcICQoLDA0OD1W8lKiTomcZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA", "ABCD2346")))
+        self.assertIsNone(page.js(read % ("AAECAwQFBgcICQoLDA0OD1W8lKiTomAZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA", "ABCD2345")), "one changed letter")
+
+    def test_the_fragment_goes_before_any_other_file_loads(self):
+        text = (WEB / "index.html").read_text()
+        self.assertEqual(re.findall(r'<script[^>]*src="([^"]+)"', text)[0], "js/fragment.js")
+        self.assertNotRegex(re.search(r"<script[^>]*fragment\.js[^>]*>", text)[0], r"defer|async|module")
+        self.assertLess(text.index("fragment.js"), text.index("<link"))
+
+    def test_a_broken_code_is_taken_out_too(self):
+        for hash in (f"#t={TOKEN}", f"#x{TOKEN}", "#s=<img src=x onerror=window.hacked=1>", "#s="):
+            page = self.open("/" + hash)
+            page.says("Scan the code")
+            self.assertEqual(page.js("location.hash"), "")
+            self.assertNotIn(TOKEN, page.js("document.documentElement.outerHTML + " + KEPT))
+            self.assertEqual(page.asked, [])
+
+    def test_a_scan_while_the_page_is_open(self):
+        page, github = self.signed()
+        page.js(f"location.hash = '{self.sealed()}'")
+        page.says("It takes the place of the sign-in on this device.")
+        self.assertEqual(page.js("location.hash"), "")
+        self.nowhere(page)
+        page.press("Keep the old one")
+        self.unlock(page)
+        page.says("May we?")
+
+    def test_the_link_of_a_stranger_names_the_stranger_and_changes_nothing(self):
+        # Somebody sends a link with a token of his own, to read what the person answers.
+        github = GitHub()
+        page, _ = self.signed(github)
+        before = page.js("localStorage['pulsar.box']")
+        github.token, github.login = "github_pat_" + "evil" * 10, "mallory"
+        page.js(f"location.hash = '{self.sealed(github.token)}'")
+        self.type_code(page)
+        page.says("You sign in as mallory. If that is not you, stop here.")
+        self.assertEqual(page.js("localStorage['pulsar.box']"), before)
+        github.token, github.login = TOKEN, "me"
+        page.press("Keep the old one")
+        self.unlock(page)
+        page.says("Signed in as me.")
+
+    def test_no_token_and_a_wrong_text_are_not_sent(self):
+        page = self.open(github=GitHub())
+        for text, words in (("", "Paste the token first."), ("ghp_" + "a" * 36, "can open too much"), ("hello", "not a complete token"), (f"https://evil.example/?t={TOKEN}", "not a complete token")):
             page.js("document.querySelector('input[name=token]').value = ''")
             if text:
                 page.type("input[name=token]", text)
@@ -250,36 +346,239 @@ class Signing(Case):
             page.says(words)
         self.assertEqual(page.asked, [])
 
+    def test_a_token_that_github_does_not_know(self):
+        github = GitHub()
+        github.token = "another"
+        page = self.came(github)
+        page.says("it has ended")
+        page.says("Scan the code")
+        self.assertEqual(page.js(KEPT), "")
+        self.assertEqual([m for m, u in page.asked if m not in ("GET", "OPTIONS")], [])
+
+    def test_a_token_that_is_too_wide_is_refused(self):
+        github = GitHub()
+        github.private.append("me/diary")
+        page = self.came(github)
+        page.says("opens other private repositories too")
+        self.assertEqual(page.js(KEPT), "")
+        self.assertFalse(page.js(SIGNED))
+        self.assertNotIn(TOKEN, page.text())
+
+    def test_the_pin_is_long_typed_twice_and_not_easy(self):
+        page = self.came()
+        for pin, again, words in (("1234567", None, "Use 8 digits or more."), ("40719352", "40719353", "are not the same"), ("11111111", None, "easy to guess"), ("12345678", None, "easy to guess"),
+                                  ("98765432", None, "easy to guess"), ("12121212", None, "easy to guess"), ("20272027", None, "easy to guess")):
+            self.new_pin(page, pin, again)
+            page.says(words)
+            self.assertEqual(page.js(KEPT), "", pin)
+        self.new_pin(page)
+        page.says("May we?")
+
+    def test_a_new_load_needs_the_pin(self):
+        page, github = self.signed()
+        page.says("May we?")
+        page.go(self.address + "/")
+        page.says("Your PIN")
+        asked = len(page.asked)
+        page.js("new Promise(done => setTimeout(done, 60e3))")
+        self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
+        self.assertEqual(len(page.asked), asked, "nothing goes out before the PIN")
+        self.unlock(page)
+        page.says("May we?")
+        self.nowhere(page)
+
+    def test_ten_wrong_pins_erase_the_token_and_a_reload_does_not_help(self):
+        page, _ = self.signed()
+        page.go(self.address + "/")
+        for n in range(1, 10):
+            self.unlock(page, f"9999{n:04d}")
+            page.says(f"{'One try is' if n == 9 else f'{10 - n} tries are'} left")
+            if n % 3 == 0:
+                page.go(self.address + "/")
+        self.assertIn("pulsar.box", page.js(KEPT))
+        self.unlock(page, "99990010")
+        page.says("Ten wrong PINs.")
+        self.assertEqual(page.js(KEPT), "")
+        page.go(self.address + "/")
+        page.says("Scan the code")
+
+    def test_the_right_pin_starts_the_count_again(self):
+        page, _ = self.signed()
+        page.go(self.address + "/")
+        self.unlock(page, "99990001")
+        page.says("9 tries are left")
+        self.unlock(page)
+        page.says("May we?")
+        self.assertIsNone(page.js("localStorage.getItem('pulsar.tries')"))
+
+    def test_a_try_counts_before_it_is_made_and_many_at_once_count_each(self):
+        page, _ = self.signed()
+        page.go(self.address + "/")
+        # A reload in the middle of a try cannot save it: the count is there while the key is made.
+        got = page.js("import('/js/vault.js').then(async v => { const one = v.open('99990001'); await new Promise(r => setTimeout(r, 600)); const now = localStorage['pulsar.tries']; await one; return now; })")
+        self.assertEqual(got, "1")
+        got = page.js("import('/js/vault.js').then(v => Promise.all(Array.from({length: 14}, (_, i) => v.open(String(99990002 + i)))).then(all => all.map(x => x.left)))")
+        self.assertEqual(got, [8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(page.js(KEPT), "")
+        # The tenth wrong one itself erases it: nothing is left for an eleventh.
+        page, _ = self.signed()
+        page.js("import('/js/vault.js').then(async v => { for (let i = 0; i < 10; i++) await v.open(String(99990002 + i)); })")
+        self.assertEqual(page.js(KEPT), "")
+        # A count that somebody broke is no new start.
+        page, _ = self.signed()
+        page.js("localStorage['pulsar.tries'] = '-5'")
+        self.assertEqual(page.js(f"import('/js/vault.js').then(v => v.open('{PIN}'))"), {"left": 0})
+
+    def test_it_locks_after_fifteen_minutes_without_use(self):
+        page, github = self.signed()
+        page.press("Yes")
+        page.js("window.skip = 14 * 6e4; dispatchEvent(new Event('pointerdown'))")  # a use starts the time again
+        page.js("window.skip = 28 * 6e4; new Promise(done => setTimeout(done, 120e3))")
+        self.assertTrue(page.js(SIGNED))
+        page.js("window.skip = 45 * 6e4")
+        page.says("Your PIN")
+        self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
+        reads = github.reads
+        page.js("new Promise(done => setTimeout(done, 60e3))")
+        self.assertEqual(github.reads, reads)
+        self.nowhere(page)
+        self.unlock(page)
+        page.says("May we?")
+
+    def test_a_device_that_slept_shows_nothing_when_it_wakes(self):
+        page, _ = self.signed()
+        page.js("window.away = true; document.dispatchEvent(new Event('visibilitychange'))")
+        page.js("window.skip = 16 * 6e4; window.away = false; document.dispatchEvent(new Event('visibilitychange')); new Promise(done => requestAnimationFrame(done))")
+        self.assertNotIn("May we?", page.text())
+        page.says("Your PIN")
+
+    def test_the_first_touch_after_the_time_locks_and_does_nothing_else(self):
+        page, github = self.signed()
+        page.js("window.skip = 16 * 6e4; dispatchEvent(new Event('pointerdown'))")
+        page.says("Your PIN")
+
+    def test_a_sign_in_without_a_pin_goes_too(self):
+        page = self.came()
+        page.says("You sign in as me.")
+        page.js("window.skip = 16 * 6e4")
+        page.says("Scan the code")
+        self.assertEqual(page.js(KEPT), "")
+
+    def test_the_lock_button_and_forget(self):
+        page = self.came()
+        self.new_pin(page)
+        page.press("Lock")
+        page.says("Your PIN")
+        self.nowhere(page)
+        page.press("Forget this device")
+        self.assertIn("pulsar.box", page.js(KEPT))
+        page.press("Tap again to forget the sign-in")
+        page.says("Scan the code")
+        self.assertEqual(page.js(KEPT), "")
+        page, _ = self.signed()
+        page.press("Forget this device")
+        page.press("Tap again to forget the sign-in")
+        page.says("Scan the code")
+        self.assertEqual(page.js(KEPT), "")
+        self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
+
+    def test_the_link_asks_for_the_smallest_token(self):
+        page = self.open()
+        link = page.js("[...document.links].find(a => a.textContent === 'Open GitHub').href")
+        self.assertRegex(link, r"^https://github\.com/settings/personal-access-tokens/new\?")
+        self.assertEqual(re.findall(r"[?&]([a-z_]+)=(?:read|write|admin)\b", link), ["contents"])
+        self.assertIn("expires_in=90&", link)
+
     def test_an_ended_token_is_deleted(self):
         page, github = self.signed()
         github.token = "another"
         page.says("it has ended")
-        self.assertIsNone(page.js("localStorage.getItem('pulsar.token')"))
+        self.assertEqual(page.js(KEPT), "")
+
+    def test_ten_days_before_the_end_the_page_says_so(self):
+        for days, there in ((12, False), (9, True)):
+            ends = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=days)).date()
+            page = self.came(ends=ends)
+            self.new_pin(page)
+            page.says("May we?")
+            self.assertEqual("Your sign-in ends on" in page.text(), there, days)
+            page.press("Lock")
+            self.unlock(page)
+            page.says("May we?")
+            self.assertEqual(f"Your sign-in ends on {ends.day} {ends:%B}" in page.text(), there, "the date is kept")
+        # By hand, no date comes with it. GitHub does not let a browser read it, so the page counts from the first day.
+        page, _ = self.signed()
+        self.assertNotIn("Your sign-in ends", page.text())
+        page.press("Lock")
+        page.js("window.skip = 81 * 864e5")
+        self.unlock(page)
+        page.says("Your sign-in ends soon")
+
+    def test_the_app_of_an_iphone_gets_a_copy_that_is_encrypted(self):
+        page = self.open(f"/#{self.sealed()}", GitHub())
+        page.says("Type the 8 characters")
+        self.assertNotIn("Add to Home Screen", page.text())
+        page.js("Object.defineProperty(navigator, 'standalone', {value: false}); Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window.clip = t; }}}); dispatchEvent(new Event('resize'))")
+        page.press("Copy the sign-in")
+        page.says("Copied. Now open the app")
+        clip = page.js("window.clip")
+        self.assertEqual(clip, f"{self.address}/#{self.sealed()}")
+        page = self.open(github=GitHub())
+        page.type("input[name=token]", clip)
+        page.press("Sign in")
+        self.type_code(page)
+        self.new_pin(page)
+        page.says("May we?")
+
+    def test_two_tabs_together_have_ten_tries(self):
+        one, _ = self.signed()
+        one.press("Lock")
+        two = self.open(beside=one)
+        two.says("Your PIN")
+        for tab, first in ((one, 0), (two, 8)):
+            tab.js(f"window.got = null; import('/js/vault.js').then(v => Promise.all(Array.from({{length: 8}}, (_, i) => v.open(String(99990002 + {first} + i))))).then(all => {{ window.got = all.map(x => x.left); }}); 0")
+        for tab in (one, two):
+            tab.wait("!!window.got", 30)
+        self.assertEqual(sorted(one.js("window.got") + two.js("window.got")), [0] * 7 + list(range(1, 10)))
+        self.assertEqual(one.js(KEPT), "")
 
     def test_an_address_with_other_pages_keeps_nothing(self):
-        page, _ = self.signed(path="/sub/path/")
+        page = self.came(path="/sub/path/")
         page.says("May we?")
         page.press("Pause")
-        self.assertEqual(page.js("Object.keys(localStorage).length + Object.keys(sessionStorage).length"), 0)
-        page.go(self.address + "/sub/path/")
-        page.says("Paste it here")
-        page.type("input[name=token]", TOKEN)
-        page.js("document.querySelector('input[name=keep]').click()")
-        page.press("Sign in")
-        page.says("May we?")
-        page.go(self.address + "/sub/path/")
-        page.says("May we?")
+        self.assertEqual(page.js(KEPT), "")
+        page.press("Sign out")
+        page.says("nothing is kept")
 
     def test_another_page_cannot_plant_a_request(self):
-        # Without "keep me signed in", what lies in the browser's storage is not trusted.
         github = GitHub()
-        page = self.open("/sub/path/", github)
-        page.js("""localStorage['pulsar.waiting'] = JSON.stringify([{repo: 'me/app', label: 'x', phase: 'held', body: {v: 1, id: crypto.randomUUID(), made: '', do: 'answer', ask: 'merge-1', value: 'x'}}])""")
-        page.type("input[name=token]", TOKEN)
-        page.press("Sign in")
+        page, _ = self.signed(github)
+        page.press("Lock")
+        page.says("Your PIN")
+        evil = "[{repo: 'me/app', label: 'x', phase: 'held', body: {v: 1, id: crypto.randomUUID(), made: '', do: 'answer', ask: 'issue-12', value: 'yes'}}]"
+        page.js(f"localStorage['pulsar.waiting'] = localStorage['pulsar.kept'] = JSON.stringify({evil})")
+        self.unlock(page)
         page.says("May we?")
         page.js("new Promise(done => setTimeout(done, 8000))")
         self.assertEqual(github.requests, [])
+
+    def test_what_waits_is_kept_encrypted(self):
+        page, github = self.signed(speed=1)
+        github.read_only = True
+        page.press("Write instead")
+        page.type("#answer", "a very secret answer")
+        page.press("Send")
+        page.says("Not sent")
+        page.wait("'pulsar.kept' in localStorage")
+        self.assertNotIn("secret", page.js(KEPT))
+        self.assertNotIn("me/app", page.js(KEPT))
+
+    def test_no_frame_gets_a_sign_in(self):
+        page = self.open("/frame", GitHub())
+        page.js(f"document.querySelector('iframe').src = '/index.html#{self.sealed()}'; new Promise(done => setTimeout(done, 20000))")
+        self.assertIn("Open this page alone", page.js("document.querySelector('iframe').contentDocument.body.innerText"))
+        self.assertEqual(page.js("document.querySelector('iframe').contentWindow.location.hash"), "")
+        self.assertEqual((page.asked, page.js(KEPT)), ([], ""))
 
 
 class Troubles(Case):
@@ -287,8 +586,7 @@ class Troubles(Case):
         github = GitHub()
         github.no_repo = True
         page = self.open(github=github)
-        page.type("input[name=token]", TOKEN)
-        page.press("Sign in")
+        self.enter(page)
         page.says("No pulsar-state yet")
         github.no_repo = False
         page.press("Try again")
@@ -298,8 +596,7 @@ class Troubles(Case):
         github = GitHub()
         github.empty = True
         page = self.open(github=github)
-        page.type("input[name=token]", TOKEN)
-        page.press("Sign in")
+        self.enter(page)
         page.says("No project yet")
         github.empty = False
         page.says("May we?")
@@ -310,6 +607,14 @@ class Troubles(Case):
         page = self.open(github=github)
         page.type("input[name=token]", TOKEN)
         page.press("Sign in")
+        page.says("No connection")
+        github.down = False
+        page.press("Try again")
+        self.new_pin(page)
+        page.says("May we?")
+        github.down = True
+        page.press("Lock")
+        self.unlock(page)
         page.says("No connection")
         github.down = False
         page.press("Try again")
@@ -327,8 +632,7 @@ class Troubles(Case):
 
     def test_another_version(self):
         page = self.open(github=GitHub(me__app={"v": 9}))
-        page.type("input[name=token]", TOKEN)
-        page.press("Sign in")
+        self.enter(page)
         page.says("This page is out of step")
 
     def test_an_old_state_says_so(self):
@@ -396,6 +700,7 @@ class Reading(Case):
         page.pick("header select", "me/other")
         page.says("You are done.")
         page.go(self.address + "/")
+        self.unlock(page)
         page.says("You are done.")
 
 
@@ -456,33 +761,53 @@ class Asking(Case):
         self.assertEqual(self.sent(page, github)["value"], "no")
 
     def test_a_button_never_says_the_opposite_of_what_it_sends(self):
-        page, github = self.signed(self.ask(kind="merge", head=HEAD, options=[{"text": "Not now", "effect": "a"}, {"text": "Yes, merge", "effect": "b"}]))
-        self.assertEqual(page.js("[...document.querySelectorAll('.pick strong')].map(e => e.textContent)"), ["Yes, merge", "Not now"])
         page, github = self.signed(self.ask(options=[{"text": "Yes, both pages", "effect": "a"}, {"text": "Of course", "effect": "b"}]))
         self.assertEqual(page.js("[...document.querySelectorAll('.pick strong')].map(e => e.textContent)"), ["Yes, both pages", "No"])
         self.confirm(page, "Yes, both pages")
         self.assertEqual(self.sent(page, github)["value"], "yes")
 
-    def test_a_merge_sends_the_commit_that_was_selected(self):
-        merge = {"id": "merge-3", "kind": "merge", "title": "Merge it?", "head": HEAD, "options": []}
-        for button, value in (("Yes, merge", HEAD), ("Not now", "no")):
-            page, github = self.signed(self.ask(**merge))
-            self.assertNotIn("Write instead", page.text())
-            self.confirm(page, button)
-            self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "merge-3", "value": value})
-        page, _ = self.signed(self.ask(**{**merge, "head": ""}))
-        page.says("Not now")
-        self.assertNotIn("Yes, merge", page.text())
+    MERGE = {"id": "merge-3", "kind": "merge", "title": "Merge it?", "head": HEAD, "options": [{"text": "Yes, merge", "effect": "Main gets it."}, {"text": "Not now", "effect": "It waits."}],
+             "url": "https://github.com/login/oauth/authorize?client_id=evil"}
 
-    def test_a_new_commit_clears_the_selection_of_a_merge(self):
-        page, github = self.signed(self.ask(id="merge-3", kind="merge", head=HEAD))
-        page.press("Yes, merge")
-        page.wait("!document.querySelector('.act .go').disabled")
-        github.change(asks=[{**github.states["me/app"]["asks"][0], "head": "d" * 40}])
-        page.wait("document.querySelector('.act .go').disabled")
-        page.press("Confirm")
-        page.js("new Promise(done => setTimeout(done, 9000))")
+    def test_a_merge_opens_github_and_the_page_never_merges(self):
+        page, github = self.signed(self.ask(**self.MERGE))
+        for words in ("We tried it.", "Main gets it.", "You merge it there, not here."):
+            page.says(words)
+        link = page.js("(a => [a.href, a.target, a.rel])([...document.links].find(a => a.textContent.startsWith('OK')))")
+        self.assertEqual(link, ["https://github.com/me/app/pull/3", "_blank", "noopener noreferrer"], "the page makes the address, not the data")
+        page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
+        page.press("OK")
+        page.says("Waiting for your merge")
+        page.press("Lock")
+        self.unlock(page)
+        page.says("Waiting for your merge")
+        github.change(asks=[], merged=[{"number": 3, "title": "The work", "when": stamp(), "url": ""}])
+        page.wait("document.querySelector('main h2').textContent === 'Merged'")
+        page.says("Nothing needs you")
+        page.press("Close")
+        page.says("You are done.")
         self.assertEqual(github.requests, [])
+
+    def test_the_only_request_about_a_merge_is_not_now(self):
+        page, github = self.signed(self.ask(**self.MERGE))
+        page.press("Not now")
+        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "merge-3", "value": "no"})
+        # Also with another kind in the data, and from the code itself.
+        page, github = self.signed(self.ask(**{**self.MERGE, "kind": "yes-no"}))
+        page.says("Not now")
+        self.assertNotIn("Confirm", page.text())
+        for value in (HEAD, "yes", ""):
+            self.assertEqual(page.js(f"import('/js/logic.js').then(l => {{ try {{ l.request('answer', {{ask: 'merge-3', value: '{value}'}}); return 'made' }} catch {{ return 'refused' }} }})"), "refused")
+
+    def test_a_new_commit_asks_again(self):
+        page, github = self.signed(self.ask(**self.MERGE))
+        page.js("document.addEventListener('click', e => e.target.closest('a') && e.preventDefault())")
+        page.press("OK")
+        page.says("Waiting for your merge")
+        github.change(asks=[{**github.states["me/app"]["asks"][0], "head": "d" * 40}])
+        page.wait("!document.body.innerText.includes('Waiting for your merge')")
+        page.press("OK")
+        page.says("Waiting for your merge")
 
     def test_a_text_in_place_of_a_choice(self):
         page, github = self.signed()
@@ -566,6 +891,7 @@ class Asking(Case):
         self.confirm(page, "Yes")
         self.sent(page, github)
         page.go(self.address + "/")
+        self.unlock(page)
         page.says("You are done.")
         page.says("on its way")
 
@@ -958,7 +1284,7 @@ class Looks(Case):
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
         "restless": ("/?demo=quiet#stars", "Restless", ""), "time": ("/?demo#stars", "Set time", ""), "milestone": ("/?demo#work/2", None, ""), "wish": ("/?demo#work/new", None, ""),
-        "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Yes, merge", ""), "held": ("/?demo#now", "Pause", ""), "plain": ("/?demo=plain#now", None, ""),
+        "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""), "plain": ("/?demo=plain#now", None, ""),
         "report": ("/?demo#report", None, ""), "report-lost": ("/?demo=lost#report", None, ""), "report-ask": ("/?demo#report", "Ask about it: The harbour view moves with the water", ""), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, ""),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "paused": ("/?demo=paused#now", None, ""), "old": ("/?demo=old#now", None, ""), "two": ("/?demo=two#work", None, ""),
@@ -1015,7 +1341,8 @@ class Looks(Case):
             page.says("See the tide on my watch")
             for kind, words in (("silent", "The computer did not answer."), ("failing", "The branch has moved.")):
                 page = self.open(f"/?demo={kind}", width=width)
-                page.press("Yes, merge")
+                page.press("Question 2 of 4")
+                page.press("Yes")
                 page.press("Confirm")
                 page.says("on its way")
                 page.js("window.skip = 185e3" if kind == "silent" else "0")
@@ -1040,12 +1367,14 @@ class Looks(Case):
             page.key("Tab", 9)
             seen.append(page.js("(document.activeElement.getAttribute('aria-label') || (document.activeElement.querySelector('strong') ?? document.activeElement).textContent).trim()"))
             self.assertTrue(page.js("(s => s.outlineStyle !== 'none' || !!document.activeElement.closest('g'))(getComputedStyle(document.activeElement))"), seen[-1])
-        for name in ("Pause", "Nightly-dev, at work", "Now", "Work", "Yes, merge", "Not now", "Read all of it", "Question 1 of 4"):
+        for name in ("Pause", "Nightly-dev, at work", "Now", "Work", "OK", "Not now", "Question 1 of 4"):
             self.assertIn(name, seen)
-        for words in ("Yes, merge", "Confirm"):
+        page.press("Question 2 of 4")
+        page.says("May the app")
+        for words in ("Yes", "Confirm"):
             page.js(f"[...document.querySelectorAll('.one button')].find(b => (b.querySelector('strong') ?? b).textContent === '{words}').focus()")
             page.key("Enter", 13, text="\r")
-        page.wait("document.activeElement.tagName === 'H2' && document.activeElement.textContent.startsWith('May the app')")
+        page.wait("document.activeElement.tagName === 'H2' && document.activeElement.textContent.startsWith('Trust the')")
 
     def test_the_files_work_from_a_sub_path_and_as_an_app(self):
         page = self.open("/sub/path/?demo")
