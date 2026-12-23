@@ -319,7 +319,7 @@ class Signing(Case):
     def test_a_broken_code_is_taken_out_too(self):
         for hash in (f"#t={TOKEN}", f"#x{TOKEN}", "#s=<img src=x onerror=window.hacked=1>", "#s="):
             page = self.open("/" + hash)
-            page.says("Scan the code")
+            page.says("Scan the code to sign in")
             self.assertEqual(page.js("location.hash"), "")
             self.assertNotIn(TOKEN, page.js("document.documentElement.outerHTML + " + KEPT))
             self.assertEqual(page.asked, [])
@@ -372,7 +372,7 @@ class Signing(Case):
         github.token = "another"
         page = self.came(github)
         page.says("it has ended")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         self.assertEqual([m for m, u in page.asked if m not in ("GET", "OPTIONS")], [])
 
@@ -399,7 +399,7 @@ class Signing(Case):
         page, github = self.signed()
         page.says("May we?")
         page.go(self.address + "/")
-        page.says("Your password")
+        page.says("Welcome back")
         asked = len(page.asked)
         page.js("new Promise(done => setTimeout(done, 60e3))")
         self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
@@ -421,7 +421,7 @@ class Signing(Case):
         page.says("Ten wrong passwords.")
         self.assertEqual(page.js(KEPT), "")
         page.go(self.address + "/")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
 
     def test_the_right_password_starts_the_count_again(self):
         page, _ = self.signed()
@@ -457,7 +457,7 @@ class Signing(Case):
         page.js("window.skip = 28 * 6e4; new Promise(done => setTimeout(done, 120e3))")
         self.assertTrue(page.js(SIGNED))
         page.js("window.skip = 45 * 6e4")
-        page.says("Your password")
+        page.says("Welcome back")
         self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
         reads = github.reads
         page.js("new Promise(done => setTimeout(done, 60e3))")
@@ -471,35 +471,35 @@ class Signing(Case):
         page.js("window.away = true; document.dispatchEvent(new Event('visibilitychange'))")
         page.js("window.skip = 16 * 6e4; window.away = false; document.dispatchEvent(new Event('visibilitychange')); new Promise(done => requestAnimationFrame(done))")
         self.assertNotIn("May we?", page.text())
-        page.says("Your password")
+        page.says("Welcome back")
 
     def test_the_first_touch_after_the_time_locks_and_does_nothing_else(self):
         page, github = self.signed()
         page.js("window.skip = 16 * 6e4; dispatchEvent(new Event('pointerdown'))")
-        page.says("Your password")
+        page.says("Welcome back")
 
     def test_a_sign_in_without_a_password_goes_too(self):
         page = self.came()
         page.says("You sign in as me.")
         page.js("window.skip = 16 * 6e4")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
 
     def test_the_lock_button_and_forget(self):
         page = self.came()
         self.new_password(page)
         page.press("Lock")
-        page.says("Your password")
+        page.says("Welcome back")
         self.nowhere(page)
         page.press("Forget this device")
         self.assertIn("pulsar.box", page.js(KEPT))
         page.press("Tap again to forget the sign-in")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         page, _ = self.signed()
         page.press("Forget this device")
         page.press("Tap again to forget the sign-in")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
 
@@ -541,7 +541,7 @@ class Signing(Case):
         one, _ = self.signed()
         one.press("Lock")
         two = self.open(beside=one)
-        two.says("Your password")
+        two.says("Welcome back")
         for tab, first in ((one, 0), (two, 8)):
             tab.js(f"window.got = null; import('/js/vault.js').then(v => Promise.all(Array.from({{length: 8}}, (_, i) => v.open(String(99990002 + {first} + i))))).then(all => {{ window.got = all.map(x => x.left); }}); 0")
         for tab in (one, two):
@@ -561,7 +561,7 @@ class Signing(Case):
         github = GitHub()
         page, _ = self.signed(github)
         page.press("Lock")
-        page.says("Your password")
+        page.says("Welcome back")
         evil = "[{repo: 'me/app', label: 'x', phase: 'held', body: {v: 1, id: crypto.randomUUID(), made: '', do: 'answer', ask: 'issue-12', value: 'yes'}}]"
         page.js(f"localStorage['pulsar.waiting'] = localStorage['pulsar.kept'] = JSON.stringify({evil})")
         self.unlock(page)

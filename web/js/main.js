@@ -3,6 +3,7 @@ import {h, show} from './dom.js';
 import {connect} from './github.js';
 import {ahead, cut, date, hours, HOLD, IDLE, join, pull, read, request, settle, slot} from './logic.js';
 import {tend} from './media.js';
+import {space} from './sky.js';
 import * as vault from './vault.js';
 import * as views from './views.js';
 
@@ -41,7 +42,7 @@ function paint() {
   if (view) view.asks = view.asks.filter(a => !app.answered.includes(about(a)));
   const n = view ? views.needs(view).length : 0;
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
-  show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
+  show(root, !view && space(), view ? views.sky(app, view, act) : views.welcome(app), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
     h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),

@@ -14,6 +14,13 @@ export const mark = () => h('svg', {viewBox: '0 0 120 120', 'aria-hidden': 'true
   h('g', {transform: 'rotate(34 60 60)', fill: 'none', stroke: WHITE, 'stroke-width': 4}, h('path', {d: 'M96 60A36 13 0 0 1 24 60'})),
   h('circle', {cx: 60, cy: 60, r: 10, fill: WHITE}));
 
+// The pulsar itself, for the pages before the project: its two beams turn over the whole sky.
+export const space = () => h('div', {class: 'space', key: 'space', 'aria-hidden': 'true'}, h('div', {class: 'beam'}),
+  h('svg', null, Array.from({length: 54}, (_, i) => h('circle', {cx: `${(i * 75.49 + 19) % 100}%`, cy: `${(i * 56.98 + 11) % 100}%`, r: i % 4 ? .9 : 1.6}))));
+export const star = () => h('svg', {class: 'core', viewBox: '0 0 120 120', 'aria-hidden': 'true'},
+  h('circle', {class: 'pulse', cx: 60, cy: 60, r: 18, fill: AMBER}), h('circle', {cx: 60, cy: 60, r: 26, fill: WHITE, 'fill-opacity': .14}),
+  h('g', {transform: 'rotate(34 60 60)', fill: 'none', stroke: WHITE, 'stroke-width': 3}, h('path', {d: 'M106 60A46 16 0 0 1 14 60'})), h('circle', {cx: 60, cy: 60, r: 13, fill: WHITE}));
+
 export const thinking = () => h('svg', {class: 'think', viewBox: '0 0 120 80', 'aria-hidden': 'true'},
   h('circle', {class: 'pulse', cx: 60, cy: 40, r: 14, fill: AMBER}), h('circle', {cx: 60, cy: 40, r: 8, fill: AMBER}));
 
