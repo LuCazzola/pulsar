@@ -5,14 +5,18 @@ argument-hint: '<constellation> <hours> ["what you want from this run"]'
 disable-model-invocation: true
 ---
 
-Everything you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`: the conclusion first, short sentences, lists, and no fact lost to brevity.
+What you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`.
 
-Start a restless run: one constellation runs pass after pass, with no idle time, until the hours are over. It spends the subscription's usage on this repository now, instead of a little each night.
+One constellation runs pass after pass, with no idle time, until the hours are over.
 
-Arguments: $ARGUMENTS. The first is the constellation, the second the number of hours (72 is fine), the rest, in double quotes, is what the user wants from this run: a goal, or the milestones they prefer. Example: `/pulsar:restless nightly-dev 8 "prefer the login milestone, then the faster start"`. Take the text without quotes too. When you show the user a command to type, always show it with the quotes. The repository is the current one. When the user names milestones they want to move first, match each to an open milestone (`gh api "repos/{owner}/{repo}/milestones?state=open" --jq '.[].title'`) and pass its exact title with `--prefer "<title>"`, once for each. Say that it is a preference: the agents take those first, and other work when those are done or have nothing ready. A goal in free words still goes in `--goal`. With no constellation named, list the ones in `.skills/pulsar/constellations/` with their descriptions and ask which.
+Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), then what the user wants from this run, with or without quotes. Example: `/pulsar:restless nightly-dev 8 "prefer the login milestone, then the faster start"`. In a command you show, always write the quotes.
 
-1. `pulsar list` must show the constellation; otherwise run `pulsar sync .`; if it still is not there, its file is not on the default branch yet.
-2. Tell the user two things. The run draws on the same subscription usage as their own sessions, so their own work may meet the limit. When the limit is spent the run retries after 5, 10, then every 15 minutes, and the cut session continues where it stopped.
+- With no constellation named, list those in `.skills/pulsar/constellations/` with their descriptions, and ask which.
+- Match each milestone the user names to an open one (`gh api "repos/{owner}/{repo}/milestones?state=open" --jq '.[].title'`). Pass its exact title with `--prefer`, once for each. Say that it is a preference: the agents take other work when those have nothing ready.
+- A goal in free words goes in `--goal`.
+
+1. `pulsar list` must show the constellation. Otherwise run `pulsar sync .`. If it still is not there, its file is not on the default branch yet.
+2. Tell the user that the run uses the same plan as their own sessions, so their own work may meet the limit. When the limit is spent, the run tries again after 5, 10, then every 15 minutes, and goes on where it stopped.
 3. Start it detached, from the repository's folder, so it outlives this session:
 
    ```bash
@@ -20,4 +24,4 @@ Arguments: $ARGUMENTS. The first is the constellation, the second the number of 
      ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> [--goal "<goal>"] [--prefer "<milestone title>" ...]
    ```
 
-4. Say that the timer of this constellation still fires during the run and its pass is skipped, and that the schedule goes on as before afterwards. Report what ends it: the deadline, `/pulsar:pause`, a pass in which every agent reports nothing to do (the milestones are done or wait for the human), or `systemctl --user stop pulsar-restless-<repo>-<constellation>`. It does not survive a reboot. Follow it with `journalctl --user -u pulsar-restless-<repo>-<constellation> -f` or the page `<repo>:Pulsar`.
+4. Say what ends it: the deadline, a pass in which every agent finds nothing to do, `pulsar stop <constellation>` (after the present session), `/pulsar:pause`, or a reboot. The timer's own passes of this constellation are skipped meanwhile, and the schedule goes on afterwards. To follow it: `journalctl --user -u pulsar-restless-<repo>-<constellation> -f`, or the control page.

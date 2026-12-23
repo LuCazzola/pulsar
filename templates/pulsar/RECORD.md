@@ -4,4 +4,4 @@
 - **Left:** <what the next session should pick up, or "nothing">
 - **Blocked by:** <`#<n>` of the issue that blocks it, what only the human can give, or "nothing">
 
-Post it with `pulsar record <n> --done "..." --left "..." --blocked-by "..."`, which writes the header line. A longer text, such as a review's findings, goes in a file and stands first: `--text <file>`. A question to the human is `pulsar ask <n>`, never a record.
+`pulsar record <n> --done "..." --left "..." --blocked-by "..."` writes it, with the header line. A longer text, such as findings, goes first with `--text <file>`. A question to the human is `pulsar ask <n>`, never a record.
