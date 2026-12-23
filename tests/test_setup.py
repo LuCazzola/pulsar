@@ -680,7 +680,7 @@ class SetupTest(unittest.TestCase):
         self.git("switch", "-q", "main")
         self.git("pull", "-q", "origin", "main")
         mine = {"agents/reporter.md": "---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite.\n",
-                "constellations/morning-report.toml": 'agents = ["reporter"]\nschedule = "*-*-* 07:00:00"\n'}
+                "constellations/morning-report.toml": 'agents = ["reporter"]\nschedule = "*-*-* 07:00:00"\ntarget = "agents/pulsar/release"\n'}
         for name, text in mine.items():
             self.put(f".skills/pulsar/{name}", text)
         self.commit("mine")
@@ -690,12 +690,18 @@ class SetupTest(unittest.TestCase):
         record["answers"]["method"] = "lion"
         record["grants"] = {"protect": record.pop("protect")}
         file.write_text(json.dumps(record))
+        (self.home / ".claude-other").mkdir()
+        (self.home / ".claude-other/.credentials.json").write_text("{}")
+        for command in (["account", self.home / ".claude-other", "--repo", "demo"], ["sync", "."]):
+            subprocess.run([sys.executable, PULSAR, *command], cwd=self.repo, env=self.env, capture_output=True, text=True)
         self.github["labels"].clear()
         self.github["protection"].clear()
         self.assertIn("you   protection: the protection of main is not what you saw", self.setup_("apply").stdout)
         done = self.yes()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual((len(self.github["labels"]), len(self.github["protection"]), self.sessions()), (7, 2, 1))
+        self.assertEqual((len(self.github["labels"]), [*self.github["protection"]], self.sessions()), (7, ["main", "agents/pulsar/main", "agents/pulsar/release"], 1))
+        self.assertIn("morning-report *-*-* 07:00:00", self.plan().stdout)
+        self.gate_says("account", "pass", ".claude-other")
         for name, text in mine.items():
             self.assertEqual(self.git("show", f"main:.skills/pulsar/{name}", cwd=self.bare), text.strip())
         self.assertTrue((self.home / "units/pulsar-demo-morning-report.timer").is_file())

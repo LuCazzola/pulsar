@@ -203,68 +203,59 @@ def named(commands):
 
 
 def ecosystem(root):
-    """What the manifests say: the checks, the setup command and the hosts."""
+    """What the manifests say: the checks, the setup command, the hosts, and the folders to read."""
     checks, setups, hosts, reads, sources = [], [], [], [], []
-    def text(name):
-        return (root / name).read_text(errors="replace") if (root / name).is_file() else ""
-    project, needs = text("pyproject.toml"), text("requirements.txt") + text("requirements-dev.txt")
-    venv = False
+    def text(*names):
+        return "".join((root / name).read_text(errors="replace") for name in names if (root / name).is_file())
+    def found(source, setup, its_hosts, its_checks):
+        sources.append(source)
+        setups.append(setup)
+        hosts.extend(its_hosts)
+        checks.extend(its_checks)
+    project, needs = text("pyproject.toml"), text("requirements.txt", "requirements-dev.txt")
+    before = ""  # what comes before a Python tool
     if project or needs or text("setup.py"):
-        sources.append("the Python manifest")
-        hosts += ["pypi.org", "files.pythonhosted.org"]
         if text("uv.lock"):
-            before = "uv run "
-            setups.append("uv sync --locked")
+            before, setup = "uv run ", "uv sync --locked"
             reads += [p for p in ("~/.local/share/uv/python",) if Path(p).expanduser().is_dir()]
         elif text("poetry.lock"):
-            before = "poetry run "
-            setups.append("poetry install")
+            before, setup = "poetry run ", "poetry install"
         else:
-            before, venv = ".venv/bin/", True
             wants = [f"-r {n}" for n in ("requirements.txt", "requirements-dev.txt") if text(n)]
             if not wants or "[build-system]" in project:
                 extra = next((e for e in ("dev", "test", "tests") if re.search(rf"(?m)^{e}\s*=", project)), "")
                 wants.append(f"-e '.[{extra}]'" if extra else "-e .")
             tools = [t for t in ("pytest", "ruff") if t in project + needs or (t == "pytest" and (root / "tests").is_dir())]
-            setups.append("python3 -m venv .venv && echo .venv >> .git/info/exclude && .venv/bin/pip install -q "
-                          + " ".join(wants + tools))
+            before = VENV
+            setup = "python3 -m venv .venv && echo .venv >> .git/info/exclude && .venv/bin/pip install -q " + " ".join(wants + tools)
+        found("the Python manifest", setup, ["pypi.org", "files.pythonhosted.org"], [])
         if "pytest" in project + needs or (root / "pytest.ini").is_file() or list(root.glob("tests/test_*.py")):
             checks.append(("test", before + "pytest -q"))
         if "ruff" in project + needs or (root / "ruff.toml").is_file():
             checks.append(("lint", before + "ruff check"))
     if text("package.json"):
-        sources.append("package.json")
         try:
             scripts = json.loads(text("package.json")).get("scripts", {})
         except ValueError:
             scripts = {}
         tool = "pnpm" if text("pnpm-lock.yaml") else "yarn" if text("yarn.lock") else "npm"
-        setups.append({"npm": "npm ci" if text("package-lock.json") else "npm install",
-                       "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --frozen-lockfile"}[tool])
-        hosts.append("registry.yarnpkg.com" if tool == "yarn" else "registry.npmjs.org")
-        checks += [(kind, f"{tool} run {name}") for name, kind in
-                   (("test", "test"), ("lint", "lint"), ("typecheck", "types"), ("build", "build"))
-                   if name in scripts and "no test specified" not in scripts[name]]
+        setup = f"{tool} install --frozen-lockfile" if tool != "npm" else "npm ci" if text("package-lock.json") else "npm install"
+        found("package.json", setup, ["registry.yarnpkg.com" if tool == "yarn" else "registry.npmjs.org"],
+              [(kind, f"{tool} run {name}") for name, kind in (("test", "test"), ("lint", "lint"), ("typecheck", "types"), ("build", "build"))
+               if name in scripts and "no test specified" not in scripts[name]])
     if text("Cargo.toml"):
-        sources.append("Cargo.toml")
-        checks.append(("test", "cargo test"))
-        setups.append("cargo fetch")
-        hosts += ["index.crates.io", "static.crates.io"]
+        found("Cargo.toml", "cargo fetch", ["index.crates.io", "static.crates.io"], [("test", "cargo test")])
     if text("go.mod"):
-        sources.append("go.mod")
-        checks += [("test", "go test ./..."), ("lint", "go vet ./...")]
-        setups.append("go mod download")
-        hosts += ["proxy.golang.org", "sum.golang.org"]
-    if not checks:
-        for name in ("test", "check"):
-            if re.search(rf"(?m)^{name}:", text("Makefile")):
-                checks.append(("test", f"make {name}"))
-                sources.append("the Makefile")
-                break
+        found("go.mod", "go mod download", ["proxy.golang.org", "sum.golang.org"], [("test", "go test ./..."), ("lint", "go vet ./...")])
+    target = next((name for name in ("test", "check") if re.search(rf"(?m)^{name}:", text("Makefile"))), "")
+    if target and not checks:
+        checks.append(("test", f"make {target}"))
+        sources.append("the Makefile")
     return {"checks": checks, "setup": " && ".join(setups), "hosts": hosts, "reads": reads,
-            "venv": venv, "source": " and ".join(sources)}
+            "venv": before == VENV, "source": " and ".join(sources)}
 
 
+VENV = ".venv/bin/"
 BUILTINS = {"cd", "test", "[", "export", "set", "true", "false", "echo", "source", ".", "(", "{", "!", "if", "for", "command"}
 # Installed language versions under the home folder that a check only reads.
 TOOL_HOMES = (".nvm", ".pyenv", ".rustup", ".volta", ".bun", ".deno", "miniconda3", "anaconda3")
@@ -388,6 +379,11 @@ class Setup:
     def installed(self):
         """The setup's files are on the default branch: nothing in the repository is left to do."""
         return bool(self.merged_config().get("sandbox", {}).get("verified"))
+
+    def constellations(self):
+        """Name -> schedule of each constellation on the default branch, the repository's own too."""
+        names = P.sh("git", "ls-tree", "--name-only", f"origin/{self.default()}", ".skills/pulsar/constellations/", cwd=self.fetch()).splitlines()
+        return {Path(n).stem: tomllib.loads(P.read_at_default(self.base, n)).get("schedule", "") for n in names if n.endswith(".toml")}
 
     def on_branch(self, path):
         """A file as committed on `pulsar-init`, or None."""
@@ -513,10 +509,12 @@ class Setup:
             P.die("GitHub gives no default branch for this repository")
         self.refuse_old()
         answers, sources = self.propose(about)
+        account = answers["account"]
         if self.record.get("answers"):
             answers, sources = self.record["answers"], {}
-        if self.installed():  # the repository has its values: a new computer takes them as they are
+        if self.installed():  # the repository has its values, and this computer its account: they stay as they are
             config = self.merged_config()
+            answers.update(account=account, schedules=self.constellations())
             for part in SECTIONS:
                 answers[part] = {k: config.get(part, {}).get(k, UNSET.get(k, type(v)())) for k, v in answers[part].items()}
             answers["checks"] = config.get("checks", {})
@@ -692,9 +690,7 @@ class Setup:
         template = json.loads((TEMPLATES / "claude/settings.json").read_text())
         try:
             have = json.loads(text) if (text or "").strip() else {}
-            hooks = have.get("hooks", {})
-            present = {(event, entry.get("matcher", ""), hook.get("command", ""))
-                       for event, entries in hooks.items() for entry in entries for hook in entry.get("hooks", [])}
+            present = compare.hooks_of(json.dumps(have))
         except (ValueError, AttributeError, TypeError) as error:
             raise Stop(f"{path} cannot be read as {the_agent().name} settings: {error}. Correct it; it is not changed", "you") from None
         missing = [(event, entry) for event, entries in template["hooks"].items() for entry in entries
@@ -1325,8 +1321,7 @@ def gate_timers(s):
     if not s.record.get("ready"):
         raise Stop("the setup is not marked as finished")
     have = {r["constellation"] for r in P.all_routines(s.repo) if r.get("constellation")}
-    names = P.sh("git", "ls-tree", "--name-only", f"origin/{s.default()}", ".skills/pulsar/constellations/", cwd=s.fetch()).splitlines()
-    missing = [Path(n).stem for n in names if n.endswith(".toml") and Path(n).stem not in have]
+    missing = [name for name in s.constellations() if name not in have]
     missing += [r["id"] for r in P.all_routines(s.repo) if r.get("constellation") and r.get("schedule")
                 and not P.connectors.timer().has(r["id"])]
     if missing:
@@ -1403,30 +1398,25 @@ def settle(s, check, do, change):
 
 
 def walk(s, change):
-    """Go through the gates, show each, and return one result for each."""
-    results, passed = [], []
+    """Go through the gates, and show each. Returns the state of each."""
+    states = {}
     for name, check, do, needs in GATES:
-        waits = [r["gate"] for r in results if r["gate"] not in passed and (needs == "*" or r["gate"] in needs)]
-        state, detail = ("wait", f"after {waits[0]}") if waits else settle(s, check, do, change)
-        if state == "pass":
-            passed.append(name)
-        results.append({"gate": name, "state": state, "detail": detail})
-        if state != "wait" or not change:
-            print(f"{state:5} {name}" + (f": {detail}" if detail else ""), flush=True)
-    return results
+        waits = [gate for gate, state in states.items() if state != "pass" and (needs == "*" or gate in needs)]
+        states[name], detail = ("wait", f"after {waits[0]}") if waits else settle(s, check, do, change)
+        if not waits or not change:
+            print(f"{states[name]:5} {name}" + (f": {detail}" if detail else ""), flush=True)
+    return states
 
 
-def finish(results):
+def finish(states):
     """The last lines, and the exit code: 0 all pass, 3 the person's turn, 1 a fault."""
-    left = [r for r in results if r["state"] != "pass"]
-    if not left:
+    passed = [*states.values()].count("pass")
+    if passed == len(states):
         print("\nAll gates pass. The agents start at their next scheduled time.")
         return 0
-    yours = [r for r in left if r["state"] == "you"]
-    print(f"\n{len(results) - len(left)} of {len(results)} gates pass. "
-          + ("Waiting for you: " + ", ".join(r["gate"] for r in yours) + ". " if yours else "")
-          + "Go on with: pulsar setup apply")
-    return 1 if any(r["state"] == "FAIL" for r in left) else 3
+    yours = ", ".join(gate for gate, state in states.items() if state == "you")
+    print(f"\n{passed} of {len(states)} gates pass. " + (f"Waiting for you: {yours}. " if yours else "") + "Go on with: pulsar setup apply")
+    return 1 if "FAIL" in states.values() else 3
 
 
 def last_steps(s):
