@@ -8,11 +8,10 @@ Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8
 
 **<https://lucazzola-pulsar.github.io>. Everybody uses this one page, so you host nothing.** You need a GitHub account.
 
-- The page is the same files for everybody. What you see comes from your own private repository, `pulsar-state`, with your own token.
-- Nobody else sees it: your browser speaks to GitHub, and to no other server.
-- Several repositories are on the same page. Choose one at the top. An answer goes only to the repository that you see.
-- Several of your computers can work on one repository. The page shows the project once, and the agents of each computer under its name, each with its own switches.
-- You choose the name at `pulsar page`; `--name` changes it. People who can read the project can read it. `pulsar page --off` takes this computer off the page.
+- What you see comes from your own private repository, `pulsar-state`, with your own token. Your browser speaks to GitHub, and to no other server.
+- Several repositories are on the same page. Choose one at the top.
+- Several computers can work on one repository. The page shows the project once, and the agents of each computer under its name, with their own switches.
+- You choose that name at `pulsar page`; `--name` changes it. People who can read the project can read it. `--off` takes this computer off the page.
 - Who can change the page's files could read your token. For this page, that is pulsar's author. Host your own page when you do not want that.
 
 ### A page of your own
@@ -27,7 +26,7 @@ The browser shares its storage between all pages of one address. So give your pa
 - It refuses your own account, and an organization with another site. `pulsar doctor` checks this again.
 - After an update of pulsar, your page gets the new files by itself.
 
-Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path, or at a `github.io` address that pulsar did not make, that page keeps nothing: you sign in each time. `pulsar page --address ""` goes back to the shared page.
+Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path, or at a `github.io` address that pulsar did not make, that page keeps nothing. You sign in each time. `pulsar page --address ""` goes back to the shared page.
 
 ## Sign in
 
@@ -41,7 +40,7 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 - For a laptop, type `link` under the code. It needs the 8 characters too.
 - The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 8 characters, so do not keep the two together.
 - A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
-- To end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
+- When you lose the phone, or to end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
 - You can also paste a token in the page by hand. The page then sees only if it opens other private repositories.
 
 **As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.
@@ -60,11 +59,9 @@ What it does not stop:
 - A program on the phone that reads the screen or the keys.
 - A changed page: see [Where it is](#where-it-is).
 
-If you lose the phone, delete the token on GitHub.
-
 ## A merge
 
-The page never merges into the default branch. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The card says "Waiting for your merge", then "Merged" when your computer has seen it.
+The page never merges. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The card says "Waiting for your merge", then "Merged" when your computer has seen it.
 
 ## What it does when
 
@@ -83,13 +80,14 @@ The page never merges into the default branch. "OK" opens the pull request on Gi
 
 ## How it stays safe
 
-- A Content-Security-Policy lets the page load its own files and speak to `api.github.com`, and nothing else. Pictures and videos come from there too.
+- A Content-Security-Policy lets the page load its own files and speak to `api.github.com`, and nothing else.
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
-- A link from the data must lead to `https://github.com/`.
+- A link from the data must lead to `https://github.com/`. The page makes the address of a merge itself.
 - A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
-- The sign-in in the QR code is encrypted with 8 random characters (40 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys from them. One makes an HMAC-SHA-256 stream over the token, the other signs the result (encrypt, then MAC). It is not AES, because Python's standard library has none. A guess costs a million rounds, and the token ends after 90 days.
-- The page takes it out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
-- The page makes the address of a merge itself, from the project and the number, never from the data.
+- The sign-in in the QR code is encrypted with the 8 characters (40 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys. One is for an HMAC-SHA-256 stream over the token, the other signs the result. It is not AES, because Python's standard library has none.
+- The page takes the sign-in out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
 - What waits to be sent is kept encrypted too.
-- Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header that forbids the frame itself (`frame-ancestors`), so the check is in the page.
-- A page that opened this one in a new window can close it or send it elsewhere. It cannot read it. A sign-in that somebody else sends you shows whose it is, before you choose a PIN.
+- Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header `frame-ancestors`, so the check is in the page.
+- A page that opened this one can close it or send it elsewhere, but not read it. A sign-in that somebody else sends you shows whose it is, before you choose a PIN.
+
+What a thief of the token can do is in [safety.md](safety.md#if-somebody-steals-the-pages-token).

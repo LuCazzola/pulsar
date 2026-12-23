@@ -1,0 +1,50 @@
+# What holds the agents, and what does not
+
+The short version: an agent can waste your plan and write a bad change on its own branch. It cannot put code on your branch, and it cannot read your keys.
+
+## The locks
+
+| Lock | It stops |
+|---|---|
+| The agents' GitHub App | Any write of code by a session. Each session gets a token of one hour, for this repo and its role. It reads code, and writes issues and comments. GitHub refuses the rest. |
+| The runner | A push outside the agent's own work branches, a push with a protected file, a merge of a commit that the reviewer did not approve, and every merge into your default branch. |
+| A fresh clone for each run | Agents that touch your own checkout. |
+| The Bash sandbox | Shell writes outside the working copy, and network beyond `allowed_domains`. It hides the app's key, the runner's state, `~/.ssh` and your `gh` login. |
+| Permission rules | The same secrets, for the coding agent's own file tools, which run outside the Bash sandbox. |
+| The guard | What a role may not do, and edits of protected files: pulsar's own, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
+| Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
+
+- A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
+- After each pass, the runner looks whether the agents' app changed your default branch. If it did, pulsar pauses and tells you.
+- Each commit and each comment of a session names the agent, the constellation, the day, the run and the round.
+
+## Strangers wait
+
+Anyone can open an issue, comment, or send a pull request from a fork on a public repo. Pulsar asks GitHub who wrote each text, and never trusts what the text says.
+
+- An issue is work only from you, the agents, or a login in `[trust] people`. An answer comes only from you or those people.
+- To let a stranger's issue in, open one of your own that says what to do.
+- No agent fetches, reviews or merges a pull request from a fork.
+- An issue assigned to a person is left to that person.
+
+## What this does not cover
+
+- **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub.
+- **The sandbox is no security boundary**, as its own documentation says. A container would be stronger, and is not built.
+- **Text that you quote or paste** in your own issue counts as yours.
+- **A person with write access** to the repo can edit your issues and comments on GitHub.
+- **A list that an agent gets past the guard** can show a stranger's title. Nothing queues such an issue.
+- **A picture from an agent** can hold any text. It goes to your own private repository only.
+- **The reviewer is a model too.** A weakened check can get past it. Pull requests that change the CI carry the label `ci`: look at those yourself.
+
+## If somebody steals the page's token
+
+GitHub names you as the sender, so the runner cannot tell the thief from you. The thief can:
+
+- Read the state: titles of issues and pull requests, questions, costs.
+- Answer the agents in your name, and make milestones. The agents then work on what the thief wrote.
+- Start runs that use up your plan, pause the agents, change models and times.
+
+The thief cannot reach the code or another repository with that token, and no request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
+
+Delete the token on [GitHub](https://github.com/settings/personal-access-tokens), then run `pulsar pause`.

@@ -32,6 +32,6 @@ Then decide, from the checkout of the commit you read, with your text in a file:
 
 **The human's own pull request** is yours only with `[review] scope = "all"`. Review it the same way. The human merges it. It may change protected files: that is no reason to hold it.
 
-**An approved pull request that did not merge.** Say so in your summary with GitHub's words, and go on: the runner tries again. When it no longer merges cleanly (`mergeable` is `false`), send it back with one required change: bring the target branch in and settle the conflict.
+**An approved pull request that did not merge.** Say so in your summary with GitHub's words, and go on: the runner tries again. When it no longer merges cleanly (`mergeable` is `false`), send it back. The one required change: bring the target branch in and settle the conflict.
 
 Doubt means send back. A check you could not run is a failed check.

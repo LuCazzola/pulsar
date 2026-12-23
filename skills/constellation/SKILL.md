@@ -21,7 +21,7 @@ Use the existing files as the model for tone and length. When an edit is refused
 - `runs`: how many runs follow one another at each start, 1 by default.
 - `schedule`: a systemd calendar expression in the repository's time zone. Check it with `systemd-analyze calendar "<expression>"`. Leave it out for one that runs only by hand.
 - `prefer`: titles of milestones to move first. The agents take other work when those have nothing ready.
-- `target`: the collection branch its pull requests merge into, `agents/pulsar/main` when left out. A release line gets its own, such as `agents/pulsar/release-1.1`: the runner makes it. A target outside `agents/pulsar/` must exist already. Where GitHub has branch protection, `pulsar doctor` fails until a new collection branch has it, and says how.
+- `target`: the collection branch its pull requests merge into, `agents/pulsar/main` when left out. A release line gets its own, such as `agents/pulsar/release-1.1`: the runner makes it. A target outside `agents/pulsar/` must exist already.
 
 Ready-made ones are in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/constellations/`.
 

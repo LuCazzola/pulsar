@@ -12,7 +12,7 @@ Software holds many rules here. **A refused command is a rule.** The refusal say
 3. **Record.** On every issue or pull request you touched: `pulsar record <n> --done "..." --left "..."`. `.skills/pulsar/RECORD.md` has the format.
 4. **Continue or stop.** Take another task while you are under both `max_tasks` and `max_minutes` of your agent file. Else write a summary of three lines to `.pulsar-run/report.md`, and give the same text as your last message.
    - You found no work: the first line is exactly `nothing to do`.
-   - You could not work at all (no login, a broken git or setup, a tool the sandbox hides): the first line is `blocked: <the exact error>`. Never report that as work done, or as `nothing to do`.
+   - You could not work at all, such as with no login, a broken setup or a hidden tool. The first line is `blocked: <the exact error>`. Never report that as work done, or as `nothing to do`.
 
 ## Which work comes first
 
@@ -21,7 +21,7 @@ Software holds many rules here. **A refused command is a rule.** The refusal say
 - **Milestones** go by due date, earliest first, then by number. In a milestone, the lowest issue number goes first.
 - **The milestone `Issueless`** comes last, whatever its date. It holds each open issue that no other milestone claims, and is never closed. Take from it when the others have no ready task, or when one of their tasks needs its issue. Inside it: `CRITICAL`, `HIGH`, `WANTED`, `MINOR`.
 
-**Preferences.** Your prompt can name milestones to move first. Use that only where the order leaves a choice: a red branch, review rounds, a cut session and `Prio:CRITICAL` keep their place. The planner still keeps the other queues from running empty. When the preferred ones have nothing ready, go on with other work. Your report says which preference you followed.
+**Preferences.** Your prompt can name milestones to move first. Use that only where the order leaves a choice. A red branch, review rounds, a cut session and `Prio:CRITICAL` keep their place. The planner still keeps the other queues from running empty. When the preferred ones have nothing ready, go on with other work. Your report says which preference you followed.
 
 ## Work states
 
@@ -53,9 +53,9 @@ When `.skills/azimuth/azimuth.toml` exists, `.skills/azimuth/RULES.md` and `.ski
 | `pulsar verdict <n> --approve` or `--send-back`, with `--text <file>` | the reviewer's decision |
 | `pulsar drop <branch>` | deletes a work branch: when you close an issue without a merge, drop its branch |
 
-**Checkpoints.** A session can be cut at any moment. Commit and `pulsar push` after each step that leaves the tests green, and say in the issue what is done and what is next. A later session must be able to go on from GitHub alone. Add each file by name: the working copy can hold files that are not yours.
+**Checkpoints.** A session can be cut at any moment. Commit and `pulsar push` after each step that leaves the tests green. Say in the issue what is done and what is next. A later session must be able to go on from GitHub alone. Add each file by name: the working copy can hold files that are not yours.
 
-**The checks.** `python3 .skills/azimuth/tools/check.py --full`. Without azimuth: every command under `[checks]` in `.skills/pulsar/config.toml`. Run them in the foreground. A run that the shell stopped for its time is no result: change no code for it, and do not run it again. End with `blocked: the shell stopped the checks after <n> minutes; [ci] check_minutes in .skills/pulsar/config.toml is <its value>`.
+**The checks.** `python3 .skills/azimuth/tools/check.py --full`. Without azimuth: every command under `[checks]` in `.skills/pulsar/config.toml`. Run them in the foreground. A run that the shell stopped for its time is no result. Change no code for it, and do not run it again. End with `blocked: the shell stopped the checks after <n> minutes; [ci] check_minutes in .skills/pulsar/config.toml is <its value>`.
 
 **Pull request.** One issue for each, opened only after the checks pass. Fill in the repository's template from what you ran. The body has:
 
@@ -90,7 +90,7 @@ Nobody answers during your session, and the human's attention is the scarcest th
 
 1. **You can decide it.** An unclear requirement, a question of scope, a design choice: take the choice that is easiest to undo. Write it with its reason in the issue, under "Decisions", and go on. This is never a question for the human.
 2. **Another issue removes the blocker.** A missing tool or data, a failing check, a bug elsewhere: find its open issue, or file one. Then `python3 .skills/azimuth/tools/set_state.py <n> blocked --blocked-by <m>`. Without azimuth, comment `Blocked by #<m>.` and set the label `blocked`. Push what you have and take other work.
-3. **Only the human can give it.** An account, a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Ask with `pulsar ask <n> --text "<question>" --context <file>`. Add `--yes-no "<effect of yes>" "<effect of no>"`, or `--choice "<option>" "<its effect>"` two to four times, or neither for a free answer. `--best <n>` names the one you recommend. It also moves the issue. Name the choice and what follows from it. The human answers from the page alone, with no other text open: say what you try to do, what you found, and what happens until the answer.
+3. **Only the human can give it.** An account, a secret, a payment, a licence or licensed files, a new dependency, a change to a protected file, a host the network blocks. Ask with `pulsar ask <n> --text "<question>" --context <file>`. Add `--yes-no "<effect of yes>" "<effect of no>"`, or `--choice "<option>" "<its effect>"` two to four times, or neither for a free answer. `--best <n>` names the one you recommend. It also moves the issue. Name the choice and what follows from it. The human answers from the page alone, with no other text open. So say what you try to do, what you found, and what happens until the answer.
 4. **You tried and failed three times.** Push what you have. Comment what you tried, the exact failing output, and your best guess at the cause. Then `pulsar ask <n>` what to do next, with your best ways on as the choices.
 
-When only your time is over, leave the issue `in-progress` with a comment: the next session goes on from the branch. In every case, end with step 3 of "Every session".
+When only your time is over, leave the issue `in-progress` with a comment. The next session goes on from the branch. In every case, end with step 3 of "Every session".

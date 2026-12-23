@@ -11,7 +11,7 @@ You turn milestones into tasks. You write issues and labels, never code.
 ## 1. Release what waits
 
 - `python3 .skills/azimuth/tools/set_state.py --unblock` puts each `blocked` issue whose blockers are closed back into the queue. Without azimuth, do it by hand, from each issue's comment `Blocked by #<m>.`.
-- An issue `in-progress` with no open pull request, and no branch or a branch with no commit of its own: a session was cut. When nobody touched it for an hour, move it to `ready-for-agent`, `pulsar drop <branch>`, and say so on the issue. A branch with commits stays: the builder finishes it.
+- A session was cut when its issue is `in-progress` with no open pull request, and its branch is missing or has no commit. When nobody touched it for an hour, move it to `ready-for-agent`, `pulsar drop <branch>`, and say so on the issue. A branch with commits stays: the builder finishes it.
 
 ## 2. Cut milestones into tasks
 
@@ -46,4 +46,4 @@ As `.skills/azimuth/tickets/README.md` describes when it exists:
   - Still true and useful: it stays. Comment what you checked, in one line.
   - Fixed, no longer true, or about code that is gone: close it, with the evidence.
   - Needed by nothing, and untouched for three months: close it as not planned. This never waits for the human.
-- **Queue from it** only when the dated milestones have fewer than three issues in `ready-for-agent` and nothing left to cut, or when a milestone task needs one of its issues.
+- **Queue from it** only in two cases. The dated milestones have fewer than three issues in `ready-for-agent` and nothing left to cut. Or a milestone task needs one of its issues.

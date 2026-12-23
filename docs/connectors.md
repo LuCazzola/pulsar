@@ -40,7 +40,7 @@ Make a subclass of `Timer`. Schedules stay in the form that the files use today,
 3. Run `python3 tests/test_connectors.py`. `test_rule_sandbox`, `test_rule_network`, `test_rule_guards` and `test_rule_subscription` hold the four guarantees. A connector that ships with no such class fails the tests.
 4. Run a real session: `pulsar verify` in a repository, then one pass. Only after that, say that pulsar supports it.
 
-`tests/fake_agent.py` is a whole connector for an agent that does not exist. The tests copy it into the folder, and it runs a planner, a builder and a reviewer with no Claude Code on the computer.
+`tests/fake_agent.py` is a whole connector for an agent that does not exist. The tests copy it into the folder. It runs a planner, a builder and a reviewer with no Claude Code on the computer.
 
 ## What works with Claude Code only
 
@@ -52,5 +52,4 @@ A second coding agent runs constellations today. These parts still need work for
 | The plugin's own hooks | `hooks/hooks.json` | No question before `pulsar setup apply` in a session, no note about an old runner. |
 | The repository's guard, in the format of Claude Code's hooks | `templates/pulsar/hooks/guard.py` | It holds the roles, so an agent of another kind needs a way to call it. `repository_guard` must check that it is there. |
 | The settings that load that guard | `templates/claude/settings.json` | As above. |
-| The section for the model | `CLAUDE.md` in the repository | The rules reach an agent through its prompt too. |
 | `pulsar setup` | `scripts/setup.py` writes those files and asks for the default agent's login | Set the repository up with Claude Code, then `pulsar set <constellation>.<agent>.harness`. |

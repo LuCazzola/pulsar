@@ -16,7 +16,7 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
 - A goal in free words goes in `--goal`.
 
 1. `pulsar list` must show the constellation. Otherwise run `pulsar sync .`. If it still is not there, its file is not on the default branch yet.
-2. Tell the user that the run uses the same plan as their own sessions, so their own work may meet the limit. When the limit is spent, the run tries again after 5, 10, then every 15 minutes, and goes on where it stopped.
+2. Tell the user that the run uses the plan of their own sessions, so those may meet the limit. When the limit is spent, the run tries again after 5, 10, then every 15 minutes, and goes on where it stopped.
 3. Start it detached, from the repository's folder, so it outlives this session:
 
    ```bash
