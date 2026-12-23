@@ -650,7 +650,7 @@ class Troubles(Case):
 
     def test_what_stopped_is_shown_with_its_reason(self):
         page, github = self.signed(GitHub(me__app=state(troubles=[{"text": "nightly did not start: could not fetch", "since": stamp(125)}])))
-        page.says("Something does not run")
+        page.says("Something needs a look")
         page.says("nightly did not start: could not fetch. First seen 2 hours ago.")
         page.says("One thing needs you")
         github.change(asks=[])
@@ -659,7 +659,7 @@ class Troubles(Case):
         self.assertNotIn("You are done.", page.text())
         self.assertTrue(page.js("!!document.querySelector('.note[role=alert]')"))
         github.change(troubles=[])
-        page.wait("!document.body.innerText.includes('Something does not run')")
+        page.wait("!document.body.innerText.includes('Something needs a look')")
         page.says("Nothing needs you")
         page.says("You are done.")
 

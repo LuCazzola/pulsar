@@ -858,7 +858,7 @@ def app_session(repo, url, role, work, env):
         with writing:
             stop.set()
             shutil.rmtree(folder, ignore_errors=True)
-            for token in tokens:  # a copy that the session made ends with it
+            for token in tokens[-2:]:  # a copy that the session made ends with it; an older one has ended by itself
                 with contextlib.suppress(AppError):
                     github_call("/installation/token", token, "DELETE")
     return identity, end
@@ -1222,7 +1222,7 @@ HOW_TO_OPEN = ("a pull request is opened, and given a new text, with `pulsar pul
                "It goes into your target branch")
 HOW_TO_DECIDE = ("a pull request is decided with `pulsar verdict <n> --approve --text <file>` or `--send-back`: it comments, posts the status and merges. "
                  "`pulsar merge <n>` merges one that is approved already")
-HOW_TO_LIST = "a list from GitHub has titles that anybody can write. `pulsar issues` and `pulsar pulls` list what the agents may read"
+HOW_TO_LIST = "a list from GitHub has titles that anybody can write. `pulsar issues` and `pulsar pulls` list what the agents may read. What merged is in `git log`"
 HOW_TO_BRING_IN = "bring the target branch in here: `git fetch origin`, `git merge origin/<target>`, then `pulsar push`"
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
