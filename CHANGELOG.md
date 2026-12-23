@@ -22,17 +22,36 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `.skills/pulsar/SHOW.md` is yours: it says which results deserve a picture, and which command makes it. It is optional. Pulsar never changes it.
 - `pulsar stop <constellation>` ends a run after its present session.
 - `pulsar available` tells what is installed and configured on this computer: coding agents, their models and accounts, the timer. What is not ready is named with the one step that repairs it. `--json` is for the control page.
+- One command installs all: `install.sh` gets the runner and starts `pulsar setup`. It needs no plugin.
+  - In a terminal, the setup shows the command for a missing package or login, and runs it after your yes.
+  - `pulsar app` makes the agents' app from GitHub's manifest: two buttons, and no key to copy. `--by-hand` is the old way.
+  - The setup waits for your merge and goes on by itself. Then it offers the control page.
+- Several repositories of one person share one page and one `pulsar-state`.
+- One computer serves the page of a repository. A second one is refused and names the first. `pulsar page --take-over` moves it.
+- The page says what does not run, and why.
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
 - An agent starts only when its coding agent holds four rules: sandbox, list of hosts, guards, subscription. The refusal names the missing one.
 - [docs/connectors.md](docs/connectors.md): how to connect another coding agent or timer.
-- The control page, `web/`: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. Look at it with `?demo`. `docs/control-page.md` says how to host it and how to sign in.
+- The control page, `web/`: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. Look at it with `?demo`. `docs/control-page.md` says how to sign in.
+  - Everybody uses one page, <https://lucazzola-pulsar.github.io>. You host nothing, and need only a GitHub account.
   - It is plain files for any static host. It speaks with GitHub only, with a token for the state repository alone.
   - A question comes with its context and the effect of each choice. You select, then confirm. A setting has 5 seconds for an Undo.
   - The report shows each task of the last day, with a clip, pictures or a chart when that helps. You can ask about each one.
   - Models, efforts, methods and coding agents come from your computer. The page names none.
 
+**Fixed**
+
+- No stop is silent. A sync that fails, a crash, and a run that ended with the computer are recorded, shown on the page, and sent as a notice.
+- A fault of one repository no longer stops the page for the others. When GitHub does not answer, the page keeps what it knew and says so. An outage of half an hour sends a notice.
+- A request reaches a computer that slept: the runner reads all pushes of the last day, and waits 24 hours for the name of a sender.
+- After sleep, a session gets a new GitHub token in seconds. Before, it took up to 45 minutes.
+- Two faults of GitHub do not end an interview any more. An answer whose planner did not start is kept.
+- Two repositories with one name and two owners work side by side. The second is `<owner>-<name>` here. An install from before keeps its name.
+- A guard that breaks, or that is gone, stops the call. Claude Code lets a call pass when a hook ends with another code than 2.
+
 **Changed**
 
+- A new setup gives `morning-report` no timer: the page's report costs nothing. An install that has the timer keeps it. `pulsar page` tells it once.
 - `pulsar milestone` wants two more lines: `Short:`, a name of 6 words at most, and `Plain:`, one sentence. They stand on top of the description on GitHub. A milestone from before gets them from its title and first sentence.
 - `pulsar record --ask` is gone, and `set_state.py <n> ready-for-human` is refused in a session: `pulsar ask` does both.
 - With the control page set up, the old page and its sheet get no more data.
@@ -44,7 +63,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **The update needs**
 
-- `pulsar install`.
+- `pulsar install` **on each computer** that runs the agents. A computer with the old runner stops at its next start after another one merged the update.
 - The new `.skills/pulsar/hooks/guard.py`, which `/pulsar:init` offers.
 - The new `PROTOCOL.md`, `RECORD.md`, `WRITING.md`, `agents/planner.md` and `agents/builder.md`: they name `pulsar ask`, `pulsar show` and the line for the person. With the old ones, an agent is refused once and told the new way.
 - `pulsar page` on each computer that should serve the page. Without it, everything goes on as before.

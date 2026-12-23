@@ -18,12 +18,11 @@ The program `pulsar setup` finds, writes, checks and refuses. You supply judgeme
    - The user wants another value: write it to the file and make a new plan.
    - The user does not want one of the actions on GitHub: leave its name out of `--allow`. The setup then waits at that gate.
    - The question cannot be shown in this session: the program says so and prints the command for the user's own terminal.
-4. **The user's part.** The program prints one line for each gate: `pass`, `you` (only the user can do it), `wait`, or `FAIL`. Give the user all lines with `you` in one list, each command exactly as printed. For `identity`, see "The agents' GitHub App".
+4. **The user's part.** The program prints one line for each gate: `pass`, `you` (only the user can do it), `wait`, or `FAIL`. Give the user all lines with `you` in one list, each command exactly as printed. In their own terminal, `pulsar setup` offers to run each of them. For `identity`, see "The agents' GitHub App".
 5. **Go on.** When the user says it is done, run `pulsar setup apply`. It measures every gate again and goes on where it stopped, with no new yes. It runs the checks in real sessions, which can take longer than one Bash call: run it in the background, and report when it ends.
-6. **The merge.** The program opens the pull request. The user reads and merges it in the browser. Then run `pulsar setup apply` once more: it protects the branches, makes the timers and runs `pulsar doctor`.
-7. **The first milestone.** When all gates pass, offer `/pulsar:milestone`. Say when the first agents start. `/pulsar:restless` starts them now.
-
-Setup makes no page for the phone: a replacement comes in a later version. A page that exists goes on working.
+6. **The merge.** The program opens the pull request, prints its address and waits for the merge, for 12 hours at most. Give the user the address. After the merge, the program protects the branches, makes the timers and runs `pulsar doctor`, with no word from anybody. When it has ended before the merge, run `pulsar setup apply` again.
+7. **The control page.** When all gates pass, name `pulsar page`, for the user's own terminal. It shows the agents' work and takes answers, on a phone too. They host nothing.
+8. **The first milestone.** Offer `/pulsar:milestone`. Say when the first agents start. `/pulsar:restless` starts them now.
 
 ## When a gate does not pass
 
@@ -37,11 +36,11 @@ Setup makes no page for the phone: a replacement comes in a later version. A pag
 
 ## The agents' GitHub App
 
-The agents act as `<app>[bot]`, so GitHub itself refuses a builder that approves its own work. Run `pulsar app` and show its output as it is, in a code block. Tell the user before it:
+The agents act as `<app>[bot]`, so GitHub itself refuses a builder that approves its own work. The setup makes the app itself when this computer has a browser: the user presses "Create", then "Install". Else the user runs `pulsar app` in their own terminal: it takes one address out and one back.
 
-- The steps happen in two places: GitHub in the browser, then their own terminal on this computer. The key never passes through this chat. Never ask for it, or for a path to it.
-- They delete the downloaded key after the save: pulsar uses only its own copy.
+- Neither a key nor an address with `code=` passes through this chat. Never ask for one.
 - Nothing else is needed on GitHub: no webhook and no client secret.
+- `pulsar app --by-hand` prints the long way, for the browser alone.
 
 A user who wants no app answers `{"identity": "tokens"}`, and `pulsar tokens` shows the steps for two personal tokens. With them only the guard, not GitHub, keeps a builder from its own approval.
 
@@ -59,11 +58,11 @@ For a repository where pulsar is already installed. Nothing is replaced without 
 3. **Rules.** `RULES.md` is compared row by row, and the rows under "Project rules" are the user's. For each row marked `update`, `new` or `changed`, show the installed row and the template's row together and replace or add it only on a yes. A row marked `taken` is a new rule of pulsar whose number the user gave to a rule of their own: on a yes, move the user's rule to the next free number, change every mention of its old number in the repository, and add pulsar's row under its own number.
 4. **Configuration.** Add each key that `config.toml` lacks, with the template's comment and default. Every new key is off or neutral by default; name the ones that change what the agents do and ask for each: `[trust]` (whose issues and answers the agents take; the user and the agents always count), `[merge]` (which pull requests the owner merges), `[budget]`, `[notify]`, `[ci]` (run `pulsar verify`, and write the total it prints as `check_minutes`; `runs_checks = true` when the CI on GitHub runs the same full checks). `[review] scope` is the exception, and is always a question: a repository set up before it behaves as `all`, and `agents` is the recommended answer. With `agents`, copy `templates/github/workflows/pulsar-owner.yml` to `.github/workflows/` in the same update.
 5. **Shared files.** For `merge` on `.claude/settings.json`, add or correct the hooks the report lists and keep every other entry. For the section in `CLAUDE.md`, replace only that section.
-6. **The runner.** Run `"${CLAUDE_PLUGIN_ROOT}/bin/pulsar" install`. It replaces the installed runner; when `pulsar doctor` (item 9) said the installed copy differs from the plugin's and the user patched it by hand, say that the patch is lost and ask first.
+6. **The runner.** On each computer that runs this repository's agents: tell the user so, because one with the old runner stops after the merge. Here, run `"${CLAUDE_PLUGIN_ROOT}/bin/pulsar" install`. It replaces the installed runner; when `pulsar doctor` (item 9) said the installed copy differs from the plugin's and the user patched it by hand, say that the patch is lost and ask first.
 7. **Branches.** When the installed files still say `claude/`, the agents' branches move to `agents/pulsar/`, and their pull requests merge into `agents/pulsar/main` and no longer into the default branch. Say so, and say what the user does from now on: approve the one pull request from `agents/pulsar/main` when they want the default branch up to date. A constellation file that names `target` keeps it; offer to drop the line when it names the default branch. Open pull requests from `claude/` branches stay valid: the reviewer finishes them into the default branch or closes them. Do this step after a pause, and resume after the merge.
 8. **Identity and GitHub.** Run `pulsar account`, and ask which account the agents use when others are logged in on this machine; `pulsar account <folder>` changes it. When the agents have no app, offer it once, with the reason (see "The agents' GitHub App"); a user who keeps personal tokens needs a token for the reviewer alone (`pulsar doctor` shows it). With an app and `[identity] github_app` empty, write it, and protect each collection branch after a yes to the exact change: `pulsar doctor` prints the command when the source of `pulsar/review` is wrong, and "Branch protection" below has the body. Create the milestone `Issueless` when it is missing, with the description that `scripts/setup.py` holds. With azimuth installed, create no state label: its own update does that. Without it, create the label of each state added since (`blocked`).
 9. **Check.** Run `pulsar doctor . --plugin "${CLAUDE_PLUGIN_ROOT}/bin/pulsar"`, then `pulsar verify --login`, and `pulsar verify` when the checks, the setup or `[sandbox]` changed. Report each line that says FAIL with its fix, and fix what the user accepts. `pulsar doctor` reads `.skills/pulsar/` from the default branch on GitHub: a line about a change that is only in this update's pull request (such as `[identity] github_app`) fails until that pull request merges. Say so, and name those lines apart from the real faults. Do not call the update done while a line fails without the user's word that it may.
-10. **The page.** When `[report] sheet` is set, build the page again from `templates/artifact/index.html` with the same placeholders and publish it to the same artifact, then `pulsar publish`. Open it and look at it.
+10. **The page.** Name `pulsar page` when this repository is not on the control page yet. A repository on it needs no old page. When it stays on the old one and `[report] sheet` is set, build the page again from `templates/artifact/index.html` with the same placeholders and publish it to the same artifact, then `pulsar publish`. Open it and look at it.
 11. **Finish.** Run `compare.py --stamp`. Commit on a branch, open a pull request, and after it merges run the `sync` skill. A restless run that is going reloads the new runner by itself at its next run. Report what was replaced, what was kept and what is left open.
 
 ### Branch protection

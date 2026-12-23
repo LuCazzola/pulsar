@@ -11,7 +11,7 @@ const app = {
   phase: 'load', trouble: '', client: null, repos: [], repo: '', state: null, etag: null, waiting: [], done: '', said: '',
   demo: params.has('demo'),
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so the token stays in memory there.
-  shared: location.pathname.replace(/[^/]*$/, '') !== '/' || location.hostname.endsWith('.github.io'),
+  shared: location.pathname.replace(/[^/]*$/, '') !== '/' || location.hostname.endsWith('.github.io') && document.documentElement.dataset.own !== location.hostname,
   keep: false, looked: 0, width: 320, route: {tab: 'now', rest: []},
   ui: {cur: 0, write: null, pick: null, text: {}, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null},
 };
@@ -41,7 +41,7 @@ function paint() {
   const n = view ? views.needs(view).length : 0;
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
-    h('main', {class: 'in'}, view && views.notes(app, act),
+    h('main', {class: 'in'}, view && views.stopped(view), view && views.notes(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : app.phase === 'sign' ? views.sign(app, act) : views.wait(app, act),
       views.foot(app, act)),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)));

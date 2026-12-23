@@ -13,8 +13,13 @@ refused as GitHub does when its `sha` is not the pull request's head.
 The private state repository of the control page is acme/pulsar-state: the bare git repository
 <folder>/state.git, with GitHub's answer about it in <folder>/state.json. `POST /user/repos`
 makes both. A file written with the Contents API is one commit, and one entry in the
-repository's activity (<folder>/activity.json) that names the login of the token. The agents'
+repository's activity (<folder>/activity.json) that names the login of the token. It is given in
+pages, with the next one in the Link header, as GitHub does. The agents'
 tokens (`ghs-read-*`, `ghs-write-*`) name one repository, acme/demo, so they get 404 here.
+
+`POST /app-manifests/<code>/conversions` gives the app's key (<folder>/app.pem) once for the code in
+<folder>/code. <folder>/org.json is an organization: {"login", "repos": {name: {...}}}; a repository made in
+it needs its bare git repository in <folder>/<name>.git.
 """
 import base64
 import hashlib
@@ -90,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, code, data):
+    def answer(self, code, data, link=""):
         body = data if isinstance(data, bytes) else json.dumps(data).encode()
         tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
         if code == 200 and self.headers.get("If-None-Match") == tag:
@@ -99,10 +104,40 @@ class Handler(BaseHTTPRequestHandler):
             return self.end_headers()
         self.send_response(code)
         self.send_header("ETag", tag)
+        if link:
+            self.send_header("Link", link)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def org(self, path, data):
+        """An organization's answers; None for another path."""
+        file = FOLDER / "org.json"
+        org = json.loads(file.read_text()) if file.exists() else {"login": "", "repos": {}}
+        name, repos = org["login"], org["repos"]
+        if path.startswith("/user/memberships/orgs/"):
+            return (200, {"role": org.get("role", "admin"), "state": "active"}) if name and path.endswith(f"/{name}") else (404, {"message": "Not Found"})
+        if path.startswith("/users/") and "%5B" not in path:
+            who = path.removeprefix("/users/")
+            return (200, {"login": who, "type": "Organization"}) if name and who == name else (200, {"login": who, "type": "User"}) if who == "acme" else (404, {"message": "Not Found"})
+        if name and path == f"/orgs/{name}/repos":
+            if self.command == "POST":
+                subprocess.run(["git", "init", "-q", "--bare", str(FOLDER / f"{data['name']}.git")], check=True)
+                repos[data["name"]] = {"name": data["name"], "full_name": f"{name}/{data['name']}", "private": data["private"], "has_pages": False}
+                file.write_text(json.dumps(org))
+                return 201, repos[data["name"]]
+            return 200, list(repos.values())
+        found = re.fullmatch(r"/repos/([^/]+)/([^/]+)(/pages)?", path)
+        if name and found and found.group(1) == name:
+            repo = repos.get(found.group(2))
+            if not repo or found.group(3) and not repo["has_pages"] and self.command == "GET":
+                return 404, {"message": "Not Found"}
+            if found.group(3) and self.command == "POST":
+                repo["has_pages"] = data
+                file.write_text(json.dumps(org))
+            return 200, repo
+        return None
 
     def state_repo(self, path, data, auth):
         """The state repository's answers; None for another path."""
@@ -122,8 +157,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == f"{STATE_REPO}/git/ref/heads/main":
             return (200, {"ref": "refs/heads/main", "object": {"sha": state_head()}}) if state_head() else (409, {"message": "Git Repository is empty."})
         if path == f"{STATE_REPO}/activity":
-            log = FOLDER / "activity.json"
-            return 200, json.loads(log.read_text()) if log.exists() else []
+            log, start = FOLDER / "activity.json", int((re.search(r"[?&]after=(\d+)", self.path) or [0, 0])[1])
+            entries = json.loads(log.read_text()) if log.exists() else []
+            more = f'<https://api.github.com/repositories/9/x>; rel="prev", <https://api.github.com{path}?per_page=100&after={start + 100}>; rel="next"'
+            return 200, entries[start:start + 100], more if len(entries) > start + 100 else ""
         if path == f"{STATE_REPO}/git/trees/main":
             return 200, {"tree": [{"path": p} for p in git("ls-tree", "-r", "--name-only", "refs/heads/main").splitlines()]}
         if path.startswith(f"{STATE_REPO}/contents/") and self.command == "GET":  # as the page asks for it: the file itself
@@ -144,7 +181,15 @@ class Handler(BaseHTTPRequestHandler):
         store = FOLDER / "data.json"
         known = json.loads(store.read_text()) if store.exists() else {}
         plain, _, query = path.partition("?")
-        found = self.state_repo(plain, data, auth)
+        code = re.fullmatch(r"/app-manifests/([\w-]+)/conversions", plain)
+        if code and self.command == "POST":
+            file = FOLDER / "code"
+            if not file.exists() or file.read_text() != code.group(1):
+                return self.answer(404, {"message": "Not Found"})
+            file.unlink()
+            return self.answer(201, {"id": 6001, "slug": SLUG, "client_id": (FOLDER / "client").read_text().strip(), "client_secret": "not-kept",
+                                     "webhook_secret": None, "pem": (FOLDER / "app.pem").read_text()})
+        found = self.org(plain, data) or self.state_repo(plain, data, auth)
         if found:
             return self.answer(*found)
         key = next((k for k in (f"{self.command} {plain}", plain if self.command == "GET" else "") if k in known), None)

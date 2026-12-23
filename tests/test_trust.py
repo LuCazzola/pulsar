@@ -1,6 +1,7 @@
 """Tests who is trusted, whose a pull request is, and the guard of a session, against
 tests/fake_github.py. Run: python3 tests/test_trust.py"""
 import ast
+import hashlib
 import json
 import os
 import subprocess
@@ -297,6 +298,10 @@ class Target(Fake):
                          ["agents/pulsar/main", "agents/pulsar/two", "agents/pulsar/two", "agents/pulsar/main", ""])
 
 
+def rehash(index):
+    return index[:-20] + hashlib.sha1(index[:-20]).digest()
+
+
 class Outside(Fake):
     """The runner acts as the owner, outside the sandbox. Nothing that a session wrote may start a
     program there, or lead it to a file from somewhere else."""
@@ -381,6 +386,41 @@ class Outside(Fake):
         guard.git(str(self.work / ".pulsar-run/x"), "status")  # plain git starts the trap here
         self.assertFalse(self.ran.exists(), self.ran.exists() and self.ran.read_text())
 
+    def test_a_change_in_the_same_moment_is_seen(self):
+        """Git trusts size and time of a file that is older than its list, and the runner asks with a copy of the list."""
+        repo = self.work / "same"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        (repo / "a").write_text("one")
+        os.utime(repo / "a", (1_000_000_000, 1_000_000_000))
+        git(repo, "add", "a")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        times = (repo / "a").stat()
+        index = (repo / ".git/index").read_bytes()
+        (repo / "a").write_text("two")
+        os.utime(repo / "a", ns=(times.st_atime_ns, times.st_mtime_ns))
+        # The list as git writes it when both writes fall in one tick of the clock.
+        new = (repo / "a").stat()
+        at = index.index(b"DIRC") + 12
+        ctime = new.st_ctime_ns
+        (repo / ".git/index").write_bytes(rehash(index[:at] + (ctime // 10**9).to_bytes(4, "big") + (ctime % 10**9).to_bytes(4, "big") + index[at + 8:]))
+        self.assertEqual(self.pulsar.session_git(repo, "status", "--porcelain").stdout, " M a\n")
+
+    def test_the_hook_of_the_repository_fails_closed_for_an_agent(self):
+        folder = self.run_dir / "project"
+        (folder / ".skills/pulsar/hooks").mkdir(parents=True)
+        entry = json.loads((ROOT / "templates/claude/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+        def code(guard, can):
+            script = folder / ".skills/pulsar/hooks/guard.py"
+            script.unlink(missing_ok=True)
+            if guard is not None:
+                script.write_text(guard)
+            env = {k: v for k, v in self.env.items() if k != "PULSAR_CAN"} | ({"PULSAR_CAN": can} if can else {}) | {"CLAUDE_PROJECT_DIR": str(folder)}
+            return subprocess.run(["sh", "-c", entry["command"]], env=env, capture_output=True).returncode
+        for guard in ("raise SystemExit(1)", "1 / 0", "not python", None, "import sys; sys.exit(2)"):
+            self.assertEqual(code(guard, "code"), 2, guard)
+        self.assertEqual((code("pass", "code"), code("pass", ""), code("1 / 0", ""), code("import sys; sys.exit(2)", "")), (0, 0, 1, 2))
+
     def test_a_second_working_tree_is_read_too(self):
         tree = self.work / ".pulsar-run/before"
         git(self.work, "worktree", "add", "-q", "-b", "before", str(tree))
@@ -398,7 +438,7 @@ class Outside(Fake):
     # `app_session` does so before the session starts, with the configuration that the runner put there.
     PLAIN_GIT = {"session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
-                 "cmd_available", "read_github", "prepare", "fetch",
+                 "cmd_available", "read_github", "prepare", "fetch", "owner_of",
                  "straight", "git",  # the desk's own clone and its trays
                  "own_git"}  # in the session itself, inside its sandbox
     GIT_TRY = {"follow_default", "open_collection_pulls", "as_left", "waiting_settings", "at"}  # in the runner's own clone

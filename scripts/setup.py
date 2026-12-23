@@ -3,7 +3,7 @@
 `bin/pulsar` loads this file for `pulsar setup`. It stays in the plugin, beside the templates it
 installs: a scheduled run never needs it.
 
-  pulsar setup                         in a terminal: show the plan, ask for one yes, do it
+  pulsar setup                         in a terminal: show the plan, ask for one yes, do it to the end
   pulsar setup facts                   what the repository and this computer say, as JSON; changes nothing
   pulsar setup plan [--answers FILE]   check the answers, print the exact changes and the plan's number
   pulsar setup apply --plan N --allow labels,push,pr,protect
@@ -46,6 +46,8 @@ _spec = importlib.util.spec_from_file_location("pulsar_compare", PLUGIN / "scrip
 compare = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(compare)
 
+WAIT_SECONDS = float(os.environ.get("PULSAR_SETUP_WAIT") or 12 * 3600)  # for the merge
+LOOK_SECONDS = float(os.environ.get("PULSAR_SETUP_LOOK") or 30)
 ACTIONS = ("labels", "push", "pr", "protect")  # what reaches GitHub: each needs its name in --allow
 ASKED_SECONDS = 3600  # how long a question shown by the plugin's hook counts for its plan
 ISSUELESS = ("Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; "
@@ -79,6 +81,18 @@ def run(*args, cwd=None):
     return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
 
 
+def offer(command, why):
+    """Run a command that only the person may run: shown first, after a yes, in their own terminal, where
+    it can ask for a password or a code. False when nobody is there or the answer is no."""
+    if not P.at_terminal() or not command:
+        return False
+    shown = command[-1] if command[:2] == ["bash", "-c"] else shlex.join(map(str, command))
+    print(f"\n{why}:\n\n{shown}\n", flush=True)
+    if input("Run it now? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+        return False
+    return subprocess.run([str(c) for c in command]).returncode == 0
+
+
 def last_line(result):
     return ((result.stderr.strip() or result.stdout.strip()).splitlines() or ["no answer"])[-1][:200]
 
@@ -99,6 +113,20 @@ def write(path, text):
 
 
 # --- this computer ---
+
+def packages_command():
+    missing = [PACKAGES[t] for t in ("git", "gh", *the_agent().sandbox_tools, "openssl") if not shutil.which(t) and t in PACKAGES]
+    return ["sudo", "apt", "install", "-y", *missing] if missing and shutil.which("apt") else []
+
+
+def prepare():
+    """In a terminal, before the plan: the tools and the GitHub login without which there is no plan."""
+    if not P.at_terminal():
+        return
+    offer(packages_command(), "This computer lacks some packages")
+    if shutil.which("gh") and run("gh", "auth", "status", "-h", "github.com").returncode != 0:
+        offer(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "workflow"], "Log in to GitHub")
+
 
 def calendar_problem(schedule):
     try:
@@ -435,7 +463,8 @@ class Setup:
             "trust": {"people": people},
             "ci": {"runs_checks": False},
             "timezone": time_zone(),
-            "schedules": constellations(),
+            # The control page shows a report that no model writes: the reporter's daily session is there, by hand.
+            "schedules": {**constellations(), "morning-report": ""},
             "method": "lion",
             "account": account,
             "identity": "app",
@@ -577,6 +606,8 @@ class Setup:
         say(f"- install the runner {P.VERSION} in {P.INSTALLED}")
         say(f"- run the checks once in the sandbox, on your {the_agent().name} plan; then make {len(starts)} timers")
         say("- let the timers run while you are logged out (linger)")
+        if the_agent().skill_commands() and not P.plugin_copies():
+            say(f"- add pulsar's skills to {the_agent().name}")
         say("\nNothing changes in the repository: it has pulsar already" if self.installed()
             else f"\nIn the repository, on the new branch `{BRANCH}`")
         if not self.installed():
@@ -603,9 +634,9 @@ class Setup:
         if notes:
             say("\nRead this\n" + "\n".join(f"- {n}" for n in notes))
         say("\nYour part after the yes")
-        say("- " + ("make the GitHub App in the browser: `pulsar app` shows the steps" if a["identity"] == "app" else
+        say("- " + ("the agents' GitHub App: press \"Create\", then \"Install\", on GitHub" if a["identity"] == "app" else
                     "save two tokens: `pulsar tokens` shows the steps"))
-        say("- merge the pull request in the browser")
+        say("- merge the pull request in the browser. The setup waits for it and goes on by itself")
         say(f"\nTo start: pulsar setup apply --plan {number} --allow {','.join(ACTIONS)}")
         return "\n".join(out)
 
@@ -953,6 +984,28 @@ def gate_tools(s):
     return ", ".join(tools)
 
 
+def do_tools(s):
+    offer(packages_command(), "This computer lacks some packages")
+    if not shutil.which(the_agent().program):
+        offer(the_agent().install_command(), f"{the_agent().name} is not installed")
+        there = Path.home() / ".local/bin"  # where an installer puts a program, and this process does not look yet
+        if (there / the_agent().program).exists() and str(there) not in os.environ.get("PATH", "").split(os.pathsep):
+            os.environ["PATH"] = f"{there}{os.pathsep}{os.environ.get('PATH', '')}"
+    for hidden in [] if s.installed() else hidden_tools(s.record["answers"]):
+        offer(["sudo", "install", "-m", "755", str(Path(hidden).expanduser().resolve()), "/usr/local/bin/"], f"The sandbox hides {hidden}, which a check needs")
+
+
+def do_github(_s):
+    scopes = P.gh_scopes()
+    if scopes is not None and "workflow" not in scopes:
+        offer(["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"], "Your GitHub login cannot push a workflow file")
+
+
+def do_sandbox(_s):
+    if shutil.which("apt") and Path("/etc/apparmor.d").is_dir():
+        offer(["bash", "-c", APPARMOR], "Ubuntu keeps bubblewrap from making a sandbox. This allows it for bubblewrap alone")
+
+
 def gate_github(s):
     try:
         about = s.api() or {}
@@ -1024,6 +1077,9 @@ def gate_account(s):
 def do_account(s):
     if not s.record.get("ready"):
         P.set_account(s.repo, Path(s.record["answers"]["account"]).expanduser())
+    folder = P.account_dir(s.repo)
+    if not the_agent().logged_in(folder):
+        offer(the_agent().login_command(folder), f"No login in {folder}")
 
 
 def gate_linger(_s):
@@ -1190,6 +1246,13 @@ def gate_identity(s):
     return "two personal tokens"
 
 
+def do_identity(s):
+    if s.record["answers"]["identity"] == "app" and P.app_by_program():
+        P.make_app(s.repo, s.url)
+    if P.has_app(s.repo) and not s.installed():
+        do_files(s)  # config.toml names the app
+
+
 def proof_of(s, config):
     """What a passed `pulsar verify` is a proof of: the checks, the setup, the sandbox, and who the agents are."""
     sandbox = {k: v for k, v in config.get("sandbox", {}).items() if k != "verified"}
@@ -1329,7 +1392,8 @@ def do_pr(s):
         "Pulsar's files, made by `pulsar setup`.\n\n"
         "- The agents start only after you merge this.\n"
         "- `.skills/pulsar/config.toml` holds the settings. Change them here before you merge, or later in a pull request.\n"
-        "- After the merge, run `pulsar setup apply`: it protects the branches and makes the timers.")})
+        "- After the merge, the setup goes on by itself: it protects the branches and makes the timers. "
+        "When it does not run any more, run `pulsar setup apply`.")})
 
 
 def gate_merged(s):
@@ -1337,6 +1401,27 @@ def gate_merged(s):
         pull = setup_pull(s)
         raise Stop(f"merge the pull request: {(pull or {}).get('html_url') or 'the one from ' + BRANCH}. Then run: pulsar setup apply", "you")
     return f"on {s.default()}"
+
+
+def do_merged(s):
+    """Wait for the person's merge. It asks GitHub twice a minute, for some hours, then it stops with the next command."""
+    pull = setup_pull(s) or {}
+    end = time.monotonic() + WAIT_SECONDS
+    if pull and WAIT_SECONDS:
+        print(f"wait  merge the pull request: {pull.get('html_url')}\n      The setup goes on by itself after it.", flush=True)
+        P.open_here(pull.get("html_url"))
+    while time.monotonic() < end:
+        time.sleep(min(LOOK_SECONDS, max(0, end - time.monotonic())))
+        s.base = None  # fetched again
+        try:
+            if s.installed():
+                return
+            now = s.api(f"pulls/{pull['number']}") if pull else {}
+        except (RuntimeError, OSError, SystemExit):
+            continue  # the line is down for a moment
+        if now.get("state") == "closed" and not now.get("merged_at"):
+            raise Stop(f"you closed the pull request {now.get('html_url', '')}. Open it again there, then run: pulsar setup apply", "you")
+    s.base = None
 
 
 def gate_collection(s):
@@ -1432,22 +1517,22 @@ def gate_health(s):
 
 # name, check, what makes it so, the action it needs in --allow, the gates it needs ("*": all before it)
 GATES = (
-    ("tools", gate_tools, None, "", ()),
-    ("github", gate_github, None, "", ()),
-    ("sandbox", gate_sandbox, None, "", ("tools",)),
+    ("tools", gate_tools, do_tools, "", ()),
+    ("github", gate_github, do_github, "", ()),
+    ("sandbox", gate_sandbox, do_sandbox, "", ("tools",)),
     ("runner", gate_runner, do_runner, "", ()),
     ("account", gate_account, do_account, "", ()),
     ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), "", ()),
     ("branch", gate_branch, do_branch, "", ("github",)),
     ("files", gate_files, do_files, "", ("branch",)),
     ("labels", gate_labels, do_labels, "labels", ("github",)),
-    ("identity", gate_identity, None, "", ("files",)),
+    ("identity", gate_identity, do_identity, "", ("files",)),
     ("verify", gate_verify, do_verify, "", ("tools", "sandbox", "runner", "account", "files", "identity")),
     ("verified", gate_verified, do_verified, "", "*"),
     ("commit", gate_commit, do_commit, "", "*"),
     ("push", gate_push, do_push, "push", "*"),
     ("pull request", gate_pr, do_pr, "pr", "*"),
-    ("merge", gate_merged, None, "", "*"),
+    ("merge", gate_merged, do_merged, "", "*"),
     ("collection", gate_collection, do_collection, "push", "*"),
     ("protection", gate_protect, do_protect, "protect", "*"),
     ("timers", gate_timers, do_timers, "", "*"),
@@ -1504,13 +1589,31 @@ def finish(results):
     """The last lines, and the exit code: 0 all pass, 3 the person's turn, 1 a fault."""
     left = [r for r in results if r["state"] != "pass"]
     if not left:
-        print("\nAll gates pass. The agents start at their next scheduled time. Next: write the first milestone, `/pulsar:milestone`.")
+        print("\nAll gates pass. The agents start at their next scheduled time.")
         return 0
     yours = [r for r in left if r["state"] == "you"]
     print(f"\n{len(results) - len(left)} of {len(results)} gates pass. "
           + ("Waiting for you: " + ", ".join(r["gate"] for r in yours) + ". " if yours else "")
           + "Go on with: pulsar setup apply")
     return 1 if any(r["state"] == "FAIL" for r in left) else 3
+
+
+def last_steps(s):
+    """After the last gate, in a terminal: the skills, then the control page. Neither holds the agents up."""
+    from pulsar_core.bridge import page
+    commands = the_agent().skill_commands()
+    if commands and not P.plugin_copies():
+        done = [run(*command) for command in commands]
+        print(f"pass  {the_agent().name} has pulsar's skills" if done[-1].returncode == 0 else
+              f"note  {the_agent().name} did not take pulsar's skills. Run: " + " && ".join(shlex.join(c) for c in commands), flush=True)
+    if not page.page_on(s.repo):
+        if P.at_terminal() and input("\nThe control page shows what the agents do, and takes your answers, on your phone too. Set it up now? [Y/n] ").strip().lower() in ("", "y", "yes"):
+            done = subprocess.run([str(P.INSTALLED), "page", "--repo", s.repo], cwd=s.root)
+            if done.returncode != 0:
+                print("The page is not ready yet, and the agents do not need it. Go on with: pulsar page")
+        else:
+            print("Next: `pulsar page` sets up the control page, where you see the agents' work and answer them.")
+    print("Then write the first milestone: `/pulsar:milestone`. The agents work on nothing else.")
 
 
 def main(runner, argv):
@@ -1527,6 +1630,8 @@ def main(runner, argv):
     args = parser.parse_args(argv)
     if os.environ.get("PULSAR_CAN"):
         P.die("`pulsar setup` is the owner's; an agent session does not run it")
+    if not args.step:
+        prepare()
     s = Setup(args.path)
     if args.step == "facts":
         print(json.dumps(s.facts(), indent=1))
@@ -1570,4 +1675,7 @@ def main(runner, argv):
             number, _ = s.plan({})
             s.accept(number, list(ACTIONS))
         s.refuse_old()
-        return finish(walk(s, change=True))
+        code = finish(walk(s, change=True))
+    if code == 0:
+        last_steps(s)
+    return code

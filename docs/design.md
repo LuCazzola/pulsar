@@ -134,7 +134,7 @@ The core (`bin/pulsar`, `pulsar_core/`) knows no coding agent and no operating s
 - **Which one runs an agent.** `harness` in the agent's file, or `pulsar set <constellation>.<agent>.harness`. Without it, Claude Code. A change brings a model and an effort that the new one has.
 - **What must hold.** Four guarantees: the sandbox, the list of hosts, the guards before a tool call, the subscription. The runner refuses an agent whose connector lacks one, and names it.
 - **Billing.** The Claude Code connector takes every variable that leads to API billing out of a session. It refuses to start when a settings file names a key or another provider.
-- **Bound to Claude Code still:** the files that a setup writes into a repository (`CLAUDE.md`, `.claude/settings.json`, the format of `guard.py`), the plugin with its skills, and the sheet of the phone page.
+- **Bound to Claude Code still:** [connectors.md](connectors.md) has the list.
 
 No second real coding agent has a connector. Codex CLI was read, not tried (2026-12-22). Its documentation gives a sandbox, a list of hosts and a login on a plan. It does not show that the guards hold: it calls its hooks "a useful guardrail, not a complete enforcement boundary", a hook that fails can let the call go on, and it does not say that they run in `codex exec`. It also tells no cost. Look again when that changes.
 
@@ -178,8 +178,10 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 - **One private repository, `<login>/pulsar-state`.** `<owner>/<repo>/state.json` goes out, `<owner>/<repo>/requests/<id>.json` comes in. The runner writes nothing when GitHub does not say "private", or when a file of somebody else is there.
 - **One commit that is replaced**, so the history keeps nothing. The push has a lease on the commit that was read. A request that arrives in between makes the push fail, and the runner reads again. While a request waits, its commit stays in the history: it proves who sent it.
 - **Who writes the state: the person's own `gh` login on this computer.** It does the runner's other work already, so there is no new secret. A session cannot use it: the sandbox hides it. The tokens of the agents' app name the project's repository alone. `pulsar page` and `pulsar doctor` ask GitHub with each token whether it reads the state repository, and it must not.
-- **Who sent a request.** The author of a commit is only text. GitHub's activity list names the login that pushed, and `standing()` decides on that login. The request must be the one new file of its commit. What GitHub does not name yet waits; after a while it is refused.
+- **Who sent a request.** The author of a commit is only text. GitHub's activity list names the login that pushed, and `standing()` decides on that login. The request must be the one new file of its commit. What GitHub does not name yet waits for 24 hours; then it is refused.
 - **A question gets a decision.** The person must be able to answer from the page alone. So `pulsar ask` refuses a question without a context of 40 to 120 words, an option without its effect, a second question, a long one, or one that names no choice. The context of a merge comes from data: the titles of the merged pull requests in it, checks and review. An old question gets the text of its comment or its issue.
+- **One fault stops one thing.** Each repository, and each step for it, is on its own. What fails becomes a line in `troubles`, and what was known stays. An outage that keeps the state from GitHub cannot be on the page, so a notice tells it after half an hour.
+- **One computer serves a repository's page.** Its state.json names it in `computers`: `id`, `name`, `serves`, `seen`. Another computer leaves that repository alone, and takes it over only at the person's word. The list is made for several computers at work later. That needs a lock for each task on GitHub, which is not here yet.
 - **What a request can do** is a fixed list with exact keys. An id is noted before it runs, so a crash never runs it twice. After 24 hours a request is dropped.
 - **An answer is the person's own comment**, sent with that `gh` login, never as the app. `standing()` then takes it like any other comment. When the login is not trusted, nothing is sent.
 - **A merge** is checked again: the agents' pull request into the default branch, the commit that the page showed, green checks. GitHub gets the same commit, and refuses another one.
@@ -368,7 +370,9 @@ Why this way (tested 2026-12-19):
 
 ## The control page
 
-Since 0.2.0, `web/` is the page that shows and also steers. It takes the place of the read-only page above. [control-page.md](control-page.md) says how to host it.
+Since 0.2.0, `web/` is the page that shows and also steers. It takes the place of the read-only page above. [control-page.md](control-page.md) says where it is.
+
+- **One page for everybody**, `lucazzola-pulsar.github.io`, decided on 2026-12-23. A user hosts nothing. The files hold no data, and each person's token opens their own `pulsar-state` alone. The price: who can change those files could read tokens. An organization holds that page and nothing else.
 
 - **No server.** Page and computer meet in one small private repository on GitHub, `pulsar-state`. The page reads `state.json`, and writes one file for each request.
 - **A pasted token, not a login button.** GitHub's web login needs a client secret, and a page cannot keep one. Its device login gives no cross-origin answer to a page. The API itself speaks to a page, so a fine-grained token works: one repository, Contents only.
@@ -404,9 +408,10 @@ web/                        # the control page: plain files for any static host;
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
 scripts/setup.py            # `pulsar setup`: facts, plan, apply, and the gates
+install.sh                  # the one command: gets the runner, starts `pulsar setup`
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_package.py, test_connectors.py, test_guard_text.py, test_bridge.py, test_report.py, test_page.py (with browser.py), test_page_to_computer.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
+tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_package.py, test_connectors.py, test_guard_text.py, test_bridge.py, test_report.py, test_steady.py, test_install.py, test_page.py (with browser.py), test_page_to_computer.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
 docs/connectors.md

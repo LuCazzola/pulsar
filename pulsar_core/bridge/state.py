@@ -208,14 +208,14 @@ def running_now(routine, steps, tasks):
             "stopping": core.stop_file(routine["id"]).exists()}
 
 
-def run_line(meta):
+def run_line(meta, most=LINE_CHARS):
     """One sentence on a run: what stopped it, else what its last agent with work did."""
     sessions = meta.get("sessions") or []
     if meta.get("outcome") not in ("success", None):
         bad = next((s for s in sessions if s.get("outcome") not in ("success", "busy")), None)
         said = [part for part in (meta.get("summary") or "").splitlines() if part.startswith("budget: ")]
         text = f"{bad['agent']}: {bad.get('line') or bad.get('outcome')}" if bad else said[0].removeprefix("budget: ") if said else meta.get("summary")
-        return line_of(text)
+        return line_of(text, most)
     worked = [s for s in sessions if s.get("line") and not s["line"].lower().startswith("nothing to do")]
     return line_of(worked[-1]["line"]) if worked else "Nothing to do."
 
@@ -271,10 +271,13 @@ def available(repo):
     return known["found"]
 
 
-def build(repo, full, github, talks):
-    """The whole of state.json but `written`, so that two equal states compare equal."""
-    routines, media = core.all_routines(repo), show.index(repo)
+def build(repo, full, github, talks, bare=False):
+    """The whole of state.json but its times (`written`, and `seen` of the computer), so that two
+    equal states compare equal. `bare`: without the constellations, when their files do not fit together."""
+    from . import trouble
+    routines, media = [] if bare else core.all_routines(repo), show.index(repo)
     return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
+            "computers": [trouble.this_computer()], "troubles": trouble.shown(repo, routines),
             "available": available(repo), "asks": [dict(a, media=show.medium(media, a["media"])) for a in github["asks"]],
             "constellations": constellations_of(repo, routines, github), "milestones": github["milestones"], "tasks": github["tasks"],
             "merged": github["merged"], "runs": runs_of(routines),

@@ -33,10 +33,10 @@ class Package(unittest.TestCase):
         root = self.home / ".claude/plugins/cache/market/pulsar" / name
         for part in package.files(ROOT):
             (root / part).parent.mkdir(parents=True, exist_ok=True)
-            text = (ROOT / part).read_text()
-            if version:
-                text = re.sub(r'^VERSION = "[^"]+"', f'VERSION = "{version}"', text, flags=re.M)
-            (root / part).write_text(text + (note if part.startswith("pulsar_core/__init__") else ""))
+            data = (ROOT / part).read_bytes()
+            if version and part.endswith((".py", "bin/pulsar")):
+                data = re.sub(rb'^VERSION = "[^"]+"', f'VERSION = "{version}"'.encode(), data, flags=re.M)
+            (root / part).write_bytes(data + (note.encode() if part.startswith("pulsar_core/__init__") else b""))
         return root
 
     def pulsar(self, *args, runner=None, **more):

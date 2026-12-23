@@ -21,6 +21,7 @@ TOOLS = {"read": ("Read",), "edit": ("Edit", "Write", "MultiEdit", "NotebookEdit
          "command": ("Bash",), "write": ("Write",), "subagent": ("Agent", "Task")}
 KIND = {"Read": "read", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "Write": "write", "Grep": "search",
         "Glob": "search", "Bash": "command", "Agent": "subagent", "Task": "subagent"}
+GUARD_SECONDS = float(os.environ.get("PULSAR_GUARD_SECONDS") or 120)  # a guard waits for GitHub at times
 INSTALL = "Install it: https://code.claude.com/docs/en/setup"
 
 
@@ -163,6 +164,15 @@ class ClaudeCode(Agent):
     def login_step(self, account):
         return "Run in a terminal, and log in: " + " ".join([*(f"{k}={v}" for k, v in self.account_env(account).items()), "claude"])
 
+    def install_command(self):
+        return ["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"]
+
+    def login_command(self, account):
+        return ["env", *(f"{k}={v}" for k, v in self.account_env(account).items()), self.program, "auth", "login"]
+
+    def skill_commands(self):
+        return [[self.program, "plugin", "marketplace", "add", "LuCazzola/skills"], [self.program, "plugin", "install", "pulsar@lucazzola"]]
+
     def account_env(self, account):
         """~/.claude is Claude Code's default and is not named, because naming it moves the global
         settings file from ~/.claude.json into the folder."""
@@ -185,10 +195,13 @@ class ClaudeCode(Agent):
         # `//` starts an absolute path in a permission rule, `~/` the home folder.
         rules = [("/" if p.startswith("/") else "") + p + ("**" if p.endswith("/") else "") for p in policy.private]
         settings = {"permissions": {"deny": [f"{tool}({rule})" for rule in rules for tool in ("Read", "Edit")]}}
+        # Only the exit code 2 stops the call: 1, or 127 for a guard that is gone, would let it run, and
+        # so would a hook that reaches Claude Code's own time limit. So the shell ends it first.
         if policy.guards:
             settings["hooks"] = {"PreToolUse": [
                 {"matcher": "|".join(tool for kind in guard.kinds for tool in TOOLS[kind]),
-                 "hooks": [{"type": "command", "command": shlex.join(map(str, guard.command))}]} for guard in policy.guards]}
+                 "hooks": [{"type": "command", "command": shlex.join(["timeout", str(GUARD_SECONDS), *map(str, guard.command)]) + " || exit 2",
+                            "timeout": 2 * GUARD_SECONDS}]} for guard in policy.guards]}
         if policy.sandbox:
             settings["sandbox"] = {
                 "enabled": True,
