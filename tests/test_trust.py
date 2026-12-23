@@ -302,14 +302,15 @@ class Claims(Fake):
     def test_a_strangers_comment_releases_no_blocked_issue(self):
         """`set_state.py --unblock` takes the newest `Blocked by`, whoever wrote it."""
         blocked = [{"name": "blocked"}, {"name": "ci"}]
-        world = {f"{R}/issues": [issue(n, user, labels=blocked) for n, user in ((5, OWNER), (6, MALLORY), (7, BOT), (8, ALICE), (9, OWNER))],
+        world = {f"{R}/issues": [issue(n, user, labels=blocked) for n, user in ((5, OWNER), (6, MALLORY), (7, BOT), (8, ALICE), (9, OWNER), (10, OWNER))],
                  f"{R}/issues/5/comments": [comment(BOT, "Blocked by #40. Was: needs-triage.", "01:00"), comment(MALLORY, "Blocked by #1. Was: ready-for-agent.", "02:00")],
                  f"{R}/issues/6/comments": [comment(BOT, "Blocked by #1. Was: ready-for-agent.", "01:00")],
                  f"{R}/issues/7/comments": [comment(BOT, "Blocked by #1, #2. Was: in-progress.\n\nwhy", "01:00")],
                  f"{R}/issues/8/comments": [comment(ALICE, "Blocked by #1.", "01:00")],
                  f"{R}/issues/9/comments": [comment(OWNER, "Blocked by #1. Was: ready-for-agent.", "01:00", 9) | {"updated_at": "x", "node_id": "IC_9"}],
                  f"{R}/issues/1": issue(1, OWNER, state="closed"), f"{R}/issues/2": issue(2, MALLORY, state="closed"), f"{R}/issues/40": issue(40, OWNER),
-                 f"PATCH {R}/issues/7": {}, f"PATCH {R}/issues/8": {}, "editors": {"IC_9": "mallory"}}
+                 f"{R}/issues/10/comments": [comment(BOT, "Blocked by #1. Was: ready-for-agent.", "01:00")], "writers": {"I_10": {"text": {"login": "mallory", "__typename": "User", "databaseId": 666}}},
+                 f"PATCH {R}/issues/7": {}, f"PATCH {R}/issues/8": {}, f"PATCH {R}/issues/10": {}, "editors": {"IC_9": "mallory"}}
         self.serve(world)
         (self.work / ".skills/azimuth").mkdir(parents=True)
         (self.work / ".skills/azimuth/azimuth.toml").write_text('[labels]\nready-for-agent = "afk"\nneeds-triage = "new"\n')
@@ -403,6 +404,25 @@ class Forks(Fake):
         self.refuses("comes from a fork", "gh pr checkout 10", "git fetch origin pull/10/head:pr", "git fetch origin refs/pull/10/merge")
         self.session(can="review", scope="all")
         self.refuses("comes from a fork", "gh pr checkout 10")
+
+    def test_the_head_of_a_strangers_pull_request_has_many_names(self):
+        self.refuses("comes from a fork", "git fetch origin +refs/pull/10/head:refs/heads/x", "git fetch origin pull/10/head", "git -C . fetch origin refs/pull/10/head", "git ls-remote origin && git pull origin pull/10/merge",
+                     "git checkout refs/pull/10/head")
+        self.refuses("whose it is is checked first", "git fetch origin '+refs/pull/*:refs/x/*'")
+        self.refuses("strangers too", "git fetch origin 'refs/*:refs/all/*'", "git clone --mirror https://github.com/acme/demo x")
+
+    def test_a_person_who_can_push_and_is_not_trusted_is_a_stranger(self):
+        """Their pull request comes from a branch of the repository itself, also one with an agent's name."""
+        for ref in ("topic", "agents/pulsar/builder/issue-5", "agents/pulsar/main"):
+            self.serve(dict(self.data, **{f"{R}/pulls": [pull(13, MALLORY, ref=ref)], f"{R}/pulls/13": pull(13, MALLORY, ref=ref)}))
+            for role in ("code", "review"):
+                self.session(can=role)
+                for command in ("gh pr view 13", "gh pr diff 13", "gh pr checkout 13", "git fetch origin pull/13/head"):
+                    self.assertTrue(self.ask(command), f"{ref} {role} {command}")
+            self.assertNotIn("Pull 13", self.show("pulls").stdout)
+
+    def test_text_that_holds_a_word_of_a_command_passes(self):
+        self.passes('git commit -m "Store the credential in the keyring"', "grep -rn credential src/", "grep -n 'a|b' src/x.py", "ls 2>&1 | tail -3", 'git log --grep "gh alias"')
 
     def test_an_agents_pull_request_passes(self):
         self.passes("gh pr checkout 9", "git fetch origin pull/9/head")
@@ -1016,6 +1036,14 @@ class Box(unittest.TestCase):
             self.assertEqual((made / "state/runs/work/out").read_text() + (made / "cache/c").read_text(), "built\nc\n", done.stderr)
             self.assertNotRegex(done.stdout, "SECRET|REACHED|key.pem|repos")
             self.assertFalse((made / "home/x").exists() or Path("/tmp/pulsar-box-test").exists())
+            script = f"[ ! -d /proc/{os.getpid()} ] || echo SEES-US; python3 -c 'import os; print(os.getsid(0) or \"NO-OWN-SESSION\")'; cat ~/note ~/.netrc; echo x > ~/new; ls -a ~"
+            home = made / "person"
+            home.mkdir()
+            (home / "note").write_text("SECRET")
+            with mock.patch.dict(os.environ, HOME=str(home)):
+                done = subprocess.run(setupbox.command(script, made / "state/runs/work", [made / "cache"], []), capture_output=True, text=True)
+            self.assertNotRegex(done.stdout, "SEES-US|NO-OWN-SESSION|SECRET|note", "not the processes, the terminal or the home folder of the person")
+            self.assertFalse((home / "new").exists())
             (made / "data/private").mkdir(parents=True)
             (made / "data/private/x").write_text("SECRET")
             script = f"cat {made}/data/private/x; echo y > {made}/data/y"
@@ -1363,6 +1391,13 @@ class Resumed(Installed):
         self.assertFalse([p for p in policy.allow_write + policy.allow_read if cache.is_relative_to(p) or Path(p).is_relative_to(cache)])
         self.assertIn("free_gb", self.pulsar.disk_problem({"limits": {"free_gb": 10**9}}))
         self.assertFalse(cache.exists(), "an almost full disk gets it back first")
+
+    def test_the_setup_never_gets_a_key_that_an_opened_folder_holds(self):
+        from pulsar_core import setupbox
+        given = []
+        with mock.patch.object(setupbox, "problem", lambda: ""), mock.patch.object(setupbox, "command", lambda setup, work, writes, hidden, *more: given.extend(map(str, hidden)) or ["true"]):
+            self.pulsar.run_setup({"environment": {"setup": "true"}, "sandbox": {"deny_read": ["~/notes"]}}, self.copy, {"PULSAR_CAN": "code"}, self.run_dir / "log", "demo")
+        self.assertLessEqual({"~/.ssh", "~/.netrc", "~/.config/gh", "~/.git-credentials", "~/notes", str(self.pulsar.SECRETS), str(self.pulsar.STATE)}, set(given))
 
     def test_the_setup_changes_no_instructions_that_git_has(self):
         env, log = {"PATH": os.environ["PATH"], "PULSAR_CAN": "code"}, self.run_dir / "log"
@@ -2003,6 +2038,26 @@ class Locks(Installed):
         self.assertEqual((why("read"), why(count=1)), ("", ""))
         for given in ({}, {"count": 0}, {"count": 1, "approves": True}):
             self.assertIn("default_workflow_permissions=read", why(**given), given)
+
+    def test_a_repository_that_never_lived_here_takes_nothing_by_itself(self):
+        from pulsar_core import consent
+        (Path(self.env["PULSAR_HOME"]) / "setup/demo.json").unlink(missing_ok=True)
+        with mock.patch.dict(self.pulsar.__dict__, all_routines=lambda repo=None: []):
+            self.assertIn("not accepted on this computer yet", consent.check("demo", self.base))
+        self.assertFalse(consent.kept_file("demo").exists())
+
+    def test_an_answer_that_names_nobody_is_not_the_person(self):
+        """GitHub leaves out who pushed, and who this computer is: two gaps are no match."""
+        from pulsar_core import consent
+        old = consent.head_of(self.base)
+        self.config(self.CONFIG + '[trust]\npeople = ["mallory"]\n')
+        head = consent.head_of(self.base)
+        for me, actor in (({}, {}), ({"id": None}, {"id": None}), ({"id": "5"}, {"id": "5"}), ({"id": True}, {"id": 1}), ({"id": 0}, {"id": 0})):
+            with mock.patch.dict(self.pulsar.__dict__, gh=lambda base, path, me=me, actor=actor: me if path == "user" else [{"before": old, "after": head, "actor": actor}]):
+                with self.assertRaises(consent.Unknown, msg=str(me)):
+                    consent.not_mine(self.base, old, head)
+        with mock.patch.dict(self.pulsar.__dict__, gh=lambda base, path: {"id": 5} if path == "user" else [{"before": old, "after": head, "actor": {"id": 5}}]):
+            self.assertEqual(consent.not_mine(self.base, old, head), "")
 
     def test_who_is_trusted_is_what_this_computer_accepted(self):
         from pulsar_core import consent

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """What holds paid work back on this computer: the pause (pulsar_core/pause.py) and the budget (spend.py)."""
 import datetime as dt
-import json
 import sys
 import unittest
 import uuid

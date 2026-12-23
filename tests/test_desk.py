@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -323,6 +324,32 @@ class Push(Desk):
         self.assertIn("owner@example.com", git(self.work, "log", "-1", "--format=%ae").stdout)
         self.done("push")
 
+    def test_a_session_has_no_other_way_to_the_persons_logins(self):
+        env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": "x", "GH_TOKEN": "x", "SSH_AUTH_SOCK": "x"}
+        self.pulsar.app_session("demo", URL, "code", self.work, env)[1]()
+        self.assertEqual({"DBUS_SESSION_BUS_ADDRESS", "GH_TOKEN", "SSH_AUTH_SOCK"} & set(env), set())  # the bus leads to the keyring
+
+    def test_an_issue_that_another_agent_has_under_way_is_not_taken(self):
+        """Two constellations on one computer: the lock of the issue ends with the first session, and the work goes on."""
+        theirs = "agents/pulsar/gardener/issue-5"
+        self.start(agent="gardener", id="demo-gardener")
+        self.commit(branch=theirs)
+        self.done("push")
+        self.start()
+        for command in (f"git switch -c {MINE} origin/{MAIN}", f"git switch -c {MINE}"):
+            self.assertIn(f"#5 is under way: the gardener has work for it on `{theirs}`", self.ask(command))
+        self.commit()
+        self.no("#5 is under way", "push")
+        self.assertEqual(self.at(MINE), "")
+        self.start(agent="gardener", id="demo-gardener")
+        self.assertEqual(self.ask(f"git switch -c {theirs} origin/{theirs}"), "", "its own agent goes on with it")
+
+    def test_an_issue_is_free_again_when_the_other_agents_branch_is_gone(self):
+        theirs = "agents/pulsar/gardener/issue-5"
+        git(self.checkout, "push", "-q", "origin", f"main:{theirs}")
+        git(self.checkout, "push", "-q", "origin", f":{theirs}")
+        self.assertEqual(self.ask(f"git switch -c {MINE} origin/{MAIN}"), "")
+
     def test_a_full_disk_ends_no_later_request(self):
         def once(path, *args, real=self.pulsar.write_whole, full=[1], **more):  # noqa: B006
             if "answers" in str(path) and full:
@@ -447,6 +474,16 @@ class Pull(Desk):
         self.open(BODY.replace("No effect claimed", "It is fine"), "## Before and after")
         self.open(BODY.replace(PERSON, ""), "For the person")
         self.open(BODY + "\n\nThanks @alice", "would notify")
+        self.assertEqual(self.sent(), [])
+
+    def test_no_pull_request_for_a_protected_file(self):
+        """The push refuses it too. This is for a branch that came to GitHub another way."""
+        self.commit()
+        self.done("push")
+        self.commit("GOALS.md", "mine")
+        git(self.checkout, "fetch", "-q", str(self.work), "HEAD")
+        git(self.checkout, "push", "-q", "origin", f"FETCH_HEAD:{MINE}")
+        self.open(word="changes protected files: GOALS.md")
         self.assertEqual(self.sent(), [])
 
     def test_a_change_of_the_ci_goes_alone_with_its_label(self):
@@ -718,6 +755,17 @@ class Branches(Desk):
 
     def world(self, touched="2026-01-01T00:00:00Z", pulls=()):
         self.serve(dict(self.data, **{f"{R}/issues/7": issue(7, BOT, updated_at=touched), f"{R}/issues/5": issue(5, BOT, updated_at=touched), f"{R}/pulls": list(pulls)}))
+
+    def test_no_hook_of_the_person_runs_for_the_runner(self):
+        """`core.hooksPath` in the person's git configuration can lead into a repository."""
+        self.world()
+        ran, hook = self.run_dir / "ran", self.run_dir / "hooks/pre-push"
+        hook.parent.mkdir()
+        hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+        hook.chmod(0o755)
+        subprocess.run(["git", "config", "--file", os.environ["GIT_CONFIG_GLOBAL"], "core.hooksPath", str(hook.parent)], check=True)
+        self.done("drop", MINE)
+        self.assertEqual((self.at(MINE), ran.exists()), ("", False))
 
     def test_what_nobody_drops(self):
         self.world()

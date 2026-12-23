@@ -318,6 +318,24 @@ class EndOfASession(unittest.TestCase):
         self.assertFalse(self.ended(signal.SIGHUP, "nohup"), "the person asked for it to go on")
 
 
+class TempFolder(unittest.TestCase):
+    def test_the_folder_of_the_sessions_is_the_persons_alone(self):
+        """Everybody writes in /tmp, so another user can make it first."""
+        from pulsar_core.connectors import claude_code
+        with tempfile.TemporaryDirectory() as made:
+            mine, open_, link = (Path(made) / n for n in ("mine", "open", "link"))
+            open_.mkdir()
+            open_.chmod(0o777)
+            link.symlink_to(mine)
+            agent = claude_code.ClaudeCode()
+            with mock.patch.object(agent, "_run", lambda session, own: own):
+                for place in (open_, link):
+                    with mock.patch.object(claude_code, "TEMP", place), self.assertRaises((C.ConnectorError, FileExistsError), msg=place.name):
+                        agent.run(None)
+                with mock.patch.object(claude_code, "TEMP", mine):
+                    self.assertTrue(Path(agent.run(None)).is_relative_to(mine))
+
+
 class ClaudeCode(Conformance, Place):
     id = "claude-code"
     key = "ANTHROPIC_API_KEY"

@@ -7,7 +7,6 @@ import os
 import struct
 import subprocess
 import sys
-import time
 import unittest
 import zlib
 from pathlib import Path
@@ -16,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as T  # noqa: E402
 from test_bridge import MILESTONE  # noqa: E402
-from test_trust import BOT, MALLORY, OWNER, R, ROOT, RUNNER, SHA, comment, issue, pull  # noqa: E402
+from test_trust import BOT, MALLORY, OWNER, R, ROOT, RUNNER, comment, issue, pull  # noqa: E402
 
 
 def png(shade=0, wide=4):
@@ -453,7 +452,7 @@ class About(Shown):
         yes = comment(OWNER, "yes", "01:30")
         self.assertIsNone(self.ask_.waiting_ask(issue(5, OWNER), [question, yes, about, reply], policy))
         # What the planner notes each night is no new question. One that it asks with `pulsar ask` is.
-        night = [comment(BOT, f"**planner** · x · y\n\n- **Done:** looked\n- **Blocked by:** the owner: the files", f"0{n}:00") for n in (4, 5)]
+        night = [comment(BOT, "**planner** · x · y\n\n- **Done:** looked\n- **Blocked by:** the owner: the files", f"0{n}:00") for n in (4, 5)]
         self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), night, policy)["kind"], "text", "nobody answered yet")
         self.assertIsNone(self.ask_.waiting_ask(issue(5, OWNER), [question, yes, *night], policy))
         again = comment(BOT, T.question(), "06:00")

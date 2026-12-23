@@ -854,6 +854,14 @@ class SetupTest(unittest.TestCase):
         self.github["activity"] = good
         self.assertEqual(self.pulsar("sync", ".").returncode, 0)
 
+    def test_a_push_that_githubs_record_leaves_out_is_not_the_persons(self):
+        self.finished()
+        self.change(self.OWNER, "[trust]", "# mine\n[trust]")
+        self.change(self.MALLORY, 'setup = ""', 'setup = "true"')
+        self.change(self.OWNER, "# mine", "# mine too")
+        del self.github["activity"][1]
+        self.assertIn("has a gap", self.pulsar("sync", ".").stderr)
+
     def test_what_counts_as_such_a_setting(self):
         self.finished()
         for name, old, new, said in ((".skills/pulsar/hooks/guard.py", "import json", "import json  # x", "the file .skills/pulsar/hooks/guard.py changed"),
@@ -862,6 +870,12 @@ class SetupTest(unittest.TestCase):
                                      (".skills/pulsar/config.toml", 'deny_read = ["~"]', "deny_read = []", "sandbox.deny_read"),
                                      (".skills/pulsar/config.toml", "people = []", 'people = ["mallory"]', "trust.people"),
                                      (".skills/pulsar/config.toml", 'github_app = "', 'github_app = "x', "identity.github_app"),
+                                     (".skills/pulsar/config.toml", "free_gb = 5", "free_gb = 1", "limits.free_gb"),
+                                     (".skills/pulsar/config.toml", "allow_hooks = []", 'allow_hooks = ["x"]', "sandbox.allow_hooks"),
+                                     (".skills/pulsar/config.toml", "bots = []", 'bots = ["x[bot]"]', "trust.bots"),
+                                     (".skills/pulsar/config.toml", "owner_merges = []", 'owner_merges = ["src/"]', "merge.owner_merges"),
+                                     (".skills/pulsar/config.toml", 'scope = "agents"', 'scope = "all"', "review.scope"),
+                                     (".skills/pulsar/constellations/nightly-dev.toml", "max_rounds = ", "max_rounds = 9", "constellation nightly-dev: max_rounds"),
                                      (".skills/pulsar/config.toml", 'test = "make test"', 'test = "true"', "checks.test")):
             with self.subTest(said):
                 self.change(self.MALLORY, old, new, name)

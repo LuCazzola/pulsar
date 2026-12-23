@@ -78,6 +78,7 @@ RUNS = [
     f"echo it is; # a note\n{YES}",
     f"ssh host '{YES}'",
     f"git -c alias.x='!{YES}' x",
+    f"git config alias.x '!{YES}'",
 ]
 
 
@@ -130,6 +131,22 @@ class Guard(unittest.TestCase):
                 self.assertEqual(self.answer(command, "code"), "refused")
         self.assertEqual(self.answer(f"git push -u origin {mine}", "code"), "refused", "the runner pushes: `pulsar push`")
         self.assertEqual(self.answer("pulsar push", "code"), "passes")
+
+    def test_the_rules_of_a_repository_are_the_persons(self):
+        for command in ("gh api -X POST repos/o/r/rulesets --input x.json", "gh api -X DELETE repos/o/r/rulesets/3", "gh api -X PUT repos/o/r/branches/main/protection --input x"):
+            self.assertEqual(self.answer(command, "code"), "refused", command)
+
+    def test_the_runners_own_list_of_protected_files_holds(self):
+        """A session can move `origin/main` in its clone, and with it the list that git gives."""
+        with tempfile.TemporaryDirectory() as beside:
+            note = Path(beside) / "session.json"
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("PULSAR_", "CLAUDE"))} | {
+                "PULSAR_CAN": "code", "CLAUDE_PROJECT_DIR": str(self.work), "PULSAR_HOME": str(self.work), "PULSAR_SESSION": str(note)}
+            for paths, code in ((["steer.txt"], 2), ([], 0)):
+                note.write_text(json.dumps({"protect": paths}))
+                done = subprocess.run([sys.executable, str(GUARD)], cwd=self.work, env=env, text=True, capture_output=True,
+                                      input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(self.work / "steer.txt")}}))
+                self.assertEqual(done.returncode, code, done.stderr)
 
 
 if __name__ == "__main__":
