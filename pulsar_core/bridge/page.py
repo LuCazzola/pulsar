@@ -210,12 +210,16 @@ class Look:
         for repo in repos:
             full = full_of(url_of(repo))
             known = github_part(repo, url_of(repo), force or fresh.get(repo, False))
-            try:
-                data = state.build(repo, full, known, talks.shown(repo))
-            except FAULTS as error:  # GitHub's part has a form that nobody knew: the rest still goes out
-                trouble.note(repo, "build", f"A part of this page is missing: {why_of(error)}")
-                data = state.build(repo, full, state.EMPTY, talks.shown(repo))
-            else:
+            for github, bare in ((known, False), (state.EMPTY, False), (state.EMPTY, True)):
+                try:
+                    data = state.build(repo, full, github, talks.shown(repo), bare)
+                    break
+                except FAULTS as error:  # a part has a form that nobody knew: the rest still goes out
+                    its_own_end(error)
+                    if bare:
+                        raise
+                    trouble.note(repo, "build", f"A part of this page is missing: {why_of(error)}")
+            if github is known:
                 trouble.note(repo, "build")
             mark = digest(data)
             if due or marks.get(repo) != mark:
@@ -383,12 +387,12 @@ def cmd_page(args):
     step(bool(full_of(url)), f"{repo} runs with pulsar here", "" if url else "run `pulsar setup` in the repository first")
     try:
         full = connect(args, repo, url, now)
-        if args.site or now.get("site"):
-            give_address(args, core.base_clone(repo, url), full.split("/")[0])
+        if args.address is None:
+            own_site(args, core.base_clone(repo, url))
     except (*FAULTS[:-1], core.AppError) as error:
         step(False, "the control page", why_of(error))
     say_once_what_is_double(repo)
-    address = page_setup().get("address") or signin.PAGE
+    address = page_setup().get("address") or site.SHARED
     print(f"\nThe page: {address}")
     if not a_person():
         print("Sign your phone in: run `pulsar page` in a terminal.")
@@ -446,32 +450,11 @@ def connect(args, repo, url, now):
     return full
 
 
-ORG_SECONDS = 15 * 60  # for the person to make the organization
-
-
-def give_address(args, here, login):
-    """The page's own address: made by program after the person's yes, and kept up to date by it."""
-    now = page_setup()
-    if now.get("address") and not now.get("site") and not args.site:
-        return  # the person hosts it
-    org = args.site or now.get("site") or ""
+def own_site(args, here):
+    """With `--site`: the page also at an address of one's own, which pulsar then keeps up to date."""
+    org = args.site or page_setup().get("site")
     if not org:
-        if not a_person():
-            return
-        org = f"{login[:32]}-pulsar"
-        print(f"\nThe page needs a web address that holds nothing else. A free GitHub organization gives one.\n"
-              f"Pulsar then puts the page in the PUBLIC repository {org}/{org.lower()}.github.io. It holds no project data.")
-        if not yes_to("Do that?"):
-            return
-        if not site.mine(org):
-            print(f"\nMake the organization. Its name: {org}\n{site.new_org_page()}\nSkip each question about members. This program goes on when it is there.", flush=True)
-            core.open_here(site.new_org_page())
-            end = time.monotonic() + ORG_SECONDS
-            while not site.mine(org):
-                if time.monotonic() > end:
-                    print(f"The organization {org} is not there yet. When it is, or with another name: `pulsar page --site <its name>`")
-                    return
-                time.sleep(TALK_SECONDS)
+        return
     there = site.publish(org, here, wait=site.WAIT_SECONDS if a_person() else 0)
     write_setup({**page_setup(), "site": org, "address": site.address_of(org), "site_files": site.stamp_of(site.files_of(org))})
     step(True, "the page has an address of its own", site.address_of(org) + ("" if there else " (GitHub shows it in a few minutes)"))
@@ -545,7 +528,7 @@ def doctor_lines(repo, url):
             out.append((not site.problem(org), "nothing else is at the page's address", site.problem(org)))
         except BoxError as error:
             out.append((False, "nothing else is at the page's address", f"not known: {error}"))
-    out.append((True, "the page's address", address or signin.PAGE))
+    out.append((True, "the page's address", address or site.SHARED))
     return out
 
 

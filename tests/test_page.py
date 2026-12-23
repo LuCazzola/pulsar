@@ -606,6 +606,18 @@ class Troubles(Case):
         github.change()
         page.wait("!document.body.innerText.includes('Last seen')")
 
+    def test_what_stopped_is_shown_with_its_reason(self):
+        page, github = self.signed(GitHub(me__app=state(troubles=[{"text": "nightly did not start: could not fetch", "since": stamp(125)}])))
+        page.says("Something does not run")
+        page.says("nightly did not start: could not fetch First seen 2 hours ago.")
+        self.assertTrue(page.js("!!document.querySelector('.note[role=alert]')"))
+        github.change(troubles=[])
+        page.wait("!document.body.innerText.includes('Something does not run')")
+
+    def test_a_computer_that_is_off_is_named(self):
+        page, _ = self.signed(GitHub(me__app=state(written=stamp(181), computers=[{"id": "x", "name": "desk", "serves": True, "seen": stamp(181)}])))
+        page.says("The computer desk may be off.")
+
     def test_a_page_in_a_frame_shows_nothing(self):
         page = self.open("/frame")
         page.wait("document.querySelector('iframe').contentDocument.body.innerText.includes('Open this page alone')")

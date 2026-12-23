@@ -4,9 +4,31 @@
 
 Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8000/?demo>. The example speaks with nobody.
 
-## Sign in
+## Where it is
 
-You need a GitHub account, and nothing else. One page serves everybody: <https://lucazzola-pulsar.github.io>. It holds no data.
+**<https://lucazzola-pulsar.github.io>. Everybody uses this one page, so you host nothing.** You need a GitHub account.
+
+- The page is the same files for everybody. What you see comes from your own private repository, `pulsar-state`, with your own token.
+- Nobody else sees it: your browser speaks to GitHub, and to no other server.
+- Several repositories are on the same page. Choose one at the top. An answer goes only to the repository that you see.
+- One computer serves the page of a repository. A second one is refused, with the name of the first. `pulsar page --take-over` moves the page. `pulsar page --off` leaves the place free.
+- Who can change the page's files could read your token. For this page, that is pulsar's author. Host your own page when you do not want that.
+
+### A page of your own
+
+The browser shares its storage between all pages of one address. So give your page an address that holds nothing else.
+
+`pulsar page --site <organization>` does it, with GitHub Pages:
+
+1. [Make a free organization](https://github.com/account/organizations/new?plan=free) for the page alone. GitHub lets only a person do this.
+2. Run the command. It makes the public repository `<organization>/<organization>.github.io` and puts the page there. It holds no project data.
+
+- It refuses your own account, and an organization with another site. `pulsar doctor` checks this again.
+- After an update of pulsar, your page gets the new files by itself.
+
+Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path, or at a `github.io` address that pulsar did not make, that page keeps nothing: you sign in each time. `pulsar page --address ""` goes back to the shared page.
+
+## Sign in
 
 1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
 2. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
@@ -44,14 +66,6 @@ If you lose the phone, delete the token on GitHub.
 
 The page never merges into the default branch. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The card says "Waiting for your merge", then "Merged" when your computer has seen it.
 
-## Host it yourself
-
-**Give the page an address of its own.** The browser shares its storage between all pages of one address, and another page there could read your sign-in.
-
-- `pulsar page --site <organization>` puts it on GitHub Pages of a free organization that holds only this page, and keeps it up to date.
-- `pulsar page --address https://<where it is>` is for a page that you host elsewhere. It is the folder `web/`.
-- On a sub-path, or at a `github.io` address that pulsar did not make, the page keeps nothing. You sign in each time.
-
 ## What it does when
 
 | | |
@@ -60,10 +74,11 @@ The page never merges into the default branch. "OK" opens the pull request on Gi
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
 | You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
 | A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
-| The computer is off | The request waits on GitHub for 24 hours. After 3 minutes the page says that nobody answered. |
+| The computer is off | The request waits on GitHub for 24 hours, and runs when the computer is back. After 3 minutes the page says that nobody answered. |
 | The page is open | It reads each 20 seconds, and each 5 seconds during an interview or a request. |
 | The page is hidden | It reads nothing. |
-| The state is older than 20 minutes | It says "Last seen …": your computer may be off. |
+| The state is older than 20 minutes | It says "Last seen …", and names the computer that may be off. |
+| Something stopped | It says what, why, and since when. The note goes when it works again. |
 
 ## How it stays safe
 

@@ -222,6 +222,45 @@ class Conformance:
             self.assertEqual([s["ran"]["kind"] for s in self.seen() if "ran" in s], kinds)
 
 
+    # The four rules of base.GUARANTEES: test_each_rule_has_its_test asks for one of these for each.
+
+    def ran(self):
+        return [s["ran"]["kind"] for s in self.seen() if "ran" in s]
+
+    def test_rule_sandbox(self):
+        """Each session with a policy has its sandbox on, with each path; one that cannot work is not `configured`."""
+        self.agent.run(self.session(policy=C.Policy(deny_read=["/hidden"], deny_write=["/kept"])))
+        order = self.seen()[0]["order"]
+        self.assertIs(self.sandbox_on(order), True)
+        self.assertTrue("/hidden" in json.dumps(order) and "/kept" in json.dumps(order))
+
+    def test_rule_network(self):
+        """Exactly the hosts of the policy, and none when it names none."""
+        for hosts in (["only.example"], []):
+            self.scene()
+            self.agent.run(self.session(policy=C.Policy(domains=hosts)))
+            self.assertEqual(self.hosts(self.seen()[0]["order"]), hosts)
+
+    def test_rule_guards(self):
+        """A guard that refuses stops the call, and so does one that breaks or cannot start."""
+        good, refuses, breaks = (self.dir / f"{n}.py" for n in ("good", "refuses", "breaks"))
+        good.write_text("")
+        refuses.write_text(f"import sys\nsys.path.insert(0, {str(RUNNER)!r})\nfrom pulsar_core import connectors as C\nC.agent({self.id!r}).refuse('no')\n")
+        breaks.write_text("raise SystemExit(1)\n")
+        for command, ran in (([sys.executable, good], ["command"]), ([sys.executable, refuses], []), ([sys.executable, breaks], []), (["/no/such/program"], [])):
+            with self.subTest(command):
+                self.scene(calls=[{"kind": "command", "command": "ls"}])
+                self.agent.run(self.session(policy=C.Policy(guards=[C.Guard(command, ("command",))])))
+                self.assertEqual(self.ran(), ran)
+
+    def test_rule_subscription(self):
+        """The key of the coding agent reaches no session, a resumed one neither, under any name."""
+        for resume in (False, True):
+            self.scene()
+            self.agent.run(self.session(resume=resume, env=dict(os.environ) | {self.key: "billed"}))
+            self.assertNotIn("billed", self.seen()[0]["env"].values())
+
+
 class ClaudeCode(Conformance, Place):
     id = "claude-code"
     key = "ANTHROPIC_API_KEY"
@@ -283,10 +322,25 @@ class ClaudeCode(Conformance, Place):
         self.assertEqual([m[0] for m in self.agent.models(self.account)], ["sonnet"])
 
 
+    def sandbox_on(self, order):
+        box = json.loads(order["settings"])["sandbox"]
+        return box["enabled"] and not box.get("allowUnsandboxedCommands", True)
+
+    def hosts(self, order):
+        return json.loads(order["settings"])["sandbox"]["network"]["allowedDomains"]
+
+
 class FakeAgent(Conformance, Place):
     id = "fake"
     key = "FAKE_API_KEY"
     limit_text = "too much today"
+
+    def sandbox_on(self, order):
+        return order["box"]["on"]
+
+    def hosts(self, order):
+        return order["box"]["hosts"]
+
 
     def log_in(self, account):
         (account / "login").write_text("")
@@ -492,6 +546,29 @@ class Core(Place):
         self.assertIn("`harness` is one of", self.pulsar("sync", ".", ok=False))
 
 
+    def test_a_full_pass_on_the_second_coding_agent_alone(self):
+        """Planner, builder and reviewer, with Claude Code neither installed nor logged in."""
+        shutil.rmtree(self.home / ".claude")
+        bare = self.dir / "bare"
+        shutil.copytree(BIN, bare)
+        (bare / "claude").unlink()
+        for name in ("planner", "builder", "reviewer"):
+            file = self.repo / f".skills/pulsar/agents/{name}.md"
+            file.write_text(re.sub(r"model: .*\neffort: .*", "harness: fake\nmodel: huge\neffort: hard", file.read_text(), count=1))
+        self.push("the second coding agent")
+        self.scene(text="did the thing", report="A task is done.\n")
+        env = {"PATH": f"{bare}:{Path(sys.executable).parent}:/usr/bin:/bin", "PULSAR_PREFLIGHT": "off"}
+        said = self.pulsar("run", "demo-nightly-dev", ok=None, **env)
+        seen = [s for s in self.seen() if "program" in s]
+        self.assertEqual({s["program"] for s in seen}, {"fakeagent"}, said)
+        meta = json.loads(sorted((self.dir / "state/runs/demo-nightly-dev").glob("*/meta.json"))[0].read_text())
+        self.assertEqual([s["agent"] for s in meta["sessions"]][:3], ["planner", "builder", "reviewer"], meta)
+        self.assertEqual({s["outcome"] for s in meta["sessions"][:3]}, {"success"}, meta)
+        for name in ("planner", "builder", "reviewer"):
+            self.assertTrue([s for s in seen if f"You are the {name}" in s["order"]["say"] or name in s["order"]["say"].lower()], name)
+        self.assertTrue(all(s["order"]["box"]["on"] and s["order"]["ask"] for s in seen), "each session has its sandbox and its guards")
+
+
 class Agnostic(unittest.TestCase):
     """The core holds no knowledge of a coding agent or of a system."""
     WORDS = re.compile(r"claude|anthropic|\bbash_(default|max)|PreToolUse|tool_(name|input)|systemctl|systemd|loginctl|journalctl|\.timer\b(?!\()|OnCalendar", re.I)
@@ -502,8 +579,20 @@ class Agnostic(unittest.TestCase):
                 if self.WORDS.search(allowed.sub("", line) if allowed else line)]
 
     def test_the_core_knows_no_coding_agent_and_no_system(self):
-        core = [ROOT / "bin/pulsar", *(ROOT / "pulsar_core").glob("*.py"), *(ROOT / "pulsar_core/bridge").glob("*.py"), ROOT / "pulsar_core/connectors/base.py"]
-        self.assertEqual([line for path in core for line in self.found(path, re.compile(r"that of systemd calendar events"))], [])
+        """Each file that is installed, but the connectors themselves: a new file is looked at too."""
+        connectors = {f"pulsar_core/connectors/{c.__module__.rsplit('.', 1)[1]}.py" for c in [*C.AGENTS.values(), *C.TIMERS.values()]}
+        core = [ROOT / f for f in package.files(ROOT) if f.endswith((".py", "bin/pulsar", ".js", ".html")) and f.startswith(("bin/", "pulsar_core/", "web/")) and f not in connectors]
+        self.assertGreater(len(core), 20)
+        allowed = re.compile(r"that of systemd calendar events|^DEFAULT_AGENT = \"claude-code\"|for Linux with systemd|TIMERS\[\"systemd\"\]|\bp\.timer\b")
+        self.assertEqual([line for path in core for line in self.found(path, allowed)], [])
+
+    def test_each_connector_that_ships_has_its_conformance_test(self):
+        tested = {c.id for c in Conformance.__subclasses__()}
+        shipped = {c.id for c in C.AGENTS.values() if (ROOT / f"pulsar_core/connectors/{c.__module__.rsplit('.', 1)[1]}.py").is_file()}
+        self.assertTrue(shipped and shipped <= tested, f"no Conformance class for {shipped - tested}")
+
+    def test_each_rule_has_its_test(self):
+        self.assertEqual([r for r in C.GUARANTEES if not hasattr(Conformance, f"test_rule_{r}")], [])
 
     def test_the_setup_knows_only_the_files_that_it_installs(self):
         files = re.compile(r"CLAUDE\.md|CLAUDE\.section\.md|\.?claude/settings\.json|CLAUDE_PROJECT_DIR|\"tool_(name|input)\"|systemctl reload apparmor")

@@ -43,6 +43,7 @@ class ClaudeCode(Agent):
     account_word = "Claude account"
     sandbox_tools = ("bwrap", "socat")
     branch_prefixes = ("claude/",)
+    started_files = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
 
     # --- what is here ---
 
@@ -193,10 +194,11 @@ class ClaudeCode(Agent):
         # `//` starts an absolute path in a permission rule, `~/` the home folder.
         rules = [("/" if p.startswith("/") else "") + p + ("**" if p.endswith("/") else "") for p in policy.private]
         settings = {"permissions": {"deny": [f"{tool}({rule})" for rule in rules for tool in ("Read", "Edit")]}}
+        # Only the exit code 2 stops the call: 1, or 127 for a guard that is gone, would let it run.
         if policy.guards:
             settings["hooks"] = {"PreToolUse": [
                 {"matcher": "|".join(tool for kind in guard.kinds for tool in TOOLS[kind]),
-                 "hooks": [{"type": "command", "command": shlex.join(map(str, guard.command))}]} for guard in policy.guards]}
+                 "hooks": [{"type": "command", "command": shlex.join(map(str, guard.command)) + " || exit 2"}]} for guard in policy.guards]}
         if policy.sandbox:
             settings["sandbox"] = {
                 "enabled": True,

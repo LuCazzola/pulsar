@@ -10,6 +10,7 @@ Nothing listens for another computer, so no port is opened and no tunnel is need
 import base64
 import html
 import json
+import os
 import re
 import secrets
 import select
@@ -114,14 +115,14 @@ class NewApp:
 
     def wait(self, reads):
         """Until the app is made. `reads`: the person can paste the address in this terminal."""
-        end, shown = time.monotonic() + MAKE_SECONDS, ""
+        end, shown, typed = time.monotonic() + MAKE_SECONDS, "", b""
         while not self.slug and time.monotonic() < end:
             if reads and select.select([sys.stdin], [], [], 0.5)[0]:
-                line = sys.stdin.readline()
-                if not line:
-                    reads = False
-                elif line.strip():
-                    self.take(line)
+                new = os.read(sys.stdin.fileno(), 65536)  # not `readline`: it keeps lines that `select` does not see
+                reads = bool(new)
+                *lines, typed = (typed + new).split(b"\n")
+                for line in filter(bytes.strip, lines):
+                    self.take(line.decode(errors="replace"))
             elif not reads:
                 time.sleep(0.2)
             if self.fault and self.fault != shown:

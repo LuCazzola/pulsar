@@ -9,8 +9,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `pulsar page` connects this computer with the control page. It makes one private repository, `pulsar-state`, after your yes with its name.
   - The computer writes there what the page shows. No model takes part, so it costs nothing.
   - It looks for your requests each minute, and each 5 seconds during an interview. Only a request that you or a trusted person sent counts: GitHub says who pushed it.
-  - A request can answer, merge the agents' work, change a setting, start or stop a run, set a due date, and make a milestone. Nothing else.
-  - A merge happens only at the commit that the page showed, with green checks.
+  - A request can answer, change a setting, start or stop a run, set a due date, and make a milestone. Nothing else.
+  - No request merges into your default branch. The page opens the pull request on GitHub, and you merge it there.
 - `pulsar ask <issue>`: an agent asks you one short question. It has its context, and says what follows from each answer. So you can answer from the page alone, with one tap. It is the agents' only way to ask. The planner takes your answer in a few minutes, not in the night.
 - A milestone can be made or changed on the page, in an interview. The session can only read. It runs on your plan.
 - The page's report says what each constellation did in the last 24 hours, one item for each task. No model takes part, so it costs nothing.
@@ -20,20 +20,38 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `.skills/pulsar/SHOW.md` is yours: it says which results deserve a picture, and which command makes it. It is optional. Pulsar never changes it.
 - `pulsar stop <constellation>` ends a run after its present session.
 - `pulsar available` tells what is installed and configured on this computer: coding agents, their models and accounts, the timer. What is not ready is named with the one step that repairs it. `--json` is for the control page.
+- One command installs all: `install.sh` gets the runner and starts `pulsar setup`. It needs no plugin.
+  - In a terminal, the setup shows the command for a missing package or login, and runs it after your yes.
+  - `pulsar app` makes the agents' app from GitHub's manifest: two buttons, and no key to copy. `--by-hand` is the old way.
+  - The setup waits for your merge and goes on by itself. Then it offers the control page.
+- Several repositories of one person share one page and one `pulsar-state`.
+- One computer serves the page of a repository. A second one is refused and names the first. `pulsar page --take-over` moves it.
+- The page says what does not run, and why.
 - `pulsar set <constellation>.<agent>.harness` chooses the coding agent of an agent. It takes only one that is ready. Claude Code is the only one that ships.
 - An agent starts only when its coding agent holds four rules: sandbox, list of hosts, guards, subscription. The refusal names the missing one.
 - [docs/connectors.md](docs/connectors.md): how to connect another coding agent or timer.
 - The control page: see what needs you, answer it, steer the constellations, and make a milestone in a short interview. [docs/control-page.md](docs/control-page.md) says how. Look at it with `?demo`.
-  - You need a GitHub account only. `pulsar page` opens GitHub's form for a small token, checks the token, and shows a QR code for your phone. The computer does not keep the token.
+  - Everybody uses one page, <https://lucazzola-pulsar.github.io>. You host nothing, and need only a GitHub account.
+  - `pulsar page` opens GitHub's form for a small token, checks the token, and shows a QR code and 8 characters for your phone. The QR code holds the token encrypted. The computer does not keep it.
   - The page opens with a PIN of 8 digits. It keeps the token encrypted, locks after 15 minutes, and forgets it after 10 wrong tries.
-  - It never merges. "OK" opens the pull request on GitHub.
   - It is plain files. It speaks with GitHub only, with a token for the state repository alone.
   - A question comes with its context and the effect of each choice. You select, then confirm. A setting has 5 seconds for an Undo.
   - The report shows each task of the last day, with a clip, pictures or a chart when that helps. You can ask about each one.
   - Models, efforts, methods and coding agents come from your computer. The page names none.
 
+**Fixed**
+
+- No stop is silent. A sync that fails, a crash, and a run that ended with the computer are recorded, shown on the page, and sent as a notice.
+- A fault of one repository no longer stops the page for the others. When GitHub does not answer, the page keeps what it knew and says so. An outage of half an hour sends a notice.
+- A request reaches a computer that slept: the runner reads all pushes of the last day, and waits 24 hours for the name of a sender.
+- After sleep, a session gets a new GitHub token in seconds. Before, it took up to 45 minutes.
+- Two faults of GitHub do not end an interview any more. An answer whose planner did not start is kept.
+- Two repositories with one name and two owners work side by side. The second is `<owner>-<name>` here. An install from before keeps its name.
+- A guard that breaks, or that is gone, stops the call. Claude Code lets a call pass when a hook ends with another code than 2.
+
 **Changed**
 
+- A new setup gives `morning-report` no timer: the page's report costs nothing. An install that has the timer keeps it. `pulsar page` tells it once.
 - `pulsar milestone` wants two more lines: `Short:`, a name of 6 words at most, and `Plain:`, one sentence. They stand on top of the description on GitHub. A milestone from before gets them from its title and first sentence.
 - `pulsar record --ask` is gone, and `set_state.py <n> ready-for-human` is refused in a session: `pulsar ask` does both.
 - With the control page set up, the old page and its sheet get no more data.
@@ -45,10 +63,31 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **The update needs**
 
-- `pulsar install`.
+- `pulsar install` **on each computer** that runs the agents. A computer with the old runner stops at its next start after another one merged the update.
 - The new `.skills/pulsar/hooks/guard.py`, which `/pulsar:init` offers.
 - The new `PROTOCOL.md`, `RECORD.md`, `WRITING.md`, `agents/planner.md` and `agents/builder.md`: they name `pulsar ask`, `pulsar show` and the line for the person. With the old ones, an agent is refused once and told the new way.
 - `pulsar page` on each computer that should serve the page. Without it, everything goes on as before.
+
+## 0.1.12 (2026-12-22)
+
+A session can no longer reach outside its sandbox through files that the runner trusts.
+
+**Fixed**
+
+- The runner ran git in folders that a session wrote. A setting in such a folder could start a command as you, outside the sandbox. Now git takes no configuration from there.
+- An agent's pull request could go into the default branch, get `pulsar/review` and merge.
+  - A pull request must name the constellation's target as its base, in the command.
+  - The status and the merge are refused for an agent's pull request with another base.
+  - The reviewer no longer merges a person's pull request into the default branch, also with `[review] scope = "all"`. It still posts the status, and you merge.
+- A cut session trusted its old working copy. It goes on only when its protected files are as they were, and as the default branch has them. If not, a new session starts, and the run says why.
+- A report that is a link is not read. A link could put the text of another file in the run's summary.
+- `pulsar run <agent>` and `pulsar review` give the session the target branch of its constellation.
+
+**The update needs**
+
+- `pulsar install`, on each computer. It holds from the next session on.
+- `/pulsar:init` in each repository, for the same git fix in `.skills/pulsar/hooks/guard.py`.
+- A session that was cut before the update starts anew. What it pushed is kept.
 
 ## 0.1.11 (2026-12-22)
 

@@ -93,6 +93,9 @@ class GitHub(BaseHTTPRequestHandler):
                 state["protection"][branch] = self.stored(data)
             found = state["protection"].get(branch)
             return (200, found) if found else (404, {"message": "Branch not protected"})
+        one = re.fullmatch(r"pulls/(\d+)", kind)
+        if one and self.command == "GET":
+            return next(((200, p) for p in state["pulls"] if p["number"] == int(one.group(1))), (404, {"message": "Not Found"}))
         if kind in ("labels", "milestones", "pulls", "issues"):
             if self.command == "POST":
                 number = len(state[kind]) + 1

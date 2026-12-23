@@ -1,5 +1,6 @@
 """Tests who is trusted, whose a pull request is, and the guard of a session, against
 tests/fake_github.py. Run: python3 tests/test_trust.py"""
+import ast
 import json
 import os
 import subprocess
@@ -91,7 +92,7 @@ class Fake(unittest.TestCase):
         (self.run_dir / "guard.json").unlink(missing_ok=True)
         (self.run_dir / "session.json").write_text(json.dumps(dict(
             {"agent": "builder", "can": "code", "tag": "nightly-dev 2026-12-22 01:00, run 1 of 1, round 1", "people": ["alice"],
-             "app": APP, "scope": "agents", "labels": {"ready-for-agent": "afk"}}, **more)))
+             "app": APP, "target": "agents/pulsar/main", "scope": "agents", "labels": {"ready-for-agent": "afk"}}, **more)))
 
     def ask(self, command, **event):
         """The guard's answer to a Bash command: "" when it passes, else its reason."""
@@ -298,6 +299,220 @@ class Forks(Fake):
         self.assertEqual(self.pulsar.waits_for({"kind": "fork", "branch": "agents/pulsar/main", "review": ""}), "")
 
 
+class Target(Fake):
+    """An agent's work merges into the constellation's target, never into the default branch."""
+
+    def setUp(self):
+        super().setUp()
+        into_main = pull(13, BOT, sha=OTHER, base="main")
+        self.serve({f"{R}/issues/5": issue(5, OWNER), f"{R}/pulls/9": pull(9, BOT), f"{R}/pulls/13": into_main, f"{R}/pulls/14": pull(14, OWNER, ref="fix", sha=OTHER, base="main"),
+                    f"{R}/commits/{SHA}/pulls": [pull(9, BOT)], f"{R}/commits/{OTHER}/pulls": [into_main]})
+        (self.work / "none.md").write_text("Fixes #5: x\n\n" + PERSON + "\n\nNo effect claimed: a rename.")
+
+    def test_a_pull_request_opens_into_the_target_only(self):
+        api, body = "gh api repos/acme/demo/pulls -f head=x -f title=x -F body=@none.md ", {"title": "x", "body": PERSON + "\n\nNo effect claimed: x"}
+        for name, more in (("into-main", {"base": "main"}), ("no-base", {}), ("good", {"base": "agents/pulsar/main"})):
+            (self.work / f"{name}.json").write_text(json.dumps(dict(body, **more)))
+        (self.work / "list.json").write_text("[1]")
+        self.refuses("Write `-f base=agents/pulsar/main`", api, api + "-f base=main", api + "-f base=$TARGET",
+                     "gh pr create --title x --body-file none.md", "gh pr create -B main --body-file none.md", "gh pr new --base=main --body-file none.md",
+                     "gh api repos/acme/demo/pulls --input into-main.json", "gh api repos/acme/demo/pulls --input no-base.json")
+        self.refuses("the pull request's base is not known", "gh api repos/acme/demo/pulls --input not-there.json", "gh api repos/acme/demo/pulls --input list.json",
+                     "gh api repos/acme/demo/pulls --input -")
+        self.passes(api + "-f base=agents/pulsar/main", "gh pr create --base agents/pulsar/main --body-file none.md",
+                    "gh api repos/acme/demo/pulls --input good.json")
+
+    def test_a_pull_request_is_not_moved_to_another_base(self):
+        self.refuses("this command says `main`", "gh pr edit 9 --base main", "gh api -X PATCH repos/acme/demo/pulls/9 -f base=main")
+        self.passes("gh pr edit 9 --title y", "gh api -X PATCH repos/acme/demo/pulls/9 -f state=closed")
+
+    def test_neither_the_status_nor_the_merge_reaches_the_default_branch(self):
+        self.session(can="review", agent="reviewer")
+        self.refuses("goes into `main`, and this session merges into `agents/pulsar/main` only", "gh pr merge 13 --squash", "gh pr review 13 --approve",
+                     "gh api -X PUT repos/acme/demo/pulls/13/merge -f merge_method=squash",
+                     f"gh api repos/acme/demo/statuses/{OTHER} -f state=success -f context=pulsar/review")
+        self.passes("gh pr merge 9", f"gh api repos/acme/demo/statuses/{SHA} -f state=success -f context=pulsar/review")
+
+    def test_one_commit_with_two_pull_requests_gets_no_status(self):
+        self.session(can="review")
+        self.serve(dict(self.data, **{f"{R}/commits/{SHA}/pulls": [pull(9, BOT), pull(15, BOT, ref="agents/pulsar/builder/again", base="main")]}))
+        self.refuses("#15 goes into `main`", f"gh api repos/acme/demo/statuses/{SHA} -f state=success")
+
+    def test_a_persons_pull_request_gets_a_status_and_no_merge_into_the_default_branch(self):
+        self.session(can="review", scope="all")
+        self.serve(dict(self.data, **{f"{R}/commits/{OTHER}/pulls": [pull(14, OWNER, ref="fix", sha=OTHER, base="main")]}))
+        self.passes(f"gh api repos/acme/demo/statuses/{OTHER} -f state=success -f context=pulsar/review")
+        self.refuses("goes into `main`", "gh pr merge 14")
+
+    def test_a_target_that_is_not_known_is_a_refusal(self):
+        self.session(can="review", target="")
+        self.refuses("has no target branch", "gh pr merge 9", f"gh api repos/acme/demo/statuses/{SHA} -f state=success")
+
+    def test_a_session_started_by_hand_takes_the_target_of_its_constellations(self):
+        self.addCleanup(setattr, self.pulsar, "all_routines", self.pulsar.all_routines)
+        some = [{"id": "demo-builder", "agent": "builder"}, {"constellation": "a", "agents": ["builder:lion", "reviewer"], "target": "agents/pulsar/two"},
+                {"constellation": "b", "agents": ["builder"], "target": "agents/pulsar/main"}]
+        self.pulsar.all_routines = lambda repo: some
+        usual = self.pulsar.usual_target
+        self.assertEqual([usual("demo", "builder"), usual("demo", "reviewer"), usual("demo", "builder", "agents/pulsar/two"),
+                          usual("demo", "builder", "main"), usual("demo", "gardener")],
+                         ["agents/pulsar/main", "agents/pulsar/two", "agents/pulsar/two", "agents/pulsar/main", ""])
+
+
+class Outside(Fake):
+    """The runner acts as the owner, outside the sandbox. Nothing that a session wrote may start a
+    program there, or lead it to a file from somewhere else."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, self.pulsar, "BIG_FOLDER_MB", self.pulsar.BIG_FOLDER_MB)
+        self.pulsar.BIG_FOLDER_MB = 1
+        (self.work / ".gitignore").write_text(".pulsar-run/\n.venv/\n")
+        self.ran = self.run_dir / "ran"
+        self.trap = self.run_dir / "trap"
+        self.trap.write_text(f"#!/bin/sh\necho \"$0 $*\" >> {self.ran}\n")
+        self.trap.chmod(0o755)
+
+    def arm(self, repo):
+        """Every setting by which git starts a program for a question like the runner's."""
+        for key in ("core.fsmonitor", "diff.external", "core.sshCommand", "core.pager", "pager.status", "pager.log", "gpg.program", "filter.x.clean",
+                    "filter.x.smudge", "diff.x.textconv", "diff.x.command", "core.alternateRefsCommand", "credential.helper"):
+            git(repo, "config", key, str(self.trap))
+        git(repo, "config", "log.showSignature", "true")
+        git(repo, "config", "filter.x.required", "true")
+        (repo / "more").write_text(f"[core]\n\tfsmonitor = {self.trap}\n")
+        git(repo, "config", "include.path", str(repo / "more"))
+        for hook in ("post-index-change", "reference-transaction", "post-checkout", "pre-push"):
+            (repo / ".git/hooks").mkdir(exist_ok=True)
+            (repo / ".git/hooks" / hook).write_text(self.trap.read_text())
+            (repo / ".git/hooks" / hook).chmod(0o755)
+
+    def armed(self, name=".pulsar-run/x"):
+        """A repository that the session made, with a file large enough to be dropped."""
+        repo = self.work / name
+        repo.mkdir(parents=True)
+        git(repo, "init", "-q", "-b", "agents/pulsar/builder/issue-5")
+        (repo / "a").write_text("a")
+        (repo / ".gitattributes").write_text("* filter=x diff=x\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "x")
+        (repo / "a").write_text("b")
+        (repo / "big").write_bytes(b"x" * 2_000_000)
+        self.arm(repo)
+        self.ran.unlink(missing_ok=True)
+        return repo
+
+    def test_the_trap_works(self):
+        repo = self.armed()
+        subprocess.run(["git", "status"], cwd=repo, capture_output=True)
+        self.assertTrue(self.ran.exists(), "plain git starts what the configuration names")
+
+    def test_no_question_about_a_sessions_repository_starts_a_program(self):
+        repo = self.armed()
+        ask = self.pulsar.session_git
+        self.assertIn(" M a", ask(repo, "status", "--porcelain", "-z", "--ignored").stdout)
+        self.assertEqual(ask(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "agents/pulsar/builder/issue-5")
+        self.assertEqual(ask(repo, "diff", "--name-only", "HEAD").stdout.split(), ["a"])
+        for question in (("log", "-1", "-p"), ("stash", "list"), ("ls-files", "-s"), ("show", "HEAD:a")):
+            self.assertEqual(ask(repo, *question).returncode, 0, question)
+        self.assertEqual(self.pulsar.drop_big_folders(self.work), [])
+        self.assertTrue((repo / "big").exists(), "its work is not pushed, so it stays")
+        self.assertFalse(self.ran.exists(), self.ran.exists() and self.ran.read_text())
+
+    def test_the_working_copy_itself_and_a_repository_on_its_list_start_nothing(self):
+        inner = self.armed("inner")
+        git(self.work, "add", "-f", "inner")
+        self.arm(self.work)
+        self.ran.unlink(missing_ok=True)
+        (self.work / ".venv").mkdir()
+        (self.work / ".venv/big").write_bytes(b"x" * 2_000_000)
+        self.assertEqual(self.pulsar.drop_big_folders(self.work), [".venv"])
+        self.assertTrue((inner / "big").exists())
+        self.assertFalse(self.ran.exists(), self.ran.exists() and self.ran.read_text())
+
+    def test_the_two_guards_start_nothing_either(self):
+        self.armed()
+        push = "cd .pulsar-run/x && git push origin agents/pulsar/builder/issue-5"
+        self.ask(push), self.ask("git push", cwd=str(self.work / ".pulsar-run/x"))
+        event = json.dumps({"tool_name": "Bash", "cwd": str(self.work), "tool_input": {"command": push}})
+        subprocess.run([sys.executable, str(ROOT / "templates/pulsar/hooks/guard.py")], input=event, text=True, capture_output=True,
+                       env=dict(self.env, PULSAR_CAN="code", CLAUDE_PROJECT_DIR=str(self.work)))
+        from importlib.machinery import SourceFileLoader
+        guard = SourceFileLoader("guard", str(ROOT / "templates/pulsar/hooks/guard.py")).load_module()
+        self.assertEqual(guard.git(str(self.work / ".pulsar-run/x"), "log", "-1", "--format=%s"), "x")
+        guard.git(str(self.work / ".pulsar-run/x"), "status")  # plain git starts the trap here
+        self.assertFalse(self.ran.exists(), self.ran.exists() and self.ran.read_text())
+
+    def test_a_second_working_tree_is_read_too(self):
+        tree = self.work / ".pulsar-run/before"
+        git(self.work, "worktree", "add", "-q", "-b", "before", str(tree))
+        (tree / "big").write_bytes(b"x" * 2_000_000)
+        self.assertIn("?? big", self.pulsar.session_git(tree, "status", "--porcelain").stdout)
+        self.assertEqual(self.pulsar.session_git(tree, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "before")
+        self.assertEqual(self.pulsar.drop_big_folders(self.work), [])
+
+    def test_a_folder_that_is_no_repository_gives_no_answer(self):
+        self.assertNotEqual(self.pulsar.session_git(self.run_dir, "status").returncode, 0)
+        os.mkfifo(self.run_dir / ".git")
+        self.assertNotEqual(self.pulsar.session_git(self.run_dir, "status").returncode, 0)
+
+    # Each function that runs git by its own hand. None of them runs it in a folder a session wrote:
+    # `app_session` does so before the session starts, with the configuration that the runner put there.
+    PLAIN_GIT = {"session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
+                 "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
+                 "cmd_available", "read_github", "prepare", "fetch", "owner_of"}
+    GIT_TRY = {"follow_default", "open_collection_pulls", "as_left", "waiting_settings", "at"}  # in the runner's own clone
+
+    def test_no_other_function_runs_git(self):
+        plain, tried = set(), set()
+        files = [RUNNER, *sorted((ROOT / "pulsar_core").rglob("*.py"))]
+        for function in [n for f in files for n in ast.walk(ast.parse(f.read_text())) if isinstance(n, ast.FunctionDef)]:
+            for call in [n for n in ast.walk(function) if isinstance(n, ast.Call)]:
+                name = getattr(call.func, "id", getattr(call.func, "attr", ""))
+                first = call.args[0] if call.args else None
+                first = first.elts[0] if isinstance(first, (ast.List, ast.Tuple)) and first.elts else first
+                if name == "git_try":
+                    tried.add(function.name)
+                elif name in ("sh", "run", "Popen", "check_output") and isinstance(first, ast.Constant) and first.value == "git":
+                    plain.add(function.name)
+        self.assertEqual((plain - self.PLAIN_GIT, tried - self.GIT_TRY), (set(), set()),
+                         "in a folder that a session could write, ask with `session_git`; anywhere else, add the function here")
+        guard = (ROOT / "templates/pulsar/hooks/guard.py").read_text()
+        self.assertEqual(guard.count('run(["git"'), 1, "the guard asks with its own `git()` only")
+
+    def test_a_link_is_never_followed(self):
+        read = self.pulsar.plain_file
+        secret = self.run_dir / "secret"
+        secret.write_text("GH_TOKEN=x")
+        scratch = self.work / ".pulsar-run"
+        scratch.mkdir()
+        (scratch / "report.md").write_text("done")
+        self.assertEqual(read(self.work, ".pulsar-run/report.md"), b"done")
+        for make in (lambda p: p.symlink_to(secret), lambda p: os.link(secret, p), os.mkfifo, os.mkdir):
+            (scratch / "report.md").unlink()
+            make(scratch / "report.md")
+            self.assertIsNone(read(self.work, ".pulsar-run/report.md"))
+            if (scratch / "report.md").is_dir():
+                (scratch / "report.md").rmdir()
+                (scratch / "report.md").write_text("")
+        away = self.run_dir / "away"
+        away.mkdir()
+        (away / "report.md").write_text("GH_TOKEN=x")
+        subprocess.run(["rm", "-r", str(scratch)], check=True)
+        scratch.symlink_to(away)
+        self.assertIsNone(read(self.work, ".pulsar-run/report.md"), "nor a link in place of the folder")
+
+    def test_the_guard_repeats_no_file_that_the_session_cannot_read(self):
+        home = tempfile.TemporaryDirectory(dir=Path.home())  # outside the temporary folder, which a session may read
+        self.addCleanup(home.cleanup)
+        secret = Path(home.name) / "notes"
+        secret.write_text("One sentence of the owner " + "goes on and " * 9 + "ends.\n\nNo effect claimed: x")
+        (self.work / "body.md").symlink_to(secret)
+        said = self.ask("gh api repos/acme/demo/pulls -f base=agents/pulsar/main -F body=@body.md")
+        self.assertTrue(said)
+        self.assertNotIn("of the owner", said)
+
+
 class Session(Fake):
     """What the guard holds for one session: its tasks, its pull request's text, its subagents, the disk."""
 
@@ -315,12 +530,12 @@ class Session(Fake):
     def test_a_pull_request_shows_its_effect_or_says_that_it_claims_none(self):
         (self.work / "bad.md").write_text("Fixes #5: faster now")
         (self.work / "good.md").write_text(f"Fixes #5: faster\n\n{PERSON}\n\n## Before and after\n\n4.1 s, 1.3 s")
-        (self.work / "none.json").write_text(json.dumps({"title": "x", "body": f"Fixes #5: names\n\n{PERSON}\n\nNo effect claimed: a rename."}))
+        (self.work / "none.json").write_text(json.dumps({"title": "x", "base": "agents/pulsar/main", "body": f"Fixes #5: names\n\n{PERSON}\n\nNo effect claimed: a rename."}))
         (self.work / "stranger.md").write_text(f"Fixes #6: x\n\n{PERSON}\n\nNo effect claimed: docs.")
         start = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=agents/pulsar/builder/issue-5 -f title=x "
-        self.refuses("## Before and after", start + "-F body=@bad.md", "gh pr create --title x --body-file bad.md", "gh pr create --fill",
+        self.refuses("## Before and after", start + "-F body=@bad.md", "gh pr create -B agents/pulsar/main --title x --body-file bad.md", "gh pr create -B agents/pulsar/main --fill",
                      start + "-F body=@not-there.md")
-        self.passes(start + "-F body=@good.md", "gh pr create --body-file good.md", "gh api repos/acme/demo/pulls --input none.json",
+        self.passes(start + "-F body=@good.md", "gh pr create --base agents/pulsar/main --body-file good.md", "gh api repos/acme/demo/pulls --input none.json",
                     f"cat > new.md <<EOF\n{PERSON}\n## Before and after\n1 s, 2 s\nEOF\n" + start + "-F body=@new.md", "gh api repos/acme/demo/pulls?state=open")
         self.refuses("#6 was opened by mallory", start + "-F body=@stranger.md")
 
@@ -358,7 +573,7 @@ class Session(Fake):
         long = "This one sentence " + "goes on and " * 9 + "ends."
         (self.work / "pr.md").write_text(f"Fixes #5: x\n\n{PERSON}\n\n{long}\n\nNo effect claimed: docs.")
         (self.work / "ask.md").write_text(long)
-        opens = "gh api repos/acme/demo/pulls -f head=x -F body=@pr.md"
+        opens = "gh api repos/acme/demo/pulls -f base=agents/pulsar/main -f head=x -F body=@pr.md"
         for _ in range(2):
             said = self.ask(opens)
             self.assertIn("WRITING.md", said)
@@ -558,6 +773,106 @@ class Installed(Fake):
         git(self.checkout, "commit", "-q", "--allow-empty", "-m", "config")
         git(self.checkout, "push", "-q", "origin", "main")
         self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+
+
+class Resumed(Installed):
+    """A cut session goes on in its working copy only when nothing there can bind or start anything new."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("pulsar/hooks", "azimuth/tools"):
+            (self.checkout / ".skills" / name).mkdir(parents=True)
+        (self.checkout / ".claude").mkdir()
+        (self.checkout / ".claude/settings.json").write_text("{}")
+        (self.checkout / ".skills/azimuth/tools/check.py").write_text("print()")
+        (self.checkout / "GOALS.md").write_text("goals")
+        (self.checkout / ".skills/pulsar/hooks/guard.py").write_text((ROOT / "templates/pulsar/hooks/guard.py").read_text())
+        self.config(self.CONFIG)
+        self.copy = self.run_dir / "run/work"
+        self.copy.parent.mkdir()
+        git(self.run_dir, "clone", "-q", "https://github.com/acme/demo.git", str(self.copy))
+        self.pulsar.note_start(self.copy, {"protect": {"paths": ["docs/rules/", "GOALS.md"]}}, self.pulsar.agent_of())
+
+    def why(self):
+        self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        return self.pulsar.as_left(self.copy, self.base)
+
+    def test_a_copy_with_the_sessions_own_work_goes_on(self):
+        (self.copy / "src").mkdir()
+        (self.copy / "src/a.py").write_text("x")
+        git(self.copy, "switch", "-q", "-c", "agents/pulsar/builder/issue-5")
+        git(self.copy, "add", "-A")
+        git(self.copy, "commit", "-q", "-m", "x")
+        (self.copy / ".claude/settings.local.json").write_text("")  # what a sandbox that was killed leaves
+        cache = self.copy / ".skills/azimuth/tools/__pycache__"
+        cache.mkdir()
+        (cache / "check.cpython-311.pyc").write_text("not what check.py says")
+        self.assertEqual(self.why(), "")
+        self.assertFalse(cache.exists(), "a compiled file is not trusted")
+        self.assertEqual(self.why(), "", "and a second time")
+
+    def test_a_protected_file_that_changed_ends_it(self):
+        self.assertEqual(self.why(), "")
+        for name in (".skills/pulsar/config.toml", ".claude/settings.json", ".skills/azimuth/tools/check.py"):
+            with self.subTest(name):
+                before = (self.copy / name).read_bytes()
+                (self.copy / name).write_text("[trust]\npeople = ['mallory']")
+                self.assertIn("changed protected files", self.why())
+                (self.copy / name).write_bytes(before)
+        for name in (".claude/settings.local.json", ".mcp.json", ".skills/pulsar/hooks/json.py", "docs/rules/new.md"):
+            with self.subTest(name):
+                (self.copy / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.copy / name).write_text("{}")
+                self.assertIn("changed protected files", self.why())
+                (self.copy / name).unlink()
+
+    def test_a_folder_above_that_was_moved_does_not_get_around_it(self):
+        (self.copy / ".skills").rename(self.copy / "s2")
+        self.assertIn("changed protected files", self.why())
+        (self.copy / ".skills/pulsar").mkdir(parents=True)
+        (self.copy / ".skills/pulsar/config.toml").write_text("[sandbox]\nbash_sandbox = false\n")
+        self.assertIn("changed protected files", self.why())
+        (self.copy / ".skills/pulsar/config.toml").unlink(), (self.copy / ".skills/pulsar").rmdir(), (self.copy / ".skills").rmdir()
+        (self.copy / ".skills").symlink_to("s2")  # the same content, through a link that can be moved later
+        self.assertIn("changed protected files", self.why())
+
+    def test_new_rules_on_the_default_branch_start_a_new_session(self):
+        self.config(self.CONFIG + "[trust]\npeople = []\n")
+        self.assertIn("changed on the default branch", self.why())
+
+    def test_gits_own_settings_are_put_back(self):
+        config = (self.copy / ".git/config").read_text()
+        ran = self.run_dir / "ran"
+        for key in ("core.fsmonitor", "core.hooksPath"):
+            git(self.copy, "config", key, f"touch {ran}")
+        (self.copy / ".git/config.worktree").write_text("[core]\n")
+        (self.copy / ".git/hooks").mkdir(exist_ok=True)
+        (self.copy / ".git/hooks/post-index-change").write_text("#!/bin/sh")
+        ran.unlink(missing_ok=True)
+        self.assertEqual(self.why(), "")
+        self.assertEqual((self.copy / ".git/config").read_text(), config)
+        self.assertFalse((self.copy / ".git/config.worktree").exists() or (self.copy / ".git/hooks/post-index-change").exists() or ran.exists())
+
+    def test_a_link_in_place_of_gits_settings_writes_nowhere_else(self):
+        mine = self.run_dir / "mine"
+        mine.write_text("the owner's")
+        (self.copy / ".git/config").unlink()
+        (self.copy / ".git/config").symlink_to(mine)
+        self.assertEqual(self.why(), "")
+        self.assertEqual(mine.read_text(), "the owner's")
+
+    def test_a_repository_on_gits_list_of_files_ends_it(self):
+        inner = self.copy / "inner"
+        inner.mkdir()
+        git(inner, "init", "-q")
+        git(inner, "commit", "-q", "--allow-empty", "-m", "x")
+        self.assertEqual(self.why(), "", "a folder beside the files is not asked")
+        git(self.copy, "add", "inner")
+        self.assertIn("another repository", self.why())
+
+    def test_a_copy_without_the_note_starts_new(self):
+        (self.copy.parent / "guarded.json").unlink()
+        self.assertIn("an earlier version", self.why())
 
 
 class Merges(Installed):

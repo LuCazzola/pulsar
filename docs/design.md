@@ -1,6 +1,6 @@
 # pulsar: design
 
-Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Versions 0.1.3 to 0.1.8 make the skills, and the steps of `pulsar app`, agree with it. Version 0.1.9 repairs the app's login, which the first real run with it found hidden from `gh`. Version 0.1.10 moves rules from the agents' texts into software; the session guard has run in tests only. Version 0.1.11 makes the setup a program; it has run in tests only. Not yet done: a real run of 0.1.0 to 0.1.8, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
+Status (2026-12-20): everything below is written and has automated tests. Version 0.1.0 carries the faults and requests of the first repository that ran pulsar with real timers, a real planner, builder and reviewer loop, and restless runs. Version 0.1.1 (2026-12-21) moves the agents' merges to a collection branch and keeps pulsar out of the owner's own work. Version 0.1.2 (2026-12-21) gives the agents their own GitHub App, tags each session on its commits and records, and keeps every secret from the sessions. Versions 0.1.3 to 0.1.8 make the skills, and the steps of `pulsar app`, agree with it. Version 0.1.9 repairs the app's login, which the first real run with it found hidden from `gh`. Version 0.1.10 moves rules from the agents' texts into software; the session guard has run in tests only. Version 0.1.11 makes the setup a program; it has run in tests only. Version 0.1.12 closes four ways out of the sandbox or into the default branch, which a review found. Not yet done: a real run of 0.1.0 to 0.1.8, and of the app on GitHub; its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests and no real night.
 
 ## What it is
 
@@ -134,7 +134,7 @@ The core (`bin/pulsar`, `pulsar_core/`) knows no coding agent and no operating s
 - **Which one runs an agent.** `harness` in the agent's file, or `pulsar set <constellation>.<agent>.harness`. Without it, Claude Code. A change brings a model and an effort that the new one has.
 - **What must hold.** Four guarantees: the sandbox, the list of hosts, the guards before a tool call, the subscription. The runner refuses an agent whose connector lacks one, and names it.
 - **Billing.** The Claude Code connector takes every variable that leads to API billing out of a session. It refuses to start when a settings file names a key or another provider.
-- **Bound to Claude Code still:** the files that a setup writes into a repository (`CLAUDE.md`, `.claude/settings.json`, the format of `guard.py`), the plugin with its skills, and the sheet of the phone page.
+- **Bound to Claude Code still:** [connectors.md](connectors.md) has the list.
 
 No second real coding agent has a connector. Codex CLI was read, not tried (2026-12-22). Its documentation gives a sandbox, a list of hosts and a login on a plan. It does not show that the guards hold: it calls its hooks "a useful guardrail, not a complete enforcement boundary", a hook that fails can let the call go on, and it does not say that they run in `codex exec`. It also tells no cost. Look again when that changes.
 
@@ -162,6 +162,7 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 - **`author_association` is not used.** `COLLABORATOR` also covers people with read access, and `MEMBER` a whole organization.
 - **Whose a pull request is.** `pull_kind()`: the head must be in this repository, by repository id, and the app must have opened it when there is one. The branch name alone proves nothing.
 - **The session guard.** `session-guard`, a hook the runner passes beside `login-guard`, holds what needs GitHub's answer or a memory of the session. It is in the runner, not in the repository's `guard.py`, so it holds in every repository from `pulsar install` on, with older templates too, and the repository cannot change it. Its notes (`session.json`, `guard.json`) are beside the working copy, where the sandbox does not let a command write.
+- **The target.** GitHub's status `pulsar/review` belongs to a commit, not to a base, and the default branch takes it from any source, because `pulsar approve` and the owner's workflow post it there. So the base is checked at the creation, at the status and at the merge. A base that is not the target, or a target that is not known, is a refusal.
 - **What it reads.** The text of a command: a number or a commit id in a shell variable is refused, because it cannot be checked.
 - **What else it holds.** The evidence of a pull request, `max_tasks` of a `code` session (issues moved to `in-progress` or `in-review`), the model and effort of a subagent (Claude Code gives them to the hook in `tool_input`), the header line without an app, and the disk. The reviewer's and the planner's `max_tasks` stay text: their work is spent before a hook could refuse it.
 - **Not covered:** an agent's own raw list of issues; a commit of a fork reached by another address than `pull/<n>/head`; an edit of the owner's text by somebody with write access.
@@ -177,8 +178,10 @@ Decision (2026-12-22): only strangers wait, and nothing here asks a trusted pers
 - **One private repository, `<login>/pulsar-state`.** `<owner>/<repo>/state.json` goes out, `<owner>/<repo>/requests/<id>.json` comes in. The runner writes nothing when GitHub does not say "private", or when a file of somebody else is there.
 - **One commit that is replaced**, so the history keeps nothing. The push has a lease on the commit that was read. A request that arrives in between makes the push fail, and the runner reads again. While a request waits, its commit stays in the history: it proves who sent it.
 - **Who writes the state: the person's own `gh` login on this computer.** It does the runner's other work already, so there is no new secret. A session cannot use it: the sandbox hides it. The tokens of the agents' app name the project's repository alone. `pulsar page` and `pulsar doctor` ask GitHub with each token whether it reads the state repository, and it must not.
-- **Who sent a request.** The author of a commit is only text. GitHub's activity list names the login that pushed, and `standing()` decides on that login. The request must be the one new file of its commit. What GitHub does not name yet waits; after a while it is refused.
+- **Who sent a request.** The author of a commit is only text. GitHub's activity list names the login that pushed, and `standing()` decides on that login. The request must be the one new file of its commit. What GitHub does not name yet waits for 24 hours; then it is refused.
 - **A question gets a decision.** The person must be able to answer from the page alone. So `pulsar ask` refuses a question without a context of 40 to 120 words, an option without its effect, a second question, a long one, or one that names no choice. The context of a merge comes from data: the titles of the merged pull requests in it, checks and review. An old question gets the text of its comment or its issue.
+- **One fault stops one thing.** Each repository, and each step for it, is on its own. What fails becomes a line in `troubles`, and what was known stays. An outage that keeps the state from GitHub cannot be on the page, so a notice tells it after half an hour.
+- **One computer serves a repository's page.** Its state.json names it in `computers`: `id`, `name`, `serves`, `seen`. Another computer leaves that repository alone, and takes it over only at the person's word. The list is made for several computers at work later. That needs a lock for each task on GitHub, which is not here yet.
 - **What a request can do** is a fixed list with exact keys. An id is noted before it runs, so a crash never runs it twice. After 24 hours a request is dropped.
 - **An answer is the person's own comment**, sent with that `gh` login, never as the app. `standing()` then takes it like any other comment. When the login is not trusted, nothing is sent.
 - **A merge** is checked again: the agents' pull request into the default branch, the commit that the page showed, green checks. GitHub gets the same commit, and refuses another one.
@@ -286,6 +289,12 @@ The runner does three things for a collection branch. It makes the branch from t
 
 The guard holds an agent session to this: it pushes and deletes only work branches, and opens pull requests only against the target. Every other branch is the human's. A work branch is temporary: the reviewer deletes it at the merge and the gardener removes leftovers, so finished work leaves no branch behind. `claude/` was the prefix before; the guard and the workflow still take such a branch for an agent's, while the old ones are open.
 
+**What a session wrote.** The runner and the hooks act as the owner, outside the sandbox, so nothing a session wrote may start a program there or lead them to another file.
+
+- **Git** in such a folder goes through `session_git` (the guard has its own `git`). It makes an empty git folder for each question and links the session's objects and branches into it, so no configuration of that folder is read. A list of settings to switch off would miss one. A test fails when another function runs git.
+- **A file** is read with `plain_file`, which follows no link in any part of the path.
+- **The parent of a protected file.** With plain `bwrap`, a protected file's folder can be moved away and made again. Claude Code 2.1.356 refuses that: its sandbox holds each folder above a denied path, and `.git/config`, `.git/hooks`, `.claude/settings.local.json` and `.mcp.json` too. Tried in one real session on 2026-12-22. A resumed session does not depend on it (`as_left`).
+
 **A cut session.** A session can end before its work does: the usage limit is spent, or the timeout comes. The runner gives every session an id it chose (`--session-id`) and keeps the working copy. The next run of that agent continues the same conversation in the same working copy (`--resume`) instead of cloning afresh, three times at most, then starts clean. A restless run retries after 5, 10, then every 15 minutes, so work goes on within a quarter of an hour of the usage coming back. The protocol does not depend on this: agents push after each green step and note in the issue what is next, and the builder finishes an `in-progress` issue it finds with a branch and no pull request.
 
 **No idle time** means: the next session starts the moment the previous one ends. A scheduled constellation does one pass and then waits for its next start time, a day or a week later; a restless run starts the next pass at once.
@@ -361,7 +370,9 @@ Why this way (tested 2026-12-19):
 
 ## The control page
 
-Since 0.2.0, `web/` is the page that shows and also steers. It takes the place of the read-only page above. [control-page.md](control-page.md) says how to host it.
+Since 0.2.0, `web/` is the page that shows and also steers. It takes the place of the read-only page above. [control-page.md](control-page.md) says where it is.
+
+- **One page for everybody**, `lucazzola-pulsar.github.io`, decided on 2026-12-23. A user hosts nothing. The files hold no data, and each person's token opens their own `pulsar-state` alone. The price: who can change those files could read tokens. An organization holds that page and nothing else.
 
 - **No server.** Page and computer meet in one small private repository on GitHub, `pulsar-state`. The page reads `state.json`, and writes one file for each request.
 - **A pasted token, not a login button.** GitHub's web login needs a client secret, and a page cannot keep one. Its device login gives no cross-origin answer to a page. The API itself speaks to a page, so a fine-grained token works: one repository, Contents only.
@@ -397,9 +408,10 @@ web/                        # the control page: plain files for any static host;
 skills/<skill>/SKILL.md
 templates/                  # files rendered into target repositories
 scripts/setup.py            # `pulsar setup`: facts, plan, apply, and the gates
+install.sh                  # the one command: gets the runner, starts `pulsar setup`
 scripts/compare.py          # installed files against the templates, for init on an installed repository
 templates.lock.json         # the template hashes of each release; `compare.py --record` before a release
-tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_package.py, test_connectors.py, test_guard_text.py, test_bridge.py, test_report.py, test_page.py (with browser.py), test_page_to_computer.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
+tests/                      # test_guard.sh, test_runner.sh, test_trust.py, test_state.py, test_compare.py, test_setup.py, test_package.py, test_connectors.py, test_guard_text.py, test_bridge.py, test_report.py, test_steady.py, test_install.py, test_page.py (with browser.py), test_page_to_computer.py; fake_github.py (and fake_gh.py) stands in for GitHub's API
 CHANGELOG.md
 docs/design.md
 docs/connectors.md
