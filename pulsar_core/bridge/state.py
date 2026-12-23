@@ -42,6 +42,22 @@ def gate_on(base, branch):
         return False
 
 
+TEST_FILE = re.compile(r"(?i:(^|[/_.-])(tests?|specs?)([/_.-]|$))|[a-z0-9](Test|Spec)s?\.\w+$")
+
+
+def look_yourself(base, main, sha):
+    """What a reviewer that is a model can let pass, from git and not from what an agent said: tests that
+    go, and a changed CI. A sentence, or ""."""
+    def files(*args):
+        return [f for f in core.git_try(base, "diff", "--name-only", "--no-ext-diff", "-z", *args[:-1], f"origin/{main}...{sha}", "--", args[-1]).stdout.split("\0") if f]
+    said = []
+    for what, found in (("deletes {n} test file{s}", [f for f in files("-M", "--diff-filter=D", ".") if TEST_FILE.search(f)]),
+                        ("changes the CI", files("--no-renames", ".github/workflows/"))):
+        if found:
+            said.append(f"It {what.format(n=len(found), s='s' * (len(found) != 1))}: {', '.join(found[:3])}" + (f" and {len(found) - 3} more." if len(found) > 3 else "."))
+    return " ".join([*said, "Look at that yourself."] if said else [])
+
+
 def merge_ask(base, listed, declined, policy):
     """The question about one collection pull request, or None while a person can do nothing with it.
     Its context comes from data: which changes are in it, and that checks and review passed."""
@@ -66,6 +82,7 @@ def merge_ask(base, listed, declined, policy):
             shown.append(names.pop(0))
         context.append("New: " + ". ".join(shown or [cut(names.pop(0), 300)]) + "." + (f" And {len(names)} more." if names else ""))
     context.append("All checks of this commit passed on GitHub." if checks == "success" else "No check ran on this commit on GitHub.")
+    context += filter(None, [look_yourself(base, main, sha)])
     why = core.vouch(base, pull) if review != "success" and gate_on(base, main) else ""
     context.append("You merge it on GitHub: pulsar never does that itself." + (
         f" GitHub asks for your approval first, because {why}. Read it, then run `pulsar approve {pull['number']}` in a terminal." if why else ""))

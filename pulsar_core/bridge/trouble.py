@@ -2,6 +2,8 @@
 
 Most of it is read from the runs, so it goes away by itself when the next run works. What the
 page's loop meets itself is noted here, and the note goes when the same step works again."""
+import datetime as dt
+
 from . import core, folder, iso, load, report, save, utc
 from .plain import line_of
 
@@ -12,11 +14,17 @@ def note_file(repo):
     return folder(repo) / "trouble.json"
 
 
-def note(repo, key, text=""):
-    """Keep a trouble under its key, or take it away with no text. Its time is that of its first sign."""
-    known = load(note_file(repo), {})
+def noted(repo):
+    return {key: one for key, one in load(note_file(repo), {}).items() if one.get("until", "9") > utc()}
+
+
+def note(repo, key, text="", days=0):
+    """Keep a trouble under its key, or take it away with no text. Its time is that of its first sign. One
+    that nothing here can take away goes after some days."""
+    known = noted(repo)
     if text:
-        kept = dict(known, **{key: {"text": line_of(text, LONGEST), "since": known.get(key, {}).get("since") or utc()}})
+        end = {"until": utc(dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days))} if days else {}
+        kept = dict(known, **{key: {"text": line_of(text, LONGEST), "since": known.get(key, {}).get("since") or utc(), **end}})
     else:
         kept = {k: v for k, v in known.items() if k != key}
     if kept != known:
@@ -38,7 +46,7 @@ def of_runs(routines):
 
 
 def shown(repo, routines):
-    return sorted([*load(note_file(repo), {}).values(), *of_runs(routines)], key=lambda t: t["since"])
+    return sorted([*({"text": n["text"], "since": n["since"]} for n in noted(repo).values()), *of_runs(routines)], key=lambda t: t["since"])
 
 
 # --- the loop itself ------------------------------------------------------------

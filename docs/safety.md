@@ -6,7 +6,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 
 | Lock | It stops |
 |---|---|
-| The agents' GitHub App | Any write of code by a session. Each session gets a token of one hour, for this repo and its role. It reads code, and writes issues and comments. GitHub refuses the rest. |
+| The agents' GitHub App | Any write of code by a session. Each session gets a token for this repo and its role, which ends with the session. It reads code, and writes issues and comments. GitHub refuses the rest. |
 | The runner | A push outside the agent's own work branches, a push with a protected file, a merge of a commit that the reviewer did not approve, and every merge into your default branch. |
 | A fresh clone for each run | Agents that touch your own checkout. |
 | The Bash sandbox | Shell writes outside the working copy, and network beyond `allowed_domains`. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own. |
@@ -30,13 +30,17 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 
 ## What this does not cover
 
-- **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub.
+- **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
+- **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
+  - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
+  - A change that you make with pulsar on the same computer is not told.
+  - A milestone that the agents' app made is closed.
 - **The sandbox is no security boundary**, as its own documentation says. A container would be stronger, and is not built.
 - **Text that you quote or paste** in your own issue counts as yours.
-- **A person with write access** to the repo can edit your issues and comments on GitHub.
-- **A list that an agent gets past the guard** can show a stranger's title. Nothing queues such an issue.
+- **A person with write access** to the repo can edit your issues and milestones on GitHub.
+- **A list that an agent gets past the guard**, with a disguised command, can show a stranger's text. `pulsar issues` never lists such an issue as work.
 - **A picture from an agent** can hold any text. It goes to your own private repository only.
-- **The reviewer is a model too.** A weakened check can get past it. Pull requests that change the CI carry the label `ci`: look at those yourself.
+- **The reviewer is a model too.** A weakened check can get past it. The page's question about your merge names each deleted test file and a changed CI: look at those yourself. It does not see a test that only got weaker.
 
 ## If somebody steals the page's token
 

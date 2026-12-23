@@ -2,6 +2,17 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.4 (2026-12-23)
+
+**Security**: smaller gaps, from the list in [docs/safety.md](docs/safety.md). Update the runner, then run `/pulsar:init` for the new guard.
+
+- When the text of a milestone changes while an agent works, pulsar keeps the old text and tells you. GitHub does not say who did it, so pulsar puts nothing back. A change that you make with pulsar on that computer is not told.
+- Pulsar closes a milestone that the agents' app made.
+- The planner cannot delete a milestone, or send a new text from a file while it closes one.
+- An agent cannot list pull requests with `gh`, or read one from a fork. `pulsar pulls` lists them.
+- The question about your merge names each deleted test file and a changed CI.
+- The GitHub token of a session ends with the session, not up to an hour later.
+
 ## 0.3.3 (2026-12-23)
 
 - In a terminal, pulsar's lines have color: a green `[PASS]`, a red `[FAIL]`, and the details indented below. Commands and addresses stand out.

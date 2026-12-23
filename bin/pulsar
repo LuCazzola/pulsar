@@ -67,7 +67,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.3"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.4"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
@@ -837,7 +837,8 @@ def app_session(repo, url, role, work, env):
     sh("git", "-C", str(work), "config", "--local", "--add", "credential.helper", "!gh auth git-credential")
     straight(work, owner, name)
     # The token is written last, so a run refused above leaves none on disk.
-    write_gh_config(folder, app_token(repo, url, role), identity["login"])
+    tokens = [app_token(repo, url, role)]
+    write_gh_config(folder, tokens[0], identity["login"])
     stop, writing = threading.Event(), threading.Lock()
 
     def renew():
@@ -847,6 +848,7 @@ def app_session(repo, url, role, work, env):
             return False  # the old token holds a while; the next try may pass
         with writing:  # a token asked for while the session ended is never written
             if not stop.is_set():
+                tokens.append(token)
                 write_gh_config(folder, token, identity["login"])
         return True
 
@@ -856,6 +858,9 @@ def app_session(repo, url, role, work, env):
         with writing:
             stop.set()
             shutil.rmtree(folder, ignore_errors=True)
+            for token in tokens:  # a copy that the session made ends with it
+                with contextlib.suppress(AppError):
+                    github_call("/installation/token", token, "DELETE")
     return identity, end
 
 
@@ -1889,6 +1894,7 @@ def due_on(day):
 
 def write_milestone(here, text, number=None):
     """Create the milestone of a file's text, or put it in place of milestone `number`."""
+    from pulsar_core import desk
     title, description, due, _ = milestone_of(text)
     data, path = {"title": title, "description": description}, "repos/{owner}/{repo}/milestones"
     if due is not None:
@@ -1901,6 +1907,7 @@ def write_milestone(here, text, number=None):
             made = gh(here, path, "POST", {k: v for k, v in data.items() if v is not None})
     except (RuntimeError, ValueError, OSError) as error:
         die(f"GitHub did not take the milestone: {first_line(error)}")
+    desk.person_wrote(made or {})
     return dict(made or {}, title=title)
 
 
@@ -1914,7 +1921,8 @@ def milestone_due(here, number, day):
     if day and dt.date.fromisoformat(day) < dt.date.today():
         die(f"the due date {day} is in the past")
     not_the_bucket(here, number)
-    gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}", "PATCH", {"due_on": due_on(day)})
+    from pulsar_core import desk
+    desk.person_wrote(gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}", "PATCH", {"due_on": due_on(day)}) or {})
 
 
 def run_dirs(rid):
@@ -2475,6 +2483,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         end_app()
         end_watch()
         return finish("busy" if isinstance(error, Taken) else "preflight-failed", summary=str(error))
+    goals = desk.milestones(routine)
     try:
         with desk.Desk(work, routine, config, held):  # what the session asks of GitHub and its own token cannot do
             result = agent_program.run(connectors.Session(
@@ -2492,6 +2501,9 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     finally:
         end_app()
         end_watch()
+        watched = desk.changed_milestones(routine, goals, run_dir)
+        if watched:
+            meta["watch"] = watched
     (run_dir / "result.json").write_text(result.raw)
     limit = {"limit": True} if result.limit else {}
     if not result.started:
@@ -3299,6 +3311,9 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
                           tag=session_tag(routine.get("constellation") or routine["id"], started, info, rounds))
             first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
             lines.append(f"{step['agent']}: {meta['outcome']}" + (f" ({first_line})" if first_line else ""))
+            for line in meta.get("watch", []):
+                lines.append(f"watch: {line}")
+                print(f"{label}watch      {line}", flush=True)
             if meta["outcome"] not in ("paused", "busy"):
                 sessions.append({"agent": step["agent"], "outcome": meta["outcome"], "line": first_line,
                                  "started": meta.get("started"), "ended": meta.get("ended"), "cost_usd": meta.get("cost_usd")})

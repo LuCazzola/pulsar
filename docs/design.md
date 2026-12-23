@@ -91,7 +91,7 @@ Else the page says why, and the owner runs `pulsar approve`.
 
 One GitHub App for each repository, made by the owner with `pulsar app`. Without it, every agent is the owner on GitHub, and only the guard could tell them apart. With it, GitHub names the author, and refuses what a token may not do.
 
-- **Tokens.** The runner signs a JWT with `openssl`. It asks for a token of one hour, for one repository and one role. No role may write code. `pull_requests` is read-only too, because GitHub lists `update-branch`, which merges, under it.
+- **Tokens.** The runner signs a JWT with `openssl`. It asks for a token of one hour, for one repository and one role, and ends it with the session. No role may write code. `pull_requests` is read-only too, because GitHub lists `update-branch`, which merges, under it.
 - **Renewal.** A session can outlive its token, and its environment cannot change. So the token is in a `gh` configuration beside the working copy, and the runner renews it. After sleep it does so in seconds.
 - **Hidden.** The sandbox and permission rules hide keys, state and logins. No `Read` rule may cover the session's own login: Claude Code adds those rules to the Bash sandbox, so `gh` could not read it. A hook, `login-guard`, holds that part.
 - **Fallback.** None: a run that cannot act as the app does not start.

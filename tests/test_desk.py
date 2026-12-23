@@ -337,8 +337,8 @@ class Session(Desk):
                      f"gh api repos/acme/demo/statuses/{SHA} -f state=success -f context=pulsar/review", "gh api repos/acme/demo/pulls/9/reviews -f event=APPROVE")
         self.refuses("`git fetch origin`", "gh api -X PUT repos/acme/demo/pulls/9/update-branch", "gh pr update-branch 9")
         self.refuses("`pulsar drop", "gh api -X DELETE repos/acme/demo/git/refs/heads/agents/pulsar/builder/issue-5")
-        self.passes("git stash push", "git commit -m push", "git log --grep push", "git fetch origin", "gh api repos/acme/demo/pulls?state=open",
-                    "gh api repos/acme/demo/contents/a.py", "gh pr list", "pulsar push", "pulsar merge 9", "gh api repos/acme/demo/commits/main/check-runs")
+        self.passes("git stash push", "git commit -m push", "git log --grep push", "git fetch origin",
+                    "gh api repos/acme/demo/contents/a.py", "pulsar push", "pulsar merge 9", "gh api repos/acme/demo/commits/main/check-runs")
 
 
 class Pull(Desk):

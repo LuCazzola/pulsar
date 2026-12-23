@@ -548,6 +548,29 @@ class Merge(Bridge):
         self.assertNotIn("pulsar approve", " ".join(ask["context"]))
         self.assertEqual(len(self.calls(f"POST {R}/statuses/{SHA}")), 1)
 
+    def test_a_test_that_goes_and_a_changed_ci_are_named(self):
+        self.files({f"tests/test_{n}.py": f"{n}\n" * 9 for n in "abcde"} | {"src/old.py": "x\n", ".github/workflows/ci.yml": "on: push\n"})
+        self.assertNotIn("yourself", " ".join(self.asked()["context"]), "a commit that is not here yet")
+
+        def asked(**changes):
+            git(self.checkout, "switch", "-q", "-C", "agents/pulsar/main", "main")
+            for name, text in changes.pop("files").items():
+                path = self.checkout / name
+                path.write_text(text) if text else path.unlink()
+            for old, new in changes.pop("moved", {}).items():
+                (self.checkout / old).rename(self.checkout / new)
+            git(self.checkout, "add", "-A")
+            git(self.checkout, "commit", "-q", "-m", "x")
+            git(self.checkout, "push", "-q", "-f", "origin", "agents/pulsar/main")
+            sha = git(self.checkout, "rev-parse", "HEAD").stdout.strip()
+            one = dict(self.PULL, head=dict(self.PULL["head"], sha=sha))
+            return " ".join(self.asked(**{f"{R}/pulls/20": one, f"{R}/pulls": [one], f"{R}/commits/{sha}/status": {"statuses": []},
+                                          f"{R}/commits/{sha}/check-runs": {"check_runs": []}})["context"])
+        self.assertIn("It deletes 1 test file: tests/test_a.py. Look at that yourself.", asked(files={"tests/test_a.py": "", "src/old.py": ""}))
+        self.assertIn("It deletes 4 test files: tests/test_a.py, tests/test_b.py, tests/test_c.py and 1 more. It changes the CI: .github/workflows/ci.yml. Look at that yourself.",
+                      asked(files={**{f"tests/test_{n}.py": "" for n in "abcd"}, ".github/workflows/ci.yml": "on: never\n"}))
+        self.assertNotIn("yourself", asked(files={"src/old.py": "", "tests/test_a.py": "a\n" * 10}, moved={"tests/test_b.py": "tests/test_z.py"}), "a moved test is not gone")
+
     def test_no_check_is_not_a_passed_check(self):
         none = {f"{R}/commits/{SHA}/check-runs": {"check_runs": []}}
         said = " ".join(self.asked(**none)["context"])
