@@ -123,7 +123,7 @@ def project_paths(root):
             with open(note) as handle:
                 return strings(json.load(handle)["protect"])
         except (OSError, ValueError, KeyError, TypeError):
-            pass  # a runner from before 0.4 wrote no list
+            pass  # a runner from before 0.3.17 wrote no list
     return strings(project_config(root).get("protect", {}).get("paths", []))
 
 
