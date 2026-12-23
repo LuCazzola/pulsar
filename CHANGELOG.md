@@ -24,7 +24,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `pulsar setup facts`, `pulsar setup status --json` and `--allow`. One yes covers the whole plan.
 - The setup answers `identity` and `method`, and `false` for a constellation. An empty schedule makes one that runs by hand only.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-23)
 
 **Removed**
 
