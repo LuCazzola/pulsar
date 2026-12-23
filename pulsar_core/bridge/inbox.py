@@ -91,7 +91,7 @@ def read_shape(data, name):
     """The request in `data`, or No with what is wrong with it."""
     try:
         given = json.loads(data.decode(), object_pairs_hook=twice)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise No("The request is not readable JSON.") from None
     if not isinstance(given, dict) or type(given.get("v")) is not int or given["v"] != 1:
         raise No("The request is not of version 1.")
@@ -149,8 +149,8 @@ def waiting(box, head, files, prefix, policy):
     def made_at(path, pushed):
         """The page's own time, which orders its requests; the push's when it has none."""
         try:
-            return moment(json.loads(box.read(files[path])).get("made")) or pushed
-        except (ValueError, AttributeError, BoxError):
+            return box.size(files[path]) <= LARGEST and moment(json.loads(box.read(files[path])).get("made")) or pushed
+        except (ValueError, AttributeError, RecursionError, BoxError):
             return pushed
 
     for path in found:
@@ -180,6 +180,9 @@ def waiting(box, head, files, prefix, policy):
             check_age(given, pushed, now)
         except No as why:
             yield path, name, None, "", str(why)
+            continue
+        except Exception:  # noqa: BLE001 - it goes away like any other: one that stays would stop all that come after it
+            yield path, name, None, "", "The request could not be read."
             continue
         yield path, name, given, user["login"], ""
 

@@ -365,6 +365,29 @@ class In(Bridge):
         self.assertIn("alone in one commit", self.result(name)[1])
         self.assertFalse(self.state()["paused"])
 
+    def test_a_request_that_cannot_be_read_goes_away(self):
+        """One that stays would stop each request that comes after it, on all computers."""
+        self.look()
+        names = {str(uuid.uuid4()): text for text in ("[" * 9000, '{"a":' * 3000, "\xff\x00", "[" * 200_000, "")}
+        for name, text in names.items():
+            self.put(f"{self.place()}/requests/{name}.json", text)
+        self.assertIn("Paused", self.done("pause"))
+        self.assertNotIn("requests/", self.box("ls-tree", "-r", "--name-only", "main"))
+        for name in names:
+            self.assertFalse(self.result(name)[0])
+
+    def test_the_size_comes_before_the_content(self):
+        self.look()
+        read, sizes = self.statebox.StateBox.read, []
+
+        def reads(box, blob):
+            sizes.append(box.size(blob))
+            return read(box, blob)
+        self.patch(self.statebox.StateBox, "read", reads)
+        self.put(f"{self.place()}/requests/{uuid.uuid4()}.json", "x" * 900_000)
+        self.look()
+        self.assertLess(max(sizes), 900_000)
+
     def test_requests_run_in_the_order_in_which_they_were_made(self):
         self.look()
         ago = lambda n: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=n)).isoformat()  # noqa: E731
