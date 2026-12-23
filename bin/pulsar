@@ -869,16 +869,19 @@ def app_problems(repo, url):
     return []
 
 
-def status_probe(owner, name, token):
-    """Whether a token may post a commit status: True, False, or None when unclear. It posts to
-    a commit that does not exist, so nothing changes: 422 means it may, 403 or 404 it may not."""
+def may_post(path, token, data):
+    """Whether a token may write there: True, False, or None when unclear. `data` names a commit that
+    does not exist, so nothing changes: 422 means it may, 403 or 404 it may not."""
     try:
-        github_call(f"/repos/{owner}/{name}/statuses/{'0' * 40}", token, "POST",
-                    {"state": "success", "context": "pulsar/probe"})
+        github_call(path, token, "POST", data)
     except AppError as error:
         code = re.search(r"answered (\d+)", str(error))
-        return True if code and code.group(1) == "422" else False if code and code.group(1) in ("403", "404") else None
+        return {"422": True, "403": False, "404": False}.get(code.group(1)) if code else None
     return True
+
+
+def status_probe(owner, name, token):
+    return may_post(f"/repos/{owner}/{name}/statuses/{'0' * 40}", token, {"state": "success", "context": "pulsar/probe"})
 
 
 # --- who is trusted, and whose a pull request is ---------------------------

@@ -18,6 +18,14 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - `pulsar page --take-over` is gone: each computer has its own place.
   - A computer with 0.2 can work beside one with 0.3. Update the control page before the runner, or the page does not find the new state.
 
+**Removed**
+
+- **Personal tokens for the agents** (`pulsar tokens`). The agents act as their GitHub App, or do not start. `pulsar app` makes it.
+- `pulsar app --by-hand` and `--save`. A second computer takes its key with `pulsar app --key <file>`.
+- `pulsar enable` and `disable`. Use `pulsar set <constellation>.enabled on` or `off`. What is off stays off.
+- `pulsar add` and `remove`. An agent comes from a file in `.skills/pulsar/`. The next sync removes a routine without one.
+- The special treatment of files from before 0.1.10. A missing `[review] scope` now means `agents`.
+
 ## 0.2.0 (unreleased)
 
 - **No questions in your own sessions.** Pulsar asks nothing before an edit of its own files or before `pulsar approve`. `pulsar set questions on` turns both questions on, on one computer. Agent sessions keep each refusal.

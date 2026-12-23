@@ -605,14 +605,8 @@ def broke_in(routine):
 # --- which lock holds a branch -------------------------------------------------------------------
 
 def writes_code(owner, name, token):
-    """Whether a token may write code: True, False, or None when unclear. It asks for a branch at a
-    commit that does not exist, so nothing changes: 422 means it may, 403 or 404 it may not."""
-    try:
-        core.github_call(f"/repos/{owner}/{name}/git/refs", token, "POST", {"ref": f"refs/heads/{core.PREFIX}probe/none", "sha": "0" * 40})
-    except core.AppError as error:
-        code = re.search(r"answered (\d+)", str(error))
-        return True if code and code.group(1) == "422" else False if code and code.group(1) in ("403", "404") else None
-    return True
+    """Whether a token may write code: True, False, or None when unclear."""
+    return core.may_post(f"/repos/{owner}/{name}/git/refs", token, {"ref": f"refs/heads/{core.PREFIX}probe/none", "sha": "0" * 40})
 
 
 def sessions_write(repo, url):
