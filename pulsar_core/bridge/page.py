@@ -199,7 +199,7 @@ class Look:
 
     def ours(self):
         """{place: [blobs]} of each state.json as this computer wrote it, the last one at the end. A pulsar from
-        before 0.4 writes too, and notes the commit alone: then nothing is known."""
+        before 0.3.17 writes too, and notes the commit alone: then nothing is known."""
         return self.memory.get("blobs", {}) if self.memory.get("blobs_at") == self.memory.get("head") else {}
 
     def strange(self, files, place):

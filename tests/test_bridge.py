@@ -309,7 +309,7 @@ class Out(Bridge):
         self.look()
         self.assertEqual(self.told(), [])
         note = Path(self.env["PULSAR_HOME"]) / "page/acme-pulsar-state/look.json"
-        self.forged()  # by a pulsar from before 0.4 on this computer: it notes the commit, and no blob
+        self.forged()  # by a pulsar from before 0.3.17 on this computer: it notes the commit, and no blob
         note.write_text(json.dumps(dict(json.loads(note.read_text()), head=self.box("rev-parse", "main"))))
         self.look(force=True)
         self.assertEqual(self.told(), [])
