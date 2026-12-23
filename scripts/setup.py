@@ -1022,11 +1022,8 @@ def file_changes(s):
         if text != s.read(path):
             out[path] = text
     config = out.get(CONFIG) or s.read(CONFIG)
-    gaps = s.config_gaps(s.config() or tomllib.loads(config))
-    for (section, key), value in reversed(gaps.items()):  # a new line goes to the top of its section
+    for (section, key), value in reversed(s.config_gaps(s.config() or tomllib.loads(config)).items()):  # a new line goes to the top of its section
         config = set_toml(config, section, key, value)
-    if gaps and s.record.get("proof", {}).get("of") != proof_of(s, tomllib.loads(config)):
-        config = set_toml(config, "sandbox", "verified", "")  # what was verified is not what is written now
     set_to(CONFIG, config)
     for name, schedule in s.record["answers"]["schedules"].items():
         path = f".skills/pulsar/constellations/{name}.toml"

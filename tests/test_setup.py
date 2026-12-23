@@ -468,9 +468,11 @@ class SetupTest(unittest.TestCase):
         self.assertIn("you   linger", self.setup_("apply").stdout)
         (self.home / "state/bin/pulsar").write_text('VERSION = "0.0.1"\n')
         self.gate_says("runner", "todo", "is version 0.0.1")
-        (self.home / "state/bin/pulsar").write_text('VERSION = "99.0.0"\n')
-        self.assertIn("newer than this plugin", self.setup_("apply").stdout)
-        self.assertEqual((self.home / "state/bin/pulsar").read_text(), 'VERSION = "99.0.0"\n')
+        version = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["version"]
+        for text, says in (('VERSION = "99.0.0"\n', "newer than this plugin"), (f'VERSION = "{version}"\n# mine\n', "somebody changed it")):
+            (self.home / "state/bin/pulsar").write_text(text)
+            self.assertIn(says, self.setup_("apply").stdout)
+            self.assertEqual((self.home / "state/bin/pulsar").read_text(), text)
 
     def few(self):
         """A folder with the few real programs the tests need, for a PATH without the others."""
@@ -570,22 +572,16 @@ class SetupTest(unittest.TestCase):
         self.put(".skills/pulsar/hooks/guard.py", "pass\n")
         self.gate_says("files", "todo", "the guard does not refuse")
 
-    def test_checks_that_fail_keep_the_setup_open(self):
+    def test_checks_or_a_login_that_fail_keep_the_setup_open(self):
         self.make_app()
         (self.fake / "checks-fail").touch()
         done = self.yes()
         self.assertEqual(done.returncode, 1)
-        self.assertIn("FAIL  verify", done.stdout)
-        self.assertIn("make test", done.stdout)
+        self.assertRegex(done.stdout, "FAIL  verify(.|\n)*make test")
+        (self.fake / "checks-fail").rename(self.fake / "login-fails")
+        self.assertIn("FAIL  the login works inside a session", self.setup_("apply").stdout)
         self.assertEqual(self.config()["sandbox"]["verified"], "")
         self.assertFalse(self.github["pulls"])
-
-    def test_a_login_that_fails_in_a_session_keeps_the_setup_open(self):
-        self.make_app()
-        (self.fake / "login-fails").touch()
-        done = self.yes()
-        self.assertIn("FAIL  the login works inside a session", done.stdout)
-        self.assertEqual(self.config()["sandbox"]["verified"], "")
 
     def test_a_change_of_the_sandbox_after_the_check_runs_it_again(self):
         self.to_pull()
