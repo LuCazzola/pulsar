@@ -452,6 +452,12 @@ class About(Shown):
             self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), comments, policy)["title"], "May I add a package?")
         yes = comment(OWNER, "yes", "01:30")
         self.assertIsNone(self.ask_.waiting_ask(issue(5, OWNER), [question, yes, about, reply], policy))
+        # What the planner notes each night is no new question. One that it asks with `pulsar ask` is.
+        night = [comment(BOT, f"**planner** · x · y\n\n- **Done:** looked\n- **Blocked by:** the owner: the files", f"0{n}:00") for n in (4, 5)]
+        self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), night, policy)["kind"], "text", "nobody answered yet")
+        self.assertIsNone(self.ask_.waiting_ask(issue(5, OWNER), [question, yes, *night], policy))
+        again = comment(BOT, T.question(), "06:00")
+        self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), [question, yes, *night, again], policy)["asked"], again["created_at"])
         self.world([question, about])
         said = self.pulsar.issue_text(self.checkout, 5, policy)
         self.assertIn("answer since the agents' last comment: none", said)

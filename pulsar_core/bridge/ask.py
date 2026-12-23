@@ -189,7 +189,7 @@ def waiting_ask(issue, comments, policy):
             found, link = read_ask(comment.get("body")), {"asked": comment.get("created_at") or "", "url": comment.get("html_url") or ""}
             if found:
                 ask, answered = dict(found, **link, typed=True), False
-            elif not (ask and ask["typed"]):  # a later record does not take a typed question away
+            elif not answered and not (ask and ask["typed"]):  # a later record neither takes a typed question away nor asks an answered one again
                 ask, answered = dict(free_question(issue, comment.get("body")), **link, typed=False), False
         elif core.may(comment.get("user"), policy, "answer") and not about.is_question(comment, policy):
             ask, answered = None, True

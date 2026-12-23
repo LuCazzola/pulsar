@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.15 (2026-12-23)
+
+**Fixed**
+
+- An answered question stays answered. Before, a note that the planner left on the issue later came back to the page as the same question. Only a new question of an agent opens it again.
+- The page forgets the text of an answer when it is sent, so an old answer does not stand in the next question.
+
 ## 0.3.14 (2026-12-23)
 
 **Changed**

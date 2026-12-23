@@ -283,7 +283,7 @@ const act = app.act = {
     app.state.computers.filter(c => !one || c.at === one.at).forEach(({at}) => ask(on ? 'pause' : 'resume', {}, (on ? 'Paused' : 'Resumed') + (one ? `: ${one.name}` : ''), {at}));
   },
   answer(a, value, label) {
-    app.ui.write = app.ui.pick = null;
+    app.ui.write = app.ui.pick = null; delete app.ui.text[a.id];
     ask('answer', {ask: a.id, value}, `Your answer: ${cut(label, 60)}`, {now: true, hide: about(a)});
     draw('h2');
   },
