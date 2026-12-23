@@ -1267,11 +1267,20 @@ class Status(Installed):
         self.assertEqual((now["model"], now["max_tasks"], now["effort"]), ("opus", 1, "high"))
         self.assertFalse(self.pulsar.load_routine("demo-nightly")["enabled"])
         self.assertIn('nightly.builder.model: "opus" (the repository: "sonnet")', self.tool("status", "demo").stdout)
-        self.tool("enable", "demo-nightly")
-        self.pulsar.sync_repo("demo", "https://github.com/acme/demo.git")
-        self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"], "enable is not undone by the file")
+        self.tool("set", "nightly.enabled", "--unset")
+        self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"])
         self.tool("set", "builder.model", "--unset")
         self.assertEqual(self.pulsar.load_routine("demo-builder")["model"], "sonnet")
+
+    def test_routines_from_before_0_3(self):
+        off = dict(self.pulsar.load_routine("demo-nightly"), enabled=False)  # as `pulsar disable` left it
+        self.pulsar.save_routine(off)
+        self.pulsar.save_routine({"id": "mine", "repo": "demo", "url": off["url"], "prompt": "x", "schedule": "", "enabled": True})
+        self.pulsar.sync_repo("demo", off["url"])
+        self.assertFalse(self.pulsar.load_routine("demo-nightly")["enabled"], "what the person stopped stays off")
+        self.assertFalse(self.pulsar.routine_path("mine").exists(), "a routine without a file in the repository goes")
+        self.tool("set", "nightly.enabled", "on")
+        self.assertTrue(self.pulsar.load_routine("demo-nightly")["enabled"])
 
     def test_this_machine_cannot_loosen_a_rule(self):
         path = Path(self.env["PULSAR_CONFIG"]) / "demo.toml"

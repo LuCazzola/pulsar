@@ -9,13 +9,10 @@ Commands:
   setup [step]            set up the repository of this folder: a plan, one yes, then gates that measure each step
   install                 copy the runner to a stable path for the timers, and link `pulsar` in ~/.local/bin
   sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
-  add                     register a routine by hand (any prompt, any repository)
   run <id>                run a routine now
   restless <constellation> run a constellation pass after pass until a deadline
   list                    show routines, their next run and last result
   logs <id>               show the run history of a routine
-  enable|disable <id>
-  remove <id>
   pause|resume <repo>     stop or allow every run for a repository
   page                    set up the control page for the repository of this folder: a private state repository
   publish [repo]          write the state for the control page now
@@ -1181,8 +1178,8 @@ EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
                       "Now the line")
 # What a person runs, never an agent.
-OWNER_COMMANDS = ("milestone", "approve", "app", "account", "pause", "resume", "run", "restless", "enable", "disable", "set",
-                  "remove", "add", "install", "review", "sync", "stop", "page", "publish")
+OWNER_COMMANDS = ("milestone", "approve", "app", "account", "pause", "resume", "run", "restless", "set",
+                  "install", "review", "sync", "stop", "page", "publish")
 # With the disk almost full, a session may still look, delete, commit, push and record.
 SMALL_COMMANDS = ("rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git", "pulsar")
 
@@ -2811,7 +2808,7 @@ def set_local(args):
     if args.setting == "questions":
         return set_questions(args)
     repo = args.repo or repo_here()
-    routines = {r["id"]: r for r in all_routines(repo) if r.get("agent") or r.get("constellation")}
+    routines = {r["id"]: r for r in all_routines(repo)}
     if not routines:
         die(f"no routines for '{repo}'")
     if not args.setting:
@@ -3087,10 +3084,11 @@ def sync_repo(repo_name, url):
                        "description": spec.get("description", ""), "agents": members, "loop": loop, "max_rounds": max_rounds if loop else 1,
                        "schedule": schedule, "target": target, "runs": runs,
                        "prefer": [str(m) for m in spec.get("prefer", [])]}
-    existing = {r["id"]: r for r in all_routines(repo_name) if r.get("agent") or r.get("constellation")}
+    existing = {r["id"]: r for r in all_routines(repo_name)}
     for rid, routine in wanted.items():
         old = existing.get(rid)
-        # `pulsar disable` holds until `enable`. A value from this machine's file ends with its line.
+        # An `off` from before 0.3 (`pulsar disable`) holds until `pulsar set <x>.enabled on`. A value from
+        # this machine's file ends with its line.
         routine["enabled"] = old.get("enabled", True) if old and "enabled" not in old.get("local", {}) else True
     methods = [Path(m).stem for m in sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}", ".skills/pulsar/methods/",
                                         cwd=base).splitlines() if m.endswith(".md")]
@@ -3106,17 +3104,6 @@ def sync_repo(repo_name, url):
     for rid in existing.keys() - wanted.keys():
         delete_routine(rid)
         print(f"{'remove':10} {rid}")
-
-
-def cmd_add(args):
-    if args.schedule:
-        check_schedule(args.schedule)
-    save_routine({
-        "id": slug(args.id), "repo": repo_slug(args.url), "url": args.url, "prompt": args.prompt,
-        "schedule": args.schedule or "", "model": args.model or "",
-        "max_minutes": args.max_minutes, "enabled": True,
-    })
-    print(f"added {slug(args.id)}")
 
 
 def repo_here():
@@ -3412,8 +3399,6 @@ def fresh(routine):
     """Bring the repository's routines in step with its default branch, then return this one
     as it is now: None when the sync removed it. A sync that fails stops the run: the files
     on the default branch are wrong or out of reach, and an agent must not start from old ones."""
-    if not (routine.get("agent") or routine.get("constellation")):
-        return routine  # a routine added by hand has no files to follow
     reason = sync_quietly(routine["repo"], routine["url"])
     if reason:
         die(f"sync failed, nothing ran: {reason.removeprefix('pulsar: ')}")
@@ -3687,21 +3672,6 @@ def cmd_logs(args):
         if meta.get("summary"):
             print("    " + meta["summary"].replace("\n", "\n    "))
     print(f"\nrun records: {STATE / 'runs' / args.id}")
-
-
-def cmd_toggle(args):
-    routine = load_routine(args.id)
-    routine["enabled"] = args.command == "enable"
-    if "enabled" in routine.get("local", {}):  # the file would win at the next sync
-        change_local(routine["repo"], f"constellations.{slug(routine['constellation'])}", "enabled", routine["enabled"])
-    save_routine(routine)
-    print(f"{args.id}: {args.command}d")
-
-
-def cmd_remove(args):
-    load_routine(args.id)
-    delete_routine(args.id)
-    print(f"removed {args.id}")
 
 
 def cmd_pause(args):
@@ -4504,10 +4474,6 @@ def main():
     sub.add_parser("setup", help="set up the repository of this folder: `pulsar setup --help`")
     sub.add_parser("install").set_defaults(fn=cmd_install)
     p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_sync)
-    p = sub.add_parser("add")
-    p.add_argument("id"); p.add_argument("--url", required=True); p.add_argument("--prompt", required=True)
-    p.add_argument("--schedule"); p.add_argument("--model"); p.add_argument("--max-minutes", type=int, default=120)
-    p.set_defaults(fn=cmd_add)
     p = sub.add_parser("run"); p.add_argument("id"); p.set_defaults(fn=cmd_run)
     p = sub.add_parser("restless")
     p.add_argument("constellation"); p.add_argument("--hours", type=float)
@@ -4519,9 +4485,6 @@ def main():
     p.set_defaults(fn=cmd_restless)
     sub.add_parser("list").set_defaults(fn=cmd_list)
     p = sub.add_parser("logs"); p.add_argument("id"); p.add_argument("-n", type=int, default=5); p.set_defaults(fn=cmd_logs)
-    for name in ("enable", "disable"):
-        p = sub.add_parser(name); p.add_argument("id"); p.set_defaults(fn=cmd_toggle)
-    p = sub.add_parser("remove"); p.add_argument("id"); p.set_defaults(fn=cmd_remove)
     for name in ("pause", "resume"):
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
     p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default=".")
