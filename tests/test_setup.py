@@ -203,11 +203,11 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout else None
 
-    def yes(self, answers=None, allow="labels,push,pr,protect"):
+    def yes(self, answers=None):
         """The plan, the question of the hook, a yes, and the first apply."""
         number = self.number(answers)
-        self.assertEqual(self.hook(f"pulsar setup apply --plan {number} --allow {allow}")["permissionDecision"], "ask")
-        return self.setup_("apply", "--plan", number, "--allow", allow)
+        self.assertEqual(self.hook(f"pulsar setup apply --plan {number}")["permissionDecision"], "ask")
+        return self.setup_("apply", "--plan", number)
 
     def make_app(self):
         secrets = self.home / "secrets"
@@ -303,9 +303,9 @@ class SetupTest(unittest.TestCase):
         self.make_app()
         (self.fake / "hang").touch()
         number = self.number()
-        self.hook(f"pulsar setup apply --plan {number} --allow labels,push,pr,protect")
+        self.hook(f"pulsar setup apply --plan {number}")
         # A session of its own, so the kill reaches this run and nothing else.
-        child = subprocess.Popen([sys.executable, PULSAR, "setup", "apply", "--plan", number, "--allow", "labels,push,pr,protect"], cwd=self.repo,
+        child = subprocess.Popen([sys.executable, PULSAR, "setup", "apply", "--plan", number], cwd=self.repo,
                                  env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         end = time.time() + 40
         while not self.sessions() and time.time() < end:
@@ -342,25 +342,25 @@ class SetupTest(unittest.TestCase):
     def test_no_yes_nothing_changes(self):
         number = self.number()
         before = self.tree()
-        self.assertIn("no question was shown to the person", self.setup_("apply", "--plan", number, "--allow", "push").stderr)
+        self.assertIn("no question was shown to the person", self.setup_("apply", "--plan", number).stderr)
         self.assertIn("a person must say yes", self.setup_("apply", "--plan", number, CLAUDECODE="").stderr)
         self.assertIn("no plan was accepted", self.setup_("apply").stderr)
         self.assertEqual(self.tree(), before)
 
-    def test_the_question_counts_once_for_its_own_plan_and_list(self):
+    def test_the_question_counts_once_for_its_own_plan(self):
         number = self.number()
-        asked = self.hook(f"pulsar setup apply --plan {number} --allow labels")
+        asked = self.hook(f"pulsar setup apply --plan {number}")
         self.assertIn("On GitHub", asked["permissionDecisionReason"], "the person reads the program's text")
-        self.assertIn("no question", self.setup_("apply", "--plan", number, "--allow", "labels,push").stderr)
-        self.hook(f"pulsar setup apply --plan {number} --allow labels")
-        self.assertEqual(self.setup_("apply", "--plan", number, "--allow", "labels").returncode, 3)
-        self.assertIn("no question", self.setup_("apply", "--plan", number, "--allow", "labels").stderr)
+        other = self.number({"timezone": "Asia/Tokyo"})
+        self.assertIn("no question", self.setup_("apply", "--plan", other).stderr)
+        self.assertEqual(self.setup_("apply", "--plan", number).returncode, 3)
+        self.assertIn("no question", self.setup_("apply", "--plan", number).stderr)
 
     def test_the_hook_refuses_what_it_cannot_show(self):
-        command = f"pulsar setup apply --plan {self.number()} --allow push"
+        command = f"pulsar setup apply --plan {self.number()}"
         self.assertEqual(self.hook(command, mode="bypassPermissions")["permissionDecision"], "deny")
         self.assertEqual(self.hook(command, PULSAR_CAN="code")["permissionDecision"], "deny")
-        self.assertEqual(self.hook("pulsar setup apply --plan 0123456789 --allow push")["permissionDecision"], "deny")
+        self.assertEqual(self.hook("pulsar setup apply --plan 0123456789")["permissionDecision"], "deny")
         self.assertEqual(self.hook(command + f"; {command}")["permissionDecision"], "deny")
         self.assertIsNone(self.hook("pulsar setup apply"), "going on needs no new yes")
         self.assertIsNone(self.hook("git status"))
@@ -370,17 +370,10 @@ class SetupTest(unittest.TestCase):
 
     def test_a_plan_that_no_longer_holds_is_refused(self):
         number = self.number()
-        self.hook(f"pulsar setup apply --plan {number} --allow protect")
+        self.hook(f"pulsar setup apply --plan {number}")
         self.github["protection"]["main"] = GitHub.stored({"required_status_checks": {"strict": True, "checks": [{"context": "ci", "app_id": -1}]},
                                                            "enforce_admins": False, "required_pull_request_reviews": None})
-        self.assertIn("something changed", self.setup_("apply", "--plan", number, "--allow", "protect").stderr)
-
-    def test_an_action_that_is_not_allowed_waits(self):
-        self.make_app()
-        done = self.yes(allow="labels")
-        self.assertIn("you   push: not in --allow", done.stdout)
-        self.assertEqual(self.git("branch", "--format=%(refname:short)", cwd=self.bare), "main")
-        self.assertNotIn("POST repos/acme/demo/pulls", self.github["writes"])
+        self.assertIn("something changed", self.setup_("apply", "--plan", number).stderr)
 
     # the answers
 

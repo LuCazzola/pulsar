@@ -5,8 +5,7 @@ installs: a scheduled run never needs it.
 
   pulsar setup                         in a terminal: show the plan, ask for one yes, do it to the end
   pulsar setup plan [--answers FILE]   check the answers, print the exact changes and the plan's number
-  pulsar setup apply --plan N --allow labels,push,pr,protect
-                                       do the plan, after the person's yes
+  pulsar setup apply --plan N          do that plan, after the person's yes
   pulsar setup apply                   go on where it stopped; no new yes
   pulsar setup status [--json]         measure every gate; changes nothing in the repository or on GitHub
 
@@ -48,7 +47,6 @@ _spec.loader.exec_module(compare)
 
 WAIT_SECONDS = float(os.environ.get("PULSAR_SETUP_WAIT") or 12 * 3600)  # for the merge
 LOOK_SECONDS = float(os.environ.get("PULSAR_SETUP_LOOK") or 30)
-ACTIONS = ("labels", "push", "pr", "protect")  # what reaches GitHub: each needs its name in --allow
 ASKED_SECONDS = 3600  # how long a question shown by the plugin's hook counts for its plan
 ISSUELESS = ("Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; "
              "the planner fills it, questions its oldest issues against the code, and moves an issue out when another "
@@ -345,8 +343,6 @@ class Setup:
         """After the yes: a commit with no file, so nothing of the person's goes out unseen."""
         if not self.empty:
             return
-        if "push" not in self.record["grants"]:
-            P.die("the repository has no commit, and `push` is not in --allow: make the first commit yourself and push it")
         branch = self.default()
         tree = run("git", "hash-object", "-t", "tree", "-w", "/dev/null", cwd=self.root).stdout.strip()
         made = self.git("commit-tree", tree, "-m", "chore: start the repository")
@@ -626,7 +622,7 @@ class Setup:
 
     # the yes
 
-    def accept(self, number, allow, asked=False):
+    def accept(self, number):
         """Take a plan as accepted. In a coding agent's session the yes is the answer to the question that the
         plugin's hook shows; in a terminal the program asks. A caller with neither is refused."""
         try:
@@ -642,7 +638,7 @@ class Setup:
             note = self.folder / "plans" / f"{number}.asked"
             try:
                 shown = json.loads(note.read_text())
-                good = sorted(shown["allow"]) == sorted(allow) and 0 <= time.time() - shown["at"] < ASKED_SECONDS
+                good = 0 <= time.time() - shown["at"] < ASKED_SECONDS
                 note.unlink()
             except (OSError, ValueError, KeyError, TypeError):
                 good = False
@@ -650,24 +646,18 @@ class Setup:
                 P.die("no question was shown to the person for this plan, so nothing changed. The plugin's hook shows it "
                       f"when this command runs by itself in {the_agent().shell_tool}. Or the person runs, in a terminal:\n"
                       f"cd {shlex.quote(str(self.root))} && {P.INSTALLED if P.INSTALLED.is_file() else Path(P.__file__).resolve()} "
-                      f"setup apply --plan {number} --allow {','.join(allow)}")
-        elif not asked:
+                      f"setup apply --plan {number}")
+        else:
             if not sys.stdin.isatty():
                 P.die("a person must say yes to this plan: run this command in a terminal")
-            without = [a for a in ACTIONS if a not in allow]
-            print("\n" + plan["short"] + (f"\n- Not allowed, so the setup waits there: {', '.join(without)}" if without else ""))
+            print("\n" + plan["short"])
             more = f"details ({plan['notes']} to read)" if plan["notes"] else "details"
             while (said := input(f"\nStart? [Y/n], or {more}: ").strip().lower()) == "details":
                 print("\n" + plan["text"])
             if said not in ("", "y", "yes"):
                 P.die("nothing changed")
         # A branch or a check that was good stays good: only the measured state counts.
-        self.save(answers=plan["answers"], version=P.VERSION, accepted=number, root=str(self.root), ready="",
-                  grants={a: plan["protect"] if a == "protect" else True for a in allow})
-
-    def allowed(self, action):
-        if action not in self.record.get("grants", {}):
-            raise Stop(f"not in --allow: `{action}`. Run `pulsar setup plan`, then apply it with `{action}` allowed", "you")
+        self.save(answers=plan["answers"], version=P.VERSION, accepted=number, root=str(self.root), ready="", protect=plan["protect"])
 
     # the files
 
@@ -1464,7 +1454,7 @@ def gate_protect(s):
 
 
 def do_protect(s):
-    agreed = s.record["grants"]["protect"]
+    agreed = s.record.get("protect") or {}
     for branch, (source, admins) in protections(s).items():
         now = s.protection(branch)
         if not protection_gap(now, source, admins):
@@ -1504,35 +1494,35 @@ def gate_health(s):
     return "`pulsar doctor` finds no fault"
 
 
-# name, check, what makes it so, the action it needs in --allow, the gates it needs ("*": all before it)
+# name, check, what makes it so, the gates it needs ("*": all before it)
 GATES = (
-    ("tools", gate_tools, do_tools, "", ()),
-    ("github", gate_github, do_github, "", ()),
-    ("sandbox", gate_sandbox, do_sandbox, "", ("tools",)),
-    ("runner", gate_runner, do_runner, "", ()),
-    ("account", gate_account, do_account, "", ()),
-    ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), "", ()),
-    ("branch", gate_branch, do_branch, "", ("github",)),
-    ("files", gate_files, do_files, "", ("branch",)),
-    ("labels", gate_labels, do_labels, "labels", ("github",)),
-    ("identity", gate_identity, do_identity, "", ("files",)),
-    ("verify", gate_verify, do_verify, "", ("tools", "sandbox", "runner", "account", "files", "identity")),
-    ("verified", gate_verified, do_verified, "", "*"),
-    ("commit", gate_commit, do_commit, "", "*"),
-    ("push", gate_push, do_push, "push", "*"),
-    ("pull request", gate_pr, do_pr, "pr", "*"),
-    ("merge", gate_merged, do_merged, "", "*"),
-    ("collection", gate_collection, do_collection, "push", "*"),
-    ("protection", gate_protect, do_protect, "protect", "*"),
-    ("timers", gate_timers, do_timers, "", "*"),
-    ("health", gate_health, None, "", "*"),
+    ("tools", gate_tools, do_tools, ()),
+    ("github", gate_github, do_github, ()),
+    ("sandbox", gate_sandbox, do_sandbox, ("tools",)),
+    ("runner", gate_runner, do_runner, ()),
+    ("account", gate_account, do_account, ()),
+    ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), ()),
+    ("branch", gate_branch, do_branch, ("github",)),
+    ("files", gate_files, do_files, ("branch",)),
+    ("labels", gate_labels, do_labels, ("github",)),
+    ("identity", gate_identity, do_identity, ("files",)),
+    ("verify", gate_verify, do_verify, ("tools", "sandbox", "runner", "account", "files", "identity")),
+    ("verified", gate_verified, do_verified, "*"),
+    ("commit", gate_commit, do_commit, "*"),
+    ("push", gate_push, do_push, "*"),
+    ("pull request", gate_pr, do_pr, "*"),
+    ("merge", gate_merged, do_merged, "*"),
+    ("collection", gate_collection, do_collection, "*"),
+    ("protection", gate_protect, do_protect, "*"),
+    ("timers", gate_timers, do_timers, "*"),
+    ("health", gate_health, None, "*"),
 )
 
 
 def walk(s, change):
     """Go through the gates. With `change`, do what is missing. Returns one result for each."""
     results, passed, before = [], set(), []
-    for name, check, do, action, needs in GATES:
+    for name, check, do, needs in GATES:
         needs = tuple(before) if needs == "*" else needs
         before.append(name)
         waits = [n for n in needs if n not in passed]
@@ -1551,8 +1541,6 @@ def walk(s, change):
         state, detail = measure()
         if state in ("todo", "you") and do and change:
             try:
-                if action:
-                    s.allowed(action)
                 do(s)
                 state, detail = measure()
                 state = "FAIL" if state == "todo" else state
@@ -1615,7 +1603,6 @@ def main(runner, argv):
     parser.add_argument("--path", default=".")
     parser.add_argument("--answers", default="", help="plan: a JSON file with what differs from the proposal")
     parser.add_argument("--plan", default="", help="apply: the number of the plan the person saw")
-    parser.add_argument("--allow", default="", help=f"apply: what may reach GitHub, of {','.join(ACTIONS)}")
     parser.add_argument("--json", action="store_true", help="status: for a program")
     args = parser.parse_args(argv)
     if os.environ.get("PULSAR_CAN"):
@@ -1631,7 +1618,7 @@ def main(runner, argv):
             except (OSError, ValueError) as error:
                 P.die(f"{args.answers} cannot be read as JSON: {error}")
         number, text = s.plan(given)
-        print(f"{text}\n\nTo start: pulsar setup apply --plan {number} --allow {','.join(ACTIONS)}")
+        print(f"{text}\n\nTo start: pulsar setup apply --plan {number}")
         return 0
     if args.step == "status":
         if not s.record.get("answers"):
@@ -1650,18 +1637,12 @@ def main(runner, argv):
         except OSError:
             P.die("another `pulsar setup` runs for this repository now")
         if args.step == "apply" and args.plan:
-            allow = [a for a in args.allow.split(",") if a]
-            unknown = [a for a in allow if a not in ACTIONS]
-            if unknown:
-                P.die(f"--allow does not know {unknown[0]}: use {', '.join(ACTIONS)}")
-            s.accept(args.plan, allow)
-        elif args.allow:
-            P.die("--allow needs --plan: the yes is for one plan")
+            s.accept(args.plan)
         elif not s.record.get("accepted"):
             if args.step == "apply" or P.in_agent_session() or not sys.stdin.isatty():
                 P.die("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command")
             number, _ = s.plan({})
-            s.accept(number, list(ACTIONS))
+            s.accept(number)
         s.first_commit()
         s.refuse_old()
         code = finish(walk(s, change=True))

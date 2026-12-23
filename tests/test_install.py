@@ -273,12 +273,6 @@ class Terminal(S.SetupTest):
         self.assertIn("changes that are not committed", said)
         self.assertTrue((self.repo / "secret.txt").is_file())
 
-    def test_no_first_commit_without_push_in_the_list(self):
-        self.bare_repository()
-        self.env["CLAUDECODE"] = "1"
-        self.assertIn("make the first commit yourself", self.yes(allow="labels").stderr)
-        self.assertEqual(self.git("for-each-ref", cwd=self.bare), "")
-
     def test_commits_that_are_not_pushed_are_the_persons_to_push(self):
         self.bare_repository()
         self.put("a.txt", "mine")
@@ -334,9 +328,9 @@ class Terminal(S.SetupTest):
         self.assertLessEqual(len([line for line in short.splitlines() if line.strip()]), 8, short)
         self.assertIn("make test", short, "the plan is there")
         self.assertIn("required_status_checks", details, "and all of it, for who asks")
-        for word in ("--allow", "--plan", "required_status_checks"):
+        for word in ("--plan", "required_status_checks"):
             self.assertNotIn(word, short)
-        self.assertNotIn("--allow", details)
+        self.assertNotIn("--plan", details)
         self.assertIn("nothing changed", details)
         self.assertFalse(self.github["writes"], "nothing without a yes")
 
