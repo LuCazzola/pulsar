@@ -35,7 +35,7 @@ printf 'description = "Write a report."\nagents = ["reporter"]\nschedule = "*-*-
 printf -- '---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite the report in .pulsar-run/report.md.\n' > .skills/pulsar/agents/reporter.md
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
-sed -i 's|^# setup = .*|setup = "echo built >> ../setup-ran"|; s|^# deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
+sed -i 's|^setup = .*|setup = "echo built >> ../setup-ran"|; s|^deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
 # `pulsar setup` leaves this note when all its gates pass (tests/test_setup.py); without it, no first timer.
@@ -280,10 +280,10 @@ printf '\n[report]\nsheet = "https://x"\n[notify]\npush = true\n' >> .skills/pul
 ok "doctor says in one line that the old page and the notices are gone" '[ "$($R doctor . 2>&1 | grep -c "^note  .*gone since 0.2")" = 1 ]'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
-sed -i 's|^# allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
+sed -i 's|^allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
 ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no tool folder is opened to sessions: ~/.local/share/uv: .*uv/python, and only that"'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
-ok "doctor passes the folder of uv's Pythons" 'sed -i "s|^# allow_read = .*|allow_read = [\"~/.local/share/uv/python\"]|" .skills/pulsar/config.toml && commit -qam uvpy && git push -q origin main && $R doctor . 2>&1 | grep -q "^pass  no tool folder"'
+ok "doctor passes the folder of uv's Pythons" 'sed -i "s|^allow_read = .*|allow_read = [\"~/.local/share/uv/python\"]|" .skills/pulsar/config.toml && commit -qam uvpy && git push -q origin main && $R doctor . 2>&1 | grep -q "^pass  no tool folder"'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 echo "# patched" >> "$PULSAR_HOME/bin/pulsar"
 ok "doctor finds a runner that differs from the plugin" '$R doctor . --plugin "$ROOT/bin/pulsar" 2>&1 | grep -q "^FAIL  runner is the plugin.s: the installed copy differs"'

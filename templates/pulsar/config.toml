@@ -20,13 +20,13 @@ runs_checks = false
 wait_minutes = 45
 
 [environment]
-# Shell command run in the fresh working copy before each session.
-# setup = "conda activate myenv && pip install -e ."
+# Shell command run in the fresh working copy before each session, such as "conda activate myenv && pip install -e .".
+setup = ""
 # Roles that need the setup. A `plan` session only reads, so it skips it by default.
 # Add "plan" when the planner runs something the setup provides: a check
 # command, a dataset the setup links, a tool it installs. Without it those sessions see a
 # bare clone.
-# setup_roles = ["code", "review"]
+setup_roles = ["code", "review"]
 
 [sandbox]
 # Bash commands run in Claude Code's sandbox: writes stay in the working copy,
@@ -36,9 +36,9 @@ allowed_domains = ["github.com", "api.github.com"]
 # Optional filesystem limits, in Claude Code's sandbox path syntax. Typical for a public
 # repository: hide the home folder. The package caches of uv, pip, poetry, npm, pnpm, yarn, Go
 # and Cargo need nothing here: each session has its own, and never writes in yours.
-# deny_read = ["~"]
-# allow_read = ["~/.gitconfig"]
-# allow_write = []
+deny_read = []     # such as ["~"]
+allow_read = []    # such as ["~/.gitconfig"]
+allow_write = []
 # Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
 # other projects run what is in it. Point such a tool at a folder in the working copy.
 # `pulsar setup` writes the date when the checks passed in the sandbox. While it is empty, no agent starts.

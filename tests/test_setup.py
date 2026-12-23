@@ -663,6 +663,34 @@ class SetupTest(unittest.TestCase):
         self.github["labels"].clear()
         self.gate_says("labels", "todo", "labels are missing")
 
+    def test_an_updated_repository_gets_what_is_missing_and_keeps_its_own(self):
+        """Set up by an earlier version, with an agent that the templates no longer have; the update is merged."""
+        self.to_pull()
+        self.merge()
+        self.assertEqual(self.setup_("apply").returncode, 0)
+        self.git("switch", "-q", "main")
+        self.git("pull", "-q", "origin", "main")
+        mine = {"agents/reporter.md": "---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite.\n",
+                "constellations/morning-report.toml": 'agents = ["reporter"]\nschedule = "*-*-* 07:00:00"\n'}
+        for name, text in mine.items():
+            self.put(f".skills/pulsar/{name}", text)
+        self.commit("mine")
+        file = self.home / "state/setup/demo.json"
+        record = json.loads(file.read_text())
+        record["answers"]["schedules"]["morning-report"] = ""
+        record["answers"]["method"] = "lion"
+        record["grants"] = {"protect": record.pop("protect")}
+        file.write_text(json.dumps(record))
+        self.github["labels"].clear()
+        self.github["protection"].clear()
+        self.assertIn("you   protection: the protection of main is not what you saw", self.setup_("apply").stdout)
+        done = self.yes()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((len(self.github["labels"]), len(self.github["protection"]), self.sessions()), (7, 2, 1))
+        for name, text in mine.items():
+            self.assertEqual(self.git("show", f"main:.skills/pulsar/{name}", cwd=self.bare), text.strip())
+        self.assertTrue((self.home / "units/pulsar-demo-morning-report.timer").is_file())
+
     def test_a_doctor_fault_fails_the_last_gate(self):
         self.to_pull()
         config = self.repo / ".skills/pulsar/config.toml"

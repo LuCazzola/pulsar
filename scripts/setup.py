@@ -126,14 +126,6 @@ def prepare():
         offer(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "workflow"], "Log in to GitHub")
 
 
-def calendar_problem(schedule):
-    try:
-        P.check_schedule(schedule)
-    except SystemExit as stop:
-        return str(stop.code).removeprefix("pulsar: ")
-    return ""
-
-
 def the_agent():
     """The coding agent that a new setup uses. `pulsar set <constellation>.<agent>.harness` changes it later."""
     return P.connectors.agent()
@@ -292,6 +284,10 @@ def hidden_tools(answers):
         return []
     return sorted({where for c in answers["checks"].values() for where in [tool_in_home(first_word(c))]
                    if where and P.opens_tools(os.path.dirname(where))})
+
+
+SECTIONS = ("checks", "environment", "sandbox", "protect", "review", "trust", "ci")  # answers that are parts of config.toml
+UNSET = {"setup_roles": ["code", "review"], "scope": "all"}  # what a missing line of config.toml means, when that is not empty
 
 
 # --- the setup of one repository ---------------------------------------------------------------
@@ -503,12 +499,9 @@ class Setup:
             answers, sources, notes = old, {}, []
         if self.installed():  # the repository has its values: a new computer takes them as they are
             config = self.merged_config()
+            for part in SECTIONS:
+                answers[part] = {k: config.get(part, {}).get(k, UNSET.get(k, type(v)())) for k, v in answers[part].items()}
             answers["checks"] = config.get("checks", {})
-            answers["environment"] = {"setup": config.get("environment", {}).get("setup", ""),
-                                      "setup_roles": config.get("environment", {}).get("setup_roles", ["code", "review"])}
-            for part in ("sandbox", "protect", "trust"):
-                answers[part] = {k: config.get(part, {}).get(k, []) for k in SCHEMA[part]}
-            answers["review"]["scope"] = config.get("review", {}).get("scope", "all")
             answers["timezone"] = config.get("schedule", {}).get("timezone") or answers["timezone"]
             answers["identity"] = "app" if config.get("identity", {}).get("github_app") else "tokens"
             sources, notes = {}, []
@@ -659,32 +652,18 @@ class Setup:
 
     # the files
 
-    def wanted_config(self):
-        """(section, key) -> value, from the answers and from what later steps found."""
-        a = self.record["answers"]
-        want = {("checks", k): v for k, v in a["checks"].items()}
-        want.update({("sandbox", k): v for k, v in a["sandbox"].items()})
-        want.update({("environment", k): v for k, v in a["environment"].items()})
-        want.update({("protect", "paths"): a["protect"]["paths"], ("trust", "people"): a["trust"]["people"],
-                     ("review", "scope"): a["review"]["scope"], ("ci", "runs_checks"): a["ci"]["runs_checks"],
-                     ("schedule", "timezone"): a["timezone"]})
+    def config_gaps(self):
+        """(section, key) -> value for each line of config.toml that is not as the answers say; None takes a check out."""
+        a, have = self.record["answers"], self.config()
+        want = {(section, key): value for section in SECTIONS for key, value in a[section].items()}
+        want["schedule", "timezone"] = a["timezone"]
+        want.update({("checks", name): None for name in have.get("checks", {}) if name not in a["checks"]})
         if a["identity"] == "app" and P.has_app(self.repo):
             try:
                 want["identity", "github_app"] = P.app_identity(self.repo)["slug"]
             except (P.AppError, KeyError, OSError):
                 pass  # the identity gate says what is wrong
-        return want
-
-    def config_gaps(self):
-        have = self.config()
-        def value(section, key):
-            return have.get(section, {}).get(key)
-        # A key that is not written means its default: an empty text or list, and the two roles.
-        unset = {("environment", "setup_roles"): ["code", "review"]}
-        gaps = {(s, k): v for (s, k), v in self.wanted_config().items()
-                if value(s, k) != v and not (value(s, k) is None and (v in ("", []) or unset.get((s, k)) == v))}
-        extra = [k for k in have.get("checks", {}) if k not in self.record["answers"]["checks"]]
-        return gaps, extra
+        return {(section, key): value for (section, key), value in want.items() if have.get(section, {}).get(key) != value}
 
     def templates(self):
         """Installed path -> template."""
@@ -722,35 +701,22 @@ class Setup:
 
 # --- answers ---------------------------------------------------------------------------------
 
-STRINGS = "a list of texts"
-SCHEMA = {
-    "checks": dict, "environment": {"setup": str, "setup_roles": STRINGS},
-    "sandbox": {"allowed_domains": STRINGS, "deny_read": STRINGS, "allow_read": STRINGS, "allow_write": STRINGS},
-    "protect": {"paths": STRINGS}, "review": {"scope": str}, "trust": {"people": STRINGS}, "ci": {"runs_checks": bool},
-    "timezone": str, "schedules": dict, "account": str, "identity": str,
-}
-WORDS = {str: "a text", bool: "true or false", dict: "an object", STRINGS: STRINGS}
+WORDS = {str: "a text", bool: "true or false", list: "a list of texts"}
 
 
-def problems_of(given, _proposed, schema=None, where=""):
-    """Unknown keys and wrong types, one line each with the fix."""
-    schema = SCHEMA if schema is None else schema
+def problems_of(given, proposed, where=""):
+    """Unknown keys and wrong types, one line each with the fix. The proposal has every key, and a value of its type."""
     if not isinstance(given, dict):
-        return [f"{where or 'the answers'}: must be an object"]
+        return [f"{where.rstrip('.') or 'the answers'}: must be an object"]
     out = []
     for key, value in given.items():
-        name = f"{where}{key}"
-        if key not in schema:
-            out.append(f"{name}: unknown. Use {', '.join(schema)}")
-            continue
-        kind = schema[key]
-        if isinstance(kind, dict):
-            out += problems_of(value, None, kind, f"{name}.")
-        elif kind == STRINGS:
-            if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
-                out.append(f"{name}: must be {STRINGS}, each with something in it")
-        elif not isinstance(value, kind):
-            out.append(f"{name}: must be {WORDS[kind]}")
+        usual = "" if where == "checks." else proposed.get(key)  # a check has any name
+        if usual is None:
+            out.append(f"{where}{key}: unknown. Use {', '.join(proposed)}")
+        elif isinstance(usual, dict):
+            out += problems_of(value, usual, f"{where}{key}.")
+        elif type(value) is not type(usual) or isinstance(value, list) and not all(isinstance(v, str) and v.strip() for v in value):
+            out.append(f"{where}{key}: must be {WORDS[type(usual)]}")
     return out
 
 
@@ -768,7 +734,7 @@ def merge(proposed, given):
 def value_problems(a, root):
     out = []
     def one_line(name, text):
-        if not isinstance(text, str) or not text.strip() or re.search(r"[\x00-\x1f\x7f]", text):
+        if not text.strip() or re.search(r"[\x00-\x1f\x7f]", text):
             out.append(f"{name}: must be one line of text")
             return False
         return True
@@ -807,16 +773,10 @@ def value_problems(a, root):
         zoneinfo.ZoneInfo(a["timezone"])
     except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
         out.append(f"timezone: {a['timezone']!r} is no time zone. Give a name such as Europe/Paris")
-    known = constellations()
     for name, schedule in a["schedules"].items():
-        if name not in known:
-            out.append(f"schedules.{name}: unknown. Use {', '.join(known)}")
-        elif not isinstance(schedule, str):
-            out.append(f"schedules.{name}: give a schedule, or \"\" for by hand only")
-        elif schedule:
-            problem = calendar_problem(schedule)
-            if problem:
-                out.append(f"schedules.{name}: {problem}. An example: *-*-* 01:00:00")
+        problem = P.connectors.timer().schedule_problem(schedule) if schedule else ""
+        if problem:
+            out.append(f"schedules.{name}: {problem}. An example: *-*-* 01:00:00")
     account = Path(a["account"]).expanduser()
     if not account.is_dir():
         out.append(f"account: {a['account']} is not a folder. Give the {the_agent().name} configuration folder, {the_agent().default_account()} by default")
@@ -840,52 +800,22 @@ def command_problems(command, root, setup):
 
 # --- TOML and front matter, one line at a time, so comments and the rest of a file stay --------
 
-def toml_value(value):
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, list):
-        return "[" + ", ".join(toml_value(v) for v in value) + "]"
-    return str(value) if isinstance(value, (int, float)) else json.dumps(value, ensure_ascii=False)
-
-
 def set_toml(text, section, key, value):
-    """`text` with `key` of `[section]` set ("" is the top); value None takes the key out. It takes the
-    line of the key, else the template's commented example, else a new line at the section's end."""
-    lines = text.splitlines()
-    heads = [i for i, line in enumerate(lines) if re.match(r"\s*\[", line)]
-    if section:
-        start = next((i for i in heads if lines[i].split("#")[0].strip() == f"[{section}]"), None)
-        if start is None:
-            lines += ["", f"[{section}]"]
-            start = len(lines) - 1
-            heads.append(start)
-        start += 1
-    else:
-        start = 0
-    end = next((i for i in heads if i >= start), len(lines))
-    new = f"{key} = {toml_value(value)}"
-    live = next((i for i in range(start, end) if re.match(rf'\s*"?{re.escape(key)}"?\s*=', lines[i])), None)
-    example = next((i for i in range(start, end) if re.match(rf"\s*#\s*{re.escape(key)}\s*=", lines[i])), None)
-    if value is None:
-        if live is not None:
-            del lines[live]
-    elif live is not None:
-        lines[live] = new
-    elif example is not None:
-        lines[example] = new
-    else:
-        while end > start and not lines[end - 1].strip():
-            end -= 1
-        lines.insert(end, new)
-    out = "\n".join(lines) + "\n"
+    """`text` with `key` of `[section]` set; None takes it out."""
+    out = P.edit_toml(text, section, key, value)
     try:
-        parsed = tomllib.loads(out)
-        good = (parsed.get(section, {}) if section else parsed).get(key) == value
+        good = tomllib.loads(out).get(section, {}).get(key) == value
     except ValueError:
         good = False
     if not good:
-        raise Stop(f"`{key}` under `[{section}]` cannot be set by program. Write by hand: {new}", "you")
+        raise Stop(f"`{key}` under `[{section}]` cannot be set by program. Write by hand: {key} = {json.dumps(value)}", "you")
     return out
+
+
+def set_schedule(text, schedule):
+    line = f"schedule = {json.dumps(schedule)}" if schedule else ""
+    out, there = re.subn(r"(?m)^schedule *=.*$", lambda _: line, text)
+    return out if there else f"{text.rstrip()}\n{line}\n"
 
 
 def set_front(text, key, value):
@@ -1110,12 +1040,12 @@ def gate_files(s):
         text = s.read(path)
         if text is None or s.shared(path, text) != text:
             raise Stop(f"{path} has no part of pulsar's yet")
-    gaps, extra = s.config_gaps()
-    if gaps or extra:
-        raise Stop("config.toml differs from the answers: " + ", ".join([f"[{x}] {k}" for x, k in gaps] + [f"[checks] {k}" for k in extra]))
+    gaps = s.config_gaps()
+    if gaps:
+        raise Stop("config.toml differs from the answers: " + ", ".join(f"[{section}] {key}" for section, key in gaps))
     for name, schedule in s.record["answers"]["schedules"].items():
         text = s.read(f".skills/pulsar/constellations/{name}.toml")
-        if tomllib.loads(text).get("schedule", "") != schedule:
+        if text is not None and tomllib.loads(text).get("schedule", "") != schedule:
             raise Stop(f"the schedule of {name} differs from the answers")
     if not guard_works(s):
         raise Stop("the guard does not refuse an agent's edit of the rules: .skills/pulsar/hooks/guard.py is not the plugin's")
@@ -1137,11 +1067,8 @@ def do_files(s):
             write(s.root / path, (TEMPLATES / template).read_text())
             shutil.copymode(TEMPLATES / template, s.root / path)
     text = first = (s.root / CONFIG).read_text()
-    gaps, extra = s.config_gaps()
-    for (section, key), value in gaps.items():
+    for (section, key), value in reversed(s.config_gaps().items()):  # a new line goes to the top of its section
         text = set_toml(text, section, key, value)
-    for key in extra:
-        text = set_toml(text, "checks", key, None)
     if text != first:
         have = tomllib.loads(text)
         if have.get("sandbox", {}).get("verified") and proof_of(s, have) != s.record.get("proof", {}).get("of"):
@@ -1149,8 +1076,8 @@ def do_files(s):
         write(s.root / CONFIG, text)
     for name, schedule in s.record["answers"]["schedules"].items():
         file = s.root / f".skills/pulsar/constellations/{name}.toml"
-        if tomllib.loads(file.read_text()).get("schedule", "") != schedule:
-            write(file, set_toml(file.read_text(), "", "schedule", schedule or None))
+        if file.is_file() and tomllib.loads(file.read_text()).get("schedule", "") != schedule:
+            write(file, set_schedule(file.read_text(), schedule))
     for path in s.SHARED:  # last: from the settings on, the guard is on
         file = s.root / path
         have = file.read_text() if file.is_file() else None
@@ -1193,7 +1120,7 @@ def gate_identity(s):
         wrong = [f"{item}: {detail}" if detail else item for ok, item, detail in P.app_checks(s.repo, s.url) if not ok]
         if wrong:
             raise Stop("; ".join(wrong) + ". Then run: pulsar app", "you")
-        if not s.installed() and ("identity", "github_app") in s.config_gaps()[0]:
+        if not s.installed() and ("identity", "github_app") in s.config_gaps():
             raise Stop("config.toml does not name the app yet. Run: pulsar setup apply")
         return P.app_identity(s.repo)["login"]
     problems = P.token_problems(s.repo)
