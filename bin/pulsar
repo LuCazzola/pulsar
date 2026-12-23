@@ -36,6 +36,7 @@ Commands:
   agent <file>            what is wrong with an agent's file, before it is merged
   status [repo]           the settings the agents run with, and those that wait in an open pull request
   waiting [repo]          list the pull requests that wait for a review or for the owner
+  accept [repo]           look at the settings that somebody else changed in the repository, and let this computer use them
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
   doctor [path]           check an install against what this runner expects, item by item
   verify [path]           run each check command in the sandbox of a run, in a copy of the checkout, and test
@@ -118,7 +119,7 @@ def complete():
     # No connector is here yet to ask, so this looks where any coding agent keeps its plugins.
     homes = [Path(value) for key, value in os.environ.items() if key.endswith("_CONFIG_DIR") and value]
     for home in [*homes, *sorted(p for p in Path.home().glob(".*") if (p / "plugins/cache").is_dir())]:
-        for copy in sorted(home.glob("plugins/cache/*/pulsar/*/bin/pulsar")):
+        for copy in sorted(home.glob("plugins/cache/lucazzola/pulsar/*/bin/pulsar")):
             if (copy.parents[1] / "pulsar_core/package.py").is_file() and copy.read_bytes() == me.read_bytes():
                 sys.path.insert(0, str(copy.resolve().parents[1]))
                 from pulsar_core import package
@@ -578,7 +579,7 @@ def unvouched(base, target, head):
             made = git_try(base, "merge-tree", "--write-tree", ours, brought[0])
             if made.returncode == 0 and made.stdout.strip() == git_try(base, "rev-parse", f"{sha}^{{tree}}").stdout.strip():
                 continue
-        by = pulls.get(sha)
+        by = None if brought else pulls.get(sha)  # `merge_one` squashes: a merge commit holds more than was reviewed
         if sha not in pushed and not (by and pull_kind(by, policy) == "agent" and reviewed(every, by["head"]["sha"], policy)):
             return f"the reviewer did not approve commit {sha[:7]}"
     return ""
@@ -893,8 +894,12 @@ def app_problems(repo, url):
     try:
         token = app_token(repo, url, "code")
         owner, name = github_name(url)
-        github_call(f"/repos/{owner}/{name}", token)
-        app_identity(repo)
+        try:
+            github_call(f"/repos/{owner}/{name}", token)
+            app_identity(repo)
+        finally:
+            with contextlib.suppress(AppError):  # it was only a test
+                github_call("/installation/token", token, "DELETE")
     except (AppError, KeyError, OSError) as error:
         return [f"the agents' GitHub App: {error}"]
     return []
@@ -1415,7 +1420,7 @@ HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. T
                       "Now the line")
 # What a person runs, never an agent.
 OWNER_COMMANDS = ("milestone", "approve", "app", "account", "pause", "resume", "run", "restless", "set", "constellation",
-                  "install", "review", "sync", "stop", "page", "publish")
+                  "install", "review", "sync", "stop", "page", "publish", "accept")
 # What may stand in one command with a verdict: none of them starts a program of the working copy.
 BESIDE_A_DECISION = ("cd", "cat", "echo", "printf", "mkdir")
 # With the disk almost full, a session may still look, delete, commit, push and record.
@@ -2353,7 +2358,7 @@ def preflight(routine):
     except (ValueError, SystemExit):
         pass  # the sync says what is wrong with the file
     asked = set()
-    for step in members(routine):
+    for step in members(routine) if "agents" in routine else [routine]:  # one agent alone has no list
         step = in_constellation(step, routine.get("constellation"))
         problem = harness_problem(step, config.get("budget", {}))
         if problem or step.get("harness", "") in asked:
@@ -2372,7 +2377,36 @@ def preflight(routine):
         problems.append("`openssl` is not on the PATH of this run: the agents' app signs with it")
     else:
         problems += app_problems(routine["repo"], routine["url"])
+    from pulsar_core import desk
+    broken, unknown = ("", "") if problems else desk.broke_in(routine)  # since the last look, which can be days ago
+    if unknown:
+        print(f"watch: {unknown}", file=sys.stderr)
+    if broken:
+        stop_everything(routine["repo"], broken)
+        problems.append(broken)
     return list(dict.fromkeys(problems or state_repo_reach(routine["repo"], routine["url"])))
+
+
+def run_alone(routine, **more):
+    """One session that no constellation started, with what a pass has around it: the checks before it,
+    and the look at the default branch after it. A start that is refused is recorded and told."""
+    from pulsar_core import desk
+    from pulsar_core.bridge import trouble
+    if pause_flag(routine["repo"]).exists() and not more.get("even_paused"):
+        return {"id": routine["id"], "outcome": "paused"}
+    problems, key = preflight(routine), f"start-{routine['id']}"
+    trouble.note(routine["repo"], key, f"The {routine.get('agent') or routine['id']} did not start: {'; '.join(problems)}" if problems else "", desk.NOTE_DAYS)
+    if problems:
+        refuse_start(routine, problems)
+        return {"id": routine["id"], "outcome": "preflight-failed", "summary": "; ".join(problems)}
+    meta = do_run(routine, **more)
+    broken, unknown = desk.broke_in(routine)
+    if unknown:
+        print(f"watch: {unknown}", file=sys.stderr)
+    if broken:
+        stop_everything(routine["repo"], broken)
+        meta = dict(meta, outcome="error", summary=broken)
+    return meta
 
 
 def harness_problem(step, budget=None):
@@ -2449,16 +2483,20 @@ def run_setup(config, work, env, log, repo):
     # A hard link would let the session change the cached file through its environment.
     cache = STATE / "caches" / repo
     env = {**env, **caches_in(cache), "UV_LINK_MODE": "copy", "npm_config_package_import_method": "copy"}
-    from pulsar_core import setupbox
+    from pulsar_core import places, setupbox
     command = ["/bin/sh", "-c", setup]
     if environment.get("setup_sandbox", True):
         if setupbox.problem():
             log.write_text(setupbox.problem() + "\n")
             return False
         logins = [str(p) for a in connectors.AGENTS.values() for p in (*a.login_files(), *a.private_folders())]
-        writes = [cache, *[p for p in strings(environment.get("setup_writes")) if not covers_secret(p)]]
+        writes = strings(environment.get("setup_writes"))
+        refused = [f"environment.setup_writes: {p} {places.problem(p, True)}" for p in writes if places.problem(p, True)]
+        if refused:
+            log.write_text("\n".join(refused) + "\n")
+            return False
         env = {**env, "XDG_CACHE_HOME": str(cache / "xdg"), "TMPDIR": "/tmp"}
-        command = setupbox.command(setup, work, writes, hidden_paths() + logins)
+        command = setupbox.command(setup, work, [cache, *writes], hidden_paths() + logins)
     result = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True)
     log.write_text(result.stdout + result.stderr)
     return result.returncode == 0
@@ -2466,13 +2504,6 @@ def run_setup(config, work, env, log, repo):
 
 def strings(values):
     return [v for v in values if isinstance(v, str) and v] if isinstance(values, list) else []
-
-
-def covers_secret(path):
-    """Whether a path is, holds or lies in a place that no agent reaches."""
-    path = Path(path).expanduser().resolve()
-    secret = [Path(p).expanduser().resolve() for p in (*hidden_paths(), "~/.local/bin", *connectors.timer().folders(), *(str(f) for a in connectors.AGENTS.values() for f in a.private_folders()))]
-    return any(path.is_relative_to(s) or s.is_relative_to(path) for s in secret)
 
 
 def guard_lists(guard, config):
@@ -2698,7 +2729,10 @@ READS_FILE = "reads.json"  # beside the working copy: what the file tools of the
 
 def session_policy(config, work, agent):
     """What an agent session may reach, from `[sandbox]`. The connector makes its settings from it."""
-    sandbox, cache = config.get("sandbox", {}), str(work.parent / "cache")
+    from pulsar_core import places
+    sandbox, cache = dict(config.get("sandbox", {})), str(work.parent / "cache")
+    for key in ("allow_read", "allow_write"):  # the sync refuses these places already: this is the last look
+        sandbox[key] = [p for p in sandbox.get(key, []) if not places.problem(p, key == "allow_write")]
     logins = [str(p) for a in connectors.AGENTS.values() for p in a.login_files()]
     owners = [Path(p).expanduser() for p in CACHES.values()]  # a config from before 0.2 opens them to every session
     opened = [p for p in sandbox.get("allow_write", []) if not any(Path(p).expanduser().is_relative_to(o) for o in owners)]
@@ -2851,12 +2885,20 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     if problem:
         return finish("preflight-failed", summary=problem)
     agent_program = agent_of(routine)
+    # This fetch can be hours after the sync of the pass, and the branch can move at any moment: the
+    # setup command, the settings and the guard of this run are those of one accepted commit.
+    from pulsar_core import consent
+    problem = consent.check(routine["repo"], base)
+    if problem:
+        return finish("preflight-failed", summary=problem)
+    accepted = consent.kept(routine["repo"])["commit"]
 
     # A fresh working copy per run. It copies its objects from the cache clone and then stands
     # alone (--dissociate): the sandbox hides the cache clone from the session (`deny_read`), and
     # a working copy that still borrowed objects from it would have a git that cannot read them.
     if not resume:
         sh("git", "clone", "--quiet", "--reference-if-able", str(base), "--dissociate", routine["url"], str(work))
+        sh("git", "reset", "--quiet", "--hard", accepted, cwd=work)
     meta["resumed"] = bool(resume)
     # A folder for the session's own notes that git never sees, and the file its report goes in.
     # The last message alone is not the report: a hook that speaks last would replace it.
@@ -2874,12 +2916,16 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     report_file.unlink(missing_ok=True)
 
     # The settings that bind a session come from the default branch, never from a working copy.
-    config = config_of(base)
+    config = consent.config(base, accepted)
 
     env, minutes = session_env(routine), command_minutes(config)
 
     if disk_problem(config):
         return finish("preflight-failed", summary=disk_problem(config))
+    # Before the setup command, which runs outside the sandbox: a run that cannot act as the app starts nothing.
+    unfit = [] if resume else app_problems(routine["repo"], routine["url"])
+    if unfit:
+        return finish("preflight-failed", summary="; ".join(unfit))
     if not resume and not run_setup(config, work, env, run_dir / "setup.log", routine["repo"]):
         return finish("setup-failed")
     env.update(caches_in(work.parent / "cache"))
@@ -3039,11 +3085,11 @@ def cmd_install(_args):
               f"echo 'export PATH=\"{link.parent}:$PATH\"' >> {rc} && . {rc}")
 
 
-def setup_unfinished(repo, config):
+def setup_unfinished(repo):
     """Whether the first timers of a repository would start before `pulsar setup` measured every
     gate on this computer: the date in config.toml comes with the files, and anybody can write it.
-    A repository that has its timers here, or files from before 0.1.11, goes on as it was."""
-    if version_key(config.get("version", "0")) < [0, 1, 11] or any(r.get("constellation") for r in all_routines(repo)):
+    A repository that has its timers here goes on as it was."""
+    if any(r.get("constellation") for r in all_routines(repo)):
         return False
     try:
         return not json.loads((STATE / "setup" / f"{repo}.json").read_text()).get("ready")
@@ -3061,6 +3107,7 @@ def cmd_setup(argv):
         if not copies:
             die("the pulsar plugin with the setup program is not installed for this account: "
                 f"run `/plugin install pulsar@lucazzola` in {connectors.agent().name}")
+        os.umask((PERSONS_UMASK or [0o022])[0])  # the other runner reads it at its own start
         os.execv(sys.executable, [sys.executable, str(copies[0]), "setup", *argv])
     import importlib.util
     spec = importlib.util.spec_from_file_location("pulsar_setup", program)
@@ -3655,8 +3702,15 @@ def sync_repo(repo_name, url):
         die(f".skills/pulsar/config.toml on the default branch is not valid TOML: {error}")
     if not config.get("sandbox", {}).get("verified"):
         die("sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first")
-    if setup_unfinished(repo_name, config):
+    if setup_unfinished(repo_name):
         die("the setup is not finished on this computer, so no agent starts here: run `pulsar setup` in the repository")
+    from pulsar_core import places
+    if places.problems(config["sandbox"]):
+        die("the settings on the default branch open what no session may have, so nothing starts: " + "; ".join(places.problems(config["sandbox"])))
+    from pulsar_core import consent
+    unaccepted = consent.check(repo_name, base)
+    if unaccepted:
+        die(unaccepted)
     timezone = config.get("schedule", {}).get("timezone", "")
     def zoned(schedule):
         return schedule if not schedule or not timezone or re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule) else f"{schedule} {timezone}"
@@ -4158,7 +4212,7 @@ def cmd_run(args):
                 break
         print(f"{args.id}: {'error' if failed else 'success'}")
         sys.exit(1 if failed else 0)
-    meta = do_run(routine)
+    meta = run_alone(routine)
     print(f"{args.id}: {meta['outcome']}")
     sys.exit(0 if meta["outcome"] in ("success", "paused", "blocked") else 1)
 
@@ -4701,15 +4755,21 @@ def cmd_waiting(args):
               "`pulsar review <pr>` reviews one now, `pulsar resume` starts the agents again")
 
 
+def from_top(path, place):
+    """Whether a changed file touches `place`: it is that file or folder, it is in it, or it stands where
+    a folder above it was, as a link does. Without the case, because some disks do not tell it apart."""
+    path, place = path.casefold(), place.casefold().rstrip("/")
+    return path == place or path.startswith(place + "/") or place.startswith(path + "/")
+
+
 def path_matches(path, pattern):
     """As in the guard: a name with no `/` is that file at any depth; a single name ending in
     `/` is that folder at any depth; anything else is one path, or one folder, from the top."""
-    parts = path.split("/")
     if "/" not in pattern:
-        return parts[-1] == pattern
+        return path.casefold().split("/")[-1] == pattern.casefold()
     if pattern.endswith("/") and "/" not in pattern[:-1]:
-        return pattern[:-1] in parts[:-1]
-    return path == pattern or (pattern.endswith("/") and path.startswith(pattern))
+        return pattern[:-1].casefold() in path.casefold().split("/")
+    return from_top(path, pattern)
 
 
 def merge_policy(base):
@@ -4756,8 +4816,8 @@ def cmd_review(args):
         die(f"pull request #{args.pr} comes from a fork: the reviewer would run a stranger's code on this machine. "
             "Read it on GitHub. To take it, push its commits to a branch of this repository yourself")
     routine = dict(routine, target=usual_target(repo, routine["agent"], (pull.get("base") or {}).get("ref")))
-    meta = do_run(routine, even_paused=True,
-                  extra_prompt=f"Review pull request #{args.pr} and no other. Take no other work in this session.")
+    meta = run_alone(routine, even_paused=True,
+                     extra_prompt=f"Review pull request #{args.pr} and no other. Take no other work in this session.")
     print(f"{routine['id']}: {meta['outcome']}" + (f"\n{meta['summary']}" if meta.get("summary") else ""))
     publish_state(repo)
     sys.exit(0 if meta["outcome"] == "success" else 1)
@@ -4779,16 +4839,86 @@ def cmd_approve(args):
           f"Nobody reviewed it for you; merge it when its other checks pass.")
 
 
-# Folders a session must not see: other projects run what is in them outside any sandbox, or
-# they hold credentials. Opening one of them, or a folder above one, fails `doctor`.
-SHUT = ("~/.local/share/pulsar", "~/.local/share/uv/tools", "~/.local/share/uv/credentials", "~/.local/bin", "~/.config/pulsar")
+def cmd_accept(args):
+    """The person's yes to settings of the repository that decide what runs on this computer. It is asked
+    in a terminal only: a model must not say it, and a pipe is nobody."""
+    if os.environ.get("PULSAR_CAN") or not at_terminal():
+        die("`pulsar accept` asks you, so run it yourself in a terminal. No agent session and no script can say yes")
+    from pulsar_core import consent
+    repo = args.repo or repo_here()
+    url = repo_url(repo)
+    if not url:
+        die(f"this computer does not know '{repo}': run this in the folder of the repository")
+    base = base_clone(repo, url)
+    try:
+        commit, settings, lines = consent.shown(repo, base)
+        if not lines:
+            consent.keep(repo, commit, settings)
+            print("nothing waits: this computer uses the repository's settings as they are")
+            return
+        print(f"These settings of {repo} decide what runs on this computer, outside the sandbox too (`environment.setup`).\n"
+              f"They are on the default branch, commit {commit[:10]}, and this computer did not accept them:\n\n" + "\n".join(lines) + "\n")
+    except consent.Unknown as error:
+        die(f"nothing was accepted: {error}")
+    if not says_yes("Use them on this computer?"):
+        die("nothing was accepted, and nothing starts here on these settings")
+    consent.keep(repo, commit, settings)
+    if not setup_unfinished(repo):
+        sync_repo(repo, url)
+    print("accepted on this computer")
 
 
 def opens_tools(path):
-    def norm(p):
-        return os.path.normpath(os.path.expanduser(p.replace("$HOME", "~")))
-    mine = norm(path)
-    return any(mine == norm(s) or norm(s).startswith(mine.rstrip("/") + "/") or mine.startswith(norm(s) + "/") for s in SHUT)
+    """Whether no session may read this place."""
+    from pulsar_core import places
+    return bool(places.problem(path))
+
+
+def who_pushes(collaborators):
+    """The people among GitHub's list of collaborators who can push."""
+    return [c["login"] for c in collaborators if (c.get("permissions") or {}).get("push") and c.get("type") != "Bot"]
+
+
+def proof_of(config, azimuth):
+    """What a passed `pulsar verify` is a proof of: the checks, the setup, the sandbox, and who the agents are."""
+    sandbox = {k: v for k, v in config.get("sandbox", {}).items() if k != "verified"}
+    return hashlib.sha256(json.dumps([config.get("checks", {}), config.get("environment", {}), sandbox, config.get("identity", {}), azimuth],
+                                     sort_keys=True).encode()).hexdigest()
+
+
+def verified_line(repo, config, azimuth):
+    """(ok, detail) of the date in config.toml. Anybody can write a date, so the proof is this computer's own note."""
+    date = config.get("sandbox", {}).get("verified")
+    if not date:
+        return False, "finish /pulsar:init"
+    try:
+        proof = json.loads((STATE / "setup" / f"{repo}.json").read_text()).get("proof") or {}
+    except (OSError, ValueError, AttributeError):
+        proof = {}
+    if not proof:
+        return None, f"{date}, by the repository's word. This computer ran no test of it: `pulsar verify` does"
+    if proof.get("of") != proof_of(config, azimuth):
+        return False, (f"the checks, the setup or the sandbox changed since this computer tested them on {proof.get('on')}. "
+                       "Run in a terminal: pulsar setup apply")
+    return True, f"{proof.get('on')}, on this computer"
+
+
+def guard_changed(text, version):
+    """Why the guard of a repository, as `text`, is not the one that pulsar shipped, "" when it is, None
+    when this runner is older and cannot tell. Every other rule of the repository rests on that file."""
+    mine = ROOT / "templates/pulsar/hooks/guard.py"
+    if text is None:
+        return "there is no .skills/pulsar/hooks/guard.py on the default branch: `/pulsar:init` installs it"
+    if mine.is_file() and text == mine.read_text():
+        return ""
+    if version_key(version) > version_key(VERSION):
+        return None
+    try:
+        known = json.loads((ROOT / "templates.lock.json").read_text())[version]["files"]["pulsar/hooks/guard.py"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"it is not the file of any version that this runner knows ({version}): `/pulsar:init` puts it back"
+    return "" if hashlib.sha256(text.encode()).hexdigest()[:16] == known else (
+        f"it is not the file of pulsar {version}: read what differs, then `/pulsar:init` puts it back")
 
 
 ANY_SOURCE = (None, -1)  # how GitHub writes "any source" for a required check
@@ -4900,20 +5030,25 @@ def cmd_doctor(args):
         config = {}
         say(False, "config.toml", f"not valid TOML: {error}")
     sandbox = config.get("sandbox", {})
-    say(bool(sandbox.get("verified")), "sandbox verified", sandbox.get("verified") or "finish /pulsar:init")
+    good, detail = verified_line(repo, config, read_at_default(base, ".skills/azimuth/azimuth.toml") is not None)
+    say(good, "sandbox verified", detail)
     say(sandbox.get("bash_sandbox", True), "bash sandbox on")
     domains = sandbox.get("allowed_domains", [])
     say("github.com" in domains and "api.github.com" in domains, "network allows GitHub", ", ".join(domains))
     say(True if sandbox.get("deny_read") else None, "home folder hidden from sessions",
         ", ".join(sandbox.get("deny_read", [])) or "`deny_read` is empty; set it on a public repository")
-    opened = [p for p in sandbox.get("allow_read", []) + sandbox.get("allow_write", []) if opens_tools(p)]
-    say(not opened, "no tool folder is opened to sessions", ", ".join(opened) + ": take these out; a working copy stands alone. "
+    from pulsar_core import places
+    opened = places.problems(sandbox)
+    say(not opened, "no session gets a place with tools, keys or start-up files", "; ".join(opened) + ". A working copy stands alone. "
         "A Python that uv installed needs ~/.local/share/uv/python, and only that" if opened else "")
     setup_roles = config.get("environment", {}).get("setup_roles", ["code", "review"])
     say(None, "roles that run the setup", ", ".join(setup_roles))
     for agent in agents:
         uncovered = agent.repository_guard(lambda path: read_at_default(base, path))
         say(not uncovered, "the guard sees file edits, commands and connector tools", uncovered)
+    changed = guard_changed(read_at_default(base, ".skills/pulsar/hooks/guard.py"), str(config.get("version", "0")))
+    say(None if changed is None else not changed, "the guard is the one that pulsar ships",
+        "this runner is older than the repository's files, so it cannot tell" if changed is None else changed)
     say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
     # Who is trusted
     about = api("")
@@ -4937,10 +5072,10 @@ def cmd_doctor(args):
     # A workflow runs with a login of its own. The agents' work starts workflows, so that login may not write by default.
     jobs = api("actions/permissions/workflow")
     level = jobs.get("default_workflow_permissions") if isinstance(jobs, dict) else None
-    say(None if level is None else bool(protection) or level == "read", f"a workflow cannot change {branch}",
-        "" if level == "read" or protection and level else "GitHub did not say what a workflow may do" if level is None else
-        f"GitHub gives each workflow a login that writes code, and nothing protects {branch}. Run: "
-        f"gh api -X PUT repos/{full_name}/actions/permissions/workflow -f default_workflow_permissions=read")
+    say(None if level is None else level == "read", "a workflow gets no login that writes by itself",
+        "" if level == "read" else "GitHub did not say what a workflow may do" if level is None else
+        f"GitHub gives each workflow a login that writes code, statuses and releases{'' if protection else f', and nothing protects {branch}'}. "
+        f"A protected branch does not stop a status that such a login posts. Run: gh api -X PUT repos/{full_name}/actions/permissions/workflow -f default_workflow_permissions=read")
     from pulsar_core import locks
     say(*locks.trial(repo, url))
     if protection:
@@ -4955,6 +5090,14 @@ def cmd_doctor(args):
         say(bool(protection.get("required_pull_request_reviews") is not None or protection.get("required_status_checks")),
             f"{branch} takes changes through pull requests")
         say(bool((protection.get("enforce_admins") or {}).get("enabled")), f"protection of {branch} binds administrators too")
+        everybody, asks = api("collaborators?per_page=100"), protection.get("required_pull_request_reviews") or {}
+        team = who_pushes(everybody) if isinstance(everybody, list) else []
+        if len(team) > 1:
+            alone = not asks.get("required_approving_review_count")
+            say(None if alone or not asks.get("dismiss_stale_reviews") else True, f"no single person changes {branch}",
+                (f"{len(team)} people can push, and GitHub asks for no approval: each of them alone can change what runs on your computer"
+                 if alone else "an approval stays when a new commit comes after it") + ". `pulsar setup` offers the protection that asks for it"
+                if alone or not asks.get("dismiss_stale_reviews") else "")
     # GitHub tells the agents from the owner: the collection branch takes the
     # agents' work only through a reviewed pull request. Administrators stay free of it,
     # because the runner brings the default branch in with the owner's login at each sync.
@@ -5172,7 +5315,20 @@ def cmd_publish(args):
     sys.exit(1 if outcome.startswith("failed") else 0)
 
 
+PERSONS_UMASK = []  # for what `pulsar setup` writes in the person's own checkout
+
+
+def own_folders():
+    """The runner's state and its keys are this person's alone, whatever umask the shell or the timer has."""
+    PERSONS_UMASK[:] = [os.umask(0o077)]
+    for folder in (STATE, SECRETS):
+        with contextlib.suppress(OSError):
+            if folder.is_dir() and not folder.is_symlink() and folder.stat().st_mode & 0o077:
+                folder.chmod(0o700)
+
+
 def main():
+    own_folders()
     paint.start(at_terminal())
     if sys.argv[1:2] == ["setup"]:  # it has its own options
         cmd_setup(sys.argv[2:])
@@ -5230,6 +5386,8 @@ def main():
     p = sub.add_parser("doctor"); p.add_argument("path", nargs="?", default="."); p.add_argument("--plugin", default="", help="the plugin's bin/pulsar, to compare the installed copy with")
     p.set_defaults(fn=cmd_doctor)
     p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_review)
+    p = sub.add_parser("accept", help="look at the settings that somebody changed in the repository, and let this computer use them")
+    p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_accept)
     p = sub.add_parser("approve"); p.add_argument("pr", type=int); p.set_defaults(fn=cmd_approve)
     p = sub.add_parser("issue", help="an issue or pull request, with the text of trusted people only")
     p.add_argument("number", type=int); p.set_defaults(fn=cmd_issue)

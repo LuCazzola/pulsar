@@ -4,7 +4,10 @@ agents' app from GitHub's manifest, the wait for the merge. GitHub and each prog
 Run: python3 tests/test_install.py"""
 import base64
 import contextlib
+import functools
+import hashlib
 import html
+import http.server
 import io
 import json
 import os
@@ -84,13 +87,13 @@ class App(T.Fake):
             self.assertIn(f'action="{where}?state={flow.state}"', page)
             sent = json.loads(html.unescape(re.search(r'name="manifest" value="([^"]*)"', page).group(1)))
             self.assertEqual((sent["default_permissions"], sent["public"], sent["hook_attributes"]["active"]), (self.pulsar.APP_PERMISSIONS, False, False))
-            self.assertEqual(sent["redirect_url"], flow.here + "made")
+            self.assertEqual(sent["redirect_url"], f"http://{flow.host}/made")
         self.assertFalse({"workflows", "administration"} & set(self.pulsar.APP_PERMISSIONS))
         self.assertLessEqual(len(self.pulsar.app_name("a-long-owner-name", "a-very-long-repository-name")), 34, "GitHub's limit")
 
     def test_the_key_comes_to_this_computer_alone(self):
         flow = self.flow()
-        code, _, where = self.get(f"{flow.here}made?code=the-code&state={flow.state}")
+        code, _, where = self.get(f"http://{flow.host}/made?code=the-code&state={flow.state}")
         self.assertEqual((code, where), (302, "https://github.com/apps/pulsar-acme-demo/installations/new"))
         self.assertEqual([p.stat().st_mode & 0o777 for p in self.files_], [0o600, 0o600])
         self.assertEqual(self.files_[0].read_text(), "CLIENT_ID=Iv23test\n")
@@ -100,9 +103,27 @@ class App(T.Fake):
     def test_what_did_not_come_from_github_is_refused(self):
         flow = self.flow()
         for path, host in ((f"made?code=the-code&state=x{flow.state}", ""), ("made?code=the-code", ""), (f"made?code=other&state={flow.state}", ""),
-                           (f"made?code=../../user&state={flow.state}", ""), (f"made?code=the-code&state={flow.state}", "evil.example"), ("", "evil.example")):
+                           (f"made?code=../../user&state={flow.state}", ""), (f"made?code=the-code&state={flow.state}", "evil.example"), ("", "evil.example"), ("", "")):
             with self.subTest(path=path, host=host):
-                self.assertEqual(self.get(flow.here + path, host)[0], 400)
+                self.assertEqual(self.get(f"http://{flow.host}/{path}", host)[0], 400)
+        self.nothing_kept()
+
+    def test_the_form_is_at_an_address_that_only_the_opened_browser_has(self):
+        """It holds the `state`: who reads it could send the key of another app to `/made`."""
+        flow = self.flow()
+        code, page, _ = self.get(f"http://{flow.host}/")
+        self.assertEqual((code, flow.state in page), (400, False))
+        self.assertIn(flow.state, self.get(flow.here)[1])
+        self.assertNotIn(flow.here, self.make(False, lambda url: threading.Thread(target=self.get, args=(
+            f"{url.rpartition('/')[0]}/made?code=the-code&state=" + re.search(r"state=([\w-]+)", self.get(url)[1]).group(1),), daemon=True).start() or True)[1])
+
+    def test_the_app_of_somebody_else_is_not_kept(self):
+        (self.fake / "code-owner").write_text("mallory")
+        self.addCleanup((self.fake / "code-owner").unlink)
+        flow = self.flow()
+        code, page, _ = self.get(f"http://{flow.host}/made?code=the-code&state={flow.state}")
+        self.assertEqual(code, 400)
+        self.assertIn("belongs to mallory, not to acme", page)
         self.nothing_kept()
 
     def test_it_listens_on_this_computer_alone(self):
@@ -141,7 +162,7 @@ class App(T.Fake):
         def browser(url):
             opened.append(url)
             state = re.search(r"state=([\w-]+)", self.get(url)[1]).group(1)
-            threading.Thread(target=self.get, args=(f"{url}made?code=the-code&state={state}",), daemon=True).start()
+            threading.Thread(target=self.get, args=(f"{url.rpartition('/')[0]}/made?code=the-code&state={state}",), daemon=True).start()
             return True
         done, said = self.make(False, browser)
         self.assertTrue(done, said)
@@ -343,6 +364,72 @@ class Terminal(S.SetupTest):
         done = self.sh(f"file://{top}")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue((self.home / "state/bin/pulsar").exists())
+
+    def site(self, *tags):
+        """GitHub as the installer sees it: the tags, and one archive for each and for `main` (a file says which)."""
+        site = self.tmp / "www/site"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.bare), str(site)], check=True, env=self.env)
+        for tag in tags:
+            self.git("tag", tag, "main", cwd=site)
+        self.git("update-server-info", cwd=site)
+        def archive(path, name):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(path, "w:gz") as tar:
+                tar.add(ROOT, "x/skills/engineering/pulsar", filter=lambda m: None if "__pycache__" in m.name or "/tests" in m.name else m)
+                mark = tarfile.TarInfo("x/skills/engineering/pulsar/web/came-from")
+                mark.size = len(name)
+                tar.addfile(mark, io.BytesIO(name.encode()))
+        for ref in ("heads/main", *(f"tags/{tag}" for tag in tags)):
+            archive(self.tmp / "www/archives/refs" / ref, ref)
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(self.tmp / "www")))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.web = {"PULSAR_SITE": f"http://127.0.0.1:{server.server_address[1]}/site", "PULSAR_ARCHIVES": f"http://127.0.0.1:{server.server_address[1]}/archives"}
+        return site, archive
+
+    def came_from(self):
+        mark = self.home / "state/bin/pulsar"
+        return (mark.resolve().parents[1] / "web/came-from").read_text() if mark.exists() else ""
+
+    def test_the_installer_takes_the_newest_release(self):
+        self.site("pulsar-v0.3.2", "pulsar-v0.3.17", "pulsar-v0.3.9", "azimuth-v9.0.0", "pulsar-v9-evil")
+        done = self.sh("", **self.web)
+        self.assertEqual((done.returncode, self.came_from()), (0, "tags/pulsar-v0.3.17"), done.stderr)
+        self.assertIn("has no digest file", done.stderr)
+
+    def test_without_a_release_it_takes_main(self):
+        self.site("azimuth-v9.0.0")
+        self.assertEqual((self.sh("", **self.web).returncode, self.came_from()), (0, "heads/main"))
+
+    def test_a_release_with_a_digest_is_checked(self):
+        site, archive = self.site("pulsar-v0.3.17")
+        file = site / "releases/download/pulsar-v0.3.17/pulsar.tgz"
+        archive(file, "the release")
+        digest = file.with_name("pulsar.tgz.sha256")
+        for wrong in ("0" * 64 + "  pulsar.tgz\n", "", "<html>"):
+            digest.write_text(wrong)
+            done = self.sh("", **self.web)
+            self.assertEqual((done.returncode, self.came_from()), (1, ""), done.stderr)
+            self.assertIn("not those of the release", done.stderr)
+        digest.write_text(hashlib.sha256(file.read_bytes()).hexdigest() + "  pulsar.tgz\n")
+        self.assertEqual((self.sh("", **self.web).returncode, self.came_from()), (0, "the release"))
+
+    def test_no_list_of_releases_is_no_reason_to_take_something_else(self):
+        self.site("pulsar-v0.3.17")
+        done = self.sh("", **{**self.web, "PULSAR_SITE": self.web["PULSAR_SITE"] + "-gone"})
+        self.assertEqual((done.returncode, self.came_from()), (1, ""))
+        self.assertIn("did not give the list of releases", done.stderr)
+
+    def test_the_folder_that_it_runs_in_gives_no_module(self):
+        for name in ("tomllib", "hashlib", "json"):
+            self.put(f"{name}.py", f"open({str(self.tmp / 'loaded')!r}, 'w').write('x')\n")
+        self.assertEqual(self.sh().returncode, 0)
+        self.assertFalse((self.tmp / "loaded").exists())
 
     def test_what_is_missing_is_said_and_nothing_is_written(self):
         (self.fake / "python3").write_text("#!/bin/sh\nexit 1\n")

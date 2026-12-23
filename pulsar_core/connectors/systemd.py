@@ -11,6 +11,7 @@ from .base import ConnectorError, State, Timer
 class Systemd(Timer):
     id = "systemd"
     name = "systemd"
+    start_folders = ("~/.config/systemd", "~/.local/share/systemd")
     outlive_step = "run `loginctl enable-linger`"
 
     def __init__(self):
@@ -38,14 +39,16 @@ class Systemd(Timer):
             return State(True, version, why_not="timers stop when you log out", fix="Run: loginctl enable-linger")
         return State(True, version, configured=True)
 
-    def folders(self):
-        return ["~/.config/systemd", "~/.config/autostart", str(self.units)]
-
     def schedule_problem(self, schedule):
-        done = subprocess.run(["systemd-analyze", "calendar", schedule], capture_output=True, text=True)
+        if schedule.startswith("-") or any(not c.isprintable() for c in schedule):  # an option, or more lines of the unit
+            return f"{schedule!r} is not a systemd calendar expression: it is one line, and it starts with no `-`"
+        done = subprocess.run(["systemd-analyze", "calendar", "--", schedule], capture_output=True, text=True)
         return "" if done.returncode == 0 else f"'{schedule}' is not a systemd calendar expression: {done.stderr.strip()}"
 
     def install(self, name, command, env, schedule, enabled=True, exact=False):
+        for text in (name, schedule, *map(str, command), *env, *env.values()):
+            if any(ord(c) < 32 for c in text or ""):
+                raise ConnectorError(f"the timer of {name!r} was not written: {text!r} has a control character")
         self.units.mkdir(parents=True, exist_ok=True)
         lines = "\n".join(f'Environment="{key}={value}"' for key, value in env.items())
         (self.units / f"pulsar-{name}.service").write_text(

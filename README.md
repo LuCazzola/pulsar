@@ -123,6 +123,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar pause`, `pulsar resume` | Stops and restarts every timer of the repo |
 | `pulsar review <pr>` | Reviews one pull request now, also during a pause |
 | `pulsar approve <pr>` | Your own approval, with no review |
+| `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |
 | `pulsar page` | Connects this computer with the [control page](docs/control-page.md) |
 | `pulsar doctor` | Checks the install, and says how to repair it |
 

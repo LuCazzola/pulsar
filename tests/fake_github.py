@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             if not file.exists() or file.read_text() != code.group(1):
                 return self.answer(404, {"message": "Not Found"})
             file.unlink()
-            return self.answer(201, {"id": 6001, "slug": SLUG, "client_id": (FOLDER / "client").read_text().strip(), "client_secret": "not-kept",
+            return self.answer(201, {"id": 6001, "slug": SLUG, "owner": {"login": file.with_name("code-owner").read_text() if file.with_name("code-owner").exists() else "Acme"}, "client_id": (FOLDER / "client").read_text().strip(), "client_secret": "not-kept",
                                      "webhook_secret": None, "pem": (FOLDER / "app.pem").read_text()})
         found = self.org(plain, data) or self.state_repo(plain, data, auth)
         if found:

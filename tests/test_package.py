@@ -30,7 +30,7 @@ class Package(unittest.TestCase):
 
     def copy(self, name, version="", note=""):
         """A plugin copy, as the coding agent's plugin cache keeps it."""
-        root = self.home / ".claude/plugins/cache/market/pulsar" / name
+        root = self.home / ".claude/plugins/cache/lucazzola/pulsar" / name
         for part in package.files(ROOT):
             (root / part).parent.mkdir(parents=True, exist_ok=True)
             data = (ROOT / part).read_bytes()
@@ -60,6 +60,18 @@ class Package(unittest.TestCase):
         with self.assertRaises(OSError):
             package.install(part, self.installed)
         self.assertEqual(os.readlink(self.installed), before)
+
+    def test_the_state_and_the_keys_are_the_persons_alone(self):
+        """Also with an open umask, and in a folder that an older version made."""
+        for name in ("state", "config"):
+            (self.tmp / name).mkdir(mode=0o755, exist_ok=True)
+            (self.tmp / name).chmod(0o755)
+        done = subprocess.run(["sh", "-c", f'umask 000; exec "{sys.executable}" "{ROOT}/bin/pulsar" install'], env={**self.env, "PULSAR_CONFIG": str(self.tmp / "config")}, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name in ("state", "config"):
+            self.assertEqual((self.tmp / name).stat().st_mode & 0o777, 0o700, name)
+        wide = [str(p) for p in (self.tmp / "state").rglob("*") if not p.is_symlink() and p.stat().st_mode & 0o022]
+        self.assertEqual(wide, [], "nobody else writes here")
 
     def test_every_file_counts_in_the_comparison(self):
         other = self.copy("other", note="# changed\n")
@@ -148,7 +160,7 @@ class Package(unittest.TestCase):
         self.assertEqual(json.loads((work.parent / "session.json").read_text())["runner"], str(first))
 
     def test_so_it_does_when_the_old_runner_copied_the_new_file_over_itself(self):
-        whole, old = self.copy("0.2.0"), self.home / ".claude/plugins/cache/market/pulsar/0.1.12/bin/pulsar"
+        whole, old = self.copy("0.2.0"), self.home / ".claude/plugins/cache/lucazzola/pulsar/0.1.12/bin/pulsar"
         old.parent.mkdir(parents=True)
         old.write_text(self.OLD)
         self.installed.parent.mkdir(parents=True)

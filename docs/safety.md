@@ -14,10 +14,11 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
+| Your yes on each computer | A changed setup command, sandbox, guard, role, app or list of trusted people that somebody else merged. Nothing starts there until you run `pulsar accept`. |
 | Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
 
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
-- After each pass, the runner looks whether the agents' app changed your default branch. If it did, pulsar pauses and tells you.
+- Before each start and after each pass, the runner looks whether the agents' app changed your default branch. If it did, pulsar pauses and tells you.
 - Each commit and each comment of a session names the agent, the constellation, the day, the run and the round.
 
 ## Strangers wait
@@ -37,6 +38,27 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - The runs of the CI are shown without their titles, because a fork chooses those.
 - A blocked issue goes back into the queue on a comment of the agents or of a trusted person only (`pulsar unblock`).
 - `gh api` shows a session only the parts of its own repo that no stranger writes. Another repo, and a page of github.com, are refused.
+
+## Other people who can push
+
+Whoever can merge into your default branch changes what runs on your computer. `[environment] setup` runs before the sessions, and with `setup_sandbox = false` it has your whole computer. A repository's own hooks run outside the sandbox.
+
+- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, what each agent may do, the guard, and the files that name programs, such as `.claude/settings.json`.
+- When they change, it asks GitHub who pushed or merged. If it was the account of this computer's own `gh` login, it takes the change and tells you in one line.
+- In each other case nothing starts. The run history and the page say why. `pulsar accept` shows the difference and asks you, in a terminal only.
+- No answer from GitHub counts as "not you".
+- The settings may open no folder with keys, tools or start-up files. Then nothing starts, also after your yes.
+- The owner's workflow posts `pulsar/review` for the owner alone. In an organization it does so for `[trust] control`. Everybody else's pull request waits for `pulsar approve`, or for the reviewer with `[review] scope = "all"`.
+- With two or more people who can push, let GitHub ask for one approval, and drop it at a new commit. `pulsar setup` offers that, and `pulsar doctor` tells you when it is missing.
+
+This does not cover the files that your setup command starts, such as a `Makefile` or a package's install script. A person who can merge can change those with no new question. Put them in `[protect] paths` against the agents, and let a second person approve against a teammate.
+
+## Updates of pulsar
+
+- `install.sh` takes the newest release tag. When the release has a digest file, it checks the files against it.
+- The plan of `pulsar setup` shows the SHA-256 of the runner that it installs. Your yes is for that runner only.
+- The runner comes from the marketplace `lucazzola` and from no other plugin of that name.
+- An update of the plugin itself comes through your coding agent, from the repository of the plugin. Who can write there can change what runs on your computer. The digest file is in the same place as the release, so it does not stop such a person.
 
 ## What this does not cover
 

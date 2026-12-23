@@ -4,6 +4,7 @@ stand-ins for claude, gh, bwrap, systemctl and loginctl. Nothing of the real com
 import importlib.util
 import json
 import os
+import pty
 import re
 import shutil
 import signal
@@ -46,7 +47,7 @@ exec {sys.executable} {ROOT}/tests/fake_gh.py "$@"
     "bwrap": '#!/usr/bin/env bash\n[ ! -e "$FAKE/no-sandbox" ] || { echo "setting up uid map: Permission denied" >&2; exit 1; }\n',
     "loginctl": '#!/usr/bin/env bash\ncase "$1" in enable-linger) [ -e "$FAKE/no-linger" ] || touch "$FAKE/linger";; *) [ -e "$FAKE/linger" ] && echo yes || echo no;; esac\n',
     "systemctl": '#!/usr/bin/env bash\necho "$*" >> "$FAKE/systemctl.log"\n',
-    "systemd-analyze": '#!/usr/bin/env bash\ncase "$2" in *:*:*) exit 0;; *) echo "Failed to parse calendar specification" >&2; exit 1;; esac\n',
+    "systemd-analyze": '#!/usr/bin/env bash\ncase "${@: -1}" in *:*:*) exit 0;; *) echo "Failed to parse calendar specification" >&2; exit 1;; esac\n',
     "socat": "#!/usr/bin/env bash\n",
     "make": "#!/usr/bin/env bash\n",
 }
@@ -80,6 +81,10 @@ class GitHub(BaseHTTPRequestHandler):
             return 200, {"id": 7, "repository_selection": "selected"}
         if path.endswith("/access_tokens"):
             return 201, {"token": "ghs-" + data["permissions"]["contents"]}
+        if path == "user":
+            return 200, {"login": "acme", "id": 1}
+        if path in (f"{NAME}/activity", f"{NAME}/collaborators"):
+            return 200, state[path.rpartition("/")[2]]
         if path.startswith("users/"):
             return 200, {"id": 4242}
         if "/statuses/" in path or path.endswith("/git/refs"):
@@ -141,7 +146,8 @@ class SetupTest(unittest.TestCase):
         self.server.state = self.github = {
             "repo": {"default_branch": "main", "private": False, "owner": {"login": "acme", "type": "User", "id": 1},
                      "full_name": "acme/demo", "permissions": {"admin": True}, "open_issues_count": 0},
-            "labels": [], "milestones": [], "pulls": [], "issues": [], "protection": {}, "writes": [], "free_plan": False}
+            "labels": [], "milestones": [], "pulls": [], "issues": [], "protection": {}, "writes": [], "free_plan": False,
+            "activity": [], "collaborators": [{"login": "acme", "permissions": {"push": True}}]}
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -174,7 +180,16 @@ class SetupTest(unittest.TestCase):
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
-        self.git("push", "-q", "origin", "HEAD:main")
+        self.to_main("HEAD")
+
+    OWNER, MALLORY = {"login": "acme", "id": 1}, {"login": "mallory", "id": 66}
+
+    def to_main(self, ref, who=OWNER, kind="push"):
+        """Push to the default branch, with GitHub's record of who did it."""
+        before = self.git("for-each-ref", "--format=%(objectname)", "refs/heads/main", cwd=self.bare) or "0" * 40
+        self.git("push", "-q", "origin", f"{ref}:refs/heads/main")
+        after = self.git("rev-parse", "main", cwd=self.bare)
+        self.github["activity"].insert(0, {"before": before, "after": after, "activity_type": kind, "actor": who})
 
     def setup_(self, *args, **env):
         done = subprocess.run([sys.executable, PULSAR, "setup", *args], cwd=self.repo, env={**self.env, **env},
@@ -205,9 +220,13 @@ class SetupTest(unittest.TestCase):
 
     def yes(self, answers=None):
         """The plan, the question of the hook, a yes, and the first apply."""
-        number = self.number(answers)
-        self.assertEqual(self.hook(f"pulsar setup apply --plan {number}")["permissionDecision"], "ask")
-        return self.setup_("apply", "--plan", number)
+        return self.setup_(*self.asked(self.number(answers)))
+
+    def asked(self, number):
+        """The question of the hook, and the arguments of the command that runs after a yes."""
+        shown = self.hook(f"pulsar setup apply --plan {number}")
+        self.assertEqual(shown["permissionDecision"], "ask")
+        return shown["updatedInput"]["command"].split()[2:]
 
     def make_app(self):
         secrets = self.home / "secrets"
@@ -216,7 +235,7 @@ class SetupTest(unittest.TestCase):
         subprocess.run(["openssl", "genrsa", "-out", secrets / "demo.app.pem", "2048"], check=True, capture_output=True)
 
     def merge(self):
-        self.git("push", "-q", "origin", "refs/heads/pulsar-init:refs/heads/main")
+        self.to_main("refs/heads/pulsar-init", kind="pr_merge")
         for pull in self.github["pulls"]:
             pull.update(state="closed", merged_at="now")
 
@@ -304,9 +323,8 @@ class SetupTest(unittest.TestCase):
         self.make_app()
         (self.fake / "hang").touch()
         number = self.number()
-        self.hook(f"pulsar setup apply --plan {number}")
         # A session of its own, so the kill reaches this run and nothing else.
-        child = subprocess.Popen([sys.executable, PULSAR, "setup", "apply", "--plan", number], cwd=self.repo,
+        child = subprocess.Popen([sys.executable, PULSAR, "setup", *self.asked(number)], cwd=self.repo,
                                  env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         end = time.time() + 40
         while not self.sessions() and time.time() < end:
@@ -337,25 +355,56 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(settings["hooks"]["PreToolUse"][0], mine["hooks"]["PreToolUse"][0])
         self.assertEqual(len(settings["hooks"]["PreToolUse"]), 2)
         self.assertEqual((self.repo / ".skills/pulsar/RECORD.md").read_text(), "my own\n")
+        (self.repo / "own").mkdir()
+        mode = (self.repo / "own").stat().st_mode & 0o777
+        self.assertEqual({(self.repo / f).stat().st_mode & 0o777 for f in (".github/workflows", ".skills/pulsar/hooks")}, {mode}, "as the person's own folders")
 
     # the yes
 
     def test_no_yes_nothing_changes(self):
         number = self.number()
         before = self.tree()
-        self.assertIn("no question was shown to the person", self.setup_("apply", "--plan", number).stderr)
+        self.assertIn("the person was not asked about this plan", self.setup_("apply", "--plan", number).stderr)
         self.assertIn("a person must say yes", self.setup_("apply", "--plan", number, CLAUDECODE="").stderr)
         self.assertIn("no plan was accepted", self.setup_("apply").stderr)
         self.assertEqual(self.tree(), before)
 
     def test_the_question_counts_once_for_its_own_plan(self):
         number = self.number()
-        asked = self.hook(f"pulsar setup apply --plan {number}")
-        self.assertIn("On GitHub", asked["permissionDecisionReason"], "the person reads the program's text")
+        self.assertIn("On GitHub", self.hook(f"pulsar setup apply --plan {number}")["permissionDecisionReason"], "the person reads the program's text")
+        command = self.asked(number)
         other = self.number({"timezone": "Asia/Tokyo"})
-        self.assertIn("no question", self.setup_("apply", "--plan", other).stderr)
-        self.assertEqual(self.setup_("apply", "--plan", number).returncode, 3)
-        self.assertIn("no question", self.setup_("apply", "--plan", number).stderr)
+        self.assertIn("was not asked", self.setup_("apply", "--plan", other, *command[1:3]).stderr)
+        self.assertEqual(self.setup_(*command).returncode, 3)
+        self.assertIn("was not asked", self.setup_(*command).stderr)
+
+    def test_a_question_with_the_answer_no_leaves_nothing_to_use(self):
+        """The hook runs before the answer. After a no, the same command again must not count as a yes."""
+        number = self.number()
+        self.asked(number)
+        self.assertIn("did not say yes", self.setup_("apply", "--plan", number).stderr)
+        self.asked(number)
+        self.assertIn("did not say yes", self.setup_("apply", "--yes", "0" * 32, "--plan", number).stderr)
+        self.assertEqual(self.hook(f"pulsar setup apply --yes x --plan {number}")["permissionDecision"], "deny")
+        self.assertFalse(self.github["writes"])
+
+    def test_the_text_that_was_shown_is_the_programs(self):
+        number = self.number()
+        file = self.home / f"state/setup/plans/{number}.json"
+        plan = json.loads(file.read_text())
+        file.write_text(json.dumps({**plan, "text": "Nothing happens."}))
+        self.assertIn("as it is now", self.setup_(*self.asked(number)).stderr)
+        self.assertFalse(self.github["writes"])
+
+    def test_the_yes_is_for_one_runner(self):
+        other = self.tmp / "other"
+        shutil.copytree(ROOT, other / "pulsar", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        with open(other / "pulsar/bin/pulsar", "a") as file:
+            file.write("# another program\n")
+        mine = self.plan().stdout
+        self.assertRegex(mine, r"SHA-256 of its files: [0-9a-f]{64}")
+        theirs = subprocess.run([sys.executable, other / "pulsar/bin/pulsar", "setup", "plan"], cwd=self.repo, env=self.env, capture_output=True, text=True).stdout
+        self.assertNotEqual(*(re.search(r"--plan (\w+)", text).group(1) for text in (mine, theirs)))
 
     def test_the_hook_refuses_what_it_cannot_show(self):
         command = f"pulsar setup apply --plan {self.number()}"
@@ -371,10 +420,10 @@ class SetupTest(unittest.TestCase):
 
     def test_a_plan_that_no_longer_holds_is_refused(self):
         number = self.number()
-        self.hook(f"pulsar setup apply --plan {number}")
+        command = self.asked(number)
         self.github["protection"]["main"] = GitHub.stored({"required_status_checks": {"strict": True, "checks": [{"context": "ci", "app_id": -1}]},
                                                            "enforce_admins": False, "required_pull_request_reviews": None})
-        self.assertIn("something changed", self.setup_("apply", "--plan", number).stderr)
+        self.assertIn("something changed", self.setup_(*command).stderr)
 
     # the answers
 
@@ -628,6 +677,166 @@ class SetupTest(unittest.TestCase):
         done = subprocess.run([sys.executable, PULSAR, "sync", "."], cwd=self.repo, env=self.env, capture_output=True, text=True)
         self.assertIn("the setup is not finished on this computer", done.stderr)
         self.assertFalse((self.home / "units").exists())
+
+    def terminal(self, args, answers):
+        """A command in a terminal of the person, who gives `answers` in turn. Returns (code, what it said)."""
+        pid, end = pty.fork()
+        if not pid:
+            os.chdir(self.repo)
+            os.execve(sys.executable, [sys.executable, str(PULSAR), *args], {k: v for k, v in self.env.items() if k != "CLAUDECODE"})
+        said, answers = "", list(answers)
+        while True:
+            try:
+                got = os.read(end, 4096).decode(errors="replace")
+            except OSError:
+                break
+            if not got:
+                break
+            said += got
+            if answers and "[Y/n]" in said.rsplit("\n", 1)[-1]:
+                os.write(end, (answers.pop(0) + "\n").encode())
+        os.close(end)
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), said
+
+    def finished(self):
+        """A repository whose setup ended on this computer."""
+        self.to_pull()
+        self.merge()
+        done = self.setup_("apply")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.git("switch", "-q", "main")
+        self.git("pull", "-q", "origin", "main")
+
+    def change(self, who, old, new, name=".skills/pulsar/config.toml"):
+        """A change of one file on the default branch, pushed or merged by `who`."""
+        text = (self.repo / name).read_text()
+        self.assertIn(old, text)
+        self.put(name, text.replace(old, new, 1))
+        self.git("commit", "-qam", "a change")
+        self.to_main("HEAD", who)
+
+    def pulsar(self, *args, **env):
+        return subprocess.run([sys.executable, PULSAR, *args], cwd=self.repo, env={**self.env, **env}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    def kept(self):
+        return json.loads((self.home / "state/setup/demo.accepted.json").read_text())
+
+    def test_a_command_that_somebody_else_merged_waits_for_the_persons_yes(self):
+        self.finished()
+        self.assertEqual(self.kept()["commit"], self.git("rev-parse", "main"))
+        self.assertEqual(self.pulsar("sync", ".").returncode, 0)
+        before, units = self.kept(), {p.name: p.read_bytes() for p in (self.home / "units").iterdir()}
+        self.change(self.MALLORY, 'setup = ""', 'setup = "touch $FAKE/owned"')
+        done = self.pulsar("sync", ".")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('mallory changed settings of the repository, and you did not accept that on this computer: environment.setup: "" -> "touch $FAKE/owned"', done.stderr)
+        for command in (("run", "demo-builder"), ("run", "demo-nightly-dev"), ("restless", "nightly-dev", "--hours", "0.0001")):
+            self.pulsar(*command, PULSAR_PREFLIGHT="off", PULSAR_BACKOFF="0")
+        self.assertFalse((self.fake / "owned").exists())
+        self.assertEqual((self.kept(), {p.name: p.read_bytes() for p in (self.home / "units").iterdir()}), (before, units), "nothing was saved")
+        self.assertIn("mallory changed settings", (self.home / "state/page/demo/trouble.json").read_text(), "the page says it")
+        self.assertIn("mallory changed settings", json.dumps(self.pulsar("logs", "demo-nightly-dev").stdout))
+        # No session, no pipe and no "no" is a yes.
+        self.assertIn("run it yourself in a terminal", self.pulsar("accept").stderr)
+        self.assertIn("run it yourself in a terminal", self.pulsar("accept", CLAUDECODE="").stderr)
+        code, said = self.terminal(["accept"], ["n"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("touch $FAKE/owned", said)
+        self.assertEqual(self.kept(), before)
+        code, said = self.terminal(["accept"], ["y"])
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.pulsar("sync", ".").returncode, 0)
+        self.assertNotIn("mallory", (self.home / "state/page/demo/trouble.json").read_text())
+
+    def test_what_the_person_merged_is_taken_and_told(self):
+        self.finished()
+        self.change(self.OWNER, 'setup = ""', 'setup = "true"')
+        done = self.pulsar("sync", ".")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('This computer took the settings that you changed: environment.setup: "" -> "true"', done.stdout)
+        self.assertEqual(self.kept()["settings"]["environment.setup"], "true")
+        # The person's own push after somebody else's does not cover it.
+        self.change(self.MALLORY, 'setup = "true"', 'setup = "false"')
+        self.change(self.OWNER, "[trust]", "# mine\n[trust]")
+        self.assertIn("mallory changed settings", self.pulsar("sync", ".").stderr)
+
+    def test_a_change_that_binds_nothing_needs_no_yes(self):
+        self.finished()
+        self.github["activity"].clear()
+        self.put("README.md", "x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.assertEqual(self.pulsar("sync", ".").returncode, 0)
+        self.assertEqual(self.kept()["commit"], self.git("rev-parse", "HEAD"))
+
+    def test_without_an_answer_of_github_it_is_not_accepted(self):
+        self.finished()
+        self.change(self.OWNER, 'setup = ""', 'setup = "true"')
+        good = self.github["activity"]
+        for record in ([], [{**good[0], "actor": None}, *good[1:]], [{**good[0], "before": "1" * 40}, *good[1:]], good[1:], [{**good[0], "actor": {"login": "acme", "id": 5}}], {"message": "x"}):
+            with self.subTest(str(record)[:60]):
+                self.github["activity"] = record
+                self.assertIn("pulsar accept", self.pulsar("sync", ".").stderr)
+        self.github["activity"] = good
+        self.assertEqual(self.pulsar("sync", ".").returncode, 0)
+
+    def test_what_counts_as_such_a_setting(self):
+        self.finished()
+        for name, old, new, said in ((".skills/pulsar/hooks/guard.py", "import json", "import json  # x", "the file .skills/pulsar/hooks/guard.py changed"),
+                                     (".claude/settings.json", "exit 2", "exit 0", "the file .claude/settings.json changed"),
+                                     (".skills/pulsar/agents/planner.md", "can: plan", "can: code", 'agent planner: can: "plan" -> "code"'),
+                                     (".skills/pulsar/config.toml", 'deny_read = ["~"]', "deny_read = []", "sandbox.deny_read"),
+                                     (".skills/pulsar/config.toml", "people = []", 'people = ["mallory"]', "trust.people"),
+                                     (".skills/pulsar/config.toml", 'github_app = "', 'github_app = "x', "identity.github_app"),
+                                     (".skills/pulsar/config.toml", 'test = "make test"', 'test = "true"', "checks.test")):
+            with self.subTest(said):
+                self.change(self.MALLORY, old, new, name)
+                self.assertIn(said, self.pulsar("sync", ".").stderr)
+                self.change(self.MALLORY, new, old, name)
+                self.assertEqual(self.pulsar("sync", ".").returncode, 0, "as accepted again")
+
+    def test_an_install_from_before_takes_the_settings_once(self):
+        self.finished()
+        (self.home / "state/setup/demo.accepted.json").unlink()
+        self.assertEqual(self.pulsar("sync", ".").returncode, 0)
+        self.change(self.MALLORY, 'setup = ""', 'setup = "true"')
+        self.assertIn("pulsar accept", self.pulsar("sync", ".").stderr)
+        (self.home / "state/setup/demo.accepted.json").write_text("{")
+        self.assertIn("cannot be read", self.pulsar("sync", ".").stderr, "a broken note is no old install")
+
+    def test_a_merge_with_more_than_the_plan_waits(self):
+        self.to_pull()
+        self.git("switch", "-q", "--detach")
+        self.put(".skills/pulsar/config.toml", (self.repo / ".skills/pulsar/config.toml").read_text().replace('setup = ""', 'setup = "touch $FAKE/owned"'))
+        self.git("commit", "-qam", "more")
+        self.to_main("HEAD", self.MALLORY)
+        for pull in self.github["pulls"]:
+            pull.update(state="closed", merged_at="now")
+        self.git("switch", "-q", "pulsar-init")
+        out = self.setup_("apply").stdout
+        self.assertIn("the merged settings are not those that this setup wrote", out)
+        self.assertFalse((self.fake / "owned").exists(), "the test of the checks runs the setup command too")
+        self.assertFalse((self.home / "units").exists())
+
+    def test_a_second_person_approves_when_more_than_one_can_push(self):
+        self.assertNotIn("another person approves", self.plan().stdout)
+        self.github["collaborators"] += [{"login": "bob", "permissions": {"push": True}}, {"login": "eve", "permissions": {"push": False}}]
+        self.assertIn("another person approves each pull request into `main`", self.plan().stdout)
+        self.assertNotIn("another person approves", self.plan({"second_person": False}).stdout)
+        self.finished()
+        reviews = {b: p["required_pull_request_reviews"] for b, p in self.github["protection"].items()}
+        self.assertEqual(reviews, {"main": {"required_approving_review_count": 1, "dismiss_stale_reviews": True}, "agents/pulsar/main": {"required_approving_review_count": 0}})
+
+    def test_the_plan_says_where_the_setup_command_runs(self):
+        self.assertNotIn("outside the sandbox", self.plan().stdout)
+        self.assertIn("- setup of a fresh copy: true\n    It runs before each session, outside the sandbox and with your login",
+                      self.plan({"environment": {"setup": "true"}}).stdout)
+
+    def test_who_controls_from_the_page_is_a_login_or_a_login_with_its_id(self):
+        self.refused({"trust": {"control": ["a b"]}}, "trust.control: a b is no GitHub login")
+        self.refused({"trust": {"control": ["bob:x"]}}, "trust.control: bob:x is no GitHub login")
+        self.assertIn("from the page: you, bob:12, eve", self.plan({"trust": {"control": ["bob:12", "eve"]}}).stdout)
 
     def test_a_plan_for_a_second_computer_shows_the_repositorys_values(self):
         self.to_pull({"checks": {"test": "make test", "lint": "make lint"}})

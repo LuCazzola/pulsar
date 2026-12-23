@@ -246,13 +246,10 @@ class Timer:
     runner's ids; the connector keeps its own files under names that start with `pulsar-`."""
     id = ""
     name = ""
+    start_folders = ()         # folders under the home folder whose files it starts: no session writes there
 
     def state(self):
         raise NotImplementedError
-
-    def folders(self):
-        """The folders whose files start programs by themselves: nothing opens them to an agent."""
-        return []
 
     def schedule_problem(self, schedule):
         """Why `schedule` cannot be used, or "". The form is that of systemd calendar events."""

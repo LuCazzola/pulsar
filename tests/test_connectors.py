@@ -55,7 +55,7 @@ for program in ("claude", "fakeagent"):
 shutil.copy2(ROOT / "tests/fake_gh.py", BIN / "gh")
 (BIN / "gh").chmod(0o755)
 for program, body in {"bwrap": '[ ! -e "$HOME/no-sandbox" ]', "socat": ":",
-                      "systemd-analyze": 'case "$2" in *:*:*) exit 0;; esac; echo "Failed to parse" >&2; exit 1'}.items():
+                      "systemd-analyze": 'case "${@: -1}" in *:*:*) exit 0;; esac; echo "Failed to parse" >&2; exit 1'}.items():
     (BIN / program).write_text(f"#!/usr/bin/env bash\n{body}\n")
     (BIN / program).chmod(0o755)
 # The address as it was written, not where `insteadOf` leads: here a folder stands in for GitHub.
@@ -299,6 +299,13 @@ class ClaudeCode(Conformance, Place):
         self.assertNotEqual(*used)
         self.assertFalse([p for p in used if Path(p).exists()])
 
+    def test_only_the_known_marketplace_gives_the_runner(self):
+        for market in ("lucazzola", "other"):
+            file = self.agent.session_account() / f"plugins/cache/{market}/pulsar/9.9.9/bin/pulsar"
+            file.parent.mkdir(parents=True)
+            file.write_text("")
+        self.assertEqual([p.parents[3].name for p in self.agent.plugin_copies()], ["lucazzola"])
+
     def test_the_files_with_a_login_are_named(self):
         self.assertIn(self.account / ".credentials.json", self.agent.login_files())
 
@@ -469,6 +476,15 @@ class Timer(Place):
         self.assertEqual(self.timer.schedule_problem("*-*-* 01:00:00"), "")
         self.assertIn("'soon' is not", self.timer.schedule_problem("soon"))
 
+    def test_a_schedule_is_no_option_and_brings_no_line_of_its_own(self):
+        """`systemd-analyze calendar -h` succeeds, so a text that starts with it would pass and go into the unit."""
+        for bad in ("-h", "--help", "-h\nUnit=other.service", "daily\nUnit=other.service", "daily\r", "daily\x00"):
+            with self.subTest(bad):
+                self.assertIn("is not a systemd calendar expression", self.timer.schedule_problem(bad))
+        with self.assertRaisesRegex(C.ConnectorError, "control character"):
+            self.timer.install("a", ["x"], {}, "daily\nUnit=other.service")
+        self.assertFalse((self.dir / "units").exists())
+
     def test_a_detached_run_starts(self):
         self.timer.start_detached("x", ["bash", "-c", 'echo "$SAY" > "$OUT.part"; mv "$OUT.part" "$OUT"'], {"SAY": "hello", "OUT": str(self.dir / "out")})
         for _ in range(100):
@@ -548,6 +564,7 @@ class Core(Place):
         self.sh("git", "add", "-A", cwd=self.repo)
         self.sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message, cwd=self.repo)
         self.sh("git", "push", "-q", "origin", "HEAD:main", cwd=self.repo)
+        (self.dir / "state/setup/demo.accepted.json").unlink(missing_ok=True)  # the person's own push, of which this GitHub has no record
 
     def pulsar(self, *args, ok=True, **env):
         done = subprocess.run([sys.executable, str(RUNNER / "bin/pulsar"), *args], cwd=self.repo, env=dict(os.environ) | env, capture_output=True, text=True)

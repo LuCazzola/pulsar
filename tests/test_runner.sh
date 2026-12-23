@@ -9,7 +9,9 @@ export PULSAR_PREFLIGHT=off  # the preflight has its own tests below; the others
 R="python3 $ROOT/bin/pulsar"
 fail=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; }
+# Each commit here is the person's, and this GitHub has no record of who pushed: the computer takes the settings anew.
+# tests/test_setup.py tests what happens when somebody else changed them.
+commit() { git -c user.name=test -c user.email=test@example.com commit -q "$@"; rm -f "$PULSAR_HOME"/setup/*.accepted.json; }
 
 # Stub claude: records its arguments and working directory, prints a JSON result.
 mkdir -p "$TMP/bin"
@@ -250,6 +252,20 @@ ok "the refusal is in the run history" '$R logs demo-morning-report -n 1 | grep 
 mv "$TMP/away.pem" "$PULSAR_CONFIG/demo.app.pem"; touch "$TMP/fake/no-install"
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"; rm "$TMP/fake/no-install"
 ok "an app that GitHub refuses stops the start" 'echo "$out" | grep -q "^not started: the agents. GitHub App: GitHub answered 404" && ! echo "$out" | grep -q "^reporter"'
+# One agent that is started by itself passes the same checks, and before its setup command.
+mv "$PULSAR_CONFIG/demo.app.pem" "$TMP/away.pem"; : > "$TMP/args"; before="$(ls "$PULSAR_HOME"/runs/demo-builder/*/setup-ran | wc -l)"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-builder 2>&1)"; code=$?
+ok "one agent alone does not start without the app" 'echo "$out" | grep -q "^not started: the agents. GitHub App" && [ "$code" -ne 0 ] && ! grep -q PROTOCOL "$TMP/args" && grep -q "did not start" "$PULSAR_HOME/page/demo/trouble.json"'
+$R run demo-builder >/dev/null 2>&1
+ok "and its setup command does not run before the app is known" '[ "$(ls "$PULSAR_HOME"/runs/demo-builder/*/setup-ran | wc -l)" -le "$before" ] && [ ! -e "$(ls -d "$PULSAR_HOME"/runs/demo-builder/* | tail -1)/setup-ran" ]'
+mv "$TMP/away.pem" "$PULSAR_CONFIG/demo.app.pem"; cp "$TMP/fake/data.json" "$TMP/data.before"
+moved() { sed "s|\"/repos/acme/demo/activity\": \[\]|\"/repos/acme/demo/activity\": [{\"id\": $1, \"activity_type\": \"push\", \"actor\": {\"login\": \"$2\", \"id\": 1}, \"after\": \"abc\"}]|" "$TMP/data.before" > "$TMP/fake/data.json"; }
+moved 1 acme; HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-builder >/dev/null 2>&1
+ok "one agent alone starts when all is well, and the page forgets the refusal" 'grep -q PROTOCOL "$TMP/args" && ! grep -q "did not start" "$PULSAR_HOME/page/demo/trouble.json"'
+moved 2 "pulsar-acme-demo[bot]"; : > "$TMP/args"
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-builder 2>&1)"
+ok "one agent alone does not start after the app changed the default branch, and pulsar pauses" 'echo "$out" | grep -q "the agents. app changed .main. itself" && ! grep -q PROTOCOL "$TMP/args" && $R run demo-builder | grep -q "demo-builder: paused"'
+$R resume demo >/dev/null 2>&1; cp "$TMP/data.before" "$TMP/fake/data.json"; rm -f "$PULSAR_HOME/watch/demo.json"
 sed -i 's/^version = .*/version = "9.0.0"/' .skills/pulsar/config.toml && commit -am newer && git push -q origin main
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "pulsar files are version 9.0.0 and this runner is" && ! echo "$out" | grep -q "^reporter"'
@@ -278,9 +294,9 @@ ok "doctor says in one line that the old page and the notices are gone" '[ "$($R
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
 sed -i 's|^allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
-ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no tool folder is opened to sessions: ~/.local/share/uv: .*uv/python, and only that"'
+ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no session gets a place with tools, keys or start-up files: sandbox.allow_read: ~/.local/share/uv .*uv/python, and only that"'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
-ok "doctor passes the folder of uv's Pythons" 'sed -i "s|^allow_read = .*|allow_read = [\"~/.local/share/uv/python\"]|" .skills/pulsar/config.toml && commit -qam uvpy && git push -q origin main && $R doctor . 2>&1 | grep -q "^pass  no tool folder"'
+ok "doctor passes the folder of uv's Pythons" 'sed -i "s|^allow_read = .*|allow_read = [\"~/.local/share/uv/python\"]|" .skills/pulsar/config.toml && commit -qam uvpy && git push -q origin main && $R doctor . 2>&1 | grep -q "^pass  no session gets a place"'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 echo "# patched" >> "$PULSAR_HOME/bin/pulsar"
 ok "doctor finds a runner that differs from the plugin" '$R doctor . --plugin "$ROOT/bin/pulsar" 2>&1 | grep -q "^FAIL  runner is the plugin.s: the installed copy differs"'
@@ -288,9 +304,9 @@ AGE="python3 $ROOT/hooks/runner_age.py"
 ok "session start is silent when the runner is the plugin's version" '[ -z "$(CLAUDE_PROJECT_DIR=. $AGE)" ]'
 sed -i --follow-symlinks 's/^VERSION = "[^"]*"/VERSION = "0.0.1"/' "$PULSAR_HOME/bin/pulsar" "$(dirname "$(readlink -f "$PULSAR_HOME/bin/pulsar")")/../pulsar_core/__init__.py"
 ok "session start says when the timers run an older runner" 'CLAUDE_PROJECT_DIR=. $AGE | grep -q "systemMessage.*runner 0.0.1, and the plugin is" && [ -z "$(CLAUDE_PROJECT_DIR=. PULSAR_CAN=code $AGE)" ] && [ -z "$(CLAUDE_PROJECT_DIR=$TMP $AGE)" ]'
-mkdir -p "$TMP/cc/plugins/cache/market/pulsar/new/bin"; cp "$ROOT/bin/pulsar" "$TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"; cp -r "$ROOT/pulsar_core" "$TMP/cc/plugins/cache/market/pulsar/new/"
+mkdir -p "$TMP/cc/plugins/cache/lucazzola/pulsar/new/bin"; cp "$ROOT/bin/pulsar" "$TMP/cc/plugins/cache/lucazzola/pulsar/new/bin/pulsar"; cp -r "$ROOT/pulsar_core" "$TMP/cc/plugins/cache/lucazzola/pulsar/new/"
 out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
-ok "install from the installed copy takes the newest plugin copy" 'cmp -s "$ROOT/bin/pulsar" "$PULSAR_HOME/bin/pulsar" && echo "$out" | grep -q "version .*, from $TMP/cc/plugins/cache/market/pulsar/new/bin/pulsar"'
+ok "install from the installed copy takes the newest plugin copy" 'cmp -s "$ROOT/bin/pulsar" "$PULSAR_HOME/bin/pulsar" && echo "$out" | grep -q "version .*, from $TMP/cc/plugins/cache/lucazzola/pulsar/new/bin/pulsar"'
 out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
 ok "install says that the runner is the newest" 'echo "$out" | grep -q "version .*, the newest in Claude Code.s plugin cache$" && ! echo "$out" | grep -qi "update"'
 $R install >/dev/null
@@ -405,28 +421,44 @@ out="$($R app demo-app 2>&1)"
 ok "an app not installed on the repo says which step is missing" 'echo "$out" | grep -q "FAIL  installed on acme/demo-app: not yet. On the app.s page on GitHub press \"Install App\""'
 rm "$TMP/fake/no-install"; mv "$TMP/bin/claude.before" "$TMP/bin/claude"; unset GIT_CONFIG_GLOBAL
 
-# The owner's workflow: no status for a pull request that the agents' app opened or changed.
+# The owner's workflow: a status for the owner's own pull requests alone, and with any doubt none.
 sed -n '/run: |/,$p' "$ROOT/templates/github/workflows/pulsar-owner.yml" | tail -n +2 | sed 's/^          //' > "$TMP/owner.sh"
-printf '#!/usr/bin/env bash\ncase "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; esac\n' > "$TMP/bin/gh"
-printf 'owner\nowner\n' > "$TMP/owner.commits"
+cat > "$TMP/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*page=1) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; *commits*) echo '[]';; esac
+EOF
+one() { printf '{"sha": "%s", "author": %s, "committer": %s}' "$1" "$2" "${3:-$2}"; }  # a commit as GitHub lists it
+OWN='{"login": "owner", "id": 7}' BOB='{"login": "bob", "id": 8}' WEB='{"login": "web-flow", "id": 9}' BOT='{"login": "pulsar-acme-demo[bot]", "id": 10}'
+echo "[$(one x "$OWN")]" > "$TMP/owner.commits"
 printf '[identity]\ngithub_app = "pulsar-acme-demo"\n[review]\nscope = "agents"\n' > "$TMP/owner.toml"
-id_of() { case "$1" in owner) echo 1;; alice) echo 2;; bob) echo "${BOB:-3}";; *) echo 9;; esac; }
-posts() { : > "$TMP/owner.out"; AUTHOR="$1" AUTHOR_ID="$(id_of "$1")" SENDER="$2" SENDER_ID="$(id_of "$2")" OWNER_ID=1 OWNER_TYPE="${KIND:-User}" NUMBER=4 REPO=a/b SHA=x BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null; [ -s "$TMP/owner.out" ]; }
-ok "the owner's pull request gets the status" 'posts owner owner'
-ok "the agents' app gets none, by author or by sender" '! posts "pulsar-acme-demo[bot]" "pulsar-acme-demo[bot]" && ! posts owner "pulsar-acme-demo[bot]"'
-ok "a stranger with push access gets none, by author or by sender, and neither does another bot" '! posts mallory mallory && ! posts owner mallory && ! posts "dependabot[bot]" "dependabot[bot]"'
-printf '[trust]\npeople = ["Alice"]\ncontrol = ["bob:3"]\n' > "$TMP/owner.toml"
-ok "the people in [trust] get it, one with an id for that account alone" 'posts alice owner && posts bob bob && ! BOB=4 posts bob bob'
-ok "an organization is no person" '! KIND=Organization posts owner owner'
-for text in "[review]\nscope = 'all'" "[review]\nscope=\"all\"" "[review" "[trust]\npeople = 3"; do printf "$text\n" > "$TMP/owner.toml"
-  ok "no status with the config: $text" '! posts owner owner'; done
-printf "[identity]\ngithub_app = 'pulsar-acme-demo'\n[trust]\npeople = ['pulsar-acme-demo[bot]']\n" > "$TMP/owner.toml"
-ok "the app in single quotes is the app" '! posts "pulsar-acme-demo[bot]" "pulsar-acme-demo[bot]"'
-mv "$TMP/owner.toml" "$TMP/owner.toml.away"; ok "without the config, no status" '! posts owner owner'; mv "$TMP/owner.toml.away" "$TMP/owner.toml"
+posts() { : > "$TMP/owner.out"; env OWNER_TYPE="${KIND:-User}" OWNER_ID=7 AUTHOR="$1" AUTHOR_ID="$2" SENDER="$3" SENDER_ID="$4" REPO=a/b SHA=x NUMBER=5 BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null 2>&1; [ -s "$TMP/owner.out" ]; }
+ok "the owner's pull request gets the status" 'posts owner 7 owner 7'
+ok "one of another person who can push gets none" '! posts bob 8 bob 8'
+ok "nor one of the owner that another person changed" '! posts owner 7 bob 8'
+ok "nor one of an account that only has the owner's old name" '! posts owner 70 owner 70'
+ok "the agents' app gets none, by author or by sender" '! posts "pulsar-acme-demo[bot]" 10 "pulsar-acme-demo[bot]" 10 && ! posts owner 7 "pulsar-acme-demo[bot]" 10'
+ok "another bot gets none either" '! posts "dependabot[bot]" 11 "dependabot[bot]" 11'
+for by in "$BOT" "$BOB" null; do
+  echo "[$(one w "$by"), $(one x "$OWN")]" > "$TMP/owner.commits"
+  ok "a later push of the owner does not pass a commit of $by" '! posts owner 7 owner 7'
+done
+echo "[$(one x "$OWN" "$BOB")]" > "$TMP/owner.commits"
+ok "nor a commit that names the owner and that another person made" '! posts owner 7 owner 7'
+echo "[$(one x "$OWN" "$WEB")]" > "$TMP/owner.commits"
+ok "a commit that the owner made on GitHub's page passes" 'posts owner 7 owner 7'
+echo "[$(one y "$OWN")]" > "$TMP/owner.commits"
+ok "with another last commit than the one that gets the status, no status" '! posts owner 7 owner 7'
+echo "[$(one x "$OWN")]" > "$TMP/owner.commits"; touch "$TMP/owner.down"
+ok "without the list of commits, no status" '! posts owner 7 owner 7'
+rm "$TMP/owner.down"; sed -i 's/"agents"/"all"/' "$TMP/owner.toml"
+ok "with the reviewer for every pull request, no status" '! posts owner 7 owner 7'
+echo "[$(one x "$BOB")]" > "$TMP/owner.commits"; printf '[trust]\npeople = ["bob"]\n' > "$TMP/owner.toml"
+ok "in an organization nobody passes by default" '! KIND=Organization posts bob 8 bob 8'
+printf '[trust]\ncontrol = ["eve", "Bob:8"]\n' > "$TMP/owner.toml"
+ok "in an organization the people of control pass, by their id" 'KIND=Organization posts bob 8 bob 8 && ! KIND=Organization posts bob 80 bob 80'
+echo "[$(one x "$OWN")]" > "$TMP/owner.commits"; echo "not toml" > "$TMP/owner.toml"
+ok "with a config that cannot be read, no status" '! posts owner 7 owner 7'
+for text in "[review]\nscope = 'all'" "[review]\nscope=\"some\"" "[review" "[trust]\ncontrol = 3\n[review]\nscope = 3"; do printf "$text\n" > "$TMP/owner.toml"
+  ok "no status with the config: $text" '! posts owner 7 owner 7'; done
 ok "the job runs for no fork and no branch of the agents" 'grep -q "^    if: .*!startsWith(github.head_ref, .agents/pulsar/.) && !startsWith(github.head_ref, .claude/.) && github.event.pull_request.head.repo.full_name == github.repository }}$" "$ROOT/templates/github/workflows/pulsar-owner.yml"'
-printf 'owner\npulsar-acme-demo[bot]\n' > "$TMP/owner.commits"
-ok "a later push of the owner does not pass the bot's commits" '! posts owner owner'
-printf 'owner\n' > "$TMP/owner.commits"; touch "$TMP/owner.down"
-ok "without the list of commits, no status" '! posts owner owner'
-rm "$TMP/owner.down"
 exit $fail

@@ -53,6 +53,7 @@ class NewApp:
     def __init__(self, repo, url, org):
         self.repo, self.url, self.state = repo, url, secrets.token_urlsafe(24)
         self.slug, self.fault, self.lock = "", "", threading.Lock()
+        self.door = secrets.token_urlsafe(24)  # the form holds `state`: another program or user here must not read it
         owner, name = core.github_name(url)
         flow = self
 
@@ -73,7 +74,7 @@ class NewApp:
                 if self.headers.get("Host") != flow.host:  # a page of the web that points its own name here
                     return self.say(400, "Not here.")
                 path = self.path.partition("?")[0]
-                if path == "/":
+                if secrets.compare_digest(path.encode(), f"/{flow.door}".encode()):
                     return self.say(200, flow.form)
                 if path == "/made" and flow.take(self.path):
                     return self.say(302, "", install_page(flow.slug))
@@ -87,7 +88,7 @@ class NewApp:
 
     @property
     def here(self):
-        return f"http://{self.host}/"
+        return f"http://{self.host}/{self.door}"
 
     @property
     def elsewhere(self):
@@ -106,6 +107,10 @@ class NewApp:
                 return False
             try:
                 made = core.github_call(f"/app-manifests/{code}/conversions", None, "POST", {})
+                owner = core.github_name(self.url)[0]
+                if made["owner"]["login"].lower() != owner.lower():  # somebody else's app, whose key they hold too
+                    self.fault = f"That app belongs to {made['owner']['login']}, not to {owner}. Its key was not kept."
+                    return False
                 core.keep_app(self.repo, self.url, made["client_id"], made["pem"])
                 self.slug = made["slug"]
             except (core.AppError, KeyError, TypeError, OSError) as error:
@@ -164,7 +169,7 @@ def make(repo, url, org):
         try:
             opened = browser and core.open_here(flow.here)
             print("Give the agents a GitHub identity of their own, a GitHub App. It takes two buttons.\n"
-                  + (f"1. Your browser opens GitHub ({flow.here}). Press \"Create GitHub App\". If the name is taken, add a word to it." if opened else ""), flush=True)
+                  + (f"1. Your browser opens GitHub. Press \"Create GitHub App\". If the name is taken, add a word to it." if opened else ""), flush=True)
             if person and not opened:
                 print(f"1. Copy this whole address into your browser, on any computer:\n\n{flow.elsewhere}\n\n"
                       "   On GitHub, press \"Create GitHub App\". If the name is taken, add a word to it.\n"
