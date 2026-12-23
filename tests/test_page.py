@@ -136,7 +136,7 @@ class GitHub:
 
 
 # The requests of the contract: the keys of each, and nothing else.
-KEYS = {"pause": "", "resume": "", "answer": "ask value", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
+KEYS = {"pause": "", "resume": "", "answer": "ask value asked head", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
         "stop": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
 
 
@@ -890,7 +890,8 @@ class Asking(Case):
         self.assertFalse(page.js(ready))
         self.assertEqual(github.requests, [])
         self.confirm(page, "Yes")
-        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "issue-12", "value": "yes"})
+        asked = github.states["me/app"]["asks"][0]["asked"]
+        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "issue-12", "value": "yes", "asked": asked, "head": ""})
         self.assertFalse(page.js("[...document.querySelectorAll('button')].some(b => b.textContent === 'Undo')"))
         page.says("You are done.")
         self.assertEqual(page.js("document.querySelector('#toast').textContent"), "", "the next question, and no message in the way")
@@ -950,7 +951,8 @@ class Asking(Case):
     def test_the_only_request_about_a_merge_is_not_now(self):
         page, github = self.signed(self.ask(**self.MERGE))
         page.press("Not now")
-        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "merge-3", "value": "no"})
+        asked = github.states["me/app"]["asks"][0]
+        self.assertEqual(self.sent(page, github), {"do": "answer", "ask": "merge-3", "value": "no", "asked": asked["asked"], "head": asked["head"]})
         # Also with another kind in the data, and from the code itself.
         page, github = self.signed(self.ask(**{**self.MERGE, "kind": "yes-no"}))
         page.says("Not now")
@@ -1225,6 +1227,36 @@ class Reporting(Case):
 
 
 class Requests(Case):
+    def test_a_request_that_somebody_replaced_is_told(self):
+        """The result is of this id, and of another file than the one that this device sent."""
+        page, github = self.signed(path="/#now")
+        page.press("Pause")
+        self.sent(page, github)
+        one = {"id": github.requests[0]["id"], "ok": True, "text": "Resumed.", "when": stamp(), "do": "resume", "by": "me", "sum": "0" * 40}
+        github.change(results=[one])
+        page.says("somebody put another one in its place")
+        self.tab(page, "work")
+        page.wait("document.body.textContent.includes('Not this device')")
+
+    def test_a_result_of_the_request_itself_ends_it(self):
+        page, github = self.signed(path="/#now")
+        page.press("Pause")
+        self.sent(page, github)
+        body = json.dumps(github.requests[0], ensure_ascii=False, separators=(",", ":")).encode()
+        one = {"id": github.requests[0]["id"], "ok": True, "text": "Paused.", "when": stamp(), "do": "pause", "by": "me", "sum": hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest()}
+        github.change(paused=True, results=[one])
+        page.wait("!!document.querySelector('.top button')?.textContent.includes('Resume')")
+        self.tab(page, "work")
+        page.wait("document.body.textContent.includes('This device')")
+        self.assertNotIn("in its place", page.js("document.body.textContent"))
+
+    def test_the_hash_is_that_of_git(self):
+        page = self.open()
+        body = {"v": 1, "text": "è un'altra"}
+        said = page.js(f"import('/js/logic.js').then(l => l.sum({json.dumps(body)}))")
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+        self.assertEqual(said, hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest())
+
     def test_the_last_requests_are_listed_and_a_strange_one_is_marked(self):
         """Who has the token can send one too, and then nothing else on the page tells it."""
         others = [{"id": "o1", "ok": True, "text": "Resumed.", "when": stamp(60), "do": "resume", "by": "me"}, {"id": "o2", "ok": False, "text": "No.", "when": stamp(90), "do": "", "by": "mallory"},

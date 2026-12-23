@@ -93,13 +93,6 @@ class Bridge(Installed):
         git(self.checkout, "commit", "-q", "--allow-empty", "-m", "files")
         git(self.checkout, "push", "-q", "origin", "main")
 
-    def accept(self):
-        """The person's yes to the settings as they are on the default branch now."""
-        from pulsar_core import consent
-        base = self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
-        head = consent.head_of(base)
-        consent.keep("demo", head, consent.binding(base, head))
-
     def about(self, private):
         (self.fake / "state.json").write_text(json.dumps({"full_name": STATE_REPO, "private": private}))
 
@@ -145,6 +138,10 @@ class Bridge(Installed):
 
     def request(self, do, token="ghs-owner", name="", put={}, **keys):  # noqa: B006
         name = name or str(uuid.uuid4())
+        if do == "answer":  # to the question as the page shows it
+            there = self.box("ls-tree", "-r", "--name-only", "main") if self.box("branch", "--list", "main") else ""
+            shown = next((a for a in self.state()["asks"] if a["id"] == keys.get("ask")), {}) if f"{self.place()}/state.json" in there else {}
+            keys = {"asked": shown.get("asked", ""), "head": shown.get("head", ""), **keys}
         given = dict({"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": do}, **keys)
         self.put(f"{self.place()}/requests/{name}.json", json.dumps(given), token, **put)
         return name
@@ -300,6 +297,16 @@ class Out(Bridge):
         with self.assertRaisesRegex(self.statebox.BoxError, "is not pulsar's own"):  # another repository under the same name
             self.look()
 
+    def test_a_project_that_nobody_knows_is_told(self):
+        self.look()
+        self.look()
+        self.assertNotIn("was not there before", json.dumps(self.state()["troubles"]))
+        self.put(f"mallory.{'a' * 32}/bank/state.json", "{}")
+        self.look(force=True)
+        told = [t["text"] for t in self.state()["troubles"] if "was not there before" in t["text"]]
+        self.assertEqual(len(told), 1)
+        self.assertIn("mallory/bank", told[0])
+
     def test_a_state_that_changes_during_the_write_goes_too(self):
         self.look()
         forged, fetch = [], self.statebox.StateBox.fetch
@@ -366,7 +373,7 @@ class In(Bridge):
     def test_the_fixed_list_and_its_keys(self):
         good = dict(v=1, id="0" * 8 + "-0000-0000-0000-" + "0" * 12, made="2026-12-22T00:00:00Z")
         talk = {"talk": str(uuid.uuid4())}
-        for do, keys in (("pause", {}), ("resume", {}), ("answer", {"ask": "issue-5", "value": "yes"}), ("ask-about", {"item": "pull-8", "text": "Why?", "at": 3.2}),
+        for do, keys in (("pause", {}), ("resume", {}), ("answer", {"ask": "issue-5", "value": "yes", "asked": "2026-12-22T01:00:00Z", "head": ""}), ("ask-about", {"item": "pull-8", "text": "Why?", "at": 3.2}),
                          ("ask-about", {"item": "issue-5", "text": "Why?", "at": None}), ("run-once", {"constellation": "nightly"}),
                          ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
@@ -397,6 +404,7 @@ class In(Bridge):
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "model", "value": "--dangerous"}),
                          ("answer", {"ask": "issue-5", "value": "x" * 4001}), ("answer", {"ask": "issue-0", "value": "x"}), ("answer", {"ask": "issue-5/x", "value": "x"}),
                          ("answer", {"ask": "issue-5", "value": " "}), ("answer", {"ask": "issue-5", "value": None}),
+                         ("answer", {"ask": "merge-5", "value": "no", "asked": "", "head": "main"}), ("answer", {"ask": "issue-5", "value": "x", "asked": 3, "head": ""}),
                          ("ask-about", {"item": "merge-5", "text": "x", "at": None}), ("ask-about", {"item": "pull-5/x", "text": "x", "at": None}),
                          ("ask-about", {"item": "pull-5", "text": " ", "at": None}), ("ask-about", {"item": "pull-5", "text": "x", "at": True}),
                          ("ask-about", {"item": "pull-5", "text": "x", "at": -1}), ("ask-about", {"item": "pull-5", "text": "x", "at": float("nan")}),
@@ -502,9 +510,38 @@ class In(Bridge):
 
     def test_the_log_of_the_requests_stays_small(self):
         self.patch(self.inbox, "LOG_KEPT", 3)
+        self.patch(self.inbox, "REFUSED_LOG_KEPT", 2)
         for n in range(5):
+            self.inbox.note_request("demo", {"when": f"t{n}", "by": "", "do": "pause", "ok": False, "text": "a\nb"})
+        for n in range(5, 9):
             self.inbox.note_request("demo", {"when": f"t{n}", "by": "", "do": "", "ok": False, "text": "a\nb"})
-        self.assertEqual(self.inbox.last_requests("demo"), [f"t{n}  nobody  unknown  refused  a" for n in (2, 3, 4)])
+        self.assertEqual(self.inbox.last_requests("demo"), [f"t{n}  nobody  pause  refused  a" for n in (2, 3, 4)] + [f"t{n}  nobody  unknown  refused  a" for n in (7, 8)])
+
+    def test_files_that_are_no_request_hide_no_request(self):
+        """Who has the page's token resumed, and then sends many files to push that out of the lists."""
+        self.look()
+        self.done("pause")
+        self.done("resume")
+        for _ in range(2):
+            for n in range(self.inbox.REFUSED_KEPT + 5):
+                self.put(f"{self.place()}/requests/{uuid.uuid4()}.json", "x")
+            self.put(f"{self.place()}/requests/no-name.txt", "x")
+            self.look()
+        log = self.inbox.last_requests("demo")
+        self.assertEqual([line.split("  ")[2] for line in log], ["pause", "resume", "unknown", "unknown"], "one line for each look")
+        self.assertIn(f"{self.inbox.REFUSED_KEPT + 6} files among the requests were refused", log[-1])
+        results = self.state()["results"]
+        self.assertEqual([r["do"] for r in results], ["pause", "resume"] + [""] * self.inbox.REFUSED_KEPT)
+        self.assertIn("refused unread", " ".join(t["text"] for t in self.state()["troubles"]))
+
+    def test_a_result_names_the_file_that_was_done(self):
+        """Somebody replaces a request before the computer reads it: the page compares the hash with what it sent."""
+        self.look()
+        name = self.request("pause")
+        path = f"{self.place()}/requests/{name}.json"
+        blob = self.box("rev-parse", f"main:{path}")
+        self.look()
+        self.assertEqual([r["sum"] for r in self.state()["results"] if r["id"] == name], [blob])
 
     def test_the_same_id_never_runs_twice(self):
         self.look()
@@ -779,6 +816,23 @@ class Answers(Bridge):
         self.look()
         self.assertEqual(self.started, [("run", "demo-planner")])
 
+    def test_an_answer_goes_only_to_the_question_that_was_seen(self):
+        self.world([comment(BOT, question(), "01:00")])
+        self.look()
+        seen = self.state()["asks"][0]["asked"]
+        self.world([comment(BOT, question(), "01:00"), comment(BOT, question(), "02:00")])
+        self.refused("changed after you saw it", "answer", ask="issue-5", value="yes", asked=seen)
+        self.world([dict(comment(BOT, question(), "01:00"), updated_at="2026-12-22T03:00:00Z", node_id="IC_1")], editors={"IC_1": BOT["login"].removesuffix("[bot]")})
+        self.refused("changed after you saw it", "answer", ask="issue-5", value="yes", asked=seen)
+        self.assertEqual(self.calls(f"POST {R}/issues"), [])
+
+    def test_a_page_from_before_is_told_to_load_again(self):
+        self.look()
+        name = str(uuid.uuid4())
+        self.put(f"{self.place()}/requests/{name}.json", json.dumps({"v": 1, "id": name, "made": "2026-12-22T00:00:00Z", "do": "answer", "ask": "issue-5", "value": "yes"}))
+        self.look()
+        self.assertIn("Load the page again", self.result(name)[1])
+
     def test_an_answer_goes_only_to_a_question_that_waits(self):
         self.look()
         self.world([comment(BOT, question(), "01:00"), comment(OWNER, "no", "02:00")])
@@ -887,6 +941,7 @@ class Merge(Bridge):
     def test_a_no_holds_until_new_work_comes(self):
         self.world(collection=self.PULL)
         self.look()
+        self.refused("newer work than you saw", "answer", ask="merge-20", value="no", head="c" * 40)
         self.done("answer", ask="merge-20", value="no")
         self.assertNotIn("merge-20", [a["id"] for a in self.state()["asks"]])
         new = pull(20, OWNER, ref="agents/pulsar/main", base="main", sha="b" * 40)

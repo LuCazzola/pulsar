@@ -19,7 +19,7 @@ COSTS = ", total_cost_usd={}"
 class Stops(L.Sessions):
     def setUp(self):
         super().setUp()
-        self.addCleanup(pause.lift, "demo")
+        self.addCleanup(pause.lift, "demo", person=True)
         spend.ledger("demo").unlink(missing_ok=True)
         self.ran = self.run_dir / "ran"
 
@@ -29,9 +29,9 @@ class Stops(L.Sessions):
         self.files({".skills/pulsar/config.toml": f"{config}[budget]\n{text}\n"})
         self.accept()  # what it pays is one of the settings that a computer accepts
 
-    def line(self, agent="builder", usd=None, ended=True, days=0, by=""):
+    def line(self, agent="builder", usd=None, ended=True, days=0, by="", **more):
         with spend.changing("demo") as found:
-            found[uuid.uuid4().hex] = {"agent": agent, "by": by, "at": (dt.datetime.now() - dt.timedelta(days=days)).isoformat(timespec="seconds"), "usd": usd, "ended": ended}
+            found[uuid.uuid4().hex] = {"agent": agent, "by": by, "at": (dt.datetime.now() - dt.timedelta(days=days)).isoformat(timespec="seconds"), "usd": usd, "ended": ended, **more}
 
     def test_a_session_and_its_cost(self):
         self.budget("daily_usd = 1")
@@ -59,9 +59,30 @@ class Stops(L.Sessions):
         self.budget("")
         self.assertEqual(spend.over("demo"), "")
 
+    def test_a_session_that_was_killed_ends_with_its_time(self):
+        self.budget("daily_usd = 5")
+        self.line(ended=False, until=(dt.datetime.now() + dt.timedelta(hours=1)).isoformat(timespec="seconds"))
+        self.assertEqual(spend.over("demo"), "", "it can still run")
+        self.line(ended=False, until=(dt.datetime.now() - dt.timedelta(seconds=5)).isoformat(timespec="seconds"))
+        self.assertIn("a session ended today without its cost", spend.over("demo"))
+
+    def test_a_full_disk_at_the_end_skips_nothing(self):
+        """What comes after the ledger ends the app's token and looks at what changed."""
+        ended = []
+        with mock.patch.object(spend, "end", side_effect=OSError(28, "No space left on device")), \
+                mock.patch.object(self.pulsar, "watch_size", lambda *a: lambda: ended.append(1)):
+            self.run_("builder")
+        self.assertEqual(ended, [1])
+
+    def test_the_runners_pause_ends_only_by_a_person(self):
+        pause.put("demo", "the app changed main")
+        self.assertEqual(pause.lift("demo"), "the app changed main")
+        self.assertTrue(pause.on("demo"))
+        self.assertEqual((pause.lift("demo", person=True), pause.on("demo")), ("", False))
+
     def test_a_ledger_that_cannot_be_read_holds_a_budget_and_no_run_without_one(self):
         spend.ledger("demo").parent.mkdir(exist_ok=True)
-        for text in ("{", '{"a": 1}', '{"a": {}}'):
+        for text in ("{", "[]", "3", '{"a": 1}', '{"a": {}}', '{"a": {"at": 3}}'):
             spend.ledger("demo").write_text(text)
             self.budget("daily_usd = 5")
             self.assertIn("cannot be read", spend.over("demo"))

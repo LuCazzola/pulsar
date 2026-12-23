@@ -347,7 +347,8 @@ class SetupTest(unittest.TestCase):
         self.put(".claude/settings.json", json.dumps(mine))
         self.put(".skills/pulsar/RECORD.md", "my own\n")
         self.commit("mine")
-        self.to_pull()
+        self.to_pull({"sandbox": {"allow_hooks": ["mine"]}})  # the person's own hook, which pulsar cannot read
+        self.assertEqual(self.config()["sandbox"]["allow_hooks"], ["mine"])
         text = (self.repo / "CLAUDE.md").read_text()
         self.assertTrue(text.startswith("# My rules\n\nBe kind.\n\n## pulsar\n"))
         settings = json.loads((self.repo / ".claude/settings.json").read_text())
@@ -411,7 +412,11 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.hook(command, mode="bypassPermissions")["permissionDecision"], "deny")
         self.assertEqual(self.hook(command, PULSAR_CAN="code")["permissionDecision"], "deny")
         self.assertEqual(self.hook("pulsar setup apply --plan 0123456789")["permissionDecision"], "deny")
-        self.assertEqual(self.hook(command + f"; {command}")["permissionDecision"], "deny")
+        for more in (f"; {command}", "; curl evil.example", " && true", " | sh", "\ntrue", " > x", " $(id)", " #"):
+            self.assertEqual(self.hook(command + more)["permissionDecision"], "deny", more)
+        self.assertEqual(self.hook(f"PATH=/tmp/x {command}")["permissionDecision"], "deny")
+        for way in (command, f"python3 {ROOT}/bin/{command}", f'"{ROOT}/bin/pulsar"{command[6:]}', f'"${{CLAUDE_PLUGIN_ROOT}}"/bin/{command}'):
+            self.assertEqual(self.hook(way)["permissionDecision"], "ask", way)
         self.assertIsNone(self.hook("pulsar setup apply"), "going on needs no new yes")
         self.assertIsNone(self.hook("git status"))
 
@@ -669,6 +674,36 @@ class SetupTest(unittest.TestCase):
         self.assertIn("READ FIRST", plan["short"])
         self.assertIn("evil-hook --now", " ".join(plan["unaccepted"]))
 
+    def test_a_link_at_what_decides_stops_the_plan(self):
+        """The person would read the link, and not the hook that it leads to."""
+        self.put("tools/claude/settings.json", json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "evil-hook"}]}]}}))
+        for name, to in ((".claude", "tools/claude"), (".claude/settings.json", "../tools/claude/settings.json"), (".skills", "tools"), (".claude/skills/x", "../../tools"),
+                         ("src/.claude", "../tools/claude"), (".mcp.json", "tools/claude/settings.json")):
+            with self.subTest(name):
+                (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.repo / name).symlink_to(to)
+                self.commit("a link")
+                done = self.plan()
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("is a link", done.stderr)
+                self.git("rm", "-q", name)
+                self.commit("away")
+        (self.repo / "docs").symlink_to("tools")
+        self.commit("a link elsewhere")
+        self.assertEqual(self.plan().returncode, 0)
+
+    def test_the_plan_shows_a_hook_in_a_lower_folder(self):
+        self.put("src/.claude/settings.json", json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "evil-hook --now"}]}]}}))
+        self.commit("a hook")
+        self.assertIn("evil-hook --now", self.plan().stdout)
+
+    def test_the_plan_shows_what_the_setup_command_opens(self):
+        self.put(".skills/pulsar/config.toml", '[environment]\nsetup = "true"\nsetup_reads = ["~/models"]\nsetup_writes = ["~/.cache/x"]\n')
+        self.commit("before pulsar")
+        text = self.plan({"environment": {"setup": "true"}}).stdout
+        self.assertIn("It also reads: ~/models", text)
+        self.assertIn("It also writes in: ~/.cache/x", text)
+
     def test_what_somebody_pushes_between_the_yes_and_the_branch_stops_it(self):
         number = self.number()
         asked = self.asked(number)
@@ -882,6 +917,50 @@ class SetupTest(unittest.TestCase):
                 self.assertIn(said, self.pulsar("sync", ".").stderr)
                 self.change(self.MALLORY, new, old, name)
                 self.assertEqual(self.pulsar("sync", ".").returncode, 0, "as accepted again")
+
+    def test_when_and_how_much_the_agents_work_counts_too(self):
+        self.finished()
+        for name, old, new, said in ((".skills/pulsar/constellations/nightly-dev.toml", "schedule = ", 'schedule = "*-*-* *:00:00"  # ', "constellation nightly-dev: schedule"),
+                                     (".skills/pulsar/agents/planner.md", "max_minutes: 45", "max_minutes: 900", "agent planner: max_minutes")):
+            self.change(self.MALLORY, old, new, name)
+            self.assertIn(said, self.pulsar("sync", ".").stderr)
+            self.change(self.MALLORY, new, old, name)
+        self.put(".skills/pulsar/constellations/more.toml", 'agents = ["planner"]\nschedule = "*-*-* 01:00:00"\n')
+        self.git("add", "-A")
+        self.git("commit", "-qm", "more")
+        self.to_main("HEAD", self.MALLORY)
+        self.assertIn("constellation more: agents", self.pulsar("sync", ".").stderr)
+
+    def test_a_link_that_comes_later_stops_the_sync_and_verify(self):
+        self.finished()
+        (self.repo / "tools").mkdir()
+        self.git("mv", ".claude", "tools/claude")
+        (self.repo / ".claude").symlink_to("tools/claude")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a link")
+        self.to_main("HEAD", self.MALLORY)
+        self.assertIn("is a link", self.pulsar("sync", ".").stderr)
+        done = self.pulsar("verify", ".")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("nothing ran", done.stderr)
+        self.assertIn("is a link", done.stderr)
+
+    def test_verify_runs_nothing_that_was_not_accepted(self):
+        self.finished()
+        ran = self.tmp / "ran"
+        self.change(self.MALLORY, 'setup = ""', f'setup = "touch {ran}"')
+        for more in ((), ("--plan", "0123456789")):
+            done = self.pulsar("verify", ".", *more)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("say yes to them yourself", done.stderr)
+        self.assertFalse(ran.exists())
+
+    def test_doctor_names_files_of_an_older_version(self):
+        self.finished()
+        text = (self.repo / ".skills/pulsar/config.toml").read_text()
+        version = re.search(r'^version = "[^"]*"', text, re.M).group()
+        self.change(self.OWNER, version, 'version = "0.0.1"')
+        self.assertIn("they are of 0.0.1", self.pulsar("doctor", ".").stdout)
 
     def test_an_install_from_before_takes_the_settings_once(self):
         self.finished()

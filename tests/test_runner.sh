@@ -318,13 +318,15 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; ls -a > "$
   "'{\"result\":\"PULSAR-CHECK 1 0 75 fine\\nPULSAR-CHECK 2 3 5 boom\",\"is_error\":false}'" > "$TMP/bin/claude"
 sed -i 's|^# test = .*|test = "true"\nlint = "false"|' .skills/pulsar/config.toml; echo draft > uncommitted.txt
 git remote set-url origin "$TMP/demo.git"  # not on GitHub: verify leaves out the test of the login
-out="$($R verify . 2>&1)"; code=$?
+ok "verify runs nothing with nobody there to accept other settings" '! $R verify . 2>&1 </dev/null | grep -q PULSAR-CHECK && $R verify . 2>&1 </dev/null | grep -q "say yes to them yourself" && [ ! -e "$TMP/verify.files" ]'
+yes_to() { set -o pipefail; echo y | env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT NO_COLOR=1 script -qec "$*" /dev/null | tr -d '\r'; }  # a person at a terminal
+out="$(yes_to $R verify . 2>&1)"; code=$?
 ok "verify runs the checks in the sandbox of a run" 'grep -q "\"failIfUnavailable\": true" "$TMP/args" && grep -qx haiku "$TMP/args" && grep -q "1. true" "$TMP/args" && grep -q "2. false" "$TMP/args"'
 ok "verify works on the checkout as it is, not yet committed" 'grep -qx uncommitted.txt "$TMP/verify.files"'
 ok "verify gives one line per check with its time, and fails on one" 'echo "$out" | grep -q "^pass  true (1 min 15 s)$" && echo "$out" | grep -q "^FAIL  false (0 min 5 s): exit 3, boom" && [ "$code" -ne 0 ]'
 ok "verify gives each check an hour" '[ "$(cat "$TMP/bashmax")" = 3600000 ] && grep -q "PULSAR-EXIT" "$TMP/args"'
 sed -i 's/PULSAR-CHECK 2 3 5 boom/PULSAR-CHECK 2 0 50 ok/' "$TMP/bin/claude"
-out="$($R verify . 2>&1)"
+out="$(yes_to $R verify . 2>&1)"
 ok "verify gives the total for check_minutes" 'echo "$out" | grep -q "the checks take 3 min in all: .\[ci\] check_minutes = 3. in .skills/pulsar/config.toml, where it is not set yet"'
 git remote set-url origin https://github.com/acme/demo.git; git checkout -q .skills/pulsar/config.toml; rm uncommitted.txt; mv "$TMP/bin/claude.before" "$TMP/bin/claude"
 sed -i 's/01:00:00/03:30:00/' .skills/pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
@@ -433,9 +435,10 @@ one() { printf '{"sha": "%s", "author": %s, "committer": %s}' "$1" "$2" "${3:-$2
 OWN='{"login": "owner", "id": 7}' BOB='{"login": "bob", "id": 8}' WEB='{"login": "web-flow", "id": 9}' BOT='{"login": "pulsar-acme-demo[bot]", "id": 10}'
 echo "[$(one x "$OWN")]" > "$TMP/owner.commits"
 printf '[identity]\ngithub_app = "pulsar-acme-demo"\n[review]\nscope = "agents"\n' > "$TMP/owner.toml"
-posts() { : > "$TMP/owner.out"; env OWNER_TYPE="${KIND:-User}" OWNER_ID=7 AUTHOR="$1" AUTHOR_ID="$2" SENDER="$3" SENDER_ID="$4" REPO=a/b SHA=x HEAD=mine NUMBER=5 BASE=main TMP="$TMP" PUSHED="${PUSHED:-}" bash "$TMP/owner.sh" >/dev/null 2>&1; [ -s "$TMP/owner.out" ]; }
+posts() { : > "$TMP/owner.out"; env OWNER_TYPE="${KIND:-User}" OWNER_ID=7 AUTHOR="$1" AUTHOR_ID="$2" SENDER="$3" SENDER_ID="$4" REPO=a/b SHA=x HEAD=mine NUMBER=5 BASE=main INTO="${INTO:-main}" TMP="$TMP" PUSHED="${PUSHED:-}" bash "$TMP/owner.sh" >/dev/null 2>&1; [ -s "$TMP/owner.out" ]; }
 ok "the owner's pull request gets the status" 'posts owner 7 owner 7'
 ok "nor does one with a push of somebody else in GitHub's record, whatever its commits say" '! PUSHED="{\"login\": \"bob\", \"id\": 8}" posts owner 7 owner 7'
+ok "nor one into another branch than the default one" '! INTO=release posts owner 7 owner 7'
 ok "one of another person who can push gets none" '! posts bob 8 bob 8'
 ok "nor one of the owner that another person changed" '! posts owner 7 bob 8'
 ok "nor one of an account that only has the owner's old name" '! posts owner 70 owner 70'

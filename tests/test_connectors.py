@@ -364,7 +364,15 @@ class ClaudeCode(Conformance, Place):
             file = self.agent.session_account() / f"plugins/cache/{market}/pulsar/9.9.9/bin/pulsar"
             file.parent.mkdir(parents=True)
             file.write_text("")
-        self.assertEqual([p.parents[3].name for p in self.agent.plugin_copies()], ["lucazzola"])
+        copies = lambda: [p.parents[3].name for p in self.agent.plugin_copies()]  # noqa: E731
+        self.assertEqual(copies(), ["lucazzola"])
+        note = self.agent.session_account() / "plugins/known_marketplaces.json"
+        for source, there in (({"source": "github", "repo": "LuCazzola/skills"}, True), ({"source": "git", "url": "https://github.com/LuCazzola/skills.git"}, True),
+                              ({"source": "git", "url": "git@github.com:LuCazzola/skills.git"}, True), ({"source": "directory", "path": "/x"}, True),
+                              ({"source": "github", "repo": "mallory/skills"}, False), ({"source": "git", "url": "https://evil.example/xLuCazzola/skills"}, False),
+                              ({"source": "git", "url": "https://evil.example/LuCazzola/skills"}, False)):
+            note.write_text(json.dumps({"lucazzola": {"source": source}}))
+            self.assertEqual(bool(copies()), there, source)
 
     def test_the_files_with_a_login_are_named(self):
         self.assertIn(self.account / ".credentials.json", self.agent.login_files())

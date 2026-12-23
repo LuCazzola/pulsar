@@ -937,10 +937,17 @@ class Reach(Fake):
             self.assertIn("SKILL.md", self.pulsar.hooks.loose_hook(self.work, config, agent), head)
         (self.work / ".claude/skills/x/SKILL.md").write_text("---\nname: x\ndescription: about hooks\n---\nx")
         self.assertEqual(self.pulsar.hooks.loose_hook(self.work, config, agent), "")
-        for name in (".claude/skills/y", ".claude/z.md"):
-            (self.work / name).symlink_to("../safe")
-            self.assertIn("is a link", self.pulsar.hooks.loose_hook(self.work, config, agent))
+        for name, to, command in (("safe/l.sh", "../tools/fmt.sh", f"{top}/safe/l.sh"), ("safe/deep", "../tools", f"bash {top}/safe/deep/fmt.sh")):
+            (self.work / name).symlink_to(to)  # the folder is protected, and what the link leads to is not
+            self.assertIn("is a link", loose(command))
             (self.work / name).unlink()
+        low = self.work / "src/.claude/skills/x/SKILL.md"
+        low.parent.mkdir(parents=True)
+        low.write_text("---\nname: x\nhooks: {Stop: [{hooks: [{command: tools/fmt.sh}]}]}\n---\nx")
+        for _ in range(2):  # not in git yet, and in git
+            self.assertIn("SKILL.md", self.pulsar.hooks.loose_hook(self.work, config, agent), "the agent can load a lower folder too")
+            git(self.work, "add", "-A")
+        git(self.work, "rm", "-rqf", "src")
         config["sandbox"] = {"allow_hooks": ["eslint --fix ."]}  # one of the settings that a computer accepts
         self.assertEqual(loose("eslint --fix ."), "")
         self.assertIn("the hook", loose("eslint --fix . --rulesdir tools"))
@@ -1216,6 +1223,13 @@ class Installed(Fake):
         folder = Path(self.env["PULSAR_HOME"]) / "setup"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{repo}.json").write_text(json.dumps({"ready": "2026-12-22", **record}))
+
+    def accept(self):
+        """The person's yes to the settings as they are on the default branch now."""
+        from pulsar_core import consent
+        base = self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        head = consent.head_of(base)
+        consent.keep("demo", head, consent.binding(base, head))
 
     def config(self, text, branch=""):
         if branch:
@@ -2111,6 +2125,7 @@ class Login(Installed):
     def setUp(self):
         super().setUp()
         self.config(self.CONFIG + '[sandbox]\nallowed_domains = ["github.com"]\n')
+        self.accept()
 
     def test_each_step_of_the_login_is_a_line(self):
         self.serve({f"{R}/pulls": []})

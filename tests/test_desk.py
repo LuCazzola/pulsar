@@ -578,6 +578,22 @@ class Decide(Desk):
         memory.write_text(json.dumps(old))
         refused(**forged)
 
+    def test_a_review_that_the_person_asked_for_works_in_their_pause(self):
+        """`pulsar review 9`: the verdict of that one, and no merge."""
+        self.addCleanup(self.pulsar.pause.lift, "demo", person=True)
+        self.pulsar.pause.put("demo")
+        self.github(state="success")
+        self.no("paused", "verdict", "9", "--approve", "--text", "say.md")
+        with mock.patch.dict(self.served.routine, asked_for=8):
+            self.no("paused", "verdict", "9", "--approve", "--text", "say.md")
+        with mock.patch.dict(self.served.routine, asked_for=9):
+            self.no("paused", "merge", "9")
+            self.assertEqual(self.changed(), [])
+            self.assertIn("nothing merges now", self.done("verdict", "9", "--approve", "--text", "say.md"))
+            self.assertEqual((len(self.calls(f"POST {R}/statuses")), self.calls("PUT")), (1, []))
+            self.pulsar.pause.put("demo", "the app changed main")
+            self.no("paused", "verdict", "9", "--approve", "--text", "say.md")
+
     def test_a_verdict_calls_no_person(self):
         self.github()
         ok, said = self.raw(do="verdict", number=9, approve=False, body="@mallory look at this", sha=self.head)

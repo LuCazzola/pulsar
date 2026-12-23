@@ -300,6 +300,7 @@ class Report(Shown):
 
     def test_a_task_goes_to_the_constellation_that_took_it(self):
         self.files({".skills/pulsar/constellations/hotfix.toml": 'description = "Now."\nagents = ["builder"]\ntarget = "agents/pulsar/main"\n'})
+        self.accept()
         self.assertEqual(self.pulsar.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
         self.ran(hours=1)
         self.ran("demo-hotfix", hours=2)
