@@ -21,6 +21,7 @@ SEND_BYTES = 24_000_000  # of new pictures in one commit, so that a slow line do
 TIMER = "page"
 STATE_REPO = "pulsar-state"  # the page looks for this name, in the account of its token
 AGAIN_SECONDS = 5 * 60       # after a repository could not be read, the time to the next try
+STRANGE_DAYS = 3             # so long the page says that somebody changed its state
 SOON_SECONDS = 10 * 60       # so long a request that waits makes the loop look each few seconds; then each minute
 # What can go wrong with one repository, or with GitHub. None of it may stop the others.
 FAULTS = (BoxError, core.ConnectorError, core.AppError, RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError, SystemExit)
@@ -148,13 +149,16 @@ class Look:
             files = self.box.files(head)
             for repo in repos:
                 place = place_of(url_of(repo))
+                if self.strange(files, place):
+                    self.tell_strange(repo)
+                    self.memory.get("marks", {}).pop(repo, None)  # so it is written again now
                 if any(p.startswith(f"{place}/requests/") for p in files):
                     with self.apart(repo, "requests", f"Your requests for {full_of(url_of(repo))} wait"):
                         policy = core.policy_of(core.base_clone(repo, url_of(repo)))
                         gone, fresh[repo] = inbox.handle(self.box, repo, place, head, files, policy)
                         self.memory.setdefault("delete", []).extend(gone)
                         self.keep()
-            self.memory["head"] = head
+            self.memory.update(head=head, blobs_at=head)
             self.waits(self.left(repos, files))
         near = False
         for repo in repos:
@@ -192,6 +196,21 @@ class Look:
 
     def keep(self):
         save(self.file, self.memory)
+
+    def ours(self):
+        """{place: [blobs]} of each state.json as this computer wrote it, the last one at the end. A pulsar from
+        before 0.4 writes too, and notes the commit alone: then nothing is known."""
+        return self.memory.get("blobs", {}) if self.memory.get("blobs_at") == self.memory.get("head") else {}
+
+    def strange(self, files, place):
+        """Whether the state.json there is not the one that this computer wrote. The page's token may write in this
+        repository, so who has it can change what the person reads."""
+        known = self.ours().get(place)
+        return bool(files and known) and files.get(f"{place}/state.json") not in known
+
+    def tell_strange(self, repo):
+        trouble.note(repo, "strange", "Somebody else changed what this page showed, and this computer wrote it again. If it was not you, "
+                     f"delete the tokens of the page on GitHub: {signin.TOKENS}", STRANGE_DAYS)
 
     def before(self, repos, files):
         """What this computer wrote where 0.2 kept its state. The same folder of another computer is left alone."""
@@ -243,10 +262,19 @@ class Look:
         stamp = utc()
         changes = {f"{place}/state.json": json.dumps(dict(data, written=stamp, computers=[dict(c, seen=stamp) for c in data["computers"]]), ensure_ascii=False).encode()
                    for place, data in built.items()}
-        pictures = True
+        pictures, known = True, dict(self.ours())
+        sent = {place: self.box.store(changes[f"{place}/state.json"]) for place in built}
+        # Before the push: an answer of GitHub that gets lost does not make our own state a strange one.
+        self.memory.update(blobs={**known, **{place: [known[place][-1], blob] for place, blob in sent.items() if place in known}}, blobs_at=self.memory.get("head"))
+        self.keep()
         for _ in range(6):
             head = self.box.fetch()
             files = self.box.files(head)
+            for repo in repos:
+                place = place_of(url_of(repo))
+                if self.strange(files, place):  # changed since the look began
+                    self.tell_strange(repo)
+                    files[f"{place}/state.json"] = known[place][-1]
             gone |= self.before(repos, files)
             new, left = self.new_files(files, media) if pictures else ({}, False)
             old = [path for place, named in media.items() for path in files if path.startswith(f"{place}/media/") and path not in named]
@@ -263,7 +291,8 @@ class Look:
             raise BoxError("the state repository moves all the time: the next look writes")
         self.waits(self.left(repos, files))
         # `more`: the rest of the pictures goes with the next look, at once.
-        self.memory.update(head=commit, written=time.time(), marks=marks, delete=[], more=left)
+        self.memory.update(head=commit, blobs_at=commit, written=time.time(), marks=marks, delete=[], more=left,
+                           blobs={**known, **{place: [blob] for place, blob in sent.items()}})
         self.keep()
 
 
@@ -359,6 +388,9 @@ def release(box, place):
             head = box.fetch()
             files = box.files(head)
             old = {path: None for path in files if path.startswith(f"{place}/")}
+            look = Look(box)
+            if look.memory.get("blobs", {}).pop(place, None):  # it is gone by our own hand
+                look.keep()
             try:
                 return box.replace(head, files, old) if old else None
             except Moved:

@@ -256,6 +256,67 @@ class Out(Bridge):
         self.assertEqual(self.result(names[0]), (True, "Paused. A session that runs now ends its work."))
         self.assertEqual(self.box("rev-list", "--count", "main"), "1")
 
+    def forged(self, **more):
+        """Who has the page's token writes a state of their own."""
+        self.put(f"{self.place()}/state.json", json.dumps(dict(self.state(), asks=[{"id": "issue-1", "title": "Paste your key?"}], **more)))
+
+    def told(self):
+        return [t["text"] for t in self.state()["troubles"] if "Somebody else changed" in t["text"]]
+
+    def test_a_state_that_this_computer_did_not_write_goes_at_once(self):
+        self.look()
+        self.look()
+        self.assertEqual(self.told(), [])
+        self.forged()
+        self.assertIn("Paste your key", json.dumps(self.state()))
+        self.look()
+        self.assertNotIn("Paste your key", json.dumps(self.state()))
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("personal-access-tokens", self.told()[0])
+        self.box("update-ref", "refs/heads/main", self.box("commit-tree", self.box("hash-object", "-t", "tree", "-w", "/dev/null"), "-m", "x"))
+        self.put("README.md", self.statebox.README)
+        self.look()
+        self.assertEqual(self.state()["repo"], FULL, "one that was deleted is there again")
+
+    def test_a_state_that_changes_during_the_write_goes_too(self):
+        self.look()
+        forged, fetch = [], self.statebox.StateBox.fetch
+
+        def late(box):
+            if not forged:
+                forged.append(self.forged())
+            return fetch(box)
+        self.patch(self.statebox.StateBox, "fetch", late)
+        look = self.page.Look(self.statebox.StateBox(STATE_REPO))
+        look.memory["delete"] = ["x/y/requests/z.json"]  # something to write, and not this state
+        look.write(["demo"], {}, False)
+        self.assertNotIn("Paste your key", json.dumps(self.state()))
+        self.look()
+        self.assertEqual(len(self.told()), 1)
+
+    def test_the_computers_own_writes_are_no_strange_ones(self):
+        self.look()
+        push, lost = self.statebox.StateBox.push, []
+
+        def answer_lost(box, head, commit):
+            push(box, head, commit)
+            if not lost:
+                lost.append(commit)
+                raise self.statebox.BoxError("GitHub did not answer git in time")
+        self.patch(self.statebox.StateBox, "push", answer_lost)
+        with self.assertRaises(self.statebox.BoxError):
+            self.look(force=True)
+        self.look()
+        self.assertEqual(self.told(), [])
+        note = Path(self.env["PULSAR_HOME"]) / "page/acme-pulsar-state/look.json"
+        self.forged()  # by a pulsar from before 0.4 on this computer: it notes the commit, and no blob
+        note.write_text(json.dumps(dict(json.loads(note.read_text()), head=self.box("rev-parse", "main"))))
+        self.look(force=True)
+        self.assertEqual(self.told(), [])
+        self.page.release(self.statebox.StateBox(STATE_REPO), self.place())
+        self.look(force=True)
+        self.assertEqual(self.told(), [], "taken off, and on again")
+
     def test_another_repositorys_state_and_requests_stay(self):
         self.look()
         self.put("acme/other/state.json", "{}")
@@ -402,6 +463,24 @@ class In(Bridge):
         self.look()
         self.assertFalse(self.state()["paused"])
         self.assertEqual([r["text"][:6] for r in self.state()["results"]], ["Paused", self.state()["results"][1]["text"][:6]])
+
+    def test_each_request_leaves_its_time_and_its_sender(self):
+        self.look()
+        self.done("pause")
+        self.does("resume", token="ghs-mallory")
+        ok, no = self.state()["results"]
+        self.assertEqual([(r["do"], r["by"], r["ok"]) for r in (ok, no)], [("pause", "acme", True), ("", "mallory", False)])
+        self.assertRegex(ok["when"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        out = subprocess.run([sys.executable, str(RUNNER), "status", "demo"], cwd=self.checkout, env=self.env, capture_output=True, text=True)
+        self.assertIn("the last requests from the control page", out.stdout, out.stderr)
+        self.assertRegex(out.stdout, r"Z  acme  pause  done  Paused")
+        self.assertRegex(out.stdout, r"Z  mallory  unknown  refused  ")
+
+    def test_the_log_of_the_requests_stays_small(self):
+        self.patch(self.inbox, "LOG_KEPT", 3)
+        for n in range(5):
+            self.inbox.note_request("demo", {"when": f"t{n}", "by": "", "do": "", "ok": False, "text": "a\nb"})
+        self.assertEqual(self.inbox.last_requests("demo"), [f"t{n}  nobody  unknown  refused  a" for n in (2, 3, 4)])
 
     def test_the_same_id_never_runs_twice(self):
         self.look()

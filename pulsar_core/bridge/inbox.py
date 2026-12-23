@@ -19,6 +19,7 @@ LARGEST = 20_000  # bytes of one request
 HOURS_VALID = 24
 RESTLESS_HOURS = 7 * 24  # the longest restless run that the page can start
 RESULTS_KEPT = 50
+LOG_KEPT = 1000  # lines of the requests, on this computer
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -136,7 +137,7 @@ def check_age(given, pushed, now):
 # --- from the state repository ----------------------------------------------
 
 def waiting(box, head, files, prefix, policy):
-    """Look at each request under `prefix`. Yields (path, id, request or None, login, why not).
+    """Look at each request under `prefix`. Yields (path, id, request or None, login or "", why not).
     A request whose push GitHub does not name yet is left out: a later look takes it, for as long as it is valid."""
     found = [p for p in files if p.startswith(prefix)]
     if not found:
@@ -179,10 +180,10 @@ def waiting(box, head, files, prefix, policy):
             given = read_shape(box.read(files[path]), name)
             check_age(given, pushed, now)
         except No as why:
-            yield path, name, None, "", str(why)
+            yield path, name, None, user.get("login") or "", str(why)
             continue
         except Exception:  # noqa: BLE001 - it goes away like any other: one that stays would stop all that come after it
-            yield path, name, None, "", "The request could not be read."
+            yield path, name, None, user.get("login") or "", "The request could not be read."
             continue
         yield path, name, given, user["login"], ""
 
@@ -386,6 +387,26 @@ def act(actions, given):
         return False, "It did not work: " + line_of(str(error) or type(error).__name__, 250)
 
 
+def log_file(repo):
+    return folder(repo) / "requests.log"
+
+
+def note_request(repo, one):
+    """One line for each request, kept on this computer: who has the page's token cannot change it."""
+    path = log_file(repo)
+    lines = path.read_text().splitlines()[1 - LOG_KEPT:] if path.exists() else []
+    lines.append("  ".join([one["when"], one["by"] or "nobody", one["do"] or "unknown", "done" if one["ok"] else "refused", line_of(one["text"], 200)]))
+    core.write_whole(path, "\n".join(lines) + "\n")
+
+
+def last_requests(repo, most=10):
+    """The last lines of that log, for `pulsar status`."""
+    try:
+        return log_file(repo).read_text().splitlines()[-most:]
+    except OSError:
+        return []
+
+
 def handle(box, repo, place, head, files, policy):
     """Run each request of one repository that waits. Returns ([paths to delete], whether GitHub's
     part changed). An id is written down before it runs: a crash never runs it twice."""
@@ -395,8 +416,9 @@ def handle(box, repo, place, head, files, policy):
     old = dt.datetime.now().timestamp() - 3 * 86400
     seen = {k: v for k, v in seen.items() if v["at"] > old}
 
-    def tell(name, ok, said):
-        results.append({"id": name, "ok": ok, "text": said})
+    def tell(name, ok, said, login="", do=""):
+        results.append({"id": name, "ok": ok, "text": said, "when": utc(), "by": login, "do": do})
+        note_request(repo, results[-1])
         save(where / "results.json", results[-RESULTS_KEPT:])
 
     for path, name, given, login, why in waiting(box, head, files, f"{place}/requests/", policy):
@@ -405,14 +427,14 @@ def handle(box, repo, place, head, files, policy):
             continue
         if name in seen:
             if not seen[name]["done"]:
-                tell(name, False, "The computer stopped during this request. Look at the state before you send it again.")
+                tell(name, False, "The computer stopped during this request. Look at the state before you send it again.", login, (given or {}).get("do", ""))
         elif not given:
-            tell(name, False, why)
+            tell(name, False, why, login)
         else:
             seen[name] = {"at": dt.datetime.now().timestamp(), "done": False}
             save(where / "seen.json", seen)
             actions = Actions(repo, login, policy)
-            tell(name, *act(actions, given))
+            tell(name, *act(actions, given), login, given["do"])
             github = github or actions.github
         seen[name] = {"at": dt.datetime.now().timestamp(), "done": True}
         save(where / "seen.json", seen)
