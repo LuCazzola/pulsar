@@ -313,15 +313,11 @@ def a_person():
     return core.at_terminal()
 
 
-def yes_to(question):
-    return input(f"{question} Type yes: ").strip().lower() in ("yes", "y")
-
-
 def yes_to_create(full, given):
     """The person's yes to a new repository, with its exact name in front of them."""
     if given:
         return given == full
-    return a_person() and yes_to(f"Create the PRIVATE repository {full} on GitHub? It holds what the page shows.")
+    return a_person() and core.says_yes(f"Create the PRIVATE repository {full} on GitHub? It holds what the page shows.")
 
 
 def write_setup(data):

@@ -42,7 +42,7 @@ mkdir -p "$PULSAR_HOME/setup"; for name in demo demo-app; do echo '{"ready": "20
 
 out="$(PATH="$TMP/elsewhere:$PATH" $R install)"
 ok "install copies the runner"      '[ -x "$PULSAR_HOME/bin/pulsar" ]'
-ok "install off the PATH gives the full path" 'echo "$out" | grep -q "is not on the PATH.*Run $PULSAR_HOME/bin/pulsar" && [ ! -e "$TMP/localbin/pulsar" ]'
+ok "install off the PATH gives the line that repairs it" '(cd "$TMP" && HOME="$TMP/path-home" && mkdir -p "$HOME" && eval "$(echo "$out" | grep "^echo .export PATH")" && [ "$(command -v pulsar)" = "$TMP/localbin/pulsar" ])'
 mkdir -p "$TMP/localbin"; out="$(PATH="$TMP/localbin:$PATH" $R install)"
 ok "install links the command into a folder of the PATH" '[ "$(readlink "$TMP/localbin/pulsar")" = "$PULSAR_HOME/bin/pulsar" ] && echo "$out" | grep -q "in a terminal is $TMP/localbin/pulsar"'
 out="$($R sync . 2>&1)"

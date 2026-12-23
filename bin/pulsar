@@ -163,6 +163,11 @@ def at_terminal():
     return sys.stdin.isatty() and not in_agent_session()
 
 
+def says_yes(question):
+    """The one form of a yes or no in a terminal: Enter is yes."""
+    return input(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
+
+
 def browser_here():
     """Whether this computer has a browser that the person sees. Not in a remote shell."""
     if any(os.environ.get(k) for k in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT")) or os.environ.get("PULSAR_CAN"):
@@ -2498,13 +2503,14 @@ def cmd_install(_args):
         print(f"the command `pulsar` in a terminal is {link}")
     elif link.exists() or link.is_symlink():
         print(f"{link} is another file, so it stays. In a terminal, run {INSTALLED}")
-    elif on_path:
+    else:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(INSTALLED)
         print(f"the command `pulsar` in a terminal is {link}")
-    else:
-        print(f"{link.parent} is not on the PATH, so a terminal does not find `pulsar`. Run {INSTALLED}, "
-              f"or add {link.parent} to the PATH and run `pulsar install` again")
+    if not on_path:
+        rc = "~/.zshrc" if os.environ.get("SHELL", "").endswith("zsh") else "~/.bashrc"
+        print(f"{link.parent} is not on the PATH, so a terminal does not find `pulsar`. This line repairs it:\n"
+              f"echo 'export PATH=\"{link.parent}:$PATH\"' >> {rc} && . {rc}")
 
 
 def setup_unfinished(repo, config):

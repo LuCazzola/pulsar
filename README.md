@@ -229,7 +229,7 @@ Claude runs `pulsar:sync` by itself after a change to `.skills/pulsar/` merges, 
 match the repo.
 
 In a terminal, on the machine. `pulsar install` puts the command `pulsar` in `~/.local/bin`. When
-that folder is not on your PATH, it prints the full path to use instead.
+that folder is not on your PATH, it prints the one line that adds it.
 
 <table>
 <tr>

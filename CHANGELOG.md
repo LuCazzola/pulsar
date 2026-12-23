@@ -32,6 +32,9 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
   - In a terminal, the setup shows the command for a missing package or login, and runs it after your yes.
   - `pulsar app` makes the agents' app from GitHub's manifest: two buttons, and no key to copy. `--by-hand` is the old way.
   - The setup waits for your merge and goes on by itself. Then it offers the control page.
+  - The question before the start shows 8 lines at most. `details` shows the whole plan.
+  - A repository with no commit gets an empty first one, after your yes.
+  - When `~/.local/bin` is not on the PATH, `pulsar install` prints the one line that repairs it.
 - Several repositories of one person share one page and one `pulsar-state`.
 - One computer serves the page of a repository. A second one is refused and names the first. `pulsar page --take-over` moves it.
 - The page says what does not run, and why.

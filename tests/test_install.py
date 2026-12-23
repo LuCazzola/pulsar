@@ -11,6 +11,7 @@ import os
 import pty
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -219,19 +220,65 @@ class Terminal(S.SetupTest):
         (self.fake / "scopes").write_text("'repo'")
         self.make_app()
         self.merges()
-        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Type yes to start", "yes"), ("Run it now?", ""), ("Set it up now?", "n")], **self.WAITS)
+        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", ""), ("Run it now?", ""), ("Set it up now?", "n")], **self.WAITS)
         self.assertEqual(code, 0, said)
         self.assertIn("gh auth refresh -h github.com -s workflow", said)
         self.assertIn("goes on by itself after it", said)
         self.assertIn("All gates pass", said)
-        self.assertIn("pulsar page", said)
+        self.assertIn("timers: 3. By hand only: 2", said)
+        self.assertIn("`pulsar page` sets up the page for it", said)
+        self.assertIn("/pulsar:milestone", said)
         self.assertTrue((self.home / "units/pulsar-demo-nightly-dev.timer").is_file())
         self.assertFalse((self.home / "units/pulsar-demo-morning-report.timer").exists(), "the page's report needs no paid session")
+
+    def bare_repository(self):
+        """acme/demo as GitHub makes it: no branch. The folder here has one file and no commit."""
+        for folder in (self.bare, self.repo):
+            shutil.rmtree(folder)
+        self.git("init", "-q", "--bare", "-b", "main", self.bare, cwd=self.tmp)
+        self.git("init", "-q", self.repo, cwd=self.tmp)
+        self.git("remote", "add", "origin", "https://github.com/acme/demo.git")
+
+    def test_a_repository_with_no_commit_gets_one_after_the_yes(self):
+        self.bare_repository()
+        self.make_app()
+        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", "n")])
+        self.assertIn("a first commit on `main`", said)
+        self.assertEqual(self.git("for-each-ref", cwd=self.bare), "", "nothing without a yes")
+        self.merges()
+        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", "y"), ("me/pulsar-state. Set it up now?", "y")], **self.WAITS)
+        self.assertEqual(code, 0, said)
+        self.assertIn("runs with pulsar here", said, "the page's own setup ran")
+        self.assertNotIn("Create the PRIVATE", said, "one yes is enough")
+        first = self.git("rev-list", "--max-parents=0", "main", cwd=self.bare)
+        self.assertEqual(self.git("ls-tree", first, cwd=self.bare), "")
+
+    def test_the_first_commit_holds_no_file_of_the_person(self):
+        self.bare_repository()
+        self.put("secret.txt", "mine")
+        self.git("add", "secret.txt")
+        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", "y")])
+        self.assertEqual(self.git("ls-tree", "-r", "main", cwd=self.bare), "")
+        self.assertIn("changes that are not committed", said)
+        self.assertTrue((self.repo / "secret.txt").is_file())
+
+    def test_no_first_commit_without_push_in_the_list(self):
+        self.bare_repository()
+        self.env["CLAUDECODE"] = "1"
+        self.assertIn("make the first commit yourself", self.yes(allow="labels").stderr)
+        self.assertEqual(self.git("for-each-ref", cwd=self.bare), "")
+
+    def test_commits_that_are_not_pushed_are_the_persons_to_push(self):
+        self.bare_repository()
+        self.put("a.txt", "mine")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "mine")
+        self.assertIn("git push -u origin HEAD", self.setup_("plan").stderr)
 
     def test_a_command_of_the_person_needs_their_yes(self):
         (self.fake / "scopes").write_text("'repo'")
         self.make_app()
-        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Type yes to start", "yes"), ("Run it now?", "n")])
+        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", ""), ("Run it now?", "n")])
         self.assertNotEqual(code, 0)
         self.assertEqual((self.fake / "scopes").read_text(), "'repo'")
         self.assertIn("Waiting for you", said)
@@ -271,8 +318,15 @@ class Terminal(S.SetupTest):
             self.assertTrue((runner.resolve().parents[1] / part).is_file(), part)
 
     def test_the_installer_goes_on_with_the_setup_in_a_terminal(self):
-        code, said = self.terminal(["sh", str(ROOT / "install.sh")], [("Type yes to start", "no")], PULSAR_SOURCE=str(ROOT))
-        self.assertIn("make test", said, "the plan is there")
+        code, said = self.terminal(["sh", str(ROOT / "install.sh")], [("Start?", "details"), ("Start?", "no")], PULSAR_SOURCE=str(ROOT))
+        short, _, details = said[said.index("Pulsar for acme/demo"):].partition("Start? [Y/n], or details")
+        self.assertLessEqual(len([line for line in short.splitlines() if line.strip()]), 8, short)
+        self.assertIn("make test", short, "the plan is there")
+        self.assertIn("required_status_checks", details, "and all of it, for who asks")
+        for word in ("--allow", "--plan", "required_status_checks"):
+            self.assertNotIn(word, short)
+        self.assertNotIn("--allow", details)
+        self.assertIn("nothing changed", details)
         self.assertFalse(self.github["writes"], "nothing without a yes")
 
     def test_it_comes_from_the_archive_of_github(self):
