@@ -1620,7 +1620,7 @@ def write_session(work, routine, config, tag, app, questions=()):
     people, named = trust_settings(config)
     note = Path(work).parent / SESSION_FILE
     note.write_text(json.dumps({
-        "runner": str(Path(__file__).resolve()), "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
+        "runner": str(ROOT / "bin/pulsar"), "agent": routine.get("agent") or routine["id"], "can": routine.get("can", "code"), "tag": tag,
         "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
         "people": people, "app": app or named, "scope": config.get("review", {}).get("scope", "agents"), "labels": state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),

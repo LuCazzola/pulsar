@@ -12,6 +12,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - **The page shows the agents of each computer under its name**, with their own switches. "Pause" at the top is for all of them.
   - `pulsar page` asks for that name, and `--name` changes it. `pulsar page --take-over` is gone.
   - A computer with 0.2 can work beside one with 0.3. Update the control page before the runner.
+- **An update no longer reaches the sessions of a pass that is running.** 0.2.0 has this fault: stop a restless run before you update from it, and start it again after.
 
 **Removed**
 

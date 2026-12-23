@@ -128,6 +128,25 @@ class Package(unittest.TestCase):
         note.write_text(json.dumps({"runner": str(self.installed.resolve())}))
         self.assertNotIn("old", self.pulsar("issue", "5", PULSAR_SESSION=str(note)).stdout)
 
+    def test_a_session_started_after_an_update_gets_the_runner_that_starts_it(self):
+        """The run goes on as the old version until its pass ends, and answers its sessions as that version."""
+        package.install(ROOT, self.installed)
+        first = self.installed.resolve()
+        work = self.tmp / "run/work"
+        work.mkdir(parents=True)
+        code = f"""if 1:
+            import sys, importlib.machinery as m, importlib.util as u
+            from pathlib import Path
+            loader = m.SourceFileLoader("runner", {str(self.installed)!r})
+            runner = u.module_from_spec(u.spec_from_loader("runner", loader))
+            loader.exec_module(runner)
+            runner.package.install(Path({str(self.copy("next", "9.9.9"))!r}), runner.INSTALLED)
+            runner.write_session(Path({str(work)!r}), {{"id": "builder"}}, {{}}, "", "app[bot]")"""
+        done = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, cwd=self.tmp)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotEqual(self.installed.resolve(), first)
+        self.assertEqual(json.loads((work.parent / "session.json").read_text())["runner"], str(first))
+
     def test_so_it_does_when_the_old_runner_copied_the_new_file_over_itself(self):
         whole, old = self.copy("0.2.0"), self.home / ".claude/plugins/cache/market/pulsar/0.1.12/bin/pulsar"
         old.parent.mkdir(parents=True)
