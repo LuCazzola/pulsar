@@ -28,18 +28,21 @@ const field = (app, id, label, rows, more) => h('textarea', {id: 'answer', rows,
   oninput: e => { app.ui.text[id] = e.target.value; app.act.redo(); }, ...more});
 const written = (text, send) => { if (text?.trim()) send(text.trim()); else document.getElementById('answer')?.focus(); };
 
+// Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
+const stop = c => c.asked ? c.asked === 'pause' : c.paused, stops = view => view.computers.every(stop);
+
 // --- The sky on top.
 export function sky(app, view, act) {
   const top = [mark(), app.repos.length > 1
     ? h('span', {class: 'which'}, select(app.repos.map(r => [r, app.repos.filter(x => short(x) === short(r)).length > 1 ? r : short(r)]), app.repo, act.repo, {'aria-label': 'Project'}))
-    : h('b', null, short(app.repo)), press(view.paused ? 'Resume' : 'Pause', () => act.pause(!view.paused))];
+    : h('b', null, short(app.repo)), press(stops(view) ? 'Resume' : 'Pause', () => act.pause(!stops(view)))];
   const n = needs(view).length;
-  const title = view.paused ? 'Paused' : !n && wrong(app, view) ? 'Something went wrong' : headline(n);
+  const title = view.paused ? 'Paused' : stops(view) ? 'Pausing' : !n && wrong(app, view) ? 'Something went wrong' : headline(n);
   const old = isOld(view.written);
   return h('header', {class: 'sky'}, h('div', {class: 'in'},
     h('div', {class: 'top'}, top),
     h('h1', null, title.split(/(\d+)/).map((t, i) => i % 2 ? h('b', null, t) : t), title === headline(0) && moon()),
-    view.paused && dim('Nothing starts until you resume.'),
+    view.paused ? dim(stops(view) ? 'Nothing starts until you resume.' : 'The agents go on when your computer has your request.') : stops(view) && dim('Your computer pauses when it has your request.'),
     app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
     app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
@@ -209,8 +212,8 @@ function making(app, view, act, able) {
 
 // With several computers, each has its own agents and its own switches.
 const computer = (view, act, m) => h('header', {class: 'pc', key: `pc ${m.at}`}, h('div', null, h('h2', null, m.name),
-  h('small', null, isOld(m.written) ? `Last seen ${ago(m.written)}. It may be off.` : m.paused ? 'Paused. Nothing starts here.' : 'Its own agents')),
-press(m.paused ? 'Resume' : 'Pause', () => act.pause(!m.paused, m), null, {'aria-label': `${m.paused ? 'Resume' : 'Pause'} ${m.name}`}));
+  h('small', null, isOld(m.written) ? `Last seen ${ago(m.written)}. It may be off.` : stop(m) !== m.paused ? (stop(m) ? 'Pauses when it has your request.' : 'Resumes when it has your request.') : m.paused ? 'Paused. Nothing starts here.' : 'Its own agents')),
+press(stop(m) ? 'Resume' : 'Pause', () => act.pause(!stop(m), m), null, {'aria-label': `${stop(m) ? 'Resume' : 'Pause'} ${m.name}`}));
 
 function constellation(app, view, act, c, ci) {
   const {agents, paused} = view.computers.find(m => m.at === c.at);

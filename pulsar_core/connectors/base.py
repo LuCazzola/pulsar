@@ -268,9 +268,10 @@ class Timer:
         """Why `schedule` cannot be used, or "". The form is that of systemd calendar events."""
         raise NotImplementedError
 
-    def install(self, name, command, env, schedule, enabled=True, exact=False):
+    def install(self, name, command, env, schedule, enabled=True, exact=False, hours=0):
         """Make what starts `command`, and its timer when there is a schedule. It replaces an older one.
-        `exact`: it starts within seconds of its time, and a start that was missed is not made up for."""
+        `exact`: it starts within seconds of its time, and a start that was missed is not made up for.
+        `hours`: it is stopped after so many, 0 for never."""
         raise NotImplementedError
 
     def remove(self, name):

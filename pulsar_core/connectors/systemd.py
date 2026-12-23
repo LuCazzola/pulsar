@@ -45,15 +45,16 @@ class Systemd(Timer):
         done = subprocess.run(["systemd-analyze", "calendar", "--", schedule], capture_output=True, text=True)
         return "" if done.returncode == 0 else f"'{schedule}' is not a systemd calendar expression: {done.stderr.strip()}"
 
-    def install(self, name, command, env, schedule, enabled=True, exact=False):
+    def install(self, name, command, env, schedule, enabled=True, exact=False, hours=0):
         for text in (name, schedule, *map(str, command), *env, *env.values()):
             if any(ord(c) < 32 for c in text or ""):
                 raise ConnectorError(f"the timer of {name!r} was not written: {text!r} has a control character")
         self.units.mkdir(parents=True, exist_ok=True)
+        limit = f"TimeoutStartSec={hours}h\n" if hours else ""
         lines = "\n".join(f'Environment="{key}={value}"' for key, value in env.items())
         (self.units / f"pulsar-{name}.service").write_text(
             f"[Unit]\nDescription=pulsar routine {name}\n\n"
-            f"[Service]\nType=oneshot\n{lines}\n"
+            f"[Service]\nType=oneshot\n{limit}{lines}\n"
             f"ExecStart={' '.join(map(str, command))}\n")
         timer = self.units / f"pulsar-{name}.timer"
         if not schedule:

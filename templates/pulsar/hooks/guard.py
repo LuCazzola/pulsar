@@ -466,7 +466,7 @@ def approves(command):
 
 def is_protected(root, rel_path, agent=True):
     rel_path = rel_path.replace(os.sep, "/")
-    own = any(from_top(rel_path, p) for p in PROTECTED + (SIBLINGS if agent else ()))
+    own = any(from_top(rel_path, p) or matches(rel_path, p) for p in PROTECTED + (SIBLINGS if agent else ()))
     return own or any(matches(rel_path, p) for p in project_paths(root))
 
 

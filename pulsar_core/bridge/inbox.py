@@ -11,7 +11,7 @@ import json
 import re
 
 from .. import pause
-from . import about, core, folder, iso, load, save, signin, state, talks, trouble, utc
+from . import about, core, folder, load, save, signin, state, talks, trouble, utc
 from . import ask as asks
 from .plain import line_of
 from .statebox import BoxError
@@ -64,8 +64,7 @@ CONSTELLATION_SET = {"on": lambda v: type(v) is bool, "schedule": SCHEDULE}
 SET = {**AGENT_SET, **CONSTELLATION_SET}
 SHAPES = {
     "pause": {}, "resume": {},
-    "answer": {"ask": matching(r"(issue|merge)-[1-9]\d{0,8}"), "value": text(4000),
-               "asked": lambda v: isinstance(v, str) and len(v) <= 40, "head": matching(r"([0-9a-f]{40,64})?")},  # the question as the person saw it
+    "answer": {"ask": matching(r"(issue|merge)-[1-9]\d{0,8}"), "value": text(4000), "head": matching(r"[0-9a-f]{40,64}")},  # `head`: what the person saw
     "set": {"constellation": NAME, "agent": or_none(NAME), "key": lambda v: isinstance(v, str) and v in SET, "value": lambda v: True},
     "run-once": {"constellation": NAME},
     "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in core.ORDERS or ISSUE(v)},
@@ -95,6 +94,7 @@ def read_shape(data, name):
     """The request in `data`, or No with what is wrong with it."""
     try:
         given = json.loads(data.decode(), object_pairs_hook=twice)
+        json.dumps(given, ensure_ascii=False).encode()  # half a sign of UTF-16 can be written in JSON, and saved nowhere
     except (ValueError, RecursionError):
         raise No("The request is not readable JSON.") from None
     if not isinstance(given, dict) or type(given.get("v")) is not int or given["v"] != 1:
@@ -336,10 +336,10 @@ class Actions:
             raise No(f"#{n} does not wait for an answer any more.")
         if core.changed_by(lambda *a: core.gh(base, *a), issue, self.policy)[0]:
             raise No(f"Somebody who is not trusted changed #{n}. Read it on GitHub.")
-        now = asks.waiting_ask(issue, core.comments_of(base, n), self.policy)
+        now = asks.waiting_ask(state.shown_issue(issue, self.policy), core.comments_of(base, n), self.policy)
         if not now:
             raise No(f"#{n} has an answer already.")
-        if (iso(now["asked"]) or "") != given["asked"]:
+        if asks.sum_of(now) != given["head"]:
             raise No(f"The question on #{n} changed after you saw it, so your answer was not given. Read it again.")
         asks.post_answer(base, n, given["value"].strip(), self.login, self.policy)
         return f"Your answer is on #{n}. " + self.planner_soon()
@@ -426,11 +426,22 @@ def last_requests(repo, most=10):
         return []
 
 
+def rows_of(path):
+    """The results that are kept, also those of an older pulsar, which has fewer keys. What is no row is left out."""
+    found = load(path, [])
+    return [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+
+
+def is_request(row):
+    """Whether a result is of a request, and not of a file that was refused unread. A row from before 0.3.17 has no `do`."""
+    return bool(row.get("do", "unknown"))
+
+
 def handle(box, repo, place, head, files, policy):
     """Run each request of one repository that waits. Returns ([paths to delete], whether GitHub's
     part changed). An id is written down before it runs: a crash never runs it twice."""
     where = folder(repo)
-    seen, results = load(where / "seen.json", {}), load(where / "results.json", [])
+    seen, results = load(where / "seen.json", {}), rows_of(where / "results.json")
     gone, github = [], False
     old = dt.datetime.now().timestamp() - 3 * 86400
     seen = {k: v for k, v in seen.items() if v["at"] > old}
@@ -442,9 +453,17 @@ def handle(box, repo, place, head, files, policy):
         results.append({"id": name, "ok": ok, "text": said, "when": utc(), "by": login, "do": do, "sum": files[path] or "-"})
         return results[-1]
 
+    def keep(line):
+        """Note what was done. A fault here holds up no request: this one is done, and the next one can be a pause."""
+        for step in (lambda: note_request(repo, line), lambda: save(where / "results.json", newest(results, is_request, RESULTS_KEPT, REFUSED_KEPT))):
+            try:
+                step()
+            except Exception as error:  # noqa: BLE001 - told to the person
+                with contextlib.suppress(Exception):
+                    trouble.note(repo, "results", f"A request was done, and its result could not be saved: {line_of(str(error), 120)}", REFUSED_DAYS)
+
     def tell(*one):
-        note_request(repo, result(*one))
-        save(where / "results.json", newest(results, lambda r: r["do"], RESULTS_KEPT, REFUSED_KEPT))
+        keep(result(*one))
 
     for path, name, given, login, why in waiting(box, head, files, f"{place}/requests/", policy):
         gone.append(path)
@@ -463,12 +482,11 @@ def handle(box, repo, place, head, files, policy):
         seen[name] = {"at": dt.datetime.now().timestamp(), "done": True}
         save(where / "seen.json", seen)
     if refused:  # one line for all of them: a thousand files hide no request
-        seen.update({name: {"at": dt.datetime.now().timestamp(), "done": True} for _, name, _, _ in refused if name})
-        save(where / "seen.json", seen)
         for path, name, why, login in [one for one in refused if one[1]][-REFUSED_KEPT:]:
             result(path, name, False, why, login)
-        save(where / "results.json", newest(results, lambda r: r["do"], RESULTS_KEPT, REFUSED_KEPT))
         said = f"{len(refused)} files among the requests were refused, the first one because: {refused[0][2]}" if len(refused) > 1 else refused[0][2]
-        note_request(repo, {"when": utc(), "by": refused[0][3], "do": "", "ok": False, "text": said})
+        keep({"when": utc(), "by": refused[0][3], "do": "", "ok": False, "text": said})
         trouble.note(repo, "refused", f"A request of this page was refused unread. {said} If you did not send it, delete the tokens of the page on GitHub: {signin.TOKENS}", REFUSED_DAYS)
+        seen.update({name: {"at": dt.datetime.now().timestamp(), "done": True} for _, name, _, _ in refused if name})  # last: a stop before it tells them again
+        save(where / "seen.json", seen)
     return gone, github

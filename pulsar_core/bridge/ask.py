@@ -1,6 +1,7 @@
 """A question to a person has a shape that software checks: one short question, its context, and
 answers that say what follows from them. An agent asks with `pulsar ask`."""
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -178,6 +179,11 @@ def free_question(issue, body):
     return {"kind": "text", "title": cut(plain_text(title), TITLE_CHARS), "context": context, "options": [], "best": None}
 
 
+def sum_of(ask):
+    """The hash of what a question says. The page sends it with the answer, so an answer never goes to other words."""
+    return hashlib.sha1(json.dumps([ask["title"], ask["context"], ask["options"]]).encode(), usedforsecurity=False).hexdigest()
+
+
 def waiting_ask(issue, comments, policy):
     """The question of an issue that waits for a person, or None when a trusted person answered it
     already. Only the agents' own comments ask: a block that a stranger wrote is no question."""
@@ -186,7 +192,7 @@ def waiting_ask(issue, comments, policy):
         if core.is_record(comment, policy):
             if about.read(about.REPLY, comment.get("body")) is not None:
                 continue  # it replies to a question of the person, and asks nothing
-            found, link = read_ask(comment.get("body")), {"asked": comment.get("updated_at") or comment.get("created_at") or "", "url": comment.get("html_url") or ""}
+            found, link = read_ask(comment.get("body")), {"asked": comment.get("created_at") or "", "url": comment.get("html_url") or ""}
             if found:
                 ask, answered = dict(found, **link, typed=True), False
             elif not answered and not (ask and ask["typed"]):  # a later record neither takes a typed question away nor asks an answered one again

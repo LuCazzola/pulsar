@@ -95,7 +95,7 @@ export function join(parts, now = Date.now()) {
   // A question counts from each computer that is on: none of them can take one away that another one asks.
   const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
     .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
-  return {...top, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, paused: p.state.paused, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
+  return {...top, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
     paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
@@ -117,6 +117,11 @@ export async function sum(body) {
 // Whether a result is of what this device sent. A runner from before 0.3.17 says no hash.
 export const same = (result, sent) => !result.sum || !sent || result.sum === sent;
 const REPLACED = 'Your request was not done: somebody put another one in its place. If it was not you, delete your tokens, then look at “Last requests” under Work.';
+
+// Whether a runner of this version, or a newer one, wrote the state.
+export const since = (runner, least) => { const [a, b] = [runner, least].map(v => v.split('.').map(Number)); return a.length === 3 && !a.some(isNaN) && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) >= 0; };
+// The answer to a question names what the person saw. A runner from before 0.3.17 refuses a key that it does not know.
+export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner, '0.3.17') ? {head: a.head} : {})});
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 export const slot = b => [b.do === 'resume' ? 'pause' : b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
@@ -151,11 +156,8 @@ export function ahead(state, waiting) {
   const s = structuredClone(state);
   for (const p of waiting) {
     const b = p.body, c = s.constellations.find(x => x.id === b.constellation && x.at === p.at), here = s.computers.find(x => x.at === p.at), t = s.talks.find(x => x.id === b.talk);
-    if (p.phase === 'failed' || p.phase === 'unsent' && b.do === 'pause') continue;
-    if (b.do === 'pause' || b.do === 'resume') {
-      if (here) here.paused = b.do === 'pause';
-      s.paused = s.computers.every(x => x.paused);
-    }
+    if (p.phase === 'failed') continue;
+    if ((b.do === 'pause' || b.do === 'resume') && here && !['unsent', 'silent'].includes(p.phase)) here.asked = b.do;  // `paused` stays what the computer says
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
     if (b.do === 'rank') s.milestones = b.order.flatMap((group, i) => group.map(n => s.milestones.find(m => m.number === n)).filter(Boolean).map(m => ({...m, rank: i + 1})))
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));

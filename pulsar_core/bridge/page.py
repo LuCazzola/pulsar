@@ -19,6 +19,7 @@ TALK_SECONDS = float(os.environ.get("PULSAR_TALK_LOOK") or 5)
 PLANNER_QUIET = float(os.environ.get("PULSAR_PLANNER_QUIET") or 60)  # several answers in a row start one planner
 SEND_BYTES = 24_000_000  # of new pictures in one commit, so that a slow line does not hold the state up
 TIMER = "page"
+LOOK_HOURS = 6  # one look at most, with the interview in it: then the timer starts a new one
 STATE_REPO = "pulsar-state"  # the page looks for this name, in the account of its token
 AGAIN_SECONDS = 5 * 60       # after a repository could not be read, the time to the next try
 STRANGE_DAYS = 3             # so long the page says that somebody changed its state
@@ -81,9 +82,10 @@ def digest(data):
 
 
 def runs_mark(repo):
-    """Changes when a session starts or ends, so GitHub's part is read again after each one."""
+    """Changes when a session starts or ends, so GitHub's part is read again after each one. Also after an update:
+    what an older pulsar kept has another form."""
     marks = [f"{r['id']}:{(core.run_dirs(r['id']) or [''])[-1]}:{(core.last_meta(r['id']) or {}).get('ended')}" for r in core.all_routines(repo)]
-    return digest(marks)
+    return digest([core.VERSION, *marks])
 
 
 def answered_there(repo, known):
@@ -310,8 +312,10 @@ class Look:
         for _ in range(6):
             head = self.box.fetch()
             files = self.box.files(head, self.blobs())
+            came = self.newcomers(repos, files)  # since the look began
             for repo in repos:
                 place = place_of(url_of(repo))
+                self.tell_odd(repo, files, came)
                 if self.strange(files, place):  # changed since the look began
                     self.tell_strange(repo)
                     files[f"{place}/state.json"] = known[place][-1]
@@ -530,7 +534,7 @@ def connect(args, repo, url, now):
     finally:
         held.close()
     step(repo in Look(box).memory.get("marks", {}), "the state is written", f"{place_of(url)}/state.json")
-    core.connectors.timer().install(TIMER, [core.INSTALLED, "page-look"], {"PATH": core.unit_path()}, "*-*-* *:*:00", exact=True)
+    core.connectors.timer().install(TIMER, [core.INSTALLED, "page-look"], {"PATH": core.unit_path()}, "*-*-* *:*:00", exact=True, hours=LOOK_HOURS)
     step(True, "this computer looks for requests each minute")
     return full
 

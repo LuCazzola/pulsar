@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import about, core, folder, iso, load, report, save, show, trouble
 from .. import locks, pause
-from .ask import waiting_ask
+from .ask import sum_of, waiting_ask
 from .plain import LINE_CHARS, cut, line_of, words_of
 
 MERGED_SHOWN, RUNS_SHOWN, TASKS_SHOWN = 20, 20, 100
@@ -95,6 +95,13 @@ def merge_ask(base, listed, declined, policy):
             "best": 0, "url": pull.get("html_url") or "", "asked": iso(pull.get("created_at")) or "", "head": sha, "media": None}
 
 
+def shown_issue(issue, policy, changed=False):
+    """The issue as the page may show it: without the words of somebody who is not trusted."""
+    if core.may(issue.get("user"), policy, "queue") and not changed:
+        return issue
+    return dict(issue, title=f"({'changed' if changed else 'opened'} by somebody who is not trusted)", body="")
+
+
 def read_github(repo, url):
     """The part of the state that GitHub knows. It costs calls, so it is kept and read again when
     something changed (`core_state`)."""
@@ -112,16 +119,17 @@ def read_github(repo, url):
         if not state:
             continue
         trusted = core.may(issue.get("user"), policy, "queue") and not changed.get(issue["number"])
-        title = issue["title"] if trusted else "(changed by somebody who is not trusted)" if issue["number"] in changed else "(opened by somebody who is not trusted)"
+        issue = shown_issue(issue, policy, changed.get(issue["number"]))
+        title = issue["title"]
         by = ""
         tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or "",
                       "by": held.get(f"issue-{issue['number']}", "")})
         if state == "ready-for-human":
             comments = core.comments_of(base, issue["number"]) if issue.get("comments", 1) else []
-            ask = waiting_ask(dict(issue, title=title, body=issue.get("body") if trusted else ""), comments, policy)
+            ask = waiting_ask(issue, comments, policy)
             by = report.by_whom(comments, policy)
             if ask:
-                asks.append(dict(ask, id=f"issue-{issue['number']}", asked=iso(ask["asked"]) or "", head="", media=ask.get("media")))
+                asks.append(dict(ask, id=f"issue-{issue['number']}", asked=iso(ask["asked"]) or "", head=sum_of(ask), media=ask.get("media")))
             else:
                 state = None  # answered: it waits for the planner, not for the person
         if trusted:

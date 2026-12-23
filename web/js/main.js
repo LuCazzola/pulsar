@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts} from './github.js';
-import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, proper, pull, read, request, schedule, settle, slot, sum, timer} from './logic.js';
+import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -292,7 +292,7 @@ const act = app.act = {
     app.newcomers = app.newcomers.filter(x => x.at !== at); save(); draw('h2'); poll();
   },
   // Each computer remembers a "not now" itself.
-  later(a) { app.state.computers.forEach(({at}) => ask('answer', {ask: a.id, value: 'no', asked: a.asked, head: a.head}, 'Not now', {at, hide: about(a)})); draw('h2'); },
+  later(a) { app.state.computers.forEach(({at, runner}) => ask('answer', reply(a, 'no', runner), 'Not now', {at, hide: about(a)})); draw('h2'); },
   reopen(a) { app.merging = app.merging.filter(m => m.repo !== app.repo || m.number !== pull(a)); save(); draw('h2'); },
   repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.newcomers = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
   star(key) { act.go('stars'); paint(); const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); },
@@ -309,7 +309,7 @@ const act = app.act = {
   },
   answer(a, value, label) {
     app.ui.write = app.ui.pick = null; delete app.ui.text[a.id];
-    ask('answer', {ask: a.id, value, asked: a.asked, head: a.head}, `Your answer: ${cut(label, 60)}`, {at: a.at, now: true, hide: about(a)});
+    ask('answer', reply(a, value, app.state.computers.find(c => c.at === a.at)?.runner ?? ''), `Your answer: ${cut(label, 60)}`, {at: a.at, now: true, hide: about(a)});
     draw('h2');
   },
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label, {at: c.at}),
