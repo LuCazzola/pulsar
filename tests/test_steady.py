@@ -230,9 +230,11 @@ class Loop(Steady):
     def test_without_an_interview_a_fault_ends_the_look(self):
         def once(look, force=False):
             raise self.statebox.BoxError("GitHub answered 502")
-        self.addCleanup((self.home / "page/outage.json").unlink, True)
+        noted = self.home / "page/outage.json"
+        self.addCleanup(noted.unlink, True)
         with mock.patch.object(self.page.Look, "once", once), self.assertRaises(SystemExit):
             self.page.cmd_look(None)
+        self.assertIn("GitHub answered 502", noted.read_text())
 
     def test_an_outage_is_told_once_after_half_an_hour(self):
         from pulsar_core.bridge import trouble

@@ -460,7 +460,7 @@ class Outside(Fake):
     # `app_session` does so before the session starts, with the configuration that the runner put there.
     PLAIN_GIT = {"session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
-                 "cmd_available", "read_github", "prepare", "fetch"}
+                 "cmd_available", "read_github", "prepare", "fetch", "owner_of"}
     GIT_TRY = {"follow_default", "open_collection_pulls", "as_left", "waiting_settings", "at"}  # in the runner's own clone
 
     def test_no_other_function_runs_git(self):
