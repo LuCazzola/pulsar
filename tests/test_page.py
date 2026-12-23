@@ -319,7 +319,7 @@ class Signing(Case):
     def test_a_broken_code_is_taken_out_too(self):
         for hash in (f"#t={TOKEN}", f"#x{TOKEN}", "#s=<img src=x onerror=window.hacked=1>", "#s="):
             page = self.open("/" + hash)
-            page.says("Scan the code")
+            page.says("Scan the code to sign in")
             self.assertEqual(page.js("location.hash"), "")
             self.assertNotIn(TOKEN, page.js("document.documentElement.outerHTML + " + KEPT))
             self.assertEqual(page.asked, [])
@@ -372,7 +372,7 @@ class Signing(Case):
         github.token = "another"
         page = self.came(github)
         page.says("it has ended")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         self.assertEqual([m for m, u in page.asked if m not in ("GET", "OPTIONS")], [])
 
@@ -399,7 +399,7 @@ class Signing(Case):
         page, github = self.signed()
         page.says("May we?")
         page.go(self.address + "/")
-        page.says("Your password")
+        page.says("Welcome back")
         asked = len(page.asked)
         page.js("new Promise(done => setTimeout(done, 60e3))")
         self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
@@ -421,7 +421,7 @@ class Signing(Case):
         page.says("Ten wrong passwords.")
         self.assertEqual(page.js(KEPT), "")
         page.go(self.address + "/")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
 
     def test_the_right_password_starts_the_count_again(self):
         page, _ = self.signed()
@@ -436,7 +436,7 @@ class Signing(Case):
         page, _ = self.signed()
         page.go(self.address + "/")
         # A reload in the middle of a try cannot save it: the count is there while the key is made.
-        got = page.js("import('/js/vault.js').then(async v => { const one = v.open('99990001'); await new Promise(r => setTimeout(r, 600)); const now = localStorage['pulsar.tries']; await one; return now; })")
+        got = page.js("import('/js/vault.js').then(async v => { let over = false; const one = v.open('99990001').then(() => { over = true; }); while (!over && !localStorage['pulsar.tries']) await new Promise(r => setTimeout(r)); const now = !over && localStorage['pulsar.tries']; await one; return now; })")
         self.assertEqual(got, "1")
         got = page.js("import('/js/vault.js').then(v => Promise.all(Array.from({length: 14}, (_, i) => v.open(String(99990002 + i)))).then(all => all.map(x => x.left)))")
         self.assertEqual(got, [8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0])
@@ -457,7 +457,7 @@ class Signing(Case):
         page.js("window.skip = 28 * 6e4; new Promise(done => setTimeout(done, 120e3))")
         self.assertTrue(page.js(SIGNED))
         page.js("window.skip = 45 * 6e4")
-        page.says("Your password")
+        page.says("Welcome back")
         self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
         reads = github.reads
         page.js("new Promise(done => setTimeout(done, 60e3))")
@@ -471,35 +471,35 @@ class Signing(Case):
         page.js("window.away = true; document.dispatchEvent(new Event('visibilitychange'))")
         page.js("window.skip = 16 * 6e4; window.away = false; document.dispatchEvent(new Event('visibilitychange')); new Promise(done => requestAnimationFrame(done))")
         self.assertNotIn("May we?", page.text())
-        page.says("Your password")
+        page.says("Welcome back")
 
     def test_the_first_touch_after_the_time_locks_and_does_nothing_else(self):
         page, github = self.signed()
         page.js("window.skip = 16 * 6e4; dispatchEvent(new Event('pointerdown'))")
-        page.says("Your password")
+        page.says("Welcome back")
 
     def test_a_sign_in_without_a_password_goes_too(self):
         page = self.came()
         page.says("You sign in as me.")
         page.js("window.skip = 16 * 6e4")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
 
     def test_the_lock_button_and_forget(self):
         page = self.came()
         self.new_password(page)
         page.press("Lock")
-        page.says("Your password")
+        page.says("Welcome back")
         self.nowhere(page)
         page.press("Forget this device")
         self.assertIn("pulsar.box", page.js(KEPT))
         page.press("Tap again to forget the sign-in")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         page, _ = self.signed()
         page.press("Forget this device")
         page.press("Tap again to forget the sign-in")
-        page.says("Scan the code")
+        page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
 
@@ -541,7 +541,7 @@ class Signing(Case):
         one, _ = self.signed()
         one.press("Lock")
         two = self.open(beside=one)
-        two.says("Your password")
+        two.says("Welcome back")
         for tab, first in ((one, 0), (two, 8)):
             tab.js(f"window.got = null; import('/js/vault.js').then(v => Promise.all(Array.from({{length: 8}}, (_, i) => v.open(String(99990002 + {first} + i))))).then(all => {{ window.got = all.map(x => x.left); }}); 0")
         for tab in (one, two):
@@ -561,7 +561,7 @@ class Signing(Case):
         github = GitHub()
         page, _ = self.signed(github)
         page.press("Lock")
-        page.says("Your password")
+        page.says("Welcome back")
         evil = "[{repo: 'me/app', label: 'x', phase: 'held', body: {v: 1, id: crypto.randomUUID(), made: '', do: 'answer', ask: 'issue-12', value: 'yes'}}]"
         page.js(f"localStorage['pulsar.waiting'] = localStorage['pulsar.kept'] = JSON.stringify({evil})")
         self.unlock(page)
@@ -1219,6 +1219,7 @@ class Steering(Case):
         page.says("Starts soon")
         self.assertEqual(self.sent(page, github), {"do": "run-once", "constellation": "nightly"})
         github.result()
+        page.wait("!document.querySelector('.rl').disabled")
         page.press("Nightly restless")
         page.press("24 hours")
         page.pick(".pan select", "7")
@@ -1425,7 +1426,7 @@ class Looks(Case):
     SCREENS = {
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
-        "restless": ("/?demo=quiet#stars", "Restless", ""), "time": ("/?demo#stars", "Set time", ""), "milestone": ("/?demo#work/2", None, ""), "wish": ("/?demo#work/new", None, ""),
+        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "time": ("/?demo#stars", "Set time", ""), "milestone": ("/?demo#work/2", None, ""), "wish": ("/?demo#work/new", None, ""),
         "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""),
         "report": ("/?demo#report", None, ""), "report-lost": ("/?demo=lost#report", None, ""), "report-ask": ("/?demo#report", "Ask about it: The harbour view moves with the water", ""), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, ""),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),

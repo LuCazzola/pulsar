@@ -2,7 +2,7 @@
 import {h, safe} from './dom.js';
 import {chart} from './chart.js';
 import {there} from './vault.js';
-import {endless, map, mark, thinking, trace} from './sky.js';
+import {endless, map, mark, star, thinking, trace} from './sky.js';
 import {STATE_REPO, TOKENS} from './github.js';
 import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, hours, isOld, moment, place, pull, schedule, second, short, SOON, timer} from './logic.js';
 
@@ -29,27 +29,26 @@ const written = (text, send) => { if (text?.trim()) send(text.trim()); else docu
 
 // --- The sky on top.
 export function sky(app, view, act) {
-  const top = [mark()];
-  if (!view) top.push(h('b', null, 'Pulsar'));
-  else {
-    top.push(app.repos.length > 1
-      ? h('span', {class: 'which'}, select(app.repos.map(r => [r, app.repos.filter(x => short(x) === short(r)).length > 1 ? r : short(r)]), app.repo, act.repo, {'aria-label': 'Project'}))
-      : h('b', null, short(app.repo)));
-    top.push(press(view.paused ? 'Resume' : 'Pause', () => act.pause(!view.paused)));
-  }
-  const n = view ? needs(view).length : 0;
-  const title = !view ? TITLES[stage(app)] ?? TITLES.github : view.paused ? 'Paused' : !n && wrong(app, view) ? 'Something went wrong' : headline(n);
-  const old = view && isOld(view.written);
+  const top = [mark(), app.repos.length > 1
+    ? h('span', {class: 'which'}, select(app.repos.map(r => [r, app.repos.filter(x => short(x) === short(r)).length > 1 ? r : short(r)]), app.repo, act.repo, {'aria-label': 'Project'}))
+    : h('b', null, short(app.repo)), press(view.paused ? 'Resume' : 'Pause', () => act.pause(!view.paused))];
+  const n = needs(view).length;
+  const title = view.paused ? 'Paused' : !n && wrong(app, view) ? 'Something went wrong' : headline(n);
+  const old = isOld(view.written);
   return h('header', {class: 'sky'}, h('div', {class: 'in'},
     h('div', {class: 'top'}, top),
     h('h1', null, title),
-    view?.paused && dim('Nothing starts until you resume.'),
-    view && app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : TITLES[app.trouble] ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
+    view.paused && dim('Nothing starts until you resume.'),
+    app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : TITLES[app.trouble] ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
     old && !app.trouble && h('p', {class: 'old'}, `Last seen ${ago(view.written)}. ${view.computer ? `The computer ${view.computer}` : 'Your computer'} may be off.`),
-    view && app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
+    app.route.tab === 'now' && view.constellations.length > 0 && trace(view.constellations, app.width, act.star)));
 }
+// Before there is a project to show: what pulsar is, and the pulsar.
+export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div', {class: 'in'}, star(), h('p', {class: 'name'}, 'Pulsar'),
+  h('h1', null, TITLES[stage(app)] ?? TITLES.github), ['sign', 'lock'].includes(app.phase) && dim('Coding agents that plan, build and review. Nothing reaches main without you.')));
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
-const TITLES = {sign: 'Your agents, from here', code: 'Almost there', password: 'Almost there', lock: 'Locked', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
+const PITCH = 'Your agents work 24/7. You stay in control.';
+const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
   version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
 
 export const tabs = tab => h('nav', {'aria-label': 'Views'}, h('div', {class: 'in'},
@@ -320,30 +319,31 @@ const reasons = () => h('details', null, h('summary', null, 'Why is this safe?')
 ].map(x => h('li', null, x))));
 
 export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'}, bad(app),
-  h('section', null, head('Scan the code'), h('p', null, 'On your computer, run ', h('b', null, 'pulsar page'), '. Scan its code with your phone.')),
-  h('section', null, h('h2', null, 'Or paste the sign-in'), h('p', null, 'On a computer: type ', h('b', null, 'link'), ' under the code, and paste the address that you get. On an iPhone: paste what you copied for the app.'),
+  h('div', {class: 'card'}, h('section', null, head('Scan the code to sign in'),
+    h('ol', null, h('li', null, 'On your computer, run ', h('code', null, 'pulsar page'), '.'), h('li', null, 'Scan its code with your phone.'))),
+  h('section', null, h('h3', null, 'No camera?'), h('p', {class: 'dim'}, 'Type ', h('code', null, 'link'), ' under the code, and paste the address here. In the iPhone app, paste what you copied.'),
     form(e => act.sign(e.address.value), h('input', {name: 'address', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Sign-in address', placeholder: 'https://…'}), h('button', {class: 'go'}, 'Sign in')),
-    app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.')),
-  reasons(), h('p', null, h('a', {href: '?demo'}, 'Look at an example first')));
+    app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.'))),
+  h('p', {class: 'after'}, h('a', {href: '?demo'}, 'Look at an example first')), reasons());
 
 const keep = (app, act) => there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt'));
 
 // `navigator.standalone` is false only in a browser on an iPhone or iPad. There, the app on the home screen has a storage of its own.
 export const code = (app, act) => h('div', {class: 'sign', key: 'code'}, bad(app),
-  h('section', null, head('Type the 8 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
+  h('div', {class: 'card'}, h('section', null, head('Type the 8 characters'), h('p', null, 'They are under the code on your computer.'), keep(app, act),
     form(e => act.code(e.code.value), h('input', {name: 'code', maxlength: 20, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'The 8 characters', placeholder: 'XXXX-XXXX'}), h('button', {class: 'go', disabled: app.busy}, 'Go on'))),
   navigator.standalone === false && h('section', null, h('h2', null, 'Want it as an app?'), h('p', null, 'Tap Share, then “Add to Home Screen”. Copy the sign-in here, open the app, and paste it there. It asks for the 8 characters.'),
-    press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy)));
+    press(app.copied ? 'Copied. Now open the app' : 'Copy the sign-in', act.copy))));
 
 export const password = (app, act) => h('div', {class: 'sign', key: 'password'}, bad(app),
-  h('section', null, head('Choose a password'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
+  h('div', {class: 'card'}, h('section', null, head('Choose a password'), h('p', null, 'You sign in as ', h('b', null, app.fresh.client.me), '. If that is not you, stop here.'), keep(app, act),
     form(e => act.choose(e.password.value, e.again.value), secret('password', 'New password, 12 characters or more', 'new-password'), secret('again', 'The same password again', 'new-password'), h('button', {class: 'go', disabled: app.busy}, 'Save')),
-    h('small', null, 'Four words that do not belong together are good. It opens the page on this device only. Nobody can tell it to you later.')));
+    h('small', null, 'Four words that do not belong together are good. It opens the page on this device only. Nobody can tell it to you later.'))));
 
 export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'}, bad(app),
-  h('section', null, head('Your password'),
-    form(e => { act.unlock(e.password.value); e.password.value = ''; }, secret('password', 'Password', 'current-password'), h('button', {class: 'go', disabled: app.busy}, 'Unlock'))),
-  h('p', null, forgets(app, act)), reasons());
+  h('div', {class: 'card'}, h('section', null, head('Welcome back'), h('p', {class: 'dim'}, 'Your password opens your project on this device.'),
+    form(e => { act.unlock(e.password.value); e.password.value = ''; }, secret('password', 'Password', 'current-password'), h('button', {class: 'go', disabled: app.busy}, 'Unlock')))),
+  h('p', {class: 'after'}, forgets(app, act)), reasons());
 
 // Said on each screen from ten days before.
 export function ending(app) {
@@ -360,7 +360,7 @@ const HELP = {
 };
 export const wait = (app, act) => {
   const kind = stage(app);
-  return h('div', {class: 'one', key: 'wait'}, kind === 'load' ? [thinking(), h('p', {class: 'dim', role: 'status'}, 'Your project is on its way.')]
+  return h('div', {class: kind === 'load' ? 'one' : 'one card', key: 'wait'}, kind === 'load' ? [thinking(), h('p', {class: 'dim', role: 'status'}, 'Your project is on its way.')]
     : [h('p', null, HELP[kind] ?? 'The page tries again on its own.'), kind !== 'framed' && acts(press('Try again', act.retry, 'go'))]);
 };
 

@@ -3,6 +3,7 @@ import {h, show} from './dom.js';
 import {connect} from './github.js';
 import {ahead, cut, date, hours, HOLD, IDLE, join, MERGE, pull, read, request, settle, slot} from './logic.js';
 import {tend} from './media.js';
+import {space} from './sky.js';
 import * as vault from './vault.js';
 import * as views from './views.js';
 
@@ -45,7 +46,7 @@ function paint() {
   }
   const n = view ? views.needs(view).length : 0;
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
-  show(root, views.sky(app, view, act), view && views.tabs(app.route.tab),
+  show(root, !view && space(), view ? views.sky(app, view, act) : views.welcome(app), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
     h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
@@ -269,7 +270,7 @@ const act = app.act = {
   later(a) { app.state.computers.forEach(({at}) => ask('answer', {ask: a.id, value: 'no'}, 'Not now', {at, hide: about(a)})); draw('h2'); },
   reopen(a) { app.merging = app.merging.filter(m => m.repo !== app.repo || m.number !== pull(a)); save(); draw('h2'); },
   repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
-  star(key) { act.go('stars'); requestAnimationFrame(() => requestAnimationFrame(() => { const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); })); },
+  star(key) { act.go('stars'); paint(); const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); },
   undo(one) {  // one tap can be a request to each computer
     take(p => p.phase === 'held' && p.repo === one.repo && slot(p.body) === slot(one.body));
     one.back?.(); save(); draw('h2');

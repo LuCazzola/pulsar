@@ -15,6 +15,7 @@ The control page waits for nobody, and each constellation starts by itself.
 
 **Changed**
 
+- The sign-in says what pulsar is, with the pulsar behind it.
 - Each constellation has "Run once" and a "Restless" switch, also one without a loop. "Stop after this session" is red.
 
 ## 0.3.5 (2026-12-23)
