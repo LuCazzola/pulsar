@@ -757,7 +757,8 @@ class Computers(Case):
         github.states[self.A].update(asks=[], results=[done], written=stamp(5))
         github.states[self.B].update(written=stamp())
         github.edition += 1
-        page.says("You are done.")
+        page.wait("document.querySelector('#toast').textContent === 'Done.'")  # the request is over: nothing of it hides the question now
+        self.assertIn("You are done.", page.js("document.querySelector('main').innerText"))
 
     def test_not_now_goes_to_each(self):
         ask = {**state()["asks"][0], "id": "merge-31", "kind": "merge", "head": HEAD}
