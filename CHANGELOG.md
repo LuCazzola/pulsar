@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## Unreleased: 0.3.17
+## 0.3.17 (2026-12-24)
 
 A security release. The whole plugin was audited, and most problems found are fixed. `docs/safety.md` says what holds the agents, and what does not.
 
