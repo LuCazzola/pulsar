@@ -18,7 +18,7 @@ Commands:
   remove <id>
   pause|resume <repo>     stop or allow every run for a repository
   page                    set up the control page for the repository of this folder: a private state repository
-  publish [repo]          send the state to the page now
+  publish [repo]          write the state for the control page now
   stop <constellation>    end a run after its present session
   available [--json]      what is installed and configured on this computer: coding agents, their models, timers
   account [folder]        show or set the account (its configuration folder) of a repository's sessions
@@ -646,12 +646,12 @@ def days_left(ends):
         return None
 
 
-def token_states(repo, url, probe=True):
+def token_states(repo, url):
     """One entry for each token file of a repository: the kind, who reads it, what GitHub says."""
     owner, name = github_name(url)
     if not owner or not shutil.which("gh"):
         return []
-    return [dict(token_check(owner, name, token_value(token_file(repo, kind)), probe), kind=kind, who=who)
+    return [dict(token_check(owner, name, token_value(token_file(repo, kind))), kind=kind, who=who)
             for kind, who in TOKEN_KINDS.items() if token_file(repo, kind).is_file()]
 
 
@@ -1989,14 +1989,12 @@ def harness_problem(step, budget=None):
 
 def refuse_start(routine, problems, outcome="preflight-failed"):
     """Record why a constellation did not start, or stopped in the middle (`outcome` "error"), where
-    the page and `pulsar logs` show it, and send the notice. No stop is silent."""
+    the page and `pulsar logs` show it. No stop is silent."""
     record_stop(routine, problems, outcome)
     publish_state(routine["repo"])
     said = "did not start" if outcome == "preflight-failed" else "stopped"
     for problem in problems:
         print(f"{'not started' if outcome == 'preflight-failed' else said}: {problem}", file=sys.stderr)
-    if push_on(routine["repo"]):
-        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} {said}: {problems[0][:150]}")
 
 
 def record_stop(routine, problems, outcome):
@@ -2009,15 +2007,6 @@ def record_stop(routine, problems, outcome):
     (record / "meta.json").write_text(json.dumps({
         "id": routine["id"], "started": stamp, "ended": stamp, "outcome": outcome,
         "summary": "\n".join(problems), "sessions": [], "cost_usd": 0}, indent=2) + "\n")
-
-
-def push_on(repo):
-    """Whether the repository asks for notifications: `[notify] push` on its default branch."""
-    try:
-        return bool(tomllib.loads(read_at_default(STATE / "repos" / repo / "base", ".skills/pulsar/config.toml") or "")
-                    .get("notify", {}).get("push"))
-    except (ValueError, SystemExit):
-        return False
 
 
 def run_setup(config, work, env, log):
@@ -3315,20 +3304,16 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     open_collection_pulls(routine["repo"])
     publish_state(routine["repo"])
     LAST_BLOCKED[:] = blocked
-    # Blocked at the start of a run is most often a login or a sandbox to repair, and no later pass
-    # repairs it. Told once for a run, not after each pass.
-    if blocked and info.get("run", 1) == 1 and push_on(routine["repo"]):
-        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} is blocked: {'; '.join(blocked)[:200]}")
     return worked, failed, False
 
 
 def stop_everything(repo, why):
-    """Pause a repository because a guarantee is broken, and tell the owner whatever `[notify]` says."""
+    """Pause a repository because a guarantee is broken, which the page then shows."""
     flag = pause_flag(repo)
     flag.parent.mkdir(parents=True, exist_ok=True)
     flag.write_text(why + "\n")
     print(f"{repo}: {why}", file=sys.stderr, flush=True)
-    notify(repo, f"{repo}: {why}"[:300])
+    publish_state(repo)
 
 
 def checks_of(api, sha):
@@ -3748,28 +3733,6 @@ def state_labels(checkout):
     return {state: labels.get(state) or AZIMUTH_DEFAULTS.get(state, state) for state in WORK_STATES}
 
 
-def latest_report(routines):
-    """The newest successful reporter session: its whole final message, for the page."""
-    newest = None
-    for routine in routines:
-        if routine.get("agent") != "reporter":
-            continue
-        for run in reversed(run_dirs(routine["id"])):
-            try:
-                meta = json.loads((run / "meta.json").read_text())
-                if (run / "report.md").is_file():
-                    text = (run / "report.md").read_text().strip()
-                else:  # a record written before the report had its own file
-                    text = (json.loads((run / "result.json").read_text()).get("result") or "").strip()
-            except (OSError, ValueError):
-                continue
-            if meta.get("outcome") == "success" and text and not text.lower().startswith("nothing to do"):
-                if newest is None or meta["started"] > newest["written"]:
-                    newest = {"written": meta["started"], "text": text}
-                break
-    return newest
-
-
 def pull_policy(checkout):
     """The policy for telling pull requests apart; without GitHub's answer nobody is the owner."""
     try:
@@ -3819,10 +3782,7 @@ def active_now(routine):
     except OSError:  # also: another reader was here first, and told it
         return None
     else:
-        why = ENDED_OUTSIDE
-        record_stop(routine, [why], "error")
-        if push_on(routine["repo"]):
-            notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])}: {why}")
+        record_stop(routine, [ENDED_OUTSIDE], "error")
         return None
     try:
         return json.loads(note.read_text())
@@ -3881,140 +3841,12 @@ def waits_for(pull):
     return ""
 
 
-def project_state(checkout, repo):
-    base = "repos/{owner}/{repo}"
-    milestones = gh(checkout, f"{base}/milestones?state=all&per_page=100")
-    issues = gh(checkout, f"{base}/issues?state=open&per_page=100")
-    pulls = gh(checkout, f"{base}/pulls?state=open&per_page=100")
-    policy = pull_policy(checkout)
-    routines = all_routines(repo)
-    # A run of a constellation is one entry, with its agents' sessions inside it. A session
-    # somebody started by hand (`pulsar run <agent>`, `pulsar review`) is listed apart.
-    runs, sessions = [], []
-    for routine in routines:
-        for run in run_dirs(routine["id"])[-RUNS_SHOWN:]:
-            meta_file = run / "meta.json"
-            if not meta_file.exists():
-                continue
-            meta = json.loads(meta_file.read_text())
-            if routine.get("constellation"):
-                runs.append(meta)
-            elif not meta.get("by"):
-                sessions.append({k: meta.get(k) for k in ("id", "started", "ended", "outcome", "summary", "cost_usd")})
-    runs.sort(key=lambda m: m["started"], reverse=True)
-    sessions.sort(key=lambda m: m["started"], reverse=True)
-    budget = budget_of({"repo": repo}) if (STATE / "repos" / repo / "base").is_dir() else {}
-    return {
-        "repo": repo,
-        "paused": pause_flag(repo).exists(),
-        "labels": state_labels(checkout),
-        "milestones": [
-            dict({k: m.get(k) for k in ("number", "title", "description", "due_on", "state",
-                                        "open_issues", "closed_issues", "html_url")},
-                 bucket=(m.get("title") or "").strip().lower() == BUCKET.lower())
-            for m in milestones
-        ],
-        "issues": [
-            {"number": i["number"], "title": i["title"], "html_url": i["html_url"],
-             "labels": [label["name"] for label in i["labels"]],
-             "milestone": (i.get("milestone") or {}).get("number")}
-            for i in issues if "pull_request" not in i
-        ],
-        "pulls": owner_marks(checkout, [pull_state(checkout, p, policy) for p in pulls]),
-        "merge": merge_policy(checkout),
-        "routines": [dict(r, last=last_meta(r["id"]), next=next_start(r), active=active_now(r)) for r in routines],
-        "runs": runs[:RUNS_SHOWN],
-        "sessions": sessions[:8],
-        "cost": {"today_usd": spent_today(repo), "daily_usd": budget.get("daily_usd"), "run_usd": budget.get("run_usd")},
-        "report": latest_report(routines),
-    }
-
-
-SHEET_CHUNK = 1500
-
-
-def to_sheet(repo, sheet, state):
-    """Column A of the page's sheet: a checksum, the number of pieces, then the state in pieces.
-
-    The runner cannot reach the sheet, so a short session of the coding agent copies the cells. The page checks the checksum, so a wrong copy shows as an error, never as wrong data."""
-    text = json.dumps(state, separators=(",", ":"))
-    pieces, start = [], 0
-    while start < len(text):
-        end = min(len(text), start + SHEET_CHUNK)
-        # A cell may lose a space at its edge, so no piece starts or ends with one.
-        while end < len(text) and (text[end - 1].isspace() or text[end].isspace()):
-            end -= 1
-        pieces.append(text[start:end])
-        start = end
-    folder = STATE / "publish"
-    folder.mkdir(parents=True, exist_ok=True)
-    rows = folder / f"{repo}.json"
-    rows.write_text(json.dumps([[hashlib.sha256(text.encode()).hexdigest()], [str(len(pieces))]] + [["'" + p] for p in pieces]
-                               + [[None]] * 12))  # blank rows clear what a longer, older state left
-    agent = connectors.agent()
-    agent.write_sheet(rows, sheet, folder, account_dir(repo, agent), f"pulsar/{repo}-state")
-
-
-def notify(repo, text):
-    """A push notification to the owner's phone. Returns "" or why it was not sent; never raises."""
-    folder, agent = STATE / "publish", connectors.agent()
-    folder.mkdir(parents=True, exist_ok=True)
-    try:
-        return agent.notify(text, folder, account_dir(repo, agent), f"pulsar/{repo}-notice")
-    except (ConnectorError, TimedOut, OSError) as error:
-        return str(error) or "no answer"
-
-
-def notices(repo, state):
-    """What newly waits for the owner since the last look: one line each. The first look only
-    records what is there, so setting this up does not send a notice for every old item."""
-    label = state["labels"].get("ready-for-human", "ready-for-human")
-    now = {f"human:{i['number']}": f"#{i['number']} needs you: {i['title'][:70]}"
-           for i in state["issues"] if label in i["labels"]}
-    now.update({f"owner:{p['number']}": f"#{p['number']} is approved and waits for your merge: {p['title'][:60]}"
-                for p in state["pulls"] if p.get("waits") == "owner"})
-    seen_file = STATE / "notify" / f"{repo}.json"
-    seen = set(json.loads(seen_file.read_text())) if seen_file.exists() else None
-    seen_file.parent.mkdir(parents=True, exist_ok=True)
-    seen_file.write_text(json.dumps(sorted(now)))
-    return [] if seen is None else [text for key, text in now.items() if key not in seen]
-
-
 def publish_state(repo):
-    """Put the project state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
-
-    Off unless `[report] sheet` in the default branch's config names a sheet. With
-    `[notify] push = true` it also sends one notification for what newly waits for the owner.
-    Returns a one-line outcome and never raises: a failed publish must not fail a run."""
+    """Write what the control page shows. Returns a one-line outcome and never raises: a failed
+    publish must not fail a run."""
     from pulsar_core.bridge import page
     try:
-        routines = all_routines(repo)
-        if not routines:
-            return "no routines"
-        written = page.write_state(repo) if page.page_on(repo) else ""  # the sheet below is not written any more
-        base = base_clone(repo, routines[0]["url"])
-        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
-        report, push = config.get("report", {}), config.get("notify", {}).get("push")
-        if written and not push:
-            return written
-        if not (report.get("sheet") or push):
-            return "off"
-        state = project_state(base, repo)
-        if push:
-            new = notices(repo, state)
-            if new:
-                notify(repo, f"{repo}: " + "; ".join(new[:4]) + (f"; and {len(new) - 4} more" if len(new) > 4 else ""))
-        if written:
-            return written
-        if not report.get("sheet"):
-            return "off"
-        state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        # When each token ends, so the phone shows it before the agents stop. No file path leaves the machine.
-        state["tokens"] = [{k: t[k] for k in ("who", "ends", "reads")} for t in token_states(repo, routines[0]["url"], probe=False)]
-        for routine in state["routines"]:
-            routine.pop("url", None); routine.pop("prompt", None)
-        to_sheet(repo, report["sheet"], state)
-        return "published to the sheet"
+        return page.write_state(repo) if page.page_on(repo) else "off"
     except (Exception, SystemExit) as error:  # noqa: BLE001 - reported, never fatal
         return f"failed: {error}"
 
@@ -4664,23 +4496,11 @@ def cmd_doctor(args):
             state = ("restless run" if active and active.get("mode") == "restless" else "running" if active
                      else "on, " + routine["schedule"] if routine.get("schedule") and routine.get("enabled", True) else "off (by hand only)")
             say(None, f"constellation {routine['constellation']}", state)
-    # The control page, or the older page with its sheet
     from pulsar_core.bridge import page
     for ok, item, detail in page.doctor_lines(repo, url):
         say(ok, item, detail)
-    sheet = "" if page.page_on(repo) else config.get("report", {}).get("sheet")
-    if sheet:
-        say(True, "the page's sheet", sheet)
-    if sheet:
-        rows_file = STATE / "publish" / f"{repo}.json"
-        try:
-            rows = json.loads(rows_file.read_text())
-            text = "".join(row[0][1:] for row in rows[2:] if row[0])
-            good = rows[0][0] == hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0]) == len([r for r in rows[2:] if r[0]])
-            say(good, "the last state written", f"{json.loads(text).get('written', '')}, {rows[1][0]} pieces, checksum " + ("matches" if good else "does not match"))
-        except (OSError, ValueError, IndexError, TypeError):
-            say(False, "the last state written", "none yet: run `pulsar publish`")
-        say(None, "the page reads the sheet", "open the page <repo>:Pulsar once: only it can show whether its connector is allowed")
+    if config.get("report", {}).get("sheet") or config.get("notify", {}).get("push"):
+        say(None, "`[report] sheet` and `[notify] push`", "gone since 0.2: delete them. `pulsar page` shows the project, and GitHub's app tells you of a question")
     print(f"\n{len(failed)} failed" + (": " + ", ".join(failed) if failed else ""))
     sys.exit(1 if failed else 0)
 
@@ -4820,9 +4640,6 @@ def cmd_verify(args):
 
 def cmd_publish(args):
     repo = args.repo or repo_here()
-    from pulsar_core.bridge import page
-    if not page.page_on(repo):
-        print(f"{repo}: writing the state to the sheet. A short session does it: two or three minutes.", flush=True)
     outcome = publish_state(repo)
     print(f"{repo}: state {outcome}")
     sys.exit(1 if outcome.startswith("failed") else 0)

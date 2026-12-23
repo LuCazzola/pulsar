@@ -44,7 +44,7 @@ The runner is `bin/pulsar` with the folder `pulsar_core/` beside it, using only 
 | `list`, `logs <id>` | Routines with last result; run history. |
 | `enable`, `disable`, `remove` | Per routine. |
 | `pause`, `resume <repo>` | A flag checked before every run. |
-| `publish [repo]` | Sends the project state to the page for the phone. |
+| `publish [repo]` | Writes the project state for the control page now. |
 | `app [repo] [--save] [--key <file>]` | The agents' own GitHub App: prints GitHub's page for a new app, filled in from the URL, and the steps; `--save` stores its Client ID and key with mode 600, in a person's terminal only, and tests the key, the installation and a token for each role. With an app, it runs the tests. |
 | `tokens [repo] [--save <kind>]` | Prints the token file each role reads, the GitHub page that makes each token (filled in from the URL), when each one ends, and what is wrong. `--save` (agents, review, code or plan) writes one from hidden input with mode 600, in a person's terminal only, and checks it with GitHub. |
 | `waiting [repo]` | Lists the open pull requests and what each waits for: the reviewer, the checks or the owner. |
@@ -354,24 +354,9 @@ In a target repository pulsar keeps everything in `.skills/pulsar/`, and azimuth
 
 ## The project on a phone
 
-The human must be able to check the project from a phone. The page `<repo>:Pulsar` does it: an artifact in the user's Claude account (`templates/artifact/index.html`), opened in the Claude app. It opens with the repository's logo and one status, then four figures, then three areas: Today (what waits for the human, the report), Work (milestones, queue, pull requests) and Agents (constellations, last passes). The areas are tabs on a phone and columns on a wide screen.
+The control page (`docs/control-page.md`) shows the project, with no model in between. A question of an agent names the owner in its comment, so GitHub's own app sends the notice.
 
-The runner feeds the page by itself: after each constellation pass (`pulsar publish` by hand) it writes the project state to a Claude Sheet in the user's account, named by `[report] sheet`. Setup makes no page since 0.1.11: a replacement comes later, and a page that exists goes on working. It is the same for a public and a private repository, and nothing goes to GitHub.
-
-- The sheet holds, in column A: a SHA-256 checksum, the number of pieces, then the state as JSON in pieces.
-- The runner cannot reach Claude Docs, so it starts one short session that copies the cells.
-- A model copies the cells and can lay them out wrong (it once put all pieces in one cell). So the page tries each plausible layout and the checksum picks: a wrong copy shows as an error, never as wrong data.
-- The logo is put into the page when the page is created, because it is too long to copy cell by cell.
-- The page is read-only and redraws every two minutes.
-- The state keeps runs of a constellation apart from sessions a person started alone, and says what each constellation does now, when its timer fires next, and the day's cost. The page shows constellations on a timer apart from those started by hand, and one entry for each run with a line for each agent.
-- `[notify] push = true` adds a push notification when something newly waits for the owner. It costs one short session for each notice, so it is off by default.
-
-Why this way (tested 2026-12-19):
-
-- A headless session cannot publish artifacts, so the runner cannot push a page; it can only feed one.
-- A headless session cannot create a Sheet but can write one: a real run copied the state in 15 seconds.
-- A second route was built and removed on 2026-12-20: `state.json` on a branch `pulsar-state`, read by the page through the GitHub connector. It cost no session and could not be copied wrong. But the connector answered "404 Not Found" on the owner's private repositories whatever access it was given, so it served public repositories only, and two routes meant a choice at setup. One route for every repository won.
-- A Claude Doc rewritten by the reporter was tried and dropped: a wall of text, and less than the page shows.
+Until 0.2 a page in the owner's Claude account read a Claude Sheet, and `[notify] push` sent notices. A short session with the owner's connectors did both. It read titles and reports that other people can write, so 0.2 removed both: no session has a connector.
 
 ## The control page
 
@@ -389,7 +374,7 @@ Since 0.2.0, `web/` is the page that shows and also steers. It takes the place o
 
 ## No local dashboard
 
-A local page with controls (`pulsar dashboard`) was built first and removed on 2026-12-20. The page for the phone shows the same state, and each control had a better home: `/pulsar:milestone` for milestones, `/pulsar:pause`, `pulsar run` and `pulsar disable` for the agents, GitHub for a task or an answer. Controls, if they come, belong on the phone page.
+A local page with controls (`pulsar dashboard`) was built first and removed on 2026-12-20. The control page has the state and the controls.
 
 ## Skills
 

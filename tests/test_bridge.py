@@ -191,7 +191,6 @@ class Out(Bridge):
         self.assertEqual((state["runs"][0]["outcome"], state["runs"][0]["line"], state["runs"][0]["sessions"][0]["agent"]), ("blocked", "planner: blocked: gh fails", "planner"))
 
     def test_no_model_takes_part(self):
-        self.patch(self.pulsar, "to_sheet", lambda *a: self.fail("the old sheet is not written any more"))
         self.assertEqual(self.pulsar.publish_state("demo"), f"written to {STATE_REPO}")
         self.assertEqual(self.state()["repo"], FULL)
 
@@ -634,6 +633,7 @@ class Ask(Bridge):
         self.assertTrue(body.startswith("**builder** · nightly-dev"))
         self.assertIn("1. **MIT -->** (recommended): Others may use it.\n2. **GPL**: Changes stay open.", body)
         self.assertEqual(body.split("<!--")[1].count("-->"), 1, "a text cannot end the block")
+        self.assertIn("@acme: Answer on the control page", body, "GitHub's app sends the owner a notice")
         self.assertEqual(self.ask_.read_ask(body), {"kind": "choice", "title": "Which licence do you want?", "context": CONTEXT, "best": 0,
                          "options": [{"text": "MIT -->", "effect": "Others may use it."}, {"text": "GPL", "effect": "Changes stay open."}]})
         self.assertIn('{"labels": ["bug", "ready-for-human"]}', self.calls(f"PUT {R}/issues/7/labels")[0])

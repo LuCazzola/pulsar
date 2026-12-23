@@ -297,6 +297,11 @@ class ClaudeCode(Conformance, Place):
         self.assertEqual(self.seen(), [])
         self.assertTrue(self.agent.run(self.session()).started)
 
+    def test_no_session_has_a_connector_of_the_person(self):
+        for kind in ({}, {"read_only": True}, {"policy": None}, {"resume": True}):
+            self.agent.run(self.session(env=dict(os.environ, ENABLE_CLAUDEAI_MCP_SERVERS="true"), **kind))
+        self.assertEqual([s["env"].get("ENABLE_CLAUDEAI_MCP_SERVERS") for s in self.seen()], ["false"] * 4)
+
     def test_nothing_adds_a_tool_to_a_session_that_only_reads(self):
         self.agent.run(self.session(read_only=True))
         given = self.seen()[0]["order"]

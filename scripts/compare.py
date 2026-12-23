@@ -21,8 +21,7 @@ States:
   data     your own file, which no update touches: the template only starts it
   merge    a file the repository shares with other tools lacks a part the template has: add the part
 A file made of keyed rows or keys (the rule table, config.toml) is yours as a whole; its rows
-and keys are compared one by one instead. The page for the phone is not in the repository:
-`init` builds it again from the template.
+and keys are compared one by one instead.
 """
 import argparse
 import difflib

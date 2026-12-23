@@ -54,5 +54,3 @@ A second coding agent runs constellations today. These parts still need work for
 | The settings that load that guard | `templates/claude/settings.json` | As above. |
 | The section for the model | `CLAUDE.md` in the repository | The rules reach an agent through its prompt too. |
 | `pulsar setup` | `scripts/setup.py` writes those files and asks for the default agent's login | Set the repository up with Claude Code, then `pulsar set <constellation>.<agent>.harness`. |
-| The old phone page and its sheet | `write_sheet` | Use the control page. |
-| Notices | `notify` | A connector can give its own. Without one, only the page tells. |

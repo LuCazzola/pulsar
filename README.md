@@ -177,10 +177,6 @@ The settings that you are most likely to change. All are in `config.toml`, excep
 <td><code>[budget] daily_usd</code>, <code>run_usd</code></td>
 <td>When the cost passes either limit, no new session starts</td>
 </tr>
-<tr>
-<td><code>[notify] push</code></td>
-<td>A notification on your phone when something waits for you. Off by default</td>
-</tr>
 </table>
 
 ## Commands

@@ -1208,20 +1208,6 @@ class Status(Installed):
         self.assertEqual(edit(text, "agents.planner", "model", None), text.replace('model = "haiku"\n', ""))
         self.assertIn('[agents.reviewer]\nmodel = "opus"\n', edit(text, "agents.reviewer", "model", "opus"))
 
-    def test_a_run_blocked_in_its_first_pass_is_told_once(self):
-        told, p = [], self.pulsar
-        for name, stand_in in (("do_run", lambda step, **k: {"outcome": "blocked", "summary": "blocked: no login"}), ("notify", lambda *a: told.append(a[1])),
-                               ("publish_state", lambda repo: ""), ("open_collection_pulls", lambda repo: None), ("merge_approved", lambda r: [])):
-            self.addCleanup(setattr, p, name, getattr(p, name))
-            setattr(p, name, stand_in)
-        routine = p.load_routine("demo-nightly")
-        p.run_pass(routine, info={"run": 1})
-        self.assertEqual(told, [], "[notify] push is off")
-        self.config(self.CONFIG + "[notify]\npush = true\n")
-        p.run_pass(routine, info={"run": 1})
-        p.run_pass(routine, info={"run": 2})
-        self.assertEqual(told, ["demo: nightly is blocked: builder: blocked: no login"])
-
 
 class Locks(Installed):
     """Which lock holds each branch, in `pulsar doctor`."""

@@ -80,7 +80,6 @@ class Session:
     limit: float = None        # seconds
     command_minutes: int = 0   # how long one shell command may take; 0 keeps the default
     errors: Path = None        # the file for the coding agent's own messages
-    personal_tools: bool = False  # the person's own connectors (mail, documents): never for an agent
     read_only: bool = False    # it can read files and search them, and has no other tool; no settings file adds one
 
 
@@ -226,12 +225,6 @@ class Agent:
     def plugin_copies(self):
         """The `bin/pulsar` of each pulsar plugin that it keeps."""
         return []
-
-    def write_sheet(self, rows, sheet, folder, account, name):
-        raise ConnectorError(f"{self.name} cannot write the page's sheet")
-
-    def notify(self, text, folder, account, name):
-        raise ConnectorError(f"{self.name} cannot send a notification")
 
 
 class Timer:

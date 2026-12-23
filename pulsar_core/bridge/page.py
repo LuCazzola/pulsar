@@ -165,7 +165,7 @@ class Look:
         self.memory["again"] = again
 
     def learn(self, repos, files):
-        """Which repositories another computer serves now, from their state.json. Losing one is told."""
+        """Which repositories another computer serves now, from their state.json."""
         others = {}
         for repo in repos:
             blob = files.get(f"{full_of(url_of(repo))}/state.json")
@@ -174,8 +174,6 @@ class Look:
                 others[repo] = other
         for repo in others.keys() & self.memory.get("marks", {}).keys():  # it was this computer's until now
             self.memory["marks"].pop(repo)
-            if core.push_on(repo):
-                core.notify(repo, f"{repo}: the computer {others[repo]['name']} serves the control page now, not {trouble.this_computer()['name']}")
         self.memory["others"] = {**{r: o for r, o in self.memory.get("others", {}).items() if r not in repos}, **others}
 
     def ours(self, repos):
@@ -292,7 +290,7 @@ def cmd_look(_args):
             trouble.outage_file().unlink(missing_ok=True)
         except FAULTS as error:  # GitHub does not answer, most often
             its_own_end(error)
-            trouble.outage(why_of(error), page_setup().get("repos", []))
+            trouble.outage(why_of(error))
             if not talking():
                 core.die(f"the control page: {why_of(error)}")
             print(f"the control page: {why_of(error)}. It tries again, because an interview runs", file=sys.stderr, flush=True)

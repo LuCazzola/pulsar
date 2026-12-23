@@ -262,15 +262,6 @@ ok "the runner opens the pull request that brings the agents' work to the defaul
 rm -f "$TMP/bin/gh"
 ok "state is not published by default" '$R publish demo | grep -q "state off"'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"; chmod +x "$TMP/bin/gh"  # GitHub answers with empty lists
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
-sed -i 's|^sheet = ""|sheet = "https://claude.ai/artifact/SHEET1"|' .skills/pulsar/config.toml && commit -am sheet && git push -q origin main
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args.sheet"; echo "${ENABLE_CLAUDEAI_MCP_SERVERS:-unset}" > "$STUB_OUT/connectors.sheet"; echo "{\\"result\\":\\"written\\"}"\n' > "$TMP/bin/claude"
-ok "publish hands the state to a sheet" '$R publish | grep -q "published to the sheet" && grep -q "SHEET1" "$TMP/args.sheet" && grep -qx "opus" "$TMP/args.sheet"'
-ok "the session that writes the sheet keeps its connectors" 'grep -qx "unset" "$TMP/connectors.sheet"'
-sed -i 's/^push = false/push = true/' .skills/pulsar/config.toml && commit -am push && git push -q origin main
-: > "$TMP/args.sheet"; PULSAR_PREFLIGHT=on $R run demo-morning-report >/dev/null 2>&1
-ok "a start that fails the preflight sends a notice" 'grep -q "PushNotification" "$TMP/args.sheet" && grep -q "morning-report did not start" "$TMP/args.sheet" && grep -qx haiku "$TMP/args.sheet"'
-sed -i 's/^push = true/push = false/' .skills/pulsar/config.toml && commit -am nopush && git push -q origin main
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_OUT/gh.calls"; case "$*" in *--input*) cat > "$STUB_OUT/gh.input";; esac; echo "{\\"title\\":\\"A change\\",\\"head\\":{\\"sha\\":\\"abc123\\"}}"\n' > "$TMP/bin/gh"
 ok "approve posts the owner's approval on the head commit" '$R approve 7 | grep -q "approved by the owner" && grep -q "statuses/abc123" "$TMP/gh.calls" && grep -q "pulsar/review" "$TMP/gh.input" && grep -q "Approved by the owner" "$TMP/gh.input"'
 ok "an agent session cannot approve" '! PULSAR_CAN=review $R approve 7 2>/dev/null'
@@ -280,6 +271,10 @@ ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the
 ok "doctor names the missing workflow for the owner's pull requests" 'echo "$out" | grep -q "^FAIL  the owner.s pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch"'
 ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  token files: no token file for code sessions" && echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
 ok "doctor fails a missing reviewer token" 'echo "$out" | grep -q "^FAIL  a token for the reviewer alone: .*pulsar tokens"'
+ok "doctor is silent about the old page of a config that does not name it" '! echo "$out" | grep -q "gone since 0.2"'
+printf '\n[report]\nsheet = "https://x"\n[notify]\npush = true\n' >> .skills/pulsar/config.toml && commit -qam old && git push -q origin main
+ok "doctor says in one line that the old page and the notices are gone" '[ "$($R doctor . 2>&1 | grep -c "^note  .*gone since 0.2")" = 1 ]'
+git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
 ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
 sed -i 's|^# allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
 ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no tool folder is opened to sessions: ~/.local/share/uv: .*uv/python, and only that"'
@@ -299,10 +294,6 @@ out="$(CLAUDE_CONFIG_DIR="$TMP/cc" python3 "$PULSAR_HOME/bin/pulsar" install)"
 ok "install says that the runner is the newest" 'echo "$out" | grep -q "version .*, the newest in Claude Code.s plugin cache$" && ! echo "$out" | grep -qi "update"'
 $R install >/dev/null
 ok "waiting says when no pull request waits" '$R waiting | grep -q "no pull request waits"'
-ok "the sheet rows carry a checksum and the state" 'python3 -c "
-import json,hashlib,sys
-rows=json.load(open(sys.argv[1])); pieces=[r[0][1:] for r in rows[2:] if r[0]]; text=\"\".join(pieces)
-assert rows[-1]==[None] and rows[0][0]==hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0])==len(pieces) and json.loads(text)[\"repo\"]==\"demo\"" "$PULSAR_HOME/publish/demo.json"'
 cp "$TMP/bin/claude" "$TMP/bin/claude.before"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB_OUT/args"; ls -a > "$STUB_OUT/verify.files"; echo "$BASH_MAX_TIMEOUT_MS" > "$STUB_OUT/bashmax"\necho %s\n' \
   "'{\"result\":\"PULSAR-CHECK 1 0 75 fine\\nPULSAR-CHECK 2 3 5 boom\",\"is_error\":false}'" > "$TMP/bin/claude"

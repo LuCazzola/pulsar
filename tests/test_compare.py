@@ -31,7 +31,7 @@ class Compare(unittest.TestCase):
             "pulsar/RULES.md": RULES.format(two="The author never reviews.", more=""),
             "pulsar/PROTOCOL.md": "v1\n", "pulsar/agents/builder.md": "v1\n", "pulsar/agents/planner.md": "v1\n",
             "pulsar/hooks/guard.py": "v1\n", "claude/settings.json": settings("Edit|Bash"),
-            "CLAUDE.section.md": "## pulsar\n\nAgents work here.\n", "artifact/index.html": "page v1\n"})
+            "CLAUDE.section.md": "## pulsar\n\nAgents work here.\n"})
         self.install()
 
     def release(self, version, files):
@@ -73,7 +73,6 @@ class Compare(unittest.TestCase):
         states, result = self.states()
         self.assertEqual(set(states.values()) - {"yours"}, {"same"}, states)
         self.assertEqual({p for p, s in states.items() if s == "yours"}, {".skills/pulsar/config.toml", ".skills/pulsar/RULES.md"})
-        self.assertNotIn("artifact", json.dumps(result), "the page is not a file of the repository")
 
     def test_each_file_gets_the_state_that_says_what_to_do(self):
         (self.repo / ".skills/pulsar/agents/builder.md").write_text("mine\n")   # changed here, and in the next release
