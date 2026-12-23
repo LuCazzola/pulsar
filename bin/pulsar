@@ -1081,7 +1081,7 @@ def policy_of(checkout, config=None):
     else:
         if config is None:
             from pulsar_core import consent
-            config = consent.accepted_config(checkout)
+            config = consent.config_or_nobody(checkout)
         policy = {**trust_settings(config), "scope": config.get("review", {}).get("scope", "agents")}
     policy.setdefault("owner", gh(checkout, "repos/{owner}/{repo}")["owner"])
     policy.setdefault("me", my_id())
@@ -1803,7 +1803,8 @@ class Guard:
         def foreign(folder):
             folder, own = Path(folder).resolve(), (self.work / ".git").resolve()
             top = next((p for p in (folder, *folder.parents) if os.path.lexists(p / ".git") or (p / "HEAD").is_file() and (p / "objects").is_dir()), None)
-            if top is None or top.is_relative_to(own) or top == self.work.resolve() and not (top / ".git").is_symlink():
+            # `.git` itself and each folder in it have such a `top` too, and are refused: any of them can be made a repository.
+            if top is None or top == self.work.resolve() and not (top / ".git").is_symlink():
                 return False
             named = re.fullmatch(rb"gitdir: (.+)\n?", plain_file(top, ".git", 10_000) or b"")  # a working tree of `git worktree`
             its = named and (top / os.fsdecode(named.group(1))).resolve()
@@ -1816,7 +1817,7 @@ class Guard:
             elif number:
                 continue
             if at.is_dir() and foreign(at):
-                raise Refused(f"{at} is a git repository of its own. Do not work in it: `cd {self.work}`, and use `git -C <folder>`, "
+                raise Refused(f"{at} is git's own folder, or a git repository of its own. Do not work in it: `cd {self.work}`, and use `git -C <folder>`, "
                               "or put the commands in a script")
 
     def decision(self, commands):
@@ -2928,16 +2929,18 @@ def as_left(work, base):
     if listed.returncode != 0 or any(entry.startswith("160000 ") and os.path.lexists(work / entry.split("\t", 1)[-1] / ".git")
                                      for entry in listed.stdout.split("\0")):
         return "it has another repository on git's list of files"
+    # The sandbox of a program that is left over holds this folder against writes: a new one would be free of that.
+    hooks = {name.removeprefix("git-"): what for name, what in guarded_state(work.parent, ["git-hooks"]).items()}
+    if guarded_state(work / ".git", ["hooks"]) != hooks:
+        return "it changed git's hooks"
     git, ignored = work / ".git", plain_file(work / ".git", "info/exclude") or b""
     for put in git.iterdir():
-        if put.name not in GIT_KEEPS and not (put.name in ("config", "commondir") and put.is_file() and not put.is_symlink()):  # those are written in place
+        if put.name not in {*GIT_KEEPS, "hooks"} and not (put.name in ("config", "commondir") and put.is_file() and not put.is_symlink()):  # those are written in place
             shutil.rmtree(put) if put.is_dir() and not put.is_symlink() else put.unlink()
     (git / "info").mkdir()
     (git / "info/exclude").write_bytes(ignored)
     hold_git(work)
     write_in_place(git / "config", (work.parent / "git-config").read_bytes())
-    if (work.parent / "git-hooks").is_dir():
-        shutil.copytree(work.parent / "git-hooks", git / "hooks", symlinks=True)
     return ""
 
 
@@ -4310,10 +4313,6 @@ def checks_of(api, sha):
 def merge_rules(routine, base, hands):
     """What `merge_one` needs to know of the repository, from the settings accepted here and GitHub."""
     from pulsar_core import consent, desk
-    try:
-        consent.kept(routine["repo"])
-    except consent.Unknown as error:  # then it is not known what waits for the owner
-        raise ValueError(str(error)) from None
     config, there = consent.accepted_config(base), hands.api("")
     if there["default_branch"] != default_branch(base):
         raise ValueError(other_default(there["default_branch"], default_branch(base)))
@@ -5035,6 +5034,8 @@ def merge_policy(base):
     from pulsar_core import consent
     try:
         merge = consent.accepted_config(base).get("merge", {})
+    except consent.Unknown:  # then it is not known what waits for the owner
+        raise
     except (ValueError, SystemExit):  # no config, or a clone with no default branch yet
         merge = {}
     return {key: [v for v in merge.get(key, []) if isinstance(v, str) and v] for key in ("owner_merges", "owner_branches")}
@@ -5042,7 +5043,10 @@ def merge_policy(base):
 
 def owner_marks(checkout, pulls):
     """Mark the pull requests only the owner merges, and say what each waits for."""
-    policy = merge_policy(checkout)
+    try:
+        policy = merge_policy(checkout)
+    except ValueError as error:
+        die(str(error))
     for pull in pulls:
         owner = pull.get("base") in policy["owner_branches"]
         if not owner and policy["owner_merges"]:
@@ -5438,8 +5442,12 @@ def cmd_doctor(args):
     milestones = api("milestones?state=open&per_page=100")
     has_bucket = isinstance(milestones, list) and any((m.get("title") or "").lower() == BUCKET.lower() for m in milestones)
     say(has_bucket, f"the milestone {BUCKET}", "" if has_bucket else "missing: /pulsar:init creates it")
-    policy = merge_policy(base)
-    for name in policy["owner_branches"]:
+    try:
+        owned, unread = merge_policy(base)["owner_branches"], ""
+    except ValueError as error:
+        owned, unread = [], str(error)
+    say(not unread, "the settings that this computer accepted can be read", unread)
+    for name in owned:
         say(bool(sh("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}", cwd=base, check=False)), f"owner branch {name} exists")
     # The constellations
     reason = sync_quietly(repo, url)

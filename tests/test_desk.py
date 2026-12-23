@@ -220,6 +220,17 @@ class Push(Desk):
         self.commit("GOALS.md", "mine")
         self.no("GOALS.md", "push")
 
+    def test_the_list_of_protected_files_is_the_accepted_one(self):
+        """Somebody merges a guard that protects nothing while a session runs."""
+        self.accept()
+        kept = Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json"
+        accepted = kept.read_text()
+        (self.checkout / ".skills/pulsar/hooks/guard.py").write_text("PROTECTED = ()\n")
+        self.config(self.CONFIG)
+        kept.write_text(accepted)
+        self.commit(".skills/pulsar/RULES.md", "mine")
+        self.no("protected files", "push")
+
     def test_the_owners_change_of_a_protected_file_is_no_change_of_the_session(self):
         self.commit()
         (self.checkout / "GOALS.md").write_text("new goals\n")
@@ -826,6 +837,13 @@ class Branches(Desk):
             (1, sha, MINE, "closed"), (2, OTHER, "agents/pulsar/gardener/issue-7", "closed"), (3, sha, "agents/pulsar/gardener/x", "closed"),
             (4, sha, "agents/pulsar/gardener/x", "open"), (5, sha, MAIN, "closed"), (6, sha, "release", "closed"), (7, sha, "main", "closed"))]
         self.world(pulls=ended)
+        self.accept()
+        kept = Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json"
+        kept.write_text(json.dumps(dict(json.loads(kept.read_text()), commit="c" * 40)))
+        lines = self.desk.sweep({"id": "demo-n", "repo": "demo", "url": URL, "target": MAIN})
+        self.assertIn("is not on this computer", " ".join(lines), "then nothing is deleted")
+        self.assertTrue(self.at(MINE))
+        kept.unlink()  # as 0.3.16 left it
         lines = self.desk.sweep({"id": "demo-n", "repo": "demo", "url": URL, "target": MAIN})
         self.assertEqual(lines, [f"{MINE} deleted: its pull request ended"])
         self.assertTrue(all(self.at(b) for b in ("main", MAIN, "release", "agents/pulsar/gardener/x", "agents/pulsar/gardener/issue-7")))

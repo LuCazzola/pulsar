@@ -937,6 +937,12 @@ class Reach(Fake):
         self.assertEqual(self.ask(f"cd {self.work} && ls", cwd=str(inner)), "")
         self.assertEqual(self.ask("ls", cwd=str(self.work / "second")), "")
         self.passes("ls", "git -C inner status", "cd second && ls")
+        # `.git` itself, and a git folder inside it with settings of its own.
+        made = self.work / ".git/e"
+        subprocess.run(["git", "init", "-q", "--bare", str(made)], check=True)
+        for name in (".git", ".git/e", ".git/e/refs", ".git/worktrees/second", ".git/hooks/.."):
+            self.refuses("git's own folder", f"cd {name} && ls")
+            self.assertIn("git's own folder", self.ask("ls", cwd=str(self.work / name)), name)
         # A working tree whose settings git would take from a folder that the session made.
         its = self.work / ".git/worktrees/second/commondir"
         for text in ("../../e\n", "../../../inner/.git\n", "../..\n\n", ""):
@@ -1291,12 +1297,28 @@ class Resumed(Installed):
         for key in ("core.fsmonitor", "core.hooksPath"):
             git(self.copy, "config", key, f"touch {ran}")
         (self.copy / ".git/config.worktree").write_text("[core]\n")
-        (self.copy / ".git/hooks").mkdir(exist_ok=True)
-        (self.copy / ".git/hooks/post-index-change").write_text("#!/bin/sh")
         ran.unlink(missing_ok=True)
         self.assertEqual(self.why(), "")
         self.assertEqual((self.copy / ".git/config").read_text(), config)
-        self.assertFalse((self.copy / ".git/config.worktree").exists() or (self.copy / ".git/hooks/post-index-change").exists() or ran.exists())
+        self.assertFalse((self.copy / ".git/config.worktree").exists() or ran.exists())
+
+    def test_the_folder_of_the_hooks_stays_or_the_session_ends(self):
+        hooks = self.copy / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "mine").write_text("#!/bin/sh")
+        self.pulsar.note_start(self.copy, {})
+        before = hooks.stat().st_ino, (hooks / "mine").stat().st_ino
+        self.assertEqual(self.why(), "")
+        self.assertEqual((hooks.stat().st_ino, (hooks / "mine").stat().st_ino), before, "the same folder: a mount on it holds")
+        (hooks / "post-index-change").write_text("#!/bin/sh")
+        self.assertIn("changed git's hooks", self.why())
+        (hooks / "post-index-change").unlink()
+        (hooks / "mine").write_text("other")
+        self.assertIn("changed git's hooks", self.why())
+        shutil.rmtree(hooks)
+        self.assertIn("changed git's hooks", self.why())
+        hooks.symlink_to(self.copy)
+        self.assertIn("changed git's hooks", self.why())
 
     def test_another_place_for_gits_settings_is_taken_away(self):
         """`.git/commondir` moves the folder where git finds its configuration, which can name programs."""
@@ -1329,10 +1351,11 @@ class Resumed(Installed):
         """A new file in the place of the old one would be outside the mounts of the sandbox that still runs."""
         if subprocess.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user", "true"], capture_output=True).returncode:
             self.skipTest("bubblewrap makes no sandbox here")
-        files = [self.copy / ".git" / name for name in ("config", "commondir")]
+        files, hooks = [self.copy / ".git" / name for name in ("config", "commondir")], self.copy / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
         before = [f.read_bytes() for f in files]
-        tries = "; ".join(f"(echo '[x]' >> {f}) 2>/dev/null && echo open; (mv {f} {f}.old) 2>/dev/null && echo moved" for f in files)
-        old = subprocess.Popen(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--bind", str(self.copy), str(self.copy), *(a for f in files for a in ("--ro-bind", str(f), str(f))),
+        tries = f"(echo x > {hooks}/post-checkout) 2>/dev/null && echo hook; " + "; ".join(f"(echo '[x]' >> {f}) 2>/dev/null && echo open; (mv {f} {f}.old) 2>/dev/null && echo moved" for f in files)
+        old = subprocess.Popen(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--bind", str(self.copy), str(self.copy), *(a for f in (*files, hooks) for a in ("--ro-bind", str(f), str(f))),
                                 "--unshare-user", "sh", "-c", f"echo up; read go; {tries}; echo end"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.assertEqual(old.stdout.readline(), "up\n")
         self.assertEqual(self.why(), "")
@@ -1635,8 +1658,13 @@ class Merges(Installed):
         kept.write_text(accepted)
         self.approved()
         self.assertFalse(self.merged()[0])
-        kept.write_text("[]")
-        self.assertFalse(self.merged()[0], "it is not known what was accepted")
+        for unknown in ("[]", json.dumps(dict(json.loads(accepted), commit="c" * 40))):
+            kept.write_text(unknown)
+            done, said = self.merged()
+            self.assertFalse(done, "it is not known what was accepted")
+            self.assertIn("were not looked at", said)
+            with self.assertRaises(ValueError):
+                self.pulsar.merge_policy(self.base)
         kept.unlink()
         self.assertTrue(self.merged()[0], "the attack works")
 
@@ -1807,6 +1835,15 @@ class Settings(Installed):
         self.config(good.replace(self.pulsar.VERSION, "0.0.7"))
         self.assertRegex(self.line("the guard is the one"), "^FAIL .*it is not the file of pulsar 0.0.7")
         self.assertEqual(self.pulsar.guard_changed("x", "99.0"), None)
+
+    def test_an_accepted_commit_that_is_gone_is_told(self):
+        self.guard()
+        self.config(self.GOOD)
+        self.accept()
+        kept = Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json"
+        self.assertRegex(self.line("that this computer accepted can be read"), "^pass ")
+        kept.write_text(json.dumps(dict(json.loads(kept.read_text()), commit="c" * 40)))
+        self.assertRegex(self.line("that this computer accepted can be read"), "^FAIL .*pulsar accept")
 
     def test_the_guards_hook_is_the_whole_command(self):
         agent, seen = self.pulsar.agent_of(), "pass  your own sessions here start the guard too"

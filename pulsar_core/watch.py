@@ -56,7 +56,7 @@ def look(routine):
         branch, app = core.default_branch(core.base_clone(repo, routine["url"])), core.app_identity(repo)["login"].lower()
         new = new_entries(repo, owner, name, branch, last)
         from . import consent
-        bots = core.trust_settings(consent.accepted_config(core.STATE / "repos" / repo / "base"))["bots"]
+        bots = core.trust_settings(consent.config_or_nobody(core.STATE / "repos" / repo / "base"))["bots"]
         found = next((entry for entry in new if last is not None and entry["id"] > last and by_program(entry, app, bots)), None)
         broken = broken or (found and said(found, branch, app)) or ""
         unknown, known = "", {"id": max([entry["id"] for entry in new], default=last or 0)}

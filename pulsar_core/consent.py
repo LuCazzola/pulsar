@@ -26,7 +26,7 @@ KEY, TOLD = "settings", "settings-taken"
 MOST_PAGES = 10  # of GitHub's record, 100 entries each
 
 
-class Unknown(Exception):
+class Unknown(ValueError):
     """It cannot be told whether the person made a change. That counts as no."""
 
 
@@ -101,15 +101,30 @@ def config(folder, ref):
     return tomllib.loads(show(folder, ref, CONFIG) or "")
 
 
-def accepted_config(checkout):
-    """config.toml as this computer accepted it. Where nothing was accepted yet, nothing starts, and it is that of the
-    default branch."""
+def accepted_at(checkout):
+    """(clone, commit) of the settings that this computer accepted. Where nothing was accepted yet, nothing starts, and
+    it is the default branch. Raises Unknown when that cannot be read."""
     url = git(checkout, "remote", "get-url", "origin").stdout.strip()
+    accepted = kept(core.repo_slug(url)) if url else None
+    if not accepted:
+        return checkout, f"refs/remotes/origin/{core.default_branch(checkout)}"
+    base = core.STATE / "repos" / core.repo_slug(url) / "base"
+    if git(base, "cat-file", "-e", f"{accepted['commit']}^{{commit}}").returncode != 0:
+        raise Unknown(f"commit {accepted['commit'][:10]}, whose settings were accepted here, is not on this computer. Run in a terminal: pulsar accept")
+    return base, accepted["commit"]
+
+
+def accepted_config(checkout):
+    """config.toml as this computer accepted it."""
+    return config(*accepted_at(checkout))
+
+
+def config_or_nobody(checkout):
+    """The same for who is trusted: when it is not known, it names nobody."""
     try:
-        accepted = kept(core.repo_slug(url)) if url else None
+        return accepted_config(checkout)
     except Unknown:
-        return {}  # it names nobody
-    return config(core.STATE / "repos" / core.repo_slug(url) / "base", accepted["commit"]) if accepted else core.config_of(checkout)
+        return {}
 
 
 def mark(text):

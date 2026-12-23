@@ -373,7 +373,8 @@ class Desk:
 
     def protected(self, folder, sha, base):
         """The files that a commit changes, and those of them that only a person changes. The rules come
-        from the default branch. A file that is as it is on the default or the target branch is no change."""
+        from the accepted commit. A file that is as it is on the default or the target branch is no change."""
+        from . import consent
         main = tip(folder, core.default_branch(base))
         fork = git(folder, "merge-base", "--all", main, sha, check=False)
         if fork.returncode != 0:
@@ -384,7 +385,7 @@ class Desk:
         changed = set.union(*map(differs, fork.stdout.split()))
         for start in filter(None, [main, self.target and tip(folder, self.target)]):
             changed &= differs(start)
-        rules = core.guard_lists(core.read_at_default(base, ".skills/pulsar/hooks/guard.py") or "", self.config)
+        rules = core.guard_lists(consent.show(*consent.accepted_at(base), consent.GUARD) or "", self.config)
         rules += [f for a in core.connectors.AGENTS.values() for f in a.started_files]
         return changed, sorted(f for f in changed if any(core.path_matches(f, r) for r in rules))
 

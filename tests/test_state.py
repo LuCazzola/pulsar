@@ -18,7 +18,8 @@ class Waits(Fake):
                     **{f"{R}/commits/{sha}/check-runs": {"check_runs": [{"status": "completed", "conclusion": checks}]} for _, _, sha, _, checks, _ in rows},
                     **{f"{R}/pulls/{n}/files": [{"filename": file}] for n, *_, file in rows}})
         p = self.pulsar
-        with mock.patch.multiple(p, merge_policy=lambda base: {"owner_merges": [], "owner_branches": [], **merge}, config_of=lambda base: {}):
+        with mock.patch.multiple(p, merge_policy=lambda base: {"owner_merges": [], "owner_branches": [], **merge}), \
+                mock.patch("pulsar_core.consent.accepted_config", lambda base: {}):
             return p.owner_marks(self.work, [p.pull_state(self.work, one, p.pull_policy(self.work)) for one in p.gh(self.work, "repos/{owner}/{repo}/pulls?state=open")])
 
     def test_a_pull_request_says_what_it_waits_for(self):
