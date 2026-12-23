@@ -92,9 +92,11 @@ class Runs(Steady):
 
     def test_a_restless_run_tells_its_first_failed_sync_and_goes_on(self):
         self.patch(self.pulsar, "sync_repo", lambda *_: self.pulsar.die("could not fetch"))
-        naps = []
+        naps, sleep = [], T.time.sleep
 
         def nap(seconds):
+            if seconds < 1:  # `subprocess` waits this way for a program that is slow to end
+                return sleep(seconds)
             naps.append(seconds)
             if len(naps) == 3:
                 raise KeyboardInterrupt
