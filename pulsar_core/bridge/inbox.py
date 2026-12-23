@@ -10,9 +10,9 @@ import io
 import json
 import re
 
-from . import core
-from . import about, state, talks
+from . import about, core, folder, load, save, state, talks, utc
 from . import ask as asks
+from .plain import line_of
 from .statebox import BoxError
 
 LARGEST = 20_000  # bytes of one request
@@ -134,7 +134,7 @@ def waiting(box, head, files, prefix, policy):
         return
     now = dt.datetime.now(dt.timezone.utc)
     commits = {path: box.added_by(head, path, files[path]) if files[path] else "" for path in found}
-    pushes = box.pushes({c for c in commits.values() if c}, state.utc(now - dt.timedelta(hours=HOURS_VALID + 1)))
+    pushes = box.pushes({c for c in commits.values() if c}, utc(now - dt.timedelta(hours=HOURS_VALID + 1)))
     rows = []
 
     def made_at(path, pushed):
@@ -180,8 +180,8 @@ def waiting(box, head, files, prefix, policy):
 class Actions:
     """Each action calls the function of the command that a person would type."""
 
-    def __init__(self, repo, url, login, policy):
-        self.repo, self.url, self.login, self.policy = repo, url, login, policy
+    def __init__(self, repo, login, policy):
+        self.repo, self.login, self.policy = repo, login, policy
         self.github = False  # whether GitHub's part of the state changed
 
     def base(self):
@@ -285,8 +285,7 @@ class Actions:
         if not asks.waiting_ask(issue, core.gh_all(base, f"repos/{{owner}}/{{repo}}/issues/{n}/comments"), self.policy):
             raise No(f"#{n} has an answer already.")
         asks.post_answer(base, n, given["value"].strip(), self.login, self.policy)
-        state.save(state.folder(self.repo) / "planner.json", {"since": dt.datetime.now().timestamp()})
-        return f"Your answer is on #{n}. " + self.soon()
+        return f"Your answer is on #{n}. " + self.planner_soon()
 
     def ask_about(self, given):
         """The person's question about something in the report, as a comment there. An agent replies."""
@@ -297,11 +296,12 @@ class Actions:
             raise No(f"#{n} is not the agents' work.")
         asks.post_as_person(self.base(), n, about.question_text(given["text"].strip(), given["at"], self.login), self.policy)
         about.note(self.repo, int(n), True, dt.datetime.now().timestamp())
-        state.save(state.folder(self.repo) / "planner.json", {"since": dt.datetime.now().timestamp()})
         self.github = True
-        return f"Your question is on #{n}. " + self.soon()
+        return f"Your question is on #{n}. " + self.planner_soon()
 
-    def soon(self):
+    def planner_soon(self):
+        """The planner takes the person's words, when `page.planner_soon` can start it."""
+        save(folder(self.repo) / "planner.json", {"since": dt.datetime.now().timestamp()})
         return "The planner takes it when you resume pulsar." if core.pause_flag(self.repo).exists() else "The planner takes it in a few minutes."
 
     def merge(self, n, value):
@@ -309,9 +309,9 @@ class Actions:
         default branch is merged by the person, on GitHub, with the person's own login there."""
         if value != "no":
             raise No(f"Pulsar never merges into the default branch. Open #{n} on GitHub and merge it there.")
-        declined = state.folder(self.repo) / "declined.json"
+        declined = folder(self.repo) / "declined.json"
         pull = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/pulls/{n}")
-        state.save(declined, {**state.load(declined, {}), n: pull["head"]["sha"]})
+        save(declined, {**load(declined, {}), n: pull["head"]["sha"]})
         return f"#{n} stays open. Pulsar asks again when it has new work."
 
     def talk_start(self, given):
@@ -336,23 +336,23 @@ def act(actions, given):
     except (No, talks.No) as why:
         return False, str(why)
     except SystemExit as stop:
-        return False, state.line_of(str(stop.code).removeprefix("pulsar: "), 300)
+        return False, line_of(str(stop.code).removeprefix("pulsar: "), 300)
     except Exception as error:  # noqa: BLE001 - told to the person
-        return False, "It did not work: " + state.line_of(str(error) or type(error).__name__, 250)
+        return False, "It did not work: " + line_of(str(error) or type(error).__name__, 250)
 
 
-def handle(box, repo, url, place, head, files, policy):
+def handle(box, repo, place, head, files, policy):
     """Run each request of one repository that waits. Returns ([paths to delete], whether GitHub's
     part changed). An id is written down before it runs: a crash never runs it twice."""
-    where = state.folder(repo)
-    seen, results = state.load(where / "seen.json", {}), state.load(where / "results.json", [])
+    where = folder(repo)
+    seen, results = load(where / "seen.json", {}), load(where / "results.json", [])
     gone, github = [], False
     old = dt.datetime.now().timestamp() - 3 * 86400
     seen = {k: v for k, v in seen.items() if v["at"] > old}
 
     def tell(name, ok, said):
         results.append({"id": name, "ok": ok, "text": said})
-        state.save(where / "results.json", results[-RESULTS_KEPT:])
+        save(where / "results.json", results[-RESULTS_KEPT:])
 
     for path, name, given, login, why in waiting(box, head, files, f"{place}/requests/", policy):
         gone.append(path)
@@ -365,13 +365,10 @@ def handle(box, repo, url, place, head, files, policy):
             tell(name, False, why)
         else:
             seen[name] = {"at": dt.datetime.now().timestamp(), "done": False}
-            state.save(where / "seen.json", seen)
-            actions = Actions(repo, url, login, policy)
+            save(where / "seen.json", seen)
+            actions = Actions(repo, login, policy)
             tell(name, *act(actions, given))
             github = github or actions.github
         seen[name] = {"at": dt.datetime.now().timestamp(), "done": True}
-        state.save(where / "seen.json", seen)
+        save(where / "seen.json", seen)
     return gone, github
-
-
-__all__ = ["BoxError", "handle"]

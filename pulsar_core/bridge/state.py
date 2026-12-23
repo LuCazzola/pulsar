@@ -1,52 +1,17 @@
 """state.json: what the control page shows, from GitHub and from this computer, with no model."""
-import datetime as dt
-import json
 import re
 import time
 import tomllib
 from pathlib import Path
 
-from . import about, core, report, show
+from . import about, core, folder, iso, load, report, save, show, trouble
+from .. import locks
 from .ask import waiting_ask
-from .plain import cut, plain_text, words_of
+from .plain import LINE_CHARS, cut, line_of, words_of
 
-MERGED_SHOWN, RUNS_SHOWN, TASKS_SHOWN, LINE_CHARS = 20, 20, 100, 200
+MERGED_SHOWN, RUNS_SHOWN, TASKS_SHOWN = 20, 20, 100
 OUTCOMES = {"success": "ok", "error": "failed", "timeout": "failed", "cut": "failed", "setup-failed": "failed", "preflight-failed": "failed",
             "blocked": "blocked", "budget": "blocked", "paused": "blocked"}
-
-
-def folder(repo):
-    path = core.STATE / "page" / repo
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def load(path, default):
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return default
-
-
-def save(path, data):
-    core.write_whole(path, json.dumps(data, ensure_ascii=False))
-
-
-def utc(moment=None):
-    return (moment or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def iso(text):
-    """A time the runner wrote (local, no zone) or GitHub's, as UTC; None when there is none."""
-    try:
-        return utc(dt.datetime.fromisoformat(text)) if text else None
-    except (TypeError, ValueError):
-        return None
-
-
-def line_of(text, most=LINE_CHARS):
-    first = next((part.strip() for part in (text or "").splitlines() if part.strip()), "")
-    return cut(plain_text(re.sub(r"^([-*#]+|\d+[.)]) +", "", first)), most)
 
 
 def config_at(base):
@@ -125,7 +90,6 @@ def read_github(repo, url):
     policy, labels, path = core.policy_of(base, config_at(base)), labels_at(base), "repos/{owner}/{repo}"
     issues = [i for i in core.gh_all(base, f"{path}/issues?state=open") if "pull_request" not in i]
     names = {label: state for state, label in labels.items()}
-    from .. import locks
     held = locks.workers(repo, url)
     asks, tasks, moved = [], [], []
     for issue in issues:
@@ -212,18 +176,6 @@ def running_now(routine, steps, tasks):
             "stopping": core.stop_file(routine["id"]).exists()}
 
 
-def run_line(meta, most=LINE_CHARS):
-    """One sentence on a run: what stopped it, else what its last agent with work did."""
-    sessions = meta.get("sessions") or []
-    if meta.get("outcome") not in ("success", None):
-        bad = next((s for s in sessions if s.get("outcome") not in ("success", "busy")), None)
-        said = [part for part in (meta.get("summary") or "").splitlines() if part.startswith("budget: ")]
-        text = f"{bad['agent']}: {bad.get('line') or bad.get('outcome')}" if bad else said[0].removeprefix("budget: ") if said else meta.get("summary")
-        return line_of(text, most)
-    worked = [s for s in sessions if s.get("line") and not s["line"].lower().startswith("nothing to do")]
-    return line_of(worked[-1]["line"]) if worked else "Nothing to do."
-
-
 def runs_of(routines):
     out = []
     for routine in routines:
@@ -237,7 +189,7 @@ def runs_of(routines):
             meta = load(run / "meta.json", None)
             if meta:
                 out.append({"constellation": core.slug(routine["constellation"]), "started": iso(meta.get("started")) or "", "ended": iso(meta.get("ended")),
-                            "outcome": OUTCOMES.get(meta.get("outcome"), "failed"), "line": run_line(meta), "cost_usd": meta.get("cost_usd"),
+                            "outcome": OUTCOMES.get(meta.get("outcome"), "failed"), "line": report.run_line(meta), "cost_usd": meta.get("cost_usd"),
                             "sessions": [{"agent": s.get("agent") or "", "line": line_of(s.get("line")) or (s.get("outcome") or ""), "cost_usd": s.get("cost_usd")}
                                          for s in meta.get("sessions") or []]})
     return sorted(out, key=lambda r: (r["outcome"] == "running", r["started"]), reverse=True)[:RUNS_SHOWN]
@@ -278,8 +230,6 @@ def available(repo):
 def build(repo, full, github, talks, bare=False):
     """The whole of state.json but its times (`written`, and `seen` of the computer), so that two
     equal states compare equal. `bare`: without the constellations, when their files do not fit together."""
-    from .. import locks
-    from . import trouble
     here = locks.this_computer()
     routines, media = [] if bare else core.all_routines(repo), show.index(repo)
     return {"v": 1, "written": "", "repo": full, "runner": core.VERSION, "paused": core.pause_flag(repo).exists(),
@@ -287,4 +237,4 @@ def build(repo, full, github, talks, bare=False):
             "available": available(repo), "asks": [dict(a, media=show.medium(media, a["media"])) for a in github["asks"]],
             "constellations": constellations_of(repo, routines, dict(github, tasks=[t for t in github["tasks"] if t.get("by", "") in ("", here["name"])])), "milestones": github["milestones"], "tasks": github["tasks"],
             "merged": github["merged"], "runs": runs_of(routines),
-            "report": report.build(routines, github.get("work", []), media, load, run_line), "talks": talks, "results": load(folder(repo) / "results.json", [])}
+            "report": report.build(routines, github.get("work", []), media), "talks": talks, "results": load(folder(repo) / "results.json", [])}

@@ -13,8 +13,7 @@ import tempfile
 import time
 import uuid
 
-from .bridge import core
-from .bridge.state import load, save, utc
+from .bridge import core, load, save, utc
 from .desk import Declined, Hands, Moved, No, git
 
 PLACE = "refs/pulsar/locks/"

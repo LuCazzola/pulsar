@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from . import core
-from .statebox import BoxError, StateBox, ask_github
+from .statebox import BoxError, StateBox, ask_github, ask_page
 
 SHARED = "https://lucazzola-pulsar.github.io/"
 MARK = "pulsar-page.json"  # in the site: it is pulsar's, and which files it has
@@ -67,15 +67,13 @@ def problem(org):
 
 
 def other_sites(org):
-    page, found = 1, []
-    while True:
-        status, _, listed = ask_github(f"orgs/{org}/repos?per_page=100&page={page}")
+    path, found = f"orgs/{org}/repos?per_page=100", []
+    while path:
+        status, _, listed, path = ask_page(path)
         if status != 200 or not isinstance(listed, list):
             raise BoxError(f"GitHub did not list the repositories of {org} (it answered {status})")
         found += [r["full_name"] for r in listed if r.get("has_pages") and r["name"].lower() != f"{org}.github.io".lower()]
-        if len(listed) < 100:
-            return found
-        page += 1
+    return found
 
 
 class Site(StateBox):
@@ -104,15 +102,8 @@ class Site(StateBox):
             if json.loads(shown.stdout or b"{}").get("files") == stamp:
                 return False
         files[MARK] = json.dumps({"by": "pulsar", "version": core.VERSION, "files": stamp}).encode()
-        self.push(head, files)
+        self.push(head, self.commit({path: self.store(data) for path, data in files.items()}, "The control page"))
         return True
-
-    def push(self, head, files):
-        blobs = {path: self.out("hash-object", "-w", "--stdin", data=data) for path, data in files.items()}
-        commit = self.commit({k: v for k, v in blobs.items()}, "The control page")
-        done = self.git("push", "-q", f"--force-with-lease=refs/heads/main:{head}", f"https://github.com/{self.full}.git", f"{commit}:refs/heads/main", check=False)
-        if done.returncode != 0:
-            raise BoxError((done.stderr.decode(errors="replace").strip().splitlines() or ["the push failed"])[-1][:200])
 
     def serve(self, here):
         """Turn GitHub Pages on. GitHub does it by itself for a repository of this name, most often."""

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import about, core, show
-from .plain import cut, plain_text
+from .plain import cut, one_line, plain_text, why_of
 
 KINDS = ("yes-no", "choice", "text")
 YES_NO = ("Yes", "No")
@@ -19,10 +19,6 @@ CONTEXT_WORDS, PARAGRAPHS_MOST, PARAGRAPH_CHARS = (40, 120), 4, 900
 VAGUE = re.compile(r"(does|do|is|are) (this|that|it|these|those|everything|all)( \w+)? (look |seem |sound )?(right|good|ok|okay|fine|correct|acceptable)( to you| now)?\?", re.I)
 BLOCK = re.compile(r"<!-- pulsar-ask (\{[^\n]*\}) -->")
 MARKUP = re.compile(r"\s*([-*+] |#|>|\||```|\d+[.)] )")
-
-
-def one_line(value, most):
-    return bool(isinstance(value, str) and value.strip() and len(value) <= most and not re.search(r"[\x00-\x1f\x7f]", value))
 
 
 def sentences(text):
@@ -250,11 +246,11 @@ def cmd_ask(args):
         if not now or any(now.get(key) != ask[key] for key in ask):  # the same question again only moves the issue
             core.gh(here, f"{path}/comments", "POST", {"body": core.record_text(session, "", "", "", ask_text(ask, policy["owner"]["login"]), dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"could not ask on #{args.number}: {(str(error).splitlines() or ['no answer'])[0]}")
+        core.die(f"could not ask on #{args.number}: {why_of(error)}")
     try:
         to_human(here, args.number)
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"the question is on #{args.number}, but its state did not change: {(str(error).splitlines() or ['no answer'])[0]}. Run the same command again")
+        core.die(f"the question is on #{args.number}, but its state did not change: {why_of(error)}. Run the same command again")
     print(f"asked on #{args.number}. It waits for the human: take other work")
 
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import core, state
 from .ask import clean_talk, talk_faults
-from .plain import plain_text, without_words
+from .plain import line_of, plain_text, without_words, words_of
 
 OPEN_MOST = 3        # talks at the same time, for each repository
 QUESTIONS_MOST = 40  # then it writes the draft with what it knows
@@ -245,7 +245,7 @@ def first_words(repo, t, base):
         now = core.gh(base, f"repos/{{owner}}/{{repo}}/milestones/{t['about']}")
         if (now.get("title") or "").lower() == core.BUCKET.lower():
             raise No(f"{core.BUCKET} is pulsar's own milestone: it is never changed.")
-        short, plain, _ = state.words_of(now.get("title"), now.get("description"))
+        short, plain, _ = words_of(now.get("title"), now.get("description"))
         given["milestone_now"] = {"title": now.get("title"), "short": short, "plain": plain, "due": (now.get("due_on") or "")[:10],
                                   "description": without_words(now.get("description") or "")}
     about = ("The person wants a new milestone." if t["about"] == "new" else
@@ -295,7 +295,7 @@ def turn(repo, url, talk):
     except core.connectors.TimedOut:
         fail(repo, talk, "The planner took too long. Start again.")
     except (Exception, SystemExit) as error:  # noqa: BLE001 - shown on the page
-        fail(repo, talk, "The planner's session did not work: " + state.line_of(str(error) or type(error).__name__, 200))
+        fail(repo, talk, "The planner's session did not work: " + line_of(str(error) or type(error).__name__, 200))
 
 
 def fail(repo, talk, why):

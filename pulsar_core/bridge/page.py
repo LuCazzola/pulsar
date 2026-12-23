@@ -10,7 +10,8 @@ import sys
 import time
 
 from .. import locks
-from . import core, inbox, show, signin, site, state, talks, trouble
+from . import core, folder, inbox, load, save, show, signin, site, state, talks, trouble, utc
+from .plain import why_of
 from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, page_on, page_setup, setup_file
 
 ALIVE_SECONDS = 8 * 60       # state.json is written again after this time, changed or not: the page shows the last sign of life
@@ -29,10 +30,6 @@ def its_own_end(error):
     """The system stops this process with a number, `die` ends a step with a text: only a text is a fault."""
     if isinstance(error, SystemExit) and not isinstance(error.code, str):
         raise error
-
-
-def why_of(error):
-    return (str(error).removeprefix("pulsar: ").strip().splitlines() or [type(error).__name__])[0]
 
 
 def lock_of(name, wait):
@@ -98,27 +95,27 @@ def answered_there(repo, known):
 def github_part(repo, url, again=False):
     """GitHub's part of the state, read again when something changed or it is old. What cannot be
     read now is as it was, and `troubles` says so."""
-    path, note = state.folder(repo) / "github.json", state.folder(repo) / "github.note"
-    known, mark = state.load(note, {}), runs_mark(repo)
+    path, note = folder(repo) / "github.json", folder(repo) / "github.note"
+    known, mark = load(note, {}), runs_mark(repo)
     due = again or not path.exists() or known.get("runs") != mark or time.time() - known.get("at", 0) > ALIVE_SECONDS \
-        or answered_there(repo, state.load(path, state.EMPTY))
+        or answered_there(repo, load(path, state.EMPTY))
     if due and (again or time.time() - known.get("failed", 0) > AGAIN_SECONDS):
         try:
-            state.save(path, state.read_github(repo, url))
-            state.save(note, {"at": time.time(), "runs": mark})
+            save(path, state.read_github(repo, url))
+            save(note, {"at": time.time(), "runs": mark})
             trouble.note(repo, "github")
         except FAULTS as error:
             its_own_end(error)
-            state.save(note, dict(known, failed=time.time()))
+            save(note, dict(known, failed=time.time()))
             trouble.note(repo, "github", f"This computer cannot read {full_of(url)}, so the tasks and questions here can be old. {why_of(error)}")
-    return state.load(path, state.EMPTY)
+    return load(path, state.EMPTY)
 
 
 def planner_soon(repo):
     """Start a planner session for the answers that came from the page: not in a pause, not while
     that agent works, not over the day's budget. Then it waits, and is not forgotten."""
-    note = state.folder(repo) / "planner.json"
-    since = state.load(note, {}).get("since")
+    note = folder(repo) / "planner.json"
+    since = load(note, {}).get("since")
     if since is None or time.time() - since < PLANNER_QUIET or core.pause_flag(repo).exists():
         return False
     planner = talks.planner_of(repo)
@@ -138,7 +135,7 @@ class Look:
 
     def __init__(self, box):
         self.box, self.file = box, core.STATE / "page" / core.slug(box.full) / "look.json"
-        self.memory = state.load(self.file, {})
+        self.memory = load(self.file, {})
 
     def once(self, force=False):
         """Requests in, then state out. Returns whether to look again soon: a talk is open, or a request waits."""
@@ -154,7 +151,7 @@ class Look:
                 if any(p.startswith(f"{place}/requests/") for p in files):
                     with self.apart(repo, "requests", f"Your requests for {full_of(url_of(repo))} wait"):
                         policy = core.policy_of(core.base_clone(repo, url_of(repo)))
-                        gone, fresh[repo] = inbox.handle(self.box, repo, url_of(repo), place, head, files, policy)
+                        gone, fresh[repo] = inbox.handle(self.box, repo, place, head, files, policy)
                         self.memory.setdefault("delete", []).extend(gone)
                         self.keep()
             self.memory["head"] = head
@@ -195,7 +192,7 @@ class Look:
         return any(p.startswith(ours) and p not in self.memory.get("delete", []) for p in files) if ours else False
 
     def keep(self):
-        state.save(self.file, self.memory)
+        save(self.file, self.memory)
 
     def before(self, repos, files):
         """What this computer wrote where 0.2 kept its state. The same folder of another computer is left alone."""
@@ -244,7 +241,7 @@ class Look:
         gone = set(self.memory.get("delete", []))
         if not built and not gone:
             return
-        stamp = state.utc()
+        stamp = utc()
         changes = {f"{place}/state.json": json.dumps(dict(data, written=stamp, computers=[dict(c, seen=stamp) for c in data["computers"]]), ensure_ascii=False).encode()
                    for place, data in built.items()}
         pictures = True
@@ -496,7 +493,7 @@ def renew_site():
 
 def say_once_what_is_double(repo):
     """The page's report needs no model, and the reporter's session does. Told once, never switched off."""
-    note = state.folder(repo) / "reporter.told"
+    note = folder(repo) / "reporter.told"
     double = [r["constellation"] for r in core.all_routines(repo) if r.get("constellation") and r.get("schedule") and r.get("enabled", True)
               and [m.split(":")[0] for m in r.get("agents", [])] == ["reporter"]]
     if double and not note.exists():
@@ -527,7 +524,7 @@ def doctor_lines(repo, url):
     out.append((core.connectors.timer().has(TIMER), "this computer looks for the page's requests", "" if core.connectors.timer().has(TIMER) else "run `pulsar page`"))
     written = Look(box).memory.get("written")
     age = (time.time() - written) / 60 if written else None
-    failed = state.load(trouble.outage_file(), {}).get("why")
+    failed = load(trouble.outage_file(), {}).get("why")
     out.append((age is not None and age < 20, "the last state written", (f"{age:.0f} minutes ago" if age is not None else "none yet") + (f". Since then: {failed}" if failed else "")))
     address, org = page_setup().get("address"), page_setup().get("site")
     if org:
@@ -537,6 +534,3 @@ def doctor_lines(repo, url):
             out.append((False, "nothing else is at the page's address", f"not known: {error}"))
     out.append((True, "the page's address", address or site.SHARED))
     return out
-
-
-__all__ = ["cmd_look", "cmd_page", "doctor_lines", "write_state", "page_on"]
