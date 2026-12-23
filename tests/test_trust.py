@@ -448,7 +448,7 @@ class Outside(Fake):
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
                  "straight", "git",  # the desk's own clone and its trays
                  "own_git"}  # in the session itself, inside its sandbox
-    GIT_TRY = {"follow_default", "open_collection_pulls", "as_left", "waiting_settings", "at"}  # in the runner's own clone
+    GIT_TRY = {"follow_default", "open_collection_pulls", "unvouched", "as_left", "waiting_settings", "at"}  # in the runner's own clone
 
     def test_no_other_function_runs_git(self):
         plain, tried = set(), set()
@@ -960,6 +960,89 @@ class Resumed(Installed):
     def test_a_copy_without_the_note_starts_new(self):
         (self.copy.parent / "guarded.json").unlink()
         self.assertIn("an earlier version", self.why())
+
+
+class Collected(Installed):
+    """The one pull request that brings the agents' work to the owner needs no approval in a terminal
+    when each part of it has one already."""
+    COLLECT = "agents/pulsar/main"
+
+    def setUp(self):
+        super().setUp()
+        self.pulsar.save_routine({"id": "demo-n", "repo": "demo", "url": "https://github.com/acme/demo.git", "constellation": "n", "agents": [], "target": self.COLLECT})
+        self.addCleanup((Path(self.env["PULSAR_HOME"]) / "routines/demo-n.json").unlink)
+        git(self.checkout, "switch", "-q", "-c", self.COLLECT)
+        self.first = self.commit("a.py", "one")
+
+    def commit(self, name, text):
+        (self.checkout / name).write_text(text)
+        git(self.checkout, "add", name)
+        git(self.checkout, "commit", "-q", "-m", name)
+        return self.head()
+
+    def head(self, name="HEAD"):
+        return subprocess.run(["git", "rev-parse", name], cwd=self.checkout, check=True, capture_output=True, text=True).stdout.strip()
+
+    def posted(self, merged=None, creator=BOT, state="success", opened=True, before=()):
+        """(who vouches for the head: the status that the runner posted, the commit that stopped it)"""
+        git(self.checkout, "push", "-q", "-f", "origin", self.COLLECT)
+        sha, listed, data = self.head(), [], {}
+        for n, commit in enumerate([self.first] if merged is None else merged, 1):
+            listed.append(dict(pull(n, BOT, sha=f"{n:040d}"), state="closed", merged_at="2026-12-22T00:00:00Z", merge_commit_sha=commit))
+            data[f"{R}/commits/{n:040d}/statuses"] = [{"context": "pulsar/review", "state": state, "creator": creator}]
+        one = pull(20, OWNER, ref=self.COLLECT, base="main", sha=sha)
+        self.serve({**data, f"{R}/pulls": listed + [one] * opened, f"POST {R}/pulls": one, f"POST {R}/statuses/{sha}": {},
+                    f"{R}/commits/{sha}/status": {"statuses": list(before)}, f"{R}/commits/{sha}/check-runs": {"check_runs": []}})
+        (self.fake / "log").write_text("")
+        self.pulsar.open_collection_pulls("demo")
+        posts = self.calls("POST")
+        self.assertTrue(all(sha in p for p in posts if "/statuses/" in p))
+        base = self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        return len([p for p in posts if "/statuses/" in p]), self.pulsar.unvouched(base, self.COLLECT, sha)
+
+    def test_reviewed_merges_and_the_default_branch_need_no_more(self):
+        self.assertEqual(self.posted(), (1, ""))
+        self.assertEqual(self.posted(opened=False), (1, ""), "also the one that the runner opens now")
+        git(self.checkout, "switch", "-q", "main")
+        self.commit("b.py", "the owner's")
+        git(self.checkout, "push", "-q", "origin", "main")
+        self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        self.assertEqual(self.pulsar.follow_default(self.base, self.COLLECT), "")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        git(self.checkout, "pull", "-q", "origin", self.COLLECT)
+        self.assertEqual(len(self.head("HEAD^@").split()), 2, "the runner's own merge")
+        self.assertEqual(self.posted(), (1, ""))
+
+    def test_a_commit_that_came_another_way_stops_it_and_is_named(self):
+        new = self.commit("a.py", "nobody saw this")
+        self.assertEqual(self.posted(), (0, new))
+        self.assertEqual(self.posted(merged=[self.first, new]), (1, ""), "a new look at the new head")
+
+    def test_a_merge_with_more_in_it_than_git_makes_stops_it(self):
+        git(self.checkout, "switch", "-q", "main")
+        self.commit("b.py", "the owner's")
+        git(self.checkout, "push", "-q", "origin", "main")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        git(self.checkout, "merge", "-q", "--no-commit", "main")
+        changed = self.commit("b.py", "not the owner's")
+        self.assertEqual(self.posted(), (0, changed))
+
+    def test_a_merge_of_another_branch_stops_it(self):
+        git(self.checkout, "switch", "-q", "-c", "side", "main")
+        side = self.commit("c.py", "nobody saw this")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        git(self.checkout, "merge", "-q", "--no-ff", "-m", "side", "side")
+        self.assertEqual(self.posted()[0], 0)
+        self.assertEqual(self.posted(merged=[self.first, side]), (0, self.head()))
+
+    def test_only_the_reviewers_success_counts(self):
+        for more in ({"state": "failure"}, {"creator": MALLORY}, {"creator": OWNER}, {"merged": []}):
+            with self.subTest(more):
+                self.assertEqual(self.posted(**more), (0, self.first))
+
+    def test_a_status_that_is_there_stays(self):
+        for state in ("success", "failure"):
+            self.assertEqual(self.posted(before=[{"context": "pulsar/review", "state": state}])[0], 0)
 
 
 class Merges(Installed):

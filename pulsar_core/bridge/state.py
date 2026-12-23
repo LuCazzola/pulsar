@@ -108,8 +108,9 @@ def merge_ask(base, listed, declined, policy):
             shown.append(names.pop(0))
         context.append("New: " + ". ".join(shown or [cut(names.pop(0), 300)]) + "." + (f" And {len(names)} more." if names else ""))
     context.append("All checks of this commit passed on GitHub." if checks == "success" else "No check ran on this commit on GitHub.")
+    stops = core.vouch(base, pull) if review != "success" and gate_on(base, main) else ""
     context.append("You merge it on GitHub: pulsar never does that itself." + (
-        f" GitHub asks for your approval first: `pulsar approve {pull['number']}` in a terminal." if review != "success" and gate_on(base, main) else ""))
+        f" The reviewer did not approve commit {stops[:7]}, so GitHub asks for your approval first. Read it, then run `pulsar approve {pull['number']}` in a terminal." if stops else ""))
     context.append("Until you answer, the changes wait there and the agents go on.")
     return {"id": f"merge-{pull['number']}", "kind": "merge", "title": f"Merge the agents' work into {main}?", "context": context,
             "options": [{"text": "Yes, merge", "effect": f"You press Merge on GitHub. {main} gets {'this change' if count == 1 else f'all {count} changes' if count else 'the work'}. The next tasks start from it."},

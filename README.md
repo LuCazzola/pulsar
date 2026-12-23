@@ -23,7 +23,7 @@ page is the manual.
 **Agents advance the repo on their own branch. You decide what reaches yours.**
 
 - The agents merge into `agents/pulsar/main`, never into your default branch.
-- One pull request carries their work to your branch. It waits until you approve it.
+- One pull request carries their work to your branch. It waits until you merge it.
 - What must hold is held by a hook, a role or branch protection, not asked for in a prompt.
 
 ## Install
@@ -96,8 +96,7 @@ The times are the defaults of the shipped constellations. Change them with `puls
    uses no model, so it costs nothing. The constellation `morning-report` writes one with a paid
    session. A new setup leaves it off its timer.
 4. **Take the work.** One pull request brings `agents/pulsar/main` into your default branch. The
-   runner keeps it open while there is something new. Read it, run `pulsar approve <pr>`, then
-   merge it.
+   runner keeps it open while there is something new. Read it, then merge it.
 5. **Answer.** When only you can decide, the agent asks its question on the issue and takes other
    work. Answer there, on GitHub.
 
@@ -294,7 +293,7 @@ that folder is not on your PATH, it prints the full path to use instead.
 </tr>
 <tr>
 <td><code>pulsar approve &lt;pr&gt;</code></td>
-<td>Posts your own approval, so the pull request can merge with no reviewer. Nobody reviewed it for you</td>
+<td>Posts your own approval, for a pull request that the reviewer did not approve. Nobody reviewed it for you</td>
 </tr>
 <tr>
 <td><code>pulsar pause</code>, <code>pulsar resume</code></td>

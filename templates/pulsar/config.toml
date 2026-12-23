@@ -75,8 +75,8 @@ scope = "agents"
 [merge]
 # The agents' pull requests merge into a collection branch, `agents/pulsar/main`, and the
 # reviewer merges each one it approves. Only you merge into the default branch: the runner
-# keeps one pull request open that brings the collection branch in, and you approve it
-# (`pulsar approve <pr>`) when you want the default branch up to date.
+# keeps one pull request open that brings the collection branch in, and you merge it
+# when you want the default branch up to date.
 # These two lists name what else you merge yourself, also inside the collection branch.
 # A pull request that touches one of these paths (same syntax as [protect] paths):
 owner_merges = []

@@ -529,7 +529,13 @@ class Merge(Bridge):
         self.assertTrue(all(o["effect"] for o in ask["options"]))
         self.assertNotIn("pulsar approve", " ".join(ask["context"]))
         ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}})
-        self.assertIn("`pulsar approve 20`", " ".join(ask["context"]), "GitHub refuses the merge without it")
+        self.assertIn(f"did not approve commit {SHA[:7]}", " ".join(ask["context"]), "GitHub refuses the merge without it")
+        self.assertIn("`pulsar approve 20`", " ".join(ask["context"]))
+        self.assertEqual(self.calls(f"POST {R}/statuses"), [])
+        self.patch(self.pulsar, "unvouched", lambda *_: "")
+        ask = self.asked(**{f"{R}/branches/main/protection": {"required_status_checks": {"contexts": ["pulsar/review"]}}, f"POST {R}/statuses/{SHA}": {}})
+        self.assertNotIn("pulsar approve", " ".join(ask["context"]))
+        self.assertEqual(len(self.calls(f"POST {R}/statuses/{SHA}")), 1)
 
     def test_no_check_is_not_a_passed_check(self):
         none = {f"{R}/commits/{SHA}/check-runs": {"check_runs": []}}

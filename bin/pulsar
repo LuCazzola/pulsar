@@ -510,9 +510,50 @@ def follow_default(base, target):
     return ""
 
 
+def reviewed(every, sha, policy):
+    """Whether the reviewer approved this commit. The newest status counts, and only this list says who
+    posted it. The reviewer on GitHub is the app, or without one the owner's own account."""
+    last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
+    return bool(last) and last.get("state") == "success" and standing(last.get("creator"), policy) == ("agents" if policy["app"] else "owner")
+
+
+def unvouched(base, target, head):
+    """The first commit from the default branch to `head` that nobody approved, or "". Two kinds are
+    approved: the merge of a pull request into `target` that the reviewer approved, and a merge of the
+    default branch that holds what git itself makes of it, and nothing more."""
+    theirs, policy = f"origin/{default_branch(base)}", policy_of(base)
+    every = lambda path: gh_all(base, "repos/{owner}/{repo}" + path)  # noqa: E731
+    pulls = {p["merge_commit_sha"]: p for p in every(f"/pulls?state=closed&base={target}") if p.get("merged_at")}
+    listed = git_try(base, "rev-list", f"{theirs}..{head}")
+    if listed.returncode != 0:
+        return head
+    for sha in listed.stdout.split():
+        ours, *brought = git_try(base, "rev-parse", f"{sha}^@").stdout.split() or [""]
+        if len(brought) == 1 and git_try(base, "merge-base", "--is-ancestor", brought[0], theirs).returncode == 0:
+            made = git_try(base, "merge-tree", "--write-tree", ours, brought[0])
+            if made.returncode == 0 and made.stdout.strip() == git_try(base, "rev-parse", f"{sha}^{{tree}}").stdout.strip():
+                continue
+        if sha not in pulls or not reviewed(every, pulls[sha]["head"]["sha"], policy):
+            return sha
+    return ""
+
+
+def vouch(base, pull):
+    """Post `pulsar/review` on the head of the agents' collected work when each part of it is approved
+    already, so the owner only presses Merge. Returns the commit that stops it, or ""."""
+    sha = pull["head"]["sha"]
+    if review_of(base, sha)[0]:
+        return ""
+    found = unvouched(base, pull["head"]["ref"], sha)
+    if not found:
+        gh(base, f"repos/{{owner}}/{{repo}}/statuses/{sha}", "POST",
+           {"state": "success", "context": REVIEW, "description": "The reviewer approved each change in it"})
+    return found
+
+
 def open_collection_pulls(repo):
     """Keep one pull request open for each collection branch that is ahead of the default
-    branch. The owner reads it and approves it: nothing reaches the default branch another way."""
+    branch. The owner merges it: nothing reaches the default branch another way."""
     routines = [r for r in all_routines(repo) if r.get("constellation") and collection(r.get("target", ""))]
     if not routines:
         return
@@ -524,14 +565,14 @@ def open_collection_pulls(repo):
             if not ahead.isdigit() or int(ahead) == 0:
                 continue
             owner = gh(base, "repos/{owner}/{repo}")["owner"]["login"]
-            if gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=open&head={owner}:{target}&base={default}"):
-                continue
-            gh(base, "repos/{owner}/{repo}/pulls", "POST", {
+            opened = gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=open&head={owner}:{target}&base={default}")
+            vouch(base, opened[0] if opened else gh(base, "repos/{owner}/{repo}/pulls", "POST", {
                 "title": f"Agents' work: {target} into {default}", "head": target, "base": default,
                 "body": (f"The work the agents merged into `{target}` and that `{default}` does not have yet. "
                          "Pulsar's reviewer approved each change on its own pull request.\n\n"
-                         "This pull request is yours. Read it, then run `pulsar approve <this number>` and merge it "
-                         "with a merge commit, so the two branches keep one history. It stays open and grows until you do.")})
+                         "This pull request is yours. Merge it with a merge commit, so the two branches keep one history. "
+                         "It stays open and grows until you do. A commit in it that the reviewer did not approve "
+                         "needs your word first: `pulsar approve <this number>`.")}))
     except (RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit):
         pass  # the next pass tries again; a pass does not fail for it
 
@@ -3364,10 +3405,7 @@ def merge_one(rules, number):
     sha = pull["head"]["sha"]
     if pull_kind(pull, policy) != "agent" or pull.get("draft") or pull["base"]["ref"] != target or pull.get("state") != "open":
         return "skip", ""
-    # The newest status counts, and only this list says who posted it. The reviewer on GitHub is
-    # the app, or without one the owner's own account.
-    last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
-    if not last or last.get("state") != "success" or standing(last.get("creator"), policy) != ("agents" if policy["app"] else "owner"):
+    if not reviewed(every, sha, policy):
         return "skip", ""
     checks = checks_of(api, sha)
     if checks in ("failure", "pending") or checks == "none" and rules["runs_checks"]:
@@ -4174,7 +4212,7 @@ def cmd_waiting(args):
     pulls = owner_marks(base, pulls)
     waiting = [p for p in pulls if p["waits"]]
     for pull in waiting:
-        what = "the reviewer" if pull["waits"] == "review" else "you: approve, merge" if collection(pull["branch"]) else "you, to merge it"
+        what = "the reviewer" if pull["waits"] == "review" else "you, to merge it"
         print(f"#{pull['number']:<5} waits for {what:18} {pull['title'][:60]}  {pull['html_url']}")
     for pull in pulls:
         if pull["kind"] == "fork":
@@ -4248,16 +4286,6 @@ def cmd_review(args):
     sys.exit(0 if meta["outcome"] == "success" else 1)
 
 
-def approve_pull(here, number, sha="", why="Approved by the owner with `pulsar approve`"):
-    """Post the owner's approval on a pull request's head; with `sha`, only if that is its head still."""
-    pull = gh(here, f"repos/{{owner}}/{{repo}}/pulls/{number}")
-    if sha and pull["head"]["sha"] != sha:
-        raise RuntimeError(f"#{number} has new commits: nothing was approved")
-    gh(here, f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
-       {"state": "success", "context": REVIEW, "description": why[:140]})
-    return pull
-
-
 def cmd_approve(args):
     """The owner's own approval: the status that lets a pull request merge, posted by the owner
     and saying so. For when no reviewer can run (a pause, an update in progress) or the owner
@@ -4265,7 +4293,9 @@ def cmd_approve(args):
     if os.environ.get("PULSAR_CAN"):
         die("`pulsar approve` is the owner's command; an agent session does not approve")
     try:
-        pull = approve_pull(Path.cwd(), args.pr)
+        pull = gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
+        gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
+           {"state": "success", "context": REVIEW, "description": "Approved by the owner with `pulsar approve`"})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         die(f"could not approve pull request #{args.pr}: {str(error).splitlines()[0] if str(error) else 'no answer from gh'}")
     print(f"#{args.pr} \"{pull.get('title', '')}\": {REVIEW} is posted as approved by the owner. "
