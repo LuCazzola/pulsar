@@ -40,10 +40,12 @@ Commands:
 """
 import argparse
 import ast
+import atexit
 import contextlib
 import math
 import base64
 import hashlib
+import io
 import datetime as dt
 import fcntl
 import json
@@ -154,6 +156,16 @@ def sh(*args, cwd=None, check=True):
     return result.stdout.strip()
 
 
+def first_line(error):
+    """The first line of what went wrong, for a message of one line."""
+    return (str(error).removeprefix("pulsar: ").strip().splitlines() or [type(error).__name__])[0]
+
+
+def last_line(said, otherwise="no answer"):
+    """The last line that a program said: git and gh give the reason there."""
+    return (said.strip().splitlines() or [otherwise])[-1][:200]
+
+
 def agent_of(step=None):
     """The connector of the coding agent that runs this step: `harness` in the agent's file, or as
     `pulsar set` changed it on this machine."""
@@ -241,7 +253,7 @@ def moved_to(old):
     if done.returncode != 0:
         if "HTTP 404" in done.stderr:
             return ""
-        die(f"it is not known whether this is {old} under a new name: {(done.stderr.strip().splitlines() or ['GitHub gave no answer'])[-1][:160]}")
+        die(f"it is not known whether this is {old} under a new name: {last_line(done.stderr, 'GitHub gave no answer')}")
     return json.loads(done.stdout).get("full_name") or ""
 
 
@@ -306,7 +318,7 @@ def newer_files(base):
     """A line when the repository's pulsar files come from a later plugin version than this
     runner, else "". Such a runner can read a path or a setting that the files no longer use."""
     try:
-        theirs = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("version")
+        theirs = config_of(base).get("version")
     except ValueError:
         return ""
     if theirs and version_key(theirs) > version_key(VERSION):
@@ -375,7 +387,6 @@ def base_clone(repo_name, url):
     """A cache clone per repository, fetched before each use. A run, a sync and a publish can
     reach it at the same moment, and two fetches of one clone fail on a locked ref: each takes
     the clone's lock for its fetch, and a fetch that still fails is tried again."""
-    import time
     base = STATE / "repos" / repo_name / "base"
     base.parent.mkdir(parents=True, exist_ok=True)
     with open(base.parent / "fetch.lock", "w") as lock:
@@ -518,7 +529,7 @@ def follow_default(base, target):
         sha = commit.stdout.strip()
     pushed = git_try(base, "push", "--quiet", "origin", f"{sha}:refs/heads/{target}")
     if pushed.returncode != 0:
-        return f"could not push `{target}`: {(pushed.stderr.strip().splitlines() or ['no answer'])[-1][:160]}"
+        return f"could not push `{target}`: {last_line(pushed.stderr)}"
     git_try(base, "fetch", "--quiet", "origin", f"+refs/heads/{target}:refs/remotes/origin/{target}")
     return ""
 
@@ -543,7 +554,7 @@ def unvouched(base, target, head):
     listed = git_try(base, "rev-list", "--first-parent", f"{theirs}..{head}")
     if changed.returncode or listed.returncode:
         return "this computer does not have its last commit yet"
-    config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+    config = config_of(base)
     rules = guard_lists(read_at_default(base, ".skills/pulsar/hooks/guard.py") or "", config)
     touched = [f for f in changed.stdout.split("\0") if f and any(path_matches(f, r) for r in rules)]
     if touched:
@@ -610,6 +621,17 @@ def read_at_default(base, path):
         cwd=base, capture_output=True, text=True,
     )
     return result.stdout if result.returncode == 0 else None
+
+
+def config_of(base):
+    """config.toml of the default branch; {} without one."""
+    return tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+
+
+def names_at(base, folder, ending):
+    """The files in a folder of .skills/pulsar/ on the default branch, as paths."""
+    listed = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}", f".skills/pulsar/{folder}/", cwd=base).splitlines()
+    return [name for name in listed if name.endswith(ending)]
 
 
 def parse_agent(text):
@@ -697,7 +719,7 @@ def app_jwt(repo):
                             input=unsigned.encode(), capture_output=True)
     if signed.returncode != 0 or not signed.stdout:
         raise AppError(f"openssl cannot sign with {app_files(repo)[1]}: "
-                       + (signed.stderr.decode(errors="replace").strip().splitlines() or ["no answer"])[-1][:160])
+                       + last_line(signed.stderr.decode(errors="replace")))
     return unsigned + "." + b64url(signed.stdout)
 
 
@@ -788,15 +810,17 @@ def renew_when_due(stop, renew, clock=time.time):
             due = clock() + RENEW_SECONDS
 
 
+# The owner's other ways to GitHub: tokens, the SSH agent, password prompts. Nothing that acts as the app has them.
+OWNERS_LOGIN = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND")
+
+
 def app_session(repo, url, role, work, env):
     """Prepare a session to act as the app: a gh configuration with the role's token, git that
     asks gh for its password, the bot's name on commits. Returns the identity and a function
     that stops the renewal. Raises AppError when no token can be had."""
     identity = app_identity(repo)
     folder = work.parent / LOGIN
-    # The owner's other ways to GitHub go too: the SSH agent, password prompts, the keyring.
-    for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS",
-                "DBUS_SESSION_BUS_ADDRESS", "GIT_SSH_COMMAND"):
+    for key in (*OWNERS_LOGIN, "DBUS_SESSION_BUS_ADDRESS"):  # the bus leads to the keyring
         env.pop(key, None)
     env["GH_CONFIG_DIR"] = str(folder)
     env.update(GIT_AUTHOR_EMAIL=identity["email"], GIT_COMMITTER_EMAIL=identity["email"])
@@ -909,7 +933,7 @@ def policy_of(checkout, config=None):
         policy = json.loads(Path(note).read_text())
     else:
         if config is None:
-            config = tomllib.loads(read_at_default(checkout, ".skills/pulsar/config.toml") or "")
+            config = config_of(checkout)
         people, app = trust_settings(config)
         policy = {"people": people, "app": app, "scope": config.get("review", {}).get("scope", "agents")}
     policy.setdefault("owner", gh(checkout, "repos/{owner}/{repo}")["owner"])
@@ -1577,7 +1601,7 @@ def cmd_session_guard(args):
     try:
         reason = session_refusal(agent.read_call(sys.stdin.read()), args.work, agent)
     except Exception as error:
-        reason = f"this call could not be checked, so it does not run: {(str(error).splitlines() or ['no answer'])[0][:200]}. Try it once more"
+        reason = f"this call could not be checked, so it does not run: {first_line(error)[:200]}. Try it once more"
     if reason:
         agent.refuse(f"pulsar: {reason}.")
 
@@ -1762,7 +1786,7 @@ def cmd_record(args):
     try:
         desk.comment(Path.cwd(), args.number, body)
     except (RuntimeError, ValueError, OSError) as error:
-        die(f"could not comment on #{args.number}: {(str(error).splitlines() or ['no answer'])[0]}")
+        die(f"could not comment on #{args.number}: {first_line(error)}")
     print(f"commented on #{args.number}")
 
 
@@ -1843,7 +1867,7 @@ def write_milestone(here, text, number=None):
         else:
             made = gh(here, path, "POST", {k: v for k, v in data.items() if v is not None})
     except (RuntimeError, ValueError, OSError) as error:
-        die(f"GitHub did not take the milestone: {(str(error).splitlines() or ['no answer'])[0]}")
+        die(f"GitHub did not take the milestone: {first_line(error)}")
     return dict(made or {}, title=title)
 
 
@@ -1902,7 +1926,7 @@ def preflight(routine):
         problems.append(newer_files(base))
     config = {}
     try:
-        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+        config = config_of(base)
         problems += filter(None, [disk_problem(config)])
     except (ValueError, SystemExit):
         pass  # the sync says what is wrong with the file
@@ -1959,16 +1983,25 @@ def refuse_start(routine, problems, outcome="preflight-failed"):
         print(f"{'not started' if outcome == 'preflight-failed' else said}: {problem}", file=sys.stderr)
 
 
+def new_record(rid, started):
+    """The folder of one run. Two runs can start within the same second."""
+    folder = STATE / "runs" / rid / started.strftime("%Y%m%d-%H%M%S")
+    while folder.exists():
+        folder = folder.with_name(folder.name + "x")
+    folder.mkdir(parents=True)
+    return folder
+
+
+def record_pass(routine, started, outcome, lines, sessions=(), **more):
+    """What `pulsar logs` and the page say of one run of a constellation."""
+    (new_record(routine["id"], started) / "meta.json").write_text(json.dumps({
+        "id": routine["id"], "started": started.isoformat(timespec="seconds"), "ended": dt.datetime.now().isoformat(timespec="seconds"),
+        "outcome": outcome, "summary": "\n".join(lines), **more, "sessions": list(sessions),
+        "cost_usd": round(sum(s["cost_usd"] or 0 for s in sessions), 2)}, indent=2) + "\n")
+
+
 def record_stop(routine, problems, outcome):
-    started = dt.datetime.now()
-    record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
-    while record.exists():
-        record = record.with_name(record.name + "x")
-    record.mkdir(parents=True)
-    stamp = started.isoformat(timespec="seconds")
-    (record / "meta.json").write_text(json.dumps({
-        "id": routine["id"], "started": stamp, "ended": stamp, "outcome": outcome,
-        "summary": "\n".join(problems), "sessions": [], "cost_usd": 0}, indent=2) + "\n")
+    record_pass(routine, dt.datetime.now(), outcome, problems)
 
 
 # The package caches: the variable that moves each one, and where the owner's own builds keep it.
@@ -2259,10 +2292,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         return {"id": rid, "outcome": "busy"}
 
     started = dt.datetime.now()
-    run_dir = STATE / "runs" / rid / started.strftime("%Y%m%d-%H%M%S")
-    while run_dir.exists():  # two runs within the same second
-        run_dir = run_dir.with_name(run_dir.name + "x")
-    run_dir.mkdir(parents=True)
+    run_dir = new_record(rid, started)
     if routine.get("agent") and not routine.get("target"):  # started by hand, outside a constellation
         routine = dict(routine, target=usual_target(routine["repo"], routine["agent"]))
     tag = tag or f"by hand {started:%Y-%m-%d %H:%M}"
@@ -2345,7 +2375,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     report_file.unlink(missing_ok=True)
 
     # The settings that bind a session come from the default branch, never from a working copy.
-    config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+    config = config_of(base)
 
     env, minutes = session_env(routine), command_minutes(config)
 
@@ -2531,7 +2561,6 @@ def cmd_setup(argv):
 
 def sync_quietly(repo_name, url):
     """Sync with nobody watching: returns "" or the reason it could not be done."""
-    import contextlib, io
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             sync_repo(repo_name, url)
@@ -2540,7 +2569,7 @@ def sync_quietly(repo_name, url):
     except ConnectorError as error:
         return str(error)
     except (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError) as error:  # a file with a wrong form
-        return f"pulsar's files on the default branch cannot be used: {(str(error).splitlines() or [type(error).__name__])[0][:200]}"
+        return f"pulsar's files on the default branch cannot be used: {first_line(error)[:200]}"
     return ""
 
 
@@ -2781,7 +2810,6 @@ def change_local(repo, table, key, value):
 def cmd_set(args):
     """A setting for this machine, with no commit: tried at once, and dropped as easily. With
     --json another program can call it: one JSON object on stdout, exit code 0 or 1."""
-    import contextlib
     if not args.json:
         return set_local(args)
     try:
@@ -2996,12 +3024,8 @@ def sync_repo(repo_name, url):
     timezone = config.get("schedule", {}).get("timezone", "")
     def zoned(schedule):
         return schedule if not schedule or not timezone or re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule) else f"{schedule} {timezone}"
-    names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
-               ".skills/pulsar/agents/", cwd=base).splitlines()
     wanted = {}
-    for name in names:
-        if not name.endswith(".md"):
-            continue
+    for name in names_at(base, "agents", ".md"):
         meta, body = parse_agent(read_at_default(base, name))
         agent = meta.get("name") or Path(name).stem
         schedule = zoned(meta.get("schedule", ""))
@@ -3030,11 +3054,7 @@ def sync_repo(repo_name, url):
             "about": re.split(r"(?<=[.!?])\s", " ".join(body.split()), maxsplit=1)[0][:200],
         }
     # A constellation: agents that run one after another, in order, on one schedule.
-    names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
-               ".skills/pulsar/constellations/", cwd=base).splitlines()
-    for name in names:
-        if not name.endswith(".toml"):
-            continue
+    for name in names_at(base, "constellations", ".toml"):
         spec = tomllib.loads(read_at_default(base, name))
         rid = f"{repo_name}-{slug(Path(name).stem)}"
         if rid in wanted:
@@ -3078,9 +3098,7 @@ def sync_repo(repo_name, url):
         # An `off` from before 0.3 (`pulsar disable`) holds until `pulsar set <x>.enabled on`. A value from
         # this machine's file ends with its line.
         routine["enabled"] = old.get("enabled", True) if old and "enabled" not in old.get("local", {}) else True
-    methods = [Path(m).stem for m in sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}", ".skills/pulsar/methods/",
-                                        cwd=base).splitlines() if m.endswith(".md")]
-    apply_local(repo_name, wanted, zoned, methods)
+    apply_local(repo_name, wanted, zoned, [Path(m).stem for m in names_at(base, "methods", ".md")])
     for rid, routine in wanted.items():
         old = existing.get(rid)
         if not old and routine_path(rid).exists() and load_routine(rid).get("repo") != repo_name:
@@ -3136,7 +3154,7 @@ def budget_of(routine):
     """`[budget]` of the repository's config on the default branch: daily_usd, run_usd."""
     base = STATE / "repos" / routine["repo"] / "base"
     try:
-        return tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("budget", {})
+        return config_of(base).get("budget", {})
     except (ValueError, OSError):
         return {}
 
@@ -3179,7 +3197,6 @@ def stop_constellation(routine):
 
 def ends_with(rid):
     """A run begins: an old wish to stop is over, and so is a new one when the run ends."""
-    import atexit
     stop_file(rid).unlink(missing_ok=True)
     atexit.register(lambda: stop_file(rid).unlink(missing_ok=True))
 
@@ -3278,17 +3295,8 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     for line in merge_approved(routine) + desk.sweep(routine):  # both do nothing in a pause
         lines.append(f"merge: {line}")
         print(f"{label}merge      {line}", flush=True)
-    record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
-    while record.exists():
-        record = record.with_name(record.name + "x")
-    record.mkdir(parents=True)
-    (record / "meta.json").write_text(json.dumps({
-        "id": routine["id"], "started": started.isoformat(timespec="seconds"),
-        "ended": dt.datetime.now().isoformat(timespec="seconds"),
-        "outcome": "error" if failed else "budget" if OVER_BUDGET else "blocked" if blocked else "success",
-        "summary": "\n".join(lines),
-        "run": {k: v for k, v in info.items() if k != "started"}, "sessions": sessions,
-        "cost_usd": round(sum(s["cost_usd"] or 0 for s in sessions), 2)}, indent=2) + "\n")
+    record_pass(routine, started, "error" if failed else "budget" if OVER_BUDGET else "blocked" if blocked else "success", lines, sessions,
+                run={k: v for k, v in info.items() if k != "started"})
     if info.get("mode") != "restless":  # a restless run stays active between its passes
         active_file(routine["id"]).unlink(missing_ok=True)
     open_collection_pulls(routine["repo"])
@@ -3313,7 +3321,7 @@ def checks_of(api, sha):
 
 def merge_rules(routine, base, api, every):
     """What `merge_one` needs to know of the repository, from its default branch and GitHub."""
-    config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+    config = config_of(base)
     people, app = trust_settings(config)[0], app_identity(routine["repo"])["login"]
     return {"api": api, "every": every, "target": routine.get("target", ""), "default": default_branch(base), "merge": merge_policy(base),
             "runs_checks": bool(config.get("ci", {}).get("runs_checks")),
@@ -3372,10 +3380,10 @@ def merge_approved(routine):
                 try:
                     lines += filter(None, [merge_one(rules, number)[1]])
                 except (AppError, RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-                    lines.append(f"#{number} is approved or could be, and did not merge: {(str(error).splitlines() or ['no answer'])[0][:200]}. "
+                    lines.append(f"#{number} is approved or could be, and did not merge: {first_line(error)[:200]}. "
                                  "`pulsar doctor` checks the branch protection")
     except (AppError, RuntimeError, ValueError, OSError, KeyError, TypeError, SystemExit) as error:
-        return lines + [f"approved pull requests were not looked at: {(str(error).splitlines() or ['no answer'])[0][:160]}"]
+        return lines + [f"approved pull requests were not looked at: {first_line(error)[:160]}"]
     return lines
 
 
@@ -3414,7 +3422,7 @@ def told(routine):
     except (Exception, SystemExit) as error:  # noqa: BLE001 - told, and raised again
         if not (isinstance(error, SystemExit) and not isinstance(error.code, str)):  # a number: a normal end, or the system's stop
             active_file(routine["id"]).unlink(missing_ok=True)
-            refuse_start(routine, [(str(error).removeprefix("pulsar: ").splitlines() or [type(error).__name__])[0][:400]], "error")
+            refuse_start(routine, [first_line(error)[:400]], "error")
         elif isinstance(error, SystemExit) and (error.code or 0) >= 128:  # SIGTERM: a few seconds are left, enough for a record
             active_file(routine["id"]).unlink(missing_ok=True)
             record_stop(routine, [ENDED_OUTSIDE], "error")
@@ -3469,7 +3477,6 @@ def cmd_restless(args):
     A failed session (a spent usage limit, a network fault) does not end the run: it waits,
     longer each time, and goes on. Only the deadline, a pause, or a pass in which every
     agent reports nothing to do ends it."""
-    import time
     if not (args.hours or args.until):
         die("restless needs --hours")
     repo = args.repo or repo_here()
@@ -3493,7 +3500,6 @@ def cmd_restless(args):
     def preferred(routine):
         return " ".join(filter(None, [extra, preference(args.prefer or routine.get("prefer"))]))
     cycle, failures = args.cycle, 0
-    import atexit
     atexit.register(lambda: active_file(routine["id"]).unlink(missing_ok=True))
     while dt.datetime.now() < deadline:
         # A run of many hours must not keep the runner it started with: when any file of the installed
@@ -3638,7 +3644,7 @@ def cmd_status(args):
     try:
         waiting = waiting_settings(base, gh_all(base, "repos/{owner}/{repo}/pulls?state=open"))
     except (RuntimeError, ValueError, KeyError, OSError) as error:
-        print(f"\nopen pull requests: not read, {(str(error).splitlines() or ['no answer'])[0]}")
+        print(f"\nopen pull requests: not read, {first_line(error)}")
         return
     if not waiting:
         print("\nno setting waits in an open pull request")
@@ -3918,7 +3924,7 @@ def make_app(repo, url):
     owner, name = github_name(url)
     kind = sh("gh", "api", f"repos/{owner}/{name}", "--jq", ".owner.type", check=False) if shutil.which("gh") else ""
     base = base_clone(repo, url)
-    named = trust_settings(tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or ""))[1].removesuffix("[bot]")
+    named = trust_settings(config_of(base))[1].removesuffix("[bot]")
     if named and not has_app(repo):  # a second app would be a stranger to the other computers
         place = f"organizations/{owner}/settings" if kind == "Organization" else "settings"
         raise AppError(f"this project has its app already, `{named}`, and the agents of each computer act as that one. Give this computer a key of its own: "
@@ -4011,7 +4017,7 @@ def merge_policy(base):
     """`[merge]` of the default branch's config. By default the reviewer merges every pull
     request it approves; these two lists name what waits for the owner instead."""
     try:
-        merge = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("merge", {})
+        merge = config_of(base).get("merge", {})
     except (ValueError, SystemExit):  # no config, or a clone with no default branch yet
         merge = {}
     return {key: [v for v in merge.get(key, []) if isinstance(v, str) and v] for key in ("owner_merges", "owner_branches")}
@@ -4046,7 +4052,7 @@ def cmd_review(args):
         pull = gh(base, f"repos/{{owner}}/{{repo}}/pulls/{args.pr}")
         kind = pull_kind(pull, policy_of(base))
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        die(f"could not read whose pull request #{args.pr} is, so nothing ran: {(str(error).splitlines() or ['no answer'])[0]}")
+        die(f"could not read whose pull request #{args.pr} is, so nothing ran: {first_line(error)}")
     if kind == "fork":
         die(f"pull request #{args.pr} comes from a fork: the reviewer would run a stranger's code on this machine. "
             "Read it on GitHub. To take it, push its commits to a branch of this repository yourself")
@@ -4069,7 +4075,7 @@ def cmd_approve(args):
         gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/statuses/{pull['head']['sha']}", "POST",
            {"state": "success", "context": REVIEW, "description": "Approved by the owner with `pulsar approve`"})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        die(f"could not approve pull request #{args.pr}: {str(error).splitlines()[0] if str(error) else 'no answer from gh'}")
+        die(f"could not approve pull request #{args.pr}: {first_line(error)}")
     print(f"#{args.pr} \"{pull.get('title', '')}\": {REVIEW} is posted as approved by the owner. "
           f"Nobody reviewed it for you; merge it when its other checks pass.")
 
@@ -4087,6 +4093,12 @@ def opens_tools(path):
 
 
 ANY_SOURCE = (None, -1)  # how GitHub writes "any source" for a required check
+
+
+def needs_review(protection):
+    """Whether a protected branch takes no merge without the status `pulsar/review`."""
+    checks = protection.get("required_status_checks") or {}
+    return REVIEW in checks.get("contexts", []) or any(c.get("context") == REVIEW for c in checks.get("checks", []))
 
 
 def review_source(protection):
@@ -4135,7 +4147,7 @@ def cmd_doctor(args):
         try:
             return gh(base, f"repos/{{owner}}/{{repo}}/{path}".rstrip("/"))
         except (RuntimeError, ValueError, OSError) as error:
-            return {"_error": str(error).splitlines()[0][:120] if str(error) else "no answer"}
+            return {"_error": first_line(error)[:120]}
 
     # The runner
     say(INSTALLED.is_file(), "runner installed", str(INSTALLED) if INSTALLED.is_file() else "run `pulsar install` from the plugin")
@@ -4184,7 +4196,7 @@ def cmd_doctor(args):
     # The files on the default branch
     base = base_clone(repo, url)
     try:
-        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
+        config = config_of(base)
     except ValueError as error:
         config = {}
         say(False, "config.toml", f"not valid TOML: {error}")
@@ -4214,10 +4226,10 @@ def cmd_doctor(args):
         "an organization owns the repository, so nobody is trusted yet: name the logins in `[trust] people`"
         if owner_kind == "Organization" and not people else ", ".join(["the owner", "the agents"] + people))
     # GitHub
-    full_name = "/".join(github_name(sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)))
+    full_name = f"{owner}/{name}"
     branch = default_branch(base)
     from pulsar_core import desk
-    writes = desk.sessions_write(repo, sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False))
+    writes = desk.sessions_write(repo, url)
     def protected(name):
         """GitHub's protection of a branch, {} without one."""
         found = api(f"branches/{name}/protection")
@@ -4225,12 +4237,11 @@ def cmd_doctor(args):
     protection = protected(branch)
     say(*desk.lock_line(branch, protection, writes))
     from pulsar_core import locks
-    say(*locks.trial(repo, next((r["url"] for r in all_routines(repo)), "") or sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)))
+    say(*locks.trial(repo, url))
     if protection:
-        checks = protection.get("required_status_checks") or {}
-        contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
-        say(REVIEW in contexts, f"{branch} requires the status {REVIEW}")
-        if REVIEW in contexts:
+        reviews = needs_review(protection)
+        say(reviews, f"{branch} requires the status {REVIEW}")
+        if reviews:
             # The owner's workflow, `pulsar approve` and the reviewer post it here: three sources.
             source = review_source(protection)
             say(source is None, f"{branch} takes {REVIEW} from any source",
@@ -4258,13 +4269,12 @@ def cmd_doctor(args):
         say(*desk.lock_line(target, guard, writes))
         if not guard and writes is False:
             continue  # no session changes it, and the runner merges only what the reviewer approved
-        checks = (guard.get("required_status_checks") or {}) if isinstance(guard, dict) else {}
-        contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
-        say(REVIEW in contexts and isinstance(guard, dict) and guard.get("required_pull_request_reviews") is not None,
+        reviews = needs_review(guard)
+        say(reviews and guard.get("required_pull_request_reviews") is not None,
             f"{target} takes the agents' work only through a reviewed pull request",
-            "" if REVIEW in contexts else f"protect it: a pull request and the status {REVIEW} required, administrators "
+            "" if reviews else f"protect it: a pull request and the status {REVIEW} required, administrators "
             "not bound (`/pulsar:init` applies it after your yes)")
-        if REVIEW in contexts:
+        if reviews:
             source, fix = review_source(guard), source_fix(full_name, target, guard, app_id)
             good = f"{target} takes {REVIEW} from the agents' app"
             if app_id is None:

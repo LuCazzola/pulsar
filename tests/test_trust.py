@@ -443,7 +443,7 @@ class Outside(Fake):
 
     # Each function that runs git by its own hand. None of them runs it in a folder a session wrote:
     # `app_session` does so before the session starts, with the configuration that the runner put there.
-    PLAIN_GIT = {"session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
+    PLAIN_GIT = {"names_at", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
                  "straight", "git",  # the desk's own clone and its trays
@@ -1190,10 +1190,11 @@ class Merges(Installed):
 
 
 class Doctor(Installed):
-    def doctor(self, collection, main=None):
+    def doctor(self, collection, main=None, contexts=("pulsar/review", "build")):
         def protection(app_id):
-            return {"required_status_checks": {"strict": False, "contexts": ["pulsar/review", "build"],
-                                               "checks": [{"context": "build", "app_id": 15368}, {"context": "pulsar/review", "app_id": app_id}]},
+            sources = {"build": 15368, "pulsar/review": app_id}
+            return {"required_status_checks": {"strict": False, "contexts": list(contexts),
+                                               "checks": [{"context": c, "app_id": sources[c]} for c in reversed(contexts)]},
                     "required_pull_request_reviews": {}, "enforce_admins": {"enabled": True}}
         self.serve({f"{R}/branches/agents/pulsar/main/protection": protection(collection), f"{R}/branches/main/protection": protection(main),
                     f"{R}/labels": [], f"{R}/milestones": []})
@@ -1210,6 +1211,11 @@ class Doctor(Installed):
     def test_the_agents_app_passes_and_any_source_is_told(self):
         self.assertIn("pass  agents/pulsar/main takes pulsar/review from the agents' app: app 6001", self.doctor(6001))
         self.assertIn("note  agents/pulsar/main takes pulsar/review from the agents' app: it takes it from any source", self.doctor(None))
+
+    def test_a_branch_that_does_not_ask_for_the_review_fails(self):
+        out = self.doctor(6001, contexts=["build"])
+        self.assertIn("FAIL  main requires the status pulsar/review", out)
+        self.assertIn("FAIL  agents/pulsar/main takes the agents' work only through a reviewed pull request: protect it", out)
 
     def test_the_default_branch_takes_any_source_and_no_other(self):
         self.assertIn("pass  main takes pulsar/review from any source", self.doctor(6001))

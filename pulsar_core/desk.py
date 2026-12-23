@@ -112,7 +112,7 @@ def cmd_push(args):
         own_git("update-ref", "refs/pulsar/push", sha)
         made = own_git("bundle", "create", str(path), "refs/pulsar/push", "--not", "--remotes=origin")
         if made.returncode != 0:
-            core.die(f"git could not pack the commits: {(made.stderr.strip().splitlines() or ['no reason given'])[-1]}")
+            core.die(f"git could not pack the commits: {core.last_line(made.stderr, 'no reason given')}")
     print(send("push", bundle=bundle if new else None, branch=branch, sha=sha, was=was, new=bool(new), force=args.force, dry=args.dry_run))
     if not args.dry_run:
         own_git("update-ref", known, sha)
@@ -182,14 +182,14 @@ class Hands:
         url, env = f"https://github.com/{self.owner}/{self.name}.git", core.session_env(self.routine)
         git(folder, "config", "remote.origin.url", url)
         core.straight(folder, self.owner, self.name)
-        for key in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND"):
+        for key in core.OWNERS_LOGIN:
             env.pop(key, None)
         env["PULSAR_DESK_TOKEN"] = self.token
         command = ["git", "-C", str(folder), "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=", "-c",
                    'credential.helper=!f() { echo username=x-access-token; echo "password=$PULSAR_DESK_TOKEN"; }; f']
         done = subprocess.run([*command, *args, url, spec], env=dict(env, GIT_TERMINAL_PROMPT="0", LC_ALL="C"), capture_output=True, text=True, timeout=WAIT_SECONDS / 2)
         if check and done.returncode != 0:
-            raise No(f"git {args[0]} failed: {(done.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}")
+            raise No(f"git {args[0]} failed: {core.last_line(done.stderr, 'no reason given')}")
         return done
 
     def push(self, folder, spec, lease, dry=False):
@@ -209,7 +209,7 @@ def git(folder, *args, check=True):
     if not check:
         return done
     if done.returncode != 0:
-        raise No(f"git {args[0]} failed: {(done.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}")
+        raise No(f"git {args[0]} failed: {core.last_line(done.stderr, 'no reason given')}")
     return done.stdout.strip()
 
 
@@ -289,7 +289,7 @@ class Desk:
         except SystemExit as stop:
             return False, str(stop.code).removeprefix("pulsar: ")
         except Exception as error:  # noqa: BLE001 - told to the session, and nothing was assumed
-            return False, f"it was not done: {(str(error).splitlines() or [type(error).__name__])[0][:300]}"
+            return False, f"it was not done: {core.first_line(error)[:300]}"
 
     # -- what each request must be
 
@@ -365,7 +365,7 @@ class Desk:
                 (folder / "in.bundle").write_bytes(data)
                 got = git(folder, "-c", "fetch.fsckObjects=true", "fetch", "-q", "--no-tags", str(folder / "in.bundle"), "refs/pulsar/push:refs/pulsar/new", check=False)
                 if got.returncode != 0:
-                    raise No("the commits cannot be taken: " + (got.stderr.strip().splitlines() or ["no reason given"])[-1][:200]
+                    raise No("the commits cannot be taken: " + core.last_line(got.stderr, "no reason given")
                              + ". Run `git fetch origin`, then try again")
                 if git(folder, "rev-parse", "refs/pulsar/new") != sha:
                     raise No("the commits that arrived are not the one that was named")
@@ -567,7 +567,7 @@ def sweep(routine):
                     delete_branch(hands, base, branch, sha)
                     lines.append(f"{branch} deleted: its pull request ended")
     except (No, core.AppError, *FAULTS) as error:
-        lines.append(f"leftover branches were not looked at: {(str(error).splitlines() or ['no answer'])[0][:160]}")
+        lines.append(f"leftover branches were not looked at: {core.first_line(error)[:160]}")
     return lines
 
 
@@ -594,7 +594,7 @@ def broke_in(routine):
                 break
         core.write_whole(note, json.dumps({"id": max([entry["id"] for entry in new], default=known.get("id", 0))}))
     except (core.AppError, *FAULTS) as error:
-        return "", f"it is not known who changed the default branch: {(str(error).splitlines() or ['no answer'])[0][:160]}"
+        return "", f"it is not known who changed the default branch: {core.first_line(error)[:160]}"
     if not known:  # the first look only learns where it stands
         return "", ""
     found = next((e for e in new if e["id"] > known["id"] and ((e.get("actor") or {}).get("login") or "").lower() == app), None)

@@ -175,7 +175,7 @@ def trial(repo, url):
         with held.hands() as hands:
             held.take(name, hands)
     except FAULTS as error:
-        return False, item, f"a lock could not be taken: {(str(error).splitlines() or ['no answer'])[0][:200]}"
+        return False, item, f"a lock could not be taken: {core.first_line(error)[:200]}"
     took = name in held.mine
     held.free()
     return took, item, "GitHub keeps a lock for each task" if took else "GitHub takes no locks here, so let one computer alone work on this repository"
