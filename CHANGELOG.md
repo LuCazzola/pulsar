@@ -2,6 +2,14 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.16 (2026-12-23)
+
+**Changed**
+
+- The page writes each part of a constellation's name with a capital letter: "Nightly-Dev". Files and commands keep the small letters.
+- "Now" fills the width with columns of two and one constellations. When they do not all fit, the sky goes on to the right: slide it. A phone shows five at once.
+- "Skies are clear", with a moon, when nothing waits for you.
+
 ## 0.3.15 (2026-12-23)
 
 **Fixed**

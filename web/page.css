@@ -35,7 +35,11 @@ textarea{width:100%;padding:12px;font-weight:400;resize:vertical}
 .top .which{flex:1}
 .top select{font:700 19px var(--big);max-width:100%;border:0;padding:0 6px 0 0;background:#1a2150;color:#f4f6ff;text-overflow:ellipsis}
 .old{color:var(--amber);font-size:15px}
-#trace{display:block;width:100%;margin-top:14px}
+#trace{--side:clamp(16px,5vw,24px);margin:14px calc(-1*var(--side)) 0;padding-inline:var(--side);overflow-x:auto;overscroll-behavior-x:contain}#trace svg{display:block}
+#trace{scrollbar-width:none}#trace::-webkit-scrollbar{height:0}
+@media(min-width:600px) and (not (pointer:coarse)){#trace{scrollbar-width:auto}#trace::-webkit-scrollbar{height:3px}#trace::-webkit-scrollbar-track{margin-inline:24px}#trace:is(:hover,:focus-within){--bar:#ffffff52}#trace::-webkit-scrollbar-thumb{background:var(--bar,transparent);border-radius:2px}
+@supports not selector(::-webkit-scrollbar){#trace{scrollbar-width:thin;scrollbar-color:transparent transparent}#trace:is(:hover,:focus-within){scrollbar-color:#ffffff52 transparent}}}
+.moon{width:1.05em;height:1.05em;margin-left:.3em;vertical-align:-.14em}.glint{animation:glint 4s ease-in-out infinite}.late{animation-delay:-2s}@keyframes glint{50%{opacity:.25}}
 #trace g{cursor:pointer}
 
 nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}

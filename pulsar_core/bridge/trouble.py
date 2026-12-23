@@ -41,7 +41,7 @@ def of_runs(routines):
         if meta.get("outcome") in (None, "success", "paused"):
             continue
         what = {"preflight-failed": "did not start", "budget": "stopped at the budget", "blocked": "is blocked"}.get(meta["outcome"], "stopped")
-        out.append({"text": f"{routine['constellation']} {what}: {report.run_line(meta, LONGEST)}", "since": iso(meta.get("started")) or ""})
+        out.append({"text": f"{'-'.join(w[:1].upper() + w[1:] for w in routine['constellation'].split('-'))} {what}: {report.run_line(meta, LONGEST)}", "since": iso(meta.get("started")) or ""})
     return out
 
 

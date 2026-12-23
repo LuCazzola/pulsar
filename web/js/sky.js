@@ -1,6 +1,6 @@
 // The two star maps: all constellations over the page, and one constellation with its agents.
 import {h} from './dom.js';
-import {cap, cut, place, schedule} from './logic.js';
+import {cap, cut, place, schedule, proper} from './logic.js';
 
 const BLUE = '#5eb0ff', AMBER = '#ffb84d', WHITE = '#f4f6ff', PALE = '#cdd4f3', GREY = '#8d97cc';
 const path = p => 'M' + p.map(q => q.join(' ')).join('L');
@@ -25,6 +25,10 @@ export const star = () => h('svg', {class: 'core', viewBox: '0 0 120 120', 'aria
   h('circle', {class: 'pulse', cx: 60, cy: 60, r: 18, fill: AMBER}), h('circle', {cx: 60, cy: 60, r: 26, fill: WHITE, 'fill-opacity': .14}),
   h('g', {transform: 'rotate(34 60 60)', fill: 'none', stroke: WHITE, 'stroke-width': 3}, h('path', {d: 'M106 60A46 16 0 0 1 14 60'})), h('circle', {cx: 60, cy: 60, r: 13, fill: WHITE}));
 
+// Nothing waits: a moon and two stars.
+export const moon = () => h('svg', {class: 'moon', viewBox: '0 0 32 32', 'aria-hidden': 'true'}, h('path', {d: 'M15 5a12 12 0 1 0 12 15A10 10 0 0 1 15 5z', fill: AMBER}),
+  h('path', {class: 'glint', d: 'M24 3q.8 4.2 5 5-4.2.8-5 5-.8-4.2-5-5 4.2-.8 5-5z', fill: WHITE}), h('circle', {class: 'glint late', cx: 20.5, cy: 15.5, r: 1.2, fill: WHITE}));
+
 export const thinking = () => h('svg', {class: 'think', viewBox: '0 0 120 80', 'aria-hidden': 'true'},
   h('circle', {class: 'pulse', cx: 60, cy: 40, r: 14, fill: AMBER}), h('circle', {cx: 60, cy: 40, r: 8, fill: AMBER}));
 
@@ -32,9 +36,9 @@ export const thinking = () => h('svg', {class: 'think', viewBox: '0 0 120 80', '
 export const endless = () => h('svg', {class: 'endless', viewBox: '0 0 28 16', 'aria-hidden': 'true'},
   ['way', 'light'].map(name => h('path', {class: name, pathLength: 24, d: 'M14 8C11.5 4 9.5 2 7 2a6 6 0 0 0 0 12c2.5 0 4.5-2 7-6s4.5-6 7-6a6 6 0 0 1 0 12c-2.5 0-4.5-2-7-6z'})));
 
-// Five constellations have the places of the design. More of them go in rows of three below.
-const PLACES = [[.5, 84, 1.25], [.17, 44, .9], [.83, 44, .9], [.19, 152, .9], [.81, 152, .9]];
-const spot = i => PLACES[i] ?? [[.17, .5, .83][(i - 5) % 3], 244 + 92 * Math.floor((i - 5) / 3), .9];
+// The columns hold two, one, two, one constellations, and so on to the right. The first one stands in the middle of the first three columns.
+const PLACES = [[1, 84, 1.25], [0, 44, .9], [2, 44, .9], [0, 152, .9], [2, 152, .9]];
+const spot = i => PLACES[i] ?? [3 + 2 * Math.floor((i - 5) / 3) + ((i - 5) % 3 ? 1 : 0), ...[[84, 1.25], [44, .9], [152, .9]][(i - 5) % 3]];
 function shape(n, i) {
   if (n <= 1) return [[0, 0]];
   if (n === 2) return i % 2 ? [[-22, 6], [22, -8]] : [[-22, -8], [22, 8]];
@@ -43,19 +47,22 @@ function shape(n, i) {
 }
 
 export function trace(list, W, go) {
-  const n = list.length, H = n > 5 ? 224 + 92 * Math.ceil((n - 5) / 3) : n > 3 ? 224 : 150;
-  return h('svg', {id: 'trace', role: 'group', 'aria-label': 'Constellations', viewBox: `0 0 ${W} ${H}`, height: H},
-    Array.from({length: Math.round(H / 6.6)}, (_, i) => h('circle', {cx: (i * 73.7 + 19) % W, cy: (i * 47.3 + 11) % (H - 4), r: i % 4 ? .8 : 1.4, fill: WHITE, opacity: .35})),
+  const n = list.length, H = n > 3 ? 224 : 150;
+  // All columns share the width. When they do not fit, the first one that is too much stands on the edge: half of it shows that the sky goes on.
+  const columns = Math.max(3, spot(n - 1)[0] + 1), room = Math.max(3, Math.floor(W / 110)), fit = columns <= room;
+  const step = fit ? W / columns : (W - 50) / room, left = fit ? step / 2 : 58, wide = fit ? W : Math.round(2 * left + step * (columns - 1));
+  return h('div', {id: 'trace'}, h('svg', {role: 'group', 'aria-label': 'Constellations', viewBox: `0 0 ${wide} ${H}`, height: H, width: wide},
+    Array.from({length: Math.round(H * wide / W / 6.6)}, (_, i) => h('circle', {cx: (i * 73.7 + 19) % wide, cy: (i * 47.3 + 11) % (H - 4), r: i % 4 ? .8 : 1.4, fill: WHITE, opacity: .35})),
     list.map((c, i) => {
-      const [fx, cy, k] = spot(i), cx = fx * W, live = !!c.running, lit = live || (c.on && !c.by_hand), col = live ? AMBER : lit ? BLUE : GREY;
+      const [col, cy, k] = spot(i), cx = left + step * col, live = !!c.running, lit = live || (c.on && !c.by_hand), hue = live ? AMBER : lit ? BLUE : GREY;
       const at = shape(c.agents.length, i).map(([x, y]) => [cx + x * k, cy + y * k]), when = schedule(c.schedule);
       const word = live ? 'at work' : c.by_hand ? 'by hand' : !c.on ? 'off' : when ? when.time + place(c.timezone) : 'on';
-      return h('g', {key: c.key, tabindex: 0, role: 'link', 'aria-label': `${cap(c.id)}, ${word}`, onclick: () => go(c.key), onkeydown: key(() => go(c.key))},
-        h('path', {d: path(at), fill: 'none', stroke: col, 'stroke-width': 2, 'stroke-dasharray': lit ? null : '2 5', opacity: lit ? null : .7}),
-        at.map(([x, y]) => [live && h('circle', {class: 'pulse', cx: x, cy: y, r: 9, fill: col}), live && h('circle', {cx: x, cy: y, r: 15, fill: col, 'fill-opacity': .25}), h('circle', {cx: x, cy: y, r: live ? 7 : 5, fill: col})]),
-        text(cx, cy + 36 * k, live ? 16 : 14, WHITE, cut(cap(c.id), i > 4 ? 13 : i ? 15 : 18), 1), text(cx, cy + 36 * k + 17, 13, live ? col : PALE, cut(word, 18)),
+      return h('g', {key: c.key, tabindex: 0, role: 'link', 'aria-label': `${proper(c.id)}, ${word}`, onclick: () => go(c.key), onkeydown: key(() => go(c.key))},
+        h('path', {d: path(at), fill: 'none', stroke: hue, 'stroke-width': 2, 'stroke-dasharray': lit ? null : '2 5', opacity: lit ? null : .7}),
+        at.map(([x, y]) => [live && h('circle', {class: 'pulse', cx: x, cy: y, r: 9, fill: hue}), live && h('circle', {cx: x, cy: y, r: 15, fill: hue, 'fill-opacity': .25}), h('circle', {cx: x, cy: y, r: live ? 7 : 5, fill: hue})]),
+        text(cx, cy + 36 * k, live ? 16 : 14, WHITE, cut(proper(c.id), i ? 15 : 18), 1), text(cx, cy + 36 * k + 17, 13, live ? hue : PALE, cut(word, 18)),
         h('rect', {class: 'box', x: cx - 52, y: cy - 30, width: 104, height: 92, rx: 12, fill: 'transparent'}));
-    }));
+    })));
 }
 
 // One constellation: its agents in their order, three in a row, and the loop between those that work in rounds.
@@ -68,7 +75,7 @@ export function map(c, ci, width, label, chosen, pick) {
   });
   const lit = !!c.running || (c.on && !c.by_hand), ends = c.loop.map(id => c.agents.findIndex(a => a.id === id)).filter(i => i >= 0);
   const [p, q] = [at[Math.min(...ends)], at[Math.max(...ends)]];
-  return h('svg', {viewBox: `-12 -4 ${W + 24} ${18 + 118 * rows}`, role: 'group', 'aria-label': `Agents of ${cap(c.id)}`},
+  return h('svg', {viewBox: `-12 -4 ${W + 24} ${18 + 118 * rows}`, role: 'group', 'aria-label': `Agents of ${proper(c.id)}`},
     Array.from({length: rows}, (_, r) => DUST.map(([x, y], i) => h('circle', {cx: x / 320 * W, cy: y + r * 118, r: i % 3 ? 1 : 1.6, fill: WHITE, opacity: .4}))),
     at.length > 1 && h('path', {d: path(at), fill: 'none', stroke: BLUE, 'stroke-width': 1.5, 'stroke-dasharray': lit ? null : '2 6'}),
     ends.length > 1 && h('path', {d: `M${q[0]} ${q[1] - 12}C${q[0] - 20} ${q[1] - 52} ${p[0] + 20} ${p[1] - 52} ${p[0]} ${p[1] - 14}`, fill: 'none', stroke: AMBER, 'stroke-width': 1.5, 'stroke-dasharray': '4 4'}),

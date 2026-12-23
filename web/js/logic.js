@@ -235,8 +235,10 @@ export const daysLeft = (ends, now = Date.now()) => Math.max(0, Math.ceil((Date.
 // --- Words.
 export const second = at => `${at.toFixed(1)} s`;
 const moments = at => at == null ? '' : `At ${second(at)}: `;
+// The name of a constellation as it is shown: Nightly-Dev. In requests and files it stays as it is.
+export const proper = id => id.split('-').map(cap).join('-');
 export const cap = s => s && s[0].toUpperCase() + s.slice(1);
-export const headline = n => n ? `Your call on ${n} thing${n === 1 ? '' : 's'}` : 'Clear skies';
+export const headline = n => n ? `Your call on ${n} thing${n === 1 ? '' : 's'}` : 'Skies are clear';
 export const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
 // The pull request behind a question about a merge: 0 for any other question.
 export const pull = a => Number(/^merge-([1-9]\d{0,8})$/.exec(a.id)?.[1] ?? 0);

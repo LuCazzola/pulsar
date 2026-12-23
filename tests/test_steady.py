@@ -71,7 +71,7 @@ class Runs(Steady):
         self.assertEqual(self.last().get("outcome"), "preflight-failed")
         self.assertIn("could not fetch", self.last()["summary"])
         self.look(force=True)
-        self.assertIn("nightly did not start", self.troubles())
+        self.assertIn("Nightly did not start", self.troubles())
 
     def test_a_file_with_a_wrong_form_is_a_reason_too(self):
         def broken(*_):

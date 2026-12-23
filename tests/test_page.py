@@ -229,7 +229,8 @@ class Logic(Case):
         self.assertEqual(self.run_js("return ['', 'Sun', 'Sat', 'Mon,Wed', 'Tue..Thu'].map(l.dayname)"), ["Every day", "Sundays", "Saturdays", "Mon, Wed", "Tue to Thu"])
 
     def test_words_for_counts_and_times(self):
-        self.assertEqual(self.run_js("return [0, 1, 4, 12].map(l.headline)"), ["Clear skies", "Your call on 1 thing", "Your call on 4 things", "Your call on 12 things"])
+        self.assertEqual(self.run_js("return ['nightly-dev', 'hotfix', 'a-b-c'].map(l.proper)"), ["Nightly-Dev", "Hotfix", "A-B-C"])
+        self.assertEqual(self.run_js("return [0, 1, 4, 12].map(l.headline)"), ["Skies are clear", "Your call on 1 thing", "Your call on 4 things", "Your call on 12 things"])
         self.assertEqual(self.run_js("const n = Date.parse('2027-01-10T12:00:00Z'); return ['2027-01-10T11:59:30Z', '2027-01-10T11:59:00Z', '2027-01-10T09:00:00Z', '2027-01-07T12:00:00Z', 'x'].map(t => l.ago(t, n))"),
                          ["just now", "1 minute ago", "3 hours ago", "3 days ago", "a long time ago"])
         self.assertEqual(self.run_js("const n = Date.now(), t = m => new Date(n - m * 6e4).toISOString(); return [t(19), t(21), ''].map(x => l.isOld(x, n))"), [False, True, True])
@@ -691,7 +692,7 @@ class Troubles(Case):
         self.assertTrue(page.js("!!document.querySelector('.note[role=alert]')"))
         github.change(troubles=[])
         page.wait("!document.body.innerText.includes('Something needs a look')")
-        page.says("Clear skies")
+        page.says("Skies are clear")
         page.says("You are done.")
 
     def test_a_computer_that_is_off_is_named(self):
@@ -913,7 +914,7 @@ class Asking(Case):
         for _ in range(2):
             page.says("#3 waits for your merge on GitHub.")
             page.says("You are done.")
-            page.says("Clear skies")
+            page.says("Skies are clear")
             page.press("Lock")
             self.unlock(page)
         page.press("ask me again")
@@ -1311,6 +1312,28 @@ class Steering(Case):
         self.assertEqual(page.js(look)[0], "false")
         self.assertNotEqual(page.js(look)[1], "rgb(255, 184, 77)")
 
+    def test_more_than_five_constellations_go_on_to_the_right(self):
+        crowd = [{**state()["constellations"][0], "id": f"sky-{n}", "running": None} for n in range(9)]
+        seen = "[...document.querySelectorAll('#trace text[font-weight]')].filter(t => { const b = t.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }).map(t => t.textContent)"
+        for many in (5, 6, 9):
+            page, _ = self.signed(GitHub(me__app=state(constellations=crowd[:many])))
+            with self.subTest(many):
+                self.assertEqual(sorted(page.js(seen)), [f"Sky-{n}" for n in range(5)])
+                self.assertEqual(page.js("(t => t.scrollWidth > t.clientWidth)(document.querySelector('#trace'))"), many > 5)
+                page.js("document.querySelector('#trace').scrollLeft = 9999")
+                self.assertIn(f"Sky-{many - 1}", page.js(seen))
+                self.assertLessEqual(page.js("document.documentElement.scrollWidth - innerWidth"), 0, "only the sky moves to the side")
+        page, _ = self.signed(GitHub(me__app=state(constellations=crowd)), width=1100)
+        self.assertEqual(sorted(page.js(seen)), [f"Sky-{n}" for n in range(9)], "a wide page has the room for all")
+        crowd = [dict(crowd[0], id=f"sky-{n}") for n in range(16)]
+        for width, bar in ((390, 0), (1100, 3)):  # a finger needs no bar, a mouse does
+            page, _ = self.signed(GitHub(me__app=state(constellations=crowd)), width=width)
+            self.assertEqual(page.js("(t => t.offsetHeight - t.clientHeight)(document.querySelector('#trace'))"), bar, width)
+        color = "getComputedStyle(document.querySelector('#trace'), '::-webkit-scrollbar-thumb').backgroundColor"
+        for y, shown in ((5, False), (250, True), (5, False)):
+            page.call("Input.dispatchMouseEvent", type="mouseMoved", x=300, y=y)
+            page.wait(f"({color} !== 'rgba(0, 0, 0, 0)') === {str(shown).lower()}")
+
     def test_a_star_of_the_sky_leads_to_its_constellation(self):
         page, _ = self.signed()
         page.js("document.querySelector('#trace g').focus()")
@@ -1663,7 +1686,7 @@ class Looks(Case):
     SCREENS = {
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
-        "restless": ("/?demo=quiet#stars", "Nightly-dev restless", ""), "edit": ("/?demo#stars", "Edit", ""), "several-edit": ("/?demo=several#stars/edit", None, ""), "long-edit": ("/?demo=long#stars/edit", None, ""), "change": ("/?demo#stars/edit", "Change Weekly-upkeep", ""), "remove": ("/?demo#stars/edit", "Remove Weekly-upkeep", ""), "make": ("/?demo#stars/new", None, "setTimeout(() => [...document.querySelectorAll('.make .pick button')].slice(0, 3).forEach(b => b.click()))"), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
+        "restless": ("/?demo=quiet#stars", "Nightly-Dev restless", ""), "edit": ("/?demo#stars", "Edit", ""), "several-edit": ("/?demo=several#stars/edit", None, ""), "long-edit": ("/?demo=long#stars/edit", None, ""), "change": ("/?demo#stars/edit", "Change Weekly-Upkeep", ""), "remove": ("/?demo#stars/edit", "Remove Weekly-Upkeep", ""), "make": ("/?demo#stars/new", None, "setTimeout(() => [...document.querySelectorAll('.make .pick button')].slice(0, 3).forEach(b => b.click()))"), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
         "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""),
         "report-closed": ("/?demo#report", None, ""), "report": ("/?demo#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"), "report-lost": ("/?demo=lost#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"),
         "report-ask": ("/?demo#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true); document.querySelectorAll('.res')[1].querySelector('button').click()"), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"),
@@ -1748,7 +1771,7 @@ class Looks(Case):
             page.key("Tab", 9)
             seen.append(page.js("(document.activeElement.getAttribute('aria-label') || (document.activeElement.querySelector('strong') ?? document.activeElement).textContent).trim()"))
             self.assertTrue(page.js("(s => s.outlineStyle !== 'none' || !!document.activeElement.closest('g'))(getComputedStyle(document.activeElement))"), seen[-1])
-        for name in ("Pause", "Nightly-dev, at work", "Now", "Work", "OK", "Not now", "Question 1 of 4"):
+        for name in ("Pause", "Nightly-Dev, at work", "Now", "Work", "OK", "Not now", "Question 1 of 4"):
             self.assertIn(name, seen)
         page.press("Question 2 of 4")
         page.says("May the app")
