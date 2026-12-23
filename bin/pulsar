@@ -916,15 +916,20 @@ def policy_of(checkout, config=None):
     return policy
 
 
-def gh_all(checkout, path):
-    """Every page of a list."""
+def each_page(ask, path, key=""):
+    """Every page of a list, which can lie under `key` of the answer. `ask` makes the call."""
     out, page = [], 1
     while True:
-        got = gh(checkout, f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}") or []
+        got = ask(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        got = (got.get(key) if key and got else got) or []
         out += got
         if len(got) < 100:
             return out
         page += 1
+
+
+def gh_all(checkout, path):
+    return each_page(lambda one: gh(checkout, one), path)
 
 
 def assigned(issue):
@@ -3688,13 +3693,20 @@ WORK_STATES = ["ready-for-agent", "in-progress", "in-review", "changes-requested
 AZIMUTH_DEFAULTS = {"ready-for-human": "needs-human"}
 
 
-def state_labels(checkout):
-    """Work state -> label string: azimuth's mapping when the repository has one."""
-    config_file = Path(checkout) / ".skills/azimuth/azimuth.toml"
-    if not config_file.exists():
+def labels_of(text):
+    """Work state -> label, from the text of azimuth.toml. The state's own name where a repository has no such file (None)."""
+    if text is None:
         return {state: state for state in WORK_STATES}
-    labels = tomllib.loads(config_file.read_text()).get("labels", {})
-    return {state: labels.get(state) or AZIMUTH_DEFAULTS.get(state, state) for state in WORK_STATES}
+    try:
+        named = tomllib.loads(text).get("labels", {})
+    except ValueError:
+        named = {}
+    return {state: named.get(state) or AZIMUTH_DEFAULTS.get(state, state) for state in WORK_STATES}
+
+
+def state_labels(checkout):
+    file = Path(checkout) / ".skills/azimuth/azimuth.toml"
+    return labels_of(file.read_text() if file.exists() else None)
 
 
 def pull_policy(checkout):
@@ -3769,17 +3781,6 @@ def checks_said(runs, statuses):
     if len(ended) < len(runs) or "pending" in others:
         return "pending"
     return "success" if "success" in ended + others else "none"
-
-
-def each_page(ask, path, key):
-    """Every page of an answer that holds its list under `key`. `ask` makes the call."""
-    out, page = [], 1
-    while True:
-        got = (ask(f"{path}?per_page=100&page={page}") or {}).get(key) or []
-        out += got
-        if len(got) < 100:
-            return out
-        page += 1
 
 
 def review_of(checkout, sha):

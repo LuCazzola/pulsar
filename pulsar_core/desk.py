@@ -175,13 +175,7 @@ class Hands:
         return core.github_call(f"/repos/{self.owner}/{self.name}{path}", self.token, method, data)
 
     def every(self, path):
-        out, page = [], 1
-        while True:
-            got = self.api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-            out += got
-            if len(got) < 100:
-                return out
-            page += 1
+        return core.each_page(self.api, path)
 
     def remote(self, folder, *args, spec, check=True):
         """`git fetch` or `git push` between GitHub and the runner's own `folder`."""
