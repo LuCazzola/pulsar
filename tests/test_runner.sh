@@ -410,10 +410,20 @@ sed -n '/run: |/,$p' "$ROOT/templates/github/workflows/pulsar-owner.yml" | tail 
 printf '#!/usr/bin/env bash\ncase "$*" in *contents*) cat "$TMP/owner.toml";; *statuses*) echo posted >> "$TMP/owner.out";; *commits*) if test -e "$TMP/owner.down"; then exit 1; fi; cat "$TMP/owner.commits";; esac\n' > "$TMP/bin/gh"
 printf 'owner\nowner\n' > "$TMP/owner.commits"
 printf '[identity]\ngithub_app = "pulsar-acme-demo"\n[review]\nscope = "agents"\n' > "$TMP/owner.toml"
-posts() { : > "$TMP/owner.out"; AUTHOR="$1" SENDER="$2" REPO=a/b SHA=x BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null; [ -s "$TMP/owner.out" ]; }
+id_of() { case "$1" in owner) echo 1;; alice) echo 2;; bob) echo "${BOB:-3}";; *) echo 9;; esac; }
+posts() { : > "$TMP/owner.out"; AUTHOR="$1" AUTHOR_ID="$(id_of "$1")" SENDER="$2" SENDER_ID="$(id_of "$2")" OWNER_ID=1 OWNER_TYPE="${KIND:-User}" NUMBER=4 REPO=a/b SHA=x BASE=main TMP="$TMP" bash "$TMP/owner.sh" >/dev/null; [ -s "$TMP/owner.out" ]; }
 ok "the owner's pull request gets the status" 'posts owner owner'
 ok "the agents' app gets none, by author or by sender" '! posts "pulsar-acme-demo[bot]" "pulsar-acme-demo[bot]" && ! posts owner "pulsar-acme-demo[bot]"'
-ok "another bot is not the agents'" 'posts "dependabot[bot]" "dependabot[bot]"'
+ok "a stranger with push access gets none, by author or by sender, and neither does another bot" '! posts mallory mallory && ! posts owner mallory && ! posts "dependabot[bot]" "dependabot[bot]"'
+printf '[trust]\npeople = ["Alice"]\ncontrol = ["bob:3"]\n' > "$TMP/owner.toml"
+ok "the people in [trust] get it, one with an id for that account alone" 'posts alice owner && posts bob bob && ! BOB=4 posts bob bob'
+ok "an organization is no person" '! KIND=Organization posts owner owner'
+for text in "[review]\nscope = 'all'" "[review]\nscope=\"all\"" "[review" "[trust]\npeople = 3"; do printf "$text\n" > "$TMP/owner.toml"
+  ok "no status with the config: $text" '! posts owner owner'; done
+printf "[identity]\ngithub_app = 'pulsar-acme-demo'\n[trust]\npeople = ['pulsar-acme-demo[bot]']\n" > "$TMP/owner.toml"
+ok "the app in single quotes is the app" '! posts "pulsar-acme-demo[bot]" "pulsar-acme-demo[bot]"'
+mv "$TMP/owner.toml" "$TMP/owner.toml.away"; ok "without the config, no status" '! posts owner owner'; mv "$TMP/owner.toml.away" "$TMP/owner.toml"
+ok "the job runs for no fork and no branch of the agents" 'grep -q "^    if: .*!startsWith(github.head_ref, .agents/pulsar/.) && !startsWith(github.head_ref, .claude/.) && github.event.pull_request.head.repo.full_name == github.repository }}$" "$ROOT/templates/github/workflows/pulsar-owner.yml"'
 printf 'owner\npulsar-acme-demo[bot]\n' > "$TMP/owner.commits"
 ok "a later push of the owner does not pass the bot's commits" '! posts owner owner'
 printf 'owner\n' > "$TMP/owner.commits"; touch "$TMP/owner.down"

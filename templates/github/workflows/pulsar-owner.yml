@@ -1,4 +1,5 @@
-# pulsar: posts the status `pulsar/review` on the owner's pull requests, so they merge without the reviewer.
+# pulsar: posts the status `pulsar/review` on the pull requests of the owner and of the people in `[trust]`,
+# so they merge without the reviewer. Anybody else's waits for `pulsar approve`.
 # No status for a collection branch, for the agents' branches and app, or with `[review] scope = "all"`.
 # `pull_request_target` runs this file from the base branch: a pull request cannot change its judge.
 name: pulsar owner
@@ -22,24 +23,37 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
           BASE: ${{ github.event.repository.default_branch }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           SENDER: ${{ github.event.sender.login }}
+          SENDER_ID: ${{ github.event.sender.id }}
+          OWNER_ID: ${{ github.event.repository.owner.id }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
           NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          config="$(gh api "repos/$REPO/contents/.skills/pulsar/config.toml?ref=$BASE" -H "Accept: application/vnd.github.raw" || true)"
-          if printf '%s\n' "$config" | grep -Eq '^[[:space:]]*scope[[:space:]]*=[[:space:]]*"all"'; then
-            echo "[review] scope is \"all\": the reviewer decides this pull request."
-            exit 0
-          fi
-          app="$(printf '%s\n' "$config" | sed -n 's/^[[:space:]]*github_app[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-          if [ -n "$app" ]; then
-            # Fails closed: without the list of commits, no status.
-            logins="$(gh api "repos/$REPO/pulls/$NUMBER/commits?per_page=100" --paginate --jq '.[] | .author.login, .committer.login')" \
-              || { echo "The commits of this pull request could not be read: no status. Run the job again."; exit 1; }
-          fi
-          if [ -n "$app" ] && { [ "$AUTHOR" = "$app[bot]" ] || [ "$SENDER" = "$app[bot]" ] \
-            || printf '%s\n' "$logins" | grep -Fqx "$app[bot]"; }; then
-            echo "The agents' app ($app[bot]) opened or changed this pull request, so it gets no status as the owner's."
-            exit 0
-          fi
+          # Fails closed: without the config or the list of commits, no status.
+          config="$(gh api "repos/$REPO/contents/.skills/pulsar/config.toml?ref=$BASE" -H "Accept: application/vnd.github.raw")" \
+            || { echo "config.toml could not be read: no status. Run the job again."; exit 1; }
+          logins="$(gh api "repos/$REPO/pulls/$NUMBER/commits?per_page=100" --paginate --jq '.[] | .author.login, .committer.login')" \
+            || { echo "The commits of this pull request could not be read: no status. Run the job again."; exit 1; }
+          CONFIG="$config" LOGINS="$logins" python3 - <<'PY' || exit 0
+          import os, sys, tomllib
+          env = os.environ
+          try:
+              config = tomllib.loads(env["CONFIG"])
+              trust, review = config.get("trust", {}), config.get("review", {})
+              named = [str(e).lower().partition(":") for key in ("people", "control") for e in trust.get(key, [])]
+              app = config.get("identity", {}).get("github_app", "")
+          except (ValueError, AttributeError, TypeError) as error:
+              sys.exit(f"config.toml is not valid, so there is no status: {error}")
+          def trusted(login, number):
+              return env["OWNER_TYPE"] == "User" and number == env["OWNER_ID"] or any(login.lower() == n and i in ("", number) for n, _, i in named)
+          if review.get("scope", "agents") != "agents":
+              sys.exit("[review] scope is not \"agents\": the reviewer decides this pull request.")
+          if app and f"{app}[bot]" in [env["AUTHOR"], env["SENDER"], *env["LOGINS"].split()]:
+              sys.exit(f"The agents' app ({app}[bot]) opened or changed this pull request, so it gets no status as the owner's.")
+          for login, number in ((env["AUTHOR"], env["AUTHOR_ID"]), (env["SENDER"], env["SENDER_ID"])):
+              if not trusted(login, number):
+                  sys.exit(f"{login} is neither the owner nor named in [trust]: no status. The owner passes it with `pulsar approve {env['NUMBER']}`.")
+          PY
           gh api "repos/$REPO/statuses/$SHA" -f state=success -f context=pulsar/review \
             -f description="The owner's pull request: pulsar does not review it"
