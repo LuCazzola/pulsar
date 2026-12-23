@@ -25,7 +25,7 @@ Take each one of yours whose head commit has no `pulsar/review` status, oldest f
    - One that still runs: do steps 2 to 4 first, then ask again every 5 minutes. Stop at `[ci] wait_minutes` after the last push (45 when not set), or at the end of your own time. Then decide nothing. Comment once for each head commit: `CI still running after <n> minutes; the next review session takes this pull request. [ci] wait_minutes is <its value>.` Say the same in your summary.
    - No check run at all, with `runs_checks = true`: decide nothing, and say so in your summary.
 
-Then decide, from the checkout of the commit you read, with your text in a file:
+Then decide, from the checkout of the commit you read, with your text in a file. The decision is a command of its own, typed after you read what the checks said. A script cannot decide:
 
 - **Approve.** `pulsar verdict <n> --approve --text <file>`. The text says what you checked. The runner merges it, or says that it waits for the owner.
 - **Send back.** `pulsar verdict <n> --send-back --text <file>`. The text is the numbered list of required changes, with the evidence for each.

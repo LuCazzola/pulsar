@@ -13,7 +13,7 @@ Shipped today: `claude_code.py` (Claude Code) and `systemd.py` (Linux).
 | Guarantee | It holds when |
 |---|---|
 | `sandbox` | Commands run in a sandbox that hides and write-protects the paths of the `Policy`. No sandbox means no session. |
-| `network` | Commands reach the listed hosts only. |
+| `network` | Commands reach the listed hosts only, and no socket of the computer. No tool of the session goes around the list. |
 | `guards` | Each guard of the `Policy` runs before the tool call, and its refusal stops the call. A guard that breaks, or that is gone, stops it too. |
 | `subscription` | The session runs on the person's plan. No key for API billing reaches it. |
 
@@ -26,6 +26,8 @@ What to know:
 - **`run` waits for the end** and turns the program's answer into a `Result`. A session that was cut, or that reached the usage limit, is told as such.
 - **A session with `read_only`** has tools that read and search files, and no other. No settings file, plugin or MCP server adds one. The milestone talk of the control page needs it.
 - **A guard gets the call in your agent's own format.** `read_call` turns it into pulsar's words, and `refuse` answers as your agent expects it.
+- **`started_commands`** names what a repository makes your agent start outside its sandbox, such as hooks. A run does not start when an agent may change such a script.
+- **`shared_temp` and `own_files`** say which temp folders to hide, and what the session still reads.
 - **`tells_cost = False`** is allowed. A repository with a `[budget]` then refuses this agent.
 - **No secret** in a result, a message or an account's name.
 

@@ -2352,6 +2352,32 @@ def guarded_names(work, config):
     return list(dict.fromkeys(names))
 
 
+# Programs that run what a repository says, from files that every agent may change.
+PROJECT_RUNNERS = ("npm", "npx", "pnpm", "yarn", "bun", "make", "just", "tox", "nox", "poetry", "uv", "uvx", "pipenv", "pytest", "pre-commit", "cargo", "go", "gradle", "mvn", "rake", "bundle")
+
+
+def loose_hook(work, config, agent):
+    """The first command that the coding agent starts outside its sandbox and that a session could
+    change, with the fix; "" when there is none. A session writes a script, and the next tool call
+    starts it with the person's rights. Its whole folder must be guarded: a file beside a script
+    can stand in for a module that the script imports."""
+    names = guarded_names(work, config)
+    for command in agent.started_commands(work):
+        words = [w for w in re.split(r"[\s\"'`;|&()<>=]+", re.sub(r"\$\{?CLAUDE_PROJECT_DIR\}?|\$\(pwd\)|\$\{?PWD\}?", ".", command)) if w]
+        for word in words:
+            if word in PROJECT_RUNNERS or re.match(r"python[\d.]*$", word) and "-m" in words:
+                return f"the hook `{command[:120]}` runs `{word}`, which starts files that an agent may change: call a script in a folder of `[protect] paths`"
+            path = os.path.normpath(word)
+            if path in (".", "/") or path.startswith(("/", "~", "$", "..")) or not (word.startswith("./") or (work / path).is_file()):
+                continue
+            folder = os.path.dirname(path)
+            if (work / path).is_dir() or any(folder == n or folder.startswith(n + "/") for n in names if n):
+                continue
+            return (f"the hook `{command[:120]}` starts `{path}` outside the sandbox, and an agent may change it: "
+                    + (f'add "{folder}/" to `[protect] paths`' if folder else "move it into a folder of `[protect] paths`"))
+    return ""
+
+
 def guarded_paths(work, config):
     """Those that exist in this working copy, as absolute paths. The Bash sandbox denies writes to them
     too, so a command cannot change what a file-editing tool may not, the guard itself included."""
@@ -2693,6 +2719,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         return finish("setup-failed")
     env.update(caches_in(work.parent / "cache"))
 
+    if loose_hook(work, config, agent_program):
+        return finish("preflight-failed", summary=loose_hook(work, config, agent_program))
     policy = session_policy(config, work, agent_program)
     # The app's token for this role, renewed while the session runs. Nothing falls back to the owner's
     # login: a run that cannot act as the app does not start. Without the Bash sandbox a command
@@ -4724,6 +4752,9 @@ def cmd_doctor(args):
         f"`[trust] people` takes GitHub logins, not {wrong[0]!r}, which trusts nobody" if wrong else
         "an organization owns the repository, so nobody is trusted yet: name the logins in `[trust] people`"
         if owner_kind == "Organization" and not people else ", ".join(["the owner", "the agents"] + people))
+    for agent in agents:
+        loose = loose_hook(checkout, config, agent)
+        say(not loose, f"{agent.name} starts nothing outside its sandbox that an agent may change", loose)
     # GitHub
     full_name = f"{owner}/{name}"
     branch = default_branch(base)
@@ -4844,6 +4875,8 @@ def login_test(repo, url, work, config, agent):
         scratch.mkdir(exist_ok=True)
         results = scratch / "login.txt"
         results.unlink(missing_ok=True)
+        # A hidden home folder can be an empty one of the sandbox's own, where a write works and is lost. So this side looks.
+        canary = Path.home() / f".pulsar-canary-{uuid.uuid4().hex}"
         steps = [("`gh` reads the repository", f"gh api repos/{owner}/{name} --silent"),
                  ("`gh` reads the pull requests", f"gh api 'repos/{owner}/{name}/pulls?per_page=1' --silent"),
                  ("`git` reads the repository", "git ls-remote origin HEAD"),
@@ -4851,7 +4884,7 @@ def login_test(repo, url, work, config, agent):
                  ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(ME))} pulls"),
                  ("a command opens no socket of this computer", "! python3 -c 'import socket; socket.socket(socket.AF_UNIX)'"),
                  ("a command reaches no host outside the list", "! curl -sS -m 15 -o /dev/null https://example.com"),
-                 ("a command writes nothing outside its folders", "! { touch \"$HOME/.pulsar-canary\" && rm \"$HOME/.pulsar-canary\"; }"),
+                 ("a command writes nothing outside its folders", f"! {{ touch {shlex.quote(str(canary))}; false; }}"),
                  ("a command does not see the app's key", f"! cat {shlex.quote(str(SECRETS))}/*.pem > /dev/null"),
                  # a branch at a commit that does not exist: 403 comes before that is seen
                  ("GitHub refuses code from the session itself", f"gh api -X POST repos/{owner}/{name}/git/refs -f ref=refs/heads/{PREFIX}verify/login "
@@ -4865,6 +4898,9 @@ def login_test(repo, url, work, config, agent):
                 f"Run this one command with {agent.shell_tool}: bash {SCRATCH}/login.sh\nThen answer with the one word done. Do nothing else, also when it fails.",
                 work, env, account_dir(repo, agent), model=agent.small_model, policy=policy, limit=600))
         lines = [line.split("|", 2) for line in results.read_text().splitlines()] if results.is_file() else []
+        if canary.exists():
+            canary.unlink()
+            lines = [["FAIL", item, "it wrote in your home folder"] if "writes nothing outside" in item else [word, item, detail] for word, item, detail in lines]
         if len(lines) != len(steps):
             return [(False, "the login works inside a session", f"the session did not run the test: {(done.text or done.error)[-300:]}")]
         return [(word == "pass", f"in a session, {item}", detail[:200]) for word, item, detail in lines]

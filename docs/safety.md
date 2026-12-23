@@ -7,10 +7,12 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | Lock | It stops |
 |---|---|
 | The agents' GitHub App | Any write of code by a session. Each session gets a token for this repo and its role, which ends with the session. It reads code, and writes issues and comments. GitHub refuses the rest. |
-| The runner | A push outside the agent's own work branches, a push with a protected file, a merge of a commit that the reviewer did not approve, and every merge into your default branch. |
+| The runner | A push outside the agent's own work branches, a push with a protected file, a merge of a commit that the reviewer did not approve, a decision that the reviewer did not type itself, and every merge into your default branch. |
 | A fresh clone for each run | Agents that touch your own checkout. |
-| The Bash sandbox | Shell writes outside the working copy, and network beyond `allowed_domains`. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own. |
-| Permission rules | The same secrets, for the coding agent's own file tools, which run outside the Bash sandbox. |
+| The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
+| The setup sandbox | What `[environment] setup` installs: it writes in the working copy and its cache only, and sees no key and no login. It has the whole network. |
+| A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. |
+| Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
 | Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
 
@@ -28,7 +30,14 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 - An issue assigned to a person is left to that person.
 - GitHub lets the agents' login change your comments, and still names you as the author. So pulsar asks who changed a comment last. One that somebody else changed answers nothing.
 
+- An issue that a stranger changed after you wrote it counts as the stranger's.
+- The runs of the CI are shown without their titles, because a fork chooses those.
+
 ## What this does not cover
+
+- **Folders outside your home folder**, such as `/mnt` and `/var/log`, are readable when your user can read them. Add them to `[sandbox] deny_read`.
+- **`setup_sandbox = false`** gives the setup, and each package it installs, your whole computer.
+- **A hook script that starts another file.** Pulsar checks the script that a hook names, and its folder. It does not follow what the script starts.
 
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.

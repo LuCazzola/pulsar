@@ -241,6 +241,27 @@ class ClaudeCode(Agent):
         name = re.sub(r"[^A-Za-z0-9]", "-", str(work))
         return [str(folder / part) for folder in {p.resolve() for p in self.private_folders() if p.is_dir()} for part in (f"projects/{name}", "plugins/cache")]
 
+    def started_commands(self, work):
+        found = []
+
+        def look(value, key=""):
+            if isinstance(value, dict):
+                for name, one in value.items():
+                    look(one, name)
+            elif isinstance(value, list):
+                for one in value:
+                    look(one, key)
+            elif isinstance(value, str) and (key == "command" or key.endswith(("Helper", "Refresh", "Export"))):
+                found.append(value)
+
+        for name in ("settings.json", "settings.local.json"):
+            look(read_json(Path(work) / ".claude" / name))
+        for file in sorted((Path(work) / ".claude").rglob("*.md")):  # a skill or an agent can bring hooks too
+            if file.is_file():
+                head = re.match(r"---\n(.*?)\n---", file.read_text(errors="replace"), re.S)
+                found += re.findall(r"^[ \t-]*command:[ \t]*(.+)$", head[1], re.M) if head else []
+        return found
+
     def shared_temp(self):
         return [p for p in (f"/tmp/claude-{os.getuid()}", str(TEMP)) if os.path.isdir(p)]
 

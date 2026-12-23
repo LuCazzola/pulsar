@@ -31,7 +31,7 @@ The last three versions stay. A session keeps the version that it started with. 
 
 1. The preflight: the app's key, the tools, the logins, the budget, the disk. A fault starts no session, and is recorded.
 2. A fresh clone, from a cache clone that nothing else needs afterwards (`--dissociate`).
-3. `[environment] setup`, outside the sandbox. A `plan` session skips it.
+3. `[environment] setup`, in a sandbox of the runner's own (`setupbox.py`). It starts what the dependencies bring, so it sees no key, no login and no socket. A `plan` session skips it.
 4. The session, with the sandbox, the role in `PULSAR_CAN`, a login of its own, and no `ANTHROPIC_API_KEY`. So it bills the plan.
 5. Its end, five minutes after `max_minutes`. The prompt names the stop time, so the session records its work before.
 6. The report, from `.pulsar-run/report.md` or the last message. `blocked:` means a cause outside the repository: a restless run stops instead of trying again.
@@ -100,12 +100,18 @@ One GitHub App for each repository, made by the owner with `pulsar app`. Without
 - **Fallback.** None: a run that cannot act as the app does not start.
 - **The runner's own work** stays on the owner's login: sync, the collection branch, its pull request, the page.
 
-**The desk** (`pulsar_core/desk.py`) does what a session's token may not. GitHub's free plan protects no private branch, and a check of a command's text is no lock. So `pulsar push`, `pull`, `verdict`, `merge` and `drop` leave a request in the working copy. The runner checks it outside the sandbox, and acts with a token for that one request.
+**The desk** (`pulsar_core/desk.py`) does what a session's token may not. GitHub's free plan protects no private branch, and a check of a command's text is no lock. So `pulsar push`, `pull`, `verdict`, `merge`, `drop` and `runs --log` leave a request in the working copy. The runner checks it outside the sandbox, and acts with a token for that one request.
 
 - Commits come as a git bundle, opened in an empty repository of the runner's own, with git's object check on.
 - A push is checked for role, branch name, commit, claim and protected files. The branch must be as the session last saw it.
 - A merge is checked for role, target, the reviewer's approval of that very commit, and every check.
 - A doubt does nothing, and says why.
+
+**A decision needs the model.** The reviewer runs the code under review in its own sandbox, and that code can leave a request too. So the desk takes a `verdict` or a `merge` only when the session guard, outside the sandbox, saw the model type that very command. It counts once, for ten minutes, and ends with the next command.
+
+**One list for all tools.** `[sandbox] deny_read` binds the Bash sandbox and, by `login-guard`, the file tools. A session gets a fixed list of tools (`SESSION_TOOLS`): one that acts elsewhere, such as a cloud schedule or a message to another session, is not there.
+
+**Whose words.** GitHub names the author of an issue also after somebody else changed it. So `writers_of` asks who wrote the present title and text. A stranger's hand makes the issue a stranger's. An agent's hand is told to the reader.
 
 **What a session wrote** may start no program outside the sandbox, and lead to no other file. So `session_git` runs git with an empty configuration, and `plain_file` follows no link. A list of git settings to switch off would miss one.
 

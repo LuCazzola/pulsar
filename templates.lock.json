@@ -1262,7 +1262,7 @@
  "0.3.16": {
   "files": {
    "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
+   "pulsar/PROTOCOL.md": "d82b000883de7e08",
    "pulsar/RECORD.md": "e244d58d63c84a81",
    "pulsar/RULES.md": "268c8883c7b28b95",
    "pulsar/SHOW.md": "a754c5bed7e98eb0",
@@ -1270,8 +1270,8 @@
    "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
    "pulsar/agents/gardener.md": "df413416ccc64366",
    "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "51042f896eb550be",
+   "pulsar/agents/reviewer.md": "7b11ccc5affeffbc",
+   "pulsar/config.toml": "0997185eb89d0f32",
    "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
    "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
    "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",

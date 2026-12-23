@@ -27,17 +27,22 @@ setup = ""
 # command, a dataset the setup links, a tool it installs. Without it those sessions see a
 # bare clone.
 setup_roles = ["code", "review"]
+# The setup runs in a sandbox of its own: it writes in the working copy and in its package cache, and
+# sees no login and no key. `setup_writes` opens more folders, such as ["~/.cache/ms-playwright"].
+# `setup_sandbox = false` gives it your whole computer: only for a setup that needs Docker or the like.
+setup_writes = []
+setup_sandbox = true
 
 [sandbox]
-# Bash commands run in Claude Code's sandbox: writes stay in the working copy,
-# network is limited to allowed_domains.
+# Bash commands run in Claude Code's sandbox: writes stay in the working copy, and they reach the
+# hosts of allowed_domains only. A session has no web tool.
 bash_sandbox = true
 allowed_domains = ["github.com", "api.github.com"]
-# Optional filesystem limits, in Claude Code's sandbox path syntax. Typical for a public
-# repository: hide the home folder. The package caches of uv, pip, poetry, npm, pnpm, yarn, Go
+# What no command and no file tool of a session reads, and what is opened again inside it. Keep the
+# home folder hidden. The package caches of uv, pip, poetry, npm, pnpm, yarn, Go
 # and Cargo need nothing here: each session has its own, and never writes in yours.
-deny_read = []     # such as ["~"]
-allow_read = []    # such as ["~/.gitconfig"]
+deny_read = ["~"]
+allow_read = ["~/.gitconfig"]
 allow_write = []
 # Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
 # other projects run what is in it. Point such a tool at a folder in the working copy.

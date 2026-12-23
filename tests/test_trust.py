@@ -735,6 +735,30 @@ class Reach(Fake):
         self.assertLessEqual({".claude", "sub/.claude", ".skills/pulsar/hooks"}, kept)
         self.assertNotIn("conftest.py", kept, "git must be able to check out another one; the desk refuses its change")
 
+    def test_no_hook_starts_what_an_agent_may_change(self):
+        (self.work / ".claude").mkdir(exist_ok=True)
+        for name in ("tools/fmt.sh", "safe/fmt.sh", "top.sh", ".skills/pulsar/hooks/guard.py"):
+            (self.work / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.work / name).write_text('PROTECTED = (".skills/pulsar/hooks/", ".claude/")\n')
+        git(self.work, "add", "-A")
+        config, agent = {"protect": {"paths": ["safe/"]}}, self.pulsar.agent_of()
+
+        def loose(command, file=".claude/settings.json"):
+            hooks = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}
+            (self.work / file).parent.mkdir(parents=True, exist_ok=True)
+            (self.work / file).write_text(json.dumps(hooks) if file.endswith("json") else f"---\nname: x\nhooks:\n  Stop:\n    - hooks:\n        - command: {command}\n---\nx")
+            said = self.pulsar.loose_hook(self.work, config, agent)
+            (self.work / file).unlink()
+            return said
+        for command in ('"$CLAUDE_PROJECT_DIR/tools/fmt.sh"', "bash tools/fmt.sh", "bash ${CLAUDE_PROJECT_DIR}/tools/not-there.sh", "./top.sh", "bash safe/../tools/fmt.sh", "uv run fmt", "npm run lint", "python3 -m tools"):
+            self.assertIn("the hook", loose(command), command)
+            self.assertIn("the hook", loose(command, ".claude/skills/x/SKILL.md"), command)
+        self.assertIn('add "tools/"', loose("tools/fmt.sh"))
+        template = json.loads((ROOT / "templates/claude/settings.json").read_text())["hooks"]
+        for command in ("bash safe/fmt.sh", 'python3 "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"', "echo done", "/usr/bin/notify-send done",
+                        *(h["command"] for group in template.values() for one in group for h in one["hooks"])):
+            self.assertEqual(loose(command), "", command)
+
     def test_no_secret_of_the_persons_terminal_goes_along(self):
         given = {"HF_TOKEN": "x", "AWS_PROFILE": "x", "OPENAI_API_KEY": "x", "DB_PASSWORD": "x", "SSH_AUTH_SOCK": "x", "DOCKER_HOST": "x", "LANG": "C.UTF-8", "MONKEY": "ok", "KEYBOARD": "ok"}
         with mock.patch.dict(os.environ, given):

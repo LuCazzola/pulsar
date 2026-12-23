@@ -8,7 +8,7 @@ from pathlib import Path
 # coding agent holds by software, on every session, with no way for the model to leave them.
 GUARANTEES = {
     "sandbox": "commands run in a sandbox that hides and write-protects the paths it is given",
-    "network": "commands reach only the listed hosts",
+    "network": "commands reach only the listed hosts, and no tool of a session goes around the list",
     "guards": "pulsar's guards see each tool call before it runs, and can refuse it",
     "subscription": "sessions run on the person's subscription, never on API billing",
 }
@@ -155,6 +155,10 @@ class Agent:
 
     def own_files(self, work):
         """The folders where it keeps what a session in `work` reads again, such as a long result."""
+        return []
+
+    def started_commands(self, work):
+        """The shell commands that the repository in `work` makes this agent start outside its sandbox, such as hooks."""
         return []
 
     def shared_temp(self):
