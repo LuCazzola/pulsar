@@ -16,7 +16,6 @@ button{font-weight:600;padding:0 16px;cursor:pointer}
 button.go{background:var(--blue);border-color:var(--blue);color:#fff}
 button.hot{background:var(--amber);border-color:var(--amber)}
 input,select{padding:0 10px}
-input[type=checkbox]{width:22px;height:22px;min-height:0;flex:none;margin:0;accent-color:var(--blue)}
 textarea{width:100%;padding:12px;font-weight:400;resize:vertical}
 ::placeholder{color:var(--dim);opacity:1}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
@@ -158,9 +157,8 @@ summary+.row{border-top:0!important}
 
 .sign{max-width:460px;margin:auto;padding-top:26px;display:grid;gap:26px}
 .sign section{display:grid;gap:10px;justify-items:start}
-.sign input:not([type=checkbox]){width:100%}
+.sign input{width:100%}
 .sign form{width:100%;display:grid;gap:10px;justify-items:start}
-.sign label{display:flex;gap:10px;align-items:center}
 .bad{color:#a3231c;font-weight:600}
 
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(92vw,460px);z-index:3}
