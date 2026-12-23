@@ -1276,7 +1276,7 @@
    "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
    "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
    "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
+   "pulsar/hooks/guard.py": "e5fe48f197998e65",
    "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
    "pulsar/methods/lion.md": "c0c84e27c16150b7",
    "CLAUDE.section.md": "2463a1683357dae1"

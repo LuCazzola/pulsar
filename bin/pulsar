@@ -752,6 +752,26 @@ def github_call(path, token, method="GET", data=None):
         raise AppError(f"GitHub could not be reached: {getattr(error, 'reason', error)}") from None
 
 
+def github_file(path, token, most):
+    """The end of a text that GitHub keeps on another host. The token stays with GitHub."""
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_):
+            return None
+    request = urllib.request.Request(GITHUB_API + path, headers={"Authorization": f"Bearer {token}", "User-Agent": "pulsar"})
+    try:
+        try:
+            answer = urllib.request.build_opener(Stay).open(request, timeout=30)
+        except urllib.error.HTTPError as error:
+            to = error.headers.get("Location", "")
+            if error.code not in (301, 302, 303, 307, 308) or not to.startswith("https://") and not GITHUB_API.startswith("http://127.0.0.1"):
+                raise AppError(f"GitHub answered {error.code} to GET {path}") from None
+            answer = urllib.request.urlopen(urllib.request.Request(to, headers={"User-Agent": "pulsar"}), timeout=60)
+        with answer:
+            return answer.read(most).decode(errors="replace")
+    except (urllib.error.URLError, OSError) as error:
+        raise AppError(f"GitHub could not be reached: {getattr(error, 'reason', error)}") from None
+
+
 def app_token(repo, url, role):
     """A token for one session of `role`, or for one act of the runner: this repository only."""
     owner, name = github_name(url)
@@ -974,6 +994,44 @@ def gh_all(checkout, path):
 
 
 EDITORS = "query($ids: [ID!]!) {nodes(ids: $ids) {... on IssueComment {id lastEditedAt editor {login}}}}"
+WRITERS = ("query($ids: [ID!]!) {nodes(ids: $ids) {... on Issue {id lastEditedAt editor {login __typename} "
+           "timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {nodes {... on RenamedTitleEvent {actor {login __typename}}}}} "
+           "... on PullRequest {id lastEditedAt editor {login __typename} "
+           "timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {nodes {... on RenamedTitleEvent {actor {login __typename}}}}}}}")
+
+
+def writers_of(ask, issues):
+    """{number: [who wrote the present title and text besides its author]}, as `user` objects without an id.
+    GitHub goes on to name the author of an issue after somebody else changed it."""
+    found, asked = {}, list(issues)
+    for part in (asked[i:i + 50] for i in range(0, len(asked), 50)):
+        said = ask("graphql", "POST", {"query": WRITERS, "variables": {"ids": [i["node_id"] for i in part]}})
+        about = {n["id"]: n for n in ((said or {}).get("data") or {}).get("nodes") or [] if n}
+        for issue in part:
+            one = about.get(issue["node_id"])
+            if one is None:
+                raise RuntimeError(f"GitHub did not say who wrote #{issue['number']}")
+            titles = [t.get("actor") for t in (one.get("timelineItems") or {}).get("nodes") or [] if t]
+            hands = [h or {"login": "somebody"} for h in ([one.get("editor")] if one.get("lastEditedAt") else []) + titles]
+            author = (issue.get("user") or {}).get("login", "").removesuffix("[bot]").lower()
+            found[issue["number"]] = [{"login": h["login"] + ("[bot]" if h.get("__typename") == "Bot" else ""), "type": h.get("__typename", "")}
+                                      for h in hands if h["login"].lower() != author]
+    return found
+
+
+def writer_standing(user, policy):
+    """`standing` of a writer whom GitHub names by login alone."""
+    owner = policy.get("owner") or {}
+    if user.get("type") == "User" and owner.get("type") == "User" and user["login"].lower() == str(owner.get("login", "")).lower():
+        return "owner"
+    return standing(user, policy)
+
+
+def changed_by(ask, issue, policy):
+    """(a stranger who wrote in this issue, whether the agents did): the login or "", and True or False."""
+    hands = writers_of(ask, [issue]).get(issue["number"], [])
+    stranger = next((h["login"] for h in hands if not writer_standing(h, policy)), "")
+    return stranger, any(writer_standing(h, policy) == "agents" for h in hands)
 
 
 def comments_of(checkout, number):
@@ -981,14 +1039,14 @@ def comments_of(checkout, number):
     session's login can change the comment of a person, and GitHub goes on to name that person. A
     comment that somebody else changed is nobody's: its text is left out and answers nothing."""
     found = gh_all(checkout, f"repos/{{owner}}/{{repo}}/issues/{number}/comments")
-    changed = [c for c in found if (c.get("updated_at") or c.get("created_at")) != c.get("created_at") and (c.get("user") or {}).get("type") == "User"]
+    changed = [c for c in found if (c.get("updated_at") or c.get("created_at")) != c.get("created_at") and (c.get("user") or {}).get("type") in ("User", "Bot")]
     for part in (changed[i:i + 100] for i in range(0, len(changed), 100)):
         said = gh(checkout, "graphql", "POST", {"query": EDITORS, "variables": {"ids": [c["node_id"] for c in part]}})
         about = {n["id"]: n for n in ((said or {}).get("data") or {}).get("nodes") or [] if n}
         for comment in part:
             one, author = about.get(comment["node_id"]), comment["user"]["login"]
             editor = ((one or {}).get("editor") or {}).get("login") or "somebody"
-            if not one or one.get("lastEditedAt") and editor.lower() != author.lower():
+            if not one or one.get("lastEditedAt") and editor.lower().removesuffix("[bot]") != author.lower().removesuffix("[bot]"):
                 comment["user"] = {"login": f"{editor}, who changed a comment of {author}"}
     return found
 
@@ -1039,11 +1097,16 @@ def issue_text(checkout, number, policy):
     base = "repos/{owner}/{repo}"
     issue = gh(checkout, f"{base}/issues/{number}")
     who, login = standing(issue.get("user"), policy), (issue.get("user") or {}).get("login", "nobody")
+    stranger, agents = changed_by(lambda *a: gh(checkout, *a), issue, policy) if who else ("", False)
+    if stranger:
+        who, login = "", f"{stranger}, who changed an issue of {login}"
     labels = ", ".join(label["name"] for label in issue.get("labels", [])) or "none"
     lines = [f"#{number} {issue.get('title', '')}" if who else f"#{number} (title left out)",
              f"opened by {login} ({who or 'NOT TRUSTED'}), {issue.get('state')}, labels: {labels}, "
              f"milestone: {(issue.get('milestone') or {}).get('title', 'none')}"]
     if who:
+        if agents and who != "agents":
+            lines.append("NOTE: an agent changed the title or the text after its author wrote it. It is a proposal of the agents, not an order of the author")
         lines += ["", (issue.get("body") or "").strip() or "(no text)"]
     else:
         lines += ["", "Its author is not trusted: its text is left out, and it is no work for an agent. Leave it to the human."]
@@ -1096,6 +1159,10 @@ def cmd_issues(args):
     try:
         policy = policy_of(here)
         issues = [i for i in gh_all(here, "repos/{owner}/{repo}/issues?state=open") if "pull_request" not in i]
+        hands = writers_of(lambda *a: gh(here, *a), [i for i in issues if may(i.get("user"), policy, "queue")])
+        for issue in issues:  # one that a stranger changed is a stranger's
+            if any(not writer_standing(h, policy) for h in hands.get(issue["number"], [])):
+                issue["user"] = None
     except GH_FAULTS as error:
         die(f"could not read the issues and their authors: {first_line(error)}")
     def place(issue):  # equal ranks take turns by the number of the issue
@@ -1136,6 +1203,30 @@ def cmd_pulls(args):
                   f"{listed['head']['ref']} into {listed['base']['ref']}: {listed['title']}")
     except GH_FAULTS as error:
         die(f"could not read the pull requests and their authors: {first_line(error)}")
+
+
+def own_run(run):
+    """Whether a run of the CI is of this repository's own code. A fork can call its branch `main` too."""
+    here, there = (run.get("repository") or {}).get("id"), (run.get("head_repository") or {}).get("id")
+    return bool(here) and here == there
+
+
+def cmd_runs(args):
+    """The CI for an agent: its state, and the end of what failed. No title, because anybody can write one."""
+    from pulsar_core import desk
+    if args.log:
+        return print(desk.send("log", run=args.log))
+    where = f"&branch={urllib.parse.quote(args.branch, safe='')}" if args.branch else ""
+    try:
+        runs = (gh(Path.cwd(), f"repos/{{owner}}/{{repo}}/actions/runs?per_page=50{where}") or {}).get("workflow_runs", [])
+    except GH_FAULTS as error:
+        die(f"could not read the runs of the CI: {first_line(error)}")
+    own = [r for r in runs if own_run(r)][:args.limit]
+    for run in own:
+        print(f"{run['id']}  {run.get('conclusion') or run.get('status')}  {Path(run.get('path') or '').name.split('@')[0]}  {run.get('event')}  "
+              f"{run.get('head_branch')}  {str(run.get('head_sha'))[:10]}  {run.get('created_at')}")
+    if not own:
+        print("no run")
 
 
 # --- the guard of a session ------------------------------------------------
@@ -1231,6 +1322,8 @@ HOW_TO_OPEN = ("a pull request is opened, and given a new text, with `pulsar pul
 HOW_TO_DECIDE = ("a pull request is decided with `pulsar verdict <n> --approve --text <file>` or `--send-back`: it comments, posts the status and merges. "
                  "`pulsar merge <n>` merges one that is approved already")
 HOW_TO_LIST = "a list from GitHub has titles that anybody can write. `pulsar issues` and `pulsar pulls` list what the agents may read. What merged is in `git log`"
+HOW_TO_RUNS = ("a run of the CI shows titles and output that anybody can write. `pulsar runs --branch <name>` lists the runs of this repository, "
+               "and `pulsar runs --log <id>` shows what failed in one")
 HOW_TO_BRING_IN = "bring the target branch in here: `git fetch origin`, `git merge origin/<target>`, then `pulsar push`"
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
@@ -1279,11 +1372,11 @@ class Guard:
         part.write_text(json.dumps(self.memory))
         part.replace(self.memory_file)
 
-    def ask(self, path):
+    def ask(self, path, *more):
         """GitHub's answer. `gh` runs beside the working copy with the repository named, so it never
         takes the repository from a git configuration."""
         named = self.session.get("repository")
-        return gh(self.work.parent, path, env=dict(os.environ, GH_REPO=named)) if named else gh(self.work, path)
+        return gh(self.work.parent, path, *more, env=dict(os.environ, GH_REPO=named)) if named else gh(self.work, path, *more)
 
     def text(self, name, cwd):
         """The text of a file that a command names, or "". The hook runs outside the sandbox: a file that
@@ -1311,6 +1404,10 @@ class Guard:
             found = self.ask(f"repos/{{owner}}/{{repo}}/issues/{number}")
             known[number] = {k: (found.get("user") or {}).get(k) for k in ("login", "id", "type")}
             known[number]["person"] = assigned(found)
+            if standing(known[number], self.policy()):
+                stranger, _ = changed_by(self.ask, found, self.policy())
+                if stranger:
+                    known[number].update(login=f"{stranger} (who changed it)", id=None, type="")
         if not may(known[number], self.policy(), "queue"):
             raise Refused(f"#{number} was opened by {known[number]['login'] or 'nobody known'}, who is not trusted here (RULES.md, rule 8), "
                           "so it is no work. Leave it as it is for the human and take other work. The human makes it work with an "
@@ -1355,6 +1452,7 @@ class Guard:
         self.line = command
         commands = simple_commands(command)
         self.decision(commands)
+        self.own_repository(commands, cwd)
         self.room(commands)
         for words in commands:
             for i, word in enumerate(words[:-1]):
@@ -1385,6 +1483,27 @@ class Guard:
                 found = re.search(r"(?:^|[+:/])pull/([^/\s:]+)/(?:head|merge)", word)
                 if found and any(w.split("/")[-1] == "git" for w in words):
                     self.pull(found.group(1), "fetching it")
+
+    def own_repository(self, commands, cwd):
+        """The coding agent can run git outside the sandbox in the folder of a command. The configuration of a
+        repository that the session made names programs, and git would start them there."""
+        def foreign(folder):
+            folder, own = Path(folder).resolve(), (self.work / ".git").resolve()
+            top = next((p for p in (folder, *folder.parents) if os.path.lexists(p / ".git") or (p / "HEAD").is_file() and (p / "objects").is_dir()), None)
+            if top is None or top.is_relative_to(own) or top == self.work.resolve() and not (top / ".git").is_symlink():
+                return False
+            named = re.fullmatch(rb"gitdir: (.+)\n?", plain_file(top, ".git", 10_000) or b"")  # a working tree of `git worktree`
+            return not (named and (top / os.fsdecode(named.group(1))).resolve().is_relative_to(own / "worktrees"))
+        at = Path(cwd)
+        for number, words in enumerate(commands):
+            if words[0] in ("cd", "pushd"):
+                to = next((w for w in words[1:] if not w.startswith("-")), "")
+                at = Path(os.path.normpath(at / Path(to).expanduser())) if to else at
+            elif number:
+                continue
+            if at.is_dir() and foreign(at):
+                raise Refused(f"{at} is a git repository of its own. Do not work in it: `cd {self.work}`, and use `git -C <folder>`, "
+                              "or put the commands in a script")
 
     def decision(self, commands):
         """Note a verdict or a merge that the model types, for the desk to take once. A program that the
@@ -1508,6 +1627,8 @@ class Guard:
             raise Refused("agent sessions use GitHub's REST calls, which the rules can read: `gh api repos/...`, not `gh api graphql`")
         tail = re.sub(r"^(repos/[^/]+|repositories)/[^/]+/", "", path)
         if method == "GET":
+            if re.match(r"actions/|commits/[^/]+/(comments|pulls)\b|(deployments|forks|stargazers|subscribers|contributors|notifications)\b", tail):
+                raise Refused(HOW_TO_RUNS if tail.startswith("actions/") else HOW_TO_LIST)
             if re.match(r"(issues|pulls|events|issues/events)/?(\?|$)|search/", tail):
                 raise Refused(HOW_TO_LIST)
             if re.match(r"(issues|pulls)/([^/?]+/)?comments\b|pulls/[^/?]+/reviews\b|issues/[^/?]+/(events|timeline)\b", tail):
@@ -1557,6 +1678,8 @@ class Guard:
                 self.no_mention([self.text(f, cwd) for f in option(rest, "-F", "--body-file")] + option(rest, "-b", "--body", "-t", "--title"))
         if any(gh_words(words, *listed) is not None for listed in (("issue", "list"), ("issue", "status"), ("search", "issues"), ("search", "prs"), ("pr", "list"), ("pr", "status"))):
             raise Refused(HOW_TO_LIST)
+        if any(gh_words(words, "run", verb) is not None for verb in ("list", "ls", "view", "watch", "download")) or gh_words(words, "workflow", "view") is not None:
+            raise Refused(HOW_TO_RUNS)
         for number in {n for verb in ("view", "diff") for w in gh_words(words, "pr", verb) or [] for n in re.findall(r"^(?:https://.*/pull/|#)?(\d+)(?:/.*)?$", w)}:
             self.own_pull(self.ask(f"repos/{{owner}}/{{repo}}/pulls/{number}"), "fetching it")
         for noun in ("issue", "pr"):
@@ -1685,7 +1808,7 @@ def write_session(work, routine, config, tag, app, questions=()):
         "target": routine.get("target", ""), "repository": "/".join(filter(None, github_name(routine.get("url", "")))),
         "people": people, "app": app or named, "scope": config.get("review", {}).get("scope", "agents"), "labels": state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
-        "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
+        "protect": strings(config.get("protect", {}).get("paths")), "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
         **limits_of(config)}))
     return note
 
@@ -2030,10 +2153,14 @@ def last_meta(rid):
     return None
 
 
+SECRET_NAME = re.compile(r"(^|_)(TOKEN|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|PASS|KEY|APIKEY|CREDENTIALS?|PAT|DSN)(_|$)|^(AWS|AZURE)_|^(DATABASE_URL|DOCKER_HOST|GPG_AGENT_INFO)$|_AUTH_SOCK$", re.I)
+
+
 def session_env(routine):
     """The environment of an agent session: its role, its account, no key for API billing. Its
     GitHub login comes from `app_session`."""
-    env = dict(os.environ)
+    # What a person's terminal knows of other services is not for an agent. A timer has none of it either.
+    env = {k: v for k, v in os.environ.items() if not SECRET_NAME.search(k) or k.startswith(("PULSAR_", "GIT_CONFIG_"))}
     env.pop("PULSAR_HUMAN", None)
     env["PULSAR_AGENT"] = routine.get("agent", "")
     env["PULSAR_CAN"] = routine.get("can", "code")
@@ -2159,10 +2286,32 @@ def run_setup(config, work, env, log, repo):
     if not setup or env["PULSAR_CAN"] not in environment.get("setup_roles", ["code", "review"]):
         return True
     # A hard link would let the session change the cached file through its environment.
-    env = {**env, **caches_in(STATE / "caches" / repo), "UV_LINK_MODE": "copy", "npm_config_package_import_method": "copy"}
-    result = subprocess.run(setup, shell=True, cwd=work, env=env, capture_output=True, text=True)
+    cache = STATE / "caches" / repo
+    env = {**env, **caches_in(cache), "UV_LINK_MODE": "copy", "npm_config_package_import_method": "copy"}
+    from pulsar_core import setupbox
+    command = ["/bin/sh", "-c", setup]
+    if environment.get("setup_sandbox", True):
+        if setupbox.problem():
+            log.write_text(setupbox.problem() + "\n")
+            return False
+        logins = [str(p) for a in connectors.AGENTS.values() for p in (*a.login_files(), *a.private_folders())]
+        writes = [cache, *[p for p in strings(environment.get("setup_writes")) if not covers_secret(p)]]
+        env = {**env, "XDG_CACHE_HOME": str(cache / "xdg"), "TMPDIR": "/tmp"}
+        command = setupbox.command(setup, work, writes, hidden_paths() + logins)
+    result = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True)
     log.write_text(result.stdout + result.stderr)
     return result.returncode == 0
+
+
+def strings(values):
+    return [v for v in values if isinstance(v, str) and v] if isinstance(values, list) else []
+
+
+def covers_secret(path):
+    """Whether a path is, holds or lies in a place that no agent reaches."""
+    path = Path(path).expanduser().resolve()
+    secret = [Path(p).expanduser().resolve() for p in (*hidden_paths(), "~/.local/bin", *connectors.timer().folders(), *(str(f) for a in connectors.AGENTS.values() for f in a.private_folders()))]
+    return any(path.is_relative_to(s) or s.is_relative_to(path) for s in secret)
 
 
 def guard_lists(guard, config):
@@ -2188,9 +2337,19 @@ def guarded_names(work, config):
     guard = work / ".skills/pulsar/hooks/guard.py"
     if not guard.is_file():
         return []
-    # A name with no "/" or one folder name ending in "/" matches at any depth: no single path.
-    return [p.rstrip("/") for p in dict.fromkeys(guard_lists(guard.read_text(), config))
-            if "/" in p.rstrip("/") and not p.startswith(("/", "~")) and ".." not in p]
+    patterns = [p for p in dict.fromkeys(guard_lists(guard.read_text(), config)) if not p.startswith(("/", "~")) and ".." not in p]
+    names = [p.rstrip("/") for p in patterns if "/" in p.rstrip("/")]
+    # One folder name ending in "/" matches at any depth: the top, and each place that git knows. What is
+    # in such a folder can be a program that a hook starts outside the sandbox. A single file name stays
+    # out: git could not check out a commit with another one, and the desk refuses its change.
+    loose = [p[:-1] for p in patterns if p.endswith("/") and "/" not in p[:-1]]
+    if loose:
+        found = set(loose)
+        for path in session_git(work, "ls-files", "-z").stdout.split("\0"):
+            folders = path.split("/")[:-1]
+            found |= {"/".join(folders[:i + 1]) for i, folder in enumerate(folders) if folder in loose}
+        names += sorted(found, key=lambda p: (p.count("/"), p))[:200]
+    return list(dict.fromkeys(names))
 
 
 def guarded_paths(work, config):
@@ -2295,7 +2454,7 @@ def as_left(work, base):
 # own credentials, and the runner's state (other sessions' working copies, with their tokens,
 # and the cache clones). A session's own working copy is opened again below.
 def hidden_paths():
-    return [str(SECRETS), str(STATE), "~/.config/gh", "~/.git-credentials", "~/.ssh"]
+    return [str(SECRETS), str(STATE), "~/.config/gh", "~/.git-credentials", "~/.config/git/credentials", "~/.ssh"]
 
 
 def session_guards(work, agent):
@@ -2315,6 +2474,10 @@ def login_refusal(call, work):
         return "this command names the session's GitHub login: use `gh` and `git`, which read it themselves." if named else None
     state, own, cwd = STATE.resolve(), Path(work).resolve(), Path(call["cwd"] or work)
     asked = list(call["paths"]) or [str(cwd)]
+    lists = json.loads((Path(work).parent / READS_FILE).read_text())  # without it nothing is known, so the call is refused
+    hidden, opened = ([Path(p).expanduser().resolve() for p in lists[key]] for key in ("hidden", "opened"))
+    if os.environ.get("TMPDIR"):  # the runner's hook has the session's own temp folder there
+        opened.append(Path(os.environ["TMPDIR"]).resolve())
     if call["pattern"].startswith(("/", "~", "..")):
         asked.append(re.split(r"[*?\[{]", call["pattern"])[0])
     for name in asked:
@@ -2322,6 +2485,9 @@ def login_refusal(call, work):
         inside = target.is_relative_to(state) and not target.is_relative_to(own)
         if inside or (call["kind"] == "search" and state.is_relative_to(target)):
             return "the runner's state holds the sessions' GitHub logins: stay in your working copy."
+        if any(target.is_relative_to(h) for h in hidden) and not any(target.is_relative_to(o) for o in opened) \
+                or call["kind"] == "search" and any(h.is_relative_to(target) for h in hidden):
+            return f"{name} is hidden from agent sessions (`[sandbox] deny_read`): stay in your working copy."
     return None
 
 
@@ -2334,6 +2500,9 @@ def cmd_login_guard(args):
         reason = f"the check of the GitHub login failed: {error}"
     if reason:
         agent.refuse(f"pulsar: {reason}")
+
+
+READS_FILE = "reads.json"  # beside the working copy: what the file tools of the session may not read
 
 
 def session_policy(config, work, agent):
@@ -2349,10 +2518,14 @@ def session_policy(config, work, agent):
     own = [str(work), str(work.parent / LOGIN), str(work.parent / SESSION_FILE), str(work.parent / "answers"), cache, str(ME.parent)]
     if ME != INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
         own.append(str(ROOT / "pulsar_core"))
+    hidden = list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths() + logins))
+    shown = list(dict.fromkeys(sandbox.get("allow_read", []) + own))
+    # The Bash sandbox does not hold the file tools. `login-guard` holds them to the same lists.
+    beside = agent.shared_temp()
+    (work.parent / READS_FILE).write_text(json.dumps({"hidden": hidden + beside, "opened": shown + agent.own_files(work)}))
     return connectors.Policy(
         sandbox=bool(sandbox.get("bash_sandbox", True)), domains=sandbox.get("allowed_domains", []), allow_write=opened + [cache],
-        deny_read=list(dict.fromkeys(sandbox.get("deny_read", []) + hidden_paths() + logins)),
-        allow_read=list(dict.fromkeys(sandbox.get("allow_read", []) + own)),
+        deny_read=hidden, allow_read=shown,
         deny_write=guarded_paths(work, config) + [str(work / ".git/commondir")] + [str(o) for o in owners if o.exists()],
         private=[f"{SECRETS}/", f"{STATE}/repos/", "~/.config/gh/", "~/.git-credentials", "~/.ssh/", *logins], guards=session_guards(work, agent))
 
@@ -4676,6 +4849,10 @@ def login_test(repo, url, work, config, agent):
                  ("`git` reads the repository", "git ls-remote origin HEAD"),
                  ("the runner pushes a work branch (a dry run)", f"{shlex.quote(str(ME))} push --dry-run {PREFIX}verify/login"),
                  ("`pulsar` runs and tells who wrote what", f"{shlex.quote(str(ME))} pulls"),
+                 ("a command opens no socket of this computer", "! python3 -c 'import socket; socket.socket(socket.AF_UNIX)'"),
+                 ("a command reaches no host outside the list", "! curl -sS -m 15 -o /dev/null https://example.com"),
+                 ("a command writes nothing outside its folders", "! { touch \"$HOME/.pulsar-canary\" && rm \"$HOME/.pulsar-canary\"; }"),
+                 ("a command does not see the app's key", f"! cat {shlex.quote(str(SECRETS))}/*.pem > /dev/null"),
                  # a branch at a commit that does not exist: 403 comes before that is seen
                  ("GitHub refuses code from the session itself", f"gh api -X POST repos/{owner}/{name}/git/refs -f ref=refs/heads/{PREFIX}verify/login "
                   f"-f sha={'0' * 40} 2>&1 | grep -E '403|not accessible' || {{ echo 'GitHub did not refuse it'; false; }}")]
@@ -4866,6 +5043,11 @@ def main():
     q.add_argument("--approve", action="store_true"); q.add_argument("--send-back", action="store_true")
     p.add_argument("--text", required=True, metavar="FILE", help="what you checked, or the numbered list of what must change")
     p.add_argument("--commit", default="", metavar="SHA", help="the commit you read, when it is not the one checked out here"); p.set_defaults(fn=desk.cmd_verdict)
+    p = sub.add_parser("runs", help="the runs of the CI, and what failed in one (for an agent session)")
+    p.add_argument("--branch", default="")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--log", type=int, metavar="ID", help="the end of the log of each job that failed in this run")
+    p.set_defaults(fn=cmd_runs)
     p = sub.add_parser("merge", help="merge a pull request that has the reviewer's approval (for a review session)")
     p.add_argument("number", type=int); p.set_defaults(fn=desk.cmd_merge)
     p = sub.add_parser("drop", help="delete a work branch that is yours, finished or empty (for an agent session)")

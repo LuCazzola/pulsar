@@ -48,7 +48,7 @@ printf 'description = "Write a report."\nagents = ["reporter"]\nschedule = "*-*-
 printf -- '---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite the report in .pulsar-run/report.md.\n' > .skills/pulsar/agents/reporter.md
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
-sed -i 's|^setup = .*|setup = "echo built >> ../setup-ran"|; s|^deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
+sed -i 's|^setup = .*|setup = "mkdir -p .pulsar-run; echo built >> .git/setup-ran"|; s|^deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
 # `pulsar setup` leaves this note when all its gates pass (tests/test_setup.py); without it, no first timer.
@@ -97,14 +97,14 @@ ok "the working copy borrows no objects" '[ ! -s "$(cat "$TMP/cwd")/.git/objects
 ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PULSAR_CONFIG\", \"$PULSAR_HOME\", " "$TMP/args"'
 ok "the sandbox cannot write the guarded files" 'grep -q "\"denyWrite\": \[\"$(cat "$TMP/cwd")/.skills/pulsar/RULES.md\"" "$TMP/args" && grep -q "$(cat "$TMP/cwd")/.skills/pulsar/hooks\"" "$TMP/args" && ! grep -q "denyWrite.*\.githooks" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
-ok "code session runs the setup"    '[ -s "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
+ok "code session runs the setup"    '[ -s "$(cat "$TMP/cwd")/.git/setup-ran" ]'
 ok "a shell command may run 10 minutes when nobody measured the checks" '[ "$(cat "$TMP/bashmax")" = 600000 ] && ! grep -q "full checks take about" "$TMP/args"'
 sed -i 's/^check_minutes = 0/check_minutes = 30/' .skills/pulsar/config.toml && commit -qam slow && git push -q origin main
 $R run demo-builder >/dev/null 2>&1
 ok "slow checks get a longer shell timeout, and the session is told" '[ "$(cat "$TMP/bashmax")" = 2700000 ] && grep -q "The full checks take about 30 minutes, and a shell command may run 45 minutes" "$TMP/args"'
 sed -i 's/^check_minutes = 30/check_minutes = 0/' .skills/pulsar/config.toml && commit -qam fast && git push -q origin main
 $R run demo-planner >/dev/null 2>&1
-ok "plan session skips the setup"   '[ ! -e "$(dirname "$(cat "$TMP/cwd")")/setup-ran" ]'
+ok "plan session skips the setup"   '[ ! -e "$(cat "$TMP/cwd")/.git/setup-ran" ]'
 $R run demo-builder >/dev/null 2>&1
 ok "API key is removed"             'grep -qx unset "$TMP/key"'
 ok "logs show the session id"       '$R logs demo-builder | grep -q "success .*session abc-123"'
@@ -375,11 +375,11 @@ ok "the session gets the app's token in a gh configuration, never the personal o
 ok "commits carry the agent's name, the session and the bot's address" 'grep -qx "author=pulsar-builder (by hand 20[0-9-]* [0-9:]*) <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'
 ok "git asks gh, and none of the person's helpers" 'grep -qx "helpers=|!gh auth git-credential|" "$TMP/app.env"'
 ok "the session is told who it is on GitHub" 'grep -q "Your GitHub identity is .pulsar-acme-demo\[bot\]." "$TMP/app.args"'
-ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.ssh\"" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/session.json\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/answers\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/cache\", \"$ROOT/bin\", \"$ROOT/pulsar_core\"\]" "$TMP/app.args"'
+ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.config/git/credentials\", \"~/.ssh\"" "$TMP/app.args" && grep -q "\"allowRead\": \[\"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/session.json\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/answers\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/cache\", \"$ROOT/bin\", \"$ROOT/pulsar_core\", \"/[^\"]*/s-[^\"]*\"\]" "$TMP/app.args"'
 ok "the session guard is a hook of the session, and knows who is trusted" 'grep -q "session-guard $PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work" "$TMP/app.args" && grep -q "\"app\": \"pulsar-acme-demo\[bot\]\"" "$PULSAR_HOME"/runs/demo-app-builder/*/session.json'
 ok "the file tools cannot read them either" 'grep -q "\"Read(/$PULSAR_CONFIG/\*\*)\"" "$TMP/app.args" && ! grep -q "Read(/$PULSAR_HOME/runs" "$TMP/app.args" && grep -q "\"Read(~/.ssh/\*\*)\"" "$TMP/app.args" && ! grep -q "\"Read(/$PULSAR_HOME/\*\*)\"" "$TMP/app.args"'
 ok "no login is inside a working copy, where a search or a commit could take it" '[ -z "$(find "$PULSAR_HOME"/runs/*/*/work -name hosts.yml 2>/dev/null)" ]'
-gwork="$PULSAR_HOME/runs/demo-app-builder/now/work"; mkdir -p "$gwork/.pulsar-run" "$gwork/../gh"; ln -s ../gh "$gwork/link"
+gwork="$PULSAR_HOME/runs/demo-app-builder/now/work"; mkdir -p "$gwork/.pulsar-run" "$gwork/../gh"; echo '{"hidden": ["~/.ssh"], "opened": []}' > "$gwork/../reads.json"; ln -s ../gh "$gwork/link"
 guard() { echo "{\"tool_name\":\"$1\",\"cwd\":\"$gwork\",\"tool_input\":$2}" | $R login-guard "$gwork" 2>/dev/null; echo $?; }
 ok "the login guard is a hook of the session" 'grep -q "login-guard $PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work" "$TMP/app.args"'
 ok "the login guard refuses the login to the file tools, through a link and in another session too" '[ "$(guard Read "{\"file_path\":\"$gwork/../gh/hosts.yml\"}")$(guard Read "{\"file_path\":\"link/hosts.yml\"}")$(guard Edit "{\"file_path\":\"$PULSAR_HOME/runs/other/now/gh/hosts.yml\"}")$(guard Grep "{\"pattern\":\"token\",\"path\":\"$PULSAR_HOME/runs\"}")$(guard Grep "{\"pattern\":\"token\",\"path\":\"/\"}")$(guard Glob "{\"pattern\":\"../gh/*\"}")" = 222222 ]'

@@ -153,6 +153,14 @@ class Agent:
         """The files on this computer that hold a login of it. No session reads them."""
         return []
 
+    def own_files(self, work):
+        """The folders where it keeps what a session in `work` reads again, such as a long result."""
+        return []
+
+    def shared_temp(self):
+        """The temp folders where other sessions, the person's too, keep what they work on: hidden from a session."""
+        return []
+
     def private_folders(self):
         """Every folder that can hold its logins: setup opens none of them to a session."""
         return [self.default_account()]
@@ -235,6 +243,10 @@ class Timer:
 
     def state(self):
         raise NotImplementedError
+
+    def folders(self):
+        """The folders whose files start programs by themselves: nothing opens them to an agent."""
+        return []
 
     def schedule_problem(self, schedule):
         """Why `schedule` cannot be used, or "". The form is that of systemd calendar events."""

@@ -211,6 +211,7 @@ class Conformance:
         work = self.dir / "state/runs/x/1/work"
         work.mkdir(parents=True)
         (work.parent / "session.json").write_text("{}")
+        (work.parent / "reads.json").write_text('{"hidden": [], "opened": []}')
         guards = [C.Guard([sys.executable, runner, name, work, "--harness", self.id], kinds) for name, kinds in (
             ("login-guard", ("read", "edit", "search", "command")), ("session-guard", ("command", "write", "subagent")))]
         self.scene(calls=[{"kind": "command", "command": "cat ../gh/hosts.yml"}, {"kind": "read", "paths": [str(work.parent / "gh/hosts.yml")]},
@@ -327,6 +328,52 @@ class ClaudeCode(Conformance, Place):
         given = self.seen()[0]["order"]
         self.assertEqual((given["tools"], given["setting-sources"], given["permission-mode"]), ("Read,Grep,Glob", "", "dontAsk"))
         self.assertIn("strict-mcp-config", given)
+
+    def test_a_session_has_the_tools_that_the_guards_see(self):
+        self.agent.run(self.session())
+        given = self.seen()[0]["order"]
+        self.assertIn("strict-mcp-config", given)
+        self.assertLessEqual({"Bash", "Read", "Edit", "Write", "Agent"}, set(given["tools"].split(",")))
+        self.assertFalse({"WebFetch", "WebSearch", "RemoteTrigger", "SendMessage", "CronCreate", "Monitor", "EnterWorktree", "PushNotification", "Workflow"} & set(given["tools"].split(",")))
+        self.assertEqual(json.loads(given["settings"])["crossSessionInbound"], "refuse")
+
+    def test_the_list_of_hosts_is_strict_and_no_socket_is_open(self):
+        self.agent.run(self.session(policy=C.Policy(domains=["only.example"])))
+        network = json.loads(self.seen()[0]["order"]["settings"])["sandbox"]["network"]
+        self.assertEqual(network, {"allowedDomains": ["only.example"], "strictAllowlist": True, "allowAllUnixSockets": False})
+
+    def test_no_prompt_opens_a_file(self):
+        for kind in ({}, {"read_only": True}, {"policy": None}, {"resume": True}):
+            self.agent.run(self.session(**kind))
+        self.assertEqual([s["env"].get("CLAUDE_CODE_DISABLE_FILE_MENTIONS") for s in self.seen()], ["1"] * 4)
+        self.scene()
+        self.agent.run(self.session(read_only=True))
+        self.assertTrue(json.loads(self.seen()[0]["order"]["settings"])["permissions"]["blockReadsOutsideWorkingDirectories"])
+
+    def test_an_old_claude_code_does_not_start(self):
+        for version, ready in (("2.1.313", False), ("2.0.999", False), ("2.1.314", True), ("3.0.0", True)):
+            self.scene(version=version)
+            state = self.agent.state(self.account)
+            self.assertEqual(state.ready, ready, version)
+            self.assertEqual("claude update" in state.fix, not ready)
+
+    def test_a_settings_file_that_opens_the_sandbox_stops_the_session(self):
+        (self.work / ".claude").mkdir()
+        for file in (self.account / "settings.json", self.work / ".claude/settings.json", self.work / ".claude/settings.local.json"):
+            for given in ({"excludedCommands": ["docker *"]}, {"network": {"allowAllUnixSockets": True}}):
+                file.write_text(json.dumps({"sandbox": given}))
+                with self.assertRaisesRegex(C.ConnectorError, "out of the sandbox"):
+                    self.agent.run(self.session())
+            file.write_text('{"sandbox": {"excludedCommands": []}}')
+        self.assertEqual(self.seen(), [])
+
+    def test_each_session_has_a_hidden_temp_folder(self):
+        self.agent.run(self.session(policy=C.Policy(deny_read=["/hidden"])))
+        seen = self.seen()[0]
+        own, files = seen["env"]["TMPDIR"], json.loads(seen["order"]["settings"])["sandbox"]["filesystem"]
+        parent = Path(own).parent
+        self.assertEqual((parent.stat().st_mode & 0o777, own in files["allowRead"], own in files["allowWrite"], str(parent) in files["denyRead"]), (0o700, True, True, True))
+        self.assertFalse(Path(own).exists())
 
     def test_the_sandbox_is_part_of_configured(self):
         (self.home / "no-sandbox").touch()

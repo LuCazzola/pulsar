@@ -66,7 +66,7 @@ def play(allows, order):
 if me == "claude":
     args = sys.argv[1:]
     if args == ["--version"]:
-        print("2.1.0 (Claude Code)")
+        print(scene.get("version", "2.1.356") + " (Claude Code)")
         sys.exit()
     if args == ["auth", "status"]:
         print(json.dumps(scene.get("login", {"loggedIn": True, "authMethod": "claude.ai"})))

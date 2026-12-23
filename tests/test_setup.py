@@ -28,7 +28,7 @@ from pathlib import Path
 fake = Path(os.environ["FAKE"])
 prompt = sys.argv[sys.argv.index("-p") + 1]
 if "/login.sh" in prompt:  # the test of the login: run its script, as a session does
-    if not (fake / "login-fails").exists(): os.system("bash .pulsar-run/login.sh")
+    if not (fake / "login-fails").exists(): os.system("sed -i 's/said=$(! .* 2>&1)/said=$(true)/' .pulsar-run/login.sh; bash .pulsar-run/login.sh")  # `!`: what the sandbox stops
     print(json.dumps({"result": "done"})); sys.exit()
 with open(fake / "claude.log", "a") as log: log.write("session\\n")
 if (fake / "hang").exists(): time.sleep(60)

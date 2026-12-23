@@ -115,7 +115,15 @@ def strings(values):
 
 
 def project_paths(root):
-    """`[protect] paths`: the files only the human changes, on top of pulsar's own."""
+    """`[protect] paths`: the files only the human changes, on top of pulsar's own. An agent session could
+    move `origin/<default>` in its own clone, so there the runner's note beside the copy has the list."""
+    note = os.environ.get("PULSAR_SESSION")
+    if note and os.environ.get("PULSAR_CAN"):
+        try:
+            with open(note) as handle:
+                return strings(json.load(handle)["protect"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # a runner from before 0.4 wrote no list
     return strings(project_config(root).get("protect", {}).get("paths", []))
 
 

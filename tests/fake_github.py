@@ -221,6 +221,12 @@ class Handler(BaseHTTPRequestHandler):
                                  else (409, {"message": "Head branch was modified. Review and try the merge again."})))
         if known and self.command == "DELETE" and "/git/refs/heads/" in plain:
             return self.answer(200, {})
+        if path == "/graphql" and "RENAMED_TITLE_EVENT" in str(data):  # {issue: {"text": user, "title": user}}, for each that was changed
+            def one(i):
+                hands = known.get("writers", {}).get(i, {})
+                return {"id": i, "lastEditedAt": "x" if "text" in hands else None, "editor": hands.get("text"),
+                        "timelineItems": {"nodes": [{"actor": hands["title"]}] if "title" in hands else []}}
+            return self.answer(200, {"data": {"nodes": [one(i) for i in data["variables"]["ids"]]}})
         if path == "/graphql" and "editors" in known:  # {comment: login}, for each comment that was changed
             return self.answer(200, {"data": {"nodes": [{"id": i, "lastEditedAt": "x", "editor": {"login": known["editors"][i]}} for i in data["variables"]["ids"] if i in known["editors"]]}})
         if known and self.command == "POST" and re.search(r"/issues/\d+/comments$", plain):

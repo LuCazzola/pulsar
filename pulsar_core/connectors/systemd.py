@@ -38,6 +38,9 @@ class Systemd(Timer):
             return State(True, version, why_not="timers stop when you log out", fix="Run: loginctl enable-linger")
         return State(True, version, configured=True)
 
+    def folders(self):
+        return ["~/.config/systemd", "~/.config/autostart", str(self.units)]
+
     def schedule_problem(self, schedule):
         done = subprocess.run(["systemd-analyze", "calendar", schedule], capture_output=True, text=True)
         return "" if done.returncode == 0 else f"'{schedule}' is not a systemd calendar expression: {done.stderr.strip()}"

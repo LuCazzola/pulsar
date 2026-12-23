@@ -281,7 +281,7 @@ class Desk:
         try:
             given = json.loads(core.plain_file(self.work, f"{core.SCRATCH}/{ASKS}/{name}.json", 1_000_000) or b"")
             act = {"push": self.push, "pull": self.pull, "verdict": self.verdict, "merge": self.merge, "drop": self.drop,
-                   "comment": self.comment, "take": self.take, "held": self.held}[given["do"]]
+                   "comment": self.comment, "take": self.take, "held": self.held, "log": self.log}[given["do"]]
             if core.pause_flag(self.routine["repo"]).exists():
                 raise No("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end")
             base = core.base_clone(self.routine["repo"], self.routine["url"])
@@ -365,6 +365,21 @@ class Desk:
     def held(self, given, name, base, hands):
         """What other computers work on: `pulsar issues` and `pulsar pulls` leave it out."""
         return json.dumps(self.locks.held(hands))
+
+    def log(self, given, name, base, hands):
+        """The end of the log of each failed job of a run. The log lies on another host, which no session reaches."""
+        if type(given["run"]) is not int:
+            raise No("name the run by its id: `pulsar runs` lists them")
+        run = hands.api(f"/actions/runs/{given['run']}")
+        if not core.own_run(run):
+            raise No("this run is of a fork or another repository, so its log is anybody's text: leave it")
+        jobs = [j for j in hands.api(f"/actions/runs/{given['run']}/jobs?per_page=100").get("jobs", []) if j.get("conclusion") in ("failure", "timed_out")]
+        out = []
+        for job in jobs[:5]:
+            text = core.github_file(f"/repos/{hands.owner}/{hands.name}/actions/jobs/{int(job['id'])}/logs", hands.token, 20_000_000)
+            lines = [re.sub(r"^\S+Z ", "", line)[:400] for line in re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text).splitlines()]
+            out += [f"=== {job.get('name')}: {job.get('conclusion')}", *lines[-150:]]
+        return "\n".join(out) or f"no job of this run failed: it is {run.get('conclusion') or run.get('status')}"
 
     def push(self, given, name, base, hands):
         self.role("code")
