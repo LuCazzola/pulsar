@@ -160,7 +160,7 @@ class Look:
                     self.memory.get("marks", {}).pop(repo, None)  # so it is written again now
                 if any(p.startswith(f"{place}/requests/") for p in files):
                     with self.apart(repo, "requests", f"Your requests for {full_of(url_of(repo))} wait"):
-                        policy = state.trust_of(repo, core.base_clone(repo, url_of(repo)))
+                        policy = core.policy_of(core.base_clone(repo, url_of(repo)))
                         gone, fresh[repo] = inbox.handle(self.box, repo, place, head, files, policy)
                         self.memory.setdefault("delete", []).extend(gone)
                         self.keep()
@@ -494,9 +494,11 @@ def connect(args, repo, url, now):
     full = f"{me['login']}/{STATE_REPO}"
     if full.lower() == full_of(url).lower():
         core.die(f"{full} is the page's own repository: it gets no agents")
+    from .. import consent
     base = core.base_clone(repo, url)
+    waits = consent.check(repo, base)  # the person's own change of `[trust]` is taken here
     trusted = core.may(me, core.policy_of(base), "control")
-    step(trusted, "your login may control pulsar in this repository", "" if trusted else f"name {me['login']} in `[trust] control` of .skills/pulsar/config.toml")
+    step(trusted, "your login may control pulsar in this repository", "" if trusted else waits or f"name {me['login']} in `[trust] control` of .skills/pulsar/config.toml")
     box = StateBox(full)
     status, _, about = ask_github(f"repos/{full}")
     if status == 404:

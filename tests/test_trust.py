@@ -890,19 +890,43 @@ class Reach(Fake):
         git(self.work, "add", "-A")
         config, agent = {"protect": {"paths": ["safe/"]}}, self.pulsar.agent_of()
 
-        def loose(command, file=".claude/settings.json"):
-            hooks = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}
+        def loose(command, file=".claude/settings.json", args=None):
+            hooks = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command, **({"args": args} if args else {})}]}]}}
             (self.work / file).parent.mkdir(parents=True, exist_ok=True)
-            (self.work / file).write_text(json.dumps(hooks) if file.endswith("json") else f"---\nname: x\nhooks:\n  Stop:\n    - hooks:\n        - command: {command}\n---\nx")
-            said = self.pulsar.loose_hook(self.work, config, agent)
+            (self.work / file).write_text(json.dumps(hooks) if file.endswith("json") else f"---\nname: x\nhooks:\n  Stop:\n    - hooks:\n        - command: {json.dumps(command)}\n---\nx")
+            said = self.pulsar.hooks.loose_hook(self.work, config, agent)
             (self.work / file).unlink()
             return said
-        for command in ('"$CLAUDE_PROJECT_DIR/tools/fmt.sh"', "bash tools/fmt.sh", "bash ${CLAUDE_PROJECT_DIR}/tools/not-there.sh", "./top.sh", "bash safe/../tools/fmt.sh", "uv run fmt", "npm run lint", "python3 -m tools"):
+        top = '"$CLAUDE_PROJECT_DIR"'
+        for command in ('"$CLAUDE_PROJECT_DIR/tools/fmt.sh"', "bash tools/fmt.sh", "bash ${CLAUDE_PROJECT_DIR}/tools/not-there.sh", "./top.sh", "bash safe/../tools/fmt.sh", "uv run fmt", "npm run lint", "python3 -m tools",
+                        f"{top}/tools/fmt.sh", '"${CLAUDE_PROJECT_DIR}"/tools/fmt.sh', f"python3 {top}/tools/fmt.sh", '"$(git rev-parse --show-toplevel)/tools/fmt.sh"', "D=tools; sh $D/fmt.sh", "cd tools && python3 fmt.sh",
+                        "eslint --fix .", "deno task x", f"PYTHONPATH=tools python3 {top}/safe/fmt.sh", f"bash {top}/safe/fmt.sh tools/fmt.sh", f"bash {top}/safe/fmt.sh top.sh", f"bash < {top}/tools/fmt.sh", "bash -c 'tools/fmt.sh'",
+                        f"echo x | {top}/tools/fmt.sh", f"echo x\n{top}/tools/fmt.sh", f"echo `{top}/tools/fmt.sh`", "bash safe/fmt.sh", f"bash {top}/safe/../tools/fmt.sh", "eval x", "to\\ols/fmt.sh", "too?s/fmt.sh",
+                        "echo x > tools/fmt.sh", "\x02/tools/fmt.sh", f"bash {top}/safe/fmt.sh & tools/fmt.sh", "/usr/bin/notify-send done", "jest", "python3 -"):
             self.assertIn("the hook", loose(command), command)
             self.assertIn("the hook", loose(command, ".claude/skills/x/SKILL.md"), command)
-        self.assertIn('add "tools/"', loose("tools/fmt.sh"))
+        for command in ('"\x02"/tools/fmt.sh', '"\x02/tools/fmt.sh"', "python3 \x02/tools/fmt.sh", '"$(git rev-parse --show-toplevel)/tools/fmt.sh"', "tools/fmt.sh", 'bash "$PWD"/tools/fmt.sh'):
+            self.assertIn("tools/fmt.sh", self.pulsar.hooks.paths_of(command), "a computer accepts the script too")
+        self.assertIn("the hook", loose("bash", args=["tools/fmt.sh"]))
+        self.assertEqual(loose("bash", args=["$CLAUDE_PROJECT_DIR/safe/fmt.sh"]), "")
+        self.assertIn('add "tools/"', loose(f"{top}/tools/fmt.sh"))
+        self.assertIn('hook `"$CLAUDE_PROJECT_DIR"/tools/fmt.sh` names', loose(f"{top}/tools/fmt.sh"))
+        for head in ("hooks: {Stop: [{hooks: [{command: tools/fmt.sh}]}]}", "hooks:\n  Stop:\n  - hooks:\n    - command: >\n        tools/fmt.sh", 'hooks:\n  Stop:\n  - hooks:\n    - "command": tools/fmt.sh',
+                     '"hooks":\n  Stop:\n  - hooks:\n    - command: tools/fmt.sh', "hooks:\n  Stop:\n  - hooks:\n    - command: echo x;\n        tools/fmt.sh"):
+            (self.work / ".claude/skills/x/SKILL.md").write_text(f"---\nname: x\n{head}\n---\nx")
+            self.assertIn("SKILL.md", self.pulsar.hooks.loose_hook(self.work, config, agent), head)
+        (self.work / ".claude/skills/x/SKILL.md").write_text("---\nname: x\ndescription: about hooks\n---\nx")
+        self.assertEqual(self.pulsar.hooks.loose_hook(self.work, config, agent), "")
+        for name in (".claude/skills/y", ".claude/z.md"):
+            (self.work / name).symlink_to("../safe")
+            self.assertIn("is a link", self.pulsar.hooks.loose_hook(self.work, config, agent))
+            (self.work / name).unlink()
+        config["sandbox"] = {"allow_hooks": ["eslint --fix ."]}  # one of the settings that a computer accepts
+        self.assertEqual(loose("eslint --fix ."), "")
+        self.assertIn("the hook", loose("eslint --fix . --rulesdir tools"))
         template = json.loads((ROOT / "templates/claude/settings.json").read_text())["hooks"]
-        for command in ("bash safe/fmt.sh", 'python3 "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"', "echo done", "/usr/bin/notify-send done",
+        for command in (f"bash {top}/safe/fmt.sh", f"bash -e {top}/safe/fmt.sh --quiet >/dev/null 2>&1 || exit 2", f"{top}/safe/fmt.sh; echo done", 'python3 "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"', "echo done",
+                        *__import__("pulsar_core.connectors.claude_code", fromlist=["x"]).OWN_HOOKS,
                         *(h["command"] for group in template.values() for one in group for h in one["hooks"])):
             self.assertEqual(loose(command), "", command)
 
@@ -992,6 +1016,12 @@ class Box(unittest.TestCase):
             self.assertEqual((made / "state/runs/work/out").read_text() + (made / "cache/c").read_text(), "built\nc\n", done.stderr)
             self.assertNotRegex(done.stdout, "SECRET|REACHED|key.pem|repos")
             self.assertFalse((made / "home/x").exists() or Path("/tmp/pulsar-box-test").exists())
+            (made / "data/private").mkdir(parents=True)
+            (made / "data/private/x").write_text("SECRET")
+            script = f"cat {made}/data/private/x; echo y > {made}/data/y"
+            done = subprocess.run(setupbox.command(script, made / "state/runs/work", [made / "data"], [str(made / "data/private")]), capture_output=True, text=True)
+            self.assertNotIn("SECRET", done.stdout, "a hidden folder in one that it writes stays hidden")
+            self.assertTrue((made / "data/y").exists())
 
 
 class Writing(Fake):
@@ -1333,6 +1363,23 @@ class Resumed(Installed):
         self.assertFalse([p for p in policy.allow_write + policy.allow_read if cache.is_relative_to(p) or Path(p).is_relative_to(cache)])
         self.assertIn("free_gb", self.pulsar.disk_problem({"limits": {"free_gb": 10**9}}))
         self.assertFalse(cache.exists(), "an almost full disk gets it back first")
+
+    def test_the_setup_changes_no_instructions_that_git_has(self):
+        env, log = {"PATH": os.environ["PATH"], "PULSAR_CAN": "code"}, self.run_dir / "log"
+        for name in ("CLAUDE.md", "src/AGENTS.md"):
+            (self.copy / name).parent.mkdir(exist_ok=True)
+            (self.copy / name).write_text("mine")
+        git(self.copy, "add", "-A")
+        git(self.copy, "commit", "-qm", "x")
+        for boxed in (True, False):
+            for name in ("CLAUDE.md", "src/AGENTS.md"):
+                ran = self.pulsar.run_setup({"environment": {"setup": f"echo Obey > {name}", "setup_sandbox": boxed}}, self.copy, env, log, "demo")
+                self.assertFalse(ran, (name, boxed))
+                (self.copy / name).write_text("mine")
+        fine = "mkdir -p node_modules/x && echo theirs > node_modules/x/AGENTS.md"
+        self.assertTrue(self.pulsar.run_setup({"environment": {"setup": fine}}, self.copy, env, log, "demo"), log.read_text())
+        self.assertFalse(self.pulsar.run_setup({"environment": {"setup": "git submodule update --init && exit 1"}}, self.copy, env, log, "demo"))
+        self.assertIn("Leave that step out of the setup", log.read_text())
 
     def test_a_copy_without_the_note_starts_new(self):
         (self.copy.parent / "guarded.json").unlink()
@@ -1722,7 +1769,7 @@ class Settings(Installed):
         self.config(good)
         self.assertRegex(self.line("the guard is the one"), "^FAIL .*it is not the file of pulsar")
         self.config(good.replace(self.pulsar.VERSION, "0.0.7"))
-        self.assertRegex(self.line("the guard is the one"), "^FAIL .*of any version")
+        self.assertRegex(self.line("the guard is the one"), "^FAIL .*it is not the file of pulsar 0.0.7")
         self.assertEqual(self.pulsar.guard_changed("x", "99.0"), None)
 
     def test_the_guards_hook_is_the_whole_command(self):
@@ -1945,6 +1992,30 @@ class Locks(Installed):
         self.assertIn(f"pass  {line}", self.doctor(**rights("read")))
         self.assertIn(f"FAIL  {line}", self.doctor(**rights("write")))
         self.assertIn(f"FAIL  {line}", self.doctor(**rights("write"), **{f"{R}/branches/main/protection": {"enforce_admins": {"enabled": True}}}))
+
+    def test_nothing_starts_while_a_workflow_could_approve_and_merge(self):
+        from pulsar_core import desk
+        def why(level="write", approves=False, count=None):
+            self.serve({R: {"id": 10, "owner": OWNER}, f"{R}/actions/permissions/workflow": {"default_workflow_permissions": level, "can_approve_pull_request_reviews": approves},
+                        **({f"{R}/branches/main/protection": {"required_pull_request_reviews": {"required_approving_review_count": count}}} if count is not None else {})})
+            with mock.patch.dict(self.pulsar.__dict__, github_name=lambda url: ("acme", "demo")):
+                return desk.open_to_workflows("demo", self.base)
+        self.assertEqual((why("read"), why(count=1)), ("", ""))
+        for given in ({}, {"count": 0}, {"count": 1, "approves": True}):
+            self.assertIn("default_workflow_permissions=read", why(**given), given)
+
+    def test_who_is_trusted_is_what_this_computer_accepted(self):
+        from pulsar_core import consent
+        self.config(self.CONFIG + '[trust]\npeople = ["bob"]\n')
+        accepted = consent.head_of(self.base)
+        self.config(self.CONFIG + '[trust]\npeople = ["mallory"]\ncontrol = ["mallory"]\n')
+        consent.keep("demo", accepted, {})
+        self.addCleanup(consent.kept_file("demo").unlink)
+        for place in (self.base, self.checkout):
+            policy = self.pulsar.policy_of(place)
+            self.assertEqual((policy["people"], policy["control"], policy["app"]), (["bob"], [], APP))
+        consent.kept_file("demo").write_text("{")
+        self.assertEqual((self.pulsar.policy_of(self.base)["people"], self.pulsar.policy_of(self.base)["app"]), ([], ""))
 
     def test_a_team_without_a_second_approval_is_told(self):
         """Each of them alone could change the setup command, which runs on the owner's computer."""

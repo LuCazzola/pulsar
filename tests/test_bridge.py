@@ -285,6 +285,21 @@ class Out(Bridge):
         self.look()
         self.assertEqual(self.state()["repo"], FULL, "one that was deleted is there again")
 
+    def test_a_repository_that_was_replaced_whole_is_written_again(self):
+        """Nothing of this computer is left in it, and it knows by its own note that the repository is pulsar's."""
+        self.look()
+        self.forged()
+        self.put("README.md", "mine now")
+        self.look()
+        self.assertNotIn("Paste your key", json.dumps(self.state()))
+        self.assertTrue(self.box("show", "main:README.md").startswith(self.statebox.MARK))
+        self.assertEqual(len(self.told()), 1)
+        (self.fake / "state.json").write_text(json.dumps({"full_name": STATE_REPO, "private": True, "id": 77}))
+        self.forged()
+        self.put("README.md", "mine now")
+        with self.assertRaisesRegex(self.statebox.BoxError, "is not pulsar's own"):  # another repository under the same name
+            self.look()
+
     def test_a_state_that_changes_during_the_write_goes_too(self):
         self.look()
         forged, fetch = [], self.statebox.StateBox.fetch
@@ -1241,11 +1256,15 @@ class Setup(Bridge):
         self.serve({R: organization})
         config = (self.checkout / ".skills/pulsar/config.toml").read_text().replace('["Alice"]', '["acme"]')
         self.files({".skills/pulsar/config.toml": config})
+        self.accept()
         self.assertIn("name acme in `[trust] control`", self.page_("--create", STATE_REPO).stdout)
         self.files({".skills/pulsar/config.toml": config + 'control = ["acme:1"]\n'})
+        self.assertIn("pulsar accept", self.page_("--create", STATE_REPO).stdout, "somebody else merged it")
+        self.accept()
         done = self.page_("--create", STATE_REPO)
         self.assertEqual(done.returncode, 0, done.stdout)
         self.files({".skills/pulsar/config.toml": config})
+        self.accept()
         self.assertIn("may control pulsar", str([line for line in self.page.doctor_lines("demo", "https://github.com/acme/demo.git") if line[0] is False]))
 
     def test_a_public_one_is_refused(self):

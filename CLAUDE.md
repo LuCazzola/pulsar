@@ -16,6 +16,7 @@ bin/pulsar, pulsar_core/    the runner: one program, standard library only
   consent.py, places.py     what a computer accepted; what the sandbox may open
   pause.py, spend.py        what holds paid work back
   watch.py                  whether the agents' app changed the default branch
+  hooks.py                  whether a hook of the repository could start what an agent may change
   files.py                  writes that follow no link
 web/                        the control page: plain modules, no build
 skills/                     what a person or the model invokes

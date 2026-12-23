@@ -48,6 +48,10 @@ allow_read = ["~/.gitconfig"]
 allow_write = []
 # Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
 # other projects run what is in it. Point such a tool at a folder in the working copy.
+# Hooks of the repository run outside the sandbox. Pulsar starts nothing when a hook could run what
+# an agent may change. Such a hook, whole, that you know to be safe, such as a formatter: only your
+# own yes on each computer (`pulsar accept`) opens it.
+allow_hooks = []
 # `pulsar setup` writes the date when the checks passed in the sandbox. While it is empty, no agent starts.
 verified = ""
 
@@ -77,6 +81,11 @@ people = []
 # make milestones. You always can, unless an organization owns the repository: then name yourself
 # here. A name here has the rights of `people` too.
 control = []
+# Programs that may change the default branch, such as a merge queue or a release bot, as GitHub
+# names them: "renovate[bot]" or "renovate[bot]:<id>". When another one does, pulsar pauses. The
+# agents' app never may. "github-actions[bot]" lets every workflow do it, also one that an agent's
+# branch starts: name it only when no workflow there writes.
+bots = []
 
 [review]
 # Which pull requests the reviewer decides.

@@ -225,7 +225,7 @@ class Session(Two):
         self.assertEqual(self.ask("git switch -c agents/pulsar/builder/issue-6"), "")
         self.assertEqual(self.ask("git switch main"), "")
         self.assertEqual(self.refs(), ["issue-5", "issue-6"])
-        for command in (f"git checkout --detach {SHA[:12]}", "git fetch origin pull/9/head", f"git switch --detach origin/{D.MINE}"):
+        for command in (f"git checkout --detach {SHA}", "git fetch origin pull/9/head"):
             with self.subTest(command):
                 self.start(can="review", agent="reviewer")
                 self.assertEqual(self.ask(command), "")

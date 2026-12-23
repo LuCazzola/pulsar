@@ -265,7 +265,9 @@ ok "one agent alone starts when all is well, and the page forgets the refusal" '
 moved 2 "pulsar-acme-demo[bot]"; : > "$TMP/args"
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-builder 2>&1)"
 ok "one agent alone does not start after the app changed the default branch, and pulsar pauses" 'echo "$out" | grep -q "the agents. app changed .main. itself" && ! grep -q PROTOCOL "$TMP/args" && $R run demo-builder | grep -q "demo-builder: paused"'
-$R resume demo >/dev/null 2>&1; cp "$TMP/data.before" "$TMP/fake/data.json"; rm -f "$PULSAR_HOME/watch/demo.json"
+$R resume demo >/dev/null 2>&1; code=$?
+ok "that pause ends in a terminal only" '[ "$code" -ne 0 ] && [ -f "$PULSAR_HOME/paused/demo" ]'
+rm -f "$PULSAR_HOME/paused/demo"; cp "$TMP/data.before" "$TMP/fake/data.json"; rm -f "$PULSAR_HOME/watch/demo.json"
 sed -i 's/^version = .*/version = "9.0.0"/' .skills/pulsar/config.toml && commit -am newer && git push -q origin main
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "pulsar files are version 9.0.0 and this runner is" && ! echo "$out" | grep -q "^reporter"'

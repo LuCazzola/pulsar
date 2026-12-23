@@ -169,7 +169,7 @@ def make(repo, url, org):
         try:
             opened = browser and core.open_here(flow.here)
             print("Give the agents a GitHub identity of their own, a GitHub App. It takes two buttons.\n"
-                  + (f"1. Your browser opens GitHub. Press \"Create GitHub App\". If the name is taken, add a word to it." if opened else ""), flush=True)
+                  + ("1. Your browser opens GitHub. Press \"Create GitHub App\". If the name is taken, add a word to it." if opened else ""), flush=True)
             if person and not opened:
                 print(f"1. Copy this whole address into your browser, on any computer:\n\n{flow.elsewhere}\n\n"
                       "   On GitHub, press \"Create GitHub App\". If the name is taken, add a word to it.\n"

@@ -21,16 +21,6 @@ def config_at(base):
         return {}
 
 
-def trust_of(repo, base):
-    """Who is trusted, as the settings say that somebody accepted on this computer: a merge that names a new person in
-    `[trust]` gives the page's buttons to nobody before that."""
-    from .. import consent
-    config, accepted = config_at(base), consent.kept(repo)
-    if accepted:
-        config = {**config, "trust": consent.config(base, accepted["commit"]).get("trust", {})}
-    return core.policy_of(base, config)
-
-
 def labels_at(base):
     """State -> label as the default branch has it now; the cache clone's own files can be old."""
     return core.labels_of(core.read_at_default(base, ".skills/azimuth/azimuth.toml"))
@@ -109,7 +99,7 @@ def read_github(repo, url):
     """The part of the state that GitHub knows. It costs calls, so it is kept and read again when
     something changed (`core_state`)."""
     base = core.base_clone(repo, url)
-    policy, labels, path = trust_of(repo, base), labels_at(base), "repos/{owner}/{repo}"
+    policy, labels, path = core.policy_of(base), labels_at(base), "repos/{owner}/{repo}"
     issues = [i for i in core.gh_all(base, f"{path}/issues?state=open") if "pull_request" not in i]
     known = [i for i in issues if core.may(i.get("user"), policy, "queue")]
     hands = core.writers_of(lambda *a: core.gh(base, *a), known) if known else {}

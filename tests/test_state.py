@@ -12,8 +12,9 @@ class Waits(Fake):
     def pulls(self, **merge):
         """#6 has green checks and no review, #7 is reviewed, #8 is red."""
         rows = ((6, BOT, "a" * 40, "", "success", "src/a.py"), (7, OWNER, "b" * 40, "success", "success", ".github/workflows/ci.yml"), (8, BOT, "c" * 40, "", "failure", "src/a.py"))
-        self.serve({f"{R}/pulls": [pull(n, user, sha=sha, base="main") for n, user, sha, *_ in rows],
+        self.serve({R: {"id": 10, "owner": OWNER}, f"{R}/pulls": [pull(n, user, sha=sha, base="main") for n, user, sha, *_ in rows],
                     **{f"{R}/commits/{sha}/status": {"statuses": [{"context": "pulsar/review", "state": review}] if review else []} for _, _, sha, review, *_ in rows},
+                    **{f"{R}/commits/{sha}/statuses": [{"context": "pulsar/review", "state": review, "creator": OWNER}] if review else [] for _, _, sha, review, *_ in rows},
                     **{f"{R}/commits/{sha}/check-runs": {"check_runs": [{"status": "completed", "conclusion": checks}]} for _, _, sha, _, checks, _ in rows},
                     **{f"{R}/pulls/{n}/files": [{"filename": file}] for n, *_, file in rows}})
         p = self.pulsar

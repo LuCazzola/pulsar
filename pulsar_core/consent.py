@@ -13,11 +13,13 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from . import hooks
 from .bridge import core, load, trouble
 from .bridge.plain import line_of
 
 SECTIONS = ("environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review")
-AGENTS = ".skills/pulsar/agents/"
+OWN = ".skills/pulsar/"
+AGENTS = f"{OWN}agents/"
 CONSTELLATIONS = ".skills/pulsar/constellations/"
 CONFIG = ".skills/pulsar/config.toml"
 GUARD = ".skills/pulsar/hooks/guard.py"
@@ -58,9 +60,8 @@ def started(folder, ref):
                     to.parent.mkdir(parents=True, exist_ok=True)
                     to.write_text(show(folder, ref, path) or "", errors="surrogateescape")
         commands = [c for agent in core.connectors.AGENTS.values() for c in agent.started_commands(made)]
-    for word in dict.fromkeys(w for c in commands for w in core.words_of_command(c)):
-        path = os.path.normpath(word)
-        if path != "." and not path.startswith(("/", "~", "$", "..")) and (kind := hash_at(folder, ref, path)):
+    for path in dict.fromkeys(p for c in commands for p in hooks.paths_of(c)):
+        if kind := hash_at(folder, ref, path):
             place = os.path.dirname(path) if git(folder, "cat-file", "-t", kind).stdout.strip() == "blob" else path
             found[f"the folder {place}" if place else f"the file {path}"] = hash_at(folder, ref, place) if place else kind
     return found
@@ -118,6 +119,17 @@ def binding(folder, ref):
 def config(folder, ref):
     """config.toml of one commit; {} without one."""
     return tomllib.loads(show(folder, ref, CONFIG) or "")
+
+
+def accepted_config(checkout):
+    """config.toml as this computer accepted it. Where nothing was accepted yet, nothing starts, and it is that of the
+    default branch."""
+    url = git(checkout, "remote", "get-url", "origin").stdout.strip()
+    try:
+        accepted = kept(core.repo_slug(url)) if url else None
+    except Unknown:
+        return {}  # it names nobody
+    return config(core.STATE / "repos" / core.repo_slug(url) / "base", accepted["commit"]) if accepted else core.config_of(checkout)
 
 
 def mark(text):
@@ -244,8 +256,7 @@ def texts(base, ref, paths):
     for entry in filter(None, git(base, "ls-tree", "-r", "-z", ref, "--", *paths).stdout.split("\0")):
         about, path = entry.split("\t", 1)
         text = show(base, ref, path) or ""
-        if path == GUARD and not core.guard_changed(text, str(version_at(base, ref))):
-            out += ["", f"{path}: as pulsar ships it"]
+        if path.startswith(OWN) and about.startswith("100") and core.shipped(path, text, str(version_at(base, ref))):
             continue
         lines = [f"a link to {text}"] if about.startswith("120000") else ["another repository"] if about.startswith("160000") else text.splitlines()
         out += ["", f"{path}:", *(f"    {line}" for line in lines[:TEXT_LINES])]
@@ -253,11 +264,33 @@ def texts(base, ref, paths):
     return out
 
 
+def foreign_guard(repo, base):
+    """Why no setup goes on here, or "": this computer accepted nothing of the repository yet, and its guard is not
+    the one that pulsar ships. Each session starts that file outside the sandbox."""
+    with contextlib.suppress(Unknown):
+        if kept(repo) is not None:
+            return ""
+    head, folder = head_of(base), str(Path(GUARD).parent)
+    if more := [n for n in git(base, "ls-tree", "-r", "--name-only", "-z", head, "--", folder).stdout.split("\0") if n and n != GUARD]:
+        return f"{clean(', '.join(more[:5]))}: pulsar ships guard.py alone in that folder, and a file beside it can stand in for a part of Python"
+    text = show(base, head, GUARD)
+    changed = "" if text is None else core.guard_changed(text, str(version_at(base, head)))
+    return "" if changed == "" else f"{GUARD}: {changed or 'the repository has a newer pulsar than this computer: update the plugin first'}"
+
+
 def version_at(base, ref):
     try:
         return config(base, ref).get("version", "0")
     except ValueError:
         return "0"
+
+
+def everything(folder, ref, settings):
+    """All that binds and lies in a commit, for a person who accepted nothing of it yet: each setting, and the text
+    of each file that counts whole or that pulsar owns, but those that are as pulsar ships them."""
+    lines = [f"{name}: {json.dumps(value)}" for name, value in settings.items() if not whole(name)]
+    places = [*(whole(name) for name in settings if whole(name)), *([] if CONFIG in settings else [OWN])]
+    return lines + texts(folder, ref, list(dict.fromkeys(places)))
 
 
 def shown(repo, base):
@@ -269,8 +302,7 @@ def shown(repo, base):
     except Unknown:
         before = None
     if before is None:
-        lines = [f"{name}: {json.dumps(value)}" for name, value in now.items() if not whole(name)]
-        lines += texts(base, head, list(dict.fromkeys(whole(n) for n in now if whole(n))))
+        lines = everything(base, head, now)
     else:
         old = before["settings"]
         lines, paths = differs(old, now), [whole(n) for n in sorted({*old, *now}) if whole(n) and old.get(n) != now.get(n)]

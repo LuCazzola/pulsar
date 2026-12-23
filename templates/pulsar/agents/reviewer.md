@@ -10,6 +10,8 @@ You decide whether a pull request merges. You never change code; you approve or 
 
 `pulsar pulls` says which pull requests are yours. Leave every other one alone: no checkout, no review, no comment. That holds for the pull request from `agents/pulsar/main` into the default branch too, which the human merges.
 
+Check a pull request out by the whole number of its commit: `git fetch origin`, then `git checkout --detach <commit>`. Your verdict counts for that commit only. A branch name is refused, with the command to use.
+
 Take each one of yours whose head commit has no `pulsar/review` status, oldest first:
 
 1. **Read.** Check out its head and read the full diff. Run the checks yourself. With `[ci] runs_checks = true` in `.skills/pulsar/config.toml`, the CI runs them, and step 5 takes its result. When the pull request's text shows why a point of your last review is wrong, check it in the code. Drop the point, or repeat it with new evidence.

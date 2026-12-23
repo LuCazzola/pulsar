@@ -149,8 +149,7 @@ def cmd_pull(args):
 
 
 def cmd_verdict(args):
-    print(send("verdict", number=args.number, sha=args.commit or own_git("rev-parse", "HEAD").stdout.strip(),
-               approve=args.approve, body=text_of(args.text)))
+    print(send("verdict", number=args.number, sha=args.commit, approve=args.approve, body=text_of(args.text)))
 
 
 def cmd_merge(args):
@@ -345,12 +344,12 @@ class Desk:
         sandbox, noted that very command. The code under review runs in the same sandbox as the reviewer's
         commands and can leave a request here too, so a request alone decides nothing."""
         with self.guard() as guard:
-            noted, read = guard.memory.pop("decision", None) or {}, guard.memory.get("reading", {})
+            noted, read = guard.memory.pop("decision", None) or {}, guard.memory.get("read", [])
         if type(given["number"]) is not int or noted.get("act") != act or noted.get("number") != given["number"] \
                 or act == "verdict" and noted.get("approve") is not given["approve"] \
                 or not 0 <= time.time() - noted.get("at", 0) <= DECISION_SECONDS:
             raise No(f"nobody typed this decision. Write `pulsar {act} {given['number']} ...` as a command of its own, not in a script")
-        return read.get(str(given["number"]), "")
+        return read
 
     def shut(self, base):
         """The branches that no request changes, whatever they are called."""
@@ -395,18 +394,21 @@ class Desk:
     # -- the requests
 
     def take(self, given, name, base, hands):
-        """The lock of what the session starts on: an issue, or a pull request by its number, its branch or a commit of it."""
+        """The lock of what the session starts on: an issue, or a pull request by its number, its branch or a commit of it.
+        A reviewer checks out a commit by its whole number: a branch in the working copy can be old, and the code
+        under review can move it."""
         wanted, pull = str(given["what"]), None
         if self.can == "review":
             pull = next((p for p in ours(hands.every("/pulls?state=open"), base)
                          if wanted in (str(p["number"]), p["head"]["ref"]) or len(wanted) > 6 and p["head"]["sha"].startswith(wanted)), None)
+            if pull and not re.fullmatch(r"\d{1,9}|[0-9a-f]{40}", wanted):
+                raise No(f"check #{pull['number']} out by its commit, so that your verdict is about what you read: git fetch origin && git checkout --detach {pull['head']['sha']}")
             wanted = pull["number"] if pull else ""
         if re.fullmatch(r"\d{1,9}", str(wanted)):
             if self.can == "code":
                 self.not_begun(base, hands, wanted)
             self.locks.take(f"{'pull' if self.can == 'review' else 'issue'}-{wanted}", hands)
-        # The session guard keeps it, out of the session's reach: the commit that this review is about.
-        return f"{pull['number']} {pull['head']['sha']}" if pull else ""
+        return ""
 
     def begun(self, base):
         """{issue: [(branch, commit)]}: work of the project's other agents that is on GitHub and not in the target
@@ -554,12 +556,13 @@ class Desk:
         the merge, or the issue back to the builder."""
         self.role("review")
         read = self.decided("verdict", given)
-        pull, sha, number = self.reviewed(given, hands, "posting its status"), given["sha"], given["number"]
-        # `sha` comes from the working copy, where the code under review runs too. `read` is the commit that
-        # GitHub had when the reviewer checked it out, kept where no session writes.
-        if pull["head"]["sha"] != sha or read != sha:
-            raise No(f"#{number} is at {pull['head']['sha'][:10]}, and you {f'read {str(read or sha)[:10]}' if read or sha != pull['head']['sha'] else 'did not check it out in this session'}. "
-                     f"Run `git checkout --detach {pull['head']['sha']}` as a command, read that, then decide")
+        pull, number = self.reviewed(given, hands, "posting its status"), given["number"]
+        # Nothing of the working copy counts here, because the code under review runs there too. `read` are the
+        # commits that the reviewer's own commands named, kept by the session guard where no session writes.
+        sha = pull["head"]["sha"]
+        if sha not in read or given.get("sha") and not sha.startswith(str(given["sha"]).lower()):
+            raise No(f"#{number} is at {sha[:10]}, and you did not check that commit out in this session. "
+                     f"Run `git fetch origin && git checkout --detach {sha}`, read that, then decide")
         if not str(given["body"]).strip():
             raise No("say in the text what you checked, or what must change")
         core.refuse_mention(given["body"])
@@ -691,18 +694,22 @@ def sweep(routine):
 # --- the default branch, after the fact ----------------------------------------------------------
 
 def open_to_workflows(repo, base):
-    """Why no agent may start, or "": GitHub gives each workflow a login that writes code, nothing protects the
-    default branch, and the agents' work starts workflows. An answer that does not come stops nothing here:
-    `watch.look` looks afterwards."""
+    """Why no agent may start, or "": GitHub gives each workflow a login that writes code, and the agents' work starts
+    workflows. A protected branch does not hold that login: it can post the status and merge. Only an approval that a
+    person must give does. No answer on the login stops nothing here: `watch.look` looks afterwards."""
     owner, name = core.github_name(core.git_try(base, "remote", "get-url", "origin").stdout.strip())
     try:
         branch = core.default_branch(base)
-        if not owner or (core.gh(base, f"repos/{owner}/{name}/actions/permissions/workflow") or {}).get("default_workflow_permissions") != "write" \
-                or (core.gh(base, f"repos/{owner}/{name}/branches/{branch}") or {}).get("protected") is not False:
-            return ""
+        given = (core.gh(base, f"repos/{owner}/{name}/actions/permissions/workflow") or {}) if owner else {}
     except FAULTS:
         return ""
-    return (f"GitHub gives each workflow a login that writes code, and nothing protects `{branch}`, so the agents' work could change it. "
+    if given.get("default_workflow_permissions") != "write":
+        return ""
+    with contextlib.suppress(*FAULTS, AttributeError, TypeError):
+        reviews = core.gh(base, f"repos/{owner}/{name}/branches/{branch}/protection").get("required_pull_request_reviews") or {}
+        if reviews.get("required_approving_review_count", 0) > 0 and given.get("can_approve_pull_request_reviews") is False:
+            return ""
+    return (f"GitHub gives each workflow a login that writes code, and no person must approve a change of `{branch}`, so the agents' work could change it. "
             f"Run: {' '.join(narrow_workflows(owner, name))}")
 
 

@@ -53,7 +53,7 @@ def repository_below(folder):
     seen = 0
     for at, inner, files in os.walk(folder):
         seen += 1
-        if ".git" in inner or ".git" in files:
+        if ".git" in inner or ".git" in files or "HEAD" in files and "objects" in inner:  # the second: one with no checkout
             return at
         if seen > FOLDERS_MOST:
             break

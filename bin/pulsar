@@ -136,12 +136,12 @@ if not (ROOT / "pulsar_core/__init__.py").is_file():
     complete()
 sys.path.insert(0, str(ROOT))
 import pulsar_core  # noqa: E402
-from pulsar_core import bridge, connectors, package, paint, pause, spend, watch  # noqa: E402
+from pulsar_core import bridge, connectors, hooks, package, paint, pause, spend, watch  # noqa: E402
 
 bridge.core.bind(globals())
 from pulsar_core.bridge.plain import person_line, sentence_faults  # noqa: E402
 from pulsar_core.connectors import ConnectorError, TimedOut  # noqa: E402
-from pulsar_core.files import new_folder, write_whole  # noqa: E402
+from pulsar_core.files import link_to, new_folder, write_whole  # noqa: E402
 
 if pulsar_core.VERSION != VERSION:
     # An update moved the link while Python read this file. The next start gets one version whole.
@@ -577,7 +577,8 @@ def reviewed(every, sha, policy, number, base):
     The newest status counts, and only this list says who posted it."""
     last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == REVIEW), None)
     return bool(last) and last.get("state") == "success" and standing(last.get("creator"), policy) == "agents" \
-        and last.get("description") in (approval(number, base), "The reviewer approved it")  # the second: from before 0.3.17
+        and (last.get("description") == approval(number, base)
+             or last.get("description") == "The reviewer approved it" and str(last.get("created_at") or "9") < "2027")  # from before 0.3.17
 
 
 def owner_approved(every, sha, policy):
@@ -980,13 +981,15 @@ RECORD_LINE = re.compile(r"\s*(\*\*[\w .-]+\*\* · |\*\*Verified:\*\*|Blocked by
 
 
 TRUSTED = re.compile(r"([A-Za-z0-9-]+)(?::([1-9][0-9]{0,18}))?")  # an entry of `[trust]`: `login`, or `login:id`
+BOT_NAME = re.compile(r"[A-Za-z0-9-]+\[bot\](:[1-9][0-9]*)?")  # a program, as GitHub names it
 
 
 def trust_settings(config):
-    """{"people", "control", "app"} from config.toml. An entry of another form trusts nobody."""
+    """{"people", "control", "bots", "app"} from config.toml. An entry of another form trusts nobody."""
     trust, app = config.get("trust", {}), config.get("identity", {}).get("github_app", "")
     named = {key: found if isinstance(found := trust.get(key, []), list) else [] for key in ("people", "control")}
-    return {**{key: [e.lower() for e in found if isinstance(e, str) and TRUSTED.fullmatch(e)] for key, found in named.items()},
+    bots = [b.lower() for b in found if isinstance(b, str) and BOT_NAME.fullmatch(b)] if isinstance(found := trust.get("bots", []), list) else []
+    return {**{key: [e.lower() for e in found if isinstance(e, str) and TRUSTED.fullmatch(e)] for key, found in named.items()}, "bots": bots,
             "app": f"{app}[bot]" if isinstance(app, str) and app else ""}
 
 
@@ -1018,6 +1021,8 @@ def trust_lines(config, organization, account):
     given = {key: config.get("trust", {}).get(key, []) for key in ("people", "control")}
     wrong = [(key, e) for key, found in given.items() for e in (found if isinstance(found, list) else [found])
              if not isinstance(e, str) or not TRUSTED.fullmatch(e)]
+    bots = config.get("trust", {}).get("bots", [])
+    wrong += [("bots", b) for b in (bots if isinstance(bots, list) else [bots]) if not isinstance(b, str) or not BOT_NAME.fullmatch(b)]
     named, nobody = trust_settings(config), "an organization owns the repository, so nobody {} yet: name the logins in `[trust] {}`"
     owner = [] if organization else ["the owner"]
     out = [(False, "the names in `[trust]`", f"`{key}` takes GitHub logins, `login` or `login:id`, not {entry!r}, which trusts nobody") for key, entry in wrong]
@@ -1043,14 +1048,15 @@ def may(user, policy, act):
 
 
 def policy_of(checkout, config=None):
-    """The trust policy: from the session's file in an agent session, else from the default
-    branch's config. The owner always comes from GitHub."""
+    """The trust policy: from the session's file in an agent session, else from the settings that this computer
+    accepted, so a merge that names a new person trusts nobody before the yes. The owner always comes from GitHub."""
     note = os.environ.get("PULSAR_SESSION")
     if note:
         policy = json.loads(Path(note).read_text())
     else:
         if config is None:
-            config = config_of(checkout)
+            from pulsar_core import consent
+            config = consent.accepted_config(checkout)
         policy = {**trust_settings(config), "scope": config.get("review", {}).get("scope", "agents")}
     policy.setdefault("owner", gh(checkout, "repos/{owner}/{repo}")["owner"])
     policy.setdefault("me", my_id())
@@ -1609,6 +1615,7 @@ class Guard:
     def __init__(self, work, efforts=()):
         self.efforts = list(efforts)  # of the coding agent, lowest first
         self.starts = []  # what the session starts on with this call: the runner takes its lock
+        self.read = []  # the commits that a reviewer checks out with this call
         self.work = Path(work)
         self.session = json.loads((self.work.parent / SESSION_FILE).read_text())
         self.memory_file = self.work.parent / "guard.json"
@@ -1733,6 +1740,8 @@ class Guard:
             if git_verb(words) in ("switch", "checkout", "worktree"):
                 self.starts += [found.group(1) if self.session.get("can") == "code" else word.removeprefix("origin/") for word in words[1:]
                                 if (found := re.search(r"/issue-(\d+)$", word)) or self.session.get("can") == "review" and re.fullmatch(r"[0-9a-f]{7,40}", word)]
+                if self.session.get("can") == "review" and "--" not in words:
+                    self.read += [word for word in words[1:] if re.fullmatch(r"[0-9a-f]{40}", word)]
             if any(w.split("/")[-1] == "git" for w in words):
                 self.strangers_refs(words)
 
@@ -2116,13 +2125,11 @@ def session_refusal(call, work, agent):
             ok, text = desk.exchange(Path(work).parent, "take", wait=90, what=what)
             if not ok:
                 return text
-            if read := re.fullmatch(r"(\d+) ([0-9a-f]{40})", text):
-                guard = Guard(work, agent.efforts())
-                try:  # the runner's answer, which no session writes: the commit that a verdict can be about
-                    guard.memory.setdefault("reading", {})[read[1]] = read[2]
-                finally:
-                    guard.save()
-                    guard.lock.close()
+    if read := guard.read:  # what a verdict can be about. A whole number names one content, whatever a program does to the copy's git folder
+        guard = Guard(work, agent.efforts())
+        with contextlib.closing(guard.lock):
+            guard.memory["read"] = [*guard.memory.get("read", []), *read][-50:]
+            guard.save()
     return None
 
 
@@ -2715,7 +2722,9 @@ def run_setup(config, work, env, log, repo):
         drop_compiled(work, names)
     log.write_text(result.stdout + result.stderr + (
         f"\npulsar: the setup command changed {', '.join(changed[:8])}. That binds the session or names programs that run outside its sandbox, "
-        "so no session starts. A setup writes other files only: no hook, no git configuration, no protected file\n" if changed else ""))
+        "so no session starts. A setup writes other files only: no hook, no git configuration, no protected file, no instruction file that git has\n" if changed else "") + (
+        "\npulsar: submodules, git LFS and hooks of `pre-commit` or `husky` change git's own folder, which a setup may not do. Leave that step out of the setup\n"
+        if (changed or result.returncode) and re.search(r"\b(submodules?|lfs|pre-commit|husky)\b", setup) else ""))
     return result.returncode == 0 and not changed
 
 
@@ -2727,7 +2736,9 @@ def held_names(work, config):
     """What the setup command may not change in the copy, as paths from its top: the guarded files, all that the
     coding agents read before a session, and what git takes programs from."""
     started = [name for agent in connectors.AGENTS.values() for name in (*agent.started_files, *agent.started_folders)]
-    return list(dict.fromkeys([*guarded_names(work, config), *started, ".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"]))
+    texts = {name for agent in connectors.AGENTS.values() for name in agent.context_files}
+    texts |= {path for path in session_git(work, "ls-files", "-z").stdout.split("\0") if path.rpartition("/")[2] in texts}
+    return list(dict.fromkeys([*guarded_names(work, config), *started, *sorted(texts), ".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"]))
 
 
 def held_state(work, config):
@@ -2788,36 +2799,6 @@ def guarded_names(work, config):
             found |= {"/".join(folders[:i + 1]) for i, folder in enumerate(folders) if folder in loose}
         names += sorted(found, key=lambda p: (p.count("/"), p))[:200]
     return list(dict.fromkeys(names))
-
-
-# Programs that run what a repository says, from files that every agent may change.
-PROJECT_RUNNERS = ("npm", "npx", "pnpm", "yarn", "bun", "make", "just", "tox", "nox", "poetry", "uv", "uvx", "pipenv", "pytest", "pre-commit", "cargo", "go", "gradle", "mvn", "rake", "bundle")
-
-
-def words_of_command(command):
-    return [w for w in re.split(r"[\s\"'`;|&()<>=]+", re.sub(r"\$\(pwd\)|\$\{?PWD\}?", ".", command)) if w]
-
-
-def loose_hook(work, config, agent):
-    """The first command that the coding agent starts outside its sandbox and that a session could
-    change, with the fix; "" when there is none. A session writes a script, and the next tool call
-    starts it with the person's rights. Its whole folder must be guarded: a file beside a script
-    can stand in for a module that the script imports."""
-    names = guarded_names(work, config)
-    for command in agent.started_commands(work):
-        words = words_of_command(command)
-        for word in words:
-            if word in PROJECT_RUNNERS or re.match(r"python[\d.]*$", word) and "-m" in words:
-                return f"the hook `{command[:120]}` runs `{word}`, which starts files that an agent may change: call a script in a folder of `[protect] paths`"
-            path = os.path.normpath(word)
-            if path in (".", "/") or path.startswith(("/", "~", "$", "..")) or not (word.startswith("./") or (work / path).is_file()):
-                continue
-            folder = os.path.dirname(path)
-            if (work / path).is_dir() or any(folder == n or folder.startswith(n + "/") for n in names if n):
-                continue
-            return (f"the hook `{command[:120]}` starts `{path}` outside the sandbox, and an agent may change it: "
-                    + (f'add "{folder}/" to `[protect] paths`' if folder else "move it into a folder of `[protect] paths`"))
-    return ""
 
 
 def guarded_paths(work, config):
@@ -3217,8 +3198,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         return finish("setup-failed")
     env.update(caches_in(work.parent / "cache"))
 
-    if loose_hook(work, config, agent_program):
-        return finish("preflight-failed", summary=loose_hook(work, config, agent_program))
+    if loose := hooks.loose_hook(work, config, agent_program):
+        return finish("preflight-failed", summary=loose)
     if context_link(work.resolve(), work.resolve()):
         return finish("preflight-failed", summary=f"{context_link(work.resolve(), work.resolve())} is a link to a place outside the repository, "
                       "and the coding agent would read it into the session: put a plain file there")
@@ -5164,22 +5145,28 @@ def verified_line(repo, config, azimuth):
     return True, f"{proof.get('on')}, on this computer"
 
 
+def shipped(path, text, version):
+    """Whether a file under `.skills/` is as this pulsar ships it, or as the one of that version did."""
+    template = path.removeprefix(".skills/")
+    if (mine := ROOT / "templates" / template).is_file() and text == mine.read_text():
+        return True
+    try:
+        known = json.loads((ROOT / "templates.lock.json").read_text())[version]["files"][template]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return hashlib.sha256(text.encode(errors="surrogateescape")).hexdigest()[:16] == known
+
+
 def guard_changed(text, version):
     """Why the guard of a repository, as `text`, is not the one that pulsar shipped, "" when it is, None
     when this runner is older and cannot tell. Every other rule of the repository rests on that file."""
-    mine = ROOT / "templates/pulsar/hooks/guard.py"
     if text is None:
         return "there is no .skills/pulsar/hooks/guard.py on the default branch: `/pulsar:init` installs it"
-    if mine.is_file() and text == mine.read_text():
+    if shipped(".skills/pulsar/hooks/guard.py", text, version):
         return ""
     if version_key(version) > version_key(VERSION):
         return None
-    try:
-        known = json.loads((ROOT / "templates.lock.json").read_text())[version]["files"]["pulsar/hooks/guard.py"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return f"it is not the file of any version that this runner knows ({version}): `/pulsar:init` puts it back"
-    return "" if hashlib.sha256(text.encode()).hexdigest()[:16] == known else (
-        f"it is not the file of pulsar {version}: read what differs, then `/pulsar:init` puts it back")
+    return f"it is not the file of pulsar {version}: read what differs, then `/pulsar:init` puts it back"
 
 
 ANY_SOURCE = (None, -1)  # how GitHub writes "any source" for a required check
@@ -5327,7 +5314,7 @@ def cmd_doctor(args):
         sh("git", "clone", "--quiet", "--shared", "--no-checkout", str(base), str(copy))
         sh("git", "-c", f"core.hooksPath={os.devnull}", "checkout", "--quiet", "--detach", sh("git", "rev-parse", f"origin/{default_branch(base)}", cwd=base), cwd=copy)
         for agent in agents:
-            loose = loose_hook(copy, config, agent)
+            loose = hooks.loose_hook(copy, config, agent)
             say(not loose, f"{agent.name} starts nothing outside its sandbox that an agent may change", loose)
     # GitHub
     full_name = f"{owner}/{name}"
@@ -5507,7 +5494,7 @@ def verify_unaccepted(repo, work, config):
         commit = sh("git", "-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost", "commit-tree", sh("git", "write-tree", cwd=work), "-m", "verify", cwd=work)
         sh("git", "reset", "--quiet", cwd=work)
         now, before = consent.binding(work, commit), consent.kept(repo)
-        lines = consent.differs(before["settings"], now) if before else [f"environment.setup: {json.dumps(config.get('environment', {}).get('setup') or '')}"]
+        lines = consent.differs(before["settings"], now) if before else consent.everything(work, commit, now)
     except consent.Unknown as error:
         lines = [str(error)]
     if not lines:
@@ -5548,10 +5535,11 @@ def cmd_verify(args):
         changed = sh("git", "ls-files", "-z", "--modified", "--others", "--exclude-standard", cwd=checkout, check=False)
         for name in filter(None, changed.split("\0")):
             source, copy = checkout / name, work / name
+            while link := link_to(work, name):  # the last commit can hold one here, and it leads out of the copy
+                link.unlink()
             if source.is_file():
-                copy.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, copy)
-            elif copy.exists():
+                write_whole(copy, source.read_bytes(), stat.S_IMODE(source.stat().st_mode), inside=work)
+            elif os.path.lexists(copy):
                 copy.unlink()
         config_file = work / ".skills/pulsar/config.toml"
         config = tomllib.loads(config_file.read_text()) if config_file.is_file() else {}
@@ -5761,8 +5749,11 @@ def main():
     p = sub.add_parser("session-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=cmd_session_guard)  # a hook, not for a person
     p = sub.add_parser("login-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=cmd_login_guard)  # a hook, not for a person
     args = parser.parse_args()
-    # The system stops a run with SIGTERM: as an exit, so cleanup (the app's token) still runs.
-    signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
+    # The system stops a run with SIGTERM, a terminal with the others: as an exit, so the session ends with it and
+    # cleanup (the app's token) still runs. What the caller ignores, as `nohup` does, stays ignored.
+    for sign in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT):
+        if signal.getsignal(sign) != signal.SIG_IGN:
+            signal.signal(sign, lambda signum, _frame: sys.exit(128 + signum))
     try:
         args.fn(args)
     except ConnectorError as error:

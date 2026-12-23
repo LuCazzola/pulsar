@@ -11,6 +11,8 @@ A security release. The whole plugin was audited, and each problem found was fix
 - Update Claude Code to 2.1.314 or newer: an older one lacks locks that pulsar needs, and no session starts with it.
 - When an organization owns the repository, name yourself in `[trust] control`. Without it, the requests of your page are refused.
 - Look at your open pull requests of the agents. One that changes a `CLAUDE.md`, an `AGENTS.md` or azimuth's `tickets/README.md` is now refused: these files are yours.
+- Look at the hooks in `.claude/settings.json`. Write each script from the top, `"$CLAUDE_PROJECT_DIR/<folder>/x.sh"`, and put the folder in `[protect] paths`. Another hook, such as a formatter, needs a line in `[sandbox] allow_hooks`.
+- Does a bot change your default branch, such as a merge queue? Name it in `[trust] bots`, else pulsar pauses.
 - Look at `[environment] setup`. It now runs in a sandbox: it writes in the working copy and its cache only. `setup_writes` opens more folders. `setup_sandbox = false` switches the sandbox off.
 
 **Fixed**
@@ -62,6 +64,16 @@ A security release. The whole plugin was audited, and each problem found was fix
 - An issue that a stranger ever changed stays a stranger's.
 - An agent could write a commit in another person's name. It is not pushed.
 - A session that wrote instructions for the coding agent, in any folder, is not resumed.
+- `pulsar setup` ran the guard that lay in the repository, whoever wrote it. It runs its own, and a foreign guard stops it.
+- The plan of a first setup did not show hooks, agents and settings that were there already. It shows them, before your yes.
+- Some forms of a hook hid that an agent may change its script. Pulsar now lets pass only a hook that it can read whole.
+- A verdict could count for a commit that the reviewer did not read. The reviewer now names the commit by its whole number.
+- A protected branch switched off the check for workflows that may write. Now only a required approval does.
+- A page state that somebody replaced whole stayed. Your computer writes its own again.
+- A session in a terminal went on after the terminal closed. It ends with its runner.
+- A hidden folder inside one of `setup_writes` was open to the setup. It stays hidden.
+- `pulsar verify` could write through a link in the last commit.
+- The setup could change the root `CLAUDE.md`. It cannot change an instruction file that git has.
 - The old text of a milestone is kept on your computer when the page or a session changes it.
 
 **New**

@@ -54,7 +54,9 @@ def look(routine):
     try:
         branch, app = core.default_branch(core.base_clone(repo, routine["url"])), core.app_identity(repo)["login"].lower()
         new = new_entries(repo, owner, name, branch, last)
-        found = next((entry for entry in new if last is not None and entry["id"] > last and by_program(entry, app)), None)
+        from . import consent
+        bots = core.trust_settings(consent.accepted_config(core.STATE / "repos" / repo / "base"))["bots"]
+        found = next((entry for entry in new if last is not None and entry["id"] > last and by_program(entry, app, bots)), None)
         broken = broken or (found and said(found, branch, app)) or ""
         unknown, known = "", {"id": max([entry["id"] for entry in new], default=last or 0)}
     except (core.AppError, *FAULTS) as error:
@@ -80,10 +82,13 @@ def blind(repo):
     return f"GitHub did not say {times} times in a row who changed the default branch: `gh auth status` and `pulsar doctor` tell more" if times >= BLIND_MOST else ""
 
 
-def by_program(entry, app):
-    """Whether a bot did it. The login of a workflow is one, and an agent's branch can start a workflow."""
+def by_program(entry, app, bots=()):
+    """Whether a bot did it that the person did not let (`[trust] bots`): never the agents' app. The login of a
+    workflow is one, and an agent's branch can start a workflow."""
     who = entry.get("actor") or {}
     login = str(who.get("login") or "").lower()
+    if login and login != app and core.is_named({**who, "login": login}, bots):
+        return False
     return who.get("type") == "Bot" or login.endswith("[bot]") or login == app
 
 
@@ -91,4 +96,4 @@ def said(entry, branch, app):
     login = str((entry.get("actor") or {}).get("login") or "")
     who = "the agents' app" if login.lower() == app else f"the program {cut(login, 60)}"
     return (f"{who} changed `{branch}` itself ({entry.get('activity_type', 'push')}, commit {str(entry.get('after'))[:10]}, {entry.get('timestamp', '')}). "
-            "Only people may do that. Look at the commit")
+            "Only people may do that, and the programs in `[trust] bots`. Look at the commit")

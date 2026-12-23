@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .base import GUARANTEES, Agent, ConnectorError, Result, Session, State, TimedOut
+from .base import GUARANTEES, TOP, Agent, ConnectorError, Result, Session, State, TimedOut
 
 BACKGROUND_CUT = "Background tasks still running"  # its line in stderr when it stops them
 LIMIT = re.compile(r"hit your [\w -]{0,40}limit|(usage|session|weekly) limit reached", re.I)
@@ -35,13 +35,18 @@ GUARD_SECONDS = float(os.environ.get("PULSAR_GUARD_SECONDS") or 120)  # a guard 
 GUARD_COMMAND = ('python3 -I "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"; said=$?; '
                  '[ $said -eq 0 ] || [ -z "$PULSAR_CAN" ] || exit 2; exit $said')  # as in templates/claude/settings.json
 OLD_GUARD_COMMAND = GUARD_COMMAND.replace("python3 -I ", "python3 ")  # before 0.3.17: Python then takes a module beside the guard too
+SYNC_COMMAND = ('[ -n "$PULSAR_CAN" ] || [ ! -x "$HOME/.local/share/pulsar/bin/pulsar" ] || '
+                '(cd "$CLAUDE_PROJECT_DIR" && "$HOME/.local/share/pulsar/bin/pulsar" sync . >/dev/null 2>&1 &)')
+OWN_HOOKS = (GUARD_COMMAND, OLD_GUARD_COMMAND, SYNC_COMMAND)  # compared whole: `hooks.py` does not read them
 INSTALL = "Install it: https://code.claude.com/docs/en/setup"
 
 
 def run_group(command, limit=None, **more):
     """`subprocess.run` in a process group of its own, and all of the group ends with it: a time limit that
     stops one program alone leaves what that program started, and it would go on in the working copy."""
-    program = subprocess.Popen(command, start_new_session=True, **more)
+    # In a group of its own it does not hear that the terminal closed, and nothing ends it when the runner is killed.
+    tied = ["setpriv", "--pdeathsig", "TERM", "--"] if shutil.which("setpriv") else []
+    program = subprocess.Popen([*tied, *command], start_new_session=True, **more)
     try:
         out, said = program.communicate(timeout=limit)
         return subprocess.CompletedProcess(command, program.returncode, out, said)
@@ -62,6 +67,37 @@ def read_json(path):
     return found if isinstance(found, dict) else {}
 
 
+def hooks_in(text, name):
+    """The commands of the hooks that the head of a skill or an agent brings. Pulsar reads no YAML in general, so only
+    the plain form counts: one `key: value` on each line. Any other form gives a line that no check lets pass."""
+    head = re.match(r"\s*---[ \t]*\n(.*?)\n---", text, re.S)
+    start = head and re.search(r"""^[ \t]*[{"'? ]*hooks["']?\s*:""", head[1], re.M)
+    if not start:
+        return []
+    found, strange = [], [f"(hooks in {name}, written in a form that pulsar does not read)"]
+    for n, line in enumerate(head[1][start.start():].split("\n")):
+        if n and line[:1].strip() not in ("", "-", "#"):
+            break  # the next key of the head
+        one = re.fullmatch(r"""[ \t-]*(\w+):(?:[ \t]+([^\s{\[|>&*!%@#?].*))?[ \t]*|[ \t]*(#.*)?""", line)
+        if not one or n == 0 and one[2]:
+            return strange
+        if one[1] == "command":
+            value = (one[2] or "").strip()
+            if value[:1] == '"':
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    return strange
+            elif value[:1] == "'":
+                if not re.fullmatch(r"'([^']|'')*'", value):
+                    return strange
+                value = value[1:-1].replace("''", "'")
+            if not value:
+                return strange
+            found.append(value)
+    return found
+
+
 class ClaudeCode(Agent):
     id = "claude-code"
     name = "Claude Code"
@@ -75,6 +111,7 @@ class ClaudeCode(Agent):
     branch_prefixes = ("claude/",)
     started_files = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
     started_folders = (".claude",)
+    top_word = "$CLAUDE_PROJECT_DIR"
     context_files = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules")
 
     # --- what is here ---
@@ -146,7 +183,7 @@ class ClaudeCode(Agent):
             network = given.get("network") if isinstance(given.get("network"), dict) else {}
             for name, on in (("excludedCommands", given.get("excludedCommands")), ("network.allowAllUnixSockets", network.get("allowAllUnixSockets"))):
                 if on:
-                    return (f"`sandbox.{name}` in {file} lets commands of an agent out of the sandbox", f"Take it out of that file, or give the agents another account: `pulsar account`")
+                    return (f"`sandbox.{name}` in {file} lets commands of an agent out of the sandbox", "Take it out of that file, or give the agents another account: `pulsar account`")
         return None
 
     def sandbox_problem(self):
@@ -270,6 +307,8 @@ class ClaudeCode(Agent):
         def look(value, key=""):
             if isinstance(value, dict):
                 for name, one in value.items():
+                    if name == "command" and isinstance(one, str) and isinstance(value.get("args"), list):
+                        one = " ".join([one, *(f'"{arg}"' for arg in value["args"])])
                     look(one, name)
             elif isinstance(value, list):
                 for one in value:
@@ -281,9 +320,9 @@ class ClaudeCode(Agent):
             look(read_json(Path(work) / ".claude" / name))
         for file in sorted((Path(work) / ".claude").rglob("*.md")):  # a skill or an agent can bring hooks too
             if file.is_file():
-                head = re.match(r"---\n(.*?)\n---", file.read_text(errors="replace"), re.S)
-                found += re.findall(r"^[ \t-]*command:[ \t]*(.+)$", head[1], re.M) if head else []
-        return [re.sub(r"\$\{?CLAUDE_PROJECT_DIR\}?", ".", command) for command in found]
+                found += hooks_in(file.read_text(encoding="utf-8-sig", errors="replace"), file.relative_to(work))
+        return [f"(a hook of {self.name} with a control sign)" if TOP in line else re.sub(r"\$CLAUDE_PROJECT_DIR\b|\$\{CLAUDE_PROJECT_DIR\}", TOP, line)
+                for line in found if line not in OWN_HOOKS]
 
     def shared_temp(self):
         return [p for p in (f"/tmp/claude-{os.getuid()}", str(TEMP)) if os.path.isdir(p)]

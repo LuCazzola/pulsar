@@ -503,7 +503,7 @@ class Decide(Desk):
     def checked_out(self, sha):
         """What the session guard keeps when the reviewer checks the pull request out."""
         note = self.run_dir / "guard.json"
-        note.write_text(json.dumps(dict(json.loads(note.read_text()) if note.exists() else {}, reading={"9": sha})))
+        note.write_text(json.dumps(dict(json.loads(note.read_text()) if note.exists() else {}, read=[sha])))
 
     def changed(self):
         return self.calls("PUT") + self.calls(f"POST {R}") + self.calls("PATCH") + self.calls(f"DELETE {R}")
@@ -580,9 +580,28 @@ class Decide(Desk):
 
     def test_only_the_commit_that_was_read(self):
         self.github(one=pull(9, BOT, sha=OTHER))
+        self.checked_out(self.head)
         for how in ("--approve", "--send-back"):
             self.no(f"git checkout --detach {OTHER}", "verdict", "9", how, "--text", "say.md")
+            self.no(f"git checkout --detach {OTHER}", "verdict", "9", how, "--text", "say.md", "--commit", OTHER)
         self.assertEqual(self.changed(), [])
+
+    def test_a_commit_was_read_when_the_reviewer_named_it_whole(self):
+        """The code under review writes the copy's git folder, and a branch there can be older than GitHub's."""
+        memory = self.run_dir / "guard.json"
+        read = lambda: json.loads(memory.read_text()).get("read", [])  # noqa: E731
+        self.github(**{f"{R}/pulls": [pull(9, BOT, sha=self.head)]})
+        memory.write_text("{}")
+        (self.work / ".git/HEAD").write_text(self.head + "\n")
+        self.no("did not check that commit out", "verdict", "9", "--approve", "--text", "say.md")
+        for typed in (f"git checkout --detach origin/{MINE}", f"git switch --detach {MINE}", f"git checkout {self.head[:12]}"):
+            self.assertIn(f"git checkout --detach {self.head}", self.ask(typed), typed)
+        for typed in (f"git checkout {self.head} -- say.md", f"echo {self.head}", f"git show {self.head}"):
+            self.assertEqual(self.ask(typed), "", typed)
+        self.assertEqual(read(), [])
+        self.assertEqual(self.ask(f"git fetch origin && git checkout --detach {self.head}"), "")
+        self.assertEqual(read(), [self.head])
+        self.done("verdict", "9", "--send-back", "--text", "say.md")
 
     def test_a_check_that_did_not_pass_holds_the_approval(self):
         good = {"status": "completed", "conclusion": "success"}
@@ -776,6 +795,18 @@ class Watch(Desk):
         self.assertIn("it is not known who changed the default branch", unknown)
         self.pushes((2, "push", BOT), (1, "push", OWNER))
         self.assertIn("changed `main`", self.pulsar.watch.look(self.ROUTINE)[0])
+
+    def test_a_program_that_the_person_let(self):
+        def last(who, bots):
+            self.config(self.CONFIG + f"[trust]\nbots = {json.dumps(bots)}\n")
+            self.pulsar.pause.lift("demo")
+            self.note('{"id": 1}')
+            self.pushes((2, "push", who), (1, "push", OWNER))
+            return self.pulsar.watch.look(self.ROUTINE)[0]
+        queue = {"login": "github-merge-queue[bot]", "id": 9, "type": "Bot"}
+        for bots, stops in ((["github-merge-queue[bot]"], False), (["GitHub-Merge-Queue[bot]:9"], False), ([], True), (["github-merge-queue[bot]:8"], True), (["github-merge-queue"], True), ("github-merge-queue[bot]", True)):
+            self.assertEqual(bool(last(queue, bots)), stops, bots)
+        self.assertIn("the agents' app", last(BOT, [BOT["login"]]), "never the agents' app")
 
     def note(self, text=None):
         path = Path(self.env["PULSAR_HOME"]) / "watch/demo.json"

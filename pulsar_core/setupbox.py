@@ -1,8 +1,9 @@
 """The box of `[environment] setup`: that command builds the project before a session, outside the coding
 agent's sandbox, and it starts what the project's dependencies bring. So it gets a sandbox of its own:
 it writes in the fresh copy, its package cache and a temp folder. It sees nothing of the home folder but the
-installed tools and what the settings open, and no socket of the desktop. What binds the session after it is
-read-only here, and the runner compares it afterwards (`left_as_it_was` in bin/pulsar)."""
+installed tools and what the settings open, and no socket that is a file. It shares the network, so it reaches
+`localhost` and the sockets with no file (abstract ones, such as an X server's): a known limit. What binds the
+session after it is read-only here, and the runner compares it afterwards (`held_state` in bin/pulsar)."""
 import os
 import shutil
 from pathlib import Path
@@ -49,6 +50,8 @@ def command(setup, work, writes, hidden, reads=(), held=()):
         path = Path(name).expanduser().resolve()
         path.mkdir(parents=True, exist_ok=True)
         line += ["--bind", str(path), str(path)]
+        for inner in closed:  # what `writes` opened again
+            line += hide(inner) if inner != path and inner.is_relative_to(path) and path != work else []
     for name in dict.fromkeys(map(str, held)):
         path = Path(name)
         if path.exists() and not path.is_symlink() and path.resolve() == path and path.is_relative_to(work):

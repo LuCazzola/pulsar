@@ -14,6 +14,9 @@ GUARANTEES = {
 }
 
 
+TOP = "\x02"  # stands for the top of the working copy in a command of `started_commands`: no command holds this sign
+
+
 class ConnectorError(Exception):
     """What a connector cannot do, in one sentence for the person, with the fix."""
 
@@ -111,6 +114,7 @@ class Agent:
     branch_prefixes = ()       # work branches that it names by itself
     started_files = ()         # files of a repository that name programs which it starts outside its sandbox
     started_folders = ()       # folders that hold such files, whole
+    top_word = "."             # how the repository's own files write the top of the working copy
     context_files = ()         # files, in the folder of a file that it reads and in each one above, whose text it takes by itself
 
     # what is here
@@ -160,8 +164,9 @@ class Agent:
         return []
 
     def started_commands(self, work):
-        """The shell commands that the repository in `work` makes this agent start outside its sandbox,
-        such as hooks. The top of the working copy is `.` in them, not a variable of the agent."""
+        """The shell commands that the repository in `work` makes this agent start outside its sandbox, such as
+        hooks, but those that pulsar itself ships. The top of the working copy is `TOP` in them, not a variable
+        of the agent. A file whose commands cannot be read gives a text that says so."""
         return []
 
     def shared_temp(self):
