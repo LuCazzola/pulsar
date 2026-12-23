@@ -84,13 +84,13 @@ class App(T.Fake):
             self.assertIn(f'action="{where}?state={flow.state}"', page)
             sent = json.loads(html.unescape(re.search(r'name="manifest" value="([^"]*)"', page).group(1)))
             self.assertEqual((sent["default_permissions"], sent["public"], sent["hook_attributes"]["active"]), (self.pulsar.APP_PERMISSIONS, False, False))
-            self.assertEqual(sent["redirect_url"], flow.here + "made")
+            self.assertEqual(sent["redirect_url"], f"http://{flow.host}/made")
         self.assertFalse({"workflows", "administration"} & set(self.pulsar.APP_PERMISSIONS))
         self.assertLessEqual(len(self.pulsar.app_name("a-long-owner-name", "a-very-long-repository-name")), 34, "GitHub's limit")
 
     def test_the_key_comes_to_this_computer_alone(self):
         flow = self.flow()
-        code, _, where = self.get(f"{flow.here}made?code=the-code&state={flow.state}")
+        code, _, where = self.get(f"http://{flow.host}/made?code=the-code&state={flow.state}")
         self.assertEqual((code, where), (302, "https://github.com/apps/pulsar-acme-demo/installations/new"))
         self.assertEqual([p.stat().st_mode & 0o777 for p in self.files_], [0o600, 0o600])
         self.assertEqual(self.files_[0].read_text(), "CLIENT_ID=Iv23test\n")
@@ -100,9 +100,27 @@ class App(T.Fake):
     def test_what_did_not_come_from_github_is_refused(self):
         flow = self.flow()
         for path, host in ((f"made?code=the-code&state=x{flow.state}", ""), ("made?code=the-code", ""), (f"made?code=other&state={flow.state}", ""),
-                           (f"made?code=../../user&state={flow.state}", ""), (f"made?code=the-code&state={flow.state}", "evil.example"), ("", "evil.example")):
+                           (f"made?code=../../user&state={flow.state}", ""), (f"made?code=the-code&state={flow.state}", "evil.example"), ("", "evil.example"), ("", "")):
             with self.subTest(path=path, host=host):
-                self.assertEqual(self.get(flow.here + path, host)[0], 400)
+                self.assertEqual(self.get(f"http://{flow.host}/{path}", host)[0], 400)
+        self.nothing_kept()
+
+    def test_the_form_is_at_an_address_that_only_the_opened_browser_has(self):
+        """It holds the `state`: who reads it could send the key of another app to `/made`."""
+        flow = self.flow()
+        code, page, _ = self.get(f"http://{flow.host}/")
+        self.assertEqual((code, flow.state in page), (400, False))
+        self.assertIn(flow.state, self.get(flow.here)[1])
+        self.assertNotIn(flow.here, self.make(False, lambda url: threading.Thread(target=self.get, args=(
+            f"{url.rpartition('/')[0]}/made?code=the-code&state=" + re.search(r"state=([\w-]+)", self.get(url)[1]).group(1),), daemon=True).start() or True)[1])
+
+    def test_the_app_of_somebody_else_is_not_kept(self):
+        (self.fake / "code-owner").write_text("mallory")
+        self.addCleanup((self.fake / "code-owner").unlink)
+        flow = self.flow()
+        code, page, _ = self.get(f"http://{flow.host}/made?code=the-code&state={flow.state}")
+        self.assertEqual(code, 400)
+        self.assertIn("belongs to mallory, not to acme", page)
         self.nothing_kept()
 
     def test_it_listens_on_this_computer_alone(self):
@@ -141,7 +159,7 @@ class App(T.Fake):
         def browser(url):
             opened.append(url)
             state = re.search(r"state=([\w-]+)", self.get(url)[1]).group(1)
-            threading.Thread(target=self.get, args=(f"{url}made?code=the-code&state={state}",), daemon=True).start()
+            threading.Thread(target=self.get, args=(f"{url.rpartition('/')[0]}/made?code=the-code&state={state}",), daemon=True).start()
             return True
         done, said = self.make(False, browser)
         self.assertTrue(done, said)
