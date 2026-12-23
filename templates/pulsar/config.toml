@@ -34,10 +34,11 @@ wait_minutes = 45
 bash_sandbox = true
 allowed_domains = ["github.com", "api.github.com"]
 # Optional filesystem limits, in Claude Code's sandbox path syntax. Typical for a public
-# repository: hide the home folder and open only the package cache.
+# repository: hide the home folder. The package caches of uv, pip, poetry, npm, pnpm, yarn, Go
+# and Cargo need nothing here: each session has its own, and never writes in yours.
 # deny_read = ["~"]
-# allow_read = ["~/.cache/uv", "~/.gitconfig"]
-# allow_write = ["~/.cache/uv"]
+# allow_read = ["~/.gitconfig"]
+# allow_write = []
 # Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
 # other projects run what is in it. Point such a tool at a folder in the working copy.
 # `pulsar setup` writes the date when the checks passed in the sandbox. While it is empty, no agent starts.
@@ -75,27 +76,13 @@ scope = "agents"
 [merge]
 # The agents' pull requests merge into a collection branch, `agents/pulsar/main`, and the
 # reviewer merges each one it approves. Only you merge into the default branch: the runner
-# keeps one pull request open that brings the collection branch in, and you approve it
-# (`pulsar approve <pr>`) when you want the default branch up to date.
+# keeps one pull request open that brings the collection branch in, and you merge it
+# when you want the default branch up to date.
 # These two lists name what else you merge yourself, also inside the collection branch.
 # A pull request that touches one of these paths (same syntax as [protect] paths):
 owner_merges = []
 # No agent merges into these branches. The default branch needs no entry here.
 owner_branches = []
-
-[report]
-# The page "<repo>:Pulsar" shows the project on a phone: report, milestones, open work,
-# constellations, last runs. After each constellation pass the runner writes the state
-# the page reads to a Claude Sheet in your account: put its link here. Each write is one
-# short session. Empty means no page. The control page (`pulsar page`) takes its place, needs
-# nothing here, and stops these writes.
-sheet = ""
-
-[notify]
-# A push notification to your phone, through the Claude app, when something newly waits for
-# you: an issue that needs you, an approved pull request you merge yourself, a constellation
-# that could not start. Each notice is one short session. Off by default.
-push = false
 
 [budget]
 # Stops new sessions once reached; a session that runs is never cut for it. The amounts are

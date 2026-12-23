@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -242,6 +243,8 @@ class Claims(Fake):
         self.refuses("pulsar issue <n>", "gh api repos/{owner}/{repo}/issues/5/comments", "gh issue view 5 --comments",
                      "gh api 'repos/acme/demo/issues/comments?since=2026-01-01'", "gh issue view 5 --json title,comments",
                      'echo "$(gh api repos/acme/demo/issues/5/comments --jq .[].body)"', "gh api repos/acme/demo/pulls/9/reviews")
+        self.refuses("stays as it was written", "gh api -X PATCH repos/acme/demo/issues/comments/900 -f body='Answer: yes'",
+                     "gh api -X DELETE repos/acme/demo/issues/comments/900", "gh api -X PATCH repos/acme/demo/issues/comments/900 --input c.json")
         self.refuses("REST", "gh api graphql -f query='mutation { x }'")
 
 
@@ -273,6 +276,11 @@ class Forks(Fake):
 
     def test_an_agents_pull_request_passes(self):
         self.passes("gh pr checkout 9", "git fetch origin pull/9/head")
+
+    def test_a_raw_list_of_issues_is_refused_with_the_way_to_read_one(self):
+        self.refuses("pulsar issues", "gh api 'repos/acme/demo/issues?state=open'", "gh api repos/acme/demo/issues", "gh api -X GET repos/acme/demo/issues -f state=open",
+                     "gh api 'search/issues?q=repo:acme/demo'", "gh issue list --json number,title,body", "gh issue status", "gh search issues --repo acme/demo x", "gh search prs x")
+        self.passes("gh api 'repos/acme/demo/milestones?state=all'", "pulsar issues", "gh api repos/acme/demo/issues -f title=x -f body=y")
 
     def test_a_persons_pull_request_waits_for_the_scope(self):
         decides = lambda: self.pulsar.Guard(self.work).pull(12, "posting its status")  # noqa: E731
@@ -441,7 +449,7 @@ class Outside(Fake):
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
                  "straight", "git",  # the desk's own clone and its trays
                  "own_git"}  # in the session itself, inside its sandbox
-    GIT_TRY = {"follow_default", "open_collection_pulls", "as_left", "waiting_settings", "at"}  # in the runner's own clone
+    GIT_TRY = {"follow_default", "open_collection_pulls", "unvouched", "as_left", "waiting_settings", "at"}  # in the runner's own clone
 
     def test_no_other_function_runs_git(self):
         plain, tried = set(), set()
@@ -594,6 +602,8 @@ class Session(Fake):
         (self.work / "c.md").write_text("**builder** now\n\nask @alice")
         self.refuses("would notify a person", "gh issue comment 5 -F c.md", "gh issue comment 5 --body '**builder** cc @alice'", "gh issue create --title 'for @alice' --body x",
                      "gh api repos/acme/demo/issues/5/comments -F body=@c.md", "gh api repos/acme/demo/issues -f title=x -f body='hi @alice'")
+        (self.work / "c.json").write_text(json.dumps({"title": "x", "body": "a\n@alice"}))
+        self.refuses("would notify a person", "gh api repos/acme/demo/issues --input c.json")
         self.passes("gh issue create --title x --body 'the decorator `@cache`, a@b.example'")
 
     def test_record_writes_the_comment_from_its_fields(self):
@@ -819,7 +829,9 @@ class Installed(Fake):
         subprocess.run(["rm", "-rf", str(self.base)], check=True)
         self.config(self.CONFIG)
 
-    def config(self, text):
+    def config(self, text, branch=""):
+        if branch:
+            git(self.checkout, "switch", "-q", branch)
         (self.checkout / ".skills/pulsar").mkdir(parents=True, exist_ok=True)
         (self.checkout / ".skills/pulsar/config.toml").write_text(text)
         git(self.checkout, "add", "-A")
@@ -906,6 +918,31 @@ class Resumed(Installed):
         self.assertEqual((self.copy / ".git/config").read_text(), config)
         self.assertFalse((self.copy / ".git/config.worktree").exists() or (self.copy / ".git/hooks/post-index-change").exists() or ran.exists())
 
+    def test_another_place_for_gits_settings_is_taken_away(self):
+        """`.git/commondir` moves the folder where git finds its configuration, which can name programs."""
+        folder, ran = self.copy / ".git", self.run_dir / "ran"
+        policy = self.pulsar.session_policy({}, self.copy, self.pulsar.agent_of())
+        self.assertIn(str(folder / "commondir"), policy.deny_write, "the sandbox keeps a session off it")
+        self.assertEqual((folder / "commondir").read_text(), ".\n", "it is there, so the sandbox can hold it")
+        (folder / "common").mkdir()
+        for name in ("objects", "refs", "packed-refs", "info"):
+            (folder / "common" / name).symlink_to(folder / name)
+        (folder / "common/config").write_text((folder / "config").read_text() + f"[filter \"x\"]\n\tclean = \"sh -c 'touch {ran}; cat'\"\n")
+        (folder / "info/exclude").write_text(".venv\n")
+        (folder / "info/attributes").write_text("* filter=x\n")
+        (folder / "commondir").write_text("common\n")
+        (self.copy / "GOALS.md").write_text("other")
+        git(self.copy, "status")
+        self.assertTrue(ran.exists(), "the attack works")
+        ran.unlink()
+        (self.copy / "GOALS.md").write_text("goals")
+        self.assertEqual(self.why(), "")
+        (self.copy / "GOALS.md").write_text("third")
+        git(self.copy, "status")
+        self.assertFalse(ran.exists())
+        self.assertFalse((folder / "common").exists() or (folder / "info/attributes").exists())
+        self.assertEqual((folder / "info/exclude").read_text(), ".venv\n", "what the setup ignores stays ignored")
+
     def test_a_link_in_place_of_gits_settings_writes_nowhere_else(self):
         mine = self.run_dir / "mine"
         mine.write_text("the owner's")
@@ -923,9 +960,124 @@ class Resumed(Installed):
         git(self.copy, "add", "inner")
         self.assertIn("another repository", self.why())
 
+    def test_a_session_writes_in_no_package_cache_but_its_own(self):
+        home = self.run_dir / "home"
+        (home / ".cache/uv").mkdir(parents=True)
+        with mock.patch.dict(os.environ, HOME=str(home)):
+            policy = self.pulsar.session_policy({"sandbox": {"allow_write": ["~/.cache/uv", "~/.cache/uv/x", "~/data"]}}, self.copy, self.pulsar.agent_of())
+        self.assertEqual(policy.allow_write, ["~/data", str(self.copy.parent / "cache")], "a config from before 0.2 moves by itself")
+        self.assertIn(str(home / ".cache/uv"), policy.deny_write, "also when a folder above it is open")
+        self.assertTrue(set(self.pulsar.caches_in(self.copy.parent / "cache")) >= {"UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache", "GOCACHE", "CARGO_HOME"})
+
+    def test_the_setup_fills_a_cache_that_no_session_can_write(self):
+        env, log = {"PATH": os.environ["PATH"], "PULSAR_CAN": "code"}, self.run_dir / "log"
+        self.assertTrue(self.pulsar.run_setup({"environment": {"setup": 'echo "$UV_CACHE_DIR $UV_LINK_MODE $PIP_CACHE_DIR"; mkdir -p "$UV_CACHE_DIR"'}}, self.copy, env, log, "demo"))
+        cache = Path(self.env["PULSAR_HOME"]) / "caches/demo"
+        self.assertEqual(log.read_text(), f"{cache}/UV_CACHE_DIR copy {cache}/PIP_CACHE_DIR\n")
+        policy = self.pulsar.session_policy({}, self.copy, self.pulsar.agent_of())
+        self.assertFalse([p for p in policy.allow_write + policy.allow_read if cache.is_relative_to(p) or Path(p).is_relative_to(cache)])
+        self.assertIn("free_gb", self.pulsar.disk_problem({"limits": {"free_gb": 10**9}}))
+        self.assertFalse(cache.exists(), "an almost full disk gets it back first")
+
     def test_a_copy_without_the_note_starts_new(self):
         (self.copy.parent / "guarded.json").unlink()
         self.assertIn("an earlier version", self.why())
+
+
+class Collected(Installed):
+    """The one pull request that brings the agents' work to the owner needs no approval in a terminal
+    when each part of it has one already."""
+    COLLECT = "agents/pulsar/main"
+
+    def setUp(self):
+        super().setUp()
+        self.pulsar.save_routine({"id": "demo-n", "repo": "demo", "url": "https://github.com/acme/demo.git", "constellation": "n", "agents": [], "target": self.COLLECT})
+        self.addCleanup((Path(self.env["PULSAR_HOME"]) / "routines/demo-n.json").unlink)
+        git(self.checkout, "switch", "-q", "-c", self.COLLECT)
+        self.first = self.commit("a.py", "one")
+
+    def commit(self, name, text):
+        (self.checkout / name).write_text(text)
+        git(self.checkout, "add", name)
+        git(self.checkout, "commit", "-q", "-m", name)
+        return self.head()
+
+    def head(self, name="HEAD"):
+        return subprocess.run(["git", "rev-parse", name], cwd=self.checkout, check=True, capture_output=True, text=True).stdout.strip()
+
+    def posted(self, merged=None, creator=BOT, state="success", opened=True, before=(), author=BOT, activity=(), checks=()):
+        """(how many times the runner posted the status on the head, why not)"""
+        git(self.checkout, "push", "-q", "-f", "origin", self.COLLECT)
+        sha, listed, data = self.head(), [], {}
+        for n, commit in enumerate([self.first] if merged is None else merged, 1):
+            listed.append(dict(pull(n, author, sha=f"{n:040d}"), state="closed", merged_at="2026-12-22T00:00:00Z", merge_commit_sha=commit))
+            data[f"{R}/commits/{n:040d}/statuses"] = [{"context": "pulsar/review", "state": state, "creator": creator}]
+        one = pull(20, OWNER, ref=self.COLLECT, base="main", sha=sha)
+        self.serve({**data, f"{R}/pulls": listed + [one] * opened, f"POST {R}/pulls": one, f"POST {R}/statuses/{sha}": {},
+                    f"{R}/commits/{sha}/status": {"statuses": list(before)}, f"{R}/commits/{sha}/check-runs": {"check_runs": list(checks)},
+                    f"{R}/activity": [{"actor": who, "before": old, "after": new, "activity_type": "push"} for who, old, new in activity]})
+        (self.fake / "log").write_text("")
+        self.pulsar.open_collection_pulls("demo")
+        posts = self.calls("POST")
+        self.assertTrue(all(sha in p for p in posts if "/statuses/" in p))
+        base = self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        return len([p for p in posts if "/statuses/" in p]), self.pulsar.unvouched(base, self.COLLECT, sha)
+
+    def test_reviewed_merges_and_the_default_branch_need_no_more(self):
+        self.assertEqual(self.posted(), (1, ""))
+        self.assertEqual(self.posted(opened=False), (1, ""), "also the one that the runner opens now")
+        git(self.checkout, "switch", "-q", "main")
+        self.commit("b.py", "the owner's")
+        git(self.checkout, "push", "-q", "origin", "main")
+        self.pulsar.base_clone("demo", "https://github.com/acme/demo.git")
+        self.assertEqual(self.pulsar.follow_default(self.base, self.COLLECT), "")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        git(self.checkout, "pull", "-q", "origin", self.COLLECT)
+        self.assertEqual(len(self.head("HEAD^@").split()), 2, "the runner's own merge")
+        self.assertEqual(self.posted(), (1, ""))
+
+    def test_a_commit_that_came_another_way_stops_it_and_is_named(self):
+        new = self.commit("a.py", "nobody saw this")
+        self.assertEqual(self.posted(), (0, f"the reviewer did not approve commit {new[:7]}"))
+        self.assertEqual(self.posted(activity=[(MALLORY, self.first, new)])[0], 0)
+        self.assertEqual(self.posted(activity=[(OWNER, self.first, new)]), (1, ""), "GitHub says that the owner pushed it")
+        self.assertEqual(self.posted(merged=[self.first, new]), (1, ""), "a new look at the new head")
+
+    def test_a_merge_with_more_in_it_than_git_makes_stops_it(self):
+        git(self.checkout, "switch", "-q", "main")
+        self.commit("b.py", "the owner's")
+        git(self.checkout, "push", "-q", "origin", "main")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        git(self.checkout, "merge", "-q", "--no-commit", "main")
+        changed = self.commit("b.py", "not the owner's")
+        self.assertEqual(self.posted(), (0, f"the reviewer did not approve commit {changed[:7]}"))
+
+    def test_a_merge_of_another_branch_stops_it(self):
+        git(self.checkout, "switch", "-q", "-c", "side", "main")
+        side = self.commit("c.py", "nobody saw this")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        git(self.checkout, "merge", "-q", "--no-ff", "-m", "side", "side")
+        self.assertEqual(self.posted()[0], 0)
+        self.assertEqual(self.posted(merged=[self.first, side])[0], 0)
+
+    def test_a_protected_file_a_failed_check_and_a_missing_app_stop_it(self):
+        self.assertEqual(self.posted(checks=[{"status": "completed", "conclusion": "failure"}])[0], 0)
+        rules = self.commit("GOALS.md", "other goals")
+        self.config(self.CONFIG + '[protect]\npaths = ["GOALS.md"]\n', "main")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        self.assertEqual(self.posted(merged=[self.first, rules]), (0, "it changes the protected file GOALS.md"))
+        self.config("", "main")
+        git(self.checkout, "switch", "-q", self.COLLECT)
+        self.assertIn("no app", self.posted(merged=[self.first, rules])[1])
+
+    def test_only_the_reviewers_success_counts(self):
+        for more in ({"state": "failure"}, {"creator": MALLORY}, {"creator": OWNER}, {"merged": []}, {"author": OWNER}):
+            with self.subTest(more):
+                self.assertEqual(self.posted(**more), (0, f"the reviewer did not approve commit {self.first[:7]}"))
+
+    def test_a_status_that_is_there_stays(self):
+        for state in ("success", "failure"):
+            self.assertEqual(self.posted(before=[{"context": "pulsar/review", "state": state}])[0], 0)
 
 
 class Merges(Installed):
@@ -1207,20 +1359,6 @@ class Status(Installed):
         self.assertEqual(edit(text, "agents.builder", "model", "sonnet"), text.replace('"opus" # try', '"sonnet"'))
         self.assertEqual(edit(text, "agents.planner", "model", None), text.replace('model = "haiku"\n', ""))
         self.assertIn('[agents.reviewer]\nmodel = "opus"\n', edit(text, "agents.reviewer", "model", "opus"))
-
-    def test_a_run_blocked_in_its_first_pass_is_told_once(self):
-        told, p = [], self.pulsar
-        for name, stand_in in (("do_run", lambda step, **k: {"outcome": "blocked", "summary": "blocked: no login"}), ("notify", lambda *a: told.append(a[1])),
-                               ("publish_state", lambda repo: ""), ("open_collection_pulls", lambda repo: None), ("merge_approved", lambda r: [])):
-            self.addCleanup(setattr, p, name, getattr(p, name))
-            setattr(p, name, stand_in)
-        routine = p.load_routine("demo-nightly")
-        p.run_pass(routine, info={"run": 1})
-        self.assertEqual(told, [], "[notify] push is off")
-        self.config(self.CONFIG + "[notify]\npush = true\n")
-        p.run_pass(routine, info={"run": 1})
-        p.run_pass(routine, info={"run": 2})
-        self.assertEqual(told, ["demo: nightly is blocked: builder: blocked: no login"])
 
 
 class Locks(Installed):

@@ -25,7 +25,7 @@ All planned pieces are written and unit-tested. A dry run on a copy of a real re
 - `bash tests/test_guard.sh` tests the guard hook against a throwaway git repository.
 - `bash tests/test_runner.sh` tests the runner with a stub `claude` and no systemctl calls.
 - `python3 tests/test_trust.py` tests who is trusted, whose a pull request is, and the session guard, against `tests/fake_github.py`.
-- `python3 tests/test_state.py` tests the project state for the phone page with a stub `gh`.
+- `python3 tests/test_state.py` tests what an open pull request waits for, with a stub `gh`.
 - `bash tests/test_runner.sh 2>/dev/null | grep -v "^ok"` shows only the runner tests that fail.
 - `python3 tests/test_setup.py` tests `pulsar setup` from facts to the last gate, with stand-ins for GitHub, Claude and systemd (about two minutes).
 - `python3 tests/test_connectors.py` tests the connectors, with an invented second coding agent (`tests/fake_agent.py`), and that the core knows no agent and no system.
@@ -41,21 +41,20 @@ All planned pieces are written and unit-tested. A dry run on a copy of a real re
 - `python3 tests/test_compare.py` tests the update path (`scripts/compare.py`).
 - `python3 scripts/compare.py --record` stores the template hashes of this version in `templates.lock.json`. Run it after any change to `templates/` and before a release; `test_compare.py` fails until you do.
 - `claude plugin validate .` validates the plugin.
-- `pulsar publish [repo]` sends the state to the phone page by hand.
+- `pulsar publish [repo]` writes the state for the control page by hand.
 - `claude --plugin-dir .` loads the plugin locally; skills appear as `/pulsar:<skill>`.
 
 Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bin/pulsar` without touching the real state directory or systemd.
 
 ## Architecture in short
 
-- Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; the system's timer does the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules, the page for the phone.
+- Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; the system's timer does the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules.
 - The runner is `bin/pulsar` and the folder `pulsar_core/` beside it, using only the standard library. They are one program: `pulsar_core/package.py` installs, compares and replaces them together, by moving one link. Put new code in `bin/pulsar`, or in `pulsar_core/` when a connector needs it. Name the runner to a hook or a session as `ME`, never as `__file__`.
 - `pulsar setup` is `scripts/setup.py`, also standard library only. A step of the setup is a gate in `GATES`: a check that measures the real state, never a note that it was done, and a test that passes and one that refuses. `/pulsar:init` holds only what needs a conversation. Prefer a good default that the plan shows over a question.
 - The scheduled unit is the constellation (`templates/pulsar/constellations/`): agents in a fixed order, a schedule, a merge target. An agent runs only as a member of one. `pulsar restless <constellation>` runs it pass after pass. A method (`templates/pulsar/methods/`) is how an agent does one task.
 - The agents of a constellation run one after the other, never in parallel. `loop` names agents that run again while one of them finds work, up to `max_rounds`; `cmd_sync` refuses a loop that is not a run of `agents` in order.
 - Each agent file sets `model` and `effort` (templates: the full id `claude-opus-5-5`, `high`; update the id when a newer Opus ships). The one exception is the goldfish: the elephant picks its model, by the table in `methods/elephant-goldfish.md`.
 - A task costs a builder session and a reviewer session. The planner's size rule (`templates/pulsar/agents/planner.md`) keeps a task at one behaviour with its tests; keep any change to planning inside that rule.
-- The phone page is `templates/artifact/index.html`, one file with placeholders that `/pulsar:init` fills. Its colours are the website's, light and dark; it follows the theme of the app or the device, and the button in its header keeps the person's own choice on that device. The runner feeds it after each pass (`publish_state`) through a Claude Sheet: one route for public and private repositories. A headless session copies the cells, so the page checks a checksum. The page only shows state; agents read GitHub and the repository. Render the page and look at it before you hand over a change to it.
 - Nobody runs `sync` by hand, and nothing polls. It runs on a change: at the start of every run (`fresh`, `sync_quietly`), from the `SessionStart` hook in `templates/claude/settings.json`, and from the model-invoked `sync` skill after a merge. Keep it so; never add a step the human must remember.
 - `/pulsar:init` on an installed repository is an update: `scripts/compare.py` tells a file nobody touched from one the user changed, by the hashes in `templates.lock.json`, and init applies only what the user accepts. A template that moves or is renamed needs an entry there.
 - `pulsar_core/bridge/` is the computer's side of the control page. `state.py` builds state.json, `statebox.py` is the private repository, `inbox.py` runs the requests, `ask.py` is the only way to ask a person, `talks.py` is the milestone interview, `page.py` is the loop and the setup, `signin.py` signs a phone in (`qr.py` draws the code), `show.py` takes what an agent shows (`pulsar show`), `report.py` is the last 24 hours, `about.py` a person's question about it. Its modules call the runner through `core`. A new request needs a shape in `SHAPES`, a method in `Actions` that calls the function of a command, and a test that refuses. No request may touch trust, the sandbox, protected files, accounts or tokens.

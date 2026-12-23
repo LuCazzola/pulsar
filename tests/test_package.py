@@ -103,6 +103,39 @@ class Package(unittest.TestCase):
         package.install(ROOT, self.installed)
         self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed))
 
+    def old_session(self):
+        """What a session of a runner from before 0.2 asks, once its file was replaced."""
+        work = self.tmp / "state/runs/x/1/work"
+        work.mkdir(parents=True, exist_ok=True)
+        (work.parent / "session.json").write_text('{"can": "code"}')
+        return (self.pulsar("session-guard", str(work)).stdout, self.pulsar("issue", "5", PULSAR_SESSION=str(work.parent / "session.json")).stdout)
+
+    OLD = 'VERSION = "0.1.12"\nimport sys\nprint("old", *sys.argv[1:2])\n'
+
+    def test_a_running_session_keeps_the_runner_that_it_started_with(self):
+        self.installed.parent.mkdir(parents=True)
+        self.installed.write_text(self.OLD)
+        package.install(ROOT, self.installed)
+        self.assertEqual(self.old_session(), ("old session-guard\n", "old issue\n"))
+        self.assertIn("usage: pulsar", self.pulsar("--help").stdout, "all else is the new one")
+        # and from one version of this form to the next
+        first = self.installed.resolve()
+        note = self.tmp / "session.json"
+        note.write_text(json.dumps({"runner": str(first)}))
+        package.install(self.copy("0.2.1", version="0.2.1"), self.installed)
+        first.write_text(self.OLD)
+        self.assertEqual(self.pulsar("issue", "5", PULSAR_SESSION=str(note)).stdout, "old issue\n")
+        note.write_text(json.dumps({"runner": str(self.installed.resolve())}))
+        self.assertNotIn("old", self.pulsar("issue", "5", PULSAR_SESSION=str(note)).stdout)
+
+    def test_so_it_does_when_the_old_runner_copied_the_new_file_over_itself(self):
+        whole, old = self.copy("0.2.0"), self.home / ".claude/plugins/cache/market/pulsar/0.1.12/bin/pulsar"
+        old.parent.mkdir(parents=True)
+        old.write_text(self.OLD)
+        self.installed.parent.mkdir(parents=True)
+        shutil.copy2(whole / "bin/pulsar", self.installed)
+        self.assertEqual(self.old_session(), ("old session-guard\n", "old issue\n"))
+
     def test_half_an_update_does_not_run(self):
         mixed = self.copy("mixed")
         (mixed / "pulsar_core/__init__.py").write_text('VERSION = "9.9.9"\n')

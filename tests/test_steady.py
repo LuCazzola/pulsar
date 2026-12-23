@@ -25,11 +25,12 @@ URL, OTHER = "https://github.com/acme/demo.git", "https://github.com/acme/other.
 class Steady(T.Bridge):
     def setUp(self):
         super().setUp()
-        self.home, self.told = Path(self.env["PULSAR_HOME"]), []
-        self.patch(self.pulsar, "notify", lambda repo, text: self.told.append(text) or "")
-        self.patch(self.pulsar, "push_on", lambda repo: True)
+        self.home = Path(self.env["PULSAR_HOME"])
         self.second_goes()
         self.addCleanup(self.second_goes)
+
+    def records(self):
+        return len(list((self.home / "runs/demo-nightly").glob("*/meta.json")))
 
     def second_goes(self):
         for path in [*(self.home / "routines").glob("other-*"), *(self.home / "names").glob("*"), self.home / "repos/other", self.fake / "other.git"]:
@@ -68,8 +69,6 @@ class Runs(Steady):
         self.assertNotIn(self.run_(), (0, None))
         self.assertEqual(self.last().get("outcome"), "preflight-failed")
         self.assertIn("could not fetch", self.last()["summary"])
-        self.assertEqual(len(self.told), 1, self.told)
-        self.assertIn("could not fetch", self.told[0])
         self.look(force=True)
         self.assertIn("nightly did not start", self.troubles())
 
@@ -88,11 +87,10 @@ class Runs(Steady):
         with self.assertRaises(RuntimeError):
             self.run_()
         self.assertEqual((self.last().get("outcome"), self.last().get("summary")), ("error", "no space left on device"))
-        self.assertIn("no space left on device", self.told[0])
 
     def test_a_restless_run_tells_its_first_failed_sync_and_goes_on(self):
         self.patch(self.pulsar, "sync_repo", lambda *_: self.pulsar.die("could not fetch"))
-        naps, sleep = [], T.time.sleep
+        naps, sleep, before = [], T.time.sleep, self.records()
 
         def nap(seconds):
             if seconds < 1:  # `subprocess` waits this way for a program that is slow to end
@@ -104,13 +102,12 @@ class Runs(Steady):
         self.patch(self.pulsar, "preflight", lambda routine: [])
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(KeyboardInterrupt, SystemExit):
             self.pulsar.cmd_restless(SimpleNamespace(constellation="nightly", hours=5, until="", cycle=0, goal="", prefer=[], repo="demo"))
-        self.assertEqual(len([t for t in self.told if "could not fetch" in t]), 1, self.told)
+        self.assertEqual(self.records(), before + 1, "one record for a row of failures")
 
     def test_a_run_that_worked_leaves_no_trouble(self):
         self.patch(self.pulsar, "preflight", lambda routine: [])
         self.patch(self.pulsar, "run_pass", lambda *_, **__: (True, False, False))
         self.assertEqual(self.run_(), 0)
-        self.assertEqual(self.told, [])
         self.look(force=True)
         self.assertEqual(self.state()["troubles"], [])
 
@@ -121,18 +118,18 @@ class Runs(Steady):
         return self.pulsar.load_routine("demo-nightly")
 
     def test_a_run_that_died_with_the_computer_is_found_and_told_once(self):
-        routine = self.noted()
+        routine, before = self.noted(), self.records()
         for _ in range(3):
             self.assertIsNone(self.pulsar.active_now(routine))
         self.assertIn("ended in the middle", self.last().get("summary", ""))
-        self.assertEqual(len(self.told), 1)
+        self.assertEqual(self.records(), before + 1)
 
     def test_a_run_that_works_now_is_not_called_dead(self):
         routine = self.noted()
         held = self.pulsar.pass_lock("demo-nightly")
         self.addCleanup(held.close)
         self.assertEqual(self.pulsar.active_now(routine)["mode"], "start")
-        self.assertEqual((self.told, self.last()), ([], {}))
+        self.assertEqual(self.last(), {})
 
 
 class Token(Steady):
@@ -238,18 +235,10 @@ class Loop(Steady):
             self.page.cmd_look(None)
         self.assertIn("GitHub answered 502", noted.read_text())
 
-    def test_an_outage_is_told_once_after_half_an_hour(self):
+    def test_doctor_says_why_the_page_gets_no_news(self):
         from pulsar_core.bridge import trouble
-        file = trouble.outage_file()
-        self.addCleanup(file.unlink, True)
-        trouble.outage("the line is down", ["demo"])
-        self.assertEqual(self.told, [])
-        known = json.loads(file.read_text())
-        file.write_text(json.dumps(dict(known, since=known["since"] - 3600)))
-        for _ in range(3):
-            trouble.outage("the line is down", ["demo"])
-        self.assertEqual(len(self.told), 1)
-        self.assertIn("the line is down", self.told[0])
+        self.addCleanup(trouble.outage_file().unlink, True)
+        trouble.outage("the line is down")
         self.assertIn("the line is down", str(self.page.doctor_lines("demo", URL)))
 
     def test_an_answer_whose_planner_did_not_start_is_kept(self):
@@ -366,7 +355,6 @@ class Computers(Steady):
         self.look(force=True)
         self.look(force=True)
         self.assertEqual(self.state()["computers"][0]["id"], second, "the first one leaves it alone")
-        self.assertEqual(len([t for t in self.told if "serves the control page now" in t]), 1, self.told)
         self.assertIn("take-over", str([line for line in self.page.doctor_lines("demo", URL) if line[0] is False]))
 
     def test_a_computer_that_is_taken_off_leaves_the_place_free(self):

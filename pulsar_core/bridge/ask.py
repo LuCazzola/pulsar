@@ -134,13 +134,14 @@ def ask_block(ask):
     return about.block("ask", ask)
 
 
-def ask_text(ask):
-    """The question as a person reads it on GitHub, and the block."""
+def ask_text(ask, owner=""):
+    """The question as a person reads it on GitHub, and the block. It names the owner, so GitHub's
+    app sends a notice. An assignment would make the issue the owner's work, which no agent takes."""
     lines = [f"**{ask['title']}**", ""]
     for part in ask["context"]:
         lines += [part, ""]
     lines += [f"{n}. **{o['text']}**{' (recommended)' if ask['best'] == n - 1 else ''}: {o['effect']}" for n, o in enumerate(ask["options"], 1)]
-    return "\n".join(lines + [""] * bool(ask["options"]) + ["Answer on the control page, or in a comment here.", "", ask_block(ask)])
+    return "\n".join(lines + [""] * bool(ask["options"]) + [f"{owner and f'@{owner}: '}Answer on the control page, or in a comment here.", "", ask_block(ask)])
 
 
 def read_ask(body):
@@ -247,7 +248,7 @@ def cmd_ask(args):
         now, media = waiting_ask(issue, comments, policy), show.attach(Path(note).parent / "work", args.number)
         ask.update({"media": media} if media else {})
         if not now or any(now.get(key) != ask[key] for key in ask):  # the same question again only moves the issue
-            core.gh(here, f"{path}/comments", "POST", {"body": core.record_text(session, "", "", "", ask_text(ask), dt.datetime.now())})
+            core.gh(here, f"{path}/comments", "POST", {"body": core.record_text(session, "", "", "", ask_text(ask, policy["owner"]["login"]), dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         core.die(f"could not ask on #{args.number}: {(str(error).splitlines() or ['no answer'])[0]}")
     try:
