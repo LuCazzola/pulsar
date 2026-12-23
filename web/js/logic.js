@@ -81,7 +81,7 @@ export function read(raw, repo) {
     report: rows(raw.report, p => ({constellation: str(p.constellation), line: str(p.line),
       items: rows(p.items, i => ({id: str(i.id), title: str(i.title), text: str(i.text), state: str(i.state), number: num(i.number), url: at(i.url), media: media(i.media),
         say: rows(i.say, s => ({who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
-    results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text), when: str(r.when), what: str(r.do), by: str(r.by, 60)})),
+    results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text), when: str(r.when), what: str(r.do), by: str(r.by, 60), sum: str(r.sum, 64)})),
   };
 }
 
@@ -108,6 +108,16 @@ export function request(what, keys = {}, now = Date.now()) {
   return {v: VERSION, id: crypto.randomUUID(), made: new Date(now).toISOString(), do: what, ...keys};
 }
 
+// Git's own hash of the file that holds the request. The computer says it with the result. So the page sees when somebody put another request in its place.
+export async function sum(body) {
+  const bytes = new TextEncoder().encode(JSON.stringify(body)), head = new TextEncoder().encode(`blob ${bytes.length}\0`), all = new Uint8Array(head.length + bytes.length);
+  all.set(head); all.set(bytes, head.length);
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', all)), b => b.toString(16).padStart(2, '0')).join('');
+}
+// Whether a result is of what this device sent. A runner from before 0.3.17 says no hash.
+export const same = (result, sent) => !result.sum || !sent || result.sum === sent;
+const REPLACED = 'Your request was not done: somebody put another one in its place. If it was not you, delete your tokens, then look at “Last requests” under Work.';
+
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 export const slot = b => [b.do === 'resume' ? 'pause' : b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
 
@@ -124,6 +134,7 @@ export function settle(state, waiting, now = Date.now()) {
   const left = waiting.filter(p => {
     const r = state && state.results.find(x => x.id === p.body.id);
     if (r && p.phase !== 'failed') {
+      if (!same(r, p.sum)) { p.phase = 'failed'; p.text = REPLACED; return true; }
       if (r.ok) { over.push({...p, text: r.text}); return false; }
       p.phase = 'failed'; p.text = r.text; return true;
     }

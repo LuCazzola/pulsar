@@ -1,7 +1,8 @@
 # pulsar: posts the status `pulsar/review` on the owner's pull requests, so they merge without the reviewer.
 # In a repository of an organization: on those of the people in `[trust] control` of config.toml.
 # Everybody else's waits for the reviewer or for `pulsar approve`. No status for a collection branch, for
-# the agents' branches and app, or with `[review] scope = "all"`.
+# the agents' branches and app, or with `[review] scope = "all"`. And none for a pull request into another
+# branch than the default one: the status is the commit's, and that branch can hold what nobody reviewed.
 # `pull_request_target` runs this file from the base branch: a pull request cannot change its judge.
 name: pulsar owner
 on:
@@ -24,6 +25,7 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           BASE: ${{ github.event.repository.default_branch }}
+          INTO: ${{ github.event.pull_request.base.ref }}
           OWNER_TYPE: ${{ github.event.repository.owner.type }}
           OWNER_ID: ${{ github.event.repository.owner.id }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
@@ -48,6 +50,8 @@ jobs:
               print(f"No status: {why}")
               sys.exit(0)
 
+          if env["INTO"] != env["BASE"]:
+              no(f"it goes into {env['INTO']}, not into {env['BASE']}. `pulsar approve` passes it.")
           config = tomllib.loads(gh(f"repos/{env['REPO']}/contents/.skills/pulsar/config.toml?ref={env['BASE']}", "-H", "Accept: application/vnd.github.raw"))
           if config.get("review", {}).get("scope", "agents") != "agents":
               no('`[review] scope` is not "agents", so the reviewer decides this pull request.')

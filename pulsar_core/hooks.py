@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .bridge import core
 from .connectors.base import TOP
+from .files import link_to
 
 # Programs that start the file named after them, with the options that name no other code.
 STARTERS = {"python": {"-I", "-u", "-B", "-s", "-E"}, "bash": {"-e", "-u"}, "sh": {"-e", "-u"}, "node": set()}
@@ -41,7 +42,8 @@ def why_loose(line, work, guarded):
             path = os.path.normpath(word[len(TOP) + 1:])
             folder = os.path.dirname(path)
             if any(folder == n or folder.startswith(n + "/") for n in guarded if n):
-                return ""
+                link = link_to(work, path)
+                return f"names `{path}`, and `{link.relative_to(work)}` is a link: put the file itself there" if link else ""
             return f"names `{path}`, which an agent may change: " + (f'add "{folder}/" to `[protect] paths`' if folder and not folder.startswith("..") else "move it into a folder of `[protect] paths`")
         if TOP in word or "/" in word or (Path(work) / word).exists():
             return f"names `{word.replace(TOP, '.')}`, and which file that is depends on the folder of the session: write it from the top of the repository, in a folder of `[protect] paths`"
@@ -63,17 +65,20 @@ def why_loose(line, work, guarded):
     return ""
 
 
+def folders_in(paths, agent):
+    """The agent's own folders among these paths, at the top and in each lower folder: it can load those too."""
+    found = dict.fromkeys(agent.started_folders)
+    for path in paths:
+        found.update({path[:at + len(place)]: None for place in agent.started_folders if (at := f"/{path}/".find(f"/{place}/")) >= 0})
+    return list(found)
+
+
 def loose_hook(work, config, agent):
     """The first command that the coding agent starts outside its sandbox and that a session could change, with the
-    way out; "" when there is none."""
+    way out; "" when there is none. Links are not its matter: `consent.binding` refuses them."""
     guarded = core.guarded_names(work, config)
     allowed = config.get("sandbox", {}).get("allow_hooks", [])
-    for place in agent.started_folders:
-        for folder, folders, files in os.walk(Path(work) / place) if not (Path(work) / place).is_symlink() else [(work, [place], [])]:
-            for name in (*folders, *files):
-                if (path := Path(folder) / name).is_symlink():
-                    return f"`{path.relative_to(work)}` is a link, and what it leads to can hold hooks that nobody checked: put the files there themselves"
-    for line in agent.started_commands(work):
+    for line in agent.started_commands(work, folders_in(core.session_git(work, "ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout.split("\0"), agent)):
         shown = line.replace(TOP, agent.top_word)
         if shown not in allowed and (why := why_loose(line, work, guarded)):
             return (f"the hook `{shown[:120]}` {why}. Or let this one line pass, when you know that no agent can change what it starts: "

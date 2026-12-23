@@ -1300,7 +1300,7 @@
  },
  "0.3.17": {
   "files": {
-   "github/workflows/pulsar-owner.yml": "32343d876c7dd4cf",
+   "github/workflows/pulsar-owner.yml": "71e73b9e4c8d16db",
    "pulsar/PROTOCOL.md": "d82b000883de7e08",
    "pulsar/RECORD.md": "e244d58d63c84a81",
    "pulsar/RULES.md": "feb562c3cba99a40",

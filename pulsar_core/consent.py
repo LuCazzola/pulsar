@@ -23,6 +23,7 @@ AGENTS = f"{OWN}agents/"
 CONSTELLATIONS = ".skills/pulsar/constellations/"
 CONFIG = ".skills/pulsar/config.toml"
 GUARD = ".skills/pulsar/hooks/guard.py"
+AGENT_KEYS = ("name", "can", "harness", "schedule", "model", "effort", "method", "max_minutes", "max_tasks")
 NOTE_DAYS = 3  # how long the page shows what this computer took
 KEY, TOLD = "settings", "settings-taken"
 MOST_PAGES = 10  # of GitHub's record, 100 entries each
@@ -36,30 +37,49 @@ def kept_file(repo):
     return core.STATE / "setup" / f"{repo}.accepted.json"
 
 
+def paths_in(folder, ref):
+    """[(mode, path)] of every file and link in a commit."""
+    listed = git(folder, "ls-tree", "-r", "-z", ref)
+    if listed.returncode != 0:
+        raise Unknown(f"git cannot read commit {ref[:10]}")
+    return [(about.split()[0], path) for about, _, path in (line.partition("\t") for line in listed.stdout.split("\0") if line)]
+
+
+def refuse_links(listed):
+    """No link, and no other repository, at a place that decides what runs here, inside one, or above one: a person
+    would read the link and not what it leads to, and what it leads to could change without a yes."""
+    names = {f for agent in core.connectors.AGENTS.values() for f in agent.started_folders}
+    for mode, path in listed:
+        if mode in ("120000", "160000") and (any(f"/{path}/".find(f"/{name}/") >= 0 for name in names) or any(
+                f"{place}/".startswith(f"{path}/") or path.startswith(f"{place}/") for place in (OWN.rstrip("/"), *files(), *names))):
+            raise Unknown(f"`{clean(path)}` is {'a link' if mode == '120000' else 'another repository'}, and what stands there decides what runs on "
+                          "this computer. Put the files themselves there")
+
+
 def files():
     """The files that count whole: what names programs that run outside the sandbox."""
     return [GUARD, *(f for agent in core.connectors.AGENTS.values() for f in agent.started_files)]
 
 
-def folders():
-    """The folders that count whole. A program in one runs outside the sandbox, a file beside it can stand in for
-    a part that it imports, and an instruction file can name a program too."""
-    return [str(Path(GUARD).parent), *(f for agent in core.connectors.AGENTS.values() for f in agent.started_folders)]
+def folders(paths):
+    """The folders that count whole, among the paths of a commit. A program in one runs outside the sandbox, a file
+    beside it can stand in for a part that it imports, and an instruction file can name a program too."""
+    return [str(Path(GUARD).parent), *(f for agent in core.connectors.AGENTS.values() for f in hooks.folders_in(paths, agent))]
 
 
-def started(folder, ref):
+def started(folder, ref, paths):
     """The scripts of the repository that the coding agents start by themselves (hooks), as {name: hash}: each with
     the whole folder it lies in."""
     found = {}
     with tempfile.TemporaryDirectory(prefix="pulsar-consent-") as made:
-        for place in (*files(), *folders()):
+        for place in (*files(), *folders(paths)):
             for entry in filter(None, git(folder, "ls-tree", "-r", "-z", ref, "--", place).stdout.split("\0")):
                 about, path = entry.split("\t", 1)
                 if about.split()[0] in ("100644", "100755"):  # never a link
                     to = Path(made) / path
                     to.parent.mkdir(parents=True, exist_ok=True)
                     to.write_text(show(folder, ref, path) or "", errors="surrogateescape")
-        commands = [c for agent in core.connectors.AGENTS.values() for c in agent.started_commands(made)]
+        commands = [c for agent in core.connectors.AGENTS.values() for c in agent.started_commands(made, hooks.folders_in(paths, agent))]
     for path in dict.fromkeys(p for c in commands for p in hooks.paths_of(c)):
         if kind := hash_at(folder, ref, path):
             place = os.path.dirname(path) if git(folder, "cat-file", "-t", kind).stdout.strip() == "blob" else path
@@ -86,9 +106,11 @@ def binding(folder, ref):
     """Name -> value of each such setting in a commit. A file that cannot be read counts by its text."""
     if git(folder, "cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
         raise Unknown(f"commit {ref[:10]} is not on this computer")
-    listed = git(folder, "ls-tree", "--name-only", "-z", ref, AGENTS)
-    if listed.returncode != 0:
-        raise Unknown(f"git cannot read commit {ref[:10]}")
+    listed = paths_in(folder, ref)
+    refuse_links(listed)
+    paths = [path for _, path in listed]
+    def in_folder(place, end):
+        return [p for p in paths if p.startswith(place) and "/" not in p[len(place):] and p.endswith(end)]
     out, text = {}, show(folder, ref, CONFIG) or ""
     try:
         whole = tomllib.loads(text)
@@ -100,20 +122,20 @@ def binding(folder, ref):
     except (ValueError, TypeError):
         out = {CONFIG: mark(text)}
     named = {}
-    for path in filter(lambda p: p.endswith(".md"), listed.stdout.split("\0")):
+    for path in in_folder(AGENTS, ".md"):
         meta, name = core.parse_agent(show(folder, ref, path) or "")[0], Path(path).stem
         other = named.setdefault(core.slug(meta.get("name") or name), path)
         if other != path:
             raise Unknown(f"{other} and {path} are one agent to pulsar: rename one of them")
         meta["can"] = meta.get("can") or "code"  # as a sync reads it: an agent without the line writes code
-        out.update({f"agent {name}: {key}": meta[key] for key in ("name", "can", "harness") if meta.get(key)})
-    for path in filter(lambda p: p.endswith(".toml"), git(folder, "ls-tree", "--name-only", "-z", ref, CONSTELLATIONS).stdout.split("\0")):
+        out.update({f"agent {name}: {key}": meta[key] for key in AGENT_KEYS if meta.get(key)})
+    for path in in_folder(CONSTELLATIONS, ".toml"):  # when this computer starts sessions, and how many
         with contextlib.suppress(ValueError):  # a file that is no TOML starts nothing
             spec = tomllib.loads(show(folder, ref, path) or "")
-            out.update({f"constellation {Path(path).stem}: {key}": str(spec[key]) for key in ("runs", "max_rounds") if key in spec})  # how often this computer pays
+            out.update({f"constellation {Path(path).stem}: {key}": str(value) for key, value in spec.items() if key != "description"})
     out.update({f"the file {path}": mark(text) for path in files() if (text := show(folder, ref, path)) is not None})
-    out.update({f"the folder {path}": found for path in folders() if (found := hash_at(folder, ref, path))})
-    return out | started(folder, ref)
+    out.update({f"the folder {path}": found for path in folders(paths) if (found := hash_at(folder, ref, path))})
+    return out | started(folder, ref, paths)
 
 
 def config(folder, ref):
@@ -288,7 +310,12 @@ def version_at(base, ref):
 def everything(folder, ref, settings):
     """All that binds and lies in a commit, for a person who accepted nothing of it yet: each setting, and the text
     of each file that counts whole or that pulsar owns, but those that are as pulsar ships them."""
-    lines = [f"{name}: {json.dumps(value)}" for name, value in settings.items() if not whole(name)]
+    def as_shipped(name):
+        """Whether an agent or a constellation is pulsar's own, untouched: its many settings say nothing new."""
+        kind, _, which = name.partition(": ")[0].partition(" ")
+        path = {"agent": f"{AGENTS}{which}.md", "constellation": f"{CONSTELLATIONS}{which}.toml"}.get(kind)
+        return bool(path) and core.shipped(path, show(folder, ref, path) or "", str(version_at(folder, ref)))
+    lines = [f"{name}: {json.dumps(value)}" for name, value in settings.items() if not whole(name) and not as_shipped(name)]
     places = [*(whole(name) for name in settings if whole(name)), *([] if CONFIG in settings else [OWN])]
     return lines + texts(folder, ref, list(dict.fromkeys(places)))
 
@@ -307,7 +334,7 @@ def shown(repo, base):
         old = before["settings"]
         lines, paths = differs(old, now), [whole(n) for n in sorted({*old, *now}) if whole(n) and old.get(n) != now.get(n)]
         if paths and git(base, "cat-file", "-e", f"{before['commit']}^{{commit}}").returncode == 0:
-            lines += ["", *git(base, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U1", before["commit"], head, "--", *dict.fromkeys(paths)).stdout.splitlines()]
+            lines += ["", *git(base, "diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U1", before["commit"], head, "--", *dict.fromkeys(paths)).stdout.splitlines()]
         elif paths:
             lines += texts(base, head, list(dict.fromkeys(paths)))
     return head, now, [clean(line) for line in lines]

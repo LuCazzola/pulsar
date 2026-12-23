@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts} from './github.js';
-import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, proper, pull, read, request, schedule, settle, slot, timer} from './logic.js';
+import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, proper, pull, read, request, schedule, settle, slot, sum, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -12,7 +12,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 // What one sign-in brings. `sealed`: what the QR code held. `fresh`: a sign-in that has no password yet. `key`: from the password, for what this device keeps.
 // `places`: the folders of each project, one for each computer. `parts`: what each of them said last. `answered`: questions that a computer took your answer to; another one may still show them.
 // `mine`: the computers of each project that this device takes the state from. `refused`: those that the person said no to. `newcomers`: those it did not hear of yet.
-// `merging`: pull requests that the person opened to merge. `sent`: the ids of the last requests from this device.
+// `merging`: pull requests that the person opened to merge. `sent`: the ids and hashes of the last requests from this device.
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
@@ -106,6 +106,8 @@ async function poll() {
     if (!app.state) app.phase = 'trouble';
     next(Math.max(e.wait ?? 0, Math.min(SLOW * 2 ** fails++, 12e4)));
   }
+  await sums();
+  if (mine !== turn) return;
   check(); draw();
 }
 
@@ -117,6 +119,13 @@ function check() {
   app.answered.push(...over.map(p => p.hide).filter(Boolean));
   save();
 }
+
+// The hash of each request that waits, for the comparison with its result.
+const sums = () => Promise.all(app.waiting.filter(p => !p.sum).map(async p => {
+  p.sum = await sum(p.body);
+  const sent = app.sent.find(x => x.id === p.body.id);
+  if (sent) sent.sum = p.sum;
+}));
 
 // One question as it was asked: asked again, it is another one.
 const about = a => `${a.id} ${a.asked} ${a.head}`;
@@ -131,7 +140,8 @@ function ask(what, keys, label, {quiet, now, back, hide, at = app.state.at} = {}
   const body = request(what, keys);
   take(p => ['held', 'unsent'].includes(p.phase) && p.repo === app.repo && p.at === at && slot(p.body) === slot(body));
   const p = {body, label, quiet: !!quiet, repo: app.repo, at, hide, back, phase: 'held', since: Date.now()};
-  app.waiting.push(p); app.sent = [...app.sent, body.id].slice(-SENT);
+  app.waiting.push(p); app.sent = [...app.sent, {id: body.id}].slice(-SENT);
+  sums().then(save);
   if (quiet || now) send(p); else p.timer = setTimeout(() => send(p), HOLD);
   save(); draw();
 }
@@ -201,7 +211,7 @@ async function unlocked({key, secret}) {
     app.waiting = (Array.isArray(was.waiting) ? was.waiting : []).filter(p => p?.body?.id && p.repo && typeof p.at === 'string' && typeof p.label === 'string');
     app.merging = Array.isArray(was.merging) ? was.merging : [];
     app.mine = Object.fromEntries(Object.entries(was.mine ?? {}).filter(([, v]) => Array.isArray(v))); app.refused = Array.isArray(was.refused) ? was.refused : [];
-    app.sent = Array.isArray(was.sent) ? was.sent : app.waiting.map(p => p.body.id);
+    app.sent = (Array.isArray(was.sent) ? was.sent : app.waiting.map(p => p.body.id)).map(x => typeof x === 'string' ? {id: x} : x);
     app.wanted = was.repo; Object.assign(app.ui.text, was.text);
     begin({...secret, client});
   } catch (e) {
@@ -282,7 +292,7 @@ const act = app.act = {
     app.newcomers = app.newcomers.filter(x => x.at !== at); save(); draw('h2'); poll();
   },
   // Each computer remembers a "not now" itself.
-  later(a) { app.state.computers.forEach(({at}) => ask('answer', {ask: a.id, value: 'no'}, 'Not now', {at, hide: about(a)})); draw('h2'); },
+  later(a) { app.state.computers.forEach(({at}) => ask('answer', {ask: a.id, value: 'no', asked: a.asked, head: a.head}, 'Not now', {at, hide: about(a)})); draw('h2'); },
   reopen(a) { app.merging = app.merging.filter(m => m.repo !== app.repo || m.number !== pull(a)); save(); draw('h2'); },
   repo(repo) { app.repo = repo; app.state = null; app.parts = []; app.newcomers = []; app.phase = 'load'; Object.assign(app.ui, closed()); save(); draw(); poll(); },
   star(key) { act.go('stars'); paint(); const i = app.state.constellations.findIndex(c => c.key === key); document.getElementById(`star-${i}`)?.scrollIntoView({block: 'start'}); document.querySelector(`#star-${i} h3`)?.focus({preventScroll: true}); },
@@ -299,7 +309,7 @@ const act = app.act = {
   },
   answer(a, value, label) {
     app.ui.write = app.ui.pick = null; delete app.ui.text[a.id];
-    ask('answer', {ask: a.id, value}, `Your answer: ${cut(label, 60)}`, {at: a.at, now: true, hide: about(a)});
+    ask('answer', {ask: a.id, value, asked: a.asked, head: a.head}, `Your answer: ${cut(label, 60)}`, {at: a.at, now: true, hide: about(a)});
     draw('h2');
   },
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label, {at: c.at}),

@@ -152,9 +152,10 @@ class Look:
         if asked:
             head = self.box.fetch()
             files = self.box.files(head, self.blobs())
+            new = self.newcomers(repos, files)
             for repo in repos:
                 place = place_of(url_of(repo))
-                self.tell_odd(repo, files)
+                self.tell_odd(repo, files, new)
                 if self.strange(files, place):
                     self.tell_strange(repo)
                     self.memory.get("marks", {}).pop(repo, None)  # so it is written again now
@@ -213,27 +214,31 @@ class Look:
         repository, so who has it can change what the person reads."""
         known = self.ours().get(place)
         pictures = self.memory.get("pictures", {})
-        return bool(files and known) and (files.get(f"{place}/state.json") not in known or any(
+        return bool(known) and (files.get(f"{place}/state.json") not in known or any(
             files[p] != pictures[p] for p in files if p.startswith(f"{place}/media/") and p in pictures))
 
     def blobs(self):
         """Every blob of `ours`: one of them in the repository says that it is pulsar's."""
         return {blob for blobs in self.memory.get("blobs", {}).values() for blob in blobs}
 
-    def tell_odd(self, repo, files):
+    def newcomers(self, repos, files):
+        """The places of a state.json that were not there before and are not this computer's: of another computer, or
+        of a project that is not here."""
+        there = {p.removesuffix("/state.json") for p in files if p.count("/") == 2 and p.endswith("/state.json")}
+        before = self.memory.get("all_places")
+        self.memory["all_places"] = sorted({*(before or []), *there})
+        return sorted(there - {*(before or []), *(place_of(url_of(r)) for r in repos)}) if before is not None else []
+
+    def tell_odd(self, repo, files, new):
         """What stands in the state repository and is not from pulsar, or from a computer that was not there before."""
         odd = self.box.odd
         trouble.note(repo, "odd", f"{self.box.full} holds {len(odd)} file{'s' * (len(odd) > 1)} that pulsar did not write, such as `{plain_text(odd[0])[:60]}`. "
                      "Pulsar leaves them alone. If you did not put them there, delete the tokens of the page on GitHub: " + signin.TOKENS if odd else "")
-        owner, name = full_of(url_of(repo)).split("/")
-        there = sorted({m[0] for p in files if (m := re.match(rf"{re.escape(owner)}\.[0-9a-f]{{32}}/{re.escape(name)}(?=/)", p))})
-        before = self.memory.setdefault("places", {}).get(repo)
-        new = [p for p in there if before is not None and p not in before and p != place_of(url_of(repo))]
         if new:
             names = [plain_text(str(c.get("name") or ""))[:40] for p in new for c in computers_in(self.box, files.get(f"{p}/state.json"))]
-            trouble.note(repo, "computer", f"A computer that was not there before writes to this page{': ' + ', '.join(names[:3]) if any(names) else ''}. If it is not yours, "
+            trouble.note(repo, "computer", f"A computer that was not there before writes to this page{': ' + ', '.join(names[:3]) if any(names) else ''}, "
+                         f"for {', '.join(sorted({plain_text(re.sub(r'[.][0-9a-f]{32}/', '/', p))[:60] for p in new})[:3])}. If it is not yours, "
                          f"delete the tokens of the page on GitHub: {signin.TOKENS}", 1)
-        self.memory["places"][repo] = sorted({*(before or []), *there})
 
     def tell_strange(self, repo):
         trouble.note(repo, "strange", "Somebody else changed what this page showed, and this computer wrote it again. If it was not you, "

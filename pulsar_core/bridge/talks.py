@@ -408,7 +408,7 @@ def ask_session(repo, work, say, session, resume):
     no_session(repo)
     guard = connectors.Guard([sys.executable, core.ME, "talk-guard", work, "--harness", agent.id], ("read", "edit", "write", "search", "command", "subagent"))
     # The person waits for the next question: no more than medium effort.
-    line, done = spend.begin(repo, planner["agent"]), None
+    line, done = spend.begin(repo, planner["agent"], TURN_SECONDS), None
     try:
         done = agent.run(connectors.Session(
             say, work, talk_env(work), core.account_dir(repo, agent), session, resume, f"pulsar/{repo}-talk", planner.get("model") or "",

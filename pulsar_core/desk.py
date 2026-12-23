@@ -309,7 +309,7 @@ class Desk:
             given = json.loads(core.plain_file(self.work, f"{core.SCRATCH}/{ASKS}/{name}.json", 1_000_000) or b"")
             act = {"push": self.push, "pull": self.pull, "verdict": self.verdict, "merge": self.merge, "drop": self.drop,
                    "comment": self.comment, "take": self.take, "held": self.held, "log": self.log}[given["do"]]
-            if pause.on(self.routine["repo"]):
+            if pause.on(self.routine["repo"]) and not self.asked_for(given):
                 raise No("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end")
             base = core.base_clone(self.routine["repo"], self.routine["url"])
             with Hands(self.routine) as hands:
@@ -322,6 +322,13 @@ class Desk:
             return False, str(stop.code).removeprefix("pulsar: ")
         except Exception as error:  # noqa: BLE001 - told to the session, and nothing was assumed
             return False, f"it was not done: {core.first_line(error)[:300]}"
+
+    def asked_for(self, given):
+        """`pulsar review <n>` works in the person's own pause: the verdict and comments of that pull request, and what
+        only reads or holds a lock. No merge: that waits for the end of the pause."""
+        number = self.routine.get("asked_for")
+        return bool(number) and not pause.why(self.routine["repo"]) and (
+            given["do"] in ("take", "held", "log") or given["do"] in ("verdict", "comment") and str(given.get("number")) == str(number))
 
     # -- what each request must be
 
@@ -588,6 +595,8 @@ class Desk:
         hands.api(f"/statuses/{sha}", "POST", {"state": "success" if given["approve"] else "failure", "context": core.REVIEW,
                                               "description": core.approval(number, pull["base"]["ref"]) if given["approve"] else "The reviewer sent it back"})
         if given["approve"]:
+            if pause.on(self.routine["repo"]):
+                return f"#{number} is approved. Pulsar is paused, so nothing merges now"
             line = core.merge_one(rules, number)[1] if pull["base"]["ref"] == self.target else ""
             return line or f"#{number} is approved, and waits for the human to merge it"
         issue = re.search(r"/issue-(\d+)", pull["head"]["ref"])

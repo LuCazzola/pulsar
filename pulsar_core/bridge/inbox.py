@@ -11,7 +11,7 @@ import json
 import re
 
 from .. import pause
-from . import about, core, folder, load, save, state, talks, utc
+from . import about, core, folder, iso, load, save, signin, state, talks, trouble, utc
 from . import ask as asks
 from .plain import line_of
 from .statebox import BoxError
@@ -19,8 +19,9 @@ from .statebox import BoxError
 LARGEST = 20_000  # bytes of one request
 HOURS_VALID = 24
 RESTLESS_HOURS = 7 * 24  # the longest restless run that the page can start
-RESULTS_KEPT = 50
-LOG_KEPT = 1000  # lines of the requests, on this computer
+RESULTS_KEPT, LOG_KEPT = 50, 1000  # of the requests: on the page, and on this computer
+REFUSED_KEPT, REFUSED_LOG_KEPT = 10, 100  # of the files that were no request, beside those: they push none of them out
+REFUSED_DAYS = 3
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -63,7 +64,8 @@ CONSTELLATION_SET = {"on": lambda v: type(v) is bool, "schedule": SCHEDULE}
 SET = {**AGENT_SET, **CONSTELLATION_SET}
 SHAPES = {
     "pause": {}, "resume": {},
-    "answer": {"ask": matching(r"(issue|merge)-[1-9]\d{0,8}"), "value": text(4000)},
+    "answer": {"ask": matching(r"(issue|merge)-[1-9]\d{0,8}"), "value": text(4000),
+               "asked": lambda v: isinstance(v, str) and len(v) <= 40, "head": matching(r"([0-9a-f]{40,64})?")},  # the question as the person saw it
     "set": {"constellation": NAME, "agent": or_none(NAME), "key": lambda v: isinstance(v, str) and v in SET, "value": lambda v: True},
     "run-once": {"constellation": NAME},
     "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in core.ORDERS or ISSUE(v)},
@@ -103,6 +105,8 @@ def read_shape(data, name):
     if shape is None:
         raise No("Pulsar does not know this request.")
     wanted = {"v", "id", "made", "do"} | shape.keys()
+    if given.keys() < wanted:
+        raise No("The page is older than pulsar on this computer. Load the page again, then send it once more.")
     if given.keys() != wanted:
         odd = sorted(given.keys() ^ wanted)[0]
         raise No(f"The request has the wrong keys: {str(odd)[:40]}.")
@@ -213,9 +217,8 @@ class Actions:
         return "Paused. A session that runs now ends its work."
 
     def resume(self, _):
-        if pause.why(self.repo):  # who has the page's token is not known to be the person
-            raise No(f"Pulsar itself stopped here: {pause.why(self.repo)}")
-        pause.lift(self.repo)
+        if why := pause.lift(self.repo):  # who has the page's token is not known to be the person
+            raise No(f"Pulsar itself stopped here: {why}")
         return "Resumed."
 
     def set(self, given):
@@ -326,15 +329,18 @@ class Actions:
         kind, _, n = given["ask"].partition("-")
         self.github = True
         if kind == "merge":
-            return self.merge(n, given["value"])
+            return self.merge(n, given["value"], given["head"])
         issue, base = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/issues/{n}"), self.base()
         human = state.labels_at(base)["ready-for-human"]
         if issue.get("state") != "open" or human not in [label["name"] for label in issue.get("labels", [])]:
             raise No(f"#{n} does not wait for an answer any more.")
         if core.changed_by(lambda *a: core.gh(base, *a), issue, self.policy)[0]:
             raise No(f"Somebody who is not trusted changed #{n}. Read it on GitHub.")
-        if not asks.waiting_ask(issue, core.comments_of(base, n), self.policy):
+        now = asks.waiting_ask(issue, core.comments_of(base, n), self.policy)
+        if not now:
             raise No(f"#{n} has an answer already.")
+        if (iso(now["asked"]) or "") != given["asked"]:
+            raise No(f"The question on #{n} changed after you saw it, so your answer was not given. Read it again.")
         asks.post_answer(base, n, given["value"].strip(), self.login, self.policy)
         return f"Your answer is on #{n}. " + self.planner_soon()
 
@@ -355,13 +361,15 @@ class Actions:
         save(folder(self.repo) / "planner.json", {"since": dt.datetime.now().timestamp()})
         return "The planner takes it when you resume pulsar." if pause.on(self.repo) else "The planner takes it in a few minutes."
 
-    def merge(self, n, value):
+    def merge(self, n, value, head):
         """A no is kept until there is new work. A yes is never taken from the page: what reaches the
         default branch is merged by the person, on GitHub, with the person's own login there."""
         if value != "no":
             raise No(f"Pulsar never merges into the default branch. Open #{n} on GitHub and merge it there.")
         declined = folder(self.repo) / "declined.json"
         pull = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/pulls/{n}")
+        if pull["head"]["sha"] != head:
+            raise No(f"#{n} has newer work than you saw. Look at it again.")
         save(declined, {**load(declined, {}), n: pull["head"]["sha"]})
         return f"#{n} stays open. Pulsar asks again when it has new work."
 
@@ -399,9 +407,15 @@ def log_file(repo):
 def note_request(repo, one):
     """One line for each request, kept on this computer: who has the page's token cannot change it."""
     path = log_file(repo)
-    lines = path.read_text().splitlines()[1 - LOG_KEPT:] if path.exists() else []
+    lines = path.read_text().splitlines() if path.exists() else []
     lines.append("  ".join([one["when"], one["by"] or "nobody", one["do"] or "unknown", "done" if one["ok"] else "refused", line_of(one["text"], 200)]))
-    core.write_whole(path, "\n".join(lines) + "\n")
+    core.write_whole(path, "\n".join(newest(lines, lambda line: line.split("  ")[2:3] != ["unknown"], LOG_KEPT, REFUSED_LOG_KEPT)) + "\n")
+
+
+def newest(rows, real, most, most_others):
+    """The last rows: `most` of the real requests, and `most_others` of the rest, in their order."""
+    kinds = [bool(real(row)) for row in rows]
+    return [row for n, row in enumerate(rows) if kinds[n:].count(kinds[n]) <= (most if kinds[n] else most_others)]
 
 
 def last_requests(repo, most=10):
@@ -420,27 +434,41 @@ def handle(box, repo, place, head, files, policy):
     gone, github = [], False
     old = dt.datetime.now().timestamp() - 3 * 86400
     seen = {k: v for k, v in seen.items() if v["at"] > old}
+    refused = []
 
-    def tell(name, ok, said, login="", do=""):
-        results.append({"id": name, "ok": ok, "text": said, "when": utc(), "by": login, "do": do})
-        note_request(repo, results[-1])
-        save(where / "results.json", results[-RESULTS_KEPT:])
+    def result(path, name, ok, said, login, do=""):
+        """`sum` is git's hash of the request's file. The page compares it with what it sent: somebody else can put
+        another request in its place, under the same id."""
+        results.append({"id": name, "ok": ok, "text": said, "when": utc(), "by": login, "do": do, "sum": files[path] or "-"})
+        return results[-1]
+
+    def tell(*one):
+        note_request(repo, result(*one))
+        save(where / "results.json", newest(results, lambda r: r["do"], RESULTS_KEPT, REFUSED_KEPT))
 
     for path, name, given, login, why in waiting(box, head, files, f"{place}/requests/", policy):
         gone.append(path)
-        if not name:
-            continue
         if name in seen:
             if not seen[name]["done"]:
-                tell(name, False, "The computer stopped during this request. Look at the state before you send it again.", login, (given or {}).get("do", ""))
+                tell(path, name, False, "The computer stopped during this request. Look at the state before you send it again.", login, (given or {}).get("do", ""))
         elif not given:
-            tell(name, False, why, login)
+            refused.append((path, name, why, login))
+            continue
         else:
             seen[name] = {"at": dt.datetime.now().timestamp(), "done": False}
             save(where / "seen.json", seen)
             actions = Actions(repo, login, policy)
-            tell(name, *act(actions, given), login, given["do"])
+            tell(path, name, *act(actions, given), login, given["do"])
             github = github or actions.github
         seen[name] = {"at": dt.datetime.now().timestamp(), "done": True}
         save(where / "seen.json", seen)
+    if refused:  # one line for all of them: a thousand files hide no request
+        seen.update({name: {"at": dt.datetime.now().timestamp(), "done": True} for _, name, _, _ in refused if name})
+        save(where / "seen.json", seen)
+        for path, name, why, login in [one for one in refused if one[1]][-REFUSED_KEPT:]:
+            result(path, name, False, why, login)
+        save(where / "results.json", newest(results, lambda r: r["do"], RESULTS_KEPT, REFUSED_KEPT))
+        said = f"{len(refused)} files among the requests were refused, the first one because: {refused[0][2]}" if len(refused) > 1 else refused[0][2]
+        note_request(repo, {"when": utc(), "by": refused[0][3], "do": "", "ok": False, "text": said})
+        trouble.note(repo, "refused", f"A request of this page was refused unread. {said} If you did not send it, delete the tokens of the page on GitHub: {signin.TOKENS}", REFUSED_DAYS)
     return gone, github

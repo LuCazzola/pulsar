@@ -469,7 +469,7 @@ class Setup:
             "checks": checks,
             "environment": {"setup": eco["setup"], "setup_roles": ["code", "review"]},
             "sandbox": {"allowed_domains": list(dict.fromkeys(["github.com", "api.github.com"] + eco["hosts"])),
-                        "deny_read": ["~"], "allow_read": reads, "allow_write": []},
+                        "deny_read": ["~"], "allow_read": reads, "allow_write": [], "allow_hooks": []},
             "protect": {"paths": ([".github/workflows/"] if (self.root / ".github/workflows").is_dir() else [])
                         + [p for p in PROTECT if (self.root / p).is_file()]},
             "review": {"scope": "agents"},
@@ -593,7 +593,7 @@ class Setup:
         checks = ", ".join(a["checks"].values()) or "azimuth's checks"
         return "\n".join(filter(None, [
             f"Pulsar for {self.owner}/{self.name}: agents work here on a timer, and you merge what they make.\n",
-            f"- Checks that must pass: {checks[:80]}{'...' if len(checks) > 80 else ''}",
+            f"- Checks that must pass: {line_of(checks, 80)}",
             f"- Before each session, this runs{'' if self.boxed() else ' outside any sandbox'}: {line_of(a['environment']['setup'], 160)}" if a["environment"]["setup"] else "",
             f"- The sandbox opens to read: {line_of(', '.join(a['sandbox']['allow_read']) or 'nothing', 160)}. To write: {line_of(', '.join(a['sandbox']['allow_write']) or 'nothing', 120)}",
             "- READ FIRST: the repository holds settings that this computer did not accept yet, and they decide what runs here. They stand below, and in `details`" if unaccepted else "",
@@ -607,7 +607,8 @@ class Setup:
 
     def plan_text(self, number, a, sources, notes, protect, runner, settings, unaccepted=()):
         def source(key):
-            return f"   (from: {sources[key]})" if key in sources else ""
+            return f"   (from: {line_of(sources[key], 160)})" if key in sources else ""
+        from pulsar_core.bridge.plain import line_of
         branch, out = self.default(), []
         say = out.append
         say(f"Pulsar setup for {self.owner}/{self.name}, plan {number}\n")
@@ -619,10 +620,15 @@ class Setup:
         if a["environment"]["setup"]:
             say("    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login" if self.boxed() else
                 "    It runs before each session, outside any sandbox and with your logins (`setup_sandbox = false`)")
+            for key, does in (("setup_reads", "reads"), ("setup_writes", "writes in")) if self.boxed() else ():
+                if opened := P.strings(self.merged_config().get("environment", {}).get(key)):
+                    say(f"    It also {does}: {', '.join(opened)}")
         say(f"- network: only {', '.join(a['sandbox']['allowed_domains'])}")
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"
         say(f"- hidden files: {hidden}; open to read: {', '.join(a['sandbox']['allow_read']) or 'nothing'}")
         say(f"- writes outside their copy: {', '.join(a['sandbox']['allow_write']) or 'none'}")
+        if a["sandbox"].get("allow_hooks"):
+            say(f"- hooks of yours that run outside the sandbox, as they are: {'; '.join(a['sandbox']['allow_hooks'])}")
         say(f"- files only you change: pulsar's own{''.join(', ' + p for p in a['protect']['paths'])}")
         say(f"- people they listen to: you{''.join(', ' + p for p in a['trust']['people'])}")
         if a["trust"].get("control"):
@@ -679,7 +685,7 @@ class Setup:
         say("\nYour part after the yes\n" + "\n".join(f"- {part}" for part in self.persons_part()))
         if not self.installed():
             say("The setup waits for your merge and goes on by itself")
-        return "\n".join(out)
+        return "\n".join(clean(line) for line in "\n".join(out).split("\n"))
 
     # the yes
 
@@ -1229,7 +1235,8 @@ def do_verify(s):
         else:
             do_branch(s)
         print("      the checks and the login run in real sessions now; this takes as long as the checks take", file=sys.stderr, flush=True)
-        done = run(P.INSTALLED, "verify", place)
+        # The person's yes to the plan covers what this setup wrote and nobody merged yet.
+        done = run(P.INSTALLED, "verify", place, *([] if s.installed() else ["--plan", s.record["accepted"]]))
     s.git("worktree", "prune", cwd=s.fetch())
     if done.returncode != 0:
         said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]

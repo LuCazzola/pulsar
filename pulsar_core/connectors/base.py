@@ -163,10 +163,11 @@ class Agent:
         """The folders where it keeps what a session in `work` reads again, such as a long result."""
         return []
 
-    def started_commands(self, work):
+    def started_commands(self, work, folders=()):
         """The shell commands that the repository in `work` makes this agent start outside its sandbox, such as
         hooks, but those that pulsar itself ships. The top of the working copy is `TOP` in them, not a variable
-        of the agent. A file whose commands cannot be read gives a text that says so."""
+        of the agent. A file whose commands cannot be read gives a text that says so. `folders`: its
+        `started_folders` that also lie lower in the repository, as paths from the top."""
         return []
 
     def shared_temp(self):

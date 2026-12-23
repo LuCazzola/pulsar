@@ -301,7 +301,7 @@ class ClaudeCode(Agent):
         name = re.sub(r"[^A-Za-z0-9]", "-", str(work))
         return [str(folder / part) for folder in {p.resolve() for p in self.private_folders() if p.is_dir()} for part in (f"projects/{name}", "plugins/cache")]
 
-    def started_commands(self, work):
+    def started_commands(self, work, folders=()):
         found = []
 
         def look(value, key=""):
@@ -316,11 +316,12 @@ class ClaudeCode(Agent):
             elif isinstance(value, str) and (key == "command" or key.endswith(("Helper", "Refresh", "Export"))):
                 found.append(value)
 
-        for name in ("settings.json", "settings.local.json"):
-            look(read_json(Path(work) / ".claude" / name))
-        for file in sorted((Path(work) / ".claude").rglob("*.md")):  # a skill or an agent can bring hooks too
-            if file.is_file():
-                found += hooks_in(file.read_text(encoding="utf-8-sig", errors="replace"), file.relative_to(work))
+        for folder in (Path(work) / name for name in dict.fromkeys((*self.started_folders, *folders))):
+            for name in ("settings.json", "settings.local.json"):
+                look(read_json(folder / name))
+            for file in sorted(folder.rglob("*.md")):  # a skill or an agent can bring hooks too
+                if file.is_file():
+                    found += hooks_in(file.read_text(encoding="utf-8-sig", errors="replace"), file.relative_to(work))
         return [f"(a hook of {self.name} with a control sign)" if TOP in line else re.sub(r"\$CLAUDE_PROJECT_DIR\b|\$\{CLAUDE_PROJECT_DIR\}", TOP, line)
                 for line in found if line not in OWN_HOOKS]
 
@@ -473,7 +474,14 @@ class ClaudeCode(Agent):
         return "/plugins/cache/" in f"{folder}/" or ((folder == home or home in folder.parents) and not (folder / self.program).exists())
 
     def plugin_copies(self):
-        return list((self.session_account() / "plugins" / "cache").glob("lucazzola/pulsar/*/bin/pulsar"))  # no other marketplace's plugin of that name
+        """Those of pulsar's own marketplace. Anybody can give a marketplace that name, so its recorded address counts."""
+        plugins = self.session_account() / "plugins"
+        market = read_json(plugins / "known_marketplaces.json").get("lucazzola")
+        source = market.get("source") if isinstance(market, dict) else None
+        address = " ".join(str(source.get(key, "")) for key in ("repo", "url")) if isinstance(source, dict) else ""
+        if address.strip() and not re.fullmatch(r"((https://|ssh://git@|git@)github\.com[/:])?LuCazzola/skills(\.git)?/?", address.strip(), re.I):
+            return []
+        return list((plugins / "cache").glob("lucazzola/pulsar/*/bin/pulsar"))
 
 
 CONNECTOR = ClaudeCode()

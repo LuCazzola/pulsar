@@ -1,6 +1,6 @@
 """What the sessions of a repository cost, for `[budget]`: one line for each start, also of an interview and of an
 agent that is gone since. A session that was cut tells no cost. It counts at the highest cost that its agent has
-had here in KEPT_DAYS, else at the highest of the repository. With neither, no session starts until midnight."""
+had here in KEPT_DAYS, else at the highest of the repository. With neither, no session starts until midnight, once that session ended or its time is over."""
 import datetime as dt
 import fcntl
 import json
@@ -18,7 +18,10 @@ def ledger(repo):
 
 def lines(repo):
     path = ledger(repo)
-    return json.loads(path.read_text()) if path.exists() else {}
+    found = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(found, dict) or not all(isinstance(line, dict) and isinstance(line.get("at"), str) for line in found.values()):
+        raise ValueError("it is no list of sessions")
+    return found
 
 
 @contextmanager
@@ -36,11 +39,12 @@ def changing(repo):
         core.write_whole(ledger(repo), json.dumps({key: line for key, line in all_lines.items() if line["at"] > since}))
 
 
-def begin(repo, agent, by=""):
-    """A session starts. `by`: the constellation that started it. Returns the key of its line."""
+def begin(repo, agent, seconds, by=""):
+    """A session starts, for so many `seconds` at most. `by`: the constellation that started it. Returns the key of its line."""
     key = uuid.uuid4().hex
     with changing(repo) as found:
-        found[key] = {"agent": agent, "by": by, "at": dt.datetime.now().isoformat(timespec="seconds"), "usd": None, "ended": False}
+        found[key] = {"agent": agent, "by": by, "at": dt.datetime.now().isoformat(timespec="seconds"), "usd": None, "ended": False,
+                      "until": (dt.datetime.now() + dt.timedelta(seconds=seconds)).isoformat(timespec="seconds")}
     return key
 
 
@@ -54,7 +58,7 @@ def end(repo, key, usd):
 def spent(repo, since, by=None):
     """(dollars, whether a session's cost cannot be told at all), of the sessions since then."""
     found = list(lines(repo).values())
-    total, unknown = 0.0, False
+    total, unknown, now = 0.0, False, dt.datetime.now().isoformat(timespec="seconds")
     for line in found:
         if line["at"] < since.isoformat(timespec="seconds") or by is not None and line["by"] != by:
             continue
@@ -62,7 +66,7 @@ def spent(repo, since, by=None):
         if usd is None:
             like = [one["usd"] for one in found if one["usd"] and one["agent"] == line["agent"]] or [one["usd"] for one in found if one["usd"]]
             usd = max(like, default=0)
-            unknown = unknown or line["ended"] and not like
+            unknown = unknown or not like and (line["ended"] or "" < line.get("until", "") < now)  # past its time: it was killed
         total += usd
     return round(total, 2), unknown
 

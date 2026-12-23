@@ -2448,7 +2448,7 @@ def before_change(here, number, issues=False):
     if (found.get("title") or "").lower() == BUCKET.lower():
         die(f"milestone {number} is `{BUCKET}`, pulsar's own: it is never edited")
     title, text, due, _ = desk.words_in(found)
-    kept = STATE / "milestones/before" / f"{number}-{slug(title)[:40]}-{dt.datetime.now():%Y%m%d-%H%M%S}.md"
+    kept = STATE / "milestones/before" / f"{number}-{slug(title)[:40]}-{dt.datetime.now():%Y%m%d-%H%M%S-%f}.md"
     write_whole(kept, f"# {title}\n\nDue: {due or 'none'}\n\n{text}\n")
     listed = [i["number"] for i in gh_all(here, f"repos/{{owner}}/{{repo}}/issues?state=open&milestone={number}") if "pull_request" not in i] if issues else []
     if listed:
@@ -3198,11 +3198,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         return finish("setup-failed")
     env.update(caches_in(work.parent / "cache"))
 
-    if loose := hooks.loose_hook(work, config, agent_program):
-        return finish("preflight-failed", summary=loose)
-    if context_link(work.resolve(), work.resolve()):
-        return finish("preflight-failed", summary=f"{context_link(work.resolve(), work.resolve())} is a link to a place outside the repository, "
-                      "and the coding agent would read it into the session: put a plain file there")
+    if why := outside_problem(work, config, agent_program):
+        return finish("preflight-failed", summary=why)
     policy = session_policy(config, work, agent_program)
     # The app's token for this role, renewed while the session runs. Nothing falls back to the owner's
     # login: a run that cannot act as the app does not start. Without the Bash sandbox a command
@@ -3269,7 +3266,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         end_app()
         end_watch()
         return finish("paused", summary="a pause came before the session started")
-    line, usd = spend.begin(routine["repo"], agent, by), None
+    line, usd = spend.begin(routine["repo"], agent, timeout, by), None
     try:
         with desk.Desk(work, routine, config, held):  # what the session asks of GitHub and its own token cannot do
             result = agent_program.run(connectors.Session(
@@ -3287,7 +3284,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
                "when the checks are slow, `pulsar verify` measures them for `[ci] check_minutes`")
         return finish("timeout", summary=f"stopped at its limit of {routine.get('max_minutes', 120)} min; {why}")
     finally:
-        spend.end(routine["repo"], line, usd)
+        with contextlib.suppress(OSError):  # a full disk skips nothing that comes after it: the line then counts as a session with no cost told
+            spend.end(routine["repo"], line, usd)
         end_app()
         end_watch()
         watched = desk.changed_milestones(routine, goals, run_dir)
@@ -4655,10 +4653,8 @@ def cmd_pause(args):
     repo = pause.known(args.repo)
     if args.command == "pause":
         pause.put(repo)
-    elif pause.why(repo) and not at_terminal():
-        die(f"pulsar itself stopped {repo}: {pause.why(repo)}")
-    else:
-        pause.lift(repo)
+    elif why := pause.lift(repo, person=at_terminal()):
+        die(f"pulsar itself stopped {repo}: {why}")
     print(f"{repo}: {args.command}d")
 
 
@@ -5047,7 +5043,9 @@ def cmd_review(args):
     if kind in STRANGERS:
         die(f"pull request #{args.pr} {STRANGERS[kind]}: the reviewer would run a stranger's code on this machine. "
             "Read it on GitHub. To take it, push its commits to a branch of this repository yourself")
-    routine = dict(routine, target=usual_target(repo, routine["agent"], (pull.get("base") or {}).get("ref")))
+    if pause.why(repo):
+        die(f"pulsar itself stopped {repo}, so nothing starts: {pause.why(repo)}")
+    routine = dict(routine, target=usual_target(repo, routine["agent"], (pull.get("base") or {}).get("ref")), asked_for=args.pr)
     meta = run_alone(routine, even_paused=True,
                      extra_prompt=f"Review pull request #{args.pr} and no other. Take no other work in this session.")
     print(f"{routine['id']}: {meta['outcome']}" + (f"\n{meta['summary']}" if meta.get("summary") else ""))
@@ -5303,6 +5301,9 @@ def cmd_doctor(args):
     changed = guard_changed(read_at_default(base, ".skills/pulsar/hooks/guard.py"), str(config.get("version", "0")))
     say(None if changed is None else not changed, "the guard is the one that pulsar ships",
         "this runner is older than the repository's files, so it cannot tell" if changed is None else changed)
+    older = version_key(str(config.get("version", "0"))) < version_key(VERSION)
+    say(None if older else True, "the repository's pulsar files are of this version", f"they are of {plain_line(str(config.get('version', 'no version')))}, and this pulsar is {VERSION}. "
+        "Their guard and their rules lack what came since: `/pulsar:init` updates them" if older else "")
     say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
     # Who is trusted
     about = api("")
@@ -5313,8 +5314,14 @@ def cmd_doctor(args):
         copy = Path(made) / "copy"
         sh("git", "clone", "--quiet", "--shared", "--no-checkout", str(base), str(copy))
         sh("git", "-c", f"core.hooksPath={os.devnull}", "checkout", "--quiet", "--detach", sh("git", "rev-parse", f"origin/{default_branch(base)}", cwd=base), cwd=copy)
+        from pulsar_core import consent
+        linked = ""
+        try:
+            consent.refuse_links(consent.paths_in(copy, "HEAD"))
+        except consent.Unknown as error:
+            linked = str(error)
         for agent in agents:
-            loose = hooks.loose_hook(copy, config, agent)
+            loose = linked or outside_problem(copy, config, agent)
             say(not loose, f"{agent.name} starts nothing outside its sandbox that an agent may change", loose)
     # GitHub
     full_name = f"{owner}/{name}"
@@ -5484,9 +5491,10 @@ def login_test(repo, url, work, config, agent):
         end()
 
 
-def verify_unaccepted(repo, work, config):
+def verify_unaccepted(repo, work, plan=""):
     """`pulsar verify` runs the setup command and the hooks of the checkout as it is. When they are not what this
-    computer accepted, it says how they differ, and asks who is there."""
+    computer accepted, it says how they differ, and asks who is there. With nobody there it stops, unless `plan` is
+    the one whose yes `pulsar setup` carries out now: that yes was for these files."""
     from pulsar_core import consent
     try:
         # As one commit of the fresh copy, on no branch: a setting counts by its content there.
@@ -5496,15 +5504,27 @@ def verify_unaccepted(repo, work, config):
         now, before = consent.binding(work, commit), consent.kept(repo)
         lines = consent.differs(before["settings"], now) if before else consent.everything(work, commit, now)
     except consent.Unknown as error:
-        lines = [str(error)]
+        die(f"nothing ran: {error}")
     if not lines:
         return
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        if plan and not before and json.loads((STATE / "setup" / f"{repo}.json").read_text()).get("accepted") == plan:
+            return
     print("the settings of this checkout are not the ones that you accepted on this computer:\n" + "\n".join(f"  {plain_line(line)}" for line in lines), flush=True)
-    if at_terminal():
-        if not says_yes("Run its setup command, its checks and its hooks here?"):
-            die("nothing ran")
-    elif config.get("environment", {}).get("setup_sandbox", True) is False and config.get("environment", {}).get("setup"):
-        die("its setup command runs outside the sandbox (`setup_sandbox = false`), so say yes to it yourself: run `pulsar verify` in a terminal")
+    if not at_terminal():
+        die("nothing ran: these settings decide what runs on this computer, so say yes to them yourself. Run in a terminal: pulsar verify")
+    if not says_yes("Run its setup command, its checks and its hooks here?"):
+        die("nothing ran")
+
+
+def outside_problem(work, config, agent):
+    """Why no session of this coding agent may start in a working copy, or "": what the repository makes it start
+    outside its sandbox, or read from outside the copy."""
+    if loose := hooks.loose_hook(work, config, agent):
+        return loose
+    if link := context_link(work.resolve(), work.resolve()):
+        return f"{link} is a link to a place outside the repository, and the coding agent would read it into the session: put a plain file there"
+    return ""
 
 
 def show_login_test(repo, url, work, config):
@@ -5544,13 +5564,15 @@ def cmd_verify(args):
         config_file = work / ".skills/pulsar/config.toml"
         config = tomllib.loads(config_file.read_text()) if config_file.is_file() else {}
         written = sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)
-        verify_unaccepted(repo, work, config)
+        verify_unaccepted(repo, work, args.plan)
+        agent = agents_of(repo)[0]
+        if why := outside_problem(work, config, agent):  # before the setup command and before any session
+            die(f"nothing ran: {why}")
         if args.login:
             sys.exit(1 if show_login_test(repo, written, work, config) else 0)
         commands = check_commands(work, config)
         if not commands:
             die("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth")
-        agent = agents_of(repo)[0]
         env = session_env({"repo": repo, "can": "code", "agent": "verify", "harness": agent.id})
         # Nobody knows yet how long the checks take: give each one an hour before it is stopped.
         minutes = command_minutes(config, at_least=60)
@@ -5639,7 +5661,8 @@ def main():
     for name in ("pause", "resume"):
         p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
     p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default=".")
-    p.add_argument("--login", action="store_true", help="only test the GitHub login inside a session"); p.set_defaults(fn=cmd_verify)
+    p.add_argument("--login", action="store_true", help="only test the GitHub login inside a session")
+    p.add_argument("--plan", default="", help=argparse.SUPPRESS); p.set_defaults(fn=cmd_verify)  # `pulsar setup` gives it
     p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("account", help="the account of a repository's sessions")
     p.add_argument("folder", nargs="?", default="", help="its configuration folder")

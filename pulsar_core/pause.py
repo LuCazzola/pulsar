@@ -2,6 +2,9 @@
 
 A person's pause is an empty file. When the runner itself stops a repository because a guarantee is broken, the
 reason is in it, and only a person at a terminal ends such a pause: who has the page's token cannot."""
+import contextlib
+import fcntl
+
 from .bridge import core
 
 
@@ -21,13 +24,29 @@ def why(repo):
         return ""
 
 
+@contextlib.contextmanager
+def alone(repo):
+    """One change at a time: a resume must not take away a pause that comes at the same moment."""
+    path = core.STATE / "locks" / f"{repo}.pause.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def put(repo, reason=""):
-    if reason or not on(repo):  # a person's pause does not hide the runner's
-        core.write_whole(flag(repo), f"{reason}\n" if reason else "")
+    with alone(repo):
+        if reason or not on(repo):  # a person's pause does not hide the runner's
+            core.write_whole(flag(repo), f"{reason}\n" if reason else "")
 
 
-def lift(repo):
-    flag(repo).unlink(missing_ok=True)
+def lift(repo, person=False):
+    """End the pause. One of the runner itself stays, and its reason comes back, unless `person` is at a terminal."""
+    with alone(repo):
+        if why(repo) and not person:
+            return why(repo)
+        flag(repo).unlink(missing_ok=True)
+        return ""
 
 
 def known(name=""):

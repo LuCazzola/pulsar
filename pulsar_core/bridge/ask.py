@@ -186,7 +186,7 @@ def waiting_ask(issue, comments, policy):
         if core.is_record(comment, policy):
             if about.read(about.REPLY, comment.get("body")) is not None:
                 continue  # it replies to a question of the person, and asks nothing
-            found, link = read_ask(comment.get("body")), {"asked": comment.get("created_at") or "", "url": comment.get("html_url") or ""}
+            found, link = read_ask(comment.get("body")), {"asked": comment.get("updated_at") or comment.get("created_at") or "", "url": comment.get("html_url") or ""}
             if found:
                 ask, answered = dict(found, **link, typed=True), False
             elif not answered and not (ask and ask["typed"]):  # a later record neither takes a typed question away nor asks an answered one again
