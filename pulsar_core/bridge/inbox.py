@@ -17,6 +17,7 @@ from .statebox import BoxError
 
 LARGEST = 20_000  # bytes of one request
 HOURS_VALID = 24
+RESTLESS_HOURS = 7 * 24  # the longest restless run that the page can start
 RESULTS_KEPT = 50
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -61,8 +62,10 @@ SHAPES = {
     "answer": {"ask": matching(r"(issue|merge)-[1-9]\d{0,8}"), "value": text(4000)},
     "set": {"constellation": NAME, "agent": or_none(NAME), "key": lambda v: isinstance(v, str) and v in SET, "value": lambda v: True},
     "run-once": {"constellation": NAME},
-    "restless": {"constellation": NAME, "hours": number(1, 168), "prefer": or_none(ISSUE)},
+    "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in core.ORDERS or ISSUE(v)},
     "stop": {"constellation": NAME},
+    "rank": {"order": lambda v: isinstance(v, list) and 0 < len(v) <= 100 and all(isinstance(g, list) and g and all(map(ISSUE, g)) for g in v)
+             and len(all_ := [n for g in v for n in g]) == len(set(all_))},
     "milestone-due": {"number": ISSUE, "due": a_day},
     "talk-start": {"talk": TALK, "about": lambda v: v == "new" or ISSUE(v) or matching(r"[1-9]\d{0,8}")(v), "wish": text(2000)},
     "talk-answer": {"talk": TALK, "count": number(0, 1000), "value": text(4000)},
@@ -258,15 +261,26 @@ class Actions:
 
     def restless(self, given):
         routine, prefer = self.startable(given), []
-        if given["prefer"]:
+        until = moment(given["until"])
+        hours = (until - dt.datetime.now(dt.timezone.utc)).total_seconds() / 3600
+        if not 0 < hours <= RESTLESS_HOURS:
+            raise No("That end is over already. Choose a later one." if hours <= 0 else f"A restless run ends within {RESTLESS_HOURS // 24} days. Choose an earlier end.")
+        if isinstance(given["prefer"], str):
+            prefer = [f"--prefer=*{given['prefer']}"]
+        elif given["prefer"]:
             prefer = ["--prefer=" + core.gh(self.base(), f"repos/{{owner}}/{{repo}}/milestones/{given['prefer']}")["title"]]
-        core.start_apart(f"restless-{routine['id']}", "restless", given["constellation"], "--repo", self.repo, "--hours", str(given["hours"]), *prefer)
-        return f"{given['constellation']} runs for {given['hours']} hours."
+        core.start_apart(f"restless-{routine['id']}", "restless", given["constellation"], "--repo", self.repo, "--hours", f"{hours:.3f}", *prefer)
+        return f"{given['constellation']} runs until {until.astimezone():%d %B, %H:%M}."
 
     def stop(self, given):
         if not core.stop_constellation(self.constellation(given["constellation"])):
             raise No(f"{given['constellation']} does not run now.")
         return f"{given['constellation']} stops after its present session."
+
+    def rank(self, given):
+        core.set_ranks(self.base(), given["order"])
+        self.github = True
+        return "The ranking is saved. The agents follow it from their next session."
 
     def milestone_due(self, given):
         core.milestone_due(self.base(), given["number"], given["due"])

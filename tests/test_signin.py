@@ -242,6 +242,13 @@ class Tokens(unittest.TestCase):
             signin.check(TOKEN, FULL)
         self.assertNotIn(TOKEN, str(error.exception))
 
+    def test_here_opens_the_page_on_this_computer(self):
+        words, out = iter(("here", "")), io.StringIO()
+        with mock.patch("builtins.input", lambda _: next(words)), redirect_stdout(out):
+            signin.show("https://pulsar.example.org/#s=abc", "ABCD2345")
+        self.assertEqual(self.opened, ["https://pulsar.example.org/#s=abc"])
+        self.assertIn("https://pulsar.example.org/#s=abc", out.getvalue(), "also when no browser opens")
+
     def test_the_form_has_all_that_a_link_can_fill(self):
         url = urllib.parse.urlsplit(signin.token_page("acme", "pulsar-state", "x" * 28))
         given = dict(urllib.parse.parse_qsl(url.query))
@@ -332,7 +339,7 @@ class Terminal(T.Setup):
         return said.replace("\r\n", "\n"), run.returncode
 
     def test_from_nothing_to_the_code_and_nothing_stays(self):
-        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("The word link", "link"), ("Send it to nobody", ""))
+        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("No phone? Type here", "link"), ("Send it to nobody", ""))
         self.assertEqual(code, 0, said)
         shown, _, after = said.partition("\x1b[?1049l")
         before, _, screen = shown.partition("\x1b[?1049h")

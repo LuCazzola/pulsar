@@ -194,6 +194,15 @@ class Answers(Fake):
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(done.stdout, "")
 
+    def test_the_tasks_come_in_the_owners_ranking(self):
+        def goal(number, text="", due=None):
+            return {"number": number, "title": f"M{number}", "description": text, "due_on": due}
+        goals = {5: None, 6: goal(1, due="2099-05-01T12:00:00Z"), 7: goal(2, "Text.\n\nRank: 2"), 8: goal(3, "Text.\n\nRank: 1"), 9: goal(4, due="2099-01-01T12:00:00Z"), 10: goal(5, "Rank: 2")}
+        self.serve({f"{R}/issues": [dict(issue(n, OWNER), milestone=m) for n, m in goals.items()], f"{R}/pulls": []})
+        out = self.show("issues").stdout
+        places = {n: out.index(f"Issue {n}") for n in goals}
+        self.assertEqual(sorted(places, key=places.get), [8, 7, 10, 9, 6, 5], out)
+
     def test_the_lists_leave_strangers_and_assigned_issues_out(self):
         self.serve({f"{R}/issues": [issue(5, OWNER), issue(6, MALLORY), issue(7, BOT), issue(8, OWNER, assignees=[ALICE])],
                     f"{R}/pulls": [pull(9, BOT), pull(10, MALLORY, repo=77)],

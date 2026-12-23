@@ -2,6 +2,18 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.7 (2026-12-23)
+
+**Changed**
+
+- Milestones have a ranking. You change it on the page "Work" with two arrows, and several can share one number. The agents follow it. Without a rank, they go by due date as before.
+- A restless run can go for something else: the most merges, even progress on all milestones, or what the agents choose. In a terminal: `--prefer "*fast"`, `"*even"` or `"*any"`.
+- To sign in on a computer, type `here` under the code in the terminal, and the page opens there. The field for a link is gone.
+- The page links to pulsar on GitHub, and its column is half as wide again in a wide window.
+- "Restless" has a row of its own under each constellation.
+- You choose its end in a calendar, not a number of hours. A request that comes late still ends at that time.
+- The sign of "Restless" is one light that runs through the whole ∞.
+
 ## 0.3.6 (2026-12-23)
 
 The control page waits for nobody, and each constellation starts by itself.

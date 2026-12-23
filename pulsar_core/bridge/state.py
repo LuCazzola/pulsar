@@ -131,8 +131,8 @@ def read_github(repo, url):
         short, plain, proofs = words_of(m.get("title"), m.get("description"))
         milestones.append({"number": m["number"], "short": short, "title": m.get("title") or "", "plain": plain, "done_when": proofs,
                            "done": m.get("closed_issues") or 0, "total": (m.get("closed_issues") or 0) + (m.get("open_issues") or 0),
-                           "due": (m.get("due_on") or "")[:10], "url": m.get("html_url") or ""})
-    milestones.sort(key=lambda m: (m["due"] or "9999", m["number"]))
+                           "due": (m.get("due_on") or "")[:10], "rank": core.rank_of(m), "url": m.get("html_url") or ""})
+    milestones.sort(key=lambda m: (m["rank"] or 9999, m["due"] or "9999", m["number"]))
     closed = core.gh(base, f"{path}/pulls?state=closed&sort=updated&direction=desc&per_page=100") or []
     merged = sorted([{"number": p["number"], "title": cut(p["title"], LINE_CHARS), "when": iso(p["merged_at"]), "url": p.get("html_url") or ""}
                      for p in closed if p.get("merged_at")], key=lambda p: p["when"], reverse=True)[:MERGED_SHOWN]

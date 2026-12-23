@@ -67,7 +67,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.3.6"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.7"  # the plugin's version; tests/test_compare.py keeps the two equal
 STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
 INSTALLED = STATE / "bin" / "pulsar"  # a link into bin/versions/, which `pulsar install` moves in one step
 SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the app's key, and this computer's settings
@@ -1095,7 +1095,11 @@ def cmd_issues(args):
         issues = [i for i in gh_all(here, "repos/{owner}/{repo}/issues?state=open") if "pull_request" not in i]
     except GH_FAULTS as error:
         die(f"could not read the issues and their authors: {first_line(error)}")
-    for issue in reversed(issues):
+    def place(issue):  # equal ranks take turns by the number of the issue
+        m = issue.get("milestone") or {}
+        rank = rank_of(m)
+        return (not m or m.get("title", "").lower() == BUCKET.lower(), rank or 9999, "" if rank else (m.get("due_on") or "9999"), 0 if rank else m.get("number", 0), issue["number"])
+    for issue in sorted(issues, key=place):
         if may(issue.get("user"), policy, "queue") and not assigned(issue) and f"issue-{issue['number']}" not in held:
             print(f"#{issue['number']:<5} [{(issue.get('milestone') or {}).get('title', 'no milestone')}] "
                   f"[{', '.join(label['name'] for label in issue['labels'])}] {issue['title']}")
@@ -1903,6 +1907,7 @@ def write_milestone(here, text, number=None):
     try:
         if number:
             not_the_bucket(here, number)
+            data["description"] = with_rank(description, rank_of(gh(here, f"{path}/{number}")))
             made = gh(here, f"{path}/{number}", "PATCH", data)
         else:
             made = gh(here, path, "POST", {k: v for k, v in data.items() if v is not None})
@@ -1915,6 +1920,43 @@ def write_milestone(here, text, number=None):
 def not_the_bucket(here, number):
     if (gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}").get("title") or "").lower() == BUCKET.lower():
         die(f"milestone {number} is `{BUCKET}`, pulsar's own: it is never edited")
+
+
+RANK = re.compile(r"\n*^Rank:[ \t]*(\d{1,3})[ \t]*$", re.M)  # the last line of a milestone's text: the owner's ranking, on all computers
+
+
+def rank_of(milestone):
+    """1 goes first, and equal ranks are equally important. 0: none, so it comes after them, by its due date."""
+    found = RANK.search(((milestone or {}).get("description") or "").replace("\r\n", "\n"))
+    return int(found.group(1)) if found else 0
+
+
+def with_rank(description, rank):
+    text = RANK.sub("", (description or "").replace("\r\n", "\n")).rstrip()
+    return f"{text}\n\nRank: {rank}".lstrip() if rank else text
+
+
+def set_ranks(here, order):
+    """Write the ranking: `order` is groups of milestone numbers, the first group first."""
+    from pulsar_core import desk
+    now = {m["number"]: m for m in gh_all(here, "repos/{owner}/{repo}/milestones?state=open")}
+    for rank, number in ((i, n) for i, group in enumerate(order, 1) for n in group):
+        m = now.get(number)
+        if m and (m.get("title") or "").lower() != BUCKET.lower() and rank_of(m) != rank:
+            desk.person_wrote(gh(here, f"repos/{{owner}}/{{repo}}/milestones/{number}", "PATCH", {"description": with_rank(m.get("description"), rank)}) or {})
+
+
+def ranking(milestones):
+    """The owner's ranking in words, for a session's prompt; "" when there is none."""
+    ranked = {}
+    for m in milestones or []:
+        if rank_of(m) and m.get("state") != "closed" and (m.get("title") or "").lower() != BUCKET.lower():
+            ranked.setdefault(rank_of(m), []).append(f"#{m['number']} \"{m['title']}\"")
+    if not ranked:
+        return ""
+    return ("The owner ranks the milestones, and this takes the place of their due dates: "
+            + "; ".join(f"{n}. {' and '.join(names)}" for n, (_, names) in enumerate(sorted(ranked.items()), 1))
+            + ". Those that share a number are equally important, so bring them forward evenly. One that is not named comes after them, by its due date.")
 
 
 def milestone_due(here, number, day):
@@ -2485,6 +2527,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         end_watch()
         return finish("busy" if isinstance(error, Taken) else "preflight-failed", summary=str(error))
     goals = desk.milestones(routine)
+    if not resume and NO_ORDER not in extra_prompt and ranking((goals or {}).values()):
+        prompt += "\n\n" + ranking(goals.values())
     try:
         with desk.Desk(work, routine, config, held):  # what the session asks of GitHub and its own token cannot do
             result = agent_program.run(connectors.Session(
@@ -3256,12 +3300,23 @@ def cmd_stop(args):
     print(f"{args.constellation} stops after its present session")
 
 
+NO_ORDER = "the ranks and due dates of milestones and the numbers of issues set no order"
+# What a run goes for, in place of the ranking: `--prefer "*fast"`. The page has the same three.
+ORDERS = {"*any": "Choose what you think helps the project most now, from any open milestone, and say in your report why you chose it.",
+          "*fast": "Go for the most merged work in the time there is: small tasks first that depend on nothing and touch different files, and cut a large one into such parts. "
+                   "The checks and the review stay as strict as always.",
+          "*even": "Bring all open milestones forward evenly: take the next task from the milestone with the smallest part of its issues done, and give the next task to another milestone."}
+
+
 def preference(milestones):
     """The words that tell a session which milestones the owner would like to see move. A
     preference only: it changes which task is taken first, never whether one is taken."""
     names = [str(m).strip() for m in milestones or [] if str(m).strip()]
     if not names:
         return ""
+    if names[0] in ORDERS:
+        return (f"In this run {NO_ORDER}. {ORDERS[names[0]]} "
+                "A red branch, review rounds, a cut session and `Prio:CRITICAL` keep their place.")
     return ("The owner prefers progress on these milestones in this run: " + "; ".join(names) + ". "
             "This is a preference, not a rule (see \"Preferences\" in the protocol): where the order of work leaves you "
             "a choice, take what serves one of them first. When they have nothing ready, or they are done, take other work as usual.")
@@ -4542,7 +4597,7 @@ def main():
     p.add_argument("constellation"); p.add_argument("--hours", type=float)
     p.add_argument("--repo", default=""); p.add_argument("--goal", default="")
     p.add_argument("--prefer", action="append", default=[], metavar="MILESTONE",
-                   help="a milestone to move first in this run; repeat for more. A preference, not a rule")
+                   help="a milestone to move first in this run; repeat for more. A preference, not a rule. Or *fast, *even or *any: what to go for in place of the ranking")
     # Set by the runner itself, when it goes on as an updated copy of this file.
     p.add_argument("--until", default="", help=argparse.SUPPRESS); p.add_argument("--cycle", type=int, default=0, help=argparse.SUPPRESS)
     p.set_defaults(fn=cmd_restless)

@@ -58,7 +58,7 @@ export function read(raw) {
         running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: str(r.url), restless_until: str(r.restless_until), stopping: r.stopping === true} : null};
     }).filter(c => c.id),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
-      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), url: str(m.url)})),
+      done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: str(m.url)})),
     tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: str(t.url), by: str(t.by, 90)})),
     merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: str(t.url)})),
     runs: rows(raw.runs, r => ({constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
@@ -130,6 +130,8 @@ export function ahead(state, waiting) {
       s.paused = s.computers.every(x => x.paused);
     }
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
+    if (b.do === 'rank') s.milestones = b.order.flatMap((group, i) => group.map(n => s.milestones.find(m => m.number === n)).filter(Boolean).map(m => ({...m, rank: i + 1})))
+      .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));
     if (b.do === 'milestone-due') s.milestones.filter(m => m.number === b.number).forEach(m => { m.due = b.due; });
     if (b.do === 'set' && c) {
       const to = b.agent ? c.agents.find(a => a.id === b.agent) : c;
@@ -142,7 +144,7 @@ export function ahead(state, waiting) {
       }
     }
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
-    if (b.do === 'restless' && c) { c.soon = `Restless for ${hours(b.hours)}, from now`; c.rest = true; }
+    if (b.do === 'restless' && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
     if (b.do === 'stop' && c?.running) c.running.stopping = true;
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
@@ -151,6 +153,20 @@ export function ahead(state, waiting) {
     if (b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
   }
   return s;
+}
+
+// --- The ranking of the milestones, as groups: those with one rank are equal. One without a rank is a group of its own, after them, by its date.
+export function ranks(milestones) {
+  const groups = [];
+  for (const m of milestones) if (m.rank && groups.at(-1)?.[0].rank === m.rank) groups.at(-1).push(m); else groups.push([m]);
+  return groups;
+}
+// One step up (-1) or down (1): out of a group it stands alone, and alone it joins the next group. Returns the numbers in their new groups.
+export function moved(milestones, m, by) {
+  const groups = ranks(milestones).map(g => g.map(x => x.number)), n = groups.findIndex(g => g.includes(m.number)), rest = groups[n].filter(x => x !== m.number);
+  if (rest.length) groups.splice(n, 1, ...(by < 0 ? [[m.number], rest] : [rest, [m.number]]));
+  else if (groups[n + by]) { groups[n + by].push(m.number); groups.splice(n, 1); }
+  return groups;
 }
 
 // --- Times.
@@ -175,6 +191,9 @@ export function date(day) {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(day);
   return m && MONTHS[m[2] - 1] ? `${+m[3]} ${MONTHS[m[2] - 1]}` : '';
 }
+// What a calendar with a clock holds: the day and the time here.
+export const local = t => new Date(t - new Date(t).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+export const morning = (now = Date.now()) => { const d = new Date(now); d.setHours(32, 0, 0, 0); return local(d.getTime()); };  // tomorrow at 08:00
 export const goodDate = v => /^20[2-9]\d-\d\d-\d\d$/.test(v);
 
 export function ago(iso, now = Date.now()) {
@@ -198,7 +217,6 @@ export const daysLeft = (ends, now = Date.now()) => Math.max(0, Math.ceil((Date.
 export const second = at => `${at.toFixed(1)} s`;
 const moments = at => at == null ? '' : `At ${second(at)}: `;
 export const cap = s => s && s[0].toUpperCase() + s.slice(1);
-export const hours = n => `${n} hour${n === 1 ? '' : 's'}`;
 const COUNT = ['Nothing', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 export const headline = n => `${COUNT[n] ?? n} ${n === 0 ? 'needs' : n === 1 ? 'thing needs' : 'things need'} you`;
 export const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;

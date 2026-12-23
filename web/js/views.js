@@ -2,10 +2,11 @@
 import {h, safe} from './dom.js';
 import {chart} from './chart.js';
 import {there} from './vault.js';
-import {endless, map, mark, star, thinking, trace} from './sky.js';
+import {endless, map, mark, octocat, star, thinking, trace} from './sky.js';
 import {STATE_REPO, TOKENS} from './github.js';
-import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, hours, isOld, moment, place, pull, schedule, second, short, SOON, timer} from './logic.js';
+import {ago, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, place, pull, ranks, schedule, second, short, SOON, timer} from './logic.js';
 
+const WEEK = 7 * 864e5;
 const out = {target: '_blank', rel: 'noopener noreferrer'};
 const link = (url, text, more) => safe(url) && h('a', {href: url, ...out, ...more}, text);
 const number = x => link(x.url, `#${x.number}`) || `#${x.number}`;
@@ -47,7 +48,7 @@ export function sky(app, view, act) {
 export const welcome = app => h('header', {class: 'hello', key: 'hello'}, h('div', {class: 'in'}, star(), h('p', {class: 'name'}, 'Pulsar'),
   h('h1', null, TITLES[stage(app)] ?? TITLES.github), ['sign', 'lock'].includes(app.phase) && dim('Coding agents that plan, build and review. Nothing reaches main without you.')));
 const stage = app => app.phase === 'trouble' ? app.trouble : app.phase;
-const PITCH = 'Your agents work 24/7. You stay in control.';
+const PITCH = ['Your agents ', h('b', null, 'work 24/7'), '. You stay in ', h('b', null, 'control'), '.'];
 const TITLES = {sign: PITCH, lock: PITCH, code: 'Almost there', password: 'One last step', load: 'One moment', empty: 'No project yet', offline: 'No connection', missing: `No ${STATE_REPO} yet`, limit: 'GitHub asks us to wait',
   version: 'This page is out of step', github: 'GitHub does not answer', framed: 'Open this page alone'};
 
@@ -156,7 +157,7 @@ function constellation(app, view, act, c, ci) {
   const kit = a => agents.find(x => x.id === a.harness);
   const model = a => (kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model).split(',')[0];
   const time = when ? `${dayname(when.days)} at ${when.time}${place(c.timezone)}` : c.next ? `Next: ${moment(c.next)}` : c.schedule ? 'At its own times' : 'No time set';
-  const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r?.stopping && 'Stops after this session' || r?.restless_until && `Restless until ${moment(r.restless_until)}`;
+  const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r?.stopping && 'Stops after this session';
   const say = soon ? live(soon) : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
   const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !r?.stopping && !!(c.rest || r?.restless_until), rests = ui.rest === c.key && !busy && !paused, edits = ui.time === c.key && !c.by_hand;
   return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
@@ -164,19 +165,22 @@ function constellation(app, view, act, c, ci) {
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
     map(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), agent?.id, id => { ui.agent = agent?.id === id ? null : [c.key, id]; act.redo(); }),
     h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it')),
-    h('p', {class: 'when'}, say),
+    (soon || !rest) && h('p', {class: 'when'}, say),
     agent && panel(agents, act, c, agent, kit(agent)),
-    rests && h('div', {class: 'pan'}, h('b', null, 'Work without a pause for'),
-      h('div', {class: 'chips'}, [2, 8, 24, 72].map(n => press(hours(n), () => { ui.hours = n; act.redo(); }, null, {'aria-pressed': String(ui.hours === n)}))),
-      h('label', null, 'Work first on', select([['', 'The usual order'], ...view.milestones.map(m => [String(m.number), m.short])], ui.prefer, v => { ui.prefer = v; })),
-      acts(press('Start restless run', () => act.restless(c), 'hot'), press('Cancel', () => { ui.rest = null; act.redo(); })),
-      h('small', null, 'It uses your plan until the time is over.')),
     acts(
       r ? !r.stopping && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}),
-      h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: rest ? !r : !!busy || paused,
-        onclick: () => { if (rest) act.stop(c); else { ui.rest = rests ? null : c.key; act.redo(); } }}, endless(), 'Restless', h('i')),
       !c.by_hand && !r?.restless_until && press('Set time', () => { ui.time = edits ? null : c.key; act.redo(); }, null, {'aria-expanded': String(edits)})),
-    edits && times(act, c, when, name)));
+    edits && times(act, c, when, name)),
+    // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
+    h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: rest ? !r : !!busy || paused,
+      onclick: () => { if (rest) act.stop(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); act.redo(); } }},
+    endless(), h('span', null, 'Restless', h('small', null, rest && r?.restless_until ? `Until ${moment(r.restless_until)}` : 'Starts again each time it ends')), h('i')),
+    rests && h('div', {class: 'pan in-rl'},
+      h('label', null, 'Until', h('input', {type: 'datetime-local', value: ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { ui.until = e.target.value; act.redo(); }})),
+      h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
+        ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
+      acts(press('Start restless run', () => act.restless(c), 'hot', {disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
+      h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.')));
 }
 
 function times(act, c, when, name) {
@@ -243,8 +247,13 @@ export function work(app, view, act) {
     h('div', {class: 'hd', key: 'hd'}, head('Milestones'), press('New', () => act.go('work/new'), 'go')),
     view.talks.filter(t => t.status !== 'done').map(t => h('button', {type: 'button', class: 'mrow', key: t.id, onclick: () => act.go(`work/talk/${t.id}`)}, h('b', null, cut(t.wish || 'Interview', 90)),
       live({asking: 'The planner has a question', draft: 'The draft waits for your yes', failed: 'The interview stopped', saving: 'The planner writes it'}[t.status] ?? 'The planner thinks'))),
-    view.milestones.map(x => h('button', {type: 'button', class: 'mrow', key: `m${x.number}`, onclick: () => act.go(`work/${x.number}`)}, h('b', null, x.short), x.plain && h('span', null, x.plain), bar(x),
-      h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`))),
+    view.milestones.length > 1 && h('p', {class: 'dim', key: 'how'}, 'The agents work on number 1 first. Two with the same number are equally important.'),
+    ranks(view.milestones).map((group, n, all) => group.map(x => h('div', {class: 'mrow rank', key: `m${x.number}`},
+      h('b', {class: 'nr', 'aria-label': `Rank ${n + 1}`}, n + 1),
+      h('button', {type: 'button', class: 'open', onclick: () => act.go(`work/${x.number}`)}, h('b', null, x.short), x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`)),
+      view.milestones.length > 1 && h('div', {class: 'move'}, [[-1, 'higher', 'M4 10l5-5 5 5'], [1, 'lower', 'M4 6l5 5 5-5']].map(([by, word, d]) =>
+        h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.rank(x, moved(view.milestones, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
+      bar(x)))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
     lists(view)];
 }
@@ -318,13 +327,18 @@ const reasons = () => h('details', null, h('summary', null, 'Why is this safe?')
   'What you must trust: pulsar\'s author can change this page. You can host your own copy instead.',
 ].map(x => h('li', null, x))));
 
+const SOURCE = 'https://github.com/LuCazzola/skills';
+const source = () => h('p', {class: 'after'}, link(SOURCE, [octocat(), 'LuCazzola/skills'], {class: 'src'}));
+
 export const sign = (app, act) => h('div', {class: 'sign', key: 'sign'}, bad(app),
   h('div', {class: 'card'}, h('section', null, head('Scan the code to sign in'),
     h('ol', null, h('li', null, 'On your computer, run ', h('code', null, 'pulsar page'), '.'), h('li', null, 'Scan its code with your phone.'))),
-  h('section', null, h('h3', null, 'No camera?'), h('p', {class: 'dim'}, 'Type ', h('code', null, 'link'), ' under the code, and paste the address here. In the iPhone app, paste what you copied.'),
-    form(e => act.sign(e.address.value), h('input', {name: 'address', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Sign-in address', placeholder: 'https://…'}), h('button', {class: 'go'}, 'Sign in')),
-    app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.'))),
-  h('p', {class: 'after'}, h('a', {href: '?demo'}, 'Look at an example first')), reasons());
+  // The app on an iPhone's home screen has a storage of its own, so the sign-in is carried there by hand.
+  navigator.standalone ? h('section', null, h('h3', null, 'Or paste it'), h('p', {class: 'dim'}, 'You tapped “Copy the sign-in” in the browser? Paste it here.'),
+    form(e => act.sign(e.address.value), h('input', {name: 'address', type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Sign-in address', placeholder: 'https://…'}), h('button', {class: 'go'}, 'Sign in')))
+    : h('section', null, h('h3', null, 'No phone at hand?'), h('p', {class: 'dim'}, 'Type ', h('code', null, 'here'), ' under the code in the terminal. This page then opens on that computer, and signs you in there.')),
+    app.shared && h('small', null, 'Other pages can share this address. So nothing is kept, and you sign in again each time.')),
+  h('p', {class: 'after'}, h('a', {href: '?demo'}, 'Look at an example first')), reasons(), source());
 
 const keep = (app, act) => there() && h('p', null, 'It takes the place of the sign-in on this device. ', press('Keep the old one', act.back, 'txt'));
 
@@ -343,7 +357,7 @@ export const password = (app, act) => h('div', {class: 'sign', key: 'password'},
 export const lock = (app, act) => h('div', {class: 'sign', key: 'lock'}, bad(app),
   h('div', {class: 'card'}, h('section', null, head('Welcome back'), h('p', {class: 'dim'}, 'Your password opens your project on this device.'),
     form(e => { act.unlock(e.password.value); e.password.value = ''; }, secret('password', 'Password', 'current-password'), h('button', {class: 'go', disabled: app.busy}, 'Unlock')))),
-  h('p', {class: 'after'}, forgets(app, act)), reasons());
+  h('p', {class: 'after'}, forgets(app, act)), reasons(), source());
 
 // Said on each screen from ten days before.
 export function ending(app) {
@@ -365,7 +379,7 @@ export const wait = (app, act) => {
 };
 
 export const foot = (app, act) => app.demo ? h('p', {class: 'dim foot', key: 'foot'}, 'An example with an invented project. ', h('a', {href: '?'}, 'Leave it'))
-  : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, app.key ? [press('Lock', act.lock, 'txt'), '. ', forgets(app, act)] : press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'));
+  : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, app.key ? [press('Lock', act.lock, 'txt'), '. ', forgets(app, act)] : press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'), '. ', link(SOURCE, 'Pulsar on GitHub'));
 
 // --- The one line at the bottom: what was just done, while it can be taken back. After that, the page itself shows it.
 export function toast(app, act) {

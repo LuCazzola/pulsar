@@ -63,7 +63,7 @@ No goldfish reviews the diff before the pull request, as Google's does: the revi
 
 ## From a milestone to a merge
 
-Milestones go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`.
+Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`.
 
 | Role (`can`) | May | Agents |
 |---|---|---|

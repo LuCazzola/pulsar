@@ -187,7 +187,7 @@ class Out(Bridge):
                          {"id": "builder", "model": "opus", "effort": "high", "method": "lion", "methods": ["lion", "other"], "max_minutes": 90, "max_tasks": 1})
         self.assertEqual(night["agents"][0]["methods"], [])
         self.assertEqual(state["milestones"], [{"number": 3, "short": "Export the list", "title": MILESTONE["title"], "plain": "A user can save the list.",
-                                                "done_when": ["app export writes a file", "The button works"], "done": 2, "total": 3, "due": "2099-02-01",
+                                                "done_when": ["app export writes a file", "The button works"], "done": 2, "total": 3, "due": "2099-02-01", "rank": 0,
                                                 "url": "https://x/m/3"}])
         self.assertEqual([(t["number"], t["state"]) for t in state["tasks"]], [(5, "ready-for-human"), (7, "in-progress")])
         self.assertEqual(set(state["asks"][0]), {"id", "kind", "title", "context", "options", "best", "url", "asked", "head", "media"})
@@ -287,7 +287,7 @@ class In(Bridge):
                          ("ask-about", {"item": "issue-5", "text": "Why?", "at": None}), ("run-once", {"constellation": "nightly"}),
                          ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
-                         ("restless", {"constellation": "nightly", "hours": 168, "prefer": None}), ("stop", {"constellation": "nightly"}),
+                         ("restless", {"constellation": "nightly", "until": "2026-12-24T07:00:00.000Z", "prefer": None}), ("stop", {"constellation": "nightly"}),
                          ("milestone-due", {"number": 3, "due": "2099-01-01"}), ("talk-start", dict(talk, about="new", wish="x")),
                          ("talk-answer", dict(talk, count=1, value="x")), ("talk-create", talk), ("talk-cancel", talk)):
             with self.subTest(do):
@@ -301,8 +301,8 @@ class In(Bridge):
 
     def test_values_that_are_refused(self):
         good = dict(v=1, id="i", made="x")
-        for do, keys in (("restless", {"constellation": "nightly", "hours": 169, "prefer": None}), ("restless", {"constellation": "nightly", "hours": 1.5, "prefer": None}),
-                         ("restless", {"constellation": "../x", "hours": 1, "prefer": None}), ("restless", {"constellation": "nightly", "hours": 1, "prefer": "x"}),
+        for do, keys in (("restless", {"constellation": "nightly", "until": "2026-12-24T07:00", "prefer": None}), ("restless", {"constellation": "nightly", "until": 8, "prefer": None}),
+                         ("restless", {"constellation": "../x", "until": "2026-12-24T07:00:00Z", "prefer": None}), ("restless", {"constellation": "nightly", "until": "2026-12-24T07:00:00Z", "prefer": "x"}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "on", "value": True}),
                          ("set", {"constellation": "nightly", "agent": None, "key": "model", "value": "opus"}),
                          ("set", {"constellation": "nightly", "agent": None, "key": "sandbox", "value": "off"}),
@@ -422,14 +422,39 @@ class In(Bridge):
     def test_runs_start_apart_and_not_in_a_pause(self):
         self.look()
         self.done("run-once", constellation="nightly")
-        self.done("restless", constellation="nightly", hours=8, prefer=3)
+        at = lambda n: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=n)).isoformat()  # noqa: E731
+        self.refused("over already", "restless", constellation="nightly", until=at(-1), prefer=None)
+        self.refused("within 7 days", "restless", constellation="nightly", until=at(169), prefer=None)
+        self.done("restless", constellation="nightly", until=at(8), prefer=3)
+        hours = self.started[1][5]
+        self.assertAlmostEqual(float(hours), 8, delta=.05)
         self.assertEqual(self.started, [("run", "demo-nightly"),
-                                        ("restless", "nightly", "--repo", "demo", "--hours", "8", f"--prefer={MILESTONE['title']}")])
+                                        ("restless", "nightly", "--repo", "demo", "--hours", hours, f"--prefer={MILESTONE['title']}")])
+        self.done("restless", constellation="nightly", until=at(8), prefer="any")
+        self.assertEqual(self.started.pop()[-1], "--prefer=*any")
+        self.assertIn("no order", self.pulsar.preference(["*fast"]))
+        self.assertEqual(self.pulsar.preference([" "]), "")
         self.refused("does not run now", "stop", constellation="nightly")
         self.done("pause")
         self.refused("paused", "run-once", constellation="nightly")
         self.done("resume")
         self.assertEqual(len(self.started), 2)
+
+    def test_the_ranking_of_the_milestones(self):
+        self.look()
+        self.done("rank", order=[[3], [1, 99]])
+        sent = self.calls("PATCH")
+        self.assertEqual(len(sent), 1, "not the one that is pulsar's own, nor one that is gone")
+        self.assertTrue(json.loads(sent[0].split(" ", 2)[2])["description"].endswith("- The button works\n\nRank: 1"), sent)
+        for wrong in ([], [[]], [3], [[3], [3]], [["3"]]):
+            self.refused("order is not valid", "rank", order=wrong)
+        ranked = [dict(MILESTONE, number=n, title=f"M{n}", description=self.pulsar.with_rank("Text.\r\n\r\nRank: 9", r), due_on=None, id=n) for n, r in ((3, 2), (4, 1), (5, 2), (6, 0))]
+        self.assertEqual([self.pulsar.rank_of(m) for m in ranked], [2, 1, 2, 0])
+        self.assertIn('1. #4 "M4"; 2. #3 "M3" and #5 "M5".', self.pulsar.ranking(ranked))
+        self.assertEqual(self.pulsar.ranking(ranked[3:]), "")
+        self.world(**{f"{R}/milestones": ranked})
+        self.look(force=True)
+        self.assertEqual([(m["number"], m["rank"], m["plain"]) for m in self.state()["milestones"]], [(4, 1, "Text."), (3, 2, "Text."), (5, 2, "Text."), (6, 0, "Text.")])
 
     def test_the_due_date_of_a_milestone(self):
         self.look()

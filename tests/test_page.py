@@ -136,14 +136,17 @@ class GitHub:
 
 
 # The requests of the contract: the keys of each, and nothing else.
-KEYS = {"pause": "", "resume": "", "answer": "ask value", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation hours prefer",
-        "stop": "constellation", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
+KEYS = {"pause": "", "resume": "", "answer": "ask value", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
+        "stop": "constellation", "rank": "order", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
 
 
 @functools.cache
 def sealed(token=TOKEN, ends="2099-01-01"):
     """What follows the # in the QR code, as the computer makes it."""
     return "s=" + signin.seal(f"{token} {ends}", CODE, b"0123456789abcdef")
+
+
+IPHONE_APP = "Object.defineProperty(navigator, 'standalone', {value: true}); dispatchEvent(new Event('resize'))"
 
 
 class Case(unittest.TestCase):
@@ -351,6 +354,10 @@ class Signing(Case):
 
     def test_the_page_takes_no_token_by_hand(self):
         page = self.open(github=GitHub())
+        page.says("No phone at hand?")
+        self.assertIsNone(page.js("document.querySelector('form')"), "nothing to fill in")
+        page.js(IPHONE_APP)
+        page.wait("!!document.querySelector('form')")
         for text, words in (("", "Paste the address first."), (TOKEN, "never to a web page"), ("ghp_" + "a" * 36, "never to a web page"), ("hello", "not a complete sign-in address"),
                             (f"https://evil.example/?t={TOKEN}", "never to a web page")):
             page.js("document.querySelector('input[name=address]').value = ''")
@@ -531,6 +538,8 @@ class Signing(Case):
         clip = page.js("window.clip")
         self.assertEqual(clip, f"{self.address}/#{sealed()}")
         page = self.open(github=GitHub())
+        page.js(IPHONE_APP)
+        page.wait("!!document.querySelector('input[name=address]')")
         page.type("input[name=address]", clip)
         page.press("Sign in")
         self.type_code(page)
@@ -1221,12 +1230,20 @@ class Steering(Case):
         github.result()
         page.wait("!document.querySelector('.rl').disabled")
         page.press("Nightly restless")
-        page.press("24 hours")
+        self.assertTrue(page.js("document.querySelector('.pan select').options[0].textContent.startsWith('Your ranking: ')"))
+        self.assertRegex(page.js("document.querySelector('.pan input').value"), r"^\d{4}-\d\d-\d\dT08:00$")
+        for wrong in ("2020-01-01T08:00", "2099-01-01T08:00", ""):
+            page.pick(".pan input", wrong)
+            page.wait("document.querySelector('.pan .hot').disabled")
+        until = page.js("import('/js/logic.js').then(l => l.local(Date.now() + 864e5))")
+        page.pick(".pan input", until)
+        page.wait("!document.querySelector('.pan .hot').disabled")
+        self.assertEqual(page.js("document.querySelector('.pan select').options[3].value"), "any")
         page.pick(".pan select", "7")
         page.press("Start restless run")
-        self.assertEqual(self.sent(page, github, 2), {"do": "restless", "constellation": "nightly", "hours": 24, "prefer": 7})
+        self.assertEqual(self.sent(page, github, 2), {"do": "restless", "constellation": "nightly", "until": page.js(f"new Date('{until}').toISOString()"), "prefer": 7})
         github.result(constellations=[self.running(restless_until="2027-03-01T10:00:00Z")])
-        page.says("Restless until 1 March")
+        page.says("Until 1 March")
         switch = "(b => [b.getAttribute('aria-checked'), b.disabled])(document.querySelector('.rl'))"
         self.assertEqual(page.js(switch), ["true", False])
         page.press("Nightly restless")
@@ -1263,6 +1280,24 @@ class Steering(Case):
         page.js("document.querySelector('#trace g').focus()")
         page.key("Enter", 13)
         page.wait("location.hash === '#stars' && document.activeElement.textContent === 'Nightly'")
+
+
+class Ranking(Case):
+    def shown(self, page):
+        return page.js("[...document.querySelectorAll('.rank')].map(e => e.querySelector('.nr').textContent + e.querySelector('.open b').textContent).join()")
+
+    def test_two_arrows_move_a_milestone_and_equal_ranks_are_possible(self):
+        one = state()["milestones"][0]
+        page, github = self.signed(GitHub(me__app=state(milestones=[{**one, "number": n, "short": s} for n, s in ((7, "A"), (8, "B"), (9, "C"))])), "/#work", speed=5)
+        page.wait("document.querySelectorAll('.rank').length === 3")
+        self.assertEqual(self.shown(page), "1A,2B,3C")
+        self.assertTrue(page.js("document.querySelector('[aria-label=\"A: higher\"]').disabled && document.querySelector('[aria-label=\"C: lower\"]').disabled"))
+        for move, then in (("C: higher", "1A,2B,2C"), ("C: higher", "1A,2C,3B"), ("A: lower", "1C,1A,2B")):
+            page.press(move)
+            page.wait("document.querySelector('.rank') && true")
+            page.js("new Promise(done => setTimeout(done, 200))")
+            self.assertEqual(self.shown(page), then, move)
+        self.assertEqual(self.sent(page, github), {"do": "rank", "order": [[9, 7], [8]]}, "one request, for the last of the moves")
 
 
 class Talking(Case):
@@ -1326,7 +1361,7 @@ class Talking(Case):
     def test_a_milestone_opens_changes_and_moves(self):
         page, github = self.signed()
         self.tab(page, "work")
-        page.js("document.querySelector('.mrow').click()")
+        page.js("document.querySelector('.mrow .open').click()")
         page.says("Done when")
         self.assertEqual(page.js("[...document.links].find(a => a.textContent === 'Open on GitHub').href"), "https://github.com/me/app/milestone/7")
         page.pick("input[type=date]", "0002-01-01")
@@ -1449,7 +1484,7 @@ class Looks(Case):
             for name, (path, button, code) in self.SCREENS.items():
                 # On a high screen, all pictures of a report are in view.
                 page = browser.Page(self.chrome, self.address + path, None, width=width, dark=dark, speed=1, height=4000 if "report" in name else 900)
-                page.wait("!!document.querySelector(location.search ? 'nav' : 'form')")
+                page.wait("!!document.querySelector(location.search ? 'nav' : '.sign')")
                 if button:
                     page.press(button)
                 if code:

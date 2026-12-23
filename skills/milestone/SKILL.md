@@ -43,7 +43,7 @@ The interview is done when no branch is open, nothing is assumed in silence, and
 | **Out of scope** | What a reasonable agent would add and must not. |
 | **Decisions** | Every choice with more than one sensible answer: an interface, a format, a library, a name the user will see, what happens on bad input. |
 | **Limits** | What must not change: a public interface, a file format, a dependency, a performance bound. |
-| **Order** | What must exist first, and a due date. The agents work the milestones by due date, earliest first. |
+| **Order** | What must exist first, and a due date. The agents follow the owner's ranking on the control page. A new milestone has no rank: it comes after the ranked ones, by due date. |
 
 Push back on a vague answer before you go on. When two answers contradict each other, say so and ask which one holds.
 

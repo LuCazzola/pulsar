@@ -38,7 +38,7 @@ Any other static host works too: put the folder `web/` there, then run `pulsar p
 
 - The computer tries the token first. It refuses one that opens another private repository, may change another repository, or has more permissions. It says why.
 - The computer does not keep the token. It keeps the day on which the token ends.
-- For a laptop, type `link` under the code. It needs the 8 characters too.
+- No phone at hand? Type `here` under the code, and the page opens on this computer. It asks for the 8 characters too.
 - The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 8 characters, so do not keep the two together.
 - A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
 - When you lose the phone, or to end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).

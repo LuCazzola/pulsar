@@ -14,6 +14,7 @@ export const mark = () => h('svg', {viewBox: '0 0 120 120', 'aria-hidden': 'true
   h('g', {transform: 'rotate(34 60 60)', fill: 'none', stroke: WHITE, 'stroke-width': 4}, h('path', {d: 'M96 60A36 13 0 0 1 24 60'})),
   h('circle', {cx: 60, cy: 60, r: 10, fill: WHITE}));
 
+export const octocat = () => h('svg', {class: 'cat', viewBox: '0 0 16 16', 'aria-hidden': 'true'}, h('path', {d: 'M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z'}));
 // The pulsar itself, for the pages before the project: its two beams turn over the whole sky.
 export const space = () => h('div', {class: 'space', key: 'space', 'aria-hidden': 'true'}, h('div', {class: 'beam'}),
   h('svg', null, Array.from({length: 54}, (_, i) => h('circle', {cx: `${(i * 75.49 + 19) % 100}%`, cy: `${(i * 56.98 + 11) % 100}%`, r: i % 4 ? .9 : 1.6}))));
@@ -24,9 +25,9 @@ export const star = () => h('svg', {class: 'core', viewBox: '0 0 120 120', 'aria
 export const thinking = () => h('svg', {class: 'think', viewBox: '0 0 120 80', 'aria-hidden': 'true'},
   h('circle', {class: 'pulse', cx: 60, cy: 40, r: 14, fill: AMBER}), h('circle', {cx: 60, cy: 40, r: 8, fill: AMBER}));
 
-// Restless: a way with no end.
+// Restless: one light on a way with no end.
 export const endless = () => h('svg', {class: 'endless', viewBox: '0 0 28 16', 'aria-hidden': 'true'},
-  h('path', {pathLength: 24, d: 'M14 8C11.5 4 9.5 2 7 2a6 6 0 0 0 0 12c2.5 0 4.5-2 7-6s4.5-6 7-6a6 6 0 0 1 0 12c-2.5 0-4.5-2-7-6z'}));
+  ['way', 'light'].map(name => h('path', {class: name, pathLength: 24, d: 'M14 8C11.5 4 9.5 2 7 2a6 6 0 0 0 0 12c2.5 0 4.5-2 7-6s4.5-6 7-6a6 6 0 0 1 0 12c-2.5 0-4.5-2-7-6z'})));
 
 // Five constellations have the places of the design. More of them go in rows of three below.
 const PLACES = [[.5, 84, 1.25], [.17, 44, .9], [.83, 44, .9], [.19, 152, .9], [.81, 152, .9]];
@@ -57,7 +58,7 @@ export function trace(list, W, go) {
 // One constellation: its agents in their order, three in a row, and the loop between those that work in rounds.
 const YS = [74, 44, 70, 40], DUST = [[14, 16], [92, 14], [204, 22], [300, 30], [22, 112], [132, 116], [246, 104], [308, 96]];
 export function map(c, ci, width, label, chosen, pick) {
-  const n = c.agents.length, rows = Math.max(1, Math.ceil(n / 3)), W = Math.min(560, Math.max(320, width - 24)), mid = W / 2;
+  const n = c.agents.length, rows = Math.max(1, Math.ceil(n / 3)), W = Math.min(900, Math.max(320, width - 24)), mid = W / 2;
   const at = c.agents.map((_, i) => {
     const row = Math.floor(i / 3), inRow = Math.min(3, n - row * 3), k = i % 3;
     return [inRow < 2 ? mid : 46 + (W - 92) * k / (inRow - 1), YS[(k + ci + row) % 4] + row * 118];

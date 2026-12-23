@@ -181,13 +181,15 @@ def show(url, code):
             size = shutil.get_terminal_size()
             fits = plain or size.columns >= wide and size.lines >= high
             out.write("\x1b[2J\x1b[H" + (
-                f"Open this on your computer. Send it to nobody.\n\n{url}\n\n{said}" if plain else
+                f"The page opens in your browser. If it does not, open this address there. Send it to nobody.\n\n{url}\n\n{said}" if plain else
                 "\n".join(drawn) + f"\nScan it with your phone's camera. {said}" if fits else
                 f"This window is too small for the code. Make it {wide} columns wide and {high} lines high.\n"))
             out.flush()
-            word = input("Then press Enter: " if not fits else "Enter: done. " if plain else "Enter: done. The word link: a link for a laptop. ").strip().lower()
-            if word == "link":
+            word = input("Then press Enter: " if not fits else "Enter: done. " if plain else "Enter: done. No phone? Type here: the page opens on this computer. ").strip().lower()
+            if word in ("here", "link"):  # `link`: only shown, for another computer
                 plain = True
+                if word == "here":
+                    core.open_here(url)
             elif fits:
                 return
     finally:

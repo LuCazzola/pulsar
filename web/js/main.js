@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect} from './github.js';
-import {ahead, cut, date, hours, HOLD, IDLE, join, MERGE, pull, read, request, settle, slot} from './logic.js';
+import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, pull, read, request, settle, slot} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -15,7 +15,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [],
   looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, hours: 8, prefer: '', about: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, time: null, until: '', prefer: '', about: null});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -36,8 +36,8 @@ function draw(to) {
 function paint() {
   const [tab, ...rest] = location.hash.slice(1).split('/');
   app.route = {tab: ['now', 'stars', 'report', 'work'].includes(tab) ? tab : 'now', rest};
-  const wide = Math.min(document.documentElement.clientWidth, 900);
-  app.width = Math.round(wide - 2 * Math.max(document.documentElement.clientWidth * .05, 16));
+  const wide = Math.min(document.documentElement.clientWidth, 978);
+  app.width = Math.round(wide - 2 * Math.min(Math.max(document.documentElement.clientWidth * .05, 16), 24));
   const ready = app.phase === 'ready' && app.state, view = ready ? ahead(app.state, app.waiting.filter(p => p.repo === app.repo)) : null;
   if (view) {
     view.asks = view.asks.filter(a => !app.answered.includes(about(a)));
@@ -289,8 +289,9 @@ const act = app.act = {
   },
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label, {at: c.at}),
   once: c => ask('run-once', {constellation: c.id}, `${c.id} starts once`, {at: c.at}),
-  restless(c) { const n = app.ui.hours; app.ui.rest = null; ask('restless', {constellation: c.id, hours: n, prefer: app.ui.prefer ? Number(app.ui.prefer) : null}, `${c.id} works without a pause for ${hours(n)}`, {at: c.at}); },
+  restless(c) { const until = new Date(app.ui.until).toISOString(); app.ui.rest = null; ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${c.id} is restless until ${moment(until)}`, {at: c.at}); },
   stop: c => ask('stop', {constellation: c.id}, `${c.id} stops after this session`, {at: c.at}),
+  rank: (m, order) => ask('rank', {order}, `${cut(m.short, 40)}: number ${order.findIndex(g => g.includes(m.number)) + 1}`),
   due: (m, due) => ask('milestone-due', {number: m.number, due}, `Due ${date(due)}`),
   // About a result. For a video, the question keeps the moment that was on the screen.
   wonder(item, from) {
