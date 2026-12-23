@@ -128,7 +128,7 @@ One GitHub App for each repository, made by the owner with `pulsar app`. Without
 
 **Instruction files are protected.** A coding agent loads a `CLAUDE.md` when it reads a file beside it. So the reviewer would follow one that the change under review brings.
 
-**What a session wrote** may start no program outside the sandbox, and lead to no other file. So `session_git` runs git with an empty configuration, and `plain_file` follows no link. A list of git settings to switch off would miss one.
+**What a session wrote** may start no program when the runner reads it, and lead to no other file. The coding agent's own git is not the runner's: `own_repository`, the login guard and `hold_git` keep it from settings that a session made, as far as they can see. So `session_git` runs git with an empty configuration, and `plain_file` follows no link. A list of git settings to switch off would miss one.
 
 ## Who is trusted
 

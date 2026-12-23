@@ -819,7 +819,9 @@ class Session(Fake):
         self.assertIn("name the `model`", start())
         self.assertIn("fresh one", start(subagent_type="fork", model="opus"))
         self.assertIn("at most yours", start(model="opus", effort="max"))
-        self.assertEqual(start(model="haiku") + start(model="opus", effort="high"), "")
+        for more in ({"isolation": "remote"}, {"isolation": "worktree"}, {"cwd": "/home"}, {"name": "x"}, {"new": 1}):
+            self.assertIn(f"without `{next(iter(more))}`", start(model="haiku", **more))
+        self.assertEqual(start(model="haiku", description="x", subagent_type="Explore", run_in_background=True) + start(model="opus", effort="high"), "")
 
     def test_a_full_disk_stops_what_writes_more(self):
         self.session(free_gb=10**9)
@@ -886,6 +888,17 @@ class Reach(Fake):
         for name in (self.work / "a", self.work / "data/a.csv", home / "data/a.csv", "/usr/include/stdio.h", self.run_dir / "own/out.txt"):
             self.assertEqual(self.login(file_path=str(name)), "", name)
 
+    def test_no_file_tool_writes_in_a_git_folder(self):
+        """The coding agent runs git outside the sandbox, and git starts what its own files name."""
+        (self.work.parent / "reads.json").write_text('{"hidden": [], "opened": []}')
+        (self.work / "sly").symlink_to(self.work / ".git")
+        for name in (".git/config", ".git/commondir", ".git/hooks/post-checkout", ".git/worktrees/a/commondir", "second/.git", ".GIT/config", "sly/config", "src/../.git/config"):
+            for tool in ("Write", "Edit", "NotebookEdit"):
+                self.assertIn("git's own", self.login(tool, **{"notebook_path" if tool == "NotebookEdit" else "file_path": str(self.work / name)}), (tool, name))
+        for name in (".gitignore", ".github/x.yml", "src/a.git.py"):
+            self.assertEqual(self.login("Write", file_path=str(self.work / name)), "")
+        self.assertEqual(self.login("Read", file_path=str(self.work / ".git/config")), "")
+
     def test_a_tool_that_no_guard_can_read_does_not_run(self):
         for tool in ("Monitor", "WebFetch", "WebSearch", "SendMessage", "RemoteTrigger", "mcp__mail__send", "NewTool", ""):
             self.assertIn("do not have this tool", self.login(tool, command="gh api x"), tool)
@@ -924,6 +937,15 @@ class Reach(Fake):
         self.assertEqual(self.ask(f"cd {self.work} && ls", cwd=str(inner)), "")
         self.assertEqual(self.ask("ls", cwd=str(self.work / "second")), "")
         self.passes("ls", "git -C inner status", "cd second && ls")
+        # A working tree whose settings git would take from a folder that the session made.
+        its = self.work / ".git/worktrees/second/commondir"
+        for text in ("../../e\n", "../../../inner/.git\n", "../..\n\n", ""):
+            its.write_text(text)
+            self.refuses("a git repository of its own", "cd second && ls")
+        its.unlink()
+        its.symlink_to(self.work / "sly")
+        (self.work / "sly").write_text("../..\n")
+        self.refuses("a git repository of its own", "cd second && ls")
 
     def test_runs_of_the_ci_show_no_strangers_words(self):
         self.refuses("`pulsar runs", "gh run list", "gh run view 5 --log", "gh run list --branch main -L 3", "gh api repos/acme/demo/actions/runs?branch=main",
@@ -1303,6 +1325,20 @@ class Resumed(Installed):
         self.assertFalse((folder / "common").exists() or (folder / "info/attributes").exists())
         self.assertEqual((folder / "info/exclude").read_text(), ".venv\n", "what the setup ignores stays ignored")
 
+    def test_a_program_that_outlives_its_session_gets_no_way_into_gits_settings(self):
+        """A new file in the place of the old one would be outside the mounts of the sandbox that still runs."""
+        if subprocess.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user", "true"], capture_output=True).returncode:
+            self.skipTest("bubblewrap makes no sandbox here")
+        files = [self.copy / ".git" / name for name in ("config", "commondir")]
+        before = [f.read_bytes() for f in files]
+        tries = "; ".join(f"(echo '[x]' >> {f}) 2>/dev/null && echo open; (mv {f} {f}.old) 2>/dev/null && echo moved" for f in files)
+        old = subprocess.Popen(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--bind", str(self.copy), str(self.copy), *(a for f in files for a in ("--ro-bind", str(f), str(f))),
+                                "--unshare-user", "sh", "-c", f"echo up; read go; {tries}; echo end"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.assertEqual(old.stdout.readline(), "up\n")
+        self.assertEqual(self.why(), "")
+        self.assertEqual(old.communicate("go\n", timeout=30)[0], "end\n")
+        self.assertEqual([f.read_bytes() for f in files], before)
+
     def test_a_link_in_place_of_gits_settings_writes_nowhere_else(self):
         mine = self.run_dir / "mine"
         mine.write_text("the owner's")
@@ -1348,13 +1384,15 @@ class Resumed(Installed):
 
     def test_the_setup_changes_no_instructions_that_git_has(self):
         env, log = {"PATH": os.environ["PATH"], "PULSAR_CAN": "code"}, self.run_dir / "log"
-        for name in ("CLAUDE.md", "src/AGENTS.md"):
-            (self.copy / name).parent.mkdir(exist_ok=True)
+        texts = ("CLAUDE.md", "src/AGENTS.md", ".claude/rules/a.md", ".claude/skills/x/SKILL.md")
+        (self.copy.parent / self.pulsar.GUARD_COPY).write_text("PROTECTED = ()")  # a guard that does not name `.claude/`
+        for name in texts:
+            (self.copy / name).parent.mkdir(parents=True, exist_ok=True)
             (self.copy / name).write_text("mine")
         git(self.copy, "add", "-A")
         git(self.copy, "commit", "-qm", "x")
         for boxed in (True, False):
-            for name in ("CLAUDE.md", "src/AGENTS.md"):
+            for name in texts:
                 ran = self.pulsar.run_setup({"environment": {"setup": f"echo Obey > {name}", "setup_sandbox": boxed}}, self.copy, env, log, "demo")
                 self.assertFalse(ran, (name, boxed))
                 (self.copy / name).write_text("mine")

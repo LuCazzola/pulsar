@@ -29,6 +29,7 @@ KIND = {"Read": "read", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "ed
 # what acts elsewhere: cloud schedules, messages to the person's other sessions, the web, pushes, plugins.
 SESSION_TOOLS = ("Bash", "Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", "Agent", "SubagentHandback", "Skill", "ToolSearch",
                  "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskStop", "TodoWrite")
+AGENT_KEYS = {"description", "prompt", "subagent_type", "model", "effort", "run_in_background"}  # what a subagent may be started with
 OLDEST = (2, 1, 314)  # the first with all that the settings below rely on
 TEMP = Path(tempfile.gettempdir()) / f"pulsar-{os.getuid()}"  # one hidden folder with the temp folder of each session
 GUARD_SECONDS = float(os.environ.get("PULSAR_GUARD_SECONDS") or 120)  # a guard waits for GitHub at times
@@ -275,12 +276,13 @@ class ClaudeCode(Agent):
         rules = [("/" if p.startswith("/") else "") + p + ("**" if p.endswith("/") else "") for p in policy.private]
         settings = {"permissions": {"deny": [f"{tool}({rule})" for rule in rules for tool in ("Read", "Edit")]}, "crossSessionInbound": "refuse"}
         # Only the exit code 2 stops the call: 1, or 127 for a guard that is gone, would let it run, and
-        # so would a hook that reaches Claude Code's own time limit. So the shell ends it first.
+        # so would a hook that reaches Claude Code's own time limit. So the shell ends it first. `onFailure`
+        # holds the case in which not even the shell starts.
         if policy.guards:
             settings["hooks"] = {"PreToolUse": [
                 {"matcher": "|".join(tool for kind in guard.kinds for tool in TOOLS[kind]),
                  "hooks": [{"type": "command", "command": shlex.join(["timeout", str(GUARD_SECONDS), *map(str, guard.command)]) + " || exit 2",
-                            "timeout": 2 * GUARD_SECONDS}]} for guard in policy.guards]}
+                            "timeout": 2 * GUARD_SECONDS, "onFailure": "block"}]} for guard in policy.guards]}
         if policy.sandbox:
             shared = self.shared_temp()
             settings["sandbox"] = {
@@ -378,7 +380,8 @@ class ClaudeCode(Agent):
         return {"kind": KIND.get(tool, "plain" if tool in SESSION_TOOLS else "other"), "cwd": event.get("cwd") or "", "command": given.get("command", ""),
                 "paths": [given[key] for key in ("file_path", "notebook_path", "path") if given.get(key)],
                 "pattern": given.get("pattern", "") if tool == "Glob" else "", "content": given.get("content", ""),
-                "model": given.get("model"), "effort": given.get("effort"), "fork": given.get("subagent_type") == "fork"}
+                "model": given.get("model"), "effort": given.get("effort"), "fork": given.get("subagent_type") == "fork",
+                "unknown": sorted(given.keys() - AGENT_KEYS) if KIND.get(tool) == "subagent" else []}
 
     def refuse(self, reason):
         print(reason, file=sys.stderr)

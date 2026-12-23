@@ -12,7 +12,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
 | The setup sandbox | What `[environment] setup` installs: it writes in the working copy and its cache only, and sees no key and no login. It has the whole network. |
 | No settings from the repository | A session loads no hook, variable, MCP server or permission that lies in the repository. The runner brings pulsar's guard itself, from the commit that you accepted, to a place where the session cannot write. |
-| A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A tool that the guards do not know is refused. |
+| A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A subagent works in the same copy, never in a cloud session. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
 | Your yes on each computer | A changed setup command, sandbox, guard, role, app or list of trusted people that somebody else merged. Nothing starts there until you run `pulsar accept`. The same holds for the budget, the limits, the merge and review rules, and each constellation: its agents, times and rounds. |
@@ -86,10 +86,11 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - **Submodules, git LFS and `pre-commit install` in the setup.** They change git's own folder, so the setup fails, with that reason. Pulsar does not fetch submodules or LFS files for you.
 - **A workflow that asks for `write` itself.** Nothing starts while GitHub gives every workflow a login that writes, unless a person must approve each change of your branch. A workflow file can still ask for that login. `pulsar doctor` names each one.
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
-- **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox.
+- **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works.
 - **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.
 - **Your own git filters.** A `.gitattributes` in the repository can choose one that you installed, such as git LFS. It runs as you when pulsar makes a copy.
+- **Git that the coding agent runs itself**, outside the sandbox. Pulsar keeps git's settings from the session, and refuses a command in a repository that the session made. A disguised `cd`, or a second working tree that is changed after the check, gets past that. Whether the coding agent then starts a program from there is not known.
 - **Filters of a submodule.** A filter that a session sets in a submodule can run at `git add`. It runs inside that session's sandbox only.
 - **Instructions that a session writes for itself.** A new instruction file can guide the rest of that one session. The runner does not push it, and a cut session that wrote one is not resumed.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.

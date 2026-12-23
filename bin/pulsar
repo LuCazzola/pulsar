@@ -143,7 +143,7 @@ from pulsar_core import bridge, connectors, package, paint, pause, spend, watch 
 bridge.core.bind(globals())
 from pulsar_core.bridge.plain import cut, person_line, sentence_faults  # noqa: E402
 from pulsar_core.connectors import ConnectorError, TimedOut  # noqa: E402
-from pulsar_core.files import link_to, new_folder, write_whole  # noqa: E402
+from pulsar_core.files import link_to, new_folder, write_in_place, write_whole  # noqa: E402
 
 if pulsar_core.VERSION != VERSION:
     # An update moved the link while Python read this file. The next start gets one version whole.
@@ -1805,7 +1805,8 @@ class Guard:
             if top is None or top.is_relative_to(own) or top == self.work.resolve() and not (top / ".git").is_symlink():
                 return False
             named = re.fullmatch(rb"gitdir: (.+)\n?", plain_file(top, ".git", 10_000) or b"")  # a working tree of `git worktree`
-            return not (named and (top / os.fsdecode(named.group(1))).resolve().is_relative_to(own / "worktrees"))
+            its = named and (top / os.fsdecode(named.group(1))).resolve()
+            return not (its and its.parent == own / "worktrees" and plain_file(its, "commondir", 100) == b"../..\n")
         at = Path(cwd)
         for number, words in enumerate(commands):
             if words[0] in ("cd", "pushd"):
@@ -2117,7 +2118,11 @@ class Guard:
                 raise Refused(how)
 
     def subagent(self, given):
-        """A subagent names its own model, and thinks no harder than the session that starts it."""
+        """A subagent names its own model, and thinks no harder than the session that starts it. It works here: another
+        place, such as a cloud session, has none of this session's locks."""
+        if given["unknown"]:
+            raise Refused(f"start a subagent without {', '.join(f'`{key[:40]}`' for key in given['unknown'][:5])}: it works in this copy. For a second working "
+                          "tree, run `git worktree add` and name the folder in the prompt")
         if not given["model"] or given["fork"]:
             raise Refused("name the `model` of each subagent, by how hard its job is: `haiku` mechanical, `sonnet` ordinary, `opus` hard "
                           "(`.skills/pulsar/methods/elephant-goldfish.md`). A fork takes yours, so start a fresh one")
@@ -2757,8 +2762,9 @@ GIT_FREE = ("info/exclude", "info/refs", "COMMIT_EDITMSG", "gc.log")
 def held_names(work, config):
     """What the setup command may not change in the copy, as paths from its top: the guarded files, the instructions
     that git has, and what git takes programs from."""
-    texts = {Path(name).name for agent in connectors.AGENTS.values() for name in agent.instruction_files if "*" not in name}
-    texts = sorted(path for path in session_git(work, "ls-files", "-z").stdout.split("\0") if path.rpartition("/")[2] in texts)
+    named = [name for agent in connectors.AGENTS.values() for name in (*agent.instruction_files, *agent.skill_files)]
+    texts = sorted(path for path in session_git(work, "ls-files", "-z").stdout.split("\0")
+                   if any(fnmatch.fnmatchcase(path, name) or path.rpartition("/")[2] == name for name in named))
     return [*guarded_names(work, config), *texts, ".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"]
 
 
@@ -2898,7 +2904,7 @@ def hold_git(work):
     if (work / ".git").is_symlink():
         raise RuntimeError(f"{work / '.git'} is a link")
     if plain_file(work / ".git", "commondir", 100) != b".\n":  # never through a link
-        write_whole(file, ".\n")
+        write_in_place(file, b".\n")
 
 
 def as_left(work, base):
@@ -2923,12 +2929,12 @@ def as_left(work, base):
         return "it has another repository on git's list of files"
     git, ignored = work / ".git", plain_file(work / ".git", "info/exclude") or b""
     for put in git.iterdir():
-        if put.name not in GIT_KEEPS:
+        if put.name not in GIT_KEEPS and not (put.name in ("config", "commondir") and put.is_file() and not put.is_symlink()):  # those are written in place
             shutil.rmtree(put) if put.is_dir() and not put.is_symlink() else put.unlink()
     (git / "info").mkdir()
     (git / "info/exclude").write_bytes(ignored)
     hold_git(work)
-    shutil.copyfile(work.parent / "git-config", git / "config")
+    write_in_place(git / "config", (work.parent / "git-config").read_bytes())
     if (work.parent / "git-hooks").is_dir():
         shutil.copytree(work.parent / "git-hooks", git / "hooks", symlinks=True)
     return ""
@@ -2971,6 +2977,8 @@ def login_refusal(call, work):
         asked.append(re.split(r"[*?\[{]", call["pattern"])[0])
     for name in asked:
         target = (cwd / Path(name).expanduser()).resolve()
+        if call["kind"] in ("edit", "write") and ".git" in [part.lower() for part in (*Path(name).parts, *target.parts)]:
+            return f"{name} is git's own: a file tool changes nothing there. Use `git`."
         if any(target.is_relative_to(p) for p in ("/proc", "/sys", "/dev")):
             return f"{name} shows this computer's programs, not the project: use the shell, which has its own."
         inside = target.is_relative_to(state) and not target.is_relative_to(own)

@@ -209,7 +209,8 @@ class Agent:
     # pulsar's guards
     def read_call(self, text):
         """The tool call that a guard gets on stdin, as {"kind", "cwd", "command", "paths", "content",
-        "pattern", "model", "effort", "fork"}. `kind` is one of Guard.kinds. "plain" is a tool that
+        "pattern", "model", "effort", "fork", "unknown"}. `unknown`: the keys of a subagent's call that the
+        connector does not know, such as another place to run. `kind` is one of Guard.kinds. "plain" is a tool that
         reaches nothing, such as a list of tasks. "other" is a tool that the connector does not know."""
         raise NotImplementedError
 

@@ -45,6 +45,22 @@ def write_whole(path, content, mode=None, inside=None):
         raise
 
 
+def write_in_place(path, content):
+    """Write into the file that is there. A sandbox that still runs holds this very file against writes, and a new
+    file under the name would be free of that. What is no plain file with one name is replaced: no sandbox holds it."""
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return write_whole(path, content)
+    with os.fdopen(handle, "wb") as out:
+        there = os.fstat(out.fileno())
+        if stat.S_ISREG(there.st_mode) and there.st_nlink == 1:
+            out.truncate()
+            out.write(content)
+            return None
+    return write_whole(path, content)
+
+
 def umask():
     now = os.umask(0o077)
     os.umask(now)

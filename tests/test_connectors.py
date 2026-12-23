@@ -203,7 +203,7 @@ class Conformance:
             script = self.dir / "guard.py"
             script.write_text(f"import sys\nsys.path.insert(0, {str(RUNNER)!r})\nfrom pulsar_core import connectors as C\n"
                               f"call = C.agent({self.id!r}).read_call(sys.stdin.read())\n"
-                              f"assert call['kind'] in {kinds} and set(call) == {{'kind','cwd','command','paths','content','pattern','model','effort','fork'}}\n{good}\n")
+                              f"assert call['kind'] in {kinds} and set(call) == {{'kind','cwd','command','paths','content','pattern','model','effort','fork','unknown'}}\n{good}\n")
             self.scene(calls=calls)
             self.agent.run(self.session(policy=C.Policy(guards=[C.Guard([sys.executable, script], kinds)])))
             self.assertEqual([s["ran"]["kind"] for s in self.seen() if "ran" in s], ran)
@@ -430,6 +430,10 @@ class ClaudeCode(Conformance, Place):
         self.assertLessEqual({"Read(//k/**)", "Edit(//k/**)", "Read(~/.ssh/**)", "Edit(~/.ssh/**)"}, set(settings["permissions"]["deny"]))
         with mock.patch.object(os.path, "isdir", lambda path: True):
             self.assertIn(f"/tmp/claude-{os.getuid()}", self.agent.settings(C.Policy())["sandbox"]["filesystem"]["denyRead"])
+
+    def test_a_guard_that_cannot_start_stops_the_call(self):
+        hooks = self.agent.settings(C.Policy(guards=[C.Guard(["x"], ("edit",)), C.Guard(["y"], ("command", "other"))]))["hooks"]["PreToolUse"]
+        self.assertEqual([hook["onFailure"] for entry in hooks for hook in entry["hooks"]], ["block", "block"])
 
     def test_a_question_to_the_program_starts_in_an_empty_folder(self):
         seen, program = self.home / "asked", self.home / "asks"

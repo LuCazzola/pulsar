@@ -89,6 +89,11 @@ A security release. The whole plugin was audited, and each problem found was fix
 - Agents could change a `.claude/` folder, an `AGENTS.md` or a `.mcp.json` in a lower folder. They cannot.
 - A question to GitHub or to git with no answer could hold pulsar for ever. Each has a time limit.
 - A run of several days went on when GitHub did not say who changed the default branch. It stops before the next session.
+- A subagent could be asked to run elsewhere, such as in a cloud session. It works in the same copy only.
+- File tools could write into a `.git` folder, and a second working tree could take git's settings from another folder. Both are refused.
+- A program left over from a cut session could change git's settings after the session was resumed. It cannot.
+- The plan of a setup said "in a sandbox" when a `pulsar-init` branch that was there already switched the sandbox off. It tells it now.
+- A guard that could not start let the tool call pass. It stops it.
 - A result that could not be saved held up the requests after it, also a pause. It does not.
 - A full disk at the end of a session skipped the end of its login. It does not.
 

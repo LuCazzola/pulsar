@@ -88,7 +88,7 @@ class Fake(Agent):
     def read_call(self, text):
         call = json.loads(text)
         return {"kind": ACTS.get(call["act"], "other"), "cwd": call.get("in", ""), "command": call.get("line", ""), "paths": call.get("files", []),
-                "pattern": "", "content": call.get("body", ""), "model": call.get("model"), "effort": call.get("effort"), "fork": False}
+                "pattern": "", "content": call.get("body", ""), "model": call.get("model"), "effort": call.get("effort"), "fork": False, "unknown": []}
 
     def refuse(self, reason):
         print(json.dumps({"no": reason}), flush=True)
