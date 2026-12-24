@@ -5,6 +5,7 @@ version = "0.0.0"
 edition = "2024"
 license = "MIT"
 publish = false
+autotests = false
 
 [dependencies]
 regex = "1"
@@ -19,39 +20,14 @@ name = "stand-in"
 path = "src/stand_in/main.rs"
 test = false
 
-# Cargo finds the cases in `tests/` by itself, and those in other folders by their entry here.
-[[test]]
-name = "desk"
-path = "attacks/desk.rs"
-
-[[test]]
-name = "locks"
-path = "attacks/locks.rs"
-
 [lib]
 test = false
 doctest = false
 
-# Cargo finds the cases in `tests/` by itself. The others are named here, each like its file.
+# One program holds all cases, so they run at the same time. `tests/all.rs` names each file of them.
 [[test]]
-name = "guards"
-path = "attacks/guards.rs"
-
-[[test]]
-name = "trust"
-path = "attacks/trust.rs"
-
-[[test]]
-name = "requests"
-path = "attacks/requests.rs"
-
-[[test]]
-name = "role_guard"
-path = "found/role_guard.rs"
-
-[[test]]
-name = "jobs"
-path = "attacks/jobs.rs"
+name = "all"
+path = "tests/all.rs"
 
 [lints]
 workspace = true
