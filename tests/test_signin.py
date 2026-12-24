@@ -362,6 +362,15 @@ class Terminal(NoPage):
         self.assertEqual(code, 0)
         self.assertIn("Go on at any time with: pulsar page", said)
 
+    def test_a_phone_that_is_signed_in_is_not_added_again(self):
+        """The page showed something before, from here or from another computer: Enter is enough."""
+        self.assertEqual(self.page_("--create", STATE_REPO).returncode, 0)
+        code, said = self.talk(("signed in to the page already?", ""))
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("A nickname", said)
+        _, said = self.talk(("signed in to the page already?", "n"), ("A nickname", ""), ("Paste the token", ""))
+        self.assertIn("Go on at any time with: pulsar page", said)
+
     def test_without_a_terminal_no_token_is_asked_for(self):
         done = self.page_("--create", STATE_REPO)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

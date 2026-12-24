@@ -2,6 +2,21 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.22 (2026-12-24)
+
+The setup of a second computer, and of a public project, goes through without help.
+
+**Do this after the update:** `pulsar update` on each computer. In a public project where your own pull requests get no status `pulsar/review`, also run `pulsar setup`.
+
+**Fixed**
+
+- GitHub blocks workflows on `pull_request_target` in a public repository by default. So the workflow that passes your own pull requests did not start, and they could not merge. The setup now adds a policy that allows it for this one file, after your yes. `pulsar doctor` tells you when it is missing.
+- The setup asked for a new sign-in of the phone on each computer and for each project. It now asks whether a device is signed in already, and Enter ends the step.
+
+**For who works on pulsar**
+
+- `python3 tests/run.py` runs all suites in parallel. GitHub runs them on each pull request.
+
 ## 0.3.21 (2026-12-24)
 
 Pulsar has its own repository again: `LuCazzola/pulsar`. Its history came along.

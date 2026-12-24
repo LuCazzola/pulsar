@@ -7,8 +7,8 @@ import time
 
 import compare
 from pulsar_core import (
-    common, consent, crossing, files, github_app, installing, package, paint, repositories, states, team,
-    terminal, workcopy,
+    common, consent, crossing, files, github_app, installing, package, paint, repositories, rights, states,
+    team, terminal, workcopy,
 )
 from pulsar_core.bridge.plain import line_of
 
@@ -54,12 +54,13 @@ def make(s, given):
     except Stop as stop:
         if not isinstance(stop, NoPlan):
             common.die(str(stop))
+    events = protection.workflow_starts(s, answers["review"]["scope"]) is False
     # A yes is for exactly this runner and exactly these settings, so both are part of the number.
     runner, settings, unaccepted = package.digest(common.ROOT), s.bound()[1], s.unaccepted()
-    number = common.digest([common.VERSION, runner, s.url, answers, settings, [(branch, then) for branch, _, then in protect], s.labels()])[:10]
+    number = common.digest([common.VERSION, runner, s.url, answers, settings, [(branch, then) for branch, _, then in protect], s.labels(), *([rights.EVENT_RULE] if events else [])])[:10]
     notes = notes_of(s, answers, sources, about)
-    plan = {"given": given, "answers": answers, "text": plan_text(s, number, answers, sources, notes, protect, runner, settings, unaccepted), "short": short_text(s, answers, protect, about, unaccepted),
-            "unaccepted": unaccepted, "notes": len(notes), "protect": {branch: common.digest(then) for branch, _, then in protect}}
+    plan = {"given": given, "answers": answers, "text": plan_text(s, number, answers, sources, notes, protect, runner, settings, unaccepted, events), "short": short_text(s, answers, protect, about, unaccepted),
+            "unaccepted": unaccepted, "notes": len(notes), "events": events, "protect": {branch: common.digest(then) for branch, _, then in protect}}
     files.write_whole(s.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
     return number, plan["text"]
 
@@ -102,7 +103,7 @@ def short_text(s, a, protect, about, unaccepted=()):
         f"- Your open issues, {issues} with the pull requests: the planner sorts them, and closes what the code has overtaken" if issues else ""]))
 
 
-def plan_text(s, number, a, sources, notes, protect, runner, settings, unaccepted=()):
+def plan_text(s, number, a, sources, notes, protect, runner, settings, unaccepted=(), events=False):
     def source(key):
         return f"   (from: {line_of(sources[key], 160)})" if key in sources else ""
     branch, out = s.default(), []
@@ -172,6 +173,9 @@ def plan_text(s, number, a, sources, notes, protect, runner, settings, unaccepte
     for name, now, then in protect:
         say(f"    now  {name}: {json.dumps(now) if any(now.values()) else 'no protection'}")
         say(f"    then {name}: {json.dumps(then)}")
+    if events:
+        say(f"- policy: let GitHub start {rights.OWNERS} on `{rights.EVENT}`. GitHub blocks that event in a public repository,\n"
+            "    and without it your own pull requests cannot merge. The workflow runs no code of a pull request")
     if notes:
         say("\nRead this\n" + "\n".join(f"- {n}" for n in notes))
     say("\nYour part after the yes\n" + "\n".join(f"- {part}" for part in persons_part(s)))
@@ -220,4 +224,4 @@ def accept(s, number, yes=""):
     if s.installed():  # the number holds these settings, so the yes was for them
         consent.keep(s.repo, commit, settings)
     # A branch or a check that was good stays good: only the measured state counts.
-    s.save(answers=plan["answers"], accepted=number, seen=common.digest(settings), ready="", protect=plan["protect"])
+    s.save(answers=plan["answers"], accepted=number, seen=common.digest(settings), ready="", protect=plan["protect"], events=plan["events"])
