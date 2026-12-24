@@ -39,7 +39,7 @@ struct Act {
 pub fn compare(computer: &Computer, Compare { repo, act }: &Compare) -> Result<()> {
     let here = Installed::at(repo)?;
     if let Some(name) = &act.diff {
-        computer.tell(here.diff(name)?.trim_end_matches('\n'));
+        here.diff(name)?.lines().for_each(|line| computer.tell(plain_line(line)));
     } else if let Some(names) = &act.apply {
         for name in names {
             computer.tell(format!("replaced {}", here.apply(name)?));
