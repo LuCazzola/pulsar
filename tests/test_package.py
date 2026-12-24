@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -296,6 +297,23 @@ class Package(unittest.TestCase):
             for name in ready:
                 del needs[name]
         self.assertEqual(needs, {}, "these import each other")
+
+    @unittest.skipIf(sys.version_info < (3, 12), "an older Python refuses such a file itself")
+    def test_no_f_string_needs_a_newer_python_than_the_readme_says(self):
+        """Python 3.11 cannot read an f-string that holds its own quote inside the braces."""
+        bad = []
+        for path in filter(None, (p if p.suffix == ".py" or p.parent.name == "bin" else None for p in ROOT.rglob("*") if p.is_file() and "__pycache__" not in p.parts)):
+            open_ = []
+            with open(path, "rb") as file:
+                for token in tokenize.tokenize(file.readline):
+                    if token.type in (tokenize.FSTRING_START, tokenize.STRING):
+                        quote = token.string.lstrip("rRbBfFuU")
+                        quote = quote[:3] if quote[:3] in ('"""', "'''") else quote[0]
+                        bad += [f"{path.name}:{token.start[0]}"] if quote in open_ else []
+                        open_ += [quote] if token.type == tokenize.FSTRING_START else []
+                    elif token.type == tokenize.FSTRING_END:
+                        open_.pop()
+        self.assertEqual(bad, [])
 
     def test_the_package_and_the_runner_have_one_version(self):
         self.assertIn(f'\nVERSION = "{pulsar_core.VERSION}"', (ROOT / "bin/pulsar").read_text())

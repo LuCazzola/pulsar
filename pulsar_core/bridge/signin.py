@@ -205,7 +205,8 @@ def hidden(prompt):
 def show(url, code):
     """The code on the terminal's second screen, which leaves nothing to scroll back to."""
     grid, plain, out = qr.encode(url.encode()), False, sys.stdout
-    drawn, said = qr.lines(grid), f"Then type these {len(code)} characters there: {paint.strong("-".join(code[i:i + 4] for i in range(0, len(code), 4)))}\nKeep them on this screen until you are in. Nobody else may see them.\n"
+    typed = "-".join(code[i:i + 4] for i in range(0, len(code), 4))
+    drawn, said = qr.lines(grid), f"Then type these {len(code)} characters there: {paint.strong(typed)}\nKeep them on this screen until you are in. Nobody else may see them.\n"
     wide, high = len(grid) + 8, len(drawn) + 5
     out.write("\x1b[?1049h")
     try:
