@@ -25,7 +25,6 @@ pub mod tables;
 pub mod team;
 pub mod text;
 pub mod trouble;
-pub mod trust;
 
 pub use computer::Computer;
 pub use fault::{Fault, Result, fail};

@@ -3,12 +3,16 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::programs::{ASK, command, end_of};
+use crate::programs::{ASK, Said, command, end_of};
 use crate::{Fault, Result, fail};
 
 /// The answer to one question. In `path`, `{owner}/{repo}` is the repository of the folder.
 pub fn ask(folder: &Path, path: &str) -> Result<Value> {
-    let said = end_of(command("gh", &["api", "-X", "GET", path], Some(folder)), Some(ASK));
+    read(end_of(command("gh", &["api", "-X", "GET", path], Some(folder)), Some(ASK)), path)
+}
+
+/// What `gh api` said, as a value.
+pub fn read(said: Said, path: &str) -> Result<Value> {
     if !said.ok {
         return fail(if said.err.is_empty() { said.text() } else { said.err });
     }
