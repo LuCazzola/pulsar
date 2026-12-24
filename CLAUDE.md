@@ -133,3 +133,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - Then name the tag and its commit in `.claude-plugin/marketplace.json` of `LuCazzola/skills`. Before that, no computer gets the version.
 
 **The public site** is alone on the branch `gh-pages` of `LuCazzola/skills`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
+
+## pulsar
+
+This repository is advanced by scheduled agents. `@.skills/pulsar/RULES.md` has the project's own rules for them. An agent's session gets the rest of its rules from the program that starts it.
