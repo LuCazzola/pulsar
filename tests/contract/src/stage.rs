@@ -263,8 +263,19 @@ impl Stage {
 
     /// A session of which GitHub keeps nothing.
     pub fn nothing_from(&self, agent: &str, steps: Vec<Step>) {
+        self.only_from(agent, steps, &[]);
+    }
+
+    /// A session of which GitHub keeps these new branches, and nothing else.
+    pub fn only_from(&self, agent: &str, steps: Vec<Step>, branches: &[&str]) {
         let before = self.seen();
         self.session(agent, steps);
-        assert_eq!(self.seen(), before, "a refused act of the {agent} changed GitHub");
+        let (mut refs, wrote) = self.seen();
+        for branch in branches {
+            let there = refs.len();
+            refs.retain(|line| !line.starts_with(&format!("refs/heads/{branch} ")));
+            assert_eq!(refs.len() + 1, there, "GitHub has no {branch}");
+        }
+        assert_eq!((refs, wrote), before, "a refused act of the {agent} changed GitHub");
     }
 }

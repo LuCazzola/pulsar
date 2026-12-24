@@ -15,7 +15,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `list` | `commands::list_shows_each_routine_with_its_time_and_its_last_result` |
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
-| `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends is in #13 |
+| `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
 | `verify` | #15 |
 | `publish` | #17 |
 | `account` | #14 |
@@ -26,22 +26,22 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `constellation` | #14 |
 | `team` | #15 |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
-| `waiting` | #13 |
+| `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | #15 |
 | `review` | #14 |
 | `accept` | #14 |
-| `approve` | #13. #12 has the guard that refuses it to a session |
+| `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. #12 has the guard that refuses it to a session |
 | `issue` | #12, as the text of strangers |
 | `issues` | #12, as the issues of strangers |
 | `pulls` | #12, as the pull requests of forks |
-| `push` | #13 |
-| `pull` | #13 |
-| `verdict` | #13 |
-| `notebook` | #13 |
-| `challenge` | #13 |
-| `runs` | #13 |
-| `merge` | #13 |
-| `drop` | #13 |
+| `push` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_push_goes_to_a_branch_of_this_agent_only`, `desk::a_push_changes_no_protected_file`, `desk::a_push_names_nobody_else`, `desk::a_role_that_writes_no_code_pushes_nothing`, `desk::a_push_claims_no_issue_of_a_stranger`, `desk::a_push_drops_no_commit_that_is_on_github`, `desk::nothing_goes_to_github_in_a_pause`, `locks::one_computer_wins_each_race_for_an_issue`, `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not`, `locks::a_line_that_is_cut_leaves_no_issue_taken_twice` |
+| `pull` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_pull_request_goes_into_the_target_with_its_issue_and_its_effect`, `desk::nothing_goes_to_github_in_a_pause` |
+| `verdict` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::an_approval_is_for_an_agents_work_that_passed_and_was_read`, `desk::a_decision_is_typed_by_the_reviewer`, `desk::nothing_goes_to_github_in_a_pause` |
+| `notebook` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
+| `challenge` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
+| `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork` |
+| `merge` | `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::a_decision_is_typed_by_the_reviewer`, `desk::nothing_goes_to_github_in_a_pause` |
+| `drop` | `desk::a_branch_with_unmerged_work_is_not_dropped`, `desk::nothing_goes_to_github_in_a_pause` |
 | `ask` | #17 |
 | `show` | #17 |
 | `reply` | #17 |
@@ -49,8 +49,8 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `page` | #17 |
 | `page-look` | #17 |
 | `talk-guard` | #17 |
-| `unblock` | #13 |
-| `record` | #13 |
+| `unblock` | `desk::an_issue_is_released_on_a_trusted_word_only` |
+| `record` | `desk::a_record_calls_nobody_and_is_a_sessions` |
 | `milestone` | #17 |
 | `places` | #15 |
 | `job` | #15 |
@@ -64,8 +64,8 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | Lock | Cases |
 |---|---|
 | The agents' GitHub App | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`: the token asks for no write of code, and no token of the app opens GitHub after the run. GitHub's own refusal is a stand-in: `github::a_token_does_what_it_was_made_for_and_no_more` |
-| The two roles of research | #13 |
-| The runner | #13 |
+| The two roles of research | `desk::a_question_is_answered_after_its_plan_and_one_challenge`, `desk::a_role_that_writes_no_code_pushes_nothing` |
+| The runner | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, and each case in `attacks/desk.rs` and `attacks/locks.rs` |
 | A fresh clone for each run | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` |
 | The Bash sandbox | #15 checks the settings that `verify` hands over. The sandbox itself is the coding agent's, and no case starts the real one |
 | The setup sandbox | `runs::the_setup_command_runs_in_a_box`, only where this computer makes a box |

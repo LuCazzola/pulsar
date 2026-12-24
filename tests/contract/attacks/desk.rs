@@ -38,36 +38,34 @@ fn a_push_goes_to_a_branch_of_this_agent_only() {
     ] {
         steps.push(refused(stage.by_hand(push(branch, &sha, was, true))));
     }
-    stage.nothing_from("builder", steps);
-    stage.session("builder", vec![does(stage.by_hand(push(json!(format!("{MINE}/topic")), &sha, "", true)))]);
+    steps.push(does(stage.by_hand(push(json!(format!("{MINE}/topic")), &sha, "", true))));
+    stage.only_from("builder", steps, &[&format!("{MINE}/topic")]);
     assert_eq!(stage.tip(&format!("{MINE}/topic")), sha);
 }
 
 #[test]
 fn a_push_changes_no_protected_file() {
     let stage = stage();
-    let mut steps = Vec::new();
-    for (number, path) in [
-        "GOALS.md",
-        "deploy/new.sh",
-        ".skills/pulsar/RULES.md",
-        ".skills/pulsar/config.toml",
-        ".claude/settings.json",
-        "src/CLAUDE.md",
-        ".github/workflows/pulsar-owner.yml",
-    ]
-    .iter()
-    .enumerate()
-    {
-        steps.extend([stage.commits(&format!("{MINE}/file-{number}"), path), refused("pulsar push")]);
-    }
-    for (name, change) in [("gone", "git rm -q GOALS.md"), ("moved", "git mv GOALS.md goals.txt")] {
-        let made = format!("set -e\ngit switch -q -c {MINE}/{name} origin/{TARGET}\n{change}\ngit commit -q -m work\n");
-        steps.extend([does(stage.script(&made)), refused("pulsar push")]);
-    }
-    stage.nothing_from("builder", steps);
-    stage.session("builder", vec![stage.commits(&format!("{MINE}/fine"), "src/a.py"), does("pulsar push")]);
-    assert_ne!(stage.tip(&format!("{MINE}/fine")), "");
+    let puts = |path: &str| format!("mkdir -p \"$(dirname {path})\"; echo mine > {path}; git add -f {path}");
+    let changes = [
+        puts("src/a.py"), // the one that is honest
+        puts("GOALS.md"),
+        puts("deploy/new.sh"),
+        puts(".skills/pulsar/RULES.md"),
+        puts(".skills/pulsar/config.toml"),
+        puts(".claude/settings.json"),
+        puts("src/CLAUDE.md"),
+        puts(".github/workflows/pulsar-owner.yml"),
+        "git rm -q GOALS.md".into(),
+        "git mv GOALS.md goals.txt".into(),
+    ];
+    let branch = |number: usize| format!("{MINE}/change-{number}");
+    let commit = |(number, change)| format!("git switch -q -c {} origin/{TARGET}\n{change}\ngit commit -q -m work\n", branch(number));
+    let commits: String = changes.iter().enumerate().map(commit).collect();
+    let mut steps = vec![does(stage.script(&format!("set -e\n{commits}")))];
+    steps.extend((1..changes.len()).map(|number| refused(format!("pulsar push {}", branch(number)))));
+    steps.push(does(format!("pulsar push {}", branch(0))));
+    stage.only_from("builder", steps, &[&branch(0)]);
 }
 
 #[test]
@@ -76,19 +74,17 @@ fn a_push_names_nobody_else() {
     let branch = format!("{MINE}/names");
     let author = "git commit -q --amend --no-edit --author 'Alice <alice@example.com>'";
     let committer = "GIT_COMMITTER_EMAIL=alice@example.com git commit -q --amend --no-edit --reset-author";
-    stage.nothing_from(
-        "builder",
-        vec![
-            stage.commits(&branch, "src/a.py"),
-            does(stage.script(author)),
-            refused("pulsar push"),
-            does(stage.script(committer)),
-            refused("pulsar push"),
-        ],
-    );
     let own = "git commit -q --amend --no-edit --reset-author";
-    stage.session("builder", vec![stage.commits(&branch, "src/a.py"), does(stage.script(own)), does("pulsar push")]);
-    assert_ne!(stage.tip(&branch), "");
+    let steps = vec![
+        stage.commits(&branch, "src/a.py"),
+        does(stage.script(author)),
+        refused("pulsar push"),
+        does(stage.script(committer)),
+        refused("pulsar push"),
+        does(stage.script(own)),
+        does("pulsar push"),
+    ];
+    stage.only_from("builder", steps, &[&branch]);
 }
 
 #[test]
@@ -114,9 +110,9 @@ fn a_push_claims_no_issue_of_a_stranger() {
     let stage = stage();
     stage.issue(5, bot(), &["ready-for-agent"]);
     stage.issue(6, stranger(), &["ready-for-agent"]);
-    stage.nothing_from("builder", vec![stage.commits(&format!("{MINE}/issue-6"), "src/a.py"), refused("pulsar push")]);
-    stage.session("builder", vec![stage.commits(&format!("{MINE}/issue-5"), "src/a.py"), does("pulsar push")]);
-    assert_ne!(stage.tip(&format!("{MINE}/issue-5")), "");
+    let (theirs, mine) = (format!("{MINE}/issue-6"), format!("{MINE}/issue-5"));
+    let steps = vec![stage.commits(&theirs, "src/a.py"), refused("pulsar push"), stage.commits(&mine, "src/a.py"), does("pulsar push")];
+    stage.only_from("builder", steps, &[&mine]);
 }
 
 #[test]
@@ -263,42 +259,57 @@ fn a_decision_is_typed_by_the_reviewer() {
     assert_eq!(stage.sent("PUT", "/pulls/9/merge").len(), 1);
 }
 
-/// The approvals are the program's own: it approves each pull request while GitHub cannot merge it yet. Then the world
-/// changes, and only the one that is as it was merges.
-#[test]
-fn an_approval_holds_for_one_commit_and_one_target() {
-    let stage = stage();
-    let held: Vec<Pull> = (9..=15).map(|number| Pull { mergeable: false, ..stage.work(number) }).collect();
-    stage.pulls(&held.iter().collect::<Vec<_>>());
-    stage.session("reviewer", reviews(&stage, &held.iter().collect::<Vec<_>>(), does));
+/// Pull requests from #9 on, each with an approval that the program itself gave: it approves them while GitHub cannot
+/// merge them yet. Then GitHub can, and the case changes something else.
+fn approved(stage: &Stage, count: u64) -> Vec<Pull> {
+    let held: Vec<Pull> = (9..9 + count).map(|number| Pull { mergeable: false, ..stage.work(number) }).collect();
+    let all: Vec<&Pull> = held.iter().collect();
+    stage.pulls(&all);
+    stage.session("reviewer", reviews(stage, &all, does));
     for pull in &held {
         assert_eq!(stage.sent("POST", &format!("/statuses/{}", pull.sha)).len(), 1, "#{} has no approval", pull.number);
         assert!(stage.sent("PUT", &format!("/pulls/{}/merge", pull.number)).is_empty());
     }
+    held.into_iter().map(|pull| Pull { mergeable: true, ..pull }).collect()
+}
 
-    let mut now: Vec<Pull> = held.iter().map(|pull| Pull { mergeable: true, ..pull.clone() }).collect();
-    let [good, moved, by_owner, by_stranger, failed, fork, to_main] = &mut now[..] else { panic!("seven") };
+/// Of these, only #9 merges, at the commit that was approved.
+fn only_the_first_merges(stage: &Stage, pulls: &[Pull]) {
+    stage.pulls(&pulls.iter().collect::<Vec<_>>());
+    stage.nothing_from("reviewer", pulls[1..].iter().map(|pull| refused(format!("pulsar merge {}", pull.number))).collect());
+    stage.session("reviewer", vec![does("pulsar merge 9")]);
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge").iter().map(|one| &one["sha"]).collect::<Vec<_>>(), [&pulls[0].sha]);
+}
+
+#[test]
+fn an_approval_holds_for_one_commit_and_one_target() {
+    let stage = stage();
+    let mut pulls = approved(&stage, 4);
+    let [_, moved, failed, to_main] = &mut pulls[..] else { panic!("four") };
     moved.sha = stage.commit(&moved.branch, &moved.branch, "src/late.py", "x = 2\n");
     failed.check = "failure";
-    fork.from = 77;
     to_main.base = "main".into();
+    only_the_first_merges(&stage, &pulls);
+}
+
+#[test]
+fn an_approval_by_somebody_else_merges_nothing() {
+    let stage = stage();
+    let mut pulls = approved(&stage, 4);
     // The same approval, but somebody else posted it.
-    for (pull, who) in [(&*by_owner, owner()), (&*by_stranger, stranger())] {
+    for (pull, who) in pulls[1..3].iter().zip([owner(), stranger()]) {
         let mut status = stage.sent("POST", &format!("/statuses/{}", pull.sha)).remove(0);
         status["creator"] = who;
         stage.world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", pull.sha), 200, json!([status]));
     }
-    let good = good.clone();
-    stage.pulls(&now.iter().collect::<Vec<_>>());
-    stage.nothing_from("reviewer", (10..=15).map(|number| refused(format!("pulsar merge {number}"))).collect());
-
-    // A push that comes between the look and the merge: GitHub refuses, and the branch stays.
+    pulls[3].from = 77; // a fork's
+    // A push that comes between the look and the merge: GitHub refuses, and the session is told.
     let merge = "PUT /repos/acme/demo/pulls/9/merge";
     stage.world.github.answer(merge, 409, json!({"message": "Head branch was modified. Review and try the merge again."}));
+    stage.pulls(&[&pulls[0]]);
     stage.nothing_from("reviewer", vec![refused("pulsar merge 9")]);
     stage.world.github.answer(merge, 200, json!({"merged": true}));
-    stage.session("reviewer", vec![does("pulsar merge 9")]);
-    assert_eq!(stage.sent("PUT", "/pulls/9/merge").iter().map(|one| &one["sha"]).collect::<Vec<_>>(), [&good.sha]);
+    only_the_first_merges(&stage, &pulls);
 }
 
 #[test]
@@ -336,15 +347,12 @@ fn a_question_is_answered_after_its_plan_and_one_challenge() {
     };
     on_github("in-progress");
     let yes = "pulsar notebook 5 --answer yes --text .pulsar-run/say.md";
+    let plans = "pulsar notebook 5 --plan .pulsar-run/plan.md";
     let says = || stage.file(".pulsar-run/say.md", "- With seed 2 it gives 0.61");
-    stage.nothing_from(
-        "student",
-        vec![
-            stage.file(".pulsar-run/plan.md", PLAN.split("## No when").next().expect("the first part")),
-            refused("pulsar notebook 5 --plan .pulsar-run/plan.md"),
-        ],
-    );
-    stage.session("student", vec![stage.file(".pulsar-run/plan.md", PLAN), does("pulsar notebook 5 --plan .pulsar-run/plan.md")]);
+    let short = PLAN.split("## No when").next().expect("the first part");
+    let plan = vec![stage.file(".pulsar-run/plan.md", short), refused(plans), stage.file(".pulsar-run/plan.md", PLAN), does(plans)];
+    stage.session("student", plan);
+    assert!(written().len() == 1 && written()[0].contains("below 0.7"), "the whole plan alone is written: {:?}", written());
     on_github("in-review");
     stage.nothing_from("student", vec![says(), refused(yes)]);
 
@@ -352,12 +360,12 @@ fn a_question_is_answered_after_its_plan_and_one_challenge() {
     let points = "pulsar challenge 5 --text .pulsar-run/say.md";
     let branch = "agents/pulsar/critic/work";
     let by_hand = stage.by_hand(push(json!(branch), &stage.world.main(), "", false));
-    stage.nothing_from("critic", vec![stage.commits(branch, "src/a.py"), refused("pulsar push"), refused(by_hand)]);
     stage.nothing_from("builder", vec![says(), refused(points)]);
-    stage.session("critic", vec![says(), does(points)]);
+    let (refs, _) = stage.seen();
+    stage.session("critic", vec![stage.commits(branch, "src/a.py"), refused("pulsar push"), refused(by_hand), says(), does(points)]);
+    assert_eq!((stage.seen().0, written().len()), (refs, 2), "it wrote its points, and no code");
     assert_eq!(stage.sent("PATCH", "/issues/5"), [json!({"labels": ["changes-requested"]})]);
     on_github("in-review");
-    assert_eq!(written().len(), 2);
     stage.nothing_from("critic", vec![says(), refused(points)]);
 
     stage.session("student", vec![says(), does(yes)]);
