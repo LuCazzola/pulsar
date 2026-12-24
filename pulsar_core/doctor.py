@@ -211,6 +211,10 @@ def cmd_doctor(args):
         "" if level == "read" else "GitHub did not say what a workflow may do" if level is None else
         f"GitHub gives each workflow a login that writes code, statuses and releases{'' if protection else f', and nothing protects {branch}'}. "
         f"A protected branch does not stop a status that such a login posts. Run: gh api -X PUT repos/{full_name}/actions/permissions/workflow -f default_workflow_permissions=read")
+    if repositories.read_at_default(base, rights.OWNERS) and repositories.config_at(base).get("review", {}).get("scope", "agents") == "agents":
+        starts = rights.owners_workflow_starts(api)
+        say(starts, "GitHub starts the workflow that passes your own pull requests", "" if starts else "GitHub did not say" if starts is None else
+            f"no policy of this public repository allows `{rights.EVENT}` for it. When a pull request of yours gets no status {states.REVIEW}: `pulsar setup`")
     asking = rights.writing_workflows(base)
     say(None, "workflows that ask for a login that writes", f"{', '.join(asking)}. When one runs on the agents' branches, it runs their code with that login: "
         "start it on your own branches only" if asking else "none but pulsar's own")

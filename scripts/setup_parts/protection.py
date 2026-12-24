@@ -59,6 +59,31 @@ def protections(s, app=None, answers=None):
     return out
 
 
+def workflow_starts(s, scope):
+    """`rights.owners_workflow_starts` for a repository that has that workflow at work."""
+    def ask(path):
+        try:
+            return s.api(path)
+        except RuntimeError as error:
+            if "404" in str(error):  # a GitHub that has no such policies
+                return None
+            raise
+    return scope != "agents" or rights.owners_workflow_starts(ask)
+
+
+def gate_events(s):
+    found = workflow_starts(s, s.merged_config().get("review", {}).get("scope", "agents"))
+    if found is False:
+        raise Stop(f"GitHub blocks {rights.OWNERS} in a public repository, so your own pull requests cannot merge")
+    return "GitHub starts the workflow for your own pull requests" if found else "GitHub has no policy for workflows here"
+
+
+def do_events(s):
+    if not s.record.get("events"):
+        raise Stop(f"your yes did not hold the policy that lets GitHub start {rights.OWNERS}. Run `pulsar setup plan` again", "you")
+    s.api("actions/policies", "POST", rights.EVENT_RULE)
+
+
 def gate_protect(s):
     try:
         found = protections(s)

@@ -230,10 +230,13 @@ def show(url, code):
         out.flush()
 
 
-def sign_in(full, address, known=""):
-    """Take the person from no token to a phone that is signed in. Returns the token's last day, or `known`."""
+def sign_in(full, address, known="", used=False):
+    """Take the person from no token to a phone that is signed in. Returns the token's last day, or `known`.
+    `used`: the page showed a project before. One sign-in opens all of a person's projects and computers."""
     login, name = full.split("/")
     if known > dt.date.today().isoformat() and not terminal.says_yes(f"\nA sign-in is good until {known}. Make one more, for another device?"):
+        return known
+    if known <= dt.date.today().isoformat() and used and terminal.says_yes("\nIs your phone, or another device, signed in to the page already? Then it shows this project too, and you are done."):
         return known
     device = nickname()
     form = token_page(login, name, device)

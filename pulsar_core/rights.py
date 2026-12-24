@@ -73,6 +73,31 @@ def narrow_workflows(owner, name):
     return ["gh", "api", "-X", "PUT", f"repos/{owner}/{name}/actions/permissions/workflow", "-f", "default_workflow_permissions=read"]
 
 
+OWNERS = ".github/workflows/pulsar-owner.yml"  # it passes the owner's own pull requests, and only the default branch's copy runs
+EVENT = "pull_request_target"
+EVENT_RULE = {"name": "pulsar: the owner's own pull requests", "enforcement": "active", "conditions": {"workflow_path": {"include": [OWNERS], "exclude": []}},
+              "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": [EVENT]}}]}
+
+
+def owners_workflow_starts(ask):
+    """Whether GitHub starts the workflow that passes the owner's pull requests. By default a public repository starts
+    none on EVENT, until a policy of its own allows it. None: GitHub did not say. `ask` reads a path of the repository."""
+    about = ask("")
+    if not isinstance(about, dict) or "private" not in about:
+        return None
+    if about["private"]:
+        return True
+    found = ask("actions/policies?per_page=100&has_parents=true")
+    if not isinstance(found, dict) or not isinstance(found.get("policies"), list):
+        return None
+    for one in found["policies"]:
+        whole = one if "rules" in one else ask(f"actions/policies/{int(one['id'])}")
+        # Seen on GitHub, not in its docs: one that names another workflow ends the default for all of them.
+        if whole.get("enforcement") == "active" and any(EVENT in ((r.get("parameters") or {}).get("allowed_events") or []) for r in whole.get("rules") or []):
+            return True
+    return False
+
+
 def writing_workflows(base):
     """The workflows of the default branch that ask for a login that writes code or statuses, but pulsar's own."""
     place, out = ".github/workflows/", []

@@ -99,6 +99,12 @@ class GitHub(BaseHTTPRequestHandler):
                 state["protection"][branch] = self.stored(data)
             found = state["protection"].get(branch)
             return (200, found) if found else (404, {"message": "Branch not protected"})
+        if kind.startswith("actions/policies"):
+            if self.command == "POST":
+                state["policies"].append({**data, "id": len(state["policies"]) + 1})
+                return 201, state["policies"][-1]
+            number = kind.rpartition("/")[2]  # GitHub's list has no rules: one policy has them
+            return 200, state["policies"][int(number) - 1] if number.isdigit() else {"policies": [{k: p[k] for k in ("id", "name", "enforcement")} for p in state["policies"]]}
         one = re.fullmatch(r"pulls/(\d+)", kind)
         if one and self.command == "GET":
             return next(((200, p) for p in state["pulls"] if p["number"] == int(one.group(1))), (404, {"message": "Not Found"}))
@@ -145,7 +151,7 @@ class SetupCase(unittest.TestCase):
         self.server.state = self.github = {
             "repo": {"default_branch": "main", "private": False, "owner": {"login": "acme", "type": "User", "id": 1},
                      "full_name": "acme/demo", "permissions": {"admin": True}, "open_issues_count": 0},
-            "labels": [], "milestones": [], "pulls": [], "issues": [], "protection": {}, "writes": [], "free_plan": False,
+            "labels": [], "milestones": [], "pulls": [], "issues": [], "protection": {}, "policies": [], "writes": [], "free_plan": False,
             "activity": [], "collaborators": [{"login": "acme", "permissions": {"push": True}}]}
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)

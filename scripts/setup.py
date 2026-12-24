@@ -50,6 +50,7 @@ GATES = (
     ("merge", on_github.gate_merged, on_github.do_merged, "*"),
     ("collection", on_github.gate_collection, on_github.do_collection, "*"),
     ("protection", protection.gate_protect, protection.do_protect, "*"),
+    ("own pull requests", protection.gate_events, protection.do_events, "*"),
     ("workflows", last_gates.gate_workflows, None, "*"),
     ("settings", last_gates.gate_settings, last_gates.do_settings, "*"),
     ("timers", last_gates.gate_timers, last_gates.do_timers, "*"),

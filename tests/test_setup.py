@@ -145,7 +145,7 @@ class Setup(SetupCase):
 
     def test_the_yes_is_for_one_runner(self):
         other = self.tmp / "other"
-        shutil.copytree(ROOT, other / "pulsar", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        shutil.copytree(ROOT, other / "pulsar", ignore=shutil.ignore_patterns("__pycache__", "tests", ".[!c]*", ".claude"))
         with open(other / "pulsar/bin/pulsar", "a") as file:
             file.write("# another program\n")
         mine = self.plan().stdout
@@ -474,6 +474,28 @@ class Setup(SetupCase):
             {"context": "ci", "app_id": 15368}, {"context": "pulsar/review", "app_id": None}]})
         self.assertEqual(now["required_pull_request_reviews"], {"required_approving_review_count": 1, "dismiss_stale_reviews": True})
         self.assertTrue(now["required_linear_history"]["enabled"] and now["enforce_admins"]["enabled"])
+
+    def test_github_starts_the_workflow_for_the_persons_own_pull_requests(self):
+        """GitHub blocks `pull_request_target` in a public repository until a policy allows it, and the yes names that policy."""
+        self.assertIn("- policy: let GitHub start .github/workflows/pulsar-owner.yml", self.plan().stdout)
+        self.to_pull()
+        self.assertEqual(self.github["policies"], [], "nothing before the merge")
+        self.merge()
+        self.assertEqual(self.setup_("apply").returncode, 0)
+        [made] = self.github["policies"]
+        self.assertEqual((made["conditions"]["workflow_path"]["include"], made["rules"][0]["parameters"]),
+                         ([".github/workflows/pulsar-owner.yml"], {"allowed_events": ["pull_request_target"]}))
+        self.assertNotIn("- policy:", self.plan().stdout)
+        self.github["policies"].clear()
+        self.gate_says("own pull requests", "todo", "GitHub blocks .github/workflows/pulsar-owner.yml")
+
+    def test_a_policy_that_is_not_needed_is_not_made(self):
+        ours = {"id": 1, "name": "x", "enforcement": "active", "conditions": {}, "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": ["push", "pull_request_target"]}}]}
+        for private, there, wanted in ((True, [], False), (False, [ours], False), (False, [{**ours, "enforcement": "disabled"}], True),
+                                       (False, [{**ours, "conditions": {"workflow_path": {"include": [".github/workflows/other.yml"]}}}], False),
+                                       (False, [{**ours, "rules": []}], True)):
+            self.github["repo"]["private"], self.github["policies"] = private, there
+            self.assertEqual("- policy:" in self.plan().stdout, wanted, (private, there))
 
     def test_protection_that_changed_since_the_yes_asks_again(self):
         self.to_pull()

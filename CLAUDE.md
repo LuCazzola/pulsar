@@ -44,14 +44,13 @@ templates/ (the rest)       the files that go into a target repository
 scripts/setup.py            `pulsar setup`: its commands, and the walk through the gates
 scripts/setup_parts/        its subjects: facts, answers, plan, protection, the files, and the gates of each place
 scripts/compare.py          installed files against the templates, for an update
-site/                       the public site, https://lucazzola.github.io/pulsar/
 install.sh                  the one command that installs all
 hooks/                      the plugin's own hooks
 ```
 
 ## Commands
 
-Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
+`python3 tests/run.py` runs all suites in parallel, and `--boxed` only what an agent's sandbox can run. GitHub runs all on each pull request (`.github/workflows/tests.yml`). Each suite is also one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 
 | Suite | Proves |
 |---|---|
@@ -133,7 +132,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - After the merge: the tag `v<version>`, and a GitHub release with `pulsar.tgz` (`git archive`, one top folder) and `pulsar.tgz.sha256`.
 - Then name the tag and its commit in `.claude-plugin/marketplace.json` of `LuCazzola/skills`. Before that, no computer gets the version.
 
-**The public site** is the folder `site/`: one static file and its `assets/`. `.github/workflows/site.yml` publishes it when a change reaches `main`. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
+**The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
 
 ## pulsar
 
