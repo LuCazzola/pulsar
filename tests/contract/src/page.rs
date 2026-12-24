@@ -10,18 +10,17 @@ use std::cell::Cell;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::process::Stdio;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use serde_json::{Value, json};
 
 use crate::github::{OWNER, REPOSITORY, Request, bot, owner};
+use crate::world::{LIMIT, Running};
 use crate::{Ran, World, json_file, program};
 
 pub const STATE_REPOSITORY: &str = "acme/pulsar-state";
-/// The longest that a case waits for something.
-const LIMIT: Duration = Duration::from_secs(40);
 
 // --- GitHub's part ------------------------------------------------------------
 
@@ -252,15 +251,6 @@ impl<'world> Page<'world> {
         Page::on(self.world, "state-two", 'b', "Rigel")
     }
 
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = self.world.command(&program::under_test());
-        command.args(args).env("PULSAR_HOME", self.home(""));
-        if self.home != "state" {
-            command.env("PULSAR_UNIT_DIR", self.world.path(&format!("units-{}", self.home)));
-        }
-        command
-    }
-
     /// A place in this computer's PULSAR_HOME.
     pub fn home(&self, name: &str) -> PathBuf {
         self.world.path(&self.home).join(name)
@@ -268,10 +258,9 @@ impl<'world> Page<'world> {
 
     /// Start the program on this computer, and do not wait.
     pub fn start(&self, args: &[&str]) -> Running {
-        let (out, err) = (tempfile::tempfile().expect("a file"), tempfile::tempfile().expect("a file"));
-        let give = |file: &File| Stdio::from(file.try_clone().expect("the same file"));
-        let child = self.command(args).stdin(Stdio::null()).stdout(give(&out)).stderr(give(&err)).spawn().expect("PULSAR_BIN can start");
-        Running { child, said: args.join(" "), out, err }
+        let (home, units) = (self.home(""), self.world.path(&format!("units-{}", self.home)));
+        let env = [("PULSAR_HOME", home.as_path()), ("PULSAR_UNIT_DIR", units.as_path())];
+        self.world.start_with(args, if self.home == "state" { &env[..1] } else { &env })
     }
 
     pub fn pulsar(&self, args: &[&str]) -> Ran {
@@ -396,63 +385,7 @@ impl<'world> Page<'world> {
     }
 }
 
-// --- programs that a case talks with ------------------------------------------
-
-/// A start of the program that still runs. It ends with the case.
-pub struct Running {
-    child: Child,
-    said: String,
-    out: File,
-    err: File,
-}
-
-impl Running {
-    /// Wait for its end.
-    pub fn end(mut self) -> Ran {
-        let status = self.waited();
-        let ran = Ran { code: status, out: text_of(&self.out), err: text_of(&self.err) };
-        assert!(self.child.try_wait().is_ok_and(|status| status.is_some()), "`pulsar {}` had no end after {LIMIT:?}: {ran:?}", self.said);
-        ran
-    }
-
-    fn waited(&mut self) -> Option<i32> {
-        let end = Instant::now() + LIMIT;
-        while Instant::now() < end {
-            if let Some(status) = self.child.try_wait().expect("the program can be waited for") {
-                return status.code();
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        None
-    }
-
-    /// Wait until `found` gives something, which this program brings about.
-    pub fn until<T>(&mut self, what: &str, found: impl Fn() -> Option<T>) -> T {
-        let end = Instant::now() + LIMIT;
-        loop {
-            let over = self.child.try_wait().expect("the program can be waited for").is_some();
-            if let Some(found) = found() {
-                return found;
-            }
-            assert!(!over && Instant::now() < end, "`pulsar {}` did not bring: {what}. It said {:?}", self.said, text_of(&self.err));
-            std::thread::sleep(Duration::from_millis(30));
-        }
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.child.kill(); // nothing, when it ended
-        let _ = self.child.wait();
-    }
-}
-
-fn text_of(mut file: &File) -> String {
-    use std::io::Seek;
-    let mut bytes = Vec::new();
-    file.rewind().and_then(|()| file.read_to_end(&mut bytes)).expect("what the program said");
-    String::from_utf8_lossy(&bytes).into_owned()
-}
+// --- a person at a terminal ---------------------------------------------------
 
 /// Start the program at a terminal, and answer as a person does: `steps` are a part of each question and the answer to
 /// it, in their order. The answer has all that the terminal showed. A question that never comes fails the case.

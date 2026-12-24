@@ -83,6 +83,7 @@ fn a_paused_repository_starts_no_session() {
         let ran = world.pulsar(&["run", id]);
         assert_eq!(ran.code, Some(0), "a pause is no fault: {ran:?}");
         assert!(world.sessions().is_empty(), "{id} started a session in a pause");
+        assert_eq!(ran.lines_with(&["reporter", "paused"]).len(), 1, "the output does not name the pause: {ran:?}");
     }
     // Only the pause held them: without it the same command starts one.
     assert_eq!(world.pulsar(&["resume", "demo"]).code, Some(0));

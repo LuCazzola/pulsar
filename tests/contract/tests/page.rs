@@ -821,6 +821,27 @@ fn a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions() {
     assert_eq!(page.world.sessions().len(), 1);
 }
 
+#[test]
+fn an_agent_session_does_not_take_the_page_off() {
+    let mut world = world!();
+    let page = world.with_page();
+    let set_up = || noted(&page.world.path("config/page.json"));
+    let before = set_up();
+    assert_eq!(before["repos"], json!(["demo"]));
+    // No hook sees what a script starts, so only the command itself can refuse. `--off` needs no login of `gh`.
+    page.world.write("page.sh", "pulsar page --off\n");
+    page.world.plays("builder", json!([{ "calls": [bash(&format!("sh {}", page.world.path("page.sh").display()))] }]));
+    let ran = page.pulsar(&["run", "demo-builder"]);
+    let sessions = page.world.sessions();
+    let call = &sessions.first().unwrap_or_else(|| panic!("no session: {ran:?}"))["calls"][0];
+    assert!(call["allowed"] == true && call["result"]["ok"] == false, "{call}");
+    assert_eq!(set_up(), before);
+    // The same words of the owner do it.
+    let done = page.pulsar(&["page", "--off"]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    assert_eq!(set_up()["repos"], json!([]));
+}
+
 const MILESTONE: &str = "# Export works\nShort: Export the list\nPlain: A user can save the list as a file.\nDue: 2099-03-01\n\nA user can save the list.\n\n\
                          ## Done when\n- `app export` writes a file\n\n## In scope\n- CSV\n";
 

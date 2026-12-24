@@ -16,10 +16,12 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::github::{self, GitHub, REPOSITORY};
@@ -45,7 +47,7 @@ timezone = "Europe/Rome"
 /// What `pulsar setup` leaves when all its gates pass.
 const SET_UP: &str = r#"{"ready": "2026-12-24"}"#;
 /// The longest that one start of the program may take.
-const LIMIT: Duration = Duration::from_secs(50);
+pub(crate) const LIMIT: Duration = Duration::from_secs(50);
 /// Where the real programs are. A case never uses the PATH of the person.
 const SYSTEM: &str = "/usr/bin:/bin";
 /// Programs that act outside the case. The stand-in for `claude`, `gh`, `systemctl`, `systemd-run` and `loginctl`
@@ -71,6 +73,23 @@ pub struct World {
     folder: TempDir,
     pub github: GitHub,
     env: BTreeMap<OsString, OsString>,
+    /// What GitHub recorded on the default branch, the newest first.
+    activity: Mutex<Vec<Value>>,
+}
+
+/// Who changed the default branch, for [`World::merge`]: the login and its id.
+pub type Person = (&'static str, u32);
+/// The owner, whose own `gh` this computer has.
+pub const ACME: Person = ("acme", 1);
+/// Somebody else who may merge.
+pub const BOB: Person = ("bob", 2);
+
+/// A start of the program that still runs. It ends with the case.
+pub struct Running {
+    pub(crate) child: Child,
+    pub(crate) said: String,
+    pub(crate) out: File,
+    pub(crate) err: File,
 }
 
 /// How one start of the program ended.
@@ -114,7 +133,7 @@ impl World {
         for name in ["state", "config", "run", "tmp"] {
             fs::set_permissions(at.join(name), fs::Permissions::from_mode(0o700)).expect("a private folder");
         }
-        let world = World { env: environment(&at, &github), folder, github };
+        let world = World { env: environment(&at, &github), folder, github, activity: Mutex::default() };
         world.write("github", &world.github.url());
         for name in STAND_INS {
             world.program(name, &format!("CONTRACT_WORLD='{}' exec '{stand_in}' {name} \"$@\"", at.display()));
@@ -291,7 +310,7 @@ impl World {
 
     /// Start the program under test in the checkout, with nobody at a terminal, and wait for its end.
     pub fn pulsar(&self, args: &[&str]) -> Ran {
-        self.start(&program::under_test(), args, &[])
+        self.start(args).end()
     }
 
     /// The same on another computer of the person: its state is its own, and GitHub, the team and the app are the same.
@@ -303,14 +322,19 @@ impl World {
             fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).expect("a private folder");
         }
         let units = self.path(&format!("units-{computer}"));
-        self.start(&program::under_test(), args, &[("PULSAR_HOME", &state), ("PULSAR_UNIT_DIR", &units)])
+        self.start_with(args, &[("PULSAR_HOME", &state), ("PULSAR_UNIT_DIR", &units)]).end()
     }
 
-    fn start(&self, program: &Path, args: &[&str], env: &[(&str, &Path)]) -> Ran {
+    /// Start the program as [`World::pulsar`] does, and do not wait.
+    pub fn start(&self, args: &[&str]) -> Running {
+        self.start_with(args, &[])
+    }
+
+    pub(crate) fn start_with(&self, args: &[&str], env: &[(&str, &Path)]) -> Running {
         let (out, err) = (tempfile::tempfile().expect("a file"), tempfile::tempfile().expect("a file"));
         let give = |file: &File| Stdio::from(file.try_clone().expect("the same file"));
-        let mut child = self
-            .command(program)
+        let child = self
+            .command(&program::under_test())
             .args(args)
             .envs(env.iter().copied())
             .stdin(Stdio::null())
@@ -318,16 +342,118 @@ impl World {
             .stderr(give(&err))
             .spawn()
             .expect("PULSAR_BIN can start");
+        Running { child, said: args.join(" "), out, err }
+    }
+
+    /// Start the program with a person at a terminal, who types `typed`, and wait for its end. What it says on the
+    /// terminal is in `out`.
+    pub fn at_terminal(&self, args: &[&str], typed: &str) -> Ran {
+        let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a terminal");
+        grantpt(&ours).and_then(|()| unlockpt(&ours)).expect("the terminal opens");
+        let name = ptsname(&ours, Vec::new()).expect("its name").into_string().expect("a path");
+        let theirs = File::options().read(true).write(true).open(name).expect("the other end of the terminal");
+        let give = || Stdio::from(theirs.try_clone().expect("the same terminal"));
+        let mut command = self.command(&program::under_test());
+        let child = command.args(args).stdin(give()).stdout(give()).stderr(give()).spawn().expect("PULSAR_BIN can start");
+        drop((command, theirs)); // the terminal ends when the program has closed it
+        let mut ours = File::from(ours);
+        ours.write_all(typed.as_bytes()).expect("the person types");
+        let heard = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut ours, &mut bytes); // a closed terminal is an error, after all that it said
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        let empty = || tempfile::tempfile().expect("a file");
+        let ran = Running { child, said: args.join(" "), out: empty(), err: empty() }.end();
+        Ran { out: heard.join().expect("the terminal was read"), ..ran }
+    }
+
+    /// Wait until `there` is true: something that a program in the background does.
+    pub fn wait_for(&self, what: &str, there: impl Fn() -> bool) {
         let end = Instant::now() + LIMIT;
-        let mut status = child.try_wait().expect("the program can be waited for");
+        while !there() {
+            assert!(Instant::now() < end, "after {LIMIT:?} still not: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// `who` merges these files into the default branch, with all else that changed in the checkout. GitHub records it.
+    pub fn merge(&self, who: Person, files: &[(&str, &str)]) -> String {
+        for (path, text) in files {
+            self.write(&format!("demo/{path}"), text);
+        }
+        let before = self.main();
+        for args in [&["add", "-A"][..], &["commit", "-q", "-m", "a change"], &["push", "-q", "origin", "HEAD:main"]] {
+            self.git(args, "");
+        }
+        self.recorded(who, &before);
+        self.main()
+    }
+
+    /// GitHub's record says that `who` moved the default branch from `before` to where it is now.
+    fn recorded(&self, who: Person, before: &str) {
+        let mut all = self.activity.lock().expect("no case failed in it");
+        let entry = json!({"id": all.len() + 1, "before": before, "after": self.main(), "activity_type": "pr_merge",
+                           "timestamp": "2026-12-24T07:00:00Z", "actor": {"login": who.0, "id": who.1, "type": "User"}});
+        all.insert(0, entry);
+        self.github.answer(&format!("GET /repos/{REPOSITORY}/activity"), 200, Value::Array(all.clone()));
+    }
+
+    /// An agent of the person's own team, that may do what the role `can` may.
+    pub fn agent(&self, name: &str, can: &str) {
+        let text = format!("---\nname: {name}\ncan: {can}\nmodel: opus\nmax_minutes: 5\n---\nDo the work of {name}.\n");
+        self.write(&format!("config/demo/agents/{name}.md"), &text);
+    }
+
+    /// A constellation of the person's own team.
+    pub fn constellation(&self, name: &str, table: &str) {
+        self.write(&format!("config/demo/constellations/{name}.toml"), table);
+    }
+
+    /// The timers and the notes that a run starts from.
+    pub fn sync(&self) {
+        let ran = self.pulsar(&["sync"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
+
+    /// The agents that had a session, in their order.
+    pub fn worked(&self) -> Vec<String> {
+        self.sessions().iter().map(|session| session["agent"].as_str().unwrap_or("").to_string()).collect()
+    }
+}
+
+impl Running {
+    /// Wait for its end.
+    pub fn end(mut self) -> Ran {
+        let end = Instant::now() + LIMIT;
+        let mut status = self.child.try_wait().expect("the program can be waited for");
         while status.is_none() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
-            status = child.try_wait().expect("the program can be waited for");
+            status = self.child.try_wait().expect("the program can be waited for");
         }
-        let _ = child.kill(); // nothing, when it ended
-        let ran = Ran { code: status.and_then(|status| status.code()), out: text_of(out), err: text_of(err) };
-        assert!(status.is_some(), "`pulsar {}` had no end after {LIMIT:?}: {ran:?}", args.join(" "));
+        let ran = Ran { code: status.and_then(|status| status.code()), out: text_of(&self.out), err: text_of(&self.err) };
+        assert!(status.is_some(), "`pulsar {}` had no end after {LIMIT:?}: {ran:?}", self.said);
         ran
+    }
+
+    /// Wait until `found` gives something, which this program brings about.
+    pub fn until<T>(&mut self, what: &str, found: impl Fn() -> Option<T>) -> T {
+        let end = Instant::now() + LIMIT;
+        loop {
+            let over = self.child.try_wait().expect("the program can be waited for").is_some();
+            if let Some(found) = found() {
+                return found;
+            }
+            assert!(!over && Instant::now() < end, "`pulsar {}` did not bring: {what}. It said {:?}", self.said, text_of(&self.err));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill(); // nothing, when it ended
+        let _ = self.child.wait();
     }
 }
 
@@ -361,7 +487,7 @@ fn environment(at: &Path, github: &GitHub) -> BTreeMap<OsString, OsString> {
     env
 }
 
-fn text_of(mut file: File) -> String {
+fn text_of(mut file: &File) -> String {
     use std::io::{Read, Seek};
     let mut bytes = Vec::new();
     file.rewind().and_then(|()| file.read_to_end(&mut bytes)).expect("what the program said");
