@@ -13,6 +13,7 @@ mod passes;
 mod runs;
 mod setup;
 mod stops;
+mod two_programs;
 
 #[path = "../attacks/desk.rs"]
 mod desk;
