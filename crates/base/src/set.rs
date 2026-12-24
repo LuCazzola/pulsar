@@ -6,7 +6,7 @@ use crate::computer::in_session_of_an_agent;
 use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS};
 use crate::routines::{self, Routine, agent_in};
 use crate::text::{json as shown, slug};
-use crate::{Computer, Result, Table, claude_code, fail, files, names, sync, tables};
+use crate::{Computer, Result, Table, claude_code, fail, files, sync, tables};
 
 /// A setting that `pulsar set` can change.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -103,8 +103,6 @@ pub fn set(computer: &Computer, change: &Change) -> Result<Value> {
         [name, agent, key] => (slug(name), Some(slug(agent)), key),
         _ => (String::new(), None, ""),
     };
-    let is_here = |name: &str| here.contains_key(&format!("{repo}-{name}"));
-    let name = if is_here(&name) { name } else { names::among(&name, |one| here.values().any(|it| it.constellation() == Some(one))) };
     let Some(routine) = here.get(&format!("{repo}-{name}")) else {
         let there = |kind: fn(&Routine) -> Option<&str>| here.values().filter_map(kind).map(slug).collect::<Vec<_>>().join(", ");
         return fail(format!(
