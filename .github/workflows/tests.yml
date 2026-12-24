@@ -30,3 +30,32 @@ jobs:
           docker pull -q "$(python3 -c 'import re; print(re.search(r"busybox@sha256:\w+", open("tests/test_jobs.py").read())[0])')"
       - run: git show --check --format= HEAD
       - run: python3 tests/run.py --jobs 4 --no-skips --share ${{ matrix.share }}/8
+  # The Rust version, on both processors that pulsar supports. Until the first Cargo.toml it only shows that the tools are there.
+  rust:
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      PULSAR_BIN: ${{ github.workspace }}/bin/pulsar  # the program that the outside suite tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: What the tests need
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # or bubblewrap makes no box
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+          cargo --version && cargo clippy --version && cargo fmt --version
+      - name: Format, lint, build and test
+        if: ${{ hashFiles('Cargo.toml') != '' }}
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+      - name: Only the agreed crates, and none with a known security fault
+        if: ${{ hashFiles('deny.toml') != '' && runner.arch == 'X64' }}  # the action has no arm64 image
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
