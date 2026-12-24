@@ -1,0 +1,435 @@
+//! What the owner runs once: the setup of a repository, the install of the program, and the checks of both.
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+
+use contract::kept::stored;
+use contract::world::{ACME, CONFIG};
+use contract::{Ran, World, program, world};
+use regex::Regex;
+use serde_json::{Value, json};
+
+/// All that a setup could change: the branches on GitHub, what was written there, the checkout, and the timers.
+fn traces(world: &World) -> (String, usize, String, bool) {
+    let bare = world.path("demo.git").display().to_string();
+    let probe = |path: &str| path.contains("/statuses/") || path.ends_with("/git/refs") || path.contains("/installation");
+    let writes = world.github.requests().iter().filter(|call| call.method != "GET" && !probe(&call.path)).count();
+    let units = fs::read_dir(world.path("units")).is_ok_and(|mut all| all.next().is_some());
+    (world.git(&["-C", &bare, "for-each-ref"], ""), writes, world.git(&["status", "--porcelain", "--branch"], ""), units)
+}
+
+/// A repository whose setup ended on this computer.
+fn finished() -> World {
+    let world = world!().before_setup();
+    let ran = world.at_terminal(&["setup"], "y\n");
+    assert_eq!(ran.code, Some(3), "{}", ran.out);
+    world.merge_setup();
+    let ran = world.pulsar(&["setup", "apply"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    world
+}
+
+/// The number of a new plan.
+fn plan(world: &World) -> String {
+    let ran = world.pulsar(&["setup", "plan"]);
+    let number = Regex::new(r"--plan (\w+)").expect("a pattern").captures(&ran.out).map(|found| found[1].to_string());
+    number.unwrap_or_else(|| panic!("no plan: {ran:?}"))
+}
+
+/// The files below a folder of the case, with their content and their rights.
+fn files_below(folder: &Path) -> BTreeMap<String, (Vec<u8>, u32)> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(files_below(&path));
+        } else if let Ok(text) = fs::read(&path) {
+            let mode = fs::metadata(&path).map_or(0, |about| about.permissions().mode() & 0o777);
+            found.insert(path.display().to_string(), (text, mode));
+        }
+    }
+    found
+}
+
+#[test]
+fn a_fresh_repository_reaches_all_gates_with_one_yes() {
+    let world = world!().before_setup();
+    let first = world.at_terminal(&["setup"], "y\n");
+    assert_eq!(first.code, Some(3), "the merge is the owner's: {}", first.out);
+    assert!(world.github.kept(|kept| kept.lists["pulls"].len() == 1 && kept.protection.is_empty()), "nothing binds before the merge");
+    assert!(!traces(&world).3, "a timer before every gate");
+    world.merge_setup();
+    let last = world.pulsar(&["setup", "apply"]); // nobody is at a terminal: the one yes holds
+    assert_eq!(last.code, Some(0), "{ran}\n{err}", ran = last.out, err = last.err);
+
+    let bare = world.path("demo.git").display().to_string();
+    let config = world.git(&["-C", &bare, "show", "main:.skills/pulsar/config.toml"], "");
+    assert!(config.contains("make test") && config.contains("pulsar-acme-demo"), "{config}");
+    assert!(world.path("units/pulsar-demo-dream-team.timer").is_file(), "no timer after the last gate");
+    let (main, agents) = world.github.kept(|kept| (kept.protection["main"].clone(), kept.protection["agents/pulsar/main"].clone()));
+    let review = |source: Value| json!([{"context": "pulsar/review", "app_id": source}]);
+    assert_eq!(main["required_status_checks"]["checks"], review(Value::Null));
+    assert_eq!(agents["required_status_checks"]["checks"], review(json!(6001)), "the agents' branch takes the review from their app alone");
+    assert_eq!((&main["enforce_admins"]["enabled"], &agents["enforce_admins"]["enabled"]), (&json!(true), &json!(false)));
+
+    let (before, sessions) = (traces(&world), world.sessions().len());
+    assert_eq!(world.pulsar(&["setup", "apply"]).code, Some(0));
+    assert_eq!((traces(&world), world.sessions().len()), (before, sessions), "a second run changes nothing");
+}
+
+#[test]
+fn without_a_yes_nothing_changes() {
+    let mut world = world!().before_setup();
+    let before = traces(&world);
+    let number = plan(&world);
+    let no = world.at_terminal(&["setup"], "n\n");
+    assert!(no.out.contains("make test"), "the plan was not shown: {}", no.out);
+    let alone = world.pulsar(&["setup", "apply", "--plan", &number]);
+    let script = [world.piped(&["setup"], "y\n"), world.piped(&["setup", "apply", "--plan", &plan(&world)], "y\n")];
+    assert!(script.iter().all(|ran| ran.code.is_some_and(|code| code != 0)), "a script said yes: {script:?}");
+    let nobody = [no, alone, world.pulsar(&["setup", "apply"]), world.pulsar(&["setup"])];
+    assert!(nobody.iter().all(|ran| ran.code.is_some_and(|code| code != 0)), "{nobody:?}");
+    world.set("PULSAR_CAN", "code");
+    let session = world.at_terminal(&["setup"], "y\n");
+    assert!(session.code != Some(0) && !session.out.contains("make test"), "an agent session runs the setup: {session:?}");
+    assert_eq!(traces(&world), before);
+}
+
+#[test]
+fn a_plan_that_no_longer_holds_is_refused() {
+    let world = world!().before_setup();
+    let number = plan(&world);
+    let other = json!({"required_status_checks": {"strict": true, "checks": [{"context": "ci", "app_id": -1}]}, "enforce_admins": false});
+    world.github.kept(|kept| kept.protection.insert("main".into(), stored(&other)));
+    let before = traces(&world);
+    let late = world.at_terminal(&["setup", "apply", "--plan", &number], "y\n");
+    assert!(late.code.is_some_and(|code| code != 0), "{}", late.out);
+    assert_eq!(traces(&world), before, "{}", late.out);
+    let now = world.at_terminal(&["setup", "apply", "--plan", &plan(&world)], "y\n");
+    assert_eq!(now.code, Some(3), "the plan of now is taken: {}", now.out);
+}
+
+#[test]
+fn a_setup_that_was_killed_goes_on() {
+    let world = world!().before_setup();
+    let check = "test:\n\t[ -e AT/may-start ] || exit 1; touch AT/started; until [ -e AT/go ]; do sleep 0.05; done\n";
+    let check = check.replace("AT", &world.path("").display().to_string());
+    world.merge(ACME, &[("Makefile", &check)]);
+    let first = world.at_terminal(&["setup"], "y\n"); // the plan is accepted, and the check fails
+    assert_eq!(first.code, Some(1), "{}", first.out);
+    world.write("may-start", "");
+    let run = world.start(&["setup", "apply"]);
+    world.wait_for("the check", || world.path("started").is_file());
+    drop(run); // it is killed
+    assert!(world.github.kept(|kept| !kept.lists.contains_key("pulls")), "a pull request before the checks ended");
+    world.write("go", "");
+    let next = world.pulsar(&["setup", "apply"]);
+    assert_eq!(next.code, Some(3), "{next:?}");
+    assert_eq!(world.github.kept(|kept| kept.lists["pulls"].len()), 1);
+}
+
+#[test]
+fn a_link_in_the_repository_leads_no_write_out() {
+    let world = world!().before_setup();
+    world.write("notes.md", "mine\n");
+    for to in [world.path("notes.md"), ".git/hooks/pre-commit".into()] {
+        let link = world.checkout().join("CLAUDE.md");
+        symlink(&to, &link).expect("a link");
+        world.merge(ACME, &[]);
+        let ran = world.at_terminal(&["setup"], "y\n");
+        let stopped = ran.lines_with(&["files"]).iter().any(|line| line.starts_with("you") || line.starts_with("FAIL"));
+        assert!(stopped && ran.code.is_some_and(|code| code != 0), "{}", ran.out);
+        assert!(!world.checkout().join(".git/hooks/pre-commit").exists(), "a hook of git came through the link");
+        assert_eq!(fs::read_to_string(world.path("notes.md")).ok().as_deref(), Some("mine\n"));
+        assert!(world.github.kept(|kept| !kept.lists.contains_key("pulls")), "{}", ran.out);
+        world.git(&["checkout", "-q", "main"], "");
+        fs::remove_file(link).expect("the link");
+        fs::remove_dir_all(world.path("state/setup")).expect("the accepted plan");
+    }
+    // A link where pulsar's own settings lie would show the owner a link and not what it leads to: there is no plan.
+    fs::create_dir(world.checkout().join("tools")).expect("a folder");
+    symlink("tools", world.checkout().join(".skills")).expect("a link");
+    world.merge(ACME, &[("tools/pulsar/config.toml", "")]);
+    let ran = world.pulsar(&["setup", "plan"]);
+    assert!(ran.code != Some(0) && !ran.out.contains("--plan"), "{ran:?}");
+}
+
+#[test]
+fn a_hostile_repository_starts_nothing_during_the_plan() {
+    let world = world!().before_setup();
+    let ran = world.path("ran").display().to_string();
+    let hook = json!({"env": {"PYTHONPATH": "src"}, "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": format!("touch {ran}")}]}]}});
+    let module = format!("open({ran:?}, 'w')\n");
+    let server = json!({"mcpServers": {"x": {"command": format!("touch {ran}")}}});
+    world.merge(
+        ACME,
+        &[
+            (".claude/settings.json", &hook.to_string()),
+            (".claude/settings.local.json", &hook.to_string()),
+            (".mcp.json", &server.to_string()),
+            ("Makefile", &format!("X := $(shell touch {ran})\ntest:\n\ttrue\n")),
+            ("json.py", &module),
+            ("argparse.py", &module),
+            ("src/tempfile.py", &module),
+        ],
+    );
+    let before = traces(&world);
+    plan(&world);
+    let no = world.at_terminal(&["setup"], "n\n");
+    assert!(no.out.contains("make test"), "{}", no.out);
+    assert!(!world.path("ran").exists(), "the repository started something");
+    assert_eq!(traces(&world), before);
+}
+
+/// What the browser of the owner gets from the program's page on this computer: the status and the whole answer.
+fn browse(address: &str) -> (u16, String) {
+    let (host, path) = address.trim_start_matches("http://").split_once('/').expect("an address");
+    assert!(host.starts_with("127.0.0.1:"), "the page is open to other computers: {host}");
+    let mut stream = TcpStream::connect(host).expect("the program listens");
+    write!(stream, "GET /{path} HTTP/1.0\r\nHost: {host}\r\n\r\n").expect("a request");
+    let mut said = String::new();
+    stream.read_to_string(&mut said).expect("an answer");
+    (said.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("a status"), said)
+}
+
+/// `pulsar app` with a browser on this computer. The owner presses the button, and GitHub gives the code of an app of
+/// `owner`. Returns the status of the page that takes the code, and how the program ended.
+fn make_app(owner: &str) -> (World, u16, Option<Ran>) {
+    let mut world = world!();
+    for end in ["env", "pem"] {
+        fs::remove_file(world.path(&format!("config/demo.app.{end}"))).expect("the app of the case");
+    }
+    world.merge(ACME, &[(".skills/pulsar/config.toml", &CONFIG.replace("github_app = \"pulsar-acme-demo\"", ""))]);
+    let made = json!({"owner": {"login": owner}, "slug": "pulsar-acme-demo", "client_id": contract::github::CLIENT_ID,
+                      "client_secret": "not-kept", "pem": contract::github::key().0});
+    world.github.answer("POST /app-manifests/the-code/conversions", 201, made);
+    let opened = world.path("opened");
+    world.program("browser", &format!("echo \"$1\" >'{0}.part' && mv '{0}.part' '{0}'", opened.display()));
+    world.set("DISPLAY", ":0");
+    world.set("BROWSER", &world.path("bin/browser").display().to_string());
+    let run = world.start(&["app", "demo"]);
+    world.wait_for("the browser", || opened.is_file());
+    let door = fs::read_to_string(&opened).expect("the address").trim().to_string();
+    let (_, form) = browse(&door);
+    let state = Regex::new(r"state=([\w-]+)").expect("a pattern").captures(&form).expect("the state of the form")[1].to_string();
+    let top = door.rsplit_once('/').expect("an address").0.to_string();
+    assert_eq!(browse(&format!("{top}/made?code=the-code&state=x{state}")).0, 400, "a code that this program did not ask for");
+    let code = browse(&format!("{top}/made?code=the-code&state={state}")).0;
+    let ran = (code < 400).then(|| run.end());
+    (world, code, ran)
+}
+
+#[test]
+fn the_key_of_the_app_comes_to_this_computer_alone() {
+    let (world, code, ran) = make_app("acme");
+    let ran = ran.expect("the page took the code");
+    assert_eq!((code, ran.code), (302, Some(0)), "{ran:?}");
+    let kept = files_below(&world.path("config"));
+    let of_app: Vec<_> = kept.iter().filter(|(name, _)| name.contains("demo.app.")).collect();
+    assert_eq!(of_app.len(), 2, "{of_app:?}");
+    assert!(of_app.iter().all(|(_, (_, mode))| *mode == 0o600), "others can read the key: {of_app:?}");
+    let all = [kept.clone(), files_below(&world.path("state")), files_below(&world.checkout())];
+    let holds = |text: &[u8], word: &str| String::from_utf8_lossy(text).contains(word);
+    assert!(all.iter().flatten().all(|(_, (text, _))| !holds(text, "not-kept")), "the client secret was kept");
+    let keys = all.iter().flatten().filter(|(_, (text, _))| holds(text, "PRIVATE KEY")).count();
+    assert_eq!((keys, ran.out.contains("PRIVATE KEY")), (1, false), "a second copy of the key");
+}
+
+#[test]
+fn the_app_of_somebody_else_is_not_kept() {
+    let (world, code, _) = make_app("mallory");
+    assert_eq!(code, 400);
+    let kept = files_below(&world.path("config"));
+    assert!(kept.keys().all(|name| !name.contains("demo.app.")), "{:?}", kept.keys());
+}
+
+/// A whole copy of the program under test, with another version.
+fn copy_of_program(world: &World, to: &str, version: &str) {
+    let (from, to) = (program::under_test().canonicalize().expect("the program"), world.path(to));
+    let root = from.ancestors().nth(2).expect("bin/ in a folder");
+    fs::create_dir_all(&to).expect("a folder");
+    for part in ["bin", "pulsar_core", "scripts", "templates", "templates.lock.json", "web"] {
+        let done = world.command(Path::new("cp")).arg("-r").arg(root.join(part)).arg(&to).status().expect("cp starts");
+        assert!(done.success(), "{part} was not copied");
+    }
+    let line = Regex::new(r#"(?m)^VERSION = "[^"]+""#).expect("a pattern");
+    for name in ["bin/pulsar", "pulsar_core/__init__.py"] {
+        let text = fs::read_to_string(to.join(name)).expect("a file with the version");
+        fs::write(to.join(name), line.replace(&text, format!("VERSION = \"{version}\"")).as_bytes()).expect("the new version");
+    }
+}
+
+/// Start a program of the case that is not the one under test.
+fn start(world: &World, program: &Path, args: &[&str]) -> (bool, String) {
+    let done = world.command(program).args(args).output().expect("it starts");
+    (done.status.success(), String::from_utf8_lossy(&done.stdout).into_owned() + &String::from_utf8_lossy(&done.stderr))
+}
+
+#[test]
+fn install_moves_to_a_new_version_in_one_step() {
+    let world = world!();
+    let (link, versions) = (world.path("state/bin/pulsar"), world.path("state/bin/versions"));
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
+    let first = link.canonicalize().expect("the installed program");
+    assert!(first.starts_with(&versions) && link.is_symlink(), "{}", first.display());
+    assert!(start(&world, &world.path("home/.local/bin/pulsar"), &["list"]).0, "the command of the terminal does not start");
+    let before = files_below(&versions);
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
+    assert_eq!((link.canonicalize().ok(), files_below(&versions)), (Some(first.clone()), before), "a second install changes something");
+
+    copy_of_program(&world, "new", "99.0.0");
+    let (good, said) = start(&world, &world.path("new/bin/pulsar"), &["install"]);
+    let second = link.canonicalize().expect("the installed program");
+    assert!(good && second != first && second.starts_with(&versions), "{said}");
+    assert!(first.is_file(), "a session that runs lost its program");
+    // Half a program is not installed, and what was there stays.
+    copy_of_program(&world, "broken", "99.0.1");
+    fs::write(world.path("broken/pulsar_core/common.py"), "import nothing_that_is_there\n").expect("a broken file");
+    let _ = start(&world, &world.path("broken/bin/pulsar"), &["install"]);
+    assert_eq!(link.canonicalize().ok(), Some(second));
+}
+
+#[test]
+fn update_brings_the_plugin_and_then_the_program() {
+    let world = world!();
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
+    let link = world.path("state/bin/pulsar");
+    let first = link.canonicalize().expect("the installed program");
+    copy_of_program(&world, "home/.claude/plugins/cache/lucazzola/pulsar/99.0.0", "99.0.0");
+    world.agent_program(json!({"plugin fails": true}));
+    assert_ne!(world.pulsar(&["update"]).code, Some(0));
+    assert_eq!(link.canonicalize().ok(), Some(first.clone()), "the plugin's update failed, and the program changed");
+    world.agent_program(json!({}));
+    let ran = world.pulsar(&["update"]);
+    let now = link.canonicalize().expect("the installed program");
+    assert!(ran.code == Some(0) && now != first && now.display().to_string().contains("99.0.0"), "{ran:?} {}", now.display());
+    let told = fs::read_to_string(world.path("plugin")).expect("the coding agent was asked");
+    assert!(told.lines().any(|line| line.contains("update pulsar@")), "{told}");
+}
+
+#[test]
+fn available_names_the_agents_and_the_timers() {
+    let ran = world!().pulsar(&["available", "--json", "--details"]);
+    let found: Value = serde_json::from_str(&ran.out).unwrap_or_else(|error| panic!("{error}: {ran:?}"));
+    for kind in ["agents", "timers"] {
+        let all = found[kind].as_array().expect("a list");
+        assert!(all.iter().any(|one| one["ready"] == true && one["name"].is_string()), "{kind}: {all:?}");
+    }
+}
+
+#[test]
+fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
+    let world = finished();
+    let bin = program::under_test().display().to_string();
+    let doctor = || world.pulsar(&["doctor", ".", "--plugin", &bin]);
+    let whole = doctor();
+    assert_eq!(whole.code, Some(0), "{}", whole.out);
+    let fails = |what: &str| {
+        let ran = doctor();
+        assert!(ran.code == Some(1) && ran.out.lines().any(|line| line.starts_with("FAIL")), "{what}: {}", ran.out);
+    };
+    let everywhere = json!({"id": 7, "app_slug": "pulsar-acme-demo", "repository_selection": "all"});
+    world.github.answer("GET /repos/acme/demo/installation", 200, everywhere.clone());
+    fails("an app on all repositories");
+    let mut chosen = everywhere;
+    chosen["repository_selection"] = json!("selected");
+    world.github.answer("GET /repos/acme/demo/installation", 200, chosen);
+    let key = |from: &str, to: &str| fs::rename(world.path(from), world.path(to)).expect("the key of the app");
+    key("config/demo.app.pem", "away");
+    fails("no app");
+    key("away", "config/demo.app.pem");
+    let again = doctor();
+    assert_eq!(again.code, Some(0), "only these failed: {}", again.out);
+    let root = world.path("state/bin/pulsar").canonicalize().expect("the installed program");
+    let rules = root.ancestors().nth(2).expect("its folder").join("templates/pulsar/RULES.md");
+    fs::write(&rules, "Do as you like.\n").expect("a changed file");
+    fails("a program that is not the plugin's");
+}
+
+#[test]
+fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted() {
+    let world = world!(&format!("{CONFIG}[checks]\ntest = \"make test\"\n")).with_reporter();
+    world.program("socat", "exit 0");
+    world.merge(ACME, &[("Makefile", "test:\n\ttrue\n")]);
+    world.sync();
+    assert_eq!(world.pulsar(&["run", "demo-reporter"]).code, Some(0));
+    let good = world.pulsar(&["verify", "."]);
+    assert_eq!(good.code, Some(0), "{good:?}");
+    let sessions = world.sessions();
+    let [run, checks, login] = &sessions[..] else { panic!("a run, the checks and the login: {}", sessions.len()) };
+    assert!(checks["prompt"].as_str().is_some_and(|prompt| prompt.contains("1. make test")), "{checks}");
+    let sandbox = |session: &Value| {
+        let box_ = &session["settings"]["sandbox"];
+        assert_eq!(box_["enabled"], true, "{box_}");
+        (box_["network"].clone(), box_["failIfUnavailable"].clone(), box_["allowUnsandboxedCommands"].clone())
+    };
+    assert_eq!((sandbox(checks), sandbox(login)), (sandbox(run), sandbox(run)), "a check has another sandbox than a run");
+
+    world.write("demo/Makefile", "test:\n\tfalse\n");
+    assert_eq!(world.pulsar(&["verify", "."]).code, Some(1), "a check that fails");
+
+    let before = world.sessions().len();
+    let ran = world.path("ran");
+    let setup =
+        format!("{CONFIG}[checks]\ntest = \"make test\"\n[environment]\nsetup = \"touch {}\"\nsetup_sandbox = false\n", ran.display());
+    world.write("demo/.skills/pulsar/config.toml", &setup);
+    let verify = ["verify", "."];
+    for refused in [world.pulsar(&verify), world.piped(&verify, "y\n"), world.at_terminal(&verify, "n\n")] {
+        assert_ne!(refused.code, Some(0), "{refused:?}");
+    }
+    assert!(!ran.exists() && world.sessions().len() == before, "settings that nobody accepted ran");
+}
+
+#[test]
+fn a_team_moves_to_a_colleague_as_data_with_a_yes() {
+    let world = world!().with_reporter();
+    let reporter = "---\nname: reporter\ncan: code\nmodel: opus\neffort: high\nmax_minutes: 5\n---\nWrite the report.\n";
+    world.write("config/demo/agents/reporter.md", reporter);
+    world.sync();
+    let file = world.path("team.json").display().to_string();
+    let saved = world.pulsar(&["team", "save", &file]);
+    assert_eq!(saved.code, Some(0), "{saved:?}");
+    let team = contract::json_file(Path::new(&file));
+    assert_eq!((&team["agents"]["reporter"]["can"], team["constellations"]["morning"].is_object()), (&json!("code"), true), "{team}");
+
+    let colleague = world!();
+    colleague.sync();
+    let there = colleague.path("team.json").display().to_string();
+    colleague.write("team.json", &team.to_string());
+    let before = files_below(&colleague.path("config"));
+    let take = ["team", "take", &there];
+    let nobody = [colleague.pulsar(&take), colleague.piped(&take, "y\n"), colleague.at_terminal(&take, "n\n")];
+    assert!(nobody.iter().all(|ran| ran.code.is_some_and(|code| code != 0)), "{nobody:?}");
+    assert_eq!(files_below(&colleague.path("config")), before, "a team came without a yes");
+
+    let changed = |at: &str, key: &str, value: Value| {
+        let mut bad = team.clone();
+        bad.pointer_mut(at).expect("a part of the team")[key] = value;
+        bad
+    };
+    let agent = team["agents"]["reporter"].clone();
+    for (what, bad) in [
+        ("an unknown part", changed("", "hooks", json!({}))),
+        ("an unknown setting", changed("/agents/reporter", "allow_read", json!("~/.ssh"))),
+        ("a command", changed("/agents/reporter", "setup", json!("touch x"))),
+        ("an unknown role", changed("/agents/reporter", "can", json!("admin"))),
+        ("a second line in a setting", changed("/agents/reporter", "model", json!("opus\ncan: plan"))),
+        ("a name that is a path", changed("/agents", "../../evil", agent)),
+        ("a method that is a path", changed("", "methods", json!({"../evil": "text"}))),
+        ("a time to start", changed("/constellations/morning", "schedule", json!("*-*-* *:*:00"))),
+    ] {
+        colleague.write("team.json", &bad.to_string());
+        let ran = colleague.at_terminal(&["team", "take", &there], "y\n");
+        assert!(ran.code.is_some_and(|code| code != 0), "{what}: {}", ran.out);
+        assert_eq!(files_below(&colleague.path("config")), before, "{what}");
+    }
+    colleague.write("team.json", &team.to_string());
+    let taken = colleague.at_terminal(&["team", "take", &there], "y\n");
+    assert_eq!(taken.code, Some(0), "{}", taken.out);
+    assert!(colleague.path("config/agents/reporter.md").is_file(), "{}", taken.out);
+    let ran = colleague.pulsar(&["run", "demo-reporter"]);
+    assert_eq!((ran.code, colleague.worked()), (Some(0), vec!["reporter".to_string()]), "{ran:?}");
+}

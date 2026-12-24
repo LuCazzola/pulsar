@@ -45,5 +45,9 @@ path = "attacks/trust.rs"
 name = "role_guard"
 path = "found/role_guard.rs"
 
+[[test]]
+name = "jobs"
+path = "attacks/jobs.rs"
+
 [lints]
 workspace = true
