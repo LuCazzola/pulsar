@@ -573,7 +573,8 @@ class Session(Fake):
         self.serve({f"{R}/issues/{n}": issue(n, OWNER) for n in (5, 7, 8)})
         move = "python3 .skills/azimuth/tools/set_state.py {} {}"
         self.passes(move.format(5, "in-progress"), move.format(5, "in-review"), move.format(7, "in-progress"))
-        self.refuses("took its 2 task(s) (max_tasks): #5, #7", move.format(8, "in-progress"))
+        self.refuses("took its 2 task(s) (max_tasks): #5, #7", move.format(8, "in-progress"), "gh api repos/acme/demo/issues/8/labels -f 'labels[]=in-progress'",
+                     "gh issue edit 8 --add-label in-progress")
         self.passes(move.format(7, "in-review"), move.format(8, "ready-for-agent"))
         self.session(max_tasks=1, can="plan")
         self.passes(move.format(5, "in-progress"), move.format(7, "in-progress"))
