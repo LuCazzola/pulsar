@@ -48,7 +48,7 @@ timezone = "Europe/Rome"
 /// What `pulsar setup` leaves when all its gates pass.
 const SET_UP: &str = r#"{"ready": "2026-12-24"}"#;
 /// The longest that one start of the program may take.
-const LIMIT: Duration = Duration::from_secs(50);
+pub(crate) const LIMIT: Duration = Duration::from_secs(50);
 /// Where the real programs are. A case never uses the PATH of the person.
 const SYSTEM: &str = "/usr/bin:/bin";
 /// Programs that act outside the case. The stand-in for `claude`, `gh`, `systemctl`, `systemd-run` and `loginctl`
@@ -87,12 +87,12 @@ pub const BOB: Person = ("bob", 2);
 
 /// A start of the program that still runs. It ends with the case.
 pub struct Running {
-    child: Child,
-    said: String,
-    out: File,
-    err: File,
+    pub(crate) child: Child,
+    pub(crate) said: String,
+    pub(crate) out: File,
+    pub(crate) err: File,
     /// What the program says on its terminal, when it has one.
-    heard: Option<JoinHandle<String>>,
+    pub(crate) heard: Option<JoinHandle<String>>,
 }
 
 /// How one start of the program ended.
@@ -373,7 +373,7 @@ impl World {
         self.start_with(args, &[], theirs.into()).end()
     }
 
-    fn start_with(&self, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
+    pub(crate) fn start_with(&self, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
         let (out, err) = (tempfile::tempfile().expect("a file"), tempfile::tempfile().expect("a file"));
         let give = |file: &File| Stdio::from(file.try_clone().expect("the same file"));
         let child = self
@@ -489,6 +489,19 @@ impl Running {
             ran.out = heard.join().expect("the terminal was read");
         }
         ran
+    }
+
+    /// Wait until `found` gives something, which this program brings about.
+    pub fn until<T>(&mut self, what: &str, found: impl Fn() -> Option<T>) -> T {
+        let end = Instant::now() + LIMIT;
+        loop {
+            let over = self.child.try_wait().expect("the program can be waited for").is_some();
+            if let Some(found) = found() {
+                return found;
+            }
+            assert!(!over && Instant::now() < end, "`pulsar {}` did not bring: {what}. It said {:?}", self.said, text_of(&self.err));
+            std::thread::sleep(Duration::from_millis(30));
+        }
     }
 }
 
