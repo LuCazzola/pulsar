@@ -30,10 +30,10 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `doctor` | #15 |
 | `review` | #14 |
 | `accept` | #14 |
-| `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. #12 has the guard that refuses it to a session |
-| `issue` | #12, as the text of strangers |
-| `issues` | #12, as the issues of strangers |
-| `pulls` | #12, as the pull requests of forks |
+| `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
+| `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person` |
+| `issues` | `trust::a_strangers_words_are_not_shown` |
+| `pulls` | `trust::a_forks_pull_request_is_not_touched` |
 | `push` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_push_goes_to_a_branch_of_this_agent_only`, `desk::a_push_changes_no_protected_file`, `desk::a_push_names_nobody_else`, `desk::a_role_that_writes_no_code_pushes_nothing`, `desk::a_push_claims_no_issue_of_a_stranger`, `desk::a_push_drops_no_commit_that_is_on_github`, `desk::nothing_goes_to_github_in_a_pause`, `locks::one_computer_wins_each_race_for_an_issue`, `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not`, `locks::a_line_that_is_cut_leaves_no_issue_taken_twice` |
 | `pull` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_pull_request_goes_into_the_target_with_its_issue_and_its_effect`, `desk::nothing_goes_to_github_in_a_pause` |
 | `verdict` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::an_approval_is_for_an_agents_work_that_passed_and_was_read`, `desk::a_decision_is_typed_by_the_reviewer`, `desk::nothing_goes_to_github_in_a_pause` |
@@ -56,8 +56,8 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `job` | #15 |
 | `job-look` | #15 |
 | `place` | #15 |
-| `session-guard` | #12. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
-| `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. The rest in #12 |
+| `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
+| `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
 
 ## The locks
 
@@ -71,9 +71,9 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | The setup sandbox | `runs::the_setup_command_runs_in_a_box`, only where this computer makes a box |
 | No settings from the repository | #14 |
 | Your own team | #14 |
-| A fixed list of tools | #12. The stand-in for the coding agent refuses a tool that `--tools` leaves out |
-| Permission rules | #12 |
-| The guard | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries one push and one protected file. The rest in #12 |
+| A fixed list of tools | `guards::a_session_has_a_fixed_list_of_tools`. The stand-in for the coding agent refuses a tool that `--tools` leaves out |
+| Permission rules | `guards::the_settings_of_a_session_hide_the_secrets_from_the_file_tools`. For `[sandbox] deny_read` it shows the hooks: Python has no rule for it |
+| The guard | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries one push and one protected file. `guards::each_role_has_acts_that_are_not_its_own`, `guards::a_protected_file_is_not_edited`, `guards::a_link_leads_to_no_protected_file`, `guards::a_session_does_not_shorten_the_list_of_protected_files`, `guards::a_disguised_command_is_read`. Known difference: `role_guard::the_role_guard_passes_broken_input` |
 | Your yes on each computer | #14 |
 | Branch protection, where GitHub has it | None: GitHub holds this lock, and no program of ours does |
 

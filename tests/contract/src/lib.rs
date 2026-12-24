@@ -6,6 +6,7 @@
 pub mod github;
 pub mod guards;
 pub mod program;
+pub mod session;
 pub mod stage;
 pub mod world;
 

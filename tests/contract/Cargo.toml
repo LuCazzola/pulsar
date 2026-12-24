@@ -31,5 +31,18 @@ path = "attacks/locks.rs"
 test = false
 doctest = false
 
+# Cargo finds the cases in `tests/` by itself. The others are named here, each like its file.
+[[test]]
+name = "guards"
+path = "attacks/guards.rs"
+
+[[test]]
+name = "trust"
+path = "attacks/trust.rs"
+
+[[test]]
+name = "role_guard"
+path = "found/role_guard.rs"
+
 [lints]
 workspace = true
