@@ -4,7 +4,7 @@
 
 The principles above come first. This file has the commands and the rules for a change. Read [docs/design.md](docs/design.md) before you change anything: it has the reasons.
 
-Pulsar is a Claude Code plugin that makes a repository advance on its own. It is one of three independent plugins, with parallax (docs) and azimuth (rules and tickets). No plugin may depend on another. Everything here is written in English.
+Pulsar is a Claude Code plugin that makes a repository advance on its own. It works alone. Its two neighbours, parallax (docs) and azimuth (rules and tickets), are in `LuCazzola/skills`. No plugin may depend on another. Everything here is written in English.
 
 ## Layout
 
@@ -126,4 +126,10 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - Update the model's full id in the agent files when a newer Opus ships.
 - Text a person reads follows `templates/pulsar/WRITING.md`.
 
-**The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
+**A release**
+
+- The version is in four files: `.claude-plugin/plugin.json`, `bin/pulsar`, `pulsar_core/__init__.py` and `templates/pulsar/config.toml`. `CHANGELOG.md` gets its entry.
+- After the merge: the tag `v<version>`, and a GitHub release with `pulsar.tgz` (`git archive`, one top folder) and `pulsar.tgz.sha256`.
+- Then name the tag and its commit in `.claude-plugin/marketplace.json` of `LuCazzola/skills`. Before that, no computer gets the version.
+
+**The public site** is alone on the branch `gh-pages` of `LuCazzola/skills`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.

@@ -26,7 +26,7 @@ it.
 One command, in the folder of the repo:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LuCazzola/skills/main/skills/engineering/pulsar/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh | sh
 ```
 
 You need a GitHub account and a Claude plan: no server, no hosting. A private repo on GitHub's free

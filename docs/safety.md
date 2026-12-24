@@ -107,7 +107,7 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - `install.sh` takes the newest release tag. When the release has a digest file, it checks the files against it.
 - The plan of `pulsar setup` shows the SHA-256 of the runner that it installs. Your yes is for that runner only.
 - The runner comes from the marketplace `lucazzola`, and only when your coding agent took that from GitHub's `LuCazzola/skills` or from a folder of this computer. Who can write the coding agent's own files can get past this.
-- An update of the plugin itself comes through your coding agent, from the repository of the plugin. Who can write there can change what runs on your computer. The digest file is in the same place as the release, so it does not stop such a person.
+- An update of the plugin itself comes through your coding agent. The marketplace names one commit of `LuCazzola/pulsar`, so a change there reaches nobody until the marketplace names it. Who can write to `LuCazzola/skills` can change what runs on your computer. The digest file is in the same place as the release, so it does not stop such a person.
 
 ## What this does not cover
 

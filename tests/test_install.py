@@ -350,7 +350,7 @@ class Terminal(S.SetupCase):
     def test_it_comes_from_the_archive_of_github(self):
         top = self.tmp / "archive.tgz"
         with tarfile.open(top, "w:gz") as tar:
-            tar.add(ROOT, "skills-main/skills/engineering/pulsar", filter=lambda m: None if "__pycache__" in m.name else m)
+            tar.add(ROOT, "pulsar-main", filter=lambda m: None if "__pycache__" in m.name else m)
         done = self.sh(f"file://{top}")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue((self.home / "state/bin/pulsar").exists())
@@ -365,8 +365,8 @@ class Terminal(S.SetupCase):
         def archive(path, name):
             path.parent.mkdir(parents=True, exist_ok=True)
             with tarfile.open(path, "w:gz") as tar:
-                tar.add(ROOT, "x/skills/engineering/pulsar", filter=lambda m: None if "__pycache__" in m.name or "/tests" in m.name else m)
-                mark = tarfile.TarInfo("x/skills/engineering/pulsar/web/came-from")
+                tar.add(ROOT, "x", filter=lambda m: None if "__pycache__" in m.name or "/tests" in m.name else m)
+                mark = tarfile.TarInfo("x/web/came-from")
                 mark.size = len(name)
                 tar.addfile(mark, io.BytesIO(name.encode()))
         for ref in ("heads/main", *(f"tags/{tag}" for tag in tags)):
@@ -387,18 +387,18 @@ class Terminal(S.SetupCase):
         return (mark.resolve().parents[1] / "web/came-from").read_text() if mark.exists() else ""
 
     def test_the_installer_takes_the_newest_release_and_main_without_one(self):
-        tags = "pulsar-v0.3.2", "pulsar-v0.3.17", "pulsar-v0.3.9"
-        site, _ = self.site(*tags, "azimuth-v9.0.0", "pulsar-v9-evil")
+        tags = "v0.3.2", "v0.3.17", "v0.3.9"
+        site, _ = self.site(*tags, "azimuth-v9.0.0", "v9-evil")
         done = self.sh("", **self.web)
-        self.assertEqual((done.returncode, self.came_from()), (0, "tags/pulsar-v0.3.17"), done.stderr)
+        self.assertEqual((done.returncode, self.came_from()), (0, "tags/v0.3.17"), done.stderr)
         self.assertIn("has no digest file", done.stderr)
         self.git("tag", "-d", *tags, cwd=site)
         self.git("update-server-info", cwd=site)
         self.assertEqual((self.sh("", **self.web).returncode, self.came_from()), (0, "heads/main"))
 
     def test_a_release_with_a_digest_is_checked(self):
-        site, archive = self.site("pulsar-v0.3.17")
-        file = site / "releases/download/pulsar-v0.3.17/pulsar.tgz"
+        site, archive = self.site("v0.3.17")
+        file = site / "releases/download/v0.3.17/pulsar.tgz"
         archive(file, "the release")
         digest = file.with_name("pulsar.tgz.sha256")
         for wrong in ("0" * 64 + "  pulsar.tgz\n", "", "<html>"):
@@ -410,7 +410,7 @@ class Terminal(S.SetupCase):
         self.assertEqual((self.sh("", **self.web).returncode, self.came_from()), (0, "the release"))
 
     def test_no_list_of_releases_is_no_reason_to_take_something_else(self):
-        self.site("pulsar-v0.3.17")
+        self.site("v0.3.17")
         done = self.sh("", **{**self.web, "PULSAR_SITE": self.web["PULSAR_SITE"] + "-gone"})
         self.assertEqual((done.returncode, self.came_from()), (1, ""))
         self.assertIn("did not give the list of releases", done.stderr)
