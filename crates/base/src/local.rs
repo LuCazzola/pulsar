@@ -10,7 +10,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::text::{json, pattern, slug};
-use crate::{Computer, Fault, Result, Table, claude_code, fail, files, names, tables};
+use crate::{Computer, Fault, Result, Table, claude_code, fail, files, tables};
 
 /// `[agents.<name>]` holds everywhere. `[constellations.<name>.agents.<name>]` holds in that constellation only, and wins.
 pub const AGENT_KEYS: [&str; 7] = ["harness", "model", "effort", "method", "max_minutes", "max_tasks", "max_tries"];
@@ -82,19 +82,7 @@ pub fn read(computer: &Computer, repo: &str) -> Result<Local> {
     for (name, table) in &out.agents {
         check(&format!("agents.{name}"), &AGENT_KEYS, table)?;
     }
-    let mut constellations = named("constellations", given.get("constellations"))?;
-    // The old name of a constellation that has only the new one here. The new name wins, and then the first in the file.
-    for name in tables::written_order(&text, "constellations").iter().map(|name| slug(name)) {
-        let Some(new) = names::new_of(&name) else { continue };
-        let file = format!("constellations/{name}.toml");
-        let has_file = [&computer.config, &own_folder(computer, repo)].iter().any(|folder| folder.join(&file).is_file());
-        if has_file || constellations.get(&name).is_none_or(|old| old.contains_key("order")) {
-            continue;
-        }
-        let mut both = constellations.remove(&name).unwrap_or_default();
-        both.extend(constellations.remove(new).unwrap_or_default());
-        constellations.insert(new.to_string(), both);
-    }
+    let constellations = named("constellations", given.get("constellations"))?;
     for (name, mut table) in constellations {
         let agents = named(&format!("constellations.{name}.agents"), table.remove("agents").as_ref())?;
         check(&format!("constellations.{name}"), &[&CONSTELLATION_KEYS[..], &MADE_KEYS].concat(), &table)?;
