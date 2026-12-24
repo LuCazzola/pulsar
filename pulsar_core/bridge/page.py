@@ -455,7 +455,7 @@ def cmd_page(args):
     url = url_of(repo)
     step(bool(full_of(url)), f"{repo} runs with pulsar here", "" if url else "run `pulsar setup` in the repository first")
     try:
-        full = connect(args, repo, url, now)
+        full, used = connect(args, repo, url, now)
         if args.address is None:
             own_site(args, repositories.base_clone(repo, url))
     except (*FAULTS[:-1], github_app.AppError) as error:
@@ -467,7 +467,7 @@ def cmd_page(args):
         print("Sign your phone in: run `pulsar page` in a terminal.")
         return
     try:
-        ends = signin.sign_in(full, address, page_setup().get("sign_in_ends", ""))
+        ends = signin.sign_in(full, address, page_setup().get("sign_in_ends", ""), used)
     except BoxError as error:
         step(False, "the sign-in", common.first_line(error))
     write_setup({**page_setup(), "sign_in_ends": ends})
@@ -488,7 +488,7 @@ def name_it(wanted, box, files):
 
 
 def connect(args, repo, url, now):
-    """The state repository, and this computer's loop. Returns the name of the state repository."""
+    """The state repository, and this computer's loop. Returns its name, and whether the page showed something before."""
     status, _, me = ask_github("user")
     step(status == 200 and bool(me), "the `gh` login of this computer", (me or {}).get("login") or "run `gh auth login`")
     full = f"{me['login']}/{STATE_REPO}"
@@ -515,7 +515,8 @@ def connect(args, repo, url, now):
     reach = agents_reach(repo, url, full)
     step(not reach, "no agent session reaches it", "" if not reach else f"the token of {', '.join(reach)} can read it, and it must open "
          "the project's repository alone: `pulsar app` checks the app")
-    step(True, "the name of this computer on the page", name_it(args.name, box, box.files(box.fetch())))
+    before = box.files(box.fetch())
+    step(True, "the name of this computer on the page", name_it(args.name, box, before))
     repos = sorted({*(now.get("repos", []) if now.get("state_repo", full) == full else []), repo})
     write_setup({**now, "state_repo": full, "repos": repos})
     held = common.lock_of("page.lock", wait=True)
@@ -526,7 +527,7 @@ def connect(args, repo, url, now):
     step(repo in Look(box).memory.get("marks", {}), "the state is written", f"{place_of(url)}/state.json")
     connectors.timer().install(TIMER, [common.INSTALLED, "page-look"], {"PATH": routines.unit_path()}, "*-*-* *:*:00", exact=True, hours=LOOK_HOURS)
     step(True, "this computer looks for requests each minute")
-    return full
+    return full, any(path.endswith("/state.json") for path in before)
 
 
 def own_site(args, here):
