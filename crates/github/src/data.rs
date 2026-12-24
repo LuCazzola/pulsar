@@ -1,6 +1,7 @@
 //! What GitHub answers, as far as pulsar reads it. A key that a decision needs has no usual value: without it the answer is
-//! a fault.
+//! a fault. An account without a login is nobody, and nobody is trusted.
 use base::{Fault, Result};
+use guard::trust::Account;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -8,15 +9,6 @@ use serde_json::Value;
 /// The answer in the form that the program needs. The fault does not show it: it can hold a stranger's words.
 pub fn read<T: DeserializeOwned>(answer: Value, path: &str) -> Result<T> {
     serde_json::from_value(answer).map_err(|_| Fault::new(format!("GitHub's answer to {path} has a form that pulsar does not know")))
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct User {
-    pub login: String,
-    pub id: Option<u64>,
-    /// `User`, `Bot` or `Organization`.
-    #[serde(rename = "type", default)]
-    pub kind: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -44,11 +36,11 @@ pub struct Issue {
     pub node_id: String,
     pub title: String,
     pub body: Option<String>,
-    pub user: Option<User>,
+    pub user: Option<Account>,
     pub state: String,
     pub labels: Vec<Label>,
     #[serde(default)]
-    pub assignees: Vec<User>,
+    pub assignees: Vec<Account>,
     pub milestone: Option<Milestone>,
     pub pull_request: Option<Value>,
 }
@@ -68,7 +60,7 @@ impl Issue {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Comment {
     pub node_id: String,
-    pub user: Option<User>,
+    pub user: Option<Account>,
     pub body: Option<String>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -109,7 +101,7 @@ pub struct Pull {
     pub number: u64,
     pub node_id: String,
     pub title: String,
-    pub user: Option<User>,
+    pub user: Option<Account>,
     pub head: Side,
     pub base: Side,
     #[serde(default)]
@@ -122,7 +114,7 @@ pub struct Pull {
 pub struct Status {
     pub state: String,
     pub context: String,
-    pub creator: Option<User>,
+    pub creator: Option<Account>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -142,7 +134,7 @@ pub struct Run {
     pub head_branch: Option<String>,
     pub head_sha: String,
     pub created_at: String,
-    pub actor: Option<User>,
+    pub actor: Option<Account>,
     pub repository: Repository,
     pub head_repository: Option<Repository>,
 }

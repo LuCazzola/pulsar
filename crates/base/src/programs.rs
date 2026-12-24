@@ -50,7 +50,7 @@ pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
     answer_to(command, "", seconds)
 }
 
-/// The same with `input` on its standard input.
+/// The same with an input.
 pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
@@ -60,16 +60,16 @@ pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Sai
         Ok(child) => child,
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
     };
+    if let Some(mut to) = child.stdin.take() {
+        let input = input.to_string();
+        std::thread::spawn(move || to.write_all(input.as_bytes())); // a program that ends early reads no more of it, and says why
+    }
     fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             let _ = from.map(|mut from| from.read_to_end(&mut bytes)); // what came before a fault is kept
             bytes
         })
-    }
-    if let Some(mut to) = child.stdin.take() {
-        let text = input.to_owned(); // a pipe holds little, so a long text needs a thread of its own
-        std::thread::spawn(move || to.write_all(text.as_bytes())); // a program that does not read it says why at its end
     }
     let (out, err) = (reader(child.stdout.take()), reader(child.stderr.take()));
     let status = match seconds {

@@ -21,8 +21,8 @@ pub fn unblock(computer: &Computer, gh: &Gh, policy: &Policy) -> Result<()> {
     issues.retain(|issue| {
         issue.pull_request.is_none() && policy.trusts(issue.user.as_ref()) && issue.labels.iter().any(|label| blocked.contains(&label.name))
     });
-    let writers = Writers::of_issues(gh, &issues)?;
-    for issue in issues.iter().filter(|issue| writers.stranger(issue.number, policy).is_none()) {
+    let writers = Writers::of_issues(gh, policy, &issues)?;
+    for issue in issues.iter().filter(|issue| writers.stranger(issue.number).is_none()) {
         let comments = comments_of(gh, issue.number)?;
         let last = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref())).find_map(|one| blockers(one.text()));
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.

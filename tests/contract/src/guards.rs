@@ -21,16 +21,28 @@ pub struct Program {
     pub guards: &'static [Guard],
 }
 
-const PROGRAMS: &[Program] = &[Program {
-    name: "Python",
-    begins: b"#!/usr/bin/env python3",
-    guard: "templates/pulsar/hooks/guard.py",
-    guards: &[
-        Guard { name: "role", sees: "Edit", command: &["python3", "-I", "{guard}"] },
-        Guard { name: "login", sees: "Read", command: &["python3", "-I", "{bin}", "login-guard", "{work}"] },
-        Guard { name: "session", sees: "Agent", command: &["python3", "-I", "{bin}", "session-guard", "{work}"] },
-    ],
-}];
+const PROGRAMS: &[Program] = &[
+    Program {
+        name: "Python",
+        begins: b"#!/usr/bin/env python3",
+        guard: "templates/pulsar/hooks/guard.py",
+        guards: &[
+            Guard { name: "role", sees: "Edit", command: &["python3", "-I", "{guard}"] },
+            Guard { name: "login", sees: "Read", command: &["python3", "-I", "{bin}", "login-guard", "{work}"] },
+            Guard { name: "session", sees: "Agent", command: &["python3", "-I", "{bin}", "session-guard", "{work}"] },
+        ],
+    },
+    Program {
+        name: "Rust",
+        begins: b"\x7fELF",
+        guard: "", // it has the role guard in itself
+        guards: &[
+            Guard { name: "role", sees: "Edit", command: &["{bin}", "role-guard", "{work}"] },
+            Guard { name: "login", sees: "Read", command: &["{bin}", "login-guard", "{work}"] },
+            Guard { name: "session", sees: "Agent", command: &["{bin}", "session-guard", "{work}"] },
+        ],
+    },
+];
 
 /// The row of the program `bin`.
 pub fn of(bin: &Path) -> &'static Program {

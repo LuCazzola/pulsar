@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use base::programs::{command, end_of};
 use base::text::{last_line, pattern, plain_text};
 use base::{Fault, Result, fail, files};
+use guard::writing::{WORDS_MOST, faults};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ use crate::labels::Labels;
 use crate::records::signed;
 use crate::session::SCRATCH;
 use crate::writers::comments_of;
-use crate::writing::{self, WORDS_MOST, is_one_line};
+use crate::writing::{self, is_one_line};
 use crate::{Gh, Policy, Session};
 
 const TITLE_CHARS: usize = 160;
@@ -74,9 +75,9 @@ impl Draft {
     fn check(self) -> Result<Question> {
         static MARKUP: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([-*+] |#|>|\||```|\d+[.)] )"));
         static EMPTY: LazyLock<Regex> = LazyLock::new(|| pattern(r"\n\s*\n"));
-        let mut faults = Vec::new();
+        let mut found = Vec::new();
         for (text, effects) in self.options.iter().filter(|(_, effects)| effects.len() > 1) {
-            faults.push(format!("\"{text}\" takes one text, what follows from it, and not {}. Put each text in quotes", effects.len()));
+            found.push(format!("\"{text}\" takes one text, what follows from it, and not {}. Put each text in quotes", effects.len()));
         }
         let parts: Vec<&str> = EMPTY.split(self.context.trim()).filter(|part| !part.trim().is_empty()).collect();
         let options = self
@@ -91,13 +92,13 @@ impl Draft {
             best: self.best.map(|best| best.wrapping_sub(1)), // 0 becomes a number that no answer has
             media: None,
         };
-        faults.extend(question.faults());
+        found.extend(question.faults());
         if parts.iter().flat_map(|part| part.lines()).any(|line| MARKUP.is_match(line)) {
-            faults.push("the context is paragraphs of plain text: no list, no heading, no table, no code block".into());
+            found.push("the context is paragraphs of plain text: no list, no heading, no table, no code block".into());
         }
-        faults.extend(writing::faults(&self.context));
-        if !faults.is_empty() {
-            let all: String = faults.iter().map(|fault| format!("\n- {fault}")).collect();
+        found.extend(faults(&self.context));
+        if !found.is_empty() {
+            let all: String = found.iter().map(|fault| format!("\n- {fault}")).collect();
             return fail(format!("nothing was asked. A person must be able to answer from the page alone, with one tap:{all}"));
         }
         let words = question.options.iter().flat_map(|option| [&option.text, &option.effect]).chain(&question.context);
@@ -224,7 +225,7 @@ pub fn ask(gh: &Gh, session: &Session, policy: impl FnOnce() -> Result<Policy>, 
     question.media = shown(&session.work(), number);
     if open_question(&comments_of(gh, number).map_err(not_asked)?, &policy).as_ref() != Some(&question) {
         // The runner posts nothing here: only an issue gets a question, and a session may write there.
-        let text = signed(session, &question.text(&policy.owner.login))?;
+        let text = signed(session, &question.text(&policy.trust.owner().login))?;
         gh.post(&format!("{path}/comments"), &json!({"body": text})).map_err(not_asked)?;
     }
     to_human(gh, Path::new("."), number).map_err(|fault| {

@@ -1,36 +1,22 @@
-//! Who is trusted, and whose a pull request is, from GitHub's own author data and never from a text. Whoever cannot be
-//! determined is not trusted.
-//!
-//! This is the least that the commands need. The crate of the guards decides it for all, once it is there (#34).
+//! Who is trusted here: the policy of this command. `guard` decides by it, for this crate as for the guards. Here is whose
+//! each pull request is, as far as the lists show it.
 use std::path::Path;
-use std::sync::LazyLock;
 
 use base::repository::{Clone as Cached, collection};
-use base::text::pattern;
-use base::{Computer, Result, consent, tables};
-use regex::Regex;
+use base::{Computer, Result, consent, fail, tables};
+use guard::trust::{self as guards, Account, Standing, is_work};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::data::{Comment, Pull, User};
+use crate::data::{Comment, Pull};
 use crate::{Gh, Session};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standing {
-    Owner,
-    /// A person whom `[trust]` names.
-    Person,
-    /// The agents' app. It is trusted with work, and never answers for a person.
-    Agents,
-}
-
-impl Standing {
-    pub fn word(self) -> &'static str {
-        match self {
-            Standing::Owner => "owner",
-            Standing::Person => "person",
-            Standing::Agents => "agents",
-        }
+/// How a list names it.
+pub fn word(standing: Standing) -> &'static str {
+    match standing {
+        Standing::Owner => "owner",
+        Standing::Person => "person",
+        Standing::Agents => "agents",
     }
 }
 
@@ -47,17 +33,19 @@ struct Named {
     scope: String,
 }
 
+#[derive(Default)]
 pub struct Policy {
-    /// The owner of the repository, as GitHub says it.
-    pub owner: User,
-    named: Named,
+    /// The part that decides who is trusted.
+    pub trust: guards::Policy,
+    /// The reviewer decides the pull requests of people too.
+    reviews_all: bool,
 }
 
 impl Policy {
     /// The one of this command: the session's, which the runner wrote, else that of the settings that this computer accepted.
     pub fn here(computer: &Computer, gh: &Gh, session: Option<&Session>) -> Result<Policy> {
         match session {
-            Some(session) => Policy::of(gh, session.read()?),
+            Some(session) => Policy::of(gh, &session.read()?),
             None => Policy::accepted(computer, gh, &Cached::of_checkout(computer, Path::new("."))?),
         }
     }
@@ -77,74 +65,57 @@ impl Policy {
             me: gh.me().ok().and_then(|me| me.id).unwrap_or(0),
             scope: tables::text(tables::table(&config, "review"), "scope").into(),
         };
-        Policy::of(gh, named)
+        Policy::of(gh, &named)
     }
 
-    fn of(gh: &Gh, mut named: Named) -> Result<Policy> {
+    fn of(gh: &Gh, named: &Named) -> Result<Policy> {
         #[derive(Deserialize)]
         struct Owned {
-            owner: User,
+            owner: Account,
         }
-        static ENTRY: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9-]+(:[1-9][0-9]{0,18})?$"));
-        for list in [&mut named.people, &mut named.control] {
-            list.retain(|entry| ENTRY.is_match(entry));
+        let owner = gh.get::<Owned>("")?.owner;
+        if owner.login.is_empty() {
+            return fail("GitHub did not say who owns the repository");
         }
-        Ok(Policy { owner: gh.get::<Owned>("")?.owner, named })
+        Ok(Policy::by(named, owner))
     }
 
-    /// What this account is here, None for everybody else. An organization writes nothing itself.
-    pub fn standing(&self, user: Option<&User>) -> Option<Standing> {
-        let user = user.filter(|user| !user.login.is_empty())?;
-        if user.kind == "Bot" {
-            let ours = !self.named.app.is_empty() && user.login.eq_ignore_ascii_case(&self.named.app);
-            return ours.then_some(Standing::Agents);
-        }
-        if user.kind != "User" {
-            return None;
-        }
-        if self.owner.kind == "User" && user.id.is_some() && user.id == self.owner.id {
-            return Some(Standing::Owner);
-        }
-        // A login can go to somebody else, and an id cannot: an entry with an id holds for that account alone.
-        let is = |entry: &String| match entry.split_once(':') {
-            None => user.login.eq_ignore_ascii_case(entry),
-            Some((login, id)) => user.login.eq_ignore_ascii_case(login) && user.id.is_some_and(|its| its.to_string() == id),
-        };
-        self.named.people.iter().chain(&self.named.control).any(is).then_some(Standing::Person)
+    fn by(named: &Named, owner: Account) -> Policy {
+        let people = named.people.iter().chain(&named.control).map(String::as_str);
+        Policy { trust: guards::Policy::new(owner, &named.app, people, Some(named.me)), reviews_all: named.scope == "all" }
+    }
+
+    /// What this account is here, None for everybody else.
+    pub fn standing(&self, user: Option<&Account>) -> Option<Standing> {
+        self.trust.standing(user?)
     }
 
     /// Whether an issue of this account is work for the agents.
-    pub fn trusts(&self, user: Option<&User>) -> bool {
+    pub fn trusts(&self, user: Option<&Account>) -> bool {
         self.standing(user).is_some()
     }
 
     /// Whether a comment of this account answers a question of the agents.
-    pub fn may_answer(&self, user: Option<&User>) -> bool {
+    pub fn may_answer(&self, user: Option<&Account>) -> bool {
         matches!(self.standing(user), Some(Standing::Owner | Standing::Person))
     }
 
-    /// Whether the agents wrote this comment. One from before the app has the owner's login, and so has one of azimuth's
-    /// scripts that the owner ran: there its first line tells.
+    /// Whether the agents wrote this comment.
     pub fn is_record(&self, comment: &Comment) -> bool {
-        static LINE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(\*\*[\w .-]+\*\* · |\*\*Verified:\*\*|Blocked by #\d)"));
-        match self.standing(comment.user.as_ref()) {
-            Some(Standing::Agents) => true,
-            Some(Standing::Owner) => LINE.is_match(comment.text()),
-            _ => false,
-        }
+        comment.user.as_ref().is_some_and(|user| self.trust.is_record(user, comment.text()))
     }
 
     pub fn whose(&self, pull: &Pull) -> Whose {
         let [here, there] = [&pull.base, &pull.head].map(|side| side.repo.as_ref().map(|repo| repo.id));
-        if here.is_none() || here != there {
-            return Whose::Fork;
+        let nobody = Account::default();
+        let author = pull.user.as_ref().unwrap_or(&nobody);
+        if let Some(why) = self.trust.strange_between(here, there, author) {
+            return Whose::Strangers(why);
         }
-        let user = pull.user.as_ref();
-        let (standing, mine) = (self.standing(user), self.named.me != 0 && user.and_then(|user| user.id) == Some(self.named.me));
+        let standing = self.trust.standing(author);
         match standing {
-            None if !mine => Whose::Stranger,
-            _ if collection(&pull.head.branch) && (mine || standing == Some(Standing::Owner)) => Whose::Collection,
-            Some(Standing::Agents) if is_work_branch(&pull.head.branch) => Whose::Agent,
+            _ if collection(&pull.head.branch) && (self.trust.is_me(author) || standing == Some(Standing::Owner)) => Whose::Collection,
+            Some(Standing::Agents) if is_work(&pull.head.branch) => Whose::Agent,
             Some(Standing::Agents) => Whose::Stray,
             _ => Whose::Person,
         }
@@ -152,13 +123,8 @@ impl Policy {
 
     /// Whether the reviewer decides this pull request.
     pub fn is_reviewed(&self, whose: Whose) -> bool {
-        whose == Whose::Agent || whose == Whose::Person && self.named.scope == "all"
+        whose == Whose::Agent || whose == Whose::Person && self.reviews_all
     }
-}
-
-/// An agent's own branch: `agents/pulsar/<agent>/<name>`, or one that a coding agent names by itself.
-fn is_work_branch(name: &str) -> bool {
-    name.starts_with(base::claude_code::BRANCHES) || name.strip_prefix("agents/pulsar/").is_some_and(|rest| rest.contains('/'))
 }
 
 /// Whose a pull request is.
@@ -171,20 +137,14 @@ pub enum Whose {
     Person,
     /// The app's, on a branch where no agent works.
     Stray,
-    /// Its branch lies in another repository, whatever its name, or cannot be read.
-    Fork,
-    /// Somebody who is not trusted opened it, between two branches that were there.
-    Stranger,
+    /// Nobody's here, and why: nothing of pulsar takes it.
+    Strangers(&'static str),
 }
 
 impl Whose {
     /// Why nothing of pulsar takes it, None for all others.
     pub fn strange(self) -> Option<&'static str> {
-        match self {
-            Whose::Fork => Some("comes from a fork or another repository, whatever its branch is called"),
-            Whose::Stranger => Some("was opened by somebody who is not trusted here"),
-            _ => None,
-        }
+        if let Whose::Strangers(why) = self { Some(why) } else { None }
     }
 }
 
@@ -192,8 +152,8 @@ impl Whose {
 #[cfg(test)]
 pub(crate) fn sample() -> Policy {
     let named = serde_json::json!({"people": ["ann", "bob:2"], "control": ["Cay"], "app": "pulsar-x[bot]", "me": 5});
-    let owner = User { login: "own".into(), id: Some(1), kind: "User".into() };
-    Policy { owner, named: crate::data::read(named, "a test").expect("a policy") }
+    let owner = Account { login: "own".into(), id: Some(1), kind: "User".into() };
+    Policy::by(&crate::data::read(named, "a test").expect("the names"), owner)
 }
 
 #[cfg(test)]
@@ -203,33 +163,22 @@ mod tests {
     use super::*;
     use crate::data;
 
-    fn user(login: &str, id: u64, kind: &str) -> User {
-        User { login: login.into(), id: Some(id), kind: kind.into() }
-    }
-
     #[test]
-    fn an_account_is_known_by_its_number_and_its_kind() {
-        let mut policy = sample();
-        let table = [
-            (user("renamed", 1, "User"), Some(Standing::Owner)),
-            (user("own", 9, "User"), None),
-            (user("Ann", 9, "User"), Some(Standing::Person)),
-            (user("ann", 9, "Bot"), None),
-            (user("bob", 2, "User"), Some(Standing::Person)),
-            (user("bob", 3, "User"), None),
-            (user("cay", 4, "User"), Some(Standing::Person)),
-            (user("pulsar-x[bot]", 7, "Bot"), Some(Standing::Agents)),
-            (user("pulsar-x[bot]", 7, "User"), None),
-            (user("own", 1, "Organization"), None),
-            (user("own", 1, ""), None),
-        ];
-        for (who, standing) in table {
-            assert_eq!(policy.standing(Some(&who)), standing, "{who:?}");
+    fn the_names_of_both_lists_count_and_only_a_person_answers() {
+        let policy = sample();
+        let user = |login: &str, id: u64, kind: &str| Account { login: login.into(), id: Some(id), kind: kind.into() };
+        for (who, answers) in [
+            (user("own", 1, "User"), true),
+            (user("Ann", 9, "User"), true),
+            (user("bob", 2, "User"), true),
+            (user("cay", 4, "User"), true),
+            (user("pulsar-x[bot]", 7, "Bot"), false),
+        ] {
+            assert_eq!((policy.trusts(Some(&who)), policy.may_answer(Some(&who))), (true, answers), "{who:?}");
         }
-        assert_eq!(policy.standing(None), None);
-        assert!(!policy.may_answer(Some(&user("pulsar-x[bot]", 7, "Bot"))));
-        policy.owner.kind = "Organization".into();
-        assert_eq!(policy.standing(Some(&user("own", 1, "User"))), None);
+        for who in [Some(user("bob", 3, "User")), Some(user("eve", 3, "User")), Some(Account::default()), None] {
+            assert!(!policy.trusts(who.as_ref()) && !policy.may_answer(who.as_ref()), "{who:?}");
+        }
     }
 
     #[test]
@@ -243,11 +192,14 @@ mod tests {
         let (app, owner, eve, me) = (("pulsar-x[bot]", 7, "Bot"), ("own", 1, "User"), ("eve", 3, "User"), ("me", 5, "User"));
         let (work, here) = ("agents/pulsar/builder/issue-1", || json!({"id": 10}));
         assert_eq!(whose(app, work, here()), Whose::Agent);
-        assert_eq!(whose(app, work, json!({"id": 11})), Whose::Fork);
-        assert_eq!(whose(app, work, Value::Null), Whose::Fork);
+        let strange = |whose: Whose| whose.strange().unwrap_or("");
+        assert!(
+            strange(whose(app, work, json!({"id": 11}))).contains("a fork") && strange(whose(app, work, Value::Null)).contains("a fork")
+        );
         assert_eq!(whose(app, "agents/pulsar/main", here()), Whose::Stray);
-        assert_eq!(whose(eve, work, here()), Whose::Stranger);
-        assert_eq!(whose(eve, "agents/pulsar/main", here()), Whose::Stranger);
+        for branch in [work, "agents/pulsar/main"] {
+            assert!(strange(whose(eve, branch, here())).contains("not trusted"), "{branch}");
+        }
         assert_eq!(whose(me, "agents/pulsar/main", here()), Whose::Collection);
         assert_eq!(whose(owner, "agents/pulsar/main", here()), Whose::Collection);
         assert_eq!(whose(owner, "topic", here()), Whose::Person);

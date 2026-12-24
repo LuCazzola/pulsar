@@ -3,9 +3,9 @@ use std::sync::LazyLock;
 
 use base::text::pattern;
 use base::{Result, fail};
+use guard::notebook::Entry;
 use regex::Regex;
 
-use crate::notebook::Entry;
 use crate::{Gh, Session, writing};
 
 #[derive(Default)]

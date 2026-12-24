@@ -3,10 +3,11 @@ use std::path::PathBuf;
 
 use base::programs::{ASK, answer_to, command};
 use base::{Fault, Result, fail, github};
+use guard::trust::Account;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::data::{self, User};
+use crate::data;
 
 /// `gh` puts the repository of its folder here.
 const REPOSITORY: &str = "repos/{owner}/{repo}";
@@ -37,7 +38,7 @@ impl Gh {
     }
 
     /// The account that this login is.
-    pub fn me(&self) -> Result<User> {
+    pub fn me(&self) -> Result<Account> {
         data::read(github::ask(&self.folder, "user")?, "/user")
     }
 
@@ -55,9 +56,13 @@ impl Gh {
 
     /// What GraphQL says of the things with these ids. One that it does not know is left out.
     pub fn nodes<T: DeserializeOwned>(&self, query: &str, ids: &[&str]) -> Result<Vec<T>> {
-        let mut answer = self.send("POST", "graphql", &json!({"query": query, "variables": {"ids": ids}}))?;
+        let mut answer = self.about_nodes(query, ids)?;
         let nodes = answer.pointer_mut("/data/nodes").map(Value::take).unwrap_or_default();
         Ok(data::read::<Vec<Option<T>>>(nodes, "graphql")?.into_iter().flatten().collect())
+    }
+
+    fn about_nodes(&self, query: &str, ids: &[&str]) -> Result<Value> {
+        self.send("POST", "graphql", &json!({"query": query, "variables": {"ids": ids}}))
     }
 
     fn send(&self, method: &str, path: &str, body: &Value) -> Result<Value> {
@@ -70,6 +75,17 @@ impl Gh {
             return Ok(Value::Null);
         }
         serde_json::from_slice(&said.out).map_err(|_| Fault::new(format!("GitHub's answer to {method} {path} is no JSON")))
+    }
+}
+
+/// What `guard` asks, to say who wrote something.
+impl guard::GitHub for Gh {
+    fn get(&self, path: &str) -> Result<Value, String> {
+        github::ask(&self.folder, path).map_err(|fault| fault.to_string())
+    }
+
+    fn about(&self, query: &str, ids: &[&str]) -> Result<Value, String> {
+        self.about_nodes(query, ids).map_err(|fault| fault.to_string())
     }
 }
 

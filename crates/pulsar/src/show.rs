@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{json, plain_line};
-use base::trust::Policy;
-use base::{Computer, Result, Table, github, local, pause, runs, set, tables, trouble};
+use base::{Computer, Result, Table, local, pause, runs, set, tables, trouble};
+use github::{Gh, Policy};
 use serde_json::Value;
 
 fn or<'a>(text: &'a str, otherwise: &'a str) -> &'a str {
@@ -125,10 +125,10 @@ const SHARED: [&str; 4] = [".skills/pulsar/config.toml", ".skills/pulsar/RULES.m
 /// The open pull requests of trusted people that change a setting: what each changes against its own start, where the default
 /// branch differs still.
 fn waiting(computer: &Computer, clone: &Clone) -> Result<Vec<String>> {
-    let pulls = github::all(&clone.folder, "repos/{owner}/{repo}/pulls?state=open")?;
-    let policy = Policy::of(computer, clone).unwrap_or_default(); // without GitHub's answer nobody is trusted
+    let pulls = base::github::all(&clone.folder, "repos/{owner}/{repo}/pulls?state=open")?;
+    let policy = Policy::accepted(computer, &Gh::at(&clone.folder), clone).unwrap_or_default(); // without GitHub's answer nobody is trusted
     let mut out = Vec::new();
-    for pull in pulls.iter().filter(|pull| !policy.is_strangers(pull)) {
+    for pull in pulls.iter().filter(|pull| policy.trust.strange(pull).is_none()) {
         let head = pull["head"]["sha"].as_str().unwrap_or("");
         if head.is_empty() || head.starts_with('-') {
             continue; // an option for git is no commit

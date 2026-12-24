@@ -76,13 +76,18 @@ What its commands leave out, until the crate that they need is there:
 - `set <agent>.harness` does not ask whether the coding agent is ready.
 - `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
 - `ask` hands on what `show` made without another check of it. The runner checks it.
+- `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
 
 What they do in another way than Python, on purpose:
 
 - `waiting` ends with the reason where GitHub gives no answer. It shows no title of a stranger, and no stranger's pull request as one that waits for the reviewer.
-- `record`, `ask` and `notebook` also refuse an `@name` right behind a code span, as in ``x`y`@name``. Python passes it.
+- `record`, `ask`, `notebook` and `session-guard` also refuse an `@name` right behind a code span, as in ``x`y`@name``. Python passes it.
 - `notebook --answer` needs `--text`.
+
+The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
+
+Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
 

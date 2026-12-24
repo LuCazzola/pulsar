@@ -1,23 +1,24 @@
 //! What a session reads from GitHub, without a stranger's words: an issue, the lists, and the runs of the CI.
 use base::text::plain_line;
 use base::{Result, fail};
+use guard::trust::{Account, Standing};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::blocks;
-use crate::data::{Comment, Issue, Pull, Run, User};
+use crate::data::{Comment, Issue, Pull, Run};
 use crate::gh::quoted;
 use crate::milestones::{is_bucket, rank_of};
 use crate::reviews::review_of;
-use crate::trust::{Standing, Whose};
+use crate::trust::{Whose, word};
 use crate::writers::{Writers, as_written, comments_of};
 use crate::{Gh, Policy, Session};
 
 /// The page writes this sign, which has no width, behind an `@` or before a `/`, so that a person's words call nobody.
 const UNSEEN: char = '\u{200b}';
 
-fn login(user: Option<&User>) -> &str {
-    user.map_or("nobody", |user| user.login.as_str())
+fn login(user: Option<&Account>) -> &str {
+    user.map(|user| user.login.as_str()).filter(|login| !login.is_empty()).unwrap_or("nobody")
 }
 
 /// The words as the person wrote them: a name that an agent copies holds no unseen sign.
@@ -54,7 +55,7 @@ pub fn issue(gh: &Gh, policy: &Policy, number: u64) -> Result<String> {
             if standing != Standing::Agents && !blocks::is_persons_question(comment, policy) {
                 answers.push(format!("{when} by {}", login(user)));
             }
-            format!("{} ({})", login(user), standing.word())
+            format!("{} ({})", login(user), word(standing))
         };
         lines.extend([String::new(), format!("--- {what} by {by}, {when}"), as_typed(comment.text().trim())]);
     }
@@ -82,11 +83,11 @@ fn head(gh: &Gh, policy: &Policy, issue: &Issue) -> Result<Vec<String>> {
     let mut standing = policy.standing(user);
     let (mut by, mut note) = (login(user).to_string(), None);
     if let Some(who) = standing {
-        let writers = Writers::of_issues(gh, [issue])?;
-        if let Some(stranger) = writers.stranger(number, policy) {
+        let writers = Writers::of_issues(gh, policy, [issue])?;
+        if let Some(stranger) = writers.stranger(number) {
             by = format!("{stranger}, who changed an issue of {by}");
             standing = None;
-        } else if who != Standing::Agents && writers.agents_last(number, policy) {
+        } else if who != Standing::Agents && writers.agents_last(number) {
             note = Some(
                 "NOTE: an agent changed the title or the text after its author wrote it. It is a proposal of the agents, not an order of the author",
             );
@@ -95,7 +96,7 @@ fn head(gh: &Gh, policy: &Policy, issue: &Issue) -> Result<Vec<String>> {
     let labels = issue.label_names().join(", ");
     let about = format!(
         "opened by {by} ({}), {}, labels: {}, milestone: {}",
-        standing.map_or("NOT TRUSTED", Standing::word),
+        standing.map_or("NOT TRUSTED", word),
         issue.state,
         if labels.is_empty() { "none" } else { &labels },
         issue.milestone.as_ref().map_or("none", |one| &one.title)
@@ -119,12 +120,12 @@ pub fn issues(gh: &Gh, policy: &Policy, session: Option<&Session>, milestone: Op
     let only = milestone.map(|number| format!("&milestone={number}")).unwrap_or_default();
     let mut issues: Vec<Issue> = gh.all(&format!("/issues?state={}{only}", if closed { "closed" } else { "open" }))?;
     issues.retain(|issue| issue.pull_request.is_none());
-    let writers = Writers::of_issues(gh, issues.iter().filter(|issue| policy.trusts(issue.user.as_ref())))?;
+    let writers = Writers::of_issues(gh, policy, issues.iter().filter(|issue| policy.trusts(issue.user.as_ref())))?;
     issues.sort_by_cached_key(place);
     let (mut lines, mut busy, mut elsewhere, mut assigned, mut strange) = (Vec::new(), vec![], vec![], vec![], vec![]);
     for issue in &issues {
         let (number, labels) = (format!("#{}", issue.number), issue.label_names());
-        if !policy.trusts(issue.user.as_ref()) || writers.stranger(issue.number, policy).is_some() {
+        if !policy.trusts(issue.user.as_ref()) || writers.stranger(issue.number).is_some() {
             strange.push(number); // one that a stranger changed is a stranger's
         } else if mark.as_ref().is_some_and(|mark| !mark.takes(&labels)) {
             elsewhere.push(number);
@@ -167,7 +168,7 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
     let mut pulls: Vec<Pull> = gh.all("/pulls?state=open")?;
     pulls.sort_by_key(|pull| pull.number);
     let ours = |pull: &&Pull| policy.is_reviewed(policy.whose(pull));
-    let writers = Writers::of_pulls(gh, pulls.iter().filter(ours))?;
+    let writers = Writers::of_pulls(gh, policy, pulls.iter().filter(ours))?;
     let mut lines = Vec::new();
     for pull in &pulls {
         let (number, whose) = (format!("#{:<5}", pull.number), policy.whose(pull));
@@ -187,7 +188,7 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
             continue;
         }
         let (review, checks) = review_of(gh, &pull.head.sha, policy)?;
-        let changed = writers.stranger(pull.number, policy).is_some();
+        let changed = writers.stranger(pull.number).is_some();
         lines.push(format!(
             "{number} {says}, review: {}, checks: {}, head {}, {} into {}: {}",
             if review.is_empty() { "none" } else { &review },

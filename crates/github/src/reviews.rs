@@ -2,12 +2,13 @@
 use base::repository::{Clone as Cached, collection};
 use base::text::{cut, plain_line};
 use base::{Computer, Fault, Result, consent, fail, tables};
+use guard::trust::Standing;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::data::{CheckRun, Pull, Status};
 use crate::gh::quoted;
-use crate::trust::{Standing, Whose};
+use crate::trust::Whose;
 use crate::{Gh, Policy};
 
 /// The commit status that lets a pull request merge.

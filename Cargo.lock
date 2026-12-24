@@ -222,6 +222,7 @@ version = "0.4.0-dev"
 dependencies = [
  "base",
  "contract",
+ "guard",
  "jiff",
  "regex",
  "ring",
@@ -231,6 +232,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "guard"
+version = "0.4.0-dev"
+dependencies = [
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -392,9 +404,12 @@ dependencies = [
  "base",
  "clap",
  "github",
+ "guard",
  "ring",
+ "rustix",
  "serde_json",
  "session",
+ "tempfile",
 ]
 
 [[package]]
