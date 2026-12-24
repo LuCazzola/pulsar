@@ -190,7 +190,7 @@ impl World {
     }
 
     /// What is on GitHub: #5 waits for the person with a question, #7 is ready for an agent, two milestones, one merged
-    /// pull request of the builder, and one that brings the agents' work into the default branch.
+    /// pull request of the builder for #4, and one that brings the agents' work into the default branch.
     pub fn with_work(&self) {
         let serve = |path: &str, body: Value| self.github.answer(&format!("GET /repos/{REPOSITORY}{path}"), 200, body);
         let five = issue(5, acme(), "A new file type", &["ready-for-human"]);
@@ -199,7 +199,7 @@ impl World {
         serve("/issues/5/labels", five["labels"].clone());
         serve("/issues/7", seven.clone());
         serve("/issues/7/labels", seven["labels"].clone());
-        serve("/issues", json!([five, seven]));
+        serve("/issues", json!([five, seven, issue(4, acme(), "A short list", &["in-review"])]));
         serve("/issues/5/comments", comments(&[(bot(), QUESTION)]));
         let milestone = |number: u64, title: &str| {
             json!({"number": number, "id": number, "title": title, "state": "open", "open_issues": 1, "closed_issues": 2, "due_on": "2099-02-01T12:00:00Z",

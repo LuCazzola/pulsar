@@ -1,7 +1,7 @@
 //! The computer's side of the control page: the state that goes out, the requests that come in, questions, talks, and
 //! what an agent shows. `attacks/requests.rs` has the requests that are refused.
 #![recursion_limit = "256"] // the contract of `state.json` is one large `json!`
-use contract::page::{Page, STATE_REPOSITORY, acme, hours, misfits};
+use contract::page::{Page, STATE_REPOSITORY, acme, bot, comments, hours, is_owners, misfits, noted, written};
 use contract::{World, world};
 use serde_json::{Value, json};
 
@@ -220,4 +220,229 @@ fn github_that_does_not_answer_leaves_the_last_state() {
     silent(&[]);
     assert_eq!(page.publish().code, Some(0));
     assert_eq!(page.troubles(), Vec::<String>::new());
+}
+
+// --- requests that are done ---------------------------------------------------
+
+/// What a request must have changed, outside the state itself.
+enum Effect {
+    /// A file on this computer has this text.
+    File(&'static str, &'static str),
+    /// A file on this computer is gone.
+    NoFile(&'static str),
+    /// The person's own login wrote this on GitHub: the call, and a part of its body.
+    GitHub(&'static str, &'static str),
+    /// systemd was told this.
+    Systemd(&'static [&'static str]),
+}
+use Effect::{File, GitHub, NoFile, Systemd};
+
+fn happened(page: &Page, effect: &Effect) -> bool {
+    match effect {
+        File(name, text) => std::fs::read_to_string(page.world.path(name)).is_ok_and(|found| found.contains(text)),
+        NoFile(name) => !page.world.path(name).exists(),
+        GitHub(call, body) => page.world.github.requests().iter().any(|asked| {
+            format!("{} {}", asked.method, asked.path.trim_start_matches("/repos/acme/demo")) == *call
+                && asked.status < 400
+                && is_owners(asked)
+                && asked.body.to_string().contains(body)
+        }),
+        Systemd(words) => page.world.systemctl().iter().any(|told| words.iter().all(|word| told.contains(word))),
+    }
+}
+
+/// Each kind of request but for those of a run and of a talk, which have cases of their own below. All lie in one look.
+#[test]
+fn each_request_of_the_owner_is_done() {
+    let mut world = world!();
+    world.with_work();
+    job(&world, "j0123abcd", "demo");
+    let page = world.with_page();
+    assert_eq!(page.pulsar(&["constellation", "remove", "gone"]).code, Some(0));
+    assert_eq!(page.pulsar(&["pause", "demo"]).code, Some(0));
+    page.look();
+    let head = |id: &str| page.question(id).expect("the question")["head"].clone();
+    let table = [
+        ("resume", json!({}), Systemd(&["systemd-run", "pulsar run demo-nightly"])), // it is paused again at the end: only this run tells
+        ("answer", json!({"ask": "issue-5", "value": "Yes, add it.", "head": head("issue-5")}), GitHub("POST /issues/5/comments", "Answer: Yes, add it.")),
+        ("answer", json!({"ask": "merge-20", "value": "no", "head": head("merge-20")}), File("state/page/demo/declined.json", "\"20\"")),
+        ("ask-about", json!({"item": "pull-30", "text": "Is it fast?", "at": 3.2}), GitHub("POST /issues/30/comments", "Is it fast?")),
+        ("set", json!({"constellation": "nightly", "agent": null, "key": "schedule", "value": "*-*-* 04:30:00"}), File("units/pulsar-demo-nightly.timer", "04:30:00")),
+        ("set", json!({"constellation": "nightly", "agent": "builder", "key": "max_minutes", "value": 45}), File("config/demo.toml", "max_minutes = 45")),
+        ("run-once", json!({"constellation": "nightly"}), Systemd(&["systemd-run", "pulsar run demo-nightly"])),
+        ("restless", json!({"constellation": "nightly", "until": hours(8.0), "prefer": 3}), Systemd(&["systemd-run", "pulsar restless nightly", "--prefer=Export the list"])),
+        ("constellation-add", json!({"constellation": "mine", "does": "", "agents": ["builder"], "schedule": "*-*-* 05:00:00"}), File("units/pulsar-demo-mine.timer", "05:00:00")),
+        ("constellation-agents", json!({"constellation": "nightly", "agents": ["builder", "planner"]}), File("config/demo.toml", r#"order = ["builder", "planner"]"#)),
+        ("constellation-remove", json!({"constellation": "spare"}), NoFile("units/pulsar-demo-spare.timer")),
+        ("constellation-back", json!({"constellation": "gone"}), File("units/pulsar-demo-gone.timer", "03:00:00")),
+        ("task-line", json!({"number": 7, "mark": "quick"}), GitHub("POST /issues/7/labels", "quick")),
+        ("rank", json!({"order": [[4], [3]]}), GitHub("PATCH /milestones/4", "Rank: 1")),
+        ("milestone-due", json!({"number": 3, "due": "2099-03-01"}), GitHub("PATCH /milestones/3", "2099-03-01")),
+        ("milestone-close", json!({"number": 4}), GitHub("PATCH /milestones/4", "closed")),
+        ("job-stop", json!({"job": "j0123abcd"}), File("state/jobs/j0123abcd/stop", "")),
+        ("pause", json!({}), File("state/paused/demo", "")),
+    ];
+    let before: Vec<bool> = table.iter().map(|(_, _, effect)| happened(&page, effect)).collect();
+    let ids: Vec<String> = table.iter().map(|(kind, keys, _)| page.asks(kind, keys.clone())).collect();
+    page.look();
+    let mut wrong = Vec::new();
+    for ((id, before), (kind, keys, effect)) in ids.iter().zip(before).zip(&table) {
+        let (result, after) = (page.result(id), happened(&page, effect));
+        if before && !matches!(effect, File("state/paused/demo", _)) || !after || !matches!(result, Some((true, _))) {
+            wrong.push(format!("{kind} {keys}: {result:?}, before: {before}, after: {after}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{:#?}\n{:#?}", wrong.join("\n"), written(page.world), page.world.systemctl());
+    let state = state_with(&page, &["state.results"]);
+    assert!(state["results"].as_array().expect("a list").iter().all(|row| row["by"] == "acme"));
+    assert_eq!((&state["paused"], &entry(&state["jobs"], "id", "j0123abcd")["stopping"]), (&json!(true), &json!(true)));
+    assert!(!page.files().iter().any(|file| file.contains("/requests/")), "a request that was handled goes away");
+    assert_eq!(page.git(&["rev-list", "--count", "main"], ""), "1");
+}
+
+#[test]
+fn a_run_is_stopped_from_the_page_and_the_stop_is_taken_back() {
+    let mut world = world!();
+    let page = world.with_page();
+    let world = page.world;
+    let go = world.path("go");
+    world.plays("planner", json!([{"calls": [bash(&format!("until [ -f {} ]; do sleep 0.05; done", go.display()))]}]));
+    page.look();
+    let mut run = page.start(&["run", "demo-nightly"]);
+    run.until("a session of the planner", || (!world.sessions().is_empty()).then_some(()));
+    let wish = || noted(&page.home("stop/demo-nightly.json"));
+    page.does("stop-round", json!({"constellation": "nightly"}));
+    assert_eq!(wish()["after"], "round");
+    page.does("stop-undo", json!({"constellation": "nightly"}));
+    assert_eq!(wish(), Value::Null);
+    page.does("stop", json!({"constellation": "nightly"}));
+    assert_eq!(wish()["after"], "session");
+    let state = state_with(&page, &["state.constellations"]);
+    let running = &entry(&state["constellations"], "id", "nightly")["running"];
+    assert_eq!((&running["agent"], &running["stopping"], &running["stops"]), (&json!("planner"), &json!(true), &json!("session")));
+    assert_eq!(entry(&state["runs"], "constellation", "nightly")["outcome"], "running");
+    page.refuses("run-once", json!({"constellation": "nightly"}));
+    world.write("go", "");
+    assert_eq!(run.end().code, Some(0));
+    assert_eq!(world.sessions().len(), 1, "the builder worked after the stop");
+    page.refuses("stop", json!({"constellation": "nightly"}));
+}
+
+// --- questions ----------------------------------------------------------------
+
+/// The body of the last comment on an issue, and what kind of login wrote it.
+fn commented(world: &World, number: u64) -> Option<(&'static str, String)> {
+    let path = format!("/repos/acme/demo/issues/{number}/comments");
+    let last = world.github.requests().into_iter().rfind(|call| call.method == "POST" && call.path == path && call.status < 400)?;
+    Some((last.who, last.body["body"].as_str()?.to_string()))
+}
+
+/// Words from the page that would call a person, a bot and a command, if they went to GitHub as they are.
+const LOUD: &str = "Ask @bob, not me.\n/merge now\n- /deploy";
+
+fn calls_nobody(body: &str) {
+    let calls = regex::Regex::new(r"(?m)@\w|^[ \t>#*+-]*/\w").expect("a pattern");
+    let words = body.split("<sub>").next().expect("the words of the person");
+    assert!(calls.is_match(LOUD) && !calls.is_match(words), "{words:?}");
+    assert!(["bob", "merge now", "deploy"].iter().all(|word| words.contains(word)), "{words:?}");
+}
+
+#[test]
+fn a_question_goes_to_the_page_and_its_answer_comes_back() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let talk = |all: &[(Value, &str)]| world.github.answer("GET /repos/acme/demo/issues/5/comments", 200, comments(all));
+    talk(&[]);
+    world.write(
+        "context.md",
+        "The export must read a new file type. The parser that is here cannot do it, and three tries with it failed.\n\nA package does it in one call. It has the \
+         same licence as this project. Until you answer, the task waits and the agents take other work.\n",
+    );
+    let context = format!("--context {}", world.path("context.md").display());
+    let effects = "--yes-no 'The task goes on with the package.' 'I write a small parser.'";
+    let ask = |words: &str| bash(&format!("pulsar ask 5 {words}"));
+    world.plays(
+        "planner",
+        json!([{"calls": [
+            ask(&format!("--text 'May I add a package?' {effects}")),
+            ask(&format!("--text 'May I add a package?' --yes-no {context}")),
+            ask(&format!("--text 'May I add a package?' --choice 'Yes' --choice 'No' {context}")),
+            ask(&format!("--text 'Does this look right?' {effects} {context}")),
+            ask(&format!("--text 'May I add a package?' {effects} --best 1 {context}")),
+        ]}]),
+    );
+    let ran = page.pulsar(&["run", "demo-planner"]);
+    assert_eq!(passed(world, "planner"), [false, false, false, false, true], "{ran:?} {:#?}", world.sessions());
+    let asked: Vec<_> = written(world).into_iter().filter(|(call, _)| call == "POST /issues/5/comments").collect();
+    assert_eq!(asked.len(), 1, "a question that was refused is on GitHub: {asked:#?}");
+    let (who, question) = commented(world, 5).expect("the question");
+    assert_eq!(who, "session");
+    let labels = written(world).into_iter().rfind(|(call, _)| call == "PUT /issues/5/labels").expect("the issue moved").1;
+    assert!(labels["labels"].as_array().is_some_and(|all| all.contains(&json!("ready-for-human"))), "{labels}");
+
+    talk(&[(bot(), &question)]);
+    assert_eq!(page.publish().code, Some(0));
+    let state = state_with(&page, &["state.asks", "state.asks[].options"]);
+    let shown = entry(&state["asks"], "id", "issue-5");
+    assert_eq!((&shown["kind"], &shown["title"], &shown["best"]), (&json!("yes-no"), &json!("May I add a package?"), &json!(0)));
+    assert_eq!(shown["options"][0], json!({"text": "Yes", "effect": "The task goes on with the package."}));
+    assert_eq!(shown["context"].as_array().map(Vec::len), Some(2));
+
+    // The question changes after the person saw it: their answer does not go to other words.
+    let changed = question.replace("add a package?", "delete the parser?");
+    assert_ne!(changed, question);
+    talk(&[(bot(), &changed)]);
+    let answer = json!({"ask": "issue-5", "value": LOUD, "head": shown["head"]});
+    page.refuses("answer", answer.clone());
+    assert_eq!(commented(world, 5).map(|(who, _)| who), Some("session"), "an answer to other words is on GitHub");
+    talk(&[(bot(), &question)]);
+    page.does("answer", answer.clone());
+    let (who, body) = commented(world, 5).expect("the answer");
+    assert_eq!(who, "owner");
+    assert!(body.starts_with("Answer: "), "{body}");
+    calls_nobody(&body);
+    assert!(world.systemctl().iter().any(|told| told.contains("systemd-run") && told.contains("run demo-planner")), "no planner takes the answer");
+
+    // With its answer the question is gone, and a second answer has nothing to go to.
+    talk(&[(bot(), &question), (acme(), &body)]);
+    assert_eq!(page.publish().code, Some(0));
+    assert!(page.question("issue-5").is_none());
+    page.refuses("answer", answer);
+}
+
+#[test]
+fn the_report_has_each_task_and_a_question_about_one_gets_its_reply() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    assert_eq!(page.pulsar(&["run", "demo-nightly"]).code, Some(0));
+    page.does("ask-about", json!({"item": "pull-30", "text": LOUD, "at": 3.2}));
+    let state = state_with(&page, &["state.report", "state.report[].items"]);
+    let items = &entry(&state["report"], "constellation", "nightly")["items"];
+    let ids: Vec<_> = items.as_array().expect("a list").iter().map(|item| item["id"].as_str().unwrap_or("")).collect();
+    assert_eq!(ids.len(), 2, "one entry for each task, and #4 is the same one as #30: {ids:?}");
+    entry(items, "id", "issue-5");
+    let task = entry(items, "id", "pull-30");
+    assert_eq!((&task["text"], &task["state"], &task["number"]), (&json!("The list opens in one second."), &json!("merged"), &json!(30)));
+    let (who, question) = commented(world, 30).expect("the question");
+    assert_eq!(who, "owner");
+    calls_nobody(question.split("<!--").next().expect("the words"));
+
+    let talk = |all: &[(Value, &str)]| world.github.answer("GET /repos/acme/demo/issues/30/comments", 200, comments(all));
+    talk(&[(acme(), &question)]);
+    let reply = |number: u32, words: &str| bash(&format!("pulsar reply {number} --text '{words}'"));
+    world.plays("planner", json!([{"calls": [reply(5, "Nobody asked here."), reply(30, "It is fast now.")]}]));
+    let ran = page.pulsar(&["run", "demo-planner"]);
+    assert_eq!(passed(world, "planner"), [false, true], "{ran:?} {:#?}", world.sessions().last());
+    let (who, answer) = commented(world, 30).expect("the reply");
+    assert_eq!(who, "session");
+    talk(&[(acme(), &question), (bot(), &answer)]);
+    assert_eq!(page.publish().code, Some(0));
+    let state = state_with(&page, &["state.report[].items[].say"]);
+    let said = &entry(&entry(&state["report"], "constellation", "nightly")["items"], "id", "pull-30")["say"];
+    let said: Vec<_> = said.as_array().expect("a list").iter().map(|one| (one["who"].as_str(), one["text"].as_str())).collect();
+    assert_eq!(said, [(Some("person"), Some(format!("At 3.2 s: {LOUD}").as_str())), (Some("agent"), Some("It is fast now."))]);
 }
