@@ -338,6 +338,14 @@ const act = app.act = {
   remove(c) { act.draft(c.at, 'constellation-remove', {constellation: c.id}, `${proper(c.id)} is removed`); draw(); },
   bring(m, id) { act.draft(m.at, 'constellation-back', {constellation: id}, `${proper(id)} comes back`); draw(); },
   stop: c => ask('stop', {constellation: c.id}, `${proper(c.id)} stops after this session`, {at: c.at}),
+  stopRound: c => ask('stop-round', {constellation: c.id}, `${proper(c.id)} ends after this round`, {at: c.at}),
+  // A stop that did not go out is only dropped. The computer hears of the others at once: its run can end at any moment.
+  goOn(c) {
+    const ours = p => p.repo === app.repo && p.at === c.at && slot(p.body) === slot({do: 'stop', constellation: c.id});
+    take(p => ours(p) && ['held', 'unsent'].includes(p.phase));
+    if (app.state.constellations.find(x => x.key === c.key)?.running?.stops || app.waiting.some(ours)) ask('stop-undo', {constellation: c.id}, `${proper(c.id)}: undo the stop`, {at: c.at, now: true});
+    else { save(); draw(); }
+  },
   move(order) { app.ui.order = order; app.ui.sure = false; draw(); },
   sure(yes) { app.ui.sure = yes; draw('.save button'); },
   stay() { app.ui.order = null; app.ui.sure = false; draw(); },

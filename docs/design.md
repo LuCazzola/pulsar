@@ -66,6 +66,7 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
 - **Order.** Agents of one constellation never run in parallel. Two constellations can. An agent runs in one place at a time, so a second constellation waits for its turn. A restless run holds its constellation to the end, and the timer's passes are skipped meanwhile.
 - **Loop.** `loop` runs agents again while one of them finds work, up to `max_rounds`. So the builder answers a review in the same pass. A failed session ends the loop.
 - **Restless.** Pass after pass until the deadline, or until every agent finds nothing. After a failure it waits 5, 10, then every 15 minutes.
+- **A planned end** (`stopping.py`) is one file: after the session, or after the round. A round is all agents once, also inside `loop`. The run takes the file by renaming it, and an undo by deleting it. Only one of the two finds it, so nobody hears "it goes on" from a run that ends.
 - **Models.** The templates give the full id, which states the version. An alias follows the newest one.
 
 **Methods** say how an agent does one task. In `lion`, one session does everything. In `elephant-goldfish`, the session writes a brief, and subagents without its memory check and implement it. That one follows [Google's Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model) (Apache-2.0). Changed here: no human approves the design, because nobody is awake, and goldfish also implement.

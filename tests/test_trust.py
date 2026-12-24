@@ -1230,6 +1230,9 @@ class Installed(Fake):
         # The person's own change: this GitHub has no record of it (tests/test_setup.py tests that record).
         (Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json").unlink(missing_ok=True)
 
+    def tool(self, *args, **env):
+        return subprocess.run([sys.executable, str(RUNNER), *args], cwd=self.checkout, env=dict(self.env, **env), capture_output=True, text=True)
+
 
 class Resumed(Installed):
     """A cut session goes on in its working copy only when nothing there can bind or start anything new."""
@@ -1930,9 +1933,6 @@ class Status(Installed):
         self.agents()
         self.config(self.CONFIG + "[sandbox]\nverified = true\n")
         sync.sync_repo("demo", "https://github.com/acme/demo.git")
-
-    def tool(self, *args, **env):
-        return subprocess.run([sys.executable, str(RUNNER), *args], cwd=self.checkout, env=dict(self.env, **env), capture_output=True, text=True)
 
     def test_a_setting_that_waits_in_a_pull_request_is_shown_as_not_in_use(self):
         git(self.checkout, "switch", "-q", "-c", "faster")

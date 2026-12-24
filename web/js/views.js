@@ -4,7 +4,7 @@ import {chart} from './chart.js';
 import {there} from './vault.js';
 import {endless, icon, map, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, pull, proper, ranks, same, schedule, second, short, SOON, timer, word} from './logic.js';
+import {ago, ahead, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, same, schedule, second, short, SOON, timer, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 const out = {target: '_blank', rel: 'noopener noreferrer'};
@@ -215,27 +215,32 @@ const computer = (view, act, m) => h('header', {class: 'pc', key: `pc ${m.at}`},
   h('small', null, isOld(m.written) ? `Last seen ${ago(m.written)}. It may be off.` : stop(m) !== m.paused ? (stop(m) ? 'Pauses when it has your request.' : 'Resumes when it has your request.') : m.paused ? 'Paused. Nothing starts here.' : 'Its own agents')),
 press(stop(m) ? 'Resume' : 'Pause', () => act.pause(!stop(m), m), null, {'aria-label': `${stop(m) ? 'Resume' : 'Pause'} ${m.name}`}));
 
+// What ends the run, and whether the computer knows it. Also a pause ends it after the present session.
+const planned = (r, paused) => r.asked ? `${plan(r) || 'Goes on'}, when your computer has your request` : plan(r) || paused && `${plan({...r, stops: 'session'})}, because Pulsar is paused`;
+// What the restless switch says while the constellation runs.
+const during = r => !r.restless_until ? 'You can start it when this run has ended' : r.stops === 'now' ? 'This run ends now' : r.stops ? `Switch it on to go on until ${moment(r.restless_until)}` : `Until ${moment(r.restless_until)}`;
+
 function constellation(app, view, act, c, ci) {
   const {agents, paused} = view.computers.find(m => m.at === c.at);
   const {ui} = app, name = proper(c.id), r = c.running, when = schedule(c.schedule), agent = ui.agent?.[0] === c.key && c.agents.find(a => a.id === ui.agent[1]);
   const kit = a => agents.find(x => x.id === a.harness);
   const model = a => (kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model).split(',')[0];
   const time = times(c);
-  const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r?.stopping && 'Stops after this session';
+  const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r && planned(r, paused);
   const say = soon ? live(soon) : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
-  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !r?.stopping && !!(c.rest || r?.restless_until), rests = ui.rest === c.key && !busy && !paused;
+  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !!(c.rest || r?.restless_until && !r.stops), rests = ui.rest === c.key && !busy && !paused;
   return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
     map(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), agent?.id, id => { ui.agent = agent?.id === id ? null : [c.key, id]; act.redo(); }),
     h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it')),
-    (soon || !rest) && h('p', {class: 'when'}, say),
+    (soon || !rest) && h('p', {class: 'when'}, say, r?.stops && r.stops !== 'now' && r.undo && press('Undo', () => act.goOn(c), 'txt', {'aria-label': `Undo the stop of ${name}`})),
     agent && panel(agents, act, c, agent, kit(agent)),
-    acts(r ? !r.stopping && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}))),
+    acts(r ? !['session', 'now'].includes(r.stops) && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}))),
     // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
-    h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: rest ? !r : !!busy || paused,
-      onclick: () => { if (rest) act.stop(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); act.redo(); } }},
-    endless(), h('span', null, 'Restless', h('small', null, rest && r?.restless_until ? `Until ${moment(r.restless_until)}` : 'Starts again each time it ends')), h('i')),
+    h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: r ? !(r.restless_until && r.undo && r.stops !== 'now') : !!c.soon || paused,
+      onclick: () => { if (r) (rest ? act.stopRound : act.goOn)(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); act.redo(); } }},
+    endless(), h('span', null, 'Restless', h('small', null, r ? during(r) : paused ? 'Resume Pulsar first' : 'Starts again each time it ends')), h('i')),
     rests && h('div', {class: 'pan in-rl'},
       h('label', null, 'Until', h('input', {type: 'datetime-local', value: ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { ui.until = e.target.value; act.redo(); }})),
       h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
@@ -335,7 +340,7 @@ const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null
 const fold = (name, items, none) => h('details', {key: name}, h('summary', null, name), items.length ? items : dim(none));
 
 // What the computers did with the last requests. Who has the page's token can send one too, and GitHub names the owner then: so the others are marked.
-const DID = {pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session',
+const DID = {pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
   'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result'};

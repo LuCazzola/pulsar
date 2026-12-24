@@ -8,9 +8,14 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 - The runner is in parts that a person can read. `bin/pulsar` had 5,800 lines and has 260, and the setup program had 1,600 and has 180. Each subject has its own module. What stood in two places stands in one. Commands, files, timers and state stay as they were.
 - The guard of a session starts faster.
+- "Restless" and "Stop after this session" are two things on the page. Restless off: the agents of this round finish, then no new round starts. Stop: the run ends after the present session, and Restless goes off with it.
+- The card shows the end that is planned, with "Undo". Until the run has ended, "Undo" or the Restless switch lets it go on to its old end time. When it is too late, the page says so.
+- In a terminal: `pulsar stop <constellation>`, with `--round` or `--undo`. `pulsar status` shows what runs and the planned end.
+- Page and computer can have different versions. An older computer gets only the stop after the session, and its card has no "Undo". An older page shows each planned end as "Stops after this session".
 
 **Fixed**
 
+- After a stop on the page, the Restless switch was blocked until the session ended.
 - `pulsar verify` said FAIL for the two lines of the GitHub login while the repository was paused. It tests them now, also in a pause. A pause still stops each write to GitHub.
 
 ## 0.3.17 (2026-12-24)

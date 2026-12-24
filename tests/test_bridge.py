@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests the computer's side of the control page against tests/fake_github.py: the state that goes out,
 the requests that come in, `pulsar ask`, milestone talks, and `pulsar page`. Run: python3 tests/test_bridge.py"""
+import argparse
 import base64
 import datetime as dt
 import json
@@ -21,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_trust import BOT, MALLORY, OWNER, R, ROOT, RUNNER, SHA, Installed, comment, git, issue, pull  # noqa: E402
 from pulsar_core import (  # noqa: E402
     common, connectors, constellations, github_app, history, local_settings, login_guard, merging, milestones, offers,
-    passes, pause, preflight, reading, routines, session, spend, sync, trust, workcopy,
+    passes, pause, preflight, reading, routines, session, spend, stopping, sync, trust, workcopy,
 )
 from pulsar_core.bridge import page, statebox  # noqa: E402
 
@@ -435,8 +436,8 @@ class Out(Bridge):
         self.assertTrue(now["restless_until"].endswith("Z"))
         self.assertEqual(self.state()["runs"][0]["outcome"], "running")
         self.assertIn("runs already", self.does("run-once", constellation="nightly")[1])
-        self.done("stop", constellation="nightly")
-        self.assertTrue(self.state()["constellations"][0]["running"]["stopping"])
+        self.done("stop-round", constellation="nightly")
+        self.assertEqual(self.state()["constellations"][0]["running"]["stops"], "round")
 
 
 class In(Bridge):
@@ -447,7 +448,7 @@ class In(Bridge):
                          ("ask-about", {"item": "issue-5", "text": "Why?", "at": None}), ("run-once", {"constellation": "nightly"}),
                          ("set", {"constellation": "nightly", "agent": None, "key": "on", "value": False}),
                          ("set", {"constellation": "nightly", "agent": "builder", "key": "max_tasks", "value": 2}),
-                         ("restless", {"constellation": "nightly", "until": "2026-12-24T07:00:00.000Z", "prefer": None}), ("stop", {"constellation": "nightly"}),
+                         ("restless", {"constellation": "nightly", "until": "2026-12-24T07:00:00.000Z", "prefer": None}), *((do, {"constellation": "nightly"}) for do in ("stop", "stop-round", "stop-undo")),
                          ("constellation-add", {"constellation": "mine", "does": "", "agents": ["builder"], "schedule": ""}), ("constellation-remove", {"constellation": "nightly"}), ("constellation-agents", {"constellation": "nightly", "agents": []}), ("constellation-back", {"constellation": "nightly"}),
                          ("milestone-due", {"number": 3, "due": "2099-01-01"}), ("talk-start", dict(talk, about="new", wish="x")),
                          ("talk-answer", dict(talk, count=1, value="x")), ("talk-create", talk), ("talk-cancel", talk)):
@@ -1436,23 +1437,83 @@ class Setup(Bridge):
 
 
 class Stop(Bridge):
-    def test_a_run_ends_after_the_present_session(self):
-        ran = []
-        routine = routines.load_routine("demo-nightly")
+    """A restless run of planner, then builder twice, with a stand-in for each session."""
+
+    def run_(self, *acts, until="", tail=lambda: []):
+        """`acts`: what the person does during each session, and the start of the answer. After them the agents find nothing.
+        `tail` runs between the last session and the end. Returns the agents that ran."""
+        ran, acts = [], list(acts)
+
+        def session_(step, **_):
+            ran.append(step["agent"])
+            if not acts:
+                return {"outcome": "success", "summary": "nothing to do"}
+            for do, words in acts.pop(0):
+                self.says(do, words)
+            return {"outcome": "success", "summary": "did it"}
+        nightly = routines.load_routine("demo-nightly")
+        for thing, name, value in ((session, "do_run", session_), (passes, "fresh", lambda routine: nightly), (preflight, "preflight", lambda routine: []),
+                                   (merging, "merge_approved", lambda routine: tail()), (merging, "open_collection_pulls", lambda repo: None), (page, "publish_state", lambda repo: None)):
+            self.patch(thing, name, value)
+        passes.cmd_restless(argparse.Namespace(repo="demo", constellation="nightly", hours=1, until=until, goal="", prefer=[], cycle=0))
+        history.active_file("demo-nightly").unlink()  # as at the end of the process
+        return "".join(name[0] for name in ran)
+
+    def says(self, do, words):
+        said = self.inbox.act(self.inbox.Actions("demo", "acme", None), {"do": do, "constellation": "nightly"})
+        self.assertEqual((said[0], said[1][:len(words)]), (words.startswith("nightly "), words), do)
+
+    def plan(self):
+        nightly = routines.load_routine("demo-nightly")
+        now = self.state_.running_now(nightly, routines.members(nightly), [])
+        return now["stops"], now["stopping"]
+
+    def test_when_the_run_ends(self):
+        planner, builder, end, on = [("stop", f"nightly stops after the {name}'s session.") for name in ("planner", "builder")] + [
+            ("stop-round", "nightly ends after this round."), ("stop-undo", "nightly goes on until ")]
+        for acts, ran in (([[]] * 4, "pbbpbbpb"),  # nobody stops it
+                          ([[planner]], "p"), ([[], [builder]], "pb"),
+                          ([[end]], "pb"), ([[], [end]], "pb"), ([[], [], [end]], "pbb"),
+                          ([[end], [builder]], "pb"), ([[end, planner]], "p"),
+                          ([[planner, on], [], [], []], "pbbpbbpb"), ([[end], [on], [], []], "pbbpbbpb"),
+                          ([[planner, on, end]], "pb"),
+                          ([[("stop-undo", "No stop is planned")]], "pbbpb")):
+            with self.subTest(acts=acts):
+                self.assertEqual(self.run_(*acts), ran)
+
+    def test_an_undo_that_comes_too_late_says_so(self):
+        """The run takes the wish in one step, so nobody hears "it goes on" from a run that ends."""
+        def tail():
+            seen.append(self.plan())
+            self.says("stop-undo", "It is too late: nightly ends now.")
+            return []
+        seen = []
+        self.assertEqual(self.run_([("stop", "nightly stops")], tail=tail), "p")
+        self.assertEqual(seen, [("now", True)])
+        self.says("stop-undo", "It is too late: the run of nightly has ended.")
+        self.says("stop", "")
+        with mock.patch.object(stopping, "wish", lambda rid: "session"):  # read by the run just before the undo took the file away
+            stopping.fresh_start("demo-nightly")
+            self.assertFalse(stopping.ends("demo-nightly", "session"))
+
+    def test_a_plan_ends_with_its_run_but_not_with_an_update_of_the_runner(self):
+        for until, ran in (("", "pb"), ((dt.datetime.now() + dt.timedelta(hours=1)).isoformat(), "")):  # `until`: the updated runner goes on
+            stopping.wish_file("demo-nightly").parent.mkdir(exist_ok=True)
+            stopping.wish_file("demo-nightly").write_text("{}")  # as a runner before 0.3.18 wrote it
+            self.assertEqual(self.run_(until=until), ran)
+
+    def test_the_page_and_the_terminal_see_the_plan(self):
         held = routines.pass_lock("demo-nightly")
         self.addCleanup(held.close)
-
-        def stopped(step, **_):
-            ran.append(step["agent"])
-            self.assertTrue(history.stop_constellation(routine))
-            return {"outcome": "success", "summary": "did it"}
-        self.patch(session, "do_run", stopped)
-        self.patch(merging, "merge_approved", lambda r: [])
-        passes.run_pass(routine)
-        self.assertEqual(ran, ["planner"])
-        history.ends_with("demo-nightly")
-        self.assertFalse(history.stop_file("demo-nightly").exists(), "the next run starts free")
-
+        history.set_active("demo-nightly", mode="start", agent="builder")
+        stop = lambda *words: self.tool("stop", "nightly", "--repo", "demo", *words)  # noqa: E731
+        self.assertEqual((stop("--round").stdout, self.plan()), ("nightly ends after this round.\n", ("round", True)))
+        self.assertIn("at work: builder. nightly ends after this round", self.tool("status", "demo").stdout)
+        self.assertEqual((stop().stdout, self.plan()), ("nightly stops after the builder's session.\n", ("session", True)))
+        history.set_active("demo-nightly", mode="start", agent="builder", waits=True)
+        self.assertEqual(self.plan()[0], "now", "it waits for its turn, so there is no session to wait for")
+        self.assertEqual((stop("--undo").stdout, self.plan()), ("nightly goes on.\n", ("", False)))
+        self.assertIn("nothing to undo", stop("--undo").stderr)
 
 
 if __name__ == "__main__":

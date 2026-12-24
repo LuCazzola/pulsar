@@ -12,7 +12,7 @@ import re
 
 from .. import (
     common, connectors, constellations, files, history, milestones, pause, repositories, routines, settings, states,
-    trust,
+    stopping, trust,
 )
 from . import about, ask, folder, load, save, signin, state, talks, trouble, utc
 from .plain import line_of
@@ -69,7 +69,7 @@ SHAPES = {
     "set": {"constellation": NAME, "agent": or_none(NAME), "key": lambda v: isinstance(v, str) and v in SET, "value": lambda v: True},
     "run-once": {"constellation": NAME},
     "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in milestones.ORDERS or ISSUE(v)},
-    "stop": {"constellation": NAME},
+    "stop": {"constellation": NAME}, "stop-round": {"constellation": NAME}, "stop-undo": {"constellation": NAME},
     "constellation-add": {"constellation": matching(r"[a-z0-9][a-z0-9-]{0,39}"), "does": text(200, 0), "schedule": SCHEDULE, "agents": lambda v: bool(v) and AGENTS(v)},
     "constellation-agents": {"constellation": NAME, "agents": lambda v: AGENTS(v)},
     "constellation-remove": {"constellation": NAME}, "constellation-back": {"constellation": NAME},
@@ -287,10 +287,20 @@ class Actions:
         routines.start_apart(f"restless-{routine['id']}", "restless", given["constellation"], "--repo", self.repo, "--hours", f"{hours:.3f}", *prefer)
         return f"{given['constellation']} runs until {until.astimezone():%d %B, %H:%M}."
 
-    def stop(self, given):
-        if not history.stop_constellation(self.constellation(given["constellation"])):
-            raise No(f"{given['constellation']} does not run now.")
-        return f"{given['constellation']} stops after its present session."
+    def stop(self, given, after="session"):
+        return self.told(*stopping.stop(self.constellation(given["constellation"]), after))
+
+    def stop_round(self, given):
+        return self.stop(given, "round")
+
+    def stop_undo(self, given):
+        return self.told(*stopping.undo(self.constellation(given["constellation"])))
+
+    @staticmethod
+    def told(done, said):
+        if not done:
+            raise No(said)
+        return said
 
     def constellation_add(self, given):
         constellations.change_constellations(self.repo, "add", given["constellation"], given["agents"], given["does"].strip(), given["schedule"])

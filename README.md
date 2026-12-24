@@ -173,7 +173,8 @@ before the first night, or a smaller model.
 - **Now:** `pulsar pause`, `/pulsar:pause`, or "Pause" on the page. A session that runs finishes, and what it wants to push waits.
   When pulsar paused itself, it says why. `pulsar resume` in a terminal ends that.
 - **One team:** `pulsar set <constellation>.enabled off`. `pulsar stop <constellation>` ends its run after
-  the present session.
+  the present session, and `--round` lets the agents of this round finish first. `--undo` takes that back
+  until the run has ended. The page has the same.
 - **For good:** "Remove" on the page, or `pulsar constellation remove <name>`. It holds for this computer.
 - **This computer's place on the page:** `pulsar page --off`.
 

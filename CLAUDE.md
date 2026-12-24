@@ -28,6 +28,7 @@ pulsar_core/                the rest of the runner, one subject for each module,
   reading.py, records.py, states.py   what a session reads and writes; labels and names
   milestones.py, milestone_texts.py   the owner's milestones; whether a session changed one
   history.py, status.py, offers.py    what ran; what the person sees
+  stopping.py               the planned end of a run, its undo, and the moment when the run takes it
   doctor.py, verify.py      an install against what is expected; the checks in a real session
   installing.py, package.py, files.py   copies of the runner; writes that follow no link
   terminal.py, paint.py     the person at the terminal; how lines look

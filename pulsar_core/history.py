@@ -1,10 +1,9 @@
-"""What ran, and what runs now: the records under `runs/`, the note of the agent at work, and `pulsar stop`."""
-import atexit
+"""What ran, and what runs now: the records under `runs/`, and the note of the agent at work."""
 import datetime as dt
 import fcntl
 import json
 
-from . import common, files, routines
+from . import common, routines
 from .bridge.plain import LINE_CHARS, line_of
 
 
@@ -49,32 +48,6 @@ def set_active(rid, **info):
     """What a constellation is doing now, for the page: which run of how many, or until when."""
     active_file(rid).parent.mkdir(parents=True, exist_ok=True)
     active_file(rid).write_text(json.dumps(info))
-
-
-def stop_file(rid):
-    return common.STATE / "stop" / f"{rid}.json"
-
-
-def stop_constellation(routine):
-    """End its run after the present session. False when it does not run."""
-    if not active_now(routine):
-        return False
-    files.write_whole(stop_file(routine["id"]), "{}")
-    return True
-
-
-def ends_with(rid):
-    """A run begins: an old wish to stop is over, and so is a new one when the run ends."""
-    stop_file(rid).unlink(missing_ok=True)
-    atexit.register(lambda: stop_file(rid).unlink(missing_ok=True))
-
-
-def cmd_stop(args):
-    repo = args.repo or routines.repo_here()
-    routine = routines.load_routine(f"{repo}-{common.slug(args.constellation)}")
-    if not routine.get("constellation") or not stop_constellation(routine):
-        common.die(f"'{args.constellation}' does not run now")
-    print(f"{args.constellation} stops after its present session")
 
 
 def cmd_logs(args):

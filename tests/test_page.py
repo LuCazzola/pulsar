@@ -139,7 +139,7 @@ class GitHub:
 
 # The requests of the contract: the keys of each, and nothing else.
 KEYS = {"pause": "", "resume": "", "answer": "ask value head", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
-        "stop": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
+        "stop": "constellation", "stop-round": "constellation", "stop-undo": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
 
 
 @functools.cache
@@ -1282,7 +1282,7 @@ class Requests(Case):
 
 class Steering(Case):
     def running(self, **more):
-        return {**state()["constellations"][0], "running": {"agent": "builder", "since": stamp(3), "does": "Writes the parser.", "url": "https://github.com/me/app/issues/4", "restless_until": None, "stopping": False, **more}}
+        return {**state()["constellations"][0], "running": {"agent": "builder", "since": stamp(3), "does": "Writes the parser.", "url": "https://github.com/me/app/issues/4", "restless_until": None, "stops": "", **more}}
 
     def test_pause_and_resume(self):
         page, github = self.signed()
@@ -1373,11 +1373,66 @@ class Steering(Case):
         switch = "(b => [b.getAttribute('aria-checked'), b.disabled])(document.querySelector('.rl'))"
         self.assertEqual(page.js(switch), ["true", False])
         page.press("Nightly restless")
-        page.says("Stops after this session")
-        page.press("Undo")
+        page.says("Ends after this round, when your computer has your request")
+        self.assertEqual(self.sent(page, github, 3), {"do": "stop-round", "constellation": "nightly"})
+
+    STOP, UNDO = {"do": "stop", "constellation": "nightly"}, {"do": "stop-undo", "constellation": "nightly"}
+    SWITCH = "(b => [b.getAttribute('aria-checked'), b.disabled, b.querySelector('small').textContent])(document.querySelector('.rl'))"
+
+    def at_work(self, **more):
+        page, github = self.signed(GitHub(me__app=state(constellations=[self.running(restless_until="2027-03-01T10:00:00Z", **more)])))
+        self.tab(page, "stars")
+        return page, github
+
+    def test_a_planned_end_is_shown_and_can_be_undone(self):
+        """By the button, or by the switch. The switch is never blocked while the way back is open."""
+        for stops, says, back in (("round", "Ends after this round", "Undo the stop of Nightly"), ("round", "Ends after this round", "Nightly restless"),
+                                  ("session", "Stops after the builder’s session", "Nightly restless")):
+            with self.subTest(stops, back=back):
+                page, github = self.at_work(stops=stops)
+                page.says(says)
+                on, off, small = page.js(self.SWITCH)
+                self.assertEqual((on, off, small[:32]), ("false", False, "Switch it on to go on until 1 Mar"[:32]))
+                self.assertEqual(page.js("[...document.querySelectorAll('main button')].some(b => b.textContent === 'Stop after this session')"), stops == "round")
+                page.press(back)
+                page.says("Goes on, when your computer has your request")
+                self.assertEqual(self.sent(page, github), self.UNDO)
+                github.result(ok=False, text="It is too late: the run of nightly has ended.", constellations=state()["constellations"])
+                page.says("It is too late: the run of nightly has ended.")
+                self.assertNotIn("Goes on", page.text())
+
+    def test_a_stop_that_did_not_go_out_is_only_dropped(self):
+        page, github = self.at_work()
         page.press("Stop after this session")
-        page.says("Stops after this session")
-        self.assertEqual(self.sent(page, github, 3), {"do": "stop", "constellation": "nightly"})
+        page.says("Stops after the builder’s session, when your computer has your request")
+        page.press("Nightly restless")
+        page.wait(f"{self.SWITCH}[0] === 'true'")
+        page.press("Stop after this session")
+        self.assertEqual(self.sent(page, github), self.STOP)
+        page.press("Undo the stop of Nightly")
+        self.assertEqual(self.sent(page, github, 2), self.UNDO)
+
+    def test_too_late_and_an_older_computer_offer_no_way_back(self):
+        """A runner before 0.3.18 says `stopping`, and knows no undo."""
+        old = self.running(restless_until="2027-03-01T10:00:00Z")
+        del old["running"]["stops"]
+        for running, says in ((self.running(restless_until="2027-03-01T10:00:00Z", stops="now"), "Ends now"),
+                              ({**old, "running": {**old["running"], "stopping": True}}, "Stops after the builder’s session"),
+                              ({**old, "running": {**old["running"], "stopping": False}}, "Until 1 March")):
+            with self.subTest(says):
+                page, github = self.signed(GitHub(me__app=state(constellations=[running])))
+                self.tab(page, "stars")
+                page.says(says)
+                self.assertTrue(page.js(self.SWITCH)[1])
+                self.assertFalse(page.js("[...document.querySelectorAll('main button')].some(b => b.textContent === 'Undo')"))
+                if says.startswith("Until"):
+                    page.press("Stop after this session")
+                    self.assertEqual(self.sent(page, github), self.STOP)
+
+    def test_a_pause_is_a_planned_end_too(self):
+        page, _ = self.signed(GitHub(me__app=state(paused=True, constellations=[self.running()])))
+        self.tab(page, "stars")
+        page.says("Stops after the builder’s session, because Pulsar is paused")
 
     def test_the_star_at_work_says_what_it_does(self):
         page, _ = self.signed(GitHub(me__app=state(constellations=[self.running()])))
@@ -1517,7 +1572,7 @@ class Making(Case):
         self.assertEqual(github.requests, [])
 
     def test_no_button_while_it_runs_or_with_an_older_runner(self):
-        busy = {**state()["constellations"][0], "running": {"agent": "builder", "since": stamp(3), "does": "Writes.", "url": "", "restless_until": None, "stopping": False}}
+        busy = {**state()["constellations"][0], "running": {"agent": "builder", "since": stamp(3), "does": "Writes.", "url": "", "restless_until": None, "stops": ""}}
         for more in ({"crew": self.CREW, "constellations": [busy]}, {}):
             page, _ = self.signed(GitHub(me__app=state(**more)))
             self.tab(page, "stars")
@@ -1692,7 +1747,7 @@ class Safety(Case):
 
     def test_hostile_text_in_every_field_stays_text(self):
         full = state()
-        full["constellations"][0]["running"] = {"agent": "a", "since": "a", "does": "a", "url": "a", "restless_until": "a", "stopping": False}
+        full["constellations"][0]["running"] = {"agent": "a", "since": "a", "does": "a", "url": "a", "restless_until": "a", "stops": "a"}
         numbers = {"kind": "chart", "alt": "a", "chart": {"type": "line", "unit": "a", "x": ["a", "a"], "series": [{"name": "a", "values": [1, 2], "main": True}]}}
         full["report"] = report(item(media=numbers, say=[{"who": "agent", "text": "a", "when": "a"}]), item("r2", media={**numbers, "chart": {**numbers["chart"], "type": "bar"}}), item("r3", media={"kind": "image", "alt": "a", "file": "a"}))
         full["asks"] = [{**full["asks"][0], "kind": k, "options": [{"text": "a", "effect": "a"}], "media": numbers, "head": "a"} for k in ("yes-no", "choice", "text", "merge")]

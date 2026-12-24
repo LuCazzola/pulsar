@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .. import (
     common, connectors, constellations, history, locks, merging, milestones, offers, pause, repositories, reviews,
-    routines, states, trust,
+    routines, states, stopping, trust,
 )
 from . import about, folder, iso, load, report, save, show, trouble
 from .ask import sum_of, waiting_ask
@@ -187,11 +187,12 @@ def running_now(routine, steps, tasks):
     active = history.active_now(routine)
     if not active:
         return None
+    stops = stopping.planned(routine["id"], active)
     step = next((s for s in steps if s["agent"] == active.get("agent")), steps[0] if steps else {})
     does, url = ("Waits for its turn: another constellation runs it now.", "") if active.get("waits") else doing(step.get("agent"), step.get("can"), tasks)
     return {"agent": active.get("agent") or "", "since": iso(active.get("agent_since") or active.get("started")) or "", "does": does, "url": url,
             "restless_until": iso(active.get("until")) if active.get("mode") == "restless" else None,
-            "stopping": history.stop_file(routine["id"]).exists()}
+            "stopping": bool(stops), "stops": stops}  # a page from before 0.3.18 reads the first one
 
 
 def runs_of(routines):

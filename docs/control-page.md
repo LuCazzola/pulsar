@@ -92,6 +92,9 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You answer a question | A tap selects, and "Confirm" sends at once. The answer names the question as you saw it. When that changed since, the computer refuses it, and you read it again. |
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
 | You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
+| You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
+| You tap "Stop after this session" | The run ends when the present session is done. |
+| An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |
 | There is no connection | The request waits, and goes out by itself when the connection is back. A switch shows what is true, and what it waits for. |
 | You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
 | A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |

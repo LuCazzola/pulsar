@@ -63,7 +63,8 @@ export function read(raw, repo) {
         next: str(c.next), loop: strs(c.loop),
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
-        running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until), stopping: r.stopping === true} : null};
+        running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
+          stops: typeof r.stops === 'string' ? r.stops : r.stopping === true ? 'session' : '', undo: typeof r.stops === 'string'} : null};
     }).filter(c => c.id),
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
@@ -124,7 +125,8 @@ export const since = (runner, least) => { const [a, b] = [runner, least].map(v =
 export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner, '0.3.17') ? {head: a.head} : {})});
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
-export const slot = b => [b.do === 'resume' ? 'pause' : b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
+const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -150,6 +152,7 @@ export function settle(state, waiting, now = Date.now()) {
   return {left, over};
 }
 
+const STOPS = {stop: 'session', 'stop-round': 'round', 'stop-undo': ''};
 const star = id => ({id, harness: '', model: '', effort: '', method: '', methods: [], max_minutes: 0, max_tasks: 0});  // an agent that the computer has to add first
 // The state as it will be: each request that is on its way already shows its effect.
 export function ahead(state, waiting) {
@@ -176,7 +179,7 @@ export function ahead(state, waiting) {
     }
     if (b.do === 'run-once' && c) c.soon = 'Starts soon';
     if (b.do === 'restless' && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
-    if (b.do === 'stop' && c?.running) c.running.stopping = true;
+    if (Object.hasOwn(STOPS, b.do) && c?.running && c.running.stops !== 'now') Object.assign(c.running, {stops: STOPS[b.do], asked: true});
     if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,
       timezone: '', next: '', loop: [], running: null, soon: 'Your computer makes it now',
       agents: b.agents.map(star)});
@@ -211,6 +214,9 @@ export function moved(ranked, m, by) {
   else if (groups[n + by]) { groups[n + by].push(m.number); groups.splice(n, 1); }
   return groups;
 }
+
+// What ends a run by the person's wish, in the words of the runner (`words` in stopping.py). `asked`: the computer did not answer yet.
+export const plan = r => word({session: `Stops after ${r.agent ? `the ${r.agent}’s` : 'this'} session`, round: 'Ends after this round', now: 'Ends now'}, r.stops) ?? '';
 
 // What a person calls a constellation, as the name that the computer gives it.
 export const named = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '');

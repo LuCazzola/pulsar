@@ -24,4 +24,4 @@ Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), the
      ~/.local/share/pulsar/bin/pulsar restless <constellation> --hours <hours> [--goal "<goal>"] [--prefer "<milestone title>" ...]
    ```
 
-4. Say what ends it: the deadline, a pass in which every agent finds nothing to do, `pulsar stop <constellation>` (after the present session), `/pulsar:pause`, or a reboot. The timer's own passes of this constellation are skipped meanwhile, and the schedule goes on afterwards. To follow it: `journalctl --user -u pulsar-restless-<repo>-<constellation> -f`, or the control page.
+4. Say what ends it: the deadline, a pass in which every agent finds nothing to do, `pulsar stop <constellation>` (after the present session; `--round` after the present round; `--undo` takes it back), `/pulsar:pause`, or a reboot. The timer's own passes of this constellation are skipped meanwhile, and the schedule goes on afterwards. To follow it: `journalctl --user -u pulsar-restless-<repo>-<constellation> -f`, or the control page.
