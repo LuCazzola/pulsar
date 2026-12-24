@@ -42,6 +42,10 @@ name = "trust"
 path = "attacks/trust.rs"
 
 [[test]]
+name = "requests"
+path = "attacks/requests.rs"
+
+[[test]]
 name = "role_guard"
 path = "found/role_guard.rs"
 

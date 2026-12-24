@@ -17,7 +17,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
 | `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted` |
-| `publish` | #17 |
+| `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
 | `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept` |
@@ -42,16 +42,16 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork` |
 | `merge` | `desk::a_merge_is_typed_by_the_reviewer`, `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::nothing_goes_to_github_in_a_pause` |
 | `drop` | `desk::a_branch_with_unmerged_work_is_not_dropped`, `desk::nothing_goes_to_github_in_a_pause` |
-| `ask` | #17 |
-| `show` | #17 |
-| `reply` | #17 |
+| `ask` | `page::a_question_goes_to_the_page_and_its_answer_comes_back` |
+| `show` | `page::a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not` |
+| `reply` | `page::the_report_has_each_task_and_a_question_about_one_gets_its_reply` |
 | `stop` | `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
-| `page` | #17 |
-| `page-look` | #17 |
-| `talk-guard` | #17 |
+| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`, `page::an_agent_session_does_not_take_the_page_off`. None for `--site` and for the comparison with the live page: both speak with a public site, and `tests/test_steady.py` covers them until step 4 |
+| `page-look` | `page::each_request_of_the_owner_is_done`, `page::a_run_is_stopped_from_the_page_and_the_stop_is_taken_back`, `page::two_computers_write_and_answer_only_their_own`, `requests::a_request_with_a_fault_in_its_form_or_from_somebody_else_is_refused`, `requests::a_value_outside_its_limits_is_refused`, `requests::a_request_runs_once`, `requests::a_request_waits_until_github_names_its_sender`, `requests::a_state_that_somebody_forged_goes_and_the_person_hears_of_it` |
+| `talk-guard` | `page::a_talk_goes_from_the_wish_to_the_milestone`, `page::only_the_persons_own_words_stop_a_job` |
 | `unblock` | `desk::an_issue_is_released_on_a_trusted_word_only` |
 | `record` | `desk::a_record_calls_nobody_and_is_a_sessions` |
-| `milestone` | #17 |
+| `milestone` | `page::a_milestone_is_written_from_a_whole_file_only`, `page::a_talk_goes_from_the_wish_to_the_milestone` |
 | `places` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked` |
 | `job` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place` |
 | `job-look` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice` |
@@ -89,5 +89,5 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | The test | `jobs::a_place_takes_no_job_before_its_box_held`, `jobs::a_cluster_gets_fixed_options_and_starts_the_pinned_image_alone` |
 | What comes back | `jobs::an_archive_of_an_enemy_writes_nothing_outside`, `jobs::a_hostile_job_gets_nothing_in_a_box_of_bwrap` |
 | Names | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place`, `jobs::the_issue_of_a_job_gets_its_end_and_no_private_word` |
-| Your own words | #17 |
+| Your own words | `page::only_the_persons_own_words_stop_a_job` |
 | Time | `jobs::a_place_ends_a_job_at_its_time`. The end by the runner, 5 minutes later, has no case: it would wait for them |
