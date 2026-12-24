@@ -219,6 +219,8 @@ fn an_approval_is_for_an_agents_work_that_passed_and_was_read() {
     }
     // It read the commit before the last one.
     steps.extend([does(stage.script(&format!("git checkout -q --detach {}", read.sha))), refused(verdict(moved.number))]);
+    // With no approval, a merge is refused too.
+    steps.extend([&protected, &fork, &to_main].map(|pull| refused(format!("pulsar merge {}", pull.number))));
     stage.nothing_from("reviewer", steps);
 
     stage.session("reviewer", reviews(&stage, &[&good], does));
