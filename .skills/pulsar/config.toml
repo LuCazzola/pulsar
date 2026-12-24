@@ -4,6 +4,7 @@ version = "0.3.21"   # the plugin version that set up or last updated this repos
 
 [checks]
 whitespace = "git show --check --format= HEAD"
+tests = "python3 tests/run.py --boxed"   # what the sandbox can run. GitHub runs all: .github/workflows/tests.yml
 # Used only when the repository has no .skills/azimuth/azimuth.toml, which otherwise defines the checks.
 # Commands that must pass before a pull request is opened and before it is merged.
 # test = "pytest -q"
@@ -12,10 +13,10 @@ whitespace = "git show --check --format= HEAD"
 # How long the full checks take on this machine, in minutes. `pulsar verify` measures it.
 # A session may run one shell command 1.5 times as long, and never less than 10 minutes:
 # without it, Claude Code stops a command after 2 minutes.
-check_minutes = 0
+check_minutes = 3
 # true when the CI on GitHub runs the same full checks on every pull request. The reviewer
 # then takes the CI's result for the head commit and does not run the checks again.
-runs_checks = false
+runs_checks = true
 # How long the reviewer waits for CI checks that are still running, in minutes. Past it,
 # the pull request waits for the next review session.
 wait_minutes = 45
@@ -57,7 +58,23 @@ verified = "2026-12-24"
 # branch that changes them. A name with no "/" is that file at any depth; a single name
 # ending in "/" is that folder at any depth; anything else is a path from the top.
 # Good candidates: steering files, CI workflows, test and lint configuration.
-paths = []
+# Here: what holds an agent back, and what proves it. A change of these is the owner's, in a session of their own.
+paths = [
+  "AGENTS.md", "install.sh", ".claude-plugin/", ".github/", "hooks/hooks.json", "templates/github/", "templates/pulsar/hooks/",
+  # the guards of a session, its sandbox and its account
+  "pulsar_core/session.py", "pulsar_core/session_guard.py", "pulsar_core/shell.py", "pulsar_core/login_guard.py", "pulsar_core/workcopy.py",
+  "pulsar_core/setupbox.py", "pulsar_core/places.py", "pulsar_core/accounts.py", "pulsar_core/verify.py", "pulsar_core/connectors/",
+  # who is trusted, what a person accepted, and what reaches GitHub
+  "pulsar_core/trust.py", "pulsar_core/rights.py", "pulsar_core/consent.py", "pulsar_core/accept.py", "pulsar_core/github_app.py", "pulsar_core/desk.py",
+  "pulsar_core/remote.py", "pulsar_core/repositories.py", "pulsar_core/reviews.py", "pulsar_core/merging.py", "pulsar_core/watch.py", "pulsar_core/files.py",
+  # requests of the page and the sign-in, the box of a job, and the way to another computer
+  "pulsar_core/bridge/inbox.py", "pulsar_core/bridge/signin.py", "pulsar_core/bridge/statebox.py", "web/js/vault.js", "web/js/dom.js",
+  "pulsar_core/jobs/box.py", "pulsar_core/jobs/far.py", "pulsar_core/jobs/names.py", "pulsar_core/jobs/person.py", "pulsar_core/jobs/place.py",
+  "pulsar_core/jobs/reach.py", "pulsar_core/jobs/results.py", "pulsar_core/jobs/trial.py", "pulsar_core/jobs/asked.py",
+  # their tests
+  "tests/run.py", "tests/away.py", "tests/away.sh", "tests/test_guard.sh", "tests/test_guard_text.py", "tests/test_trust.py", "tests/test_desk.py",
+  "tests/test_files.py", "tests/test_signin.py", "tests/test_connectors.py", "tests/test_repository.py", "tests/test_jobs.py", "tests/test_jobs_asked.py",
+]
 
 [identity]
 # The GitHub App the agents act as, by the name in its address (github.com/apps/<name>).
