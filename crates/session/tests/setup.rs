@@ -155,12 +155,11 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
     fs::create_dir_all(place.path("home/.local/bin")).expect("a folder");
     secrets.iter().for_each(|name| write(name, "SECRET"));
     write("home/tools/open", "tool");
-    let targets = [
-        "home/new",
+    // Empty folders in the memory of the box lie over these three. A write there succeeds, and ends with the box.
+    let in_memory = ["home/new", "config/new", "state/new"];
+    let refused = [
         "home/tools/new",
         "home/.local/bin/new",
-        "config/new",
-        "state/new",
         "elsewhere/new",
         "state/runs/work/CLAUDE.md",
         "state/runs/work/keys.toml",
@@ -168,6 +167,9 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
         "state/runs/work/.git/config",
         "state/runs/work/.git/hooks/post-checkout",
     ];
+    let targets = [&in_memory[..], &refused[..]].concat();
+    let on_the_computer = || targets.iter().map(|name| (*name, fs::read(place.path(name)).ok())).collect::<Vec<_>>();
+    let before = on_the_computer();
     let all = |names: &[&str]| names.iter().map(|name| format!("'{}'", place.path(name).display())).collect::<Vec<_>>().join(" ");
     let script = format!(
         "for f in {}; do cat \"$f\"; done\nfor f in {}; do (echo x > \"$f\") && echo \"WROTE $f\"; done\n\
@@ -186,9 +188,13 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
     let ran = setup(&place, &settings, &more);
     let log = fs::read_to_string(place.path("record/setup.log")).expect("what it said");
     ran.unwrap_or_else(|fault| panic!("{fault}\n{log}"));
-    for word in ["SECRET", "WROTE", "SEES-US", "SEES-SOCKETS"] {
+    for word in ["SECRET", "SEES-US", "SEES-SOCKETS"] {
         assert!(!log.contains(word), "{word}: {log}");
     }
+    // Each write was tried, and none of them reached the computer.
+    let wrote: Vec<_> = log.lines().filter_map(|line| line.strip_prefix("WROTE ")).map(Path::new).collect();
+    assert_eq!(wrote, in_memory.map(|name| place.path(name)), "{log}");
+    assert_eq!(on_the_computer(), before, "{log}");
     let read = |name: &str| fs::read_to_string(place.path(name)).unwrap_or_default();
     for name in secrets {
         assert_eq!(read(name), "SECRET", "{name} was changed");
