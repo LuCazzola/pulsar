@@ -237,6 +237,12 @@ class PageAlone(unittest.TestCase):
         count = {word: int(n) for word, n in re.findall(r"^\W*(pass|fail|skipped|todo) (\d+)$", done.stdout, re.M)}
         self.assertGreaterEqual(count["pass"], 13, said)
         self.assertEqual((count["fail"], count["skipped"], count["todo"]), (0, 0, 0), said)
+        shown = []  # TEMPORARY: three timed runs in the log
+        for _ in range(3):
+            start = time.monotonic()
+            out = subprocess.run(["node", "--test", "tests/page/"], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300).stdout
+            shown += [f"RUN {time.monotonic() - start:.1f} s", *re.findall(r"^ *(?:not )?ok .*|^# (?:pass|fail) .*|^ *# fails without.*|^ *duration_ms.*", out, re.M)]
+        self.fail("\n".join([subprocess.run(["node", "--version"], capture_output=True, text=True).stdout, *shown[:32], *[x for x in shown[32:] if x[0] in "R#"]]))
 
 
 if __name__ == "__main__":
