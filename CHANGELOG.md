@@ -7,6 +7,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **Changed**
 
 - The site is at https://lucazzola.github.io/pulsar/, from the branch `gh-pages` of this repository.
+- `LuCazzola/skills` keeps only the marketplace's entry of pulsar. Its releases `pulsar-v<version>`, up to 0.3.20, are gone; the tags `v<version>` here have those versions.
+- The installer's old address in `LuCazzola/skills` is gone too. Use `https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh`.
 
 ## 0.3.22 (2026-12-24)
 
