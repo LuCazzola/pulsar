@@ -9,9 +9,9 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-from test_desk import Desk  # noqa: E402
+from test_desk import URL, Desk  # noqa: E402
 from test_trust import BOT, OWNER, R, comment, git, issue  # noqa: E402
-from pulsar_core import pause  # noqa: E402
+from pulsar_core import pause, repositories  # noqa: E402
 from pulsar_core.bridge import state  # noqa: E402
 from pulsar_core.jobs import person, place, store, there, watcher  # noqa: E402
 
@@ -91,7 +91,11 @@ class Asked(Desk):
         git(self.work, "add", "link")
         git(self.work, "commit", "-qm", "x")
         link = git(self.work, "rev-parse", "HEAD").stdout.strip()
-        cases = [("ask for the code", {"sha": link}), ("ask for the code", {"sha": git(self.checkout, "rev-parse", "HEAD").stdout.strip() + " --output=/x"}), ("folder inside", {"results": "../x"}), ("folder inside", {"results": "/x"}),
+        git(self.checkout, "commit", "-q", "--allow-empty", "-m", "of somebody else")
+        git(self.checkout, "push", "-q", "origin", "HEAD:somebody")
+        repositories.base_clone("demo", URL)  # the runner has it, and it is not this session's
+        cases = [("your own work branch", {"sha": sha}) for sha in (link, git(self.checkout, "rev-parse", "HEAD").stdout.strip(), self.sha + " --output=/x")] + [
+                 ("folder inside", {"results": "../x"}), ("folder inside", {"results": "/x"}),
                  ("folder inside", {"results": ".git"}), ("no place takes", {"wanted": "other"}), ("no place takes", {"data": ["other"]}), ("no place takes", {"image": "other"}), ("no place takes", {"hours": 6}),
                  ("names that", {"wanted": "../x"}), ("number", {"gpus": 1.5}), ("number", {"hours": float("nan")}), ("number", {"gpus": -1}), ("number", {"gpus": True}), ("after `--`", {"run": "true"}),
                  ("after `--`", {"run": ["a\0b"]}), ("--name", {"name": "a\nBlocked by #1."}), ("form", {"progress": "(a+)+{n}"}), ("--issue", {"issue": 0}), ("without `--wait`", {"short": True}), ("outsider", {"issue": 6})]
@@ -99,7 +103,7 @@ class Asked(Desk):
             with self.subTest(wrong=wrong):
                 ok, said = self.raw(**{**good, **wrong})
                 self.assertFalse(ok, said)
-                if word not in ("ask for the code", "outsider"):
+                if word != "outsider":
                     self.assertIn(word, said)
         self.done("push")
         self.assertIn("a file or a link", self.raw(**{**good, "sha": link, "results": "link/x"})[1])
