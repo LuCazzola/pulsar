@@ -50,11 +50,15 @@ pub fn line_of(text: &str, most: usize) -> String {
     static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern(r"^([-*#]+|\d+[.)]) +"));
     static LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"!?\[([^\]\n]*)\]\([^)\n]*\)"));
     let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
-    let line = one_spaced(&without_marks(&LINK.replace_all(&HEAD.replace(first, ""), "$1")));
-    if line.chars().count() <= most {
-        return line;
+    cut(&one_spaced(&without_marks(&LINK.replace_all(&HEAD.replace(first, ""), "$1"))), most)
+}
+
+/// A text in `most` characters, up to a whole word.
+pub fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.into();
     }
-    let start: String = line.chars().take(most).collect();
+    let start: String = text.chars().take(most).collect();
     let whole = start.rsplit_once(' ').map_or(start.as_str(), |(words, _)| words);
     format!("{}...", whole.trim_end_matches([' ', ',', ';', ':', '-']))
 }
