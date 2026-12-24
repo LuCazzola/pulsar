@@ -387,6 +387,9 @@ class TheWay(Jobs):
         self.place()
         job = self.run_(self.job("sleep 30"), until=("running",))
         there.stop(job, place.read("gpu-1"))
+        end = time.monotonic() + 20  # the job's last step writes this file: before it, the deletion races with the job
+        while not (FAR / "home/zofia/jobs" / job["id"] / "code").exists() and time.monotonic() < end:
+            time.sleep(0.05)
         shutil.rmtree(FAR / "home/zofia/jobs" / job["id"])
         watcher.look()
         self.assertEqual(store.load(job["id"])["state"], "running", "a start or an end can take a moment")
