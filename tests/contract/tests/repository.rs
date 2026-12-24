@@ -222,13 +222,12 @@ fn transcript(world: &World, skill: &str) -> String {
 #[test]
 fn a_hook_with_broken_input_is_silent() {
     let world = installed();
-    world.write("state/bin/pulsar", "\0no program\n");
     let gone = json!({"last_assistant_message": "word ".repeat(400), "transcript_path": "/no/such/file"}).to_string();
     let odd = json!({"last_assistant_message": ["x"], "transcript_path": 7}).to_string();
     let places: [&[(&str, &str)]; 3] = [&[], &[("CLAUDE_PROJECT_DIR", "/no/such/folder"), ("PULSAR_HOME", "/dev/null")], &[("HOME", "")]];
     for hook in ["hook runner-age", "hook writing"] {
         for input in ["", "no JSON", "[]", r#"{"last_assistant_message": "x""#, &gone, &odd, "\0"] {
-            for env in places.iter().filter(|env| hook == "hook writing" || env.len() == 2) {
+            for env in places {
                 let ran = start(&world, &program::start_of(hook), &[], input, env);
                 assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""), "{hook} with {input:?} and {env:?}");
             }

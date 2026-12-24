@@ -134,7 +134,7 @@ pub fn agent_problems(file: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
-fn setting_problems(name: &str, settings: &BTreeMap<String, String>, methods: &[String]) -> Vec<String> {
+pub(crate) fn setting_problems(name: &str, settings: &BTreeMap<String, String>, methods: &[String]) -> Vec<String> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z0-9][a-z0-9-]{0,40}$"));
     const WHOLE: [&str; 6] = ["name", "can", "model", "effort", "max_minutes", "max_tasks"];
     const MORE: [&str; 4] = ["harness", "method", "schedule", "max_tries"];

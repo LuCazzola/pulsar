@@ -6,7 +6,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 | Command | Cases |
 |---|---|
-| `setup` | `setup::a_fresh_repository_reaches_all_gates_with_one_yes`, `setup::without_a_yes_nothing_changes`, `setup::a_plan_that_no_longer_holds_is_refused`, `setup::a_setup_that_was_killed_goes_on`, `setup::a_link_in_the_repository_leads_no_write_out`, `setup::a_hostile_repository_starts_nothing_during_the_plan` |
+| `setup` | `setup::a_fresh_repository_reaches_all_gates_with_one_yes`, `setup::without_a_yes_nothing_changes`, `setup::a_plan_that_no_longer_holds_is_refused`, `setup::a_setup_that_was_killed_goes_on`, `setup::a_link_in_the_repository_leads_no_write_out`, `setup::a_hostile_repository_starts_nothing_during_the_plan`. `setup clean`: `repository::setup_clean_takes_old_files_out_in_one_pull_request_with_a_yes` |
 | `install` | `setup::install_moves_to_a_new_version_in_one_step` |
 | `update` | `setup::update_brings_the_plugin_and_then_the_program` |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
@@ -24,7 +24,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
 | `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
-| `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes` |
+| `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
@@ -59,6 +59,16 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
 | `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
 
+## Scripts of the Python program
+
+In another program these are commands of `pulsar`, and no person types a hook. `start_of` in `src/program.rs` knows how each program starts them.
+
+| Script | Cases |
+|---|---|
+| `compare` | `repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named`, `repository::compare_writes_through_no_link`. None for `--clean`: it does the work of `setup clean` in the checkout itself |
+| `hook runner-age` | `repository::the_age_hook_names_an_old_runner_where_pulsar_is_used`, `repository::a_hook_with_broken_input_is_silent` |
+| `hook writing` | `repository::the_writing_hook_asks_for_one_rewrite`, `repository::a_hook_with_broken_input_is_silent` |
+
 ## Two programs
 
 `tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_know_the_old_names_of_the_constellations` and `two_programs::a_command_finds_a_constellation_under_its_other_name` hold for names from before 0.3.19.
@@ -73,6 +83,12 @@ What its commands leave out, until the crate that they need is there:
 - `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
+
+Known difference: Python's `team save` writes a file that `team take` refuses, when an agent names no `model` or no `effort`. The Rust program names what the agent lacks, and writes nothing.
+
+Known difference: `setup clean` of the Rust program stops where the agents of this computer still come from the repository. Python brings them over first, and that way over is not ported.
+
+`compare` of the Rust program has no `--record`. That option is for the makers of pulsar: a test in `crates/repository` fails when `templates.lock.json` lacks a template of today.
 
 ## The locks
 

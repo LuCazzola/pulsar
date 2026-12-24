@@ -5,14 +5,22 @@
 use std::process::Command;
 
 /// The test programs, and the cases in them.
-const PROGRAMS: &[&str] = &["commands", "stops", "two_programs"];
+const PROGRAMS: &[&str] = &["commands", "repository", "setup", "stops", "team_save", "two_programs"];
 const CASES: &[&str] = &[
     "list_shows_each_routine_with_its_time_and_its_last_result",
     "logs_show_the_last_runs_and_their_reports",
     "pause_holds_one_repository_until_resume",
     "status_shows_the_settings_that_the_agents_run_with",
     "sync_makes_the_timers_that_the_team_asks_for",
+    "a_hook_with_broken_input_is_silent",
+    "compare_names_the_state_of_each_file_and_replaces_only_what_is_named",
+    "compare_writes_through_no_link",
+    "setup_clean_takes_old_files_out_in_one_pull_request_with_a_yes",
+    "the_age_hook_names_an_old_runner_where_pulsar_is_used",
+    "the_writing_hook_asks_for_one_rewrite",
+    "a_team_moves_to_a_colleague_as_data_with_a_yes",
     "agent_names_the_fault_in_a_wrong_file",
+    "a_team_that_nobody_can_take_is_not_saved",
     "a_command_finds_a_constellation_under_its_other_name",
     "a_file_with_a_wrong_form_is_named",
     "both_programs_know_the_old_names_of_the_constellations",

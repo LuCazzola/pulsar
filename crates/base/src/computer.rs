@@ -21,6 +21,8 @@ pub struct Computer {
     pub fetch_retries: Vec<u64>,
     /// Whether the words for the person go to standard error, because standard output is for a program.
     aside: Cell<bool>,
+    /// Whether nobody hears them.
+    hushed: Cell<bool>,
 }
 
 /// A variable of the environment that is set and not empty.
@@ -50,7 +52,7 @@ impl Computer {
     }
 
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
-        Computer { home: home.into(), state, config, timer, fetch_retries, aside: Cell::new(false) }
+        Computer { home: home.into(), state, config, timer, fetch_retries, aside: Cell::new(false), hushed: Cell::new(false) }
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
@@ -85,8 +87,19 @@ impl Computer {
         self.aside.set(true);
     }
 
+    /// Do something that the person hears nothing of but its fault.
+    pub fn hushed<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.hushed.replace(true);
+        let done = work();
+        self.hushed.set(before);
+        done
+    }
+
     /// A line for the person. Nobody may read it any more, as in `pulsar list | head`: that is no fault.
     pub fn tell(&self, line: impl AsRef<str>) {
+        if self.hushed.get() {
+            return;
+        }
         let _ = if self.aside.get() {
             writeln!(std::io::stderr(), "{}", line.as_ref())
         } else {
