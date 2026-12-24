@@ -12,6 +12,7 @@ const CASES: &[&str] = &[
     "pause_holds_one_repository_until_resume",
     "status_shows_the_settings_that_the_agents_run_with",
     "sync_makes_the_timers_that_the_team_asks_for",
+    "another_default_branch_is_taken_with_a_yes_only",
     "available_names_the_agents_and_the_timers",
     "a_merge_before_the_yes_is_not_accepted_with_it",
     "a_session_changes_no_setting_of_this_computer",

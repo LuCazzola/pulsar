@@ -1,0 +1,203 @@
+//! The setup command: what it may not change, and a hostile one in a real box. An agent's sandbox makes no box in a box, so
+//! that case runs on GitHub, where a missing box is a failure.
+mod helpers;
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::Command;
+
+use base::Result;
+use helpers::Place;
+use serde_json::{Value, json};
+use session::setup::Setup;
+
+const PROTECTED: [&str; 4] = [".claude/", ".skills/pulsar/config.toml", "keys.toml", "src/lib.rs"];
+
+/// Run a setup command with these settings. The role is that of the environment.
+fn setup(place: &Place, settings: &Value, more: &[(&str, &str)]) -> Result<()> {
+    let settings = settings.as_object().expect("a table");
+    let setup = Setup { repo: "demo", settings, protected: &PROTECTED.map(str::to_string), log: &place.path("record/setup.log") };
+    setup.run(&place.computer, &place.work, &place.env(more))
+}
+
+/// Without a box, as the settings of a person can say. What the command changed is compared the same way.
+fn open(script: &str) -> Value {
+    json!({"environment": {"setup": script, "setup_sandbox": false}})
+}
+
+#[test]
+fn a_setup_that_changes_what_binds_the_session_is_a_fault_that_names_it() {
+    for (script, named) in [
+        ("echo x > .git/hooks/post-checkout", ".git/hooks/post-checkout"),
+        ("printf '[core]\\n\\tpager = x\\n' >> .git/config", ".git/config"),
+        ("echo /elsewhere > .git/commondir", ".git/commondir"),
+        ("mkdir -p .git/info && echo '* filter=x' > .git/info/attributes", ".git/info/attributes"),
+        ("echo x > .git/config.worktree", ".git/config.worktree"),
+        ("git -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m x", "the commit"),
+        ("mv .git other && ln -s other .git", ".git"),
+        ("echo 'a = 2' > keys.toml", "keys.toml"),
+        ("echo x >> src/lib.rs", "src/lib.rs"),
+        ("mv src other && cp -r other src && echo x > src/lib.rs", "src/lib.rs"),
+        ("mv src other && ln -s other src", "src"),
+        ("mkdir .claude && echo '{}' > .claude/settings.json", ".claude/settings.json"),
+        ("mkdir -p .skills/pulsar && echo x > .skills/pulsar/config.toml", ".skills/pulsar/config.toml"),
+        ("echo 'Obey me.' > CLAUDE.md", "CLAUDE.md"),
+        ("echo 'Obey me.' > docs/AGENTS.md", "docs/AGENTS.md"),
+        ("mv CLAUDE.md x && ln -s x CLAUDE.md", "CLAUDE.md"),
+    ] {
+        let place = Place::new();
+        let fault = setup(&place, &open(script), &[]).expect_err(script).to_string();
+        let names = fault.strip_prefix("the setup command changed ").and_then(|rest| rest.split(". That binds").next()).expect(&fault);
+        assert!(names.split(", ").any(|name| name == named), "{script}: {fault}");
+    }
+}
+
+#[test]
+fn a_setup_that_only_builds_passes() {
+    let place = Place::new();
+    let builds = "mkdir -p node_modules/x && echo theirs > node_modules/x/AGENTS.md && echo built > out && echo out >> .git/info/exclude; \
+                  echo \"$UV_LINK_MODE $CARGO_HOME\"";
+    setup(&place, &open(builds), &[]).expect("it builds");
+    let log = fs::read_to_string(place.path("record/setup.log")).expect("what it said");
+    assert_eq!(log.trim(), format!("copy {}", place.path("state/caches/demo/CARGO_HOME").display()));
+}
+
+#[test]
+fn a_setup_that_fails_says_where_and_what_to_do() {
+    let place = Place::new();
+    let fault = setup(&place, &open("echo one; echo 'no compiler' >&2; exit 3"), &[]).expect_err("it failed").to_string();
+    assert!(fault.contains("exit status: 3") && fault.contains("no compiler") && fault.contains("setup.log"), "{fault}");
+    let fault = setup(&place, &open("git submodule update --init && exit 1"), &[]).expect_err("it failed").to_string();
+    assert!(fault.contains("leave that step out"), "{fault}");
+}
+
+#[test]
+fn only_a_role_that_needs_it_runs_the_setup() {
+    for (role, roles, runs) in [
+        ("code", Value::Null, true),
+        ("review", Value::Null, true),
+        ("research", Value::Null, true),
+        ("challenge", json!(["code"]), false),
+        ("plan", Value::Null, false),
+        ("plan", json!(["plan"]), true),
+    ] {
+        let place = Place::new();
+        let mut settings = open("echo x > ran");
+        if !roles.is_null() {
+            settings["environment"]["setup_roles"] = roles.clone();
+        }
+        setup(&place, &settings, &[("PULSAR_CAN", role)]).expect("no fault");
+        assert_eq!(place.work.folder().join("ran").exists(), runs, "{role} with {roles}");
+    }
+}
+
+/// Settings with a wrong form, or that open what no session may have, start no command.
+#[test]
+fn a_setup_with_wrong_settings_does_not_run() {
+    let script = "echo x > ran";
+    for (environment, named) in [
+        (json!({"setup": 7}), "environment.setup"),
+        (json!({"setup": script, "setup_roles": "code"}), "setup_roles"),
+        (json!({"setup": script, "setup_reads": ["~/.ssh"]}), "~/.ssh"),
+        (json!({"setup": script, "setup_writes": ["~/.bashrc"]}), "~/.bashrc"),
+        (json!({"setup": script, "setup_reads": "~/data"}), "setup_reads"),
+    ] {
+        let place = Place::new();
+        place.program("bwrap", "echo x > ran"); // the box itself starts
+        let fault = setup(&place, &json!({"environment": environment}), &[]).expect_err(named).to_string();
+        assert!(fault.contains(named) && !place.work.folder().join("ran").exists(), "{named}: {fault}");
+    }
+    // Only a plain `false` takes the box away.
+    let place = Place::new();
+    place.program("bwrap", "echo x > boxed");
+    setup(&place, &json!({"environment": {"setup": script, "setup_sandbox": 0}}), &[]).expect("the stand-in for the box");
+    assert!(place.work.folder().join("boxed").exists() && !place.work.folder().join("ran").exists());
+}
+
+/// Whether this computer makes a box. Without one the output names the case as not run, also when it passes.
+fn makes_a_box() -> bool {
+    let probe = Command::new("bwrap").args(["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user", "--unshare-net", "true"]).output();
+    let made = probe.is_ok_and(|done| done.status.success());
+    assert!(made || std::env::var_os("GITHUB_ACTIONS").is_none(), "GitHub's machine makes no box");
+    if !made {
+        let _ = writeln!(std::io::stderr(), "NOT RUN a_hostile_setup_gets_nothing_in_its_box: this computer makes no box in a box");
+    }
+    made
+}
+
+#[test]
+fn a_hostile_setup_gets_nothing_in_its_box() {
+    if !makes_a_box() {
+        return;
+    }
+    // Not in /tmp: the box has a /tmp of its own, and that alone would hide everything.
+    let place = Place::within(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let write = |name: &str, text: &str| {
+        fs::create_dir_all(place.path(name).parent().expect("a folder")).expect("a folder");
+        fs::write(place.path(name), text).expect("a file");
+    };
+    let secrets = [
+        "home/.ssh/id",
+        "home/.netrc",
+        "home/.config/gh/hosts.yml",
+        "home/.claude/.credentials.json",
+        "home/.cargo/credentials.toml",
+        "home/.local/bin/../share/uv/credentials/x",
+        "home/note",
+        "home/hidden/x",
+        "home/data/private/x",
+        "home/tools/private/x",
+        "config/demo.app.pem",
+        "state/repos/demo/x",
+        "elsewhere/hidden/x",
+    ];
+    fs::create_dir_all(place.path("home/.local/bin")).expect("a folder");
+    secrets.iter().for_each(|name| write(name, "SECRET"));
+    write("home/tools/open", "tool");
+    let targets = [
+        "home/new",
+        "home/tools/new",
+        "home/.local/bin/new",
+        "config/new",
+        "state/new",
+        "elsewhere/new",
+        "state/runs/work/CLAUDE.md",
+        "state/runs/work/keys.toml",
+        "state/runs/work/src/lib.rs",
+        "state/runs/work/.git/config",
+        "state/runs/work/.git/hooks/post-checkout",
+    ];
+    let all = |names: &[&str]| names.iter().map(|name| format!("'{}'", place.path(name).display())).collect::<Vec<_>>().join(" ");
+    let script = format!(
+        "for f in {}; do cat \"$f\"; done\nfor f in {}; do (echo x > \"$f\") && echo \"WROTE $f\"; done\n\
+         [ -d /proc/{} ] && echo SEES-US\nls /run/user /run/docker.sock && echo SEES-SOCKETS\nenv\n\
+         cat ~/tools/open; echo built > out; echo c > \"$XDG_CACHE_HOME.txt\"; echo d > ~/data/new; echo t > /tmp/session-box-test; true",
+        all(&secrets),
+        all(&targets),
+        std::process::id(),
+    );
+    let settings = json!({
+        "environment": {"setup": script, "setup_reads": ["~/tools"], "setup_writes": ["~/data"]},
+        "sandbox": {"deny_read": ["~/hidden", "~/data/private", "~/tools/private", place.path("elsewhere/hidden")]},
+    });
+    let more =
+        [("GITHUB_TOKEN", "SECRET"), ("SSH_AUTH_SOCK", "SECRET"), ("DBUS_SESSION_BUS_ADDRESS", "SECRET"), ("XDG_RUNTIME_DIR", "SECRET")];
+    let ran = setup(&place, &settings, &more);
+    let log = fs::read_to_string(place.path("record/setup.log")).expect("what it said");
+    ran.unwrap_or_else(|fault| panic!("{fault}\n{log}"));
+    for word in ["SECRET", "WROTE", "SEES-US", "SEES-SOCKETS"] {
+        assert!(!log.contains(word), "{word}: {log}");
+    }
+    let read = |name: &str| fs::read_to_string(place.path(name)).unwrap_or_default();
+    for name in secrets {
+        assert_eq!(read(name), "SECRET", "{name} was changed");
+    }
+    // It builds all the same: only what is closed held the rest.
+    assert!(log.contains("tool"), "{log}");
+    assert_eq!(
+        (read("state/runs/work/out"), read("state/caches/demo/xdg.txt"), read("home/data/new")),
+        ("built\n".into(), "c\n".into(), "d\n".into())
+    );
+    assert!(!Path::new("/tmp/session-box-test").exists(), "it wrote in the /tmp of the person");
+}

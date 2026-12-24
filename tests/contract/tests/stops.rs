@@ -184,6 +184,21 @@ fn a_merge_before_the_yes_is_not_accepted_with_it() {
     starts_nothing(&world, "nobody accepted the second merge");
 }
 
+/// The settings and the protection of another branch are other ones.
+#[test]
+fn another_default_branch_is_taken_with_a_yes_only() {
+    let world = squad(CONFIG);
+    let hub = world.path("demo.git").display().to_string();
+    world.git(&["-C", &hub, "branch", "trunk", "main"], "");
+    world.git(&["-C", &hub, "symbolic-ref", "HEAD", "refs/heads/trunk"], "");
+    let synced = || world.pulsar(&["sync"]).code == Some(0);
+    assert!(!synced(), "the timers follow a branch that nobody accepted");
+    let no = world.at_terminal(&["accept"], "n\n");
+    assert!(no.code != Some(0) && no.out.contains("trunk") && !synced(), "{no:?}");
+    let yes = world.at_terminal(&["accept"], "y\n");
+    assert!(yes.code == Some(0) && synced(), "{yes:?}");
+}
+
 #[test]
 fn settings_that_the_owner_merged_are_taken_and_told() {
     let world = squad(CONFIG);

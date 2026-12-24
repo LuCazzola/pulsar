@@ -39,7 +39,7 @@ impl Briefing {
         let place = folder.display().to_string();
         let put = |path: &str, text: &str| {
             let text = OLD.replace_all(text, "{pulsar}/$1");
-            files::write_whole(&folder.join(path), OLD_ROLE.replace_all(&text, format!("{{pulsar}}/{ROLE}")).replace("{pulsar}", &place))
+            files::write_whole(&folder.join(path), &OLD_ROLE.replace_all(&text, format!("{{pulsar}}/{ROLE}")).replace("{pulsar}", &place))
         };
         for (path, text) in team::protocol(computer, repo)? {
             put(path, &text)?;
