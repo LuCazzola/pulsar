@@ -7,6 +7,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | Lock | It stops |
 |---|---|
 | The agents' GitHub App | Any write of code by a session. Each session gets a token for this repo and its role, which ends with the session. It reads code, and writes issues and comments. GitHub refuses the rest. |
+| The two roles of research | `research` pushes its own work branches, and can open no pull request. `challenge` gets a token that writes nothing on GitHub: its points go out through the runner, once for each question. |
 | The runner | A push outside the agent's own work branches, a push with a protected file, a merge of a commit that the reviewer did not approve, a decision that the reviewer did not type itself, and every merge into your default branch. |
 | A fresh clone for each run | Agents that touch your own checkout. |
 | The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
