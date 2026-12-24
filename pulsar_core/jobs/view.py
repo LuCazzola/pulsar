@@ -1,0 +1,68 @@
+"""What agents, the person and the page see of jobs and places: nicknames, and no private word."""
+from . import place as places
+from . import store, there
+
+SHOWN = 50  # jobs, on the page
+
+
+def spent(job):
+    return store.ran_hours(job) if job["state"] in store.ACTIVE else job["ran"]
+
+
+def line(job):
+    """One job in one line."""
+    done = f", {job['progress'][0]} of {job['progress'][1]}" if job["progress"] else ""
+    return (f"{job['id']}  {job['state']:<8} {job['name'][:50]}  " + (f"#{job['issue']}  " if job["issue"] else "") + f"{job['place'] or 'no place yet'}  "
+            f"{spent(job):.1f} of {job['hours']:g} h{done}" + (f"  ({job['note']})" if job["note"] else ""))
+
+
+def whole(job):
+    out = [line(job), f"command: {' '.join(job['run'])[:500]}", *(["commit: " + job["sha"]] if job["sha"] else [])]
+    out += [f"results: {job['files']} files, `pulsar job result {job['id']}`"] if job["files"] else []
+    out += [f"not brought: {why}" for why in job["missing"]]
+    return "\n".join([*out, "", "the end of its log:", *job["tail"].splitlines()[-20:]])
+
+
+def known_of(place):
+    """What a person's file and the last look say of one place."""
+    known, busy = there.facts(place), [j for j in store.active() if j["place"] == place.name]
+    clean = there.names_at(place).clean
+    taken = {g["uuid"] for j in busy for g in j["gpu"]}
+    return {"name": place.name, "kind": place.kind, "about": clean(place.about), "jobs": len(busy), "jobs_most": place.limit("jobs"),
+            "gpus": [{"name": clean(g["name"]), "gb": g["gb"], "used_gb": g["used_gb"], "taken": g["uuid"] in taken} for g in known.get("gpus", [])],
+            "seen": known.get("at", ""), "away": (known.get("away") or {}).get("since", ""), "needs_login": bool((known.get("away") or {}).get("login")),
+            "ready": known.get("tested") == place.digest()}
+
+
+def places_text(project):
+    """What an agent needs to choose a place, and the method with it."""
+    good, bad = places.every(project)
+    out = []
+    for place in good:
+        one, limits = known_of(place), ", ".join(f"{key.replace('_', ' ')} {value:g}" for key, value in place.limits.items() if value)
+        out += [f"{one['name']}: {one['about'] or place.kind}",
+                *(["  not usable: " + ("it needs a login of the person" if one["needs_login"] else "the person did not test it yet")] if one["needs_login"] or not one["ready"] else []),
+                f"  jobs there now: {one['jobs']}" + (f". Limits: {limits}" if limits else ""),
+                *([f"  GPU: {g['name']}, {g['gb']:g} GB, {'taken by a job' if g['taken'] else str(g['used_gb']) + ' GB in use'}" for g in one["gpus"]]),
+                f"  images: {', '.join(place.box.get('images', {})) or 'none, a job uses the programs of the computer'}",
+                f"  data: {', '.join(f'/data/{name}' for name in place.data) or 'none'}",
+                "  network inside a job: " + ("yes. A job can send away what it reads" if place.box.get("network") else "no")]
+    if not out:
+        return "This project has no place for jobs. The person connects one with `pulsar place add`." + (" Some files of places have a fault: `pulsar place list` tells the person." if bad else "")
+    return "\n".join([*out, "", METHOD])
+
+
+METHOD = """First a run of some seconds with `--wait`, to see that it works. Measure one step of it.
+Estimate the hours from that, then start the long job. Write checkpoints and results into the folder of `--results`.
+A job is stopped at 1.5 times its estimate. Its issue waits as `blocked`, and comes back when the job ended.
+Then end your work on that issue: do not wait in the session."""
+
+
+def for_page(repo):
+    """`jobs` and `places` of state.json."""
+    return [{**{k: j[k] for k in ("id", "name", "issue", "place", "state", "note", "gpus", "progress", "asked", "started", "ended", "hours", "files")},
+             "spent": round(spent(j), 2), "stopping": bool(store.stopping(j))} for j in reversed(store.every(repo)[-SHOWN:])]
+
+
+def places_for_page(project):
+    return [known_of(place) for place in places.every(project)[0]]

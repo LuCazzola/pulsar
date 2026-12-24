@@ -21,6 +21,7 @@ from . import (
     asking, common, connectors, consent, files, github_app, locks, pause, reading, records, remote, repositories,
     reviews, session_guard, states, trust, workcopy,
 )
+from .jobs import asked as jobs
 from .locks import Locks
 
 BEGUN_SECONDS = 7 * 86400  # after it, work of another agent that nobody merged and that no pull request has stops nobody
@@ -58,6 +59,7 @@ class Desk:
         """The request that runs is ended first: a push is not left half done."""
         self.stop.set()
         self.thread.join(timeout=remote.WAIT_SECONDS)
+        jobs.put_away(self.answers)
 
     def names(self):
         try:
@@ -80,8 +82,10 @@ class Desk:
         """(done, one text) of a request. Whatever goes wrong is an answer: a doubt does nothing."""
         try:
             given = json.loads(repositories.plain_file(self.work, f"{common.SCRATCH}/{asking.ASKS}/{name}.json", 1_000_000) or b"")
+            if given["do"] == "jobs" and not self.trial:  # it asks nothing of GitHub, so it works in a pause too
+                return True, jobs.look(self, given)
             act = {"push": self.push, "pull": self.pull, "verdict": self.verdict, "merge": self.merge, "drop": self.drop,
-                   "comment": self.comment, "take": self.take, "held": self.held, "log": self.log}[given["do"]]
+                   "comment": self.comment, "take": self.take, "held": self.held, "log": self.log, "job": self.job}[given["do"]]
             if pause.on(self.routine["repo"]) and not self.asked_for(given):
                 raise remote.No("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end")
             base = repositories.base_clone(self.routine["repo"], self.routine["url"])
@@ -378,7 +382,7 @@ class Desk:
             return line or f"#{number} is approved, and waits for the human to merge it"
         issue = re.search(r"/issue-(\d+)", pull["head"]["ref"])
         if agents and issue:
-            move_issue(hands, note.get("labels", {}), issue.group(1), "changes-requested")
+            states.move_issue(hands, note.get("labels", {}), issue.group(1), "changes-requested")
         return f"#{number} is sent back"
 
     def merge(self, given, name, base, hands):
@@ -415,12 +419,10 @@ class Desk:
         hands.api(f"/issues/{given['number']}/comments", "POST", {"body": body})
         return f"commented on #{given['number']}"
 
-
-def move_issue(hands, labels, number, state):
-    """Give an issue one work state, as azimuth's own script does it."""
-    ours = {labels.get(s, s) for s in states.WORK_STATES}
-    now = [label["name"] for label in hands.api(f"/issues/{number}").get("labels", [])]
-    hands.api(f"/issues/{number}", "PATCH", {"labels": [n for n in now if n not in ours] + [labels.get(state, state)]})
+    def job(self, given, name, base, hands):
+        """A long command for a place that the person connected. The session gets no way to that place."""
+        self.role("code")
+        return jobs.start(self, given, base, hands, work_branch_of(self.agent))
 
 
 def ours(pulls, base):

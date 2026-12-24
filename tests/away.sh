@@ -17,7 +17,7 @@ export PULSAR_HOME="$PULSAR_TESTS_AT/state" PULSAR_CONFIG="$PULSAR_TESTS_AT/conf
   PULSAR_UNIT_DIR="$PULSAR_TESTS_AT/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_NO_PAGE_CHECK=1 PULSAR_GITHUB_API="http://127.0.0.1:9"
 export PATH="$PULSAR_TESTS_AT/bin:$PATH"
 mkdir -p "$HOME" "$PULSAR_TESTS_AT/bin" && mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-for name in systemctl systemd-run loginctl gh xdg-open; do  # a test that wants one puts its own before it on the PATH
+for name in systemctl systemd-run loginctl gh xdg-open ssh sbatch squeue sacct scancel; do  # a test that wants one puts its own before it on the PATH
   printf '#!/bin/sh\necho "tests/away.sh: this test has no stand-in for %s" >&2\nexit 97\n' "$name" > "$PULSAR_TESTS_AT/bin/$name"
   chmod 755 "$PULSAR_TESTS_AT/bin/$name"
 done

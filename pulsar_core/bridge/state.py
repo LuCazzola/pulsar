@@ -7,6 +7,7 @@ from .. import (
     common, connectors, constellations, history, locks, merging, milestones, offers, pause, repositories, reviews,
     routines, states, trust,
 )
+from ..jobs import view as jobs
 from . import about, folder, iso, load, report, save, show, trouble
 from .ask import sum_of, waiting_ask
 from .plain import LINE_CHARS, cut, line_of, words_of
@@ -262,4 +263,5 @@ def build(repo, full, github, talks, bare=False):
             "constellations": constellations_of(repo, routines_here, dict(github, tasks=[t for t in github["tasks"] if t.get("by", "") in ("", here["name"])])), "crew": crew(routines_here), "removed": [] if bare else constellations.constellations_removed(repo),
             "milestones": github["milestones"], "tasks": github["tasks"],
             "merged": github["merged"], "runs": runs_of(routines_here),
-            "report": report.build(routines_here, github.get("work", []), media), "talks": talks, "results": load(folder(repo) / "results.json", [])}
+            "report": report.build(routines_here, github.get("work", []), media), "talks": talks, "results": load(folder(repo) / "results.json", []),
+            "jobs": jobs.for_page(repo), "places": jobs.places_for_page(full)}

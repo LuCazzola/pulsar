@@ -26,6 +26,13 @@ def state_labels(checkout, states=WORK_STATES):
     return labels_of(file.read_text() if file.exists() else None, states)
 
 
+def move_issue(hands, labels, number, state):
+    """Give an issue one work state, as azimuth's own script does it."""
+    ours = {labels.get(s, s) for s in WORK_STATES}
+    now = [label["name"] for label in hands.api(f"/issues/{number}").get("labels", [])]
+    hands.api(f"/issues/{number}", "PATCH", {"labels": [n for n in now if n not in ours] + [labels.get(state, state)]})
+
+
 BUCKET = "Issueless"  # the milestone that holds every open issue no other milestone claims
 ISSUELESS = ("Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; "
              "the runner fills it, the planner questions its oldest issues against the code, and moves an issue out when "

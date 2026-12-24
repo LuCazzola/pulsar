@@ -96,7 +96,7 @@ def cmd_record(args):
     print(f"commented on #{args.number}")
 
 
-BLOCKED_BY = re.compile(r"^Blocked by ((?:#\d+(?:, )?)+)\.(?: Was: ([a-z-]+)\.)?", re.M)  # as azimuth's set_state.py writes it
+BLOCKED_BY = re.compile(r"^Blocked by (job \w+|(?:#\d+(?:, )?)+)\.(?: Was: ([a-z-]+)\.)?", re.M)  # as azimuth's set_state.py writes it
 
 
 def cmd_unblock(args):
@@ -111,8 +111,8 @@ def cmd_unblock(args):
         for issue in issues:
             number, names = issue["number"], [label["name"] for label in issue["labels"]]
             notes = [m for c in trust.comments_of(here, number) if trust.standing(c.get("user"), policy) for m in BLOCKED_BY.finditer(c.get("body") or "")]
-            if not notes or any(not trust.standing(h, policy) for h in hands.get(number, [])):
-                continue  # blocked by hand, with no blocker named, or a stranger changed it: a person releases it
+            if not notes or any(not trust.standing(h, policy) for h in hands.get(number, [])) or notes[-1][1].startswith("job "):
+                continue  # blocked by hand, with no blocker named, or a stranger changed it: a person releases it. The watcher releases one of a job
             blockers = re.findall(r"\d+", notes[-1][1])
             if any(repositories.gh(here, f"{base}/{b}").get("state") != "closed" for b in blockers):
                 continue

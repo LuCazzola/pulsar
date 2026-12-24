@@ -45,7 +45,7 @@ HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. T
                       "Now the line")
 # What a person runs, never an agent.
 OWNER_COMMANDS = ("milestone", "approve", "app", "account", "pause", "resume", "run", "restless", "set", "constellation",
-                  "install", "review", "sync", "stop", "page", "publish", "accept")
+                  "install", "review", "sync", "stop", "page", "publish", "accept", "place")
 # What may stand in one command with a verdict: none of them starts a program of the working copy.
 BESIDE_A_DECISION = ("cd", "cat", "echo", "printf", "mkdir", "head", "tail")
 # With the disk almost full, a session may still look, delete, commit, push and record.

@@ -27,6 +27,11 @@ Commands:
                           drop ask it for the other acts that a session's own login cannot do
   record <n>              post a session's comment on an issue or pull request, header line included
   ask <n>                 ask a person one short question on an issue, and leave the issue to them
+  places                  for a session: where its jobs can run, and how to start one
+  job start|list|show|log|result|stop
+                          a long command in a closed box, here, on another computer or on a cluster
+  place add|test|list|login|remove <nickname>
+                          connect a computer or a cluster where agents may run jobs
   milestone create|edit   write a milestone from a file, refused while something is missing in it
   set <setting> <value>   change a setting on this machine only: `set nightly.enabled off`, `set nightly.builder.model
                           opus` (in that constellation), `set builder.model opus` (in all). --unset takes the
@@ -110,6 +115,7 @@ from pulsar_core import (  # noqa: E402
 )
 from pulsar_core.bridge import about, ask, page, show, talks  # noqa: E402
 from pulsar_core.connectors import ConnectorError  # noqa: E402
+from pulsar_core.jobs import commands as jobs, person as job_places, watcher  # noqa: E402
 
 
 def main():
@@ -242,6 +248,44 @@ def main():
         if action == "edit":
             q.add_argument("number", type=int)
         q.add_argument("file"); q.add_argument("--check", action="store_true", help="only say what is missing"); q.set_defaults(fn=milestones.cmd_milestone)
+    sub.add_parser("places", help="where this project's jobs can run, and how to start one (for an agent session)").set_defaults(fn=jobs.cmd_places)
+    actions = sub.add_parser("job", help="a long command in a closed box, at a place that the person connected").add_subparsers(dest="action", required=True)
+    q = actions.add_parser("start", help="for an agent session: `pulsar job start --issue 12 --name \"train base\" --hours 6 --gpus 1 -- python train.py`")
+    q.add_argument("--name", required=True, help="a few plain words"); q.add_argument("--issue", type=int, default=0, help="it waits for the job, and gets the result")
+    q.add_argument("--hours", type=float, default=0, help="your estimate, from a measured step. The job is stopped at 1.5 times of it")
+    q.add_argument("--gpus", type=int, default=0); q.add_argument("--gpu-gb", type=float, default=0, help="free memory that each GPU needs")
+    q.add_argument("--cpus", type=float, default=0); q.add_argument("--memory-gb", type=float, default=0)
+    q.add_argument("--image", default="", help="a name from `pulsar places`"); q.add_argument("--data", action="append", default=[], metavar="NAME", help="the job reads it in /data/<name>; repeat for more")
+    q.add_argument("--results", default="out", metavar="FOLDER", help="what the job writes there comes back; its path is in $PULSAR_OUT too")
+    q.add_argument("--progress", default="", metavar="FORM", help="a line of the log, such as `step {n}/{of}`"); q.add_argument("--place", default="any")
+    q.add_argument("--wait", action="store_true", help="wait here for a job of some minutes")
+    q.add_argument("run", nargs=argparse.REMAINDER, metavar="-- COMMAND"); q.set_defaults(fn=jobs.cmd_start)
+    actions.add_parser("list").set_defaults(fn=jobs.cmd_job)
+    for action in ("show", "log", "result", "stop"):
+        q = actions.add_parser(action); q.set_defaults(fn=jobs.cmd_job, all=False)
+        q.add_argument("id", nargs="?" if action == "stop" else None, default="")
+        if action == "stop":
+            q.add_argument("--all", action="store_true", help="for a person: each job of this computer's list")
+    sub.add_parser("job-look").set_defaults(fn=watcher.cmd_look)  # the timer's, not for a person
+    actions = sub.add_parser("place", help="for a person: connect a computer or a cluster where agents may run jobs").add_subparsers(dest="action", required=True)
+    actions.add_parser("list").set_defaults(fn=job_places.cmd_list)
+    for action, does in (("add", job_places.cmd_add), ("test", job_places.cmd_test), ("login", job_places.cmd_login), ("remove", job_places.cmd_remove)):
+        q = actions.add_parser(action); q.set_defaults(fn=does, gpus=0, image_name="")
+        q.add_argument("name", help="the nickname, the only name that agents see")
+        if action == "add":
+            q.add_argument("--project", action="append", default=[], metavar="OWNER/NAME", help="a repository whose agents may use it; repeat for more")
+            q.add_argument("--ssh", default="", metavar="HOST", help="a Host of your ~/.ssh/config; without it, the place is this computer"); q.add_argument("--slurm", action="store_true", help="that host is the login computer of a Slurm cluster")
+            q.add_argument("--folder", default="", help="there, for pulsar alone"); q.add_argument("--account", default=""); q.add_argument("--partition", default=""); q.add_argument("--qos", default="")
+            q.add_argument("--hide", action="append", default=[], metavar="WORD", help="one more word that no agent reads")
+            q.add_argument("--about", default="", help="one line for the agents, with no private name in it")
+            q.add_argument("--box", default="", choices=("", "bwrap", "docker", "podman", "apptainer")); q.add_argument("--network", action="store_true", help="let jobs reach the network")
+            q.add_argument("--image", action="append", default=[], metavar="NAME=PINNED"); q.add_argument("--data", action="append", default=[], metavar="NAME=PATH")
+            q.add_argument("--programs", action="append", default=[], metavar="PATH", help="for bwrap: a folder with programs that jobs may use")
+            q.add_argument("--jobs", type=int, default=1, help="at the same time"); q.add_argument("--hours", type=float, default=24, help="the most for one job")
+        if action in ("add", "test"):
+            q.add_argument("--gpus", type=int, help="test with so many GPUs")
+        if action == "test":
+            q.add_argument("--image", dest="image_name", help="test with this image, not the first one")
     p = sub.add_parser("session-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=session_guard.cmd_session_guard)  # a hook, not for a person
     p = sub.add_parser("login-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=login_guard.cmd_login_guard)  # a hook, not for a person
     args = parser.parse_args()

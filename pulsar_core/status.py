@@ -4,6 +4,7 @@ import tomllib
 
 from . import common, history, local_settings, pause, repositories, reviews, routines, settings, terminal, trust
 from .bridge import inbox, load, page
+from .jobs import commands as jobs
 
 
 def cmd_list(_args):
@@ -118,4 +119,4 @@ def cmd_pause(args):
         pause.put(repo)
     elif why := pause.lift(repo, person=terminal.at_terminal()):
         common.die(f"pulsar itself stopped {repo}: {why}")
-    print(f"{repo}: {args.command}d")
+    print("\n".join(filter(None, [f"{repo}: {args.command}d", jobs.going_on(repo) if args.command == "pause" else ""])))
