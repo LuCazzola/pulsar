@@ -37,6 +37,8 @@ pulsar_core/                the rest of the runner, one subject for each module,
   jobs/                     long jobs at places: here, over SSH, on Slurm (docs/jobs.md)
   connectors/               one file for each coding agent and each system
   bridge/                   the computer's side of the control page
+crates/                     the same program in Rust, not used yet: `base` and `pulsar` (docs/design.md, "The crates of the Rust program")
+tests/contract/             the outside test suite, for both programs
 web/                        the control page: plain modules, no build
 skills/                     what a person or the model invokes
 templates/pulsar/           the program's own guard, texts, agents, constellations and methods. `config.toml` starts a repository's
@@ -75,6 +77,7 @@ hooks/                      the plugin's own hooks
 - `tests/fake_github.py` stands in for GitHub's API.
 - What more than one suite uses is in `tests/helpers.py` (a working copy, a terminal), `helpers_desk.py`, `helpers_bridge.py` and `helpers_setup.py`. These have no tests, and no suite imports another suite.
 - `python3 scripts/compare.py --record` after a change of the owner's workflow or of `CLAUDE.section.md`, or `test_compare.py` fails.
+- `cargo test -p contract` runs the outside suite on the program that `PULSAR_BIN` names, `bin/pulsar` by default. `cargo test --workspace` also runs the cases that the Rust program passes on that program.
 - `claude plugin validate .` validates the plugin. `claude --plugin-dir .` loads it.
 - `PULSAR_HOME`, `PULSAR_CONFIG`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` keep `bin/pulsar` away from the real state and timers. `PULSAR_NO_PAGE_CHECK=1` keeps it away from the live page.
 

@@ -167,7 +167,11 @@ fn refusal(settings: &Value, tool: &str, input: &Value, work: &Path) -> Option<S
 }
 
 fn shell(command: &str, input: &str) -> std::io::Result<Output> {
+    let world = std::env::var_os("CONTRACT_WORLD").expect("a script of the case starts this");
+    let mut path = fs::read_to_string(Path::new(&world).join("typed")).unwrap_or_default(); // where a typed `pulsar` is
+    path += &std::env::var("PATH").unwrap_or_default();
     let mut child = Command::new("sh")
+        .env("PATH", path)
         .args(["-c", command])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

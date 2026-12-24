@@ -104,7 +104,7 @@ impl Clone {
         if pause::on(computer, &self.repo) {
             return Ok(()); // nothing goes to GitHub in a pause
         }
-        let (default, ours, theirs) = (&self.default, format!("refs/remotes/origin/{target}"), self.main());
+        let (ours, theirs) = (format!("refs/remotes/origin/{target}"), self.main());
         let contains = |new: &str, old: &str| self.git(&["merge-base", "--is-ancestor", old, new]).ok;
         let commit = if !self.has(&ours) || !contains(&ours, &theirs) && contains(&theirs, &ours) {
             theirs
@@ -119,7 +119,7 @@ impl Clone {
         }
         let spec = format!("+refs/heads/{target}:refs/remotes/origin/{target}");
         let fetched = git_far(&self.folder, &["fetch", "--quiet", "--no-tags", "origin", &spec], FETCH);
-        if fetched.ok { Ok(()) } else { fail(format!("could not fetch `{target}` from `{default}`: {}", last_line(&fetched.err))) }
+        if fetched.ok { Ok(()) } else { fail(format!("could not fetch `{target}`: {}", last_line(&fetched.err))) }
     }
 
     /// A commit that merges the default branch into a collection branch.

@@ -351,7 +351,7 @@ mod tests {
     fn a_setting_opens_no_key_no_tool_and_no_repository() {
         let folder = tempfile::tempdir().expect("a folder");
         let home = folder.path().join("home");
-        for name in ["data", "code/thing/.git", ".cargo/bin", ".cache/uv", ".config/git"] {
+        for name in ["data", "code/thing/.git", ".cargo/bin", ".cache/uv", ".config/git", ".claude-work"] {
             fs::create_dir_all(home.join(name)).expect("a folder");
         }
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("innocent")).expect("a link that leads nowhere yet");

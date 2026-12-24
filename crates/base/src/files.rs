@@ -68,7 +68,7 @@ pub fn note(path: &Path) -> Table {
     object(path).ok().flatten().unwrap_or_default()
 }
 
-/// The files of a folder with this ending, sorted. None when there is no such folder.
+/// The files of a folder with this ending, sorted. A folder that is not there has none.
 pub fn with_ending(folder: &Path, ending: &str) -> Vec<PathBuf> {
     let there = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
     let mut found: Vec<PathBuf> = there.filter(|path| path.extension().is_some_and(|its| its == ending)).collect();

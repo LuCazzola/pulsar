@@ -130,8 +130,11 @@ fn waiting(computer: &Computer, clone: &Clone) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for pull in pulls.iter().filter(|pull| !policy.is_strangers(pull)) {
         let head = pull["head"]["sha"].as_str().unwrap_or("");
+        if head.is_empty() || head.starts_with('-') {
+            continue; // an option for git is no commit
+        }
         let start = clone.git(&["merge-base", &clone.main(), head]).text();
-        if start.is_empty() || head.starts_with('-') {
+        if start.is_empty() {
             continue;
         }
         let changed = clone.git(&[&["diff", "--name-only", &start, head, "--"], &SHARED[..]].concat()).text();

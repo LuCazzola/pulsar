@@ -31,7 +31,7 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
     if in_session_of_an_agent() {
         return fail("constellations are the owner's; an agent session changes none");
     }
-    if !NAME.is_match(name) {
+    if matches!(action, Action::Add { .. }) && !NAME.is_match(name) {
         return fail("a name has small letters, digits and `-`, 40 at most");
     }
     let _alone = files::lock(computer, &format!("{repo}.settings.lock"), true)?; // one change at a time

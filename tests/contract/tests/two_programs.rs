@@ -64,8 +64,8 @@ fn each_program_reads_what_the_other_wrote() {
         let world = team();
         let ours = |args: &[&str]| done(world.pulsar(args));
         let theirs = |args: &[&str]| done(python(&world, args));
-        let (first, second): (&dyn Fn(&[&str]) -> String, &dyn Fn(&[&str]) -> String) =
-            if python_first { (&theirs, &ours) } else { (&ours, &theirs) };
+        let first = |args: &[&str]| if python_first { theirs(args) } else { ours(args) };
+        let second = |args: &[&str]| if python_first { ours(args) } else { theirs(args) };
         first(&["sync"]);
         let before = written(&world);
         let again = second(&["sync"]);
@@ -75,7 +75,10 @@ fn each_program_reads_what_the_other_wrote() {
         first(&["set", "squad.zoe.effort", "low"]);
         first(&["constellation", "remove", "duo"]);
         assert_eq!(settings(&second(&["set", "--json"])), settings(&first(&["set", "--json"])));
+        world.plays("zoe", json!([{"calls": [{"tool": "Bash", "input": {"command": "command -v pulsar"}, "inside": true}]}]));
         world.pulsar(&["run", "demo-zoe"]);
+        let typed = world.sessions()[0]["calls"][0]["result"]["out"].as_str().unwrap_or("").trim().to_string();
+        assert_eq!(typed, program::under_test().display().to_string(), "a session types `pulsar` and gets another program");
         assert_eq!(world.runs("demo-zoe").len(), 1, "a run of Python leaves its record");
         world.write("state/active/demo-squad.json", r#"{"agent": "zoe"}"#); // a run that died left this
         first(&["status"]);
