@@ -75,7 +75,7 @@ fn compare_names_the_state_of_each_file_and_replaces_only_what_is_named() {
     assert!(keys.contains(&json!("environment.setup")) && !keys.contains(&json!("version")), "{keys:?}");
 
     // The section as an earlier version wrote it: its hash is in `templates.lock.json`.
-    world.write("demo/CLAUDE.md", &format!("# Mine\n\n{}\n## Other\n\nText.\n", include_str!("earlier/CLAUDE.section.md")));
+    world.write("demo/CLAUDE.md", &format!("# Mine\n\n{}\n## Other\n\nText.\n", include_str!("../earlier/CLAUDE.section.md")));
     world.write(&format!("demo/{WORKFLOW}"), "mine\n");
     world.write("demo/.skills/pulsar/agents/planner.md", "x");
     let found = states(&world);

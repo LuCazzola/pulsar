@@ -1,6 +1,5 @@
 //! The computer's side of the control page: the state that goes out, the requests that come in, questions, talks, and
 //! what an agent shows. `attacks/requests.rs` has the requests that are refused.
-#![recursion_limit = "256"] // the contract of `state.json` is one large `json!`
 use std::path::Path;
 
 use contract::github::{bot, owner};

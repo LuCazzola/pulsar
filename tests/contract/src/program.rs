@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use crate::world::write_program;
+
 /// The top of the repository that this suite is in.
 pub fn repository() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("tests/contract is two folders down")
@@ -94,7 +96,7 @@ fn split(rust: &Path) -> PathBuf {
         std::fs::create_dir_all(&folder).expect("a folder beside the program");
         // In one step: another test program can start it at this moment.
         let part = folder.join(format!("part-{}", std::process::id()));
-        std::fs::write(&part, text).expect("the script");
+        write_program(&part, &text);
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).expect("a script can start");
         std::fs::rename(&part, &script).expect("the script in its place");
     }
