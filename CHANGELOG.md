@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## Unreleased
+
+**Changed**
+
+- The site is at https://lucazzola.github.io/pulsar/, from the folder `site/`. The old address sends visitors there.
+
 ## 0.3.21 (2026-12-24)
 
 Pulsar has its own repository again: `LuCazzola/pulsar`. Its history came along.
