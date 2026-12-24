@@ -577,8 +577,9 @@ class Timer(Place):
             state = timer.state()
         told = (self.home / "told").read_text()
         self.assertIn("systemctl --user disable --now pulsar-a.timer", told)
-        self.assertIn("systemd-run --user --collect --quiet --unit=pulsar-a-now --setenv=K=v x y", told)
-        self.assertIn("--unit=pulsar-b x --prefer=$${NPM_TOKEN} $$HOME", told)
+        self.assertIn("systemd-run --user --collect --quiet --unit=pulsar-a-now --property=OOMPolicy=continue --property=MemoryMax=80% --setenv=K=v x y", told)
+        self.assertIn("\nOOMPolicy=continue\nMemoryMax=80%\n", (self.dir / "units/pulsar-a.service").read_text())
+        self.assertIn("MemoryMax=80% x --prefer=$${NPM_TOKEN} $$HOME", told)
         self.assertTrue(state.installed and not state.configured)
         self.assertIn("loginctl enable-linger", state.fix)
 

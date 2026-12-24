@@ -188,6 +188,7 @@ Only strangers wait. Nothing asks a trusted person for an extra step.
 
 ## The computer
 
+- **Memory.** A run gets at most 80% of the computer's memory. When it needs more, the system ends one command, and the run goes on. The agent sees that its command was killed.
 - **Disk.** Below `[limits] free_gb` no session starts. Below half of it, a session may only look, delete, commit and push: to kill it would lose work. `run_gb` limits one run, measured every two minutes. Copies in `/tmp` are not measured. After a run, ignored folders over 200 MB go, when everything is pushed.
 - **Package caches.** Each session has its own, so nothing that a builder writes there reaches the reviewer or the owner. The setup has one for each repository, and copies from it. A hard link would let a session change the cached file. When the disk is short, that cache goes first.
 - **Settings of one computer.** `~/.config/pulsar/<repo>.toml` holds what a person tunes often, so that trying a model needs no pull request. `AGENT_KEYS` and `CONSTELLATION_KEYS` list what is allowed there, so a new safety rule is never open by accident. An agent in one constellation wins over the agent, which wins over the repository. A change of an agent reaches a run at its next session.

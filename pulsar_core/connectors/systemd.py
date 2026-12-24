@@ -7,6 +7,9 @@ from pathlib import Path
 
 from .base import ConnectorError, State, Timer
 
+# A command that takes too much memory dies alone. Without the first, systemd ends the whole run with it.
+MEMORY = ("OOMPolicy=continue", "MemoryMax=80%")
+
 
 class Systemd(Timer):
     id = "systemd"
@@ -54,7 +57,7 @@ class Systemd(Timer):
         lines = "\n".join(f'Environment="{key}={value}"' for key, value in env.items())
         (self.units / f"pulsar-{name}.service").write_text(
             f"[Unit]\nDescription=pulsar routine {name}\n\n"
-            f"[Service]\nType=oneshot\n{limit}{lines}\n"
+            f"[Service]\nType=oneshot\n{limit}" + "".join(f"{one}\n" for one in MEMORY) + f"{lines}\n"
             f"ExecStart={' '.join(map(str, command))}\n")
         timer = self.units / f"pulsar-{name}.timer"
         if not schedule:
@@ -90,6 +93,7 @@ class Systemd(Timer):
                              stderr=subprocess.DEVNULL, start_new_session=True)
             return
         done = subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit=pulsar-{name}",
+                               *(f"--property={one}" for one in MEMORY),
                                *(f"--setenv={key}={value}" for key, value in env.items()),
                                *(part.replace("$", "$$") for part in command)], capture_output=True, text=True)
         if done.returncode != 0:

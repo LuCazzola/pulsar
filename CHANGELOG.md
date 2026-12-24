@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## Unreleased: 0.3.19
+## 0.3.19 (2026-12-24)
 
 Your team is yours: who works on your computer, and with which texts, does not come from a repository any more.
 
@@ -31,6 +31,10 @@ Your team is yours: who works on your computer, and with which texts, does not c
 
 - Research. `dream-team` is the constellation of a new setup: the planner gives clear tasks to the builder, and open questions to the new `scientist`. The issue is its notebook, and the rule for yes and no stands there before the numbers. `reviewer-2` then tries to break the result. No experiment merges by itself. `research-lab` has this line alone, and `dev-squad` the builder's.
 - `max_tries` of an agent: how many tries on one question may fail before you are asked. 3 when nothing is set.
+
+**Fixed**
+
+- A command that takes all the memory no longer ends the whole run. A run gets at most 80% of the computer's memory, and only the command that is too large is ended.
 
 **New names**
 
