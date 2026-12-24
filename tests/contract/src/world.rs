@@ -224,7 +224,11 @@ impl World {
     }
 
     fn program_at(&self, path: &Path, script: &str) {
-        fs::write(path, format!("#!/bin/sh\n{script}\n")).expect("a program of the case");
+        // Another program writes the file. All cases share this process, and a program that another case starts at this
+        // moment would hold the file open for writing: Linux starts no such file ("Text file busy").
+        let write =
+            Command::new("/bin/sh").args(["-c", r#"printf %s "$2" >"$1""#, "sh"]).arg(path).arg(format!("#!/bin/sh\n{script}\n")).status();
+        assert!(write.is_ok_and(|done| done.success()), "no program at {}", path.display());
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("a program can start");
     }
 
