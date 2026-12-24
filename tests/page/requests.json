@@ -1,0 +1,5 @@
+{
+  "answer": ["ask", "head", "value"],
+  "pause": [],
+  "set": ["agent", "constellation", "key", "value"]
+}
