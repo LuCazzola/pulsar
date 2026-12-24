@@ -5,6 +5,7 @@
 //! requests to GitHub, and what the coding agent saw. No case calls code of pulsar.
 pub mod github;
 pub mod guards;
+pub mod kept;
 pub mod program;
 pub mod session;
 pub mod stage;

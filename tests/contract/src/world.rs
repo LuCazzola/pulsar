@@ -18,6 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
@@ -90,6 +91,8 @@ pub struct Running {
     said: String,
     out: File,
     err: File,
+    /// What the program says on its terminal, when it has one.
+    heard: Option<JoinHandle<String>>,
 }
 
 /// How one start of the program ended.
@@ -239,6 +242,31 @@ impl World {
         self
     }
 
+    /// The repository before pulsar: no file of pulsar, one check in its `Makefile`, and a GitHub that keeps what is
+    /// written to it. The app is made already. A wait for the person's merge ends at once.
+    pub fn before_setup(mut self) -> World {
+        fs::remove_file(self.path("state/setup/demo.json")).expect("the finished setup");
+        fs::remove_dir_all(self.checkout().join(".skills")).expect("the files of pulsar");
+        self.github.keep();
+        self.program("socat", "exit 0");
+        self.set("PULSAR_SETUP_WAIT", "0");
+        self.merge(ACME, &[("Makefile", "test:\n\ttrue\n")]);
+        self
+    }
+
+    /// The owner merges the pull request of the setup.
+    pub fn merge_setup(&self) {
+        let before = self.main();
+        self.git(&["push", "-q", "origin", "refs/heads/pulsar-init:refs/heads/main"], "");
+        self.recorded(ACME, &before);
+        self.github.kept(|kept| {
+            for pull in kept.lists.get_mut("pulls").into_iter().flatten() {
+                pull["state"] = json!("closed");
+                pull["merged_at"] = json!("2026-12-24T07:00:00Z");
+            }
+        });
+    }
+
     /// What the coding agent plays when it is `agent`: a list with one entry for each of its sessions. The last entry
     /// repeats. The keys of an entry, each of which can be left out:
     ///
@@ -342,12 +370,17 @@ impl World {
             .stderr(give(&err))
             .spawn()
             .expect("PULSAR_BIN can start");
-        Running { child, said: args.join(" "), out, err }
+        Running { child, said: args.join(" "), out, err, heard: None }
     }
 
     /// Start the program with a person at a terminal, who types `typed`, and wait for its end. What it says on the
     /// terminal is in `out`.
     pub fn at_terminal(&self, args: &[&str], typed: &str) -> Ran {
+        self.start_at_terminal(args, typed).end()
+    }
+
+    /// The same, and do not wait.
+    pub fn start_at_terminal(&self, args: &[&str], typed: &str) -> Running {
         let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a terminal");
         grantpt(&ours).and_then(|()| unlockpt(&ours)).expect("the terminal opens");
         let name = ptsname(&ours, Vec::new()).expect("its name").into_string().expect("a path");
@@ -364,8 +397,7 @@ impl World {
             String::from_utf8_lossy(&bytes).into_owned()
         });
         let empty = || tempfile::tempfile().expect("a file");
-        let ran = Running { child, said: args.join(" "), out: empty(), err: empty() }.end();
-        Ran { out: heard.join().expect("the terminal was read"), ..ran }
+        Running { child, said: args.join(" "), out: empty(), err: empty(), heard: Some(heard) }
     }
 
     /// Wait until `there` is true: something that a program in the background does.
@@ -423,6 +455,11 @@ impl World {
 }
 
 impl Running {
+    /// Whether it still runs.
+    pub fn goes_on(&mut self) -> bool {
+        self.child.try_wait().expect("the program can be waited for").is_none()
+    }
+
     /// Wait for its end.
     pub fn end(mut self) -> Ran {
         let end = Instant::now() + LIMIT;
@@ -431,8 +468,11 @@ impl Running {
             std::thread::sleep(Duration::from_millis(10));
             status = self.child.try_wait().expect("the program can be waited for");
         }
-        let ran = Ran { code: status.and_then(|status| status.code()), out: text_of(&self.out), err: text_of(&self.err) };
+        let mut ran = Ran { code: status.and_then(|status| status.code()), out: text_of(&self.out), err: text_of(&self.err) };
         assert!(status.is_some(), "`pulsar {}` had no end after {LIMIT:?}: {ran:?}", self.said);
+        if let Some(heard) = self.heard.take() {
+            ran.out = heard.join().expect("the terminal was read");
+        }
         ran
     }
 }

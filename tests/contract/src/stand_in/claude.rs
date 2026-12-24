@@ -19,6 +19,11 @@ pub fn main(world: &Path, args: &[String]) -> i32 {
             let usual = json!({"loggedIn": true, "authMethod": "claude.ai"});
             println!("{}", about.get("login").unwrap_or(&usual));
         }
+        ["plugin", ..] => {
+            let mut log = fs::OpenOptions::new().create(true).append(true).open(world.join("plugin")).expect("the log of the case");
+            writeln!(log, "{}", args.join(" ")).expect("the log of the case");
+            return i32::from(about["plugin fails"] == true);
+        }
         _ if words.contains(&"stream-json") => {} // it is asked for its models, and does not tell them
         _ => return session(world, args),
     }
@@ -77,12 +82,36 @@ fn session(world: &Path, args: &[String]) -> i32 {
     if let Some(report) = scene["report"].as_str() {
         fs::write(work.join(".pulsar-run/report.md"), report).expect("the report of the session");
     }
+    let text = verified(given("-p"), &work).unwrap_or_else(|| scene["text"].as_str().unwrap_or("done").to_string());
     println!(
         "{}",
-        json!({"type": "result", "result": scene["text"].as_str().unwrap_or("done"), "session_id": id,
+        json!({"type": "result", "result": text, "session_id": id,
                "total_cost_usd": scene["cost"].as_f64().unwrap_or(0.5), "is_error": scene["error"].as_bool().unwrap_or(false)})
     );
     0
+}
+
+/// What `pulsar verify` asks of a session: to run each check and tell its exit code, or to run the test of the login.
+/// None for any other work.
+fn verified(prompt: &str, work: &Path) -> Option<String> {
+    if prompt.contains("/login.sh") {
+        // A step that starts with `!` tries what the coding agent's own sandbox stops. This stand-in has no sandbox, so
+        // it leaves these steps out, and says that they held. No case proves them: `COVERAGE.md` says so.
+        let script = fs::read_to_string(work.join(".pulsar-run/login.sh")).ok()?;
+        let steps = script.lines().map(|line| match line.strip_prefix("if said=$(! ").and_then(|rest| rest.split_once("; then ")) {
+            Some((_, then)) => format!("if true; then {then}\n"),
+            None => format!("{line}\n"),
+        });
+        shell(&steps.collect::<String>(), "").ok()?;
+        return Some("done".into());
+    }
+    let list = prompt.contains("PULSAR-CHECK").then(|| prompt.rsplit("\n\n").next())??;
+    let tell = |line: &str| {
+        let (number, command) = line.split_once(". ")?;
+        let code = shell(command, "").ok()?.status.code().unwrap_or(-1);
+        Some(format!("PULSAR-CHECK {number} {code} 61 done"))
+    };
+    Some(list.lines().filter_map(tell).collect::<Vec<_>>().join("\n"))
 }
 
 fn read(path: &Path) -> Value {
