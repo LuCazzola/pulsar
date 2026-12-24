@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs pulsar on this computer, and sets up the repository of this folder. No coding agent takes part.
-#   curl -fsSL https://raw.githubusercontent.com/LuCazzola/skills/main/skills/engineering/pulsar/install.sh | sh
-# It takes the newest release: the newest tag `pulsar-v<version>`. A release with the files pulsar.tgz and
+#   curl -fsSL https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh | sh
+# It takes the newest release: the newest tag `v<version>`. A release with the files pulsar.tgz and
 # pulsar.tgz.sha256 is checked against its digest. PULSAR_SOURCE names another folder or archive.
 # It writes the runner in ~/.local/share/pulsar and the link ~/.local/bin/pulsar. Everything else is in the
 # plan that `pulsar setup` shows, before one yes.
@@ -10,15 +10,15 @@ main() {
     say() { printf 'pulsar: %s\n' "$*" >&2; }
     # -I: no module of the folder that this runs in is loaded
     python3 -I -c 'import sys, tomllib' 2>/dev/null || { say "Python 3.11 or later is missing. Install it, then run this again"; exit 1; }
-    site="${PULSAR_SITE:-https://github.com/LuCazzola/skills}"  # another one in the tests
-    archives="${PULSAR_ARCHIVES:-https://codeload.github.com/LuCazzola/skills/tar.gz}"
+    site="${PULSAR_SITE:-https://github.com/LuCazzola/pulsar}"  # another one in the tests
+    archives="${PULSAR_ARCHIVES:-https://codeload.github.com/LuCazzola/pulsar/tar.gz}"
     from="${PULSAR_SOURCE:-}"
     new="$(mktemp -d)"
     trap 'rm -rf "$new"' EXIT
     if [ -z "$from" ]; then
         # No answer is no reason to take something else: only a list without a release leads to `main`.
-        git ls-remote --tags --refs "$site" 'refs/tags/pulsar-v*' >"$new/tags" 2>/dev/null || { say "GitHub did not give the list of releases. Is there a connection, and is git here?"; exit 1; }
-        tag="$(sed -n 's|^.*refs/tags/\(pulsar-v[0-9][0-9.]*\)$|\1|p' "$new/tags" | sort -V | tail -n 1)"
+        git ls-remote --tags --refs "$site" 'refs/tags/v*' >"$new/tags" 2>/dev/null || { say "GitHub did not give the list of releases. Is there a connection, and is git here?"; exit 1; }
+        tag="$(sed -n 's|^.*refs/tags/\(v[0-9][0-9.]*\)$|\1|p' "$new/tags" | sort -V | tail -n 1)"
         if [ -z "$tag" ]; then
             from="$archives/refs/heads/main"
         else
@@ -41,7 +41,7 @@ sys.exit(want != [hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()])' 
         fi
         mkdir "$new/files"
         tar -xzf "$new/pulsar.tgz" -C "$new/files" --strip-components=1
-        root="$new/files/skills/engineering/pulsar"
+        root="$new/files"
     fi
     python3 -I "$root/bin/pulsar" install
     runner="${PULSAR_HOME:-$HOME/.local/share/pulsar}/bin/pulsar"

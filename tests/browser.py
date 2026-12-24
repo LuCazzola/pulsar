@@ -126,7 +126,7 @@ class Page:
     def event(self, method, params):
         if method == "Fetch.requestPaused":
             request = params["request"]
-            counts = request["url"] == "https://api.github.com/repos/LuCazzola/skills"  # the public stars and forks, for the button
+            counts = request["url"] == "https://api.github.com/repos/LuCazzola/pulsar"  # the public stars and forks, for the button
             if not counts:
                 self.asked.append((request["method"], request["url"]))
             answer = self.counts(request) if counts else self.github(request) if self.github and request["url"].startswith("https://api.github.com/") else None

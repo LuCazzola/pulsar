@@ -6,7 +6,7 @@ export const STATE_REPO = 'pulsar-state';
 export const TOKENS = 'https://github.com/settings/personal-access-tokens';
 
 // Pulsar's own public repository, asked without a token: [stars, forks], or null.
-export const SOURCE = 'LuCazzola/skills';
+export const SOURCE = 'LuCazzola/pulsar';
 export async function counts() {
   try {
     const r = await fetch(`${API}/repos/${SOURCE}`, {credentials: 'omit', referrerPolicy: 'no-referrer'}), is = r.ok && await r.json(), n = [is.stargazers_count, is.forks_count];
@@ -17,8 +17,8 @@ export async function counts() {
 // The newest release of pulsar, as "0.3.20", or "". Asked without a token too.
 export async function release() {
   try {
-    const r = await fetch(`${API}/repos/${SOURCE}/git/matching-refs/tags/pulsar-v`, {credentials: 'omit', referrerPolicy: 'no-referrer'}), refs = r.ok && await r.json();
-    return newest(refs.map(x => String(x?.ref).replace('refs/tags/pulsar-v', '')));
+    const r = await fetch(`${API}/repos/${SOURCE}/git/matching-refs/tags/v`, {credentials: 'omit', referrerPolicy: 'no-referrer'}), refs = r.ok && await r.json();
+    return newest(refs.map(x => String(x?.ref).replace('refs/tags/v', '')));
   } catch { return ''; }
 }
 

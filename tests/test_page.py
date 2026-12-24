@@ -97,9 +97,9 @@ class GitHub:
             return None
         if method == "OPTIONS":
             return 204, {**open_to_all, "Access-Control-Allow-Headers": "authorization, content-type, if-none-match, x-github-api-version", "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE"}, b""
-        if path == "/repos/LuCazzola/skills/git/matching-refs/tags/pulsar-v" and self.releases:
+        if path == "/repos/LuCazzola/pulsar/git/matching-refs/tags/v" and self.releases:
             self.asked_with.append(heads)
-            return say(200, [{"ref": f"refs/tags/pulsar-v{v}"} for v in self.releases])
+            return say(200, [{"ref": f"refs/tags/v{v}"} for v in self.releases])
         if heads.get("authorization") != f"Bearer {self.token}":
             return say(401)
         if self.limited:
@@ -377,7 +377,7 @@ class Signing(Case):
     def test_the_button_shows_the_stars_and_forks_and_works_without_them(self):
         page = self.open(github=GitHub())
         button = "document.querySelector('.src')"
-        self.assertEqual(page.js(f"{button}.textContent"), "LuCazzola/skills", "GitHub did not answer")
+        self.assertEqual(page.js(f"{button}.textContent"), "LuCazzola/pulsar", "GitHub did not answer")
         sent = []
 
         def counts(request):
@@ -386,7 +386,7 @@ class Signing(Case):
         page.counts = counts
         page.go(self.address + "/?again")
         page.wait(f"{button}?.textContent.includes('1.2k')")
-        self.assertEqual(page.js(f"{button}.textContent"), "LuCazzola/skills1.2k stars7 forks")
+        self.assertEqual(page.js(f"{button}.textContent"), "LuCazzola/pulsar1.2k stars7 forks")
         self.assertFalse(sent[0] & {"authorization", "referer", "cookie"}, sent)
 
     def test_the_form_stands_in_the_middle_of_the_window(self):

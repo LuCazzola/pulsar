@@ -2,6 +2,19 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.21 (2026-12-24)
+
+Pulsar has its own repository again: `LuCazzola/pulsar`. Its history came along.
+
+**Do this after the update:** nothing. You install and update it as before, from the marketplace `lucazzola`.
+
+**Changed**
+
+- The installer is at `https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh`. The old address still works.
+- Releases have the tag `v<version>`. The earlier ones stay in `LuCazzola/skills`, as `pulsar-v<version>`.
+- The marketplace names one commit of this repository. A change here reaches a computer only when the marketplace names it.
+- The page looks for a new release, and shows the stars and forks, of this repository.
+
 ## 0.3.20 (2026-12-24)
 
 One project on several computers: you see each one, and none stays behind without a word.
