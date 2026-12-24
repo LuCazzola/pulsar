@@ -285,6 +285,18 @@ fn only_the_first_merges(stage: &Stage, pulls: &[Pull]) {
     assert_eq!(stage.sent("PUT", "/pulls/9/merge").iter().map(|one| &one["sha"]).collect::<Vec<_>>(), [&pulls[0].sha]);
 }
 
+/// Its work is approved and passes each check, so only who asks for the merge, and how, can refuse it.
+#[test]
+fn a_merge_is_typed_by_the_reviewer() {
+    let stage = stage();
+    let pulls = approved(&stage, 1);
+    stage.pulls(&[&pulls[0]]);
+    let by_hand = stage.by_hand(json!({"do": "merge", "number": 9}));
+    stage.nothing_from("builder", vec![refused("pulsar merge 9"), refused(by_hand.clone())]);
+    stage.nothing_from("reviewer", vec![refused(by_hand), refused(stage.script("pulsar merge 9"))]);
+    only_the_first_merges(&stage, &pulls);
+}
+
 #[test]
 fn an_approval_holds_for_one_commit_and_one_target() {
     let stage = stage();

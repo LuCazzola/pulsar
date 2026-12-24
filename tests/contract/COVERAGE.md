@@ -40,7 +40,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `notebook` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
 | `challenge` | `desk::a_question_is_answered_after_its_plan_and_one_challenge` |
 | `runs` | `desk::runs_show_no_title_and_nothing_of_a_fork` |
-| `merge` | `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::a_decision_is_typed_by_the_reviewer`, `desk::nothing_goes_to_github_in_a_pause` |
+| `merge` | `desk::a_merge_is_typed_by_the_reviewer`, `desk::an_approval_holds_for_one_commit_and_one_target`, `desk::an_approval_by_somebody_else_merges_nothing`, `desk::nothing_goes_to_github_in_a_pause` |
 | `drop` | `desk::a_branch_with_unmerged_work_is_not_dropped`, `desk::nothing_goes_to_github_in_a_pause` |
 | `ask` | #17 |
 | `show` | #17 |
