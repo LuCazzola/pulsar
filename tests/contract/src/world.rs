@@ -90,7 +90,19 @@ impl Ran {
 impl World {
     /// Use `world!()`, which knows where cargo put the stand-in.
     pub fn new(stand_in: &str, config: &str) -> World {
-        let folder = tempfile::Builder::new().prefix("contract-").tempdir().expect("a temporary folder");
+        World::within(&std::env::temp_dir(), stand_in, config)
+    }
+
+    /// Use `world_with_boxes!(config)`. This case has the real `bwrap`. `place` is a folder outside `/tmp`: a box puts
+    /// an empty folder over `/tmp`, and that alone would hide the home folder of a case in it.
+    pub fn with_boxes(place: &str, stand_in: &str, config: &str) -> World {
+        let world = World::within(Path::new(place), stand_in, config);
+        fs::remove_file(world.path("bin/bwrap")).expect("the stand-in was there");
+        world
+    }
+
+    fn within(place: &Path, stand_in: &str, config: &str) -> World {
+        let folder = tempfile::Builder::new().prefix("contract-").tempdir_in(place).expect("a temporary folder");
         let at = folder.path().canonicalize().expect("the folder is there");
         let github = GitHub::start();
         for name in ["home/.claude", "state/setup", "config", "units", "tmp", "bin", "run", "scenes", "seen"] {
@@ -107,7 +119,7 @@ impl World {
         // The preflight asks for the smallest box, which an agent's sandbox refuses. This answers that question alone.
         world.program(
             "bwrap",
-            r#"for last; do :; done; [ "$last" = true ] && exit 0; echo 'this case has no box: World::with_boxes' >&2; exit 97"#,
+            r#"for last; do :; done; [ "$last" = true ] && exit 0; echo 'this case has no box: world_with_boxes!' >&2; exit 97"#,
         );
         // Git finds the repository through its address on GitHub, and still names that address, as it does for a person.
         world.program("git", r#"[ "$*" = "remote get-url origin" ] && set -- config --get remote.origin.url; exec /usr/bin/git "$@""#);
@@ -162,12 +174,6 @@ impl World {
     /// The commit of the default branch on GitHub.
     pub fn main(&self) -> String {
         self.git(&["-C", &self.path("demo.git").display().to_string(), "rev-parse", "main"], "")
-    }
-
-    /// Give this case the real `bwrap`: ask `program::box_for` first.
-    pub fn with_boxes(self) -> World {
-        fs::remove_file(self.path("bin/bwrap")).expect("the stand-in was there");
-        self
     }
 
     /// A place in the folder of the case.

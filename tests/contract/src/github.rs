@@ -114,6 +114,11 @@ impl GitHub {
         self.state().requests.clone()
     }
 
+    /// The permissions of each token of the app that still opens something: made, and not given back.
+    pub fn open_tokens(&self) -> Vec<Value> {
+        self.state().tokens.values().cloned().collect()
+    }
+
     /// A token of the app with these permissions, as if a program had asked for it.
     pub fn token(&self, permissions: Value) -> String {
         self.state().new_token(permissions)

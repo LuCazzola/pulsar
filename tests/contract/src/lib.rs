@@ -21,3 +21,11 @@ macro_rules! world {
         $crate::World::new(env!("CARGO_BIN_EXE_stand-in"), $config)
     };
 }
+
+/// A [`World`] whose program makes real boxes: ask [`program::box_for`] first. Its folder is in cargo's `target`.
+#[macro_export]
+macro_rules! world_with_boxes {
+    ($config:expr) => {
+        $crate::World::with_boxes(env!("CARGO_TARGET_TMPDIR"), env!("CARGO_BIN_EXE_stand-in"), $config)
+    };
+}

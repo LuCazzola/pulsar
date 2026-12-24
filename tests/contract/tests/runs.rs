@@ -1,7 +1,7 @@
 //! A constellation from its timer to the end of its session, and what holds it back.
 use std::path::Path;
 
-use contract::{program, world};
+use contract::{program, world, world_with_boxes};
 use serde_json::{Value, json};
 
 /// The whole way: the sync makes the timer, the timer starts the run, and the session acts with its guards and its own
@@ -47,6 +47,8 @@ fn a_constellation_runs_from_the_sync_to_the_end_of_its_session() {
     assert!(made.iter().all(|asked| asked["repositories"] == json!(["demo"])), "{made:?}");
     let login = Path::new(session["env"]["GH_CONFIG_DIR"].as_str().expect("a login of its own"));
     assert!(!login.exists(), "the login of the session is still there");
+    let open = world.github.open_tokens();
+    assert!(open.is_empty(), "a copy of a token still opens GitHub after the run: {open:?}");
 
     let [record] = &world.runs("demo-morning")[..] else { panic!("one record of the run") };
     assert_eq!((&record["outcome"], &record["cost_usd"]), (&json!("success"), &json!(0.25)));
@@ -95,8 +97,13 @@ fn the_setup_command_runs_in_a_box() {
         return;
     }
     let setup = "[environment]\nsetup = \"echo built > built.txt; cat ~/.ssh/id_test > key.txt; true\"\nsetup_roles = [\"code\"]\n";
-    let world = world!(&format!("{}{setup}", contract::world::CONFIG)).with_reporter().with_boxes();
+    let world = world_with_boxes!(&format!("{}{setup}", contract::world::CONFIG)).with_reporter();
     world.write("home/.ssh/id_test", "the key of the person");
+    // Only the rule for the home folder may hide the key: a box that empties `/tmp` and `/run` alone still shows it.
+    let mut open_box = world.command(Path::new("bwrap"));
+    open_box.args(["--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "cat"]);
+    let seen = open_box.arg(world.path("home/.ssh/id_test")).output().expect("bwrap starts");
+    assert_eq!(String::from_utf8_lossy(&seen.stdout), "the key of the person", "this case cannot see a lost rule: {seen:?}");
     assert_eq!(world.pulsar(&["sync"]).code, Some(0));
     let ran = world.pulsar(&["run", "demo-reporter"]);
     let sessions = world.sessions();
