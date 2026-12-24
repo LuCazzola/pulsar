@@ -12,8 +12,8 @@ def too_small(job, place, known):
     if known.get("tested") != place.digest() and not job["test"]:
         return "was not tested since its file changed: the person runs `pulsar place test`"
     images = place.box.get("images", {})
-    if images and job["image"] not in images:
-        return f"needs `--image`, one of {', '.join(images)}"
+    if job["image"] not in (images or {"": ""}):
+        return f"needs `--image`, one of {', '.join(images)}" if images else "has no images: leave `--image` out"
     if missing := [d for d in job["data"] if d not in place.data]:
         return f"does not have the data {', '.join(missing)}"
     for key, word in (("gpus", "GPUs"), ("cpus", "CPUs"), ("memory_gb", "GB of memory"), ("hours", "hours")):

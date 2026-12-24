@@ -22,8 +22,8 @@ def cmd_places(_args):
 def cmd_start(args):
     asking.session_folder("job start")
     run = args.run[1:] if args.run[:1] == ["--"] else args.run
-    given = {key: getattr(args, key) for key in ("issue", "name", "gpus", "gpu_gb", "cpus", "memory_gb", "hours", "image", "data", "results", "progress", "wait")}
-    said = json.loads(asking.send("job", sha=asking.own_git("rev-parse", "HEAD").stdout.strip(), wanted=args.place, run=run, **given))
+    given = {key: getattr(args, key) for key in ("issue", "name", "gpus", "gpu_gb", "cpus", "memory_gb", "hours", "image", "data", "results", "progress")}
+    said = json.loads(asking.send("job", sha=asking.own_git("rev-parse", "HEAD").stdout.strip(), wanted=args.place, run=run, short=args.wait, **given))
     print(said["text"], flush=True)
     if not args.wait:
         return

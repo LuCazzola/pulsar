@@ -66,6 +66,9 @@ def end(job, state, note):
     job["ran"] = store.ran_hours(job)
     (store.folder(job["id"]) / "code.tar").unlink(missing_ok=True)
     store.save(job)
+    if job["test"]:
+        with contextlib.suppress(places.Bad):  # its file is gone or has a fault, and takes no job
+            trial.judge(job)
 
 
 def find_place(job):
@@ -176,7 +179,7 @@ def step(job, place, word):
     job.update(state="running", started=job["started"] or store.now(), note="is being stopped" if why else "")
     job["ran"] = store.ran_hours(job)
     if (found["silent"] or 0) > SILENT_HOURS * 3600:
-        job["note"] = f"no new line in its log for {found['silent'] // 60} minutes"
+        job["note"] = f"no new line in its log for {found['silent'] // 3600} hours"
         if not job["stuck"] and job["issue"]:
             job.update(stuck=True, told=False, tries=0)
     return None
@@ -207,8 +210,6 @@ def bring_back(job, place, found):
         end(job, "stopped", why)
     else:
         end(job, "failed", found["why"] or EXITS.get(found["code"], "it ended with no exit code" if found["code"] is None else f"exit code {found['code']}"))
-    if job["test"]:
-        trial.judge(job, place)
 
 
 def results_of(job, place):

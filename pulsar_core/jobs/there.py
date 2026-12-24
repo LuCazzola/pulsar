@@ -74,7 +74,7 @@ def look(place):
                  gpus=[{"index": int(g[0]), "uuid": g[1], "minor": int(minors.get(g[1], g[0])), "gb": round(int(g[2]) / 1024, 1), "used_gb": round(int(g[3]) / 1024, 1), "name": g[4][:60]}
                        for g in gpus if len(g) == 5 and all(n.isdigit() for n in (g[0], g[2], g[3])) and re.fullmatch(r"GPU-[\w-]+", g[1])])
     note(place, **known)
-    return known
+    return facts(place)
 
 
 def unfit(place, known):
@@ -121,7 +121,6 @@ def start(job, place):
     if ask(place, "start", folder, how, text, *cluster, seconds=LOOK).strip() == b"new" and how == "own":
         # As a unit of its own: what a timer's program starts ends with that program.
         connectors.timer().start_detached(f"job-{job['id']}", ["/bin/sh", f"{folder}/run"], {"PATH": routines.unit_path()})
-
 
 
 def queue_of(place, jobs):

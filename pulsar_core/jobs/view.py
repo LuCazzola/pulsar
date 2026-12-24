@@ -30,7 +30,7 @@ def known_of(place):
     taken = {g["uuid"] for j in busy for g in j["gpu"]}
     return {"name": place.name, "kind": place.kind, "about": clean(place.about), "jobs": len(busy), "jobs_most": place.limit("jobs"),
             "gpus": [{"name": clean(g["name"]), "gb": g["gb"], "used_gb": g["used_gb"], "taken": g["uuid"] in taken} for g in known.get("gpus", [])],
-            "seen": known.get("at", ""), "away": (known.get("away") or {}).get("since", ""), "needs_login": bool((known.get("away") or {}).get("login")),
+            "away": (known.get("away") or {}).get("since", ""), "needs_login": bool((known.get("away") or {}).get("login")),
             "ready": known.get("tested") == place.digest()}
 
 
@@ -59,10 +59,11 @@ Then end your work on that issue: do not wait in the session."""
 
 
 def for_page(repo):
-    """`jobs` and `places` of state.json."""
+    """`jobs` of state.json. Nothing here changes by the minute: each change is a commit to the page's repository."""
     return [{**{k: j[k] for k in ("id", "name", "issue", "place", "state", "note", "gpus", "progress", "asked", "started", "ended", "hours", "files")},
-             "spent": round(spent(j), 2), "stopping": bool(store.stopping(j))} for j in reversed(store.every(repo)[-SHOWN:])]
+             "stopping": bool(store.stopping(j))} for j in reversed(store.every(repo)[-SHOWN:])]
 
 
 def places_for_page(project):
-    return [known_of(place) for place in places.every(project)[0]]
+    shown = [known_of(place) for place in places.every(project)[0]]
+    return [{**one, "gpus": [{key: gpu[key] for key in ("name", "gb", "taken")} for gpu in one["gpus"]]} for one in shown]

@@ -33,7 +33,7 @@ def begin(place, gpus, image):
     data = list(place.data)
     top = places.at_home(place.private.get("folder") or str(store.folder("here")), known["home"])
     opened = sorted({path.removeprefix(known["home"] + "/").split("/")[0] for path in (places.at_home(p, known["home"]) for p in place.box.get("programs", [])) if path.startswith(known["home"] + "/")})
-    job = store.new(code, name=f"test of {place.name}", test=True, wanted=place.name, waited_for=place.kind != "slurm", gpus=gpus, hours=0.1, image=image, data=data, results="out",
+    job = store.new(code, name=f"test of {place.name}", test=place.digest(), wanted=place.name, waited_for=place.kind != "slurm", gpus=gpus, hours=0.1, image=image, data=data, results="out",
                     run=["sh", "-c", TRIES, "test", known["home"], "\n".join(opened), top, *data])
     store.queue(job)
     return job
@@ -51,7 +51,8 @@ def verdict(job, place):
     return [(job["state"] == "done", f"the job ran to its end{'' if job['state'] == 'done' else ': ' + job['note']}"), *out]
 
 
-def judge(job, place):
+def judge(job):
+    """`tested` names what was tested: a file that the person changed meanwhile needs a new test."""
+    place = places.read(job["wanted"])
     found = verdict(job, place)
-    good = all(held for held, _ in found)
-    there.note(place, tested=place.digest() if good else "", verdict=found)
+    there.note(place, tested=job["test"] if all(held for held, _ in found) else "", verdict=found)

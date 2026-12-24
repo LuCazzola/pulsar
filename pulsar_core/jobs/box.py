@@ -8,8 +8,9 @@ from . import place as places
 WORK = "/work"
 LOG_BLOCKS = 100_000  # of 512 bytes, or of 1024 in some shells: 50 to 100 MB of a log are kept, and its end
 PIDS, SHARED_MEMORY = 4096, "8g"
-# What programs need of /etc. None of these names the computer or a person.
-ETC = ("ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "ssl", "ca-certificates", "pki", "localtime", "OpenCL", "vulkan")
+GRACE = 30  # seconds between "stop" and the end by force, to write a last checkpoint
+# What programs need of /etc. None of these names the computer or a person, nor where it stands, as `localtime` does.
+ETC = ("ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "ssl", "ca-certificates", "pki", "OpenCL", "vulkan")
 ETC_NETWORK = ("resolv.conf", "hosts", "nsswitch.conf")
 NVIDIA = ("/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia-uvm-tools")
 INSIDE = {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/tmp", "USER": "job", "LANG": "C.UTF-8"}
@@ -78,7 +79,7 @@ def launcher(job, place, folder, facts, seconds):
     # A cluster says which GPUs are the job's. Elsewhere the box has only those, so all that it sees are its own.
     steps.append('visible=${CUDA_VISIBLE_DEVICES:-$SLURM_JOB_GPUS}' if cluster else f"visible={','.join(str(n) for n in range(job['gpus']))}")
     command = {"bwrap": lambda: bwrap(job, place, folder, home), "apptainer": lambda: apptainer(job, place, folder, home)}.get(kind, lambda: engine(job, place, folder, home, facts))()
-    start = [f"timeout -k 30 {int(seconds)} {command} 9>&- &", "echo $! >pid", "wait $!", "echo $? >code.part"]
+    start = [f"timeout -k {GRACE} {int(seconds)} {command} 9>&- &", "echo $! >pid", "wait $!", "echo $? >code.part"]
     if kind in ("docker", "podman"):  # the client can end before the container does
         start.append(f"{kind} kill pulsar-{job['id']} >/dev/null 2>&1")
     if kind == "apptainer":

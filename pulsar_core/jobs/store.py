@@ -15,7 +15,8 @@ TIMER = "jobs"
 
 
 # What a job starts with. `begun`: the place was asked to start it. `was`: the state that its issue goes back to.
-BLANK = {"repo": "", "url": "", "project": "", "issue": 0, "agent": "", "sha": "", "labels": {}, "was": "", "test": False, "waited_for": False,
+# `test`: the digest of the place that this job tests.
+BLANK = {"repo": "", "url": "", "project": "", "issue": 0, "agent": "", "sha": "", "labels": {}, "was": "", "test": "", "waited_for": False,
          "wanted": "any", "gpus": 0, "gpu_gb": 0, "cpus": 0, "memory_gb": 0, "image": "", "data": [], "form": "",
          "state": "queued", "note": "waits to be sent", "place": "", "folder": "", "number": "", "gpu": [], "begun": False, "stop_sent": False, "stuck": False,
          "gone": 0, "unseen": "", "started": "", "ended": "", "ran": 0.0, "tail": "", "progress": None, "files": 0, "missing": [], "told": True, "tries": 0}
@@ -75,7 +76,7 @@ def stopping(job):
 
 
 def now():
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
 
 
 def hours_since(moment):

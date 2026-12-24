@@ -43,7 +43,7 @@ def checked(given):
     data = given.get("data") or []
     if not isinstance(data, list) or not all(isinstance(w, str) and re.fullmatch(r"[\w-]{0,40}", w) for w in (*words.values(), *data)):
         raise remote.No("`--image`, `--data` and `--place` are names that `pulsar places` lists")
-    waited = given.get("wait") is True
+    waited = given.get("short") is True
     if waited and one["hours"] > WAIT_HOURS:
         raise remote.No(f"a session waits for a job of {WAIT_HOURS:g} hours at most: start this one without `--wait`")
     if not waited and not one["issue"]:
