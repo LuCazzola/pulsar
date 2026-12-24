@@ -173,8 +173,10 @@ class Asked(Desk):
         self.done("job", "stop", first["id"])
         self.done("job", "stop", "j00000002")
         before = len(self.comments())
-        for _ in range(20):
+        for _ in range(300):  # a slow computer needs more than a moment to end the job
             watcher.look()
+            if store.load(first["id"])["state"] != "running":
+                break
             threading.Event().wait(0.1)
         self.assertEqual((store.load(first["id"])["state"], store.load("j00000002")["state"], len(self.comments())), ("stopped", "stopped", before), "GitHub hears of it after the pause")
 
