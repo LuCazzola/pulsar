@@ -1147,6 +1147,19 @@ class Talks(Interview):
         now = self.begin()
         self.assertEqual((now["status"], now["why"]), ("failed", "The planner took too long. Start again."))
 
+    def test_a_talk_that_does_not_end_fails_its_test_with_its_status(self):
+        self.patch(self.talks, "tend", lambda *_: True)  # no session starts, so the talk works for ever
+        self.done("talk-start", talk=self.talk, about="new", wish="x")
+        with mock.patch.object(self, "look"), mock.patch("helpers_bridge.time.sleep"):
+            with self.assertRaisesRegex(AssertionError, f"after 200 looks: {self.talk} is thinking"):
+                self.settle()
+
+    def test_a_coding_agent_that_never_started_is_named_with_the_reason(self):
+        self.patch(self.talks, "prepare", mock.Mock(side_effect=OSError("no room")))
+        self.assertEqual(self.begin()["status"], "failed")
+        with self.assertRaisesRegex(AssertionError, f"never started: {self.talk} is failed .*no room"):
+            self.heard()
+
     def test_the_interview_is_the_one_of_the_skill(self):
         skill = (ROOT / "skills/milestone/SKILL.md").read_text()
         said = self.talks.INTERVIEW
