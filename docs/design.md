@@ -59,6 +59,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | Crate | For | May import |
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
+| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, and the tokens of the app | `base` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
@@ -67,6 +68,9 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **The team is built in.** `templates/pulsar/` is compiled into the program, so an install is one file. A test compares the list with the folder.
 - **A routine keeps the keys that it does not know.** The two programs take turns, and neither drops what the other wrote.
 - **`trust.rs` in `base` is only a guest.** It has what `status` asks, and moves to the crate of the guards. That crate alone decides then who is trusted.
+- **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
+- **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.
+- **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
 

@@ -1,4 +1,5 @@
 //! GitHub's API over HTTPS, for a call that carries a token or a proof of the app. No fault names either.
+use std::sync::Arc;
 use std::time::Duration;
 
 use base::{Fault, Result, fail};
@@ -25,9 +26,9 @@ impl Api {
     }
 
     pub fn at(address: &str) -> Api {
-        // The one that `Cargo.toml` names: `ring`. `ureq` would take another library by itself.
-        let ring = rustls::ClientConfig::builder().crypto_provider().clone();
-        let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(ring).build();
+        #[expect(deprecated, reason = "it has no post-quantum keys yet, and the library that has them needs the owner's yes")]
+        let ring = rustls::crypto::ring::default_provider();
+        let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(ring)).build();
         let config = Agent::config_builder()
             .tls_config(tls)
             .timeout_global(Some(TIMEOUT))

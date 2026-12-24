@@ -71,6 +71,13 @@ What its commands leave out, until the crate that they need is there:
 - `pause` does not say how many jobs go on, and no line has color.
 - `set <agent>.harness` does not ask whether the coding agent is ready.
 - `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
+- `ask` hands on what `show` made without another check of it. The runner checks it.
+
+What they do in another way than Python, on purpose:
+
+- `waiting` ends with the reason where GitHub gives no answer. It shows no title of a stranger, and no stranger's pull request as one that waits for the reviewer.
+- `record`, `ask` and `notebook` also refuse an `@name` right behind a code span, as in ``x`y`@name``. Python passes it.
+- `ask --answer` needs `--text`.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
 

@@ -150,10 +150,10 @@ pub fn issues(gh: &Gh, policy: &Policy, session: Option<&Session>, milestone: Op
 }
 
 /// The place of an issue in the order of work: by the owner's ranking, then by the due date. Milestones of equal rank take
-/// turns, by the number of the issue. What no milestone claims comes last.
+/// turns, by the number of the issue. What no milestone claims comes last, and first of it what is not in the bucket yet.
 fn place(issue: &Issue) -> (bool, u32, String, u64, u64) {
     let Some(milestone) = issue.milestone.as_ref().filter(|one| !is_bucket(&one.title)) else {
-        return (true, 0, String::new(), 0, issue.number);
+        return (true, 0, String::new(), issue.milestone.as_ref().map_or(0, |bucket| bucket.number), issue.number);
     };
     match rank_of(milestone) {
         Some(rank) => (false, rank, String::new(), 0, issue.number),
