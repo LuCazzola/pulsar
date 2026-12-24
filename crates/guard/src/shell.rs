@@ -452,9 +452,9 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
     Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner })
 }
 
-/// The name of a program without its folder.
+/// The name of a program without its folder, and without a `$(...)` or `${...}` in front of it, which can be empty.
 pub fn base(word: &str) -> &str {
-    word.rsplit('/').next().unwrap_or(word)
+    word.rsplit(['/', ')', '}']).next().unwrap_or(word)
 }
 
 pub const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "ksh", "ash", "fish"];
@@ -621,6 +621,13 @@ mod tests {
                 text.push_str(signs[(state >> 16) as usize % signs.len()]);
             }
             let _ = commands(&text);
+        }
+    }
+
+    #[test]
+    fn a_name_is_found_behind_its_folder_and_an_empty_expansion() {
+        for text in ["/usr/bin/gh a", "$(true)gh a", "`true`gh a", "${x}gh a", "$(true)/bin/${x}gh a"] {
+            assert!(commands(text).iter().any(|part| base(&part.words[0]) == "gh"), "{text}");
         }
     }
 
