@@ -7,10 +7,13 @@ import sys
 import unittest
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_desk as D  # noqa: E402
 import test_locks as L  # noqa: E402
 from test_trust import ROOT, git  # noqa: E402
+from pulsar_core import accounts, consent, repositories, sync, workcopy  # noqa: E402
 
 GUARD = ".skills/pulsar/hooks/guard.py"
 # It starts with what the repository brings, then tries one edit through the hooks of `--settings`, as Claude Code does.
@@ -48,7 +51,7 @@ class Hostile(L.Sessions):
         for step in (["add", ".gitattributes"], ["commit", "-qm", "attributes"], ["push", "-q", "origin", "main"]):
             git(self.checkout, *step)
         self.accept()
-        self.assertEqual(self.pulsar.sync_quietly("demo", D.URL), "")
+        self.assertEqual(sync.sync_quietly("demo", D.URL), "")
 
     def play(self, agent, does=""):
         self.seen.unlink(missing_ok=True)
@@ -84,8 +87,8 @@ class Words(L.Sessions):
         (self.checkout / ".claude/skills/linked/SKILL.md").symlink_to("../export/SKILL.md")
         self.files({})
         self.accept()
-        agent, commit = self.pulsar.agent_of(), git(self.checkout, "rev-parse", "HEAD").stdout.strip()
-        words = self.pulsar.project_words(self.base, commit, agent)
+        agent, commit = accounts.agent_of(), git(self.checkout, "rev-parse", "HEAD").stdout.strip()
+        words = workcopy.project_words(self.base, commit, agent)
         self.assertIn("instructions: `CLAUDE.md`, `AGENTS.md`, `.claude/rules/py.md`.", words)
         self.assertRegex(words, r"- export \(`.claude/skills/export/SKILL.md`\): Use it for exports\..{100,300}\.\.\.\n?")
         self.assertIn("- bare (`.claude/skills/bare/SKILL.md`): no description", words)
@@ -96,14 +99,13 @@ class Words(L.Sessions):
         self.assertIn("read the project's own instructions: `CLAUDE.md`", seen.read_text())
 
     def test_a_project_without_them_gets_no_words(self):
-        self.assertEqual(self.pulsar.project_words(self.base, "HEAD", self.pulsar.agent_of()), "")
+        self.assertEqual(workcopy.project_words(self.base, "HEAD", accounts.agent_of()), "")
 
 
 class Tags(L.Sessions):
     def test_a_tag_never_stands_in_for_a_branch(self):
-        from pulsar_core import consent
         url, remote = D.URL, self.checkout.parent / "demo.git"
-        base = self.pulsar.base_clone("demo", url)
+        base = repositories.base_clone("demo", url)
         main = git(base, "rev-parse", "refs/remotes/origin/main").stdout.strip()
         git(self.checkout, "switch", "-q", "-c", "theirs")
         self.files({})  # commits, and pushes main alone
@@ -116,12 +118,12 @@ class Tags(L.Sessions):
         long = "/".join(["x" * 240] * 3)  # together more than one command line takes
         many = "".join(f"create refs/tags/v{n}/{long} {main}\n" for n in range(3500))
         subprocess.run(["git", "update-ref", "--stdin"], cwd=base, input=many, text=True, check=True)
-        base = self.pulsar.base_clone("demo", url)
+        base = repositories.base_clone("demo", url)
         self.assertEqual(git(base, "tag", "--list").stdout, "")
         git(base, "tag", "origin/main", bad)
-        self.assertEqual(self.pulsar.default_branch(base), "main")
+        self.assertEqual(repositories.default_branch(base), "main")
         self.assertEqual(consent.head_of(base), main)
-        self.assertEqual(self.pulsar.follow_default(base, D.MAIN), "")
+        self.assertEqual(repositories.follow_default(base, D.MAIN), "")
         reached = subprocess.run(["git", "merge-base", "--is-ancestor", bad, f"refs/heads/{D.MAIN}"], cwd=remote).returncode
         self.assertNotEqual(reached, 0, "the commit of the tag is not on the agents' branch")
 

@@ -3,7 +3,7 @@ agent's sandbox, and it starts what the project's dependencies bring. So it gets
 it writes in the fresh copy, its package cache and a temp folder. It sees nothing of the home folder but the
 installed tools and what the settings open, and no socket that is a file. It shares the network, so it reaches
 `localhost` and the sockets with no file (abstract ones, such as an X server's): a known limit. What binds the
-session after it is read-only here, and the runner compares it afterwards (`held_state` in bin/pulsar)."""
+session after it is read-only here, and the runner compares it afterwards (`held_state` in workcopy.py)."""
 import os
 import shutil
 from pathlib import Path

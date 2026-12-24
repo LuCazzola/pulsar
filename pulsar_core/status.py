@@ -1,0 +1,121 @@
+"""`pulsar list`, `status`, `pause` and `resume`."""
+import json
+import tomllib
+
+from . import common, history, local_settings, pause, repositories, reviews, routines, settings, terminal, trust
+from .bridge import inbox, load, page
+
+
+def cmd_list(_args):
+    for routine in routines.all_routines():
+        rid = routine["id"]
+        last = history.last_meta(rid)
+        last_text = f"{last['outcome']} at {last['started']}" if last else "never ran"
+        state = "on " if routine.get("enabled", True) and routine.get("schedule") else "off"
+        if pause.on(routine["repo"]):
+            state = "pau"
+        print(f"{state} {rid:30} {routine.get('schedule') or '(manual)':32} last: {last_text}")
+
+
+def settings_in(path, text):
+    """The settings of one file under .skills/pulsar/ as {name: value}; the prose of an agent
+    file, and any other file, is the one entry "text"."""
+    if text is None:
+        return {}
+    if path.endswith(".toml"):
+        flat = {}
+
+        def walk(table, prefix):
+            for key, value in table.items():
+                walk(value, f"{prefix}{key}.") if isinstance(value, dict) else flat.update({prefix + key: value})
+        try:
+            walk(tomllib.loads(text), "")
+        except tomllib.TOMLDecodeError:
+            return {"text": text}
+        return flat
+    if "/agents/" in path:
+        meta, body = repositories.parse_agent(text)
+        return dict(meta, text=body)
+    return {"text": text}
+
+
+def waiting_settings(base, pulls, policy):
+    """[(pull, [line])] for the open pull requests of trusted people that change a setting of
+    the agents: what each changes against its own start, where the default branch differs still."""
+    main, out = f"refs/remotes/origin/{repositories.default_branch(base)}", []
+
+    def at(ref, path):
+        shown = repositories.git_try(base, "show", f"{ref}:{path}")
+        return settings_in(path, shown.stdout if shown.returncode == 0 else None)
+    for pull in pulls:
+        if trust.pull_kind(pull, policy) in trust.STRANGERS:
+            continue
+        head = pull["head"]["sha"]
+        start = repositories.git_try(base, "merge-base", main, head).stdout.strip()
+        if not start:
+            continue
+        lines = []
+        for path in repositories.git_try(base, "diff", "--name-only", start, head, "--", ".skills/pulsar/").stdout.splitlines():
+            before, after, live = at(start, path), at(head, path), at(main, path)
+            short = path.removeprefix(".skills/pulsar/")
+            for key in sorted(before.keys() | after.keys()):
+                old, new = live.get(key), after.get(key)
+                if before.get(key) == new or old == new:
+                    continue
+                lines.append(f"{short}: its text" if key == "text" else
+                             f"{short}: {key} {'(not set)' if old is None else json.dumps(old, default=str)} -> {'(not set)' if new is None else json.dumps(new, default=str)}")
+        if lines:
+            out.append((pull, lines))
+    return out
+
+
+def cmd_status(args):
+    """What the agents run with now. A setting on a branch does nothing until it is merged, and
+    nothing else says so."""
+    repo = args.repo or routines.repo_here()
+    routines_here = routines.all_routines(repo)
+    if not routines_here:
+        common.die(f"no routines for '{repo}'")
+    base = repositories.base_clone(repo, routines_here[0]["url"])
+    print(f"{repo}: {'paused' if pause.on(repo) else 'not paused'}. The settings in use, from `{repositories.default_branch(base)}`:")
+    for routine in routines_here:
+        if not routine.get("constellation"):
+            continue
+        last = history.last_meta(routine["id"])
+        print(f"\n{routine['constellation']}: {'on' if routine.get('enabled', True) else 'off'}, {routine.get('schedule') or 'started by hand'}"
+              + f", {routine.get('runs', 1)} run(s), {routine.get('max_rounds', 1)} round(s)"
+              + (f", last {last['outcome']} at {last['started']}" if last else ", never ran"))
+        for step in routines.members(routine):
+            agent = routines.in_constellation(step, routine["constellation"])
+            print(f"  {agent['agent'] + (':' + agent['method'] if agent.get('method') else ''):24} {agent.get('model') or 'default model'}, effort {agent.get('effort') or 'default'}, "
+                  f"{agent.get('max_minutes')} min, {agent.get('max_tasks')} task(s)")
+    changed = [f"  {s['setting']}: {json.dumps(s['value'], ensure_ascii=False)} (the repository: "
+               f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in settings.settings_list(repo) if s["from"] != "repository"]
+    if changed:
+        print(f"\nset on this machine only, in {local_settings.local_file(repo)}:\n" + "\n".join(changed))
+    changed = load(page.live_file(), {}).get("said")
+    if changed:  # a page that somebody changed does not say it itself
+        print(f"\n{changed}")
+    asked = inbox.last_requests(repo)
+    if asked:
+        print(f"\nthe last requests from the control page (all: {inbox.log_file(repo)}):\n" + "\n".join(f"  {line}" for line in asked))
+    try:
+        waiting = waiting_settings(base, trust.gh_all(base, "repos/{owner}/{repo}/pulls?state=open"), reviews.pull_policy(base))
+    except (RuntimeError, ValueError, KeyError, OSError) as error:
+        print(f"\nopen pull requests: not read, {common.first_line(error)}")
+        return
+    if not waiting:
+        print("\nno setting waits in an open pull request")
+    for pull, lines in waiting:
+        print(f"\nnot in use yet, #{pull['number']} is not merged: {common.plain_line(pull['title'])[:60]}  {pull.get('html_url', '')}")
+        for line in lines:
+            print(f"  {line}")
+
+
+def cmd_pause(args):
+    repo = pause.known(args.repo)
+    if args.command == "pause":
+        pause.put(repo)
+    elif why := pause.lift(repo, person=terminal.at_terminal()):
+        common.die(f"pulsar itself stopped {repo}: {why}")
+    print(f"{repo}: {args.command}d")

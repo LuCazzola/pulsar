@@ -11,8 +11,9 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import pause, spend
-from . import core, state
+from .. import accounts, bridge, common, connectors, consent, files, milestones, pause, repositories, routines, spend, states
+from . import folder, state
+from ..connectors import TimedOut
 from .ask import clean_talk, talk_faults
 from .plain import cut, line_of, plain_text, without_words, words_of
 
@@ -84,11 +85,11 @@ class No(Exception):
 
 
 def path_of(repo, talk):
-    return state.folder(repo) / "talks" / f"{talk}.json"
+    return folder(repo) / "talks" / f"{talk}.json"
 
 
 def load(repo, talk):
-    found = state.load(path_of(repo, talk), None)
+    found = bridge.load(path_of(repo, talk), None)
     if not found:
         raise No("There is no such talk here any more.")
     return found
@@ -97,15 +98,15 @@ def load(repo, talk):
 def save(repo, data, touch=True):
     if touch:
         data["touched"] = time.time()
-    state.save(path_of(repo, data["id"]), data)
+    bridge.save(path_of(repo, data["id"]), data)
 
 
 def every(repo):
-    return sorted(filter(None, (state.load(p, None) for p in (state.folder(repo) / "talks").glob("*.json"))), key=lambda t: t["made"])
+    return sorted(filter(None, (bridge.load(p, None) for p in (folder(repo) / "talks").glob("*.json"))), key=lambda t: t["made"])
 
 
 def work_of(repo, talk):
-    return state.folder(repo) / "talks" / talk / "work"
+    return folder(repo) / "talks" / talk / "work"
 
 
 PARTS = (("in_scope", "In scope"), ("out_of_scope", "Out of scope"), ("decisions", "Decisions"), ("limits", "Limits"))
@@ -126,7 +127,6 @@ def shown(repo):
 
 
 # --- what the page can ask for ----------------------------------------------
-
 def no_session(repo):
     """Stops when no session may start for a talk: it is paid work like any other."""
     if pause.on(repo):
@@ -177,19 +177,18 @@ def create(repo, base, talk):
     if t["status"] != "draft":
         raise No("This talk has no draft yet.")
     text = milestone_file(t["draft"])
-    faults = core.read_milestone(text)[-1]
+    faults = milestones.read_milestone(text)[-1]
     if faults:
         hear(repo, t, "The milestone was not created: it has gaps. " + " ".join(f"{fault}." for fault in faults)
              + " Close them with one question, or send the whole new draft.")
         raise No("The milestone has a gap, so one more question comes.")
-    made = core.write_milestone(base, text, None if t["about"] == "new" else int(t["about"]))
+    made = milestones.write_milestone(base, text, None if t["about"] == "new" else int(t["about"]))
     save(repo, dict(t, status="done", why=""))
     shutil.rmtree(work_of(repo, talk), ignore_errors=True)
     return f"The milestone \"{plain_text(made.get('title') or t['draft']['title'])}\" is {'created' if t['about'] == 'new' else 'changed'}."
 
 
 # --- the session ------------------------------------------------------------
-
 def milestone_file(draft):
     parts = [f"# {draft['title']}", f"Short: {draft['short']}", f"Plain: {draft['plain']}", f"Due: {draft['due'] or 'none'}", "", draft["outcome"]]
     for key, head in (("done_when", "Done when"), *PARTS):
@@ -209,9 +208,9 @@ def copied(lines, work, shown=()):
     asked = {bare(line).strip(): line for line in lines}
     asked = {key: line for key, line in asked.items() if len(key) >= COPIED_LEAST and key not in {bare(line).strip() for line in shown}}
     found = set()
-    for folder, inner, names in os.walk(work) if asked else ():
+    for place, inner, names in os.walk(work) if asked else ():
         inner[:] = [name for name in inner if name != NOTES]
-        for path in (Path(folder) / name for name in names):
+        for path in (Path(place) / name for name in names):
             try:
                 if path.is_symlink() or not path.is_file() or path.stat().st_size > FILE_MOST:
                     continue
@@ -232,9 +231,9 @@ def draft_faults(draft, work=None, shown=()):
     if any(not isinstance(draft[k], list) or len(draft[k]) > UNSEEN_MOST or any(not isinstance(i, str) or not i.strip() or "\n" in i or len(i) > LINE_MOST for i in draft[k])
            for k in lists):
         return [f"each list of the draft holds texts of one line of {LINE_MOST} characters at most"]
-    faults = core.read_milestone(milestone_file(draft))[-1]
-    if draft["title"].strip().lower() == core.BUCKET.lower():
-        faults.append(f"`{core.BUCKET}` is pulsar's own milestone")
+    faults = milestones.read_milestone(milestone_file(draft))[-1]
+    if draft["title"].strip().lower() == states.BUCKET.lower():
+        faults.append(f"`{states.BUCKET}` is pulsar's own milestone")
     if len(draft["in_scope"]) > TASKS_MOST:
         faults.append(f"`in_scope` has {len(draft['in_scope'])} behaviours, {TASKS_MOST} at most: ask which part comes first")
     if len(draft["done_when"]) > LINES_MOST:
@@ -275,7 +274,7 @@ def refusal(call, work):
 
 def cmd_talk_guard(args):
     """Run by the coding agent before each tool call of a talk. A fault refuses the call."""
-    agent = core.connectors.agent(args.harness)
+    agent = connectors.agent(args.harness)
     try:
         reason = refusal(agent.read_call(sys.stdin.read()), args.work)
     except Exception as error:  # noqa: BLE001
@@ -293,9 +292,9 @@ def first_words(repo, t, base):
     """The first message: the interview, the rules of the answer, and the person's wish as data."""
     given = {"wish": t["wish"]}
     if t["about"] != "new":
-        now = core.gh(base, f"repos/{{owner}}/{{repo}}/milestones/{t['about']}")
-        if (now.get("title") or "").lower() == core.BUCKET.lower():
-            raise No(f"{core.BUCKET} is pulsar's own milestone: it is never changed.")
+        now = repositories.gh(base, f"repos/{{owner}}/{{repo}}/milestones/{t['about']}")
+        if (now.get("title") or "").lower() == states.BUCKET.lower():
+            raise No(f"{states.BUCKET} is pulsar's own milestone: it is never changed.")
         short, plain, _ = words_of(now.get("title"), now.get("description"))
         given["milestone_now"] = {"title": now.get("title"), "short": short, "plain": plain, "due": (now.get("due_on") or "")[:10],
                                   "description": without_words(now.get("description") or "")}
@@ -307,21 +306,20 @@ def first_words(repo, t, base):
 def prepare(repo, url, t, github):
     """A copy of the default branch for the talk: no login in it, and GitHub's data in a file."""
     work = work_of(repo, t["id"])
-    base = core.base_clone(repo, url)
-    from .. import consent
+    base = repositories.base_clone(repo, url)
     wrong = consent.check(repo, base)
     if wrong:  # as for a run: this session starts the coding agent in the repository, with its account
         raise No(line_of(wrong, 300))
     if not work.is_dir():
         # The clone's own branches stay where they were when it was made: only `origin/` follows GitHub.
-        core.sh("git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(base), str(work))
-        core.sh("git", "fetch", "--quiet", "origin", f"refs/remotes/origin/{core.default_branch(base)}", cwd=work)
-        core.sh("git", "checkout", "--quiet", "--detach", consent.kept(repo)["commit"], cwd=work)
+        common.sh("git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(base), str(work))
+        common.sh("git", "fetch", "--quiet", "origin", f"refs/remotes/origin/{repositories.default_branch(base)}", cwd=work)
+        common.sh("git", "checkout", "--quiet", "--detach", consent.kept(repo)["commit"], cwd=work)
         shutil.rmtree(work / ".git")  # the files are enough, and a search would list its objects
     # The repository can have this name too, also as a link to a place on this computer: it is made new each time.
     notes = work / NOTES
-    core.new_folder(notes)
-    core.write_whole(notes / "github.json", facts(repo, github), inside=work)
+    files.new_folder(notes)
+    files.write_whole(notes / "github.json", facts(repo, github), inside=work)
     return work
 
 
@@ -329,10 +327,10 @@ def turn(repo, url, talk):
     """One turn: the session hears the person, and its answer is checked. A bad one goes back once."""
     try:
         t = load(repo, talk)
-        github = state.load(state.folder(repo) / "github.json", state.EMPTY)
+        github = bridge.load(folder(repo) / "github.json", state.EMPTY)
         work = prepare(repo, url, t, github)
         resume = bool(t["session"])
-        say = t["say"] if resume else first_words(repo, t, core.STATE / "repos" / repo / "base")
+        say = t["say"] if resume else first_words(repo, t, common.STATE / "repos" / repo / "base")
         session = t["session"] or str(uuid.uuid4())
         said, faults = None, []
         known = [m for m in github.get("milestones", []) if str(m.get("number")) == t["about"]]
@@ -353,7 +351,7 @@ def turn(repo, url, talk):
             save(repo, dict(kept, status="draft", ask=None, draft=said["draft"]))
     except No as why:
         fail(repo, talk, str(why))
-    except core.connectors.TimedOut:
+    except TimedOut:
         fail(repo, talk, "The planner took too long. Start again.")
     except (Exception, SystemExit) as error:  # noqa: BLE001 - shown on the page
         fail(repo, talk, "The planner's session did not work: " + line_of(str(error) or type(error).__name__, 200))
@@ -366,12 +364,6 @@ def fail(repo, talk, why):
         pass  # cancelled
 
 
-def planner_of(repo):
-    """The planner as the page's settings have it: its model answers, its account pays."""
-    plans = [r for r in core.all_routines(repo) if r.get("agent") and r.get("can") == "plan"]
-    return next((r for r in plans if r["agent"] == "planner"), plans[0] if plans else {"repo": repo, "agent": "planner", "can": "plan"})
-
-
 def talk_env(work):
     """The environment of a talk: no way to GitHub at all. The connector keeps it on the subscription."""
     env = {k: v for k, v in os.environ.items() if k not in (
@@ -381,7 +373,7 @@ def talk_env(work):
 
 def beside(work):
     """What lies in the runner's state beside the way to `work`: all of it but the copy itself."""
-    found, at = [], Path(core.STATE)
+    found, at = [], Path(common.STATE)
     for name in Path(work).relative_to(at).parts:
         found += [f"{path}/" if path.is_dir() else str(path) for path in sorted(at.iterdir()) if path.name != name]
         at /= name
@@ -390,8 +382,8 @@ def beside(work):
 
 def private_of(work):
     """What no tool of a talk reads: the logins, and the runner's state but for this copy."""
-    logins = [str(path) for agent in core.connectors.AGENTS.values() for path in agent.login_files()]
-    return [f"{core.SECRETS}/", "~/.config/gh/", "~/.ssh/", "~/.git-credentials", *logins, *beside(work)]
+    logins = [str(path) for agent in connectors.AGENTS.values() for path in agent.login_files()]
+    return [f"{common.SECRETS}/", "~/.config/gh/", "~/.ssh/", "~/.git-credentials", *logins, *beside(work)]
 
 
 def ask_session(repo, work, say, session, resume):
@@ -399,17 +391,17 @@ def ask_session(repo, work, say, session, resume):
     The coding agent itself reads a file that the prompt names after an @, and no guard sees that. So no @
     goes in: it is written as JSON writes it, which the planner reads as the same sign."""
     say = say.replace("@", "\\u0040")
-    planner, connectors = planner_of(repo), core.connectors
-    agent = core.agent_of(planner)
+    planner = routines.planner_of(repo)
+    agent = accounts.agent_of(planner)
     if connectors.missing(agent):
         raise RuntimeError(f"{agent.name} does not hold what pulsar needs")
     no_session(repo)
-    guard = connectors.Guard([sys.executable, "-I", core.ME, "talk-guard", work, "--harness", agent.id], ("read", "edit", "write", "search", "command", "subagent"))
+    guard = connectors.Guard([sys.executable, "-I", common.ME, "talk-guard", work, "--harness", agent.id], ("read", "edit", "write", "search", "command", "subagent"))
     # The person waits for the next question: no more than medium effort.
     line, done = spend.begin(repo, planner["agent"], TURN_SECONDS), None
     try:
         done = agent.run(connectors.Session(
-            say, work, talk_env(work), core.account_dir(repo, agent), session, resume, f"pulsar/{repo}-talk", planner.get("model") or "",
+            say, work, talk_env(work), accounts.account_dir(repo, agent), session, resume, f"pulsar/{repo}-talk", planner.get("model") or "",
             planner["effort"] if planner.get("effort") in ("low", "medium") else "medium" if "medium" in agent.efforts() else "",
             connectors.Policy(sandbox=False, private=private_of(work), guards=[guard]),
             limit=TURN_SECONDS, read_only=True))
@@ -421,7 +413,6 @@ def ask_session(repo, work, say, session, resume):
 
 
 # --- the loop's part --------------------------------------------------------
-
 def drop(repo, talk):
     path_of(repo, talk).unlink(missing_ok=True)
     shutil.rmtree(work_of(repo, talk).parent, ignore_errors=True)

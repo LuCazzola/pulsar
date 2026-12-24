@@ -26,9 +26,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_setup as S  # noqa: E402
 import test_trust as T  # noqa: E402
+from pulsar_core import github_app, newapp, repositories, terminal  # noqa: E402
 
 ROOT = T.ROOT
 URL = "https://github.com/acme/demo.git"
@@ -44,7 +47,6 @@ class App(T.Fake):
 
     def setUp(self):
         super().setUp()
-        from pulsar_core import newapp
         self.new = newapp
         self.files_ = [Path(self.env["PULSAR_CONFIG"]) / f"demo.app.{end}" for end in ("env", "pem")]
         for path in [*self.files_, Path(self.env["PULSAR_HOME"]) / "app/demo.json", self.fake / "no-install"]:
@@ -70,14 +72,14 @@ class App(T.Fake):
 
     def test_a_second_computer_gets_a_key_and_no_second_app(self):
         asked, config = [], ['[identity]\ngithub_app = "pulsar-acme-demo"\n']
-        for thing, name, stand_in in ((self.new, "make", lambda *a: asked.append(a)), (self.pulsar, "base_clone", lambda *a: self.run_dir), (self.pulsar, "read_at_default", lambda *a: config[0])):
+        for thing, name, stand_in in ((self.new, "make", lambda *a: asked.append(a)), (repositories, "base_clone", lambda *a: self.run_dir), (repositories, "read_at_default", lambda *a: config[0])):
             self.addCleanup(setattr, thing, name, getattr(thing, name))
             setattr(thing, name, stand_in)
-        with self.assertRaisesRegex(self.pulsar.AppError, "https://github.com/settings/apps/pulsar-acme-demo.*pulsar app --key"):
-            self.pulsar.make_app("demo", URL)
+        with self.assertRaisesRegex(github_app.AppError, "https://github.com/settings/apps/pulsar-acme-demo.*pulsar app --key"):
+            newapp.make_app("demo", URL)
         self.assertEqual(asked, [])
         config[0] = ""
-        self.pulsar.make_app("demo", URL)
+        newapp.make_app("demo", URL)
         self.assertEqual(len(asked), 1)
 
     def test_the_form_asks_for_what_the_roles_need_and_no_webhook(self):
@@ -86,10 +88,10 @@ class App(T.Fake):
             page = self.get(flow.here)[1]
             self.assertIn(f'action="{where}?state={flow.state}"', page)
             sent = json.loads(html.unescape(re.search(r'name="manifest" value="([^"]*)"', page).group(1)))
-            self.assertEqual((sent["default_permissions"], sent["public"], sent["hook_attributes"]["active"]), (self.pulsar.APP_PERMISSIONS, False, False))
+            self.assertEqual((sent["default_permissions"], sent["public"], sent["hook_attributes"]["active"]), (github_app.APP_PERMISSIONS, False, False))
             self.assertEqual(sent["redirect_url"], f"http://{flow.host}/made")
-        self.assertFalse({"workflows", "administration"} & set(self.pulsar.APP_PERMISSIONS))
-        self.assertLessEqual(len(self.pulsar.app_name("a-long-owner-name", "a-very-long-repository-name")), 34, "GitHub's limit")
+        self.assertFalse({"workflows", "administration"} & set(github_app.APP_PERMISSIONS))
+        self.assertLessEqual(len(github_app.app_name("a-long-owner-name", "a-very-long-repository-name")), 34, "GitHub's limit")
 
     def test_the_key_comes_to_this_computer_alone(self):
         flow = self.flow()
@@ -136,9 +138,9 @@ class App(T.Fake):
         self.addCleanup(stdin.close)
         self.addCleanup(os.close, end_out)
         for name, value in (("at_terminal", lambda: person), ("browser_here", lambda: bool(browser)), ("open_here", browser or (lambda url: False))):
-            before = getattr(self.pulsar, name)
-            setattr(self.pulsar, name, value)
-            self.addCleanup(setattr, self.pulsar, name, before)
+            before = getattr(terminal, name)
+            setattr(terminal, name, value)
+            self.addCleanup(setattr, terminal, name, before)
 
         def paste():
             while "paste it here" not in out.getvalue():
@@ -194,7 +196,7 @@ class App(T.Fake):
         before = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(before)))
         os.environ.update(DISPLAY=":0", SSH_CONNECTION="x")
-        self.assertFalse(self.pulsar.browser_here())
+        self.assertFalse(terminal.browser_here())
 
 
 class Terminal(S.SetupTest):

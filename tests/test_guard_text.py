@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 GUARD = Path(__file__).resolve().parents[1] / "templates/pulsar/hooks/guard.py"
 YES = "pulsar approve 7"
 

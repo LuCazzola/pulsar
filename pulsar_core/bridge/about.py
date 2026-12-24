@@ -9,7 +9,8 @@ import re
 import time
 from pathlib import Path
 
-from . import core, folder, load, save
+from .. import common, records, repositories, trust
+from . import folder, load, save
 from .plain import plain_text, quiet, why_of
 
 QUESTION, REPLY = (re.compile(rf"<!-- pulsar-{name} (\{{[^\n]*\}}) -->") for name in ("about", "reply"))
@@ -33,7 +34,7 @@ def read(pattern, body):
 
 def is_question(comment, policy):
     """A question from the control page. It is never the answer to a question of the agents."""
-    return core.may(comment.get("user"), policy, "answer") and read(QUESTION, comment.get("body")) is not None
+    return trust.may(comment.get("user"), policy, "answer") and read(QUESTION, comment.get("body")) is not None
 
 
 def said(comments, policy):
@@ -44,7 +45,7 @@ def said(comments, policy):
         when = comment.get("created_at") or ""
         if is_question(comment, policy):
             out.append({"who": "person", "text": read(QUESTION, comment["body"]), "when": when})
-        elif core.is_record(comment, policy) and read(REPLY, comment.get("body")) is not None:
+        elif trust.is_record(comment, policy) and read(REPLY, comment.get("body")) is not None:
             out.append({"who": "agent", "text": read(REPLY, comment["body"]), "when": when})
     return out[-SAID_MOST:]
 
@@ -60,7 +61,6 @@ def question_text(text, at, login):
 
 
 # --- what this computer remembers: which items have a question ------------------
-
 def notes_file(repo):
     return folder(repo) / "questions.json"
 
@@ -83,19 +83,19 @@ def waiting(repo):
 def cmd_reply(args):
     """An agent's reply to a person's question. The page shows it under the question."""
     if not os.environ.get("PULSAR_SESSION"):
-        core.die("`pulsar reply` is for an agent session, and this is not one")
+        common.die("`pulsar reply` is for an agent session, and this is not one")
     here, text = Path.cwd(), plain_text(args.text)
     faults = [] if text and len(text) <= REPLY_CHARS and len(text.split()) <= REPLY_WORDS else [f"it is one paragraph of {REPLY_WORDS} words at most"]
-    faults += core.writing_faults(text)
+    faults += records.writing_faults(text)
     if faults:
-        core.die("the reply was not sent: " + "; ".join(faults))
-    core.refuse_mention(text)
+        common.die("the reply was not sent: " + "; ".join(faults))
+    records.refuse_mention(text)
     path = f"repos/{{owner}}/{{repo}}/issues/{args.number}/comments"
     try:
-        if last_word(core.gh_all(here, path), core.policy_of(here)) != "person":
-            core.die(f"no question of the person waits on #{args.number}: `pulsar record` writes a comment")
+        if last_word(trust.gh_all(here, path), trust.policy_of(here)) != "person":
+            common.die(f"no question of the person waits on #{args.number}: `pulsar record` writes a comment")
         session = json.loads(Path(os.environ["PULSAR_SESSION"]).read_text())
-        core.gh(here, path, "POST", {"body": core.record_text(session, "", "", "", f"{text}\n\n{block('reply', {'text': text})}", dt.datetime.now())})
+        repositories.gh(here, path, "POST", {"body": records.record_text(session, "", "", "", f"{text}\n\n{block('reply', {'text': text})}", dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"could not reply on #{args.number}: {why_of(error)}")
+        common.die(f"could not reply on #{args.number}: {why_of(error)}")
     print(f"replied on #{args.number}")

@@ -7,11 +7,9 @@ import json
 import os
 import re
 import sys
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
-RUNNER = Path(__file__).resolve().parents[1] / "bin" / "pulsar"
+ROOT = Path(__file__).resolve().parents[1]
 SKILL = re.compile(rb'<command-name>/?([\w:-]+)</command-name>|"name":\s*"Skill",\s*"input":\s*\{\s*"skill":\s*"([\w:-]+)"')
 TAIL = 4_000_000  # bytes of the transcript that are read
 FEW = 3  # sentences a little too long are not worth a second answer
@@ -34,10 +32,9 @@ def main():
     if not in_pulsar_skill(event["transcript_path"]):
         return
     sys.dont_write_bytecode = True
-    loader = SourceFileLoader("pulsar_runner", str(RUNNER))
-    runner = module_from_spec(spec_from_loader("pulsar_runner", loader))
-    loader.exec_module(runner)
-    faults = runner.writing_faults(answer, chat=True)
+    sys.path.insert(0, str(ROOT))
+    from pulsar_core.records import writing_faults
+    faults = writing_faults(answer, chat=True)
     if len(faults) < FEW and not any("in the message" in f or "in one message" in f for f in faults):
         return
     print(json.dumps({"decision": "block", "reason":

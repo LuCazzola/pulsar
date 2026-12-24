@@ -20,6 +20,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 HOLDER = tempfile.TemporaryDirectory()
@@ -290,7 +292,7 @@ class EndOfASession(unittest.TestCase):
                       f"loader = importlib.machinery.SourceFileLoader('pulsar', {str(RUNNER / 'bin/pulsar')!r}); spec = importlib.util.spec_from_loader('pulsar', loader)\n"
                       "core = importlib.util.module_from_spec(spec); sys.modules['pulsar'] = core; loader.exec_module(core)\n"
                       "from pulsar_core.connectors.claude_code import run_group\n"
-                      f"core.cmd_status = lambda args: run_group([sys.executable, '-c', {child!r}])\ncore.main()")
+                      f"core.status.cmd_status = lambda args: run_group([sys.executable, '-c', {child!r}])\ncore.main()")
             env = {**os.environ, "PULSAR_HOME": f"{made}/state", "PULSAR_CONFIG": f"{made}/config", "PULSAR_UNIT_DIR": f"{made}/units", "PULSAR_NO_SYSTEMCTL": "1"}
             run = subprocess.Popen([*before, sys.executable, "-c", runner], env=env, stderr=subprocess.PIPE)
             self.addCleanup(run.stderr.close)

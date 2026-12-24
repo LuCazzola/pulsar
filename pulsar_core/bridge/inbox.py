@@ -10,9 +10,11 @@ import io
 import json
 import re
 
-from .. import pause
-from . import about, core, folder, load, save, signin, state, talks, trouble, utc
-from . import ask as asks
+from .. import (
+    common, connectors, constellations, files, history, milestones, pause, repositories, routines, settings, states,
+    trust,
+)
+from . import about, ask, folder, load, save, signin, state, talks, trouble, utc
 from .plain import line_of
 from .statebox import BoxError
 
@@ -30,7 +32,6 @@ class No(Exception):
 
 
 # --- the shape of a request -------------------------------------------------
-
 def text(most, least=1):
     return lambda v: isinstance(v, str) and least <= len(v.strip()) and len(v) <= most and not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", v)
 
@@ -67,7 +68,7 @@ SHAPES = {
     "answer": {"ask": matching(r"(issue|merge)-[1-9]\d{0,8}"), "value": text(4000), "head": matching(r"[0-9a-f]{40,64}")},  # `head`: what the person saw
     "set": {"constellation": NAME, "agent": or_none(NAME), "key": lambda v: isinstance(v, str) and v in SET, "value": lambda v: True},
     "run-once": {"constellation": NAME},
-    "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in core.ORDERS or ISSUE(v)},
+    "restless": {"constellation": NAME, "until": lambda v: moment(v) is not None, "prefer": lambda v: v is None or isinstance(v, str) and f"*{v}" in milestones.ORDERS or ISSUE(v)},
     "stop": {"constellation": NAME},
     "constellation-add": {"constellation": matching(r"[a-z0-9][a-z0-9-]{0,39}"), "does": text(200, 0), "schedule": SCHEDULE, "agents": lambda v: bool(v) and AGENTS(v)},
     "constellation-agents": {"constellation": NAME, "agents": lambda v: AGENTS(v)},
@@ -140,7 +141,6 @@ def check_age(given, pushed, now):
 
 
 # --- from the state repository ----------------------------------------------
-
 def waiting(box, head, files, prefix, policy):
     """Look at each request under `prefix`. Yields (path, id, request or None, login or "", why not).
     A request whose push GitHub does not name yet is left out: a later look takes it, for as long as it is valid."""
@@ -178,7 +178,7 @@ def waiting(box, head, files, prefix, policy):
         try:
             if not commit:
                 raise No("The request did not come alone in one commit, so nobody can say who sent it.")
-            if not core.may(user, policy, "control"):
+            if not trust.may(user, policy, "control"):
                 raise No("The request was not sent by a person who may control pulsar here. The owner names such a person in `[trust] control` of config.toml.")
             if box.size(files[path]) > LARGEST:
                 raise No("The request is too long.")
@@ -194,7 +194,6 @@ def waiting(box, head, files, prefix, policy):
 
 
 # --- the actions ------------------------------------------------------------
-
 class Actions:
     """Each action calls the function of the command that a person would type."""
 
@@ -203,10 +202,10 @@ class Actions:
         self.github = False  # whether GitHub's part of the state changed
 
     def base(self):
-        return core.STATE / "repos" / self.repo / "base"
+        return common.STATE / "repos" / self.repo / "base"
 
     def constellation(self, name):
-        path = core.routine_path(f"{self.repo}-{name}")
+        path = routines.routine_path(f"{self.repo}-{name}")
         routine = json.loads(path.read_text()) if path.is_file() else {}
         if not routine.get("constellation"):
             raise No(f"There is no constellation {name} here.")
@@ -230,7 +229,7 @@ class Actions:
         if key == "model" or key == "effort":
             self.offered(given, key, value)
         setting = "enabled" if key == "on" else key
-        core.set_local(argparse.Namespace(repo=self.repo, setting=name(setting), unset=False,
+        settings.set_local(argparse.Namespace(repo=self.repo, setting=name(setting), unset=False,
                                           value={True: "on", False: "off"}[value] if key == "on" else str(value)))
         if key == "on":
             return f"{given['constellation']} is {'on' if value else 'off'}."
@@ -238,9 +237,9 @@ class Actions:
 
     def agent_now(self, given):
         """The agent as this constellation runs it now."""
-        for step in core.members(self.constellation(given["constellation"])):
-            if core.slug(step["agent"]) == given["agent"]:
-                return core.in_constellation(step, given["constellation"])
+        for step in routines.members(self.constellation(given["constellation"])):
+            if common.slug(step["agent"]) == given["agent"]:
+                return routines.in_constellation(step, given["constellation"])
         raise No(f"{given['constellation']} does not run an agent {given['agent']}.")
 
     def offers(self, harness):
@@ -250,7 +249,7 @@ class Actions:
         return [m["id"] for m in found["models"]], found["efforts"]
 
     def offered(self, given, key, value):
-        models, efforts = self.offers(self.agent_now(given).get("harness") or core.connectors.DEFAULT_AGENT)
+        models, efforts = self.offers(self.agent_now(given).get("harness") or connectors.DEFAULT_AGENT)
         if value not in (models if key == "model" else efforts):
             raise No(f"This computer does not offer the {key} {value}.")
 
@@ -258,7 +257,7 @@ class Actions:
         """Another coding agent. `pulsar set` gives it a model and an effort that it has, in the same step."""
         self.offers(given["value"])
         before = self.agent_now(given)
-        core.set_local(argparse.Namespace(repo=self.repo, setting=name("harness"), unset=False, value=given["value"]))
+        settings.set_local(argparse.Namespace(repo=self.repo, setting=name("harness"), unset=False, value=given["value"]))
         now = self.agent_now(given)
         said = [f"{key} {now[key]}" for key in ("model", "effort") if now.get(key) and now.get(key) != before.get(key)]
         return f"{name('harness')} is {given['value']}" + (f", now with {' and '.join(said)}" if said else "") + "."
@@ -267,12 +266,12 @@ class Actions:
         routine = self.constellation(given["constellation"])
         if pause.on(self.repo):
             raise No("Pulsar is paused here. Resume it first.")
-        if core.active_now(routine):
+        if history.active_now(routine):
             raise No(f"{given['constellation']} runs already.")
         return routine
 
     def run_once(self, given):
-        core.start_apart(f"once-{self.startable(given)['id']}", "run", f"{self.repo}-{given['constellation']}")
+        routines.start_apart(f"once-{self.startable(given)['id']}", "run", f"{self.repo}-{given['constellation']}")
         return f"{given['constellation']} starts now."
 
     def restless(self, given):
@@ -284,44 +283,44 @@ class Actions:
         if isinstance(given["prefer"], str):
             prefer = [f"--prefer=*{given['prefer']}"]
         elif given["prefer"]:
-            prefer = ["--prefer=" + core.gh(self.base(), f"repos/{{owner}}/{{repo}}/milestones/{given['prefer']}")["title"]]
-        core.start_apart(f"restless-{routine['id']}", "restless", given["constellation"], "--repo", self.repo, "--hours", f"{hours:.3f}", *prefer)
+            prefer = ["--prefer=" + repositories.gh(self.base(), f"repos/{{owner}}/{{repo}}/milestones/{given['prefer']}")["title"]]
+        routines.start_apart(f"restless-{routine['id']}", "restless", given["constellation"], "--repo", self.repo, "--hours", f"{hours:.3f}", *prefer)
         return f"{given['constellation']} runs until {until.astimezone():%d %B, %H:%M}."
 
     def stop(self, given):
-        if not core.stop_constellation(self.constellation(given["constellation"])):
+        if not history.stop_constellation(self.constellation(given["constellation"])):
             raise No(f"{given['constellation']} does not run now.")
         return f"{given['constellation']} stops after its present session."
 
     def constellation_add(self, given):
-        core.change_constellations(self.repo, "add", given["constellation"], given["agents"], given["does"].strip(), given["schedule"])
+        constellations.change_constellations(self.repo, "add", given["constellation"], given["agents"], given["does"].strip(), given["schedule"])
         return f"{given['constellation']} is there, on this computer."
 
     def constellation_agents(self, given):
         """Other agents, or another order. With no agent, the repository's again."""
-        core.change_constellations(self.repo, "agents", given["constellation"], given["agents"])
+        constellations.change_constellations(self.repo, "agents", given["constellation"], given["agents"])
         return f"{given['constellation']} has its new agents from its next pass."
 
     def constellation_remove(self, given):
-        core.change_constellations(self.repo, "remove", given["constellation"])
+        constellations.change_constellations(self.repo, "remove", given["constellation"])
         return f"{given['constellation']} is removed on this computer."
 
     def constellation_back(self, given):
-        core.change_constellations(self.repo, "back", given["constellation"])
+        constellations.change_constellations(self.repo, "back", given["constellation"])
         return f"{given['constellation']} is back."
 
     def rank(self, given):
-        core.set_ranks(self.base(), given["order"])
+        milestones.set_ranks(self.base(), given["order"])
         self.github = True
         return "The ranking is saved. The agents follow it from their next session."
 
     def milestone_close(self, given):
-        moved = core.close_milestone(self.base(), given["number"])
+        moved = milestones.close_milestone(self.base(), given["number"])
         self.github = True
-        return "The milestone is closed." + (f" Its {moved} open task{'s' * (moved > 1)} went to {core.BUCKET}." if moved else "")
+        return "The milestone is closed." + (f" Its {moved} open task{'s' * (moved > 1)} went to {states.BUCKET}." if moved else "")
 
     def milestone_due(self, given):
-        core.milestone_due(self.base(), given["number"], given["due"])
+        milestones.milestone_due(self.base(), given["number"], given["due"])
         self.github = True
         return f"The milestone is due on {given['due']}." if given["due"] else "The milestone has no due date now."
 
@@ -330,28 +329,28 @@ class Actions:
         self.github = True
         if kind == "merge":
             return self.merge(n, given["value"], given["head"])
-        issue, base = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/issues/{n}"), self.base()
+        issue, base = repositories.gh(self.base(), f"repos/{{owner}}/{{repo}}/issues/{n}"), self.base()
         human = state.labels_at(base)["ready-for-human"]
         if issue.get("state") != "open" or human not in [label["name"] for label in issue.get("labels", [])]:
             raise No(f"#{n} does not wait for an answer any more.")
-        if core.changed_by(lambda *a: core.gh(base, *a), issue, self.policy)[0]:
+        if trust.changed_by(lambda *a: repositories.gh(base, *a), issue, self.policy)[0]:
             raise No(f"Somebody who is not trusted changed #{n}. Read it on GitHub.")
-        now = asks.waiting_ask(state.shown_issue(issue, self.policy), core.comments_of(base, n), self.policy)
+        now = ask.waiting_ask(state.shown_issue(issue, self.policy), trust.comments_of(base, n), self.policy)
         if not now:
             raise No(f"#{n} has an answer already.")
-        if asks.sum_of(now) != given["head"]:
+        if ask.sum_of(now) != given["head"]:
             raise No(f"The question on #{n} changed after you saw it, so your answer was not given. Read it again.")
-        asks.post_answer(base, n, given["value"].strip(), self.login, self.policy)
+        ask.post_answer(base, n, given["value"].strip(), self.login, self.policy)
         return f"Your answer is on #{n}. " + self.planner_soon()
 
     def ask_about(self, given):
         """The person's question about something in the report, as a comment there. An agent replies."""
         kind, _, n = given["item"].partition("-")
-        about_it = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/{'pulls' if kind == 'pull' else 'issues'}/{n}")
-        ours = core.pull_kind(about_it, self.policy) == "agent" if kind == "pull" else core.may(about_it.get("user"), self.policy, "queue")
+        about_it = repositories.gh(self.base(), f"repos/{{owner}}/{{repo}}/{'pulls' if kind == 'pull' else 'issues'}/{n}")
+        ours = trust.pull_kind(about_it, self.policy) == "agent" if kind == "pull" else trust.may(about_it.get("user"), self.policy, "queue")
         if not ours:
             raise No(f"#{n} is not the agents' work.")
-        asks.post_as_person(self.base(), n, about.question_text(given["text"].strip(), given["at"], self.login), self.policy)
+        ask.post_as_person(self.base(), n, about.question_text(given["text"].strip(), given["at"], self.login), self.policy)
         about.note(self.repo, int(n), True, dt.datetime.now().timestamp())
         self.github = True
         return f"Your question is on #{n}. " + self.planner_soon()
@@ -367,7 +366,7 @@ class Actions:
         if value != "no":
             raise No(f"Pulsar never merges into the default branch. Open #{n} on GitHub and merge it there.")
         declined = folder(self.repo) / "declined.json"
-        pull = core.gh(self.base(), f"repos/{{owner}}/{{repo}}/pulls/{n}")
+        pull = repositories.gh(self.base(), f"repos/{{owner}}/{{repo}}/pulls/{n}")
         if pull["head"]["sha"] != head:
             raise No(f"#{n} has newer work than you saw. Look at it again.")
         save(declined, {**load(declined, {}), n: pull["head"]["sha"]})
@@ -409,7 +408,7 @@ def note_request(repo, one):
     path = log_file(repo)
     lines = path.read_text().splitlines() if path.exists() else []
     lines.append("  ".join([one["when"], one["by"] or "nobody", one["do"] or "unknown", "done" if one["ok"] else "refused", line_of(one["text"], 200)]))
-    core.write_whole(path, "\n".join(newest(lines, lambda line: line.split("  ")[2:3] != ["unknown"], LOG_KEPT, REFUSED_LOG_KEPT)) + "\n")
+    files.write_whole(path, "\n".join(newest(lines, lambda line: line.split("  ")[2:3] != ["unknown"], LOG_KEPT, REFUSED_LOG_KEPT)) + "\n")
 
 
 def newest(rows, real, most, most_others):

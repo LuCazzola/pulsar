@@ -14,13 +14,11 @@ import secrets
 import shutil
 import sys
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 import warnings
 
-from .. import paint
-from . import core, qr
+from .. import common, paint, terminal
+from . import qr
 from .statebox import BoxError
 
 LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # 32, without 0 O 1 I: 12 of them are 60 bits
@@ -94,7 +92,7 @@ def ask(token, path, data=None):
 
 
 def ask_once(token, path, data):
-    request = urllib.request.Request(f"{core.GITHUB_API}/{path}", method="GET" if data is None else "POST",
+    request = urllib.request.Request(f"{common.GITHUB_API}/{path}", method="GET" if data is None else "POST",
                                      data=None if data is None else json.dumps(data).encode(),
                                      headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                                               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "pulsar"})
@@ -223,7 +221,7 @@ def show(url, code):
             if word in ("here", "link"):  # `link`: only shown, for another computer
                 plain = True
                 if word == "here":
-                    core.open_here(url)
+                    terminal.open_here(url)
             elif fits:
                 return
     finally:
@@ -234,13 +232,13 @@ def show(url, code):
 def sign_in(full, address, known=""):
     """Take the person from no token to a phone that is signed in. Returns the token's last day, or `known`."""
     login, name = full.split("/")
-    if known > dt.date.today().isoformat() and not core.says_yes(f"\nA sign-in is good until {known}. Make one more, for another device?"):
+    if known > dt.date.today().isoformat() and not terminal.says_yes(f"\nA sign-in is good until {known}. Make one more, for another device?"):
         return known
     device = nickname()
     form = token_page(login, name, device)
     print(f"\nSign the device in.\n1. On GitHub's form, at \"Repository access\", choose \"Only select repositories\", then {name}. The rest is filled in.\n"
           f"2. Tap \"Generate token\", copy the token, and paste it here.\n{form}", flush=True)
-    core.open_here(form)
+    terminal.open_here(form)
     for _ in range(TRIES):
         token = hidden("Paste the token (it does not show; Enter alone: later): ")
         if not token:

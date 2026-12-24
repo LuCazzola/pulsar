@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import core
+from .. import common, files, github_app
 
 BRANCH = "main"
 README = ("# State of pulsar\n\nPulsar's runner writes this repository, and the control page reads it. Keep it private.\n"
@@ -29,7 +29,7 @@ class Moved(BoxError):
 
 
 def setup_file():
-    return core.SECRETS / "page.json"  # no session reads this folder
+    return common.SECRETS / "page.json"  # no session reads this folder
 
 
 def page_setup():
@@ -79,7 +79,7 @@ def ask_page(path, etag=""):
 class StateBox:
     def __init__(self, full):
         self.full = full
-        self.folder = core.STATE / "page" / core.slug(full) / "state.git"
+        self.folder = common.STATE / "page" / common.slug(full) / "state.git"
         self.odd = []
 
     def git(self, *args, env=None, data=None, check=True):
@@ -169,21 +169,21 @@ class StateBox:
     def size(self, blob):
         return int(self.out("cat-file", "-s", blob))
 
-    def replace(self, head, files, changes):
+    def replace(self, head, blobs, changes):
         """Push `files` with `changes` ({path: bytes, or None to delete}) in place of `head`, only
         if the branch is still at `head`: else Moved, and nothing changed. While a request that was
         not handled is in it, the new commit keeps its history: the history says who pushed it."""
         number = self.private()
-        files = {**files, "README.md": self.store(README.encode())}
+        blobs = {**blobs, "README.md": self.store(README.encode())}
         for path, data in changes.items():
             if data is None:
-                files.pop(path, None)
+                blobs.pop(path, None)
             else:
-                files[path] = self.store(data)
-        waits = any("/requests/" in path for path in files)
-        commit = self.commit(files, "pulsar state", *(["-p", head] if head and waits else []))
+                blobs[path] = self.store(data)
+        waits = any("/requests/" in path for path in blobs)
+        commit = self.commit(blobs, "pulsar state", *(["-p", head] if head and waits else []))
         self.push(head, commit)
-        core.write_whole(self.folder.parent / "wrote", f"{number}\n")
+        files.write_whole(self.folder.parent / "wrote", f"{number}\n")
         self.git("gc", "--auto", "-q", check=False)
         return commit
 
@@ -197,13 +197,13 @@ class StateBox:
                 raise Moved("the branch moved")
             raise BoxError((said.strip().splitlines() or ["the push failed"])[-1][:200])
 
-    def commit(self, files, message, *parents):
+    def commit(self, blobs, message, *parents):
         """A new commit with exactly `files` ({path: blob})."""
         with tempfile.TemporaryDirectory() as folder:
             index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
             self.git("read-tree", "--empty", env=index)
             self.git("update-index", "-z", "--index-info", env=index,
-                     data=b"".join(f"100644 {blob}\t{path}".encode() + b"\0" for path, blob in files.items() if blob))
+                     data=b"".join(f"100644 {blob}\t{path}".encode() + b"\0" for path, blob in blobs.items() if blob))
             tree = self.out("write-tree", env=index)
         who = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in (("NAME", "pulsar"), ("EMAIL", "pulsar@localhost"))}
         return self.out("commit-tree", tree, *parents, "-m", message, env=who)
@@ -242,11 +242,27 @@ def agents_reach(repo, url, full):
     """The agent sessions whose token can read the state repository, by role. It must be empty."""
     found = []
     owner, name = full.split("/")
-    for role in core.ROLES:
+    for role in github_app.ROLES:
         try:
-            core.github_call(f"/repos/{owner}/{name}", core.app_token(repo, url, role))
+            github_app.github_call(f"/repos/{owner}/{name}", github_app.app_token(repo, url, role))
             found.append(f"{role} sessions")
-        except core.AppError as error:
+        except github_app.AppError as error:
             if not re.search(r"answered (403|404)\b", str(error)):
                 raise BoxError(f"it is not known whether {role} sessions reach {full}: {error}") from None
     return found
+
+
+def state_repo_reach(repo, url):
+    """Why no session may start: its token reads the private state repository of the control page, where
+    a request is taken as the owner's. Asked each time. Empty when none does."""
+    if damaged():
+        return [f"{setup_file()} cannot be read, so it is not known where the control page's requests are: set up the page again with `pulsar page`, or delete the file"]
+    if not page_on(repo):
+        return []
+    full = page_setup()["state_repo"]
+    try:
+        reach = agents_reach(repo, url, full)
+    except (BoxError, github_app.AppError, OSError, KeyError, TypeError) as error:
+        return [f"it is not known whether an agent session reaches the control page's repository: {error}"]
+    return [f"the token of {' and '.join(reach)} reads {full}, the control page's repository, so an agent could send a request as you. "
+            "It must open this one repository alone: `pulsar app` checks the app"] if reach else []

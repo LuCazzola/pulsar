@@ -11,7 +11,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from .bridge import core, load, trouble
+from . import common, files, repositories, routines
+from .bridge import load, trouble
 from .bridge.plain import line_of
 
 SECTIONS = ("environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review")
@@ -31,7 +32,7 @@ class Unknown(ValueError):
 
 
 def kept_file(repo):
-    return core.STATE / "setup" / f"{repo}.accepted.json"
+    return common.STATE / "setup" / f"{repo}.accepted.json"
 
 
 def paths_in(folder, ref):
@@ -67,6 +68,7 @@ def binding(folder, ref):
     listed = paths_in(folder, ref)
     refuse_links(listed)
     paths = [path for _, path in listed]
+
     def in_folder(place, end):
         return [p for p in paths if p.startswith(place) and "/" not in p[len(place):] and p.endswith(end)]
     out, text = {}, show(folder, ref, CONFIG) or ""
@@ -81,8 +83,8 @@ def binding(folder, ref):
         out = {CONFIG: mark(text)}
     named = {}
     for path in in_folder(AGENTS, ".md"):
-        meta, name = core.parse_agent(show(folder, ref, path) or "")[0], Path(path).stem
-        other = named.setdefault(core.slug(meta.get("name") or name), path)
+        meta, name = repositories.parse_agent(show(folder, ref, path) or "")[0], Path(path).stem
+        other = named.setdefault(common.slug(meta.get("name") or name), path)
         if other != path:
             raise Unknown(f"{other} and {path} are one agent to pulsar: rename one of them")
         meta["can"] = meta.get("can") or "code"  # as a sync reads it: an agent without the line writes code
@@ -105,10 +107,10 @@ def accepted_at(checkout):
     """(clone, commit) of the settings that this computer accepted. Where nothing was accepted yet, nothing starts, and
     it is the default branch. Raises Unknown when that cannot be read."""
     url = git(checkout, "remote", "get-url", "origin").stdout.strip()
-    accepted = kept(core.repo_slug(url)) if url else None
+    accepted = kept(routines.repo_slug(url)) if url else None
     if not accepted:
-        return checkout, f"refs/remotes/origin/{core.default_branch(checkout)}"
-    base = core.STATE / "repos" / core.repo_slug(url) / "base"
+        return checkout, f"refs/remotes/origin/{repositories.default_branch(checkout)}"
+    base = common.STATE / "repos" / routines.repo_slug(url) / "base"
     if git(base, "cat-file", "-e", f"{accepted['commit']}^{{commit}}").returncode != 0:
         raise Unknown(f"commit {accepted['commit'][:10]}, whose settings were accepted here, is not on this computer. Run in a terminal: pulsar accept")
     return base, accepted["commit"]
@@ -146,14 +148,14 @@ def differs(old, new):
 
 
 def head_of(base):
-    done = git(base, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{core.default_branch(base)}^{{commit}}")
+    done = git(base, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{repositories.default_branch(base)}^{{commit}}")
     if done.returncode != 0:
         raise Unknown("git cannot read the default branch")
     return done.stdout.strip()
 
 
 def keep(repo, commit, settings):
-    core.write_whole(kept_file(repo), json.dumps({"commit": commit, "settings": settings}, indent=1) + "\n")
+    files.write_whole(kept_file(repo), json.dumps({"commit": commit, "settings": settings}, indent=1) + "\n")
     trouble.note(repo, KEY)
 
 
@@ -171,11 +173,11 @@ def not_mine(base, old, head):
     """Who else changed these settings between two commits of the default branch, "" when only the account of
     this computer's own `gh` login did. It follows GitHub's record of pushes and merges back from `head`."""
     try:
-        me, branch, at = (core.gh(base, "user") or {}).get("id"), core.default_branch(base), head
+        me, branch, at = (repositories.gh(base, "user") or {}).get("id"), repositories.default_branch(base), head
         if type(me) is not int or not me:
             raise Unknown("GitHub did not say whose login this computer has")
         for page in range(1, MOST_PAGES + 1):
-            entries = core.gh(base, f"repos/{{owner}}/{{repo}}/activity?ref=refs/heads/{branch}&per_page=100&page={page}") or []
+            entries = repositories.gh(base, f"repos/{{owner}}/{{repo}}/activity?ref=refs/heads/{branch}&per_page=100&page={page}") or []
             for entry in entries:
                 if at == head and entry["after"] != head:
                     continue  # it came after this computer's last fetch
@@ -189,8 +191,8 @@ def not_mine(base, old, head):
                     return ""
             if len(entries) < 100:
                 break
-    except (*core.GH_FAULTS, AttributeError) as error:
-        raise Unknown(f"GitHub did not say who changed them: {core.first_line(error)[:160]}") from None
+    except (*common.GH_FAULTS, AttributeError) as error:
+        raise Unknown(f"GitHub did not say who changed them: {common.first_line(error)[:160]}") from None
     if at == head:
         raise Unknown(f"GitHub's record does not show commit {head[:10]} yet")
     raise Unknown(f"GitHub's record of `{branch}` does not go back to commit {old[:10]}, which was accepted here")
@@ -237,8 +239,8 @@ def check(repo, base):
 def lived_here(repo):
     """An install from before this check: its setup ended on this computer, or its routines are here. It takes
     the settings that it finds once. A setup of today writes what was accepted before it is ready."""
-    record = load(core.STATE / "setup" / f"{repo}.json", {})
-    return bool(isinstance(record, dict) and record.get("ready")) or any(r.get("constellation") for r in core.all_routines(repo))
+    record = load(common.STATE / "setup" / f"{repo}.json", {})
+    return bool(isinstance(record, dict) and record.get("ready")) or any(r.get("constellation") for r in routines.all_routines(repo))
 
 
 TEXT_LINES = 400  # of one file, on the first yes
@@ -250,7 +252,7 @@ def texts(base, ref, paths):
     for entry in filter(None, git(base, "ls-tree", "-r", "-z", ref, "--", *paths).stdout.split("\0")):
         about, path = entry.split("\t", 1)
         text = show(base, ref, path) or ""
-        if path.startswith(OWN) and about.startswith("100") and core.shipped(path, text, str(version_at(base, ref))):
+        if path.startswith(OWN) and about.startswith("100") and shipped(path, text, str(version_at(base, ref))):
             continue
         lines = [f"a link to {text}"] if about.startswith("120000") else ["another repository"] if about.startswith("160000") else text.splitlines()
         out += ["", f"{path}:", *(f"    {line}" for line in lines[:TEXT_LINES])]
@@ -266,7 +268,7 @@ def foreign_guard(repo, base):
             return ""
     head = head_of(base)
     text = show(base, head, GUARD)
-    changed = "" if text is None else core.guard_changed(text, str(version_at(base, head)))
+    changed = "" if text is None else guard_changed(text, str(version_at(base, head)))
     return "" if changed == "" else f"{GUARD}: {changed or 'the repository has a newer pulsar than this computer: update the plugin first'}"
 
 
@@ -284,7 +286,7 @@ def everything(folder, ref, settings):
         """Whether an agent or a constellation is pulsar's own, untouched: its many settings say nothing new."""
         kind, _, which = name.partition(": ")[0].partition(" ")
         path = {"agent": f"{AGENTS}{which}.md", "constellation": f"{CONSTELLATIONS}{which}.toml"}.get(kind)
-        return bool(path) and core.shipped(path, show(folder, ref, path) or "", str(version_at(folder, ref)))
+        return bool(path) and shipped(path, show(folder, ref, path) or "", str(version_at(folder, ref)))
     lines = [f"{name}: {json.dumps(value)}" for name, value in settings.items() if not whole(name) and not as_shipped(name)]
     places = [*(whole(name) for name in settings if whole(name)), *([] if CONFIG in settings else [OWN])]
     return lines + texts(folder, ref, list(dict.fromkeys(places)))
@@ -313,3 +315,27 @@ def shown(repo, base):
 def clean(line):
     """One line of a text that somebody else wrote, for a terminal: no sign in it moves the cursor or hides a line."""
     return "".join(c if c.isprintable() or c == "\t" else "?" for c in line)
+
+
+def shipped(path, text, version):
+    """Whether a file under `.skills/` is as this pulsar ships it, or as the one of that version did."""
+    template = path.removeprefix(".skills/")
+    if (mine := common.ROOT / "templates" / template).is_file() and text == mine.read_text():
+        return True
+    try:
+        known = json.loads((common.ROOT / "templates.lock.json").read_text())[version]["files"][template]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return hashlib.sha256(text.encode(errors="surrogateescape")).hexdigest()[:16] == known
+
+
+def guard_changed(text, version):
+    """Why the guard of a repository, as `text`, is not the one that pulsar shipped, "" when it is, None
+    when this runner is older and cannot tell. Every other rule of the repository rests on that file."""
+    if text is None:
+        return "there is no .skills/pulsar/hooks/guard.py on the default branch: `/pulsar:init` installs it"
+    if shipped(".skills/pulsar/hooks/guard.py", text, version):
+        return ""
+    if common.version_key(version) > common.version_key(common.VERSION):
+        return None
+    return f"it is not the file of pulsar {version}: read what differs, then `/pulsar:init` puts it back"

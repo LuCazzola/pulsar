@@ -11,6 +11,8 @@ import re
 import sys
 import unittest
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import browser  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))

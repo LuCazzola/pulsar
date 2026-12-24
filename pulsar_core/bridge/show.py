@@ -13,7 +13,8 @@ import stat
 import time
 from pathlib import Path
 
-from . import core, folder, load, save
+from .. import common, files, records, repositories, trust
+from . import folder, load, save
 from .plain import one_line, plain_text, sentence_faults, why_of
 
 FILE_MB, FILES_MOST, DAYS = 8, 20, 7
@@ -36,7 +37,6 @@ class Fault(Exception):
 
 
 # --- the type of a file, from its bytes ---------------------------------------
-
 def png(data):
     at = 8
     while at + 12 <= len(data):
@@ -121,7 +121,6 @@ def read_plain(name, folder=None):
 
 
 # --- what is shown ------------------------------------------------------------
-
 def a_number(value):
     return type(value) in (int, float) and -1e15 < value < 1e15  # not a NaN either
 
@@ -209,7 +208,7 @@ def read_chart(path):
 def shown_here(work):
     """[(id, item)] that this working copy holds, oldest first. A session wrote it: no proof of anything."""
     out = []
-    for note in sorted((work / core.SCRATCH / FOLDER).glob("*.json")):
+    for note in sorted((work / common.SCRATCH / FOLDER).glob("*.json")):
         try:
             out.append((note.stem.split("-")[1], json.loads(note.read_text())))
         except (OSError, ValueError, IndexError):
@@ -225,7 +224,7 @@ def cmd_show(args):
     """An agent's way to show a picture, a video or numbers with a task."""
     note = os.environ.get("PULSAR_SESSION")
     if not note:
-        core.die("`pulsar show` works in an agent session, and this is not one")
+        common.die("`pulsar show` works in an agent session, and this is not one")
     work = Path(note).parent / "work"
     try:
         if bool(args.file) == bool(args.chart):
@@ -247,29 +246,28 @@ def cmd_show(args):
         wrong = item_fault(item)
         if wrong:
             raise Fault(wrong)
-        core.refuse_mention(f"{item['title']} {item['text']}")
+        records.refuse_mention(f"{item['title']} {item['text']}")
         known, name = shown_here(work), id_of(item)
         if name not in [i for i, _ in known]:
             if sum(max(1, len(files_of(i))) for _, i in known) + max(1, len(data)) > FILES_MOST:
                 raise Fault(f"this run has shown {FILES_MOST} files, the most there can be")
             here = Path.cwd()
-            about = core.gh(here, f"repos/{{owner}}/{{repo}}/issues/{args.task}")
-            if not core.may(about.get("user"), core.policy_of(here), "queue"):
+            about = repositories.gh(here, f"repos/{{owner}}/{{repo}}/issues/{args.task}")
+            if not trust.may(about.get("user"), trust.policy_of(here), "queue"):
                 raise Fault(f"#{args.task} was opened by somebody who is not trusted")
-            folder = work / core.SCRATCH / FOLDER
+            folder = work / common.SCRATCH / FOLDER
             folder.mkdir(parents=True, exist_ok=True)
             for file, content in data.items():
                 (folder / file).write_bytes(content)
             (folder / f"{time.time_ns()}-{name}.json").write_text(json.dumps(item, ensure_ascii=False))
     except Fault as why:
-        core.die(f"nothing is shown: {why}")
+        common.die(f"nothing is shown: {why}")
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"nothing is shown: {why_of(error)}")
+        common.die(f"nothing is shown: {why_of(error)}")
     print(f"it goes on the page with #{args.task} after this session. The page shows the last one of each task")
 
 
 # --- after the session --------------------------------------------------------
-
 def store(repo):
     path = folder(repo) / "media"  # no session reads this folder
     path.mkdir(exist_ok=True)
@@ -320,9 +318,9 @@ def collect(repo, work, by=""):
 
 
 def take(repo, work, by):
-    opened, items, taken, refused, files = [], index(repo), 0, [], 0
+    opened, items, taken, refused, count = [], index(repo), 0, [], 0
     try:
-        for part in (work, core.SCRATCH, FOLDER):  # each by its own handle: a link in the way is not followed
+        for part in (work, common.SCRATCH, FOLDER):  # each by its own handle: a link in the way is not followed
             opened.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=opened[-1] if opened else None))
         folder = opened[-1]
         for note in sorted(n for n in os.listdir(folder) if NOTE.fullmatch(n)):
@@ -333,8 +331,8 @@ def take(repo, work, by):
                 wrong = item_fault(item)
                 if wrong:
                     raise Fault(wrong)
-                files += max(1, len(files_of(item)))
-                if files > FILES_MOST:
+                count += max(1, len(files_of(item)))
+                if count > FILES_MOST:
                     refused.append(f"more than {FILES_MOST} files")
                     break
                 data = {name: read_plain(name, folder) for name in files_of(item)}
@@ -346,7 +344,7 @@ def take(repo, work, by):
                 continue
             for name, content in data.items():
                 if not (store(repo) / name).exists():
-                    core.write_whole(store(repo) / name, content)
+                    files.write_whole(store(repo) / name, content)
             before = items.pop(id_of(item), {})
             items[id_of(item)] = {**item, "at": before.get("at") or time.time(), "by": by, "asked": asked or before.get("asked", False)}
             taken += 1
@@ -364,7 +362,7 @@ def take(repo, work, by):
 def attach(work, task):
     """The id of what this session last showed with a task, for a question about that task. The note
     says so, and the runner then keeps it as long as the question can wait."""
-    notes = sorted((work / core.SCRATCH / FOLDER).glob("*.json"), reverse=True)
+    notes = sorted((work / common.SCRATCH / FOLDER).glob("*.json"), reverse=True)
     for note in notes:
         try:
             item = json.loads(note.read_text())

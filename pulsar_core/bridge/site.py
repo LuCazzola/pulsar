@@ -9,11 +9,10 @@ import hashlib
 import json
 import re
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import core
+from .. import common, repositories
 from .statebox import BoxError, StateBox, ask_github, ask_page
 
 SHARED_BY = "lucazzola-pulsar"
@@ -24,7 +23,7 @@ NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
 
 
 def web():
-    return Path(core.ROOT) / "web"
+    return Path(common.ROOT) / "web"
 
 
 def address_of(org):
@@ -82,7 +81,7 @@ class Site(StateBox):
 
     def __init__(self, org):
         super().__init__(f"{org}/{org.lower()}.github.io")
-        self.org, self.folder = org, core.STATE / "page" / "site.git"
+        self.org, self.folder = org, common.STATE / "page" / "site.git"
 
     def put(self, here):
         """Make the repository when it is missing, and bring the page's files into it. Returns whether something changed."""
@@ -90,7 +89,7 @@ class Site(StateBox):
         stamp = stamp_of(files)
         status, _, _ = ask_github(f"repos/{self.full}")
         if status == 404:
-            core.gh(here, f"orgs/{self.org}/repos", "POST", {
+            repositories.gh(here, f"orgs/{self.org}/repos", "POST", {
                 "name": self.full.split("/")[1], "private": False, "has_issues": False, "has_wiki": False, "has_projects": False,
                 "description": "The control page of pulsar. It holds no project data. Pulsar writes it."})
         elif status != 200:
@@ -102,7 +101,7 @@ class Site(StateBox):
                 raise BoxError(f"{self.full} holds something else than pulsar's page, so nothing is written")
             if json.loads(shown.stdout or b"{}").get("files") == stamp:
                 return False
-        files[MARK] = json.dumps({"by": "pulsar", "version": core.VERSION, "files": stamp}).encode()
+        files[MARK] = json.dumps({"by": "pulsar", "version": common.VERSION, "files": stamp}).encode()
         self.push(head, self.commit({path: self.store(data) for path, data in files.items()}, "The control page"))
         return True
 
@@ -111,7 +110,7 @@ class Site(StateBox):
         status, _, _ = ask_github(f"repos/{self.full}/pages")
         if status == 404:
             try:
-                core.gh(here, f"repos/{self.full}/pages", "POST", {"build_type": "legacy", "source": {"branch": "main", "path": "/"}})
+                repositories.gh(here, f"repos/{self.full}/pages", "POST", {"build_type": "legacy", "source": {"branch": "main", "path": "/"}})
             except RuntimeError as error:
                 if "409" not in str(error):  # it was made in between
                     raise
@@ -143,7 +142,7 @@ def changed(address, org=""):
         version = json.loads(served(address, MARK) or b"{}").get("version")
     except (ValueError, AttributeError):
         version = None
-    if version and version != core.VERSION:
+    if version and version != common.VERSION:
         return [], str(version)[:20]
     files = files_of(org) if org else {**files_of("x"), "index.html": (web() / "index.html").read_bytes()}
     return [name for name, data in files.items() if not name.startswith(".") and served(address, name, len(data) + 1) != data], ""

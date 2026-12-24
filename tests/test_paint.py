@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pulsar_core import paint  # noqa: E402

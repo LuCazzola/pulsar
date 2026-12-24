@@ -18,9 +18,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as T  # noqa: E402
 from test_trust import BOT, OWNER, RUNNER, comment, git, issue  # noqa: E402
+from pulsar_core import (  # noqa: E402
+    common, github_app, history, locks, passes, pause, preflight, repositories, routines, session, sync, watch,
+)
+from pulsar_core.connectors import ConnectorError  # noqa: E402
 
 URL, OTHER = "https://github.com/acme/demo.git", "https://github.com/acme/other.git"
 
@@ -41,17 +47,17 @@ class Steady(T.Bridge):
 
     def second(self):
         """One more repository of this computer on the page. The clone of this one cannot be made."""
-        self.pulsar.save_routine(dict(self.pulsar.load_routine("demo-nightly"), id="other-nightly", repo="other", url="https://github.com/acme/none.git"))
+        routines.save_routine(dict(routines.load_routine("demo-nightly"), id="other-nightly", repo="other", url="https://github.com/acme/none.git"))
         self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo", "other"]}))
 
     def last(self, rid="demo-nightly"):
-        return self.pulsar.last_meta(rid) or {}
+        return history.last_meta(rid) or {}
 
     def run_(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
-                self.pulsar.cmd_run(SimpleNamespace(id="demo-nightly"))
+                passes.cmd_run(SimpleNamespace(id="demo-nightly"))
                 return 0
             except SystemExit as end:
                 return end.code
@@ -68,7 +74,7 @@ class Steady(T.Bridge):
 
 class Runs(Steady):
     def test_a_sync_that_fails_is_recorded_told_and_shown(self):
-        self.patch(self.pulsar, "sync_repo", lambda *_: self.pulsar.die("could not fetch"))
+        self.patch(sync, "sync_repo", lambda *_: common.die("could not fetch"))
         self.assertNotIn(self.run_(), (0, None))
         self.assertEqual(self.last().get("outcome"), "preflight-failed")
         self.assertIn("could not fetch", self.last()["summary"])
@@ -78,21 +84,21 @@ class Runs(Steady):
     def test_a_file_with_a_wrong_form_is_a_reason_too(self):
         def broken(*_):
             raise KeyError("agents")
-        self.patch(self.pulsar, "sync_repo", broken)
+        self.patch(sync, "sync_repo", broken)
         self.run_()
         self.assertIn("cannot be used", self.last().get("summary", ""))
 
     def test_a_crash_in_the_middle_is_recorded_and_told(self):
         def crash(*_, **__):
             raise RuntimeError("no space left on device")
-        self.patch(self.pulsar, "preflight", lambda routine: [])
-        self.patch(self.pulsar, "run_pass", crash)
+        self.patch(preflight, "preflight", lambda routine: [])
+        self.patch(passes, "run_pass", crash)
         with self.assertRaises(RuntimeError):
             self.run_()
         self.assertEqual((self.last().get("outcome"), self.last().get("summary")), ("error", "no space left on device"))
 
     def test_a_restless_run_tells_its_first_failed_sync_and_goes_on(self):
-        self.patch(self.pulsar, "sync_repo", lambda *_: self.pulsar.die("could not fetch"))
+        self.patch(sync, "sync_repo", lambda *_: common.die("could not fetch"))
         naps, sleep, before = [], T.time.sleep, self.records()
 
         def nap(seconds):
@@ -102,37 +108,37 @@ class Runs(Steady):
             if len(naps) == 3:
                 raise KeyboardInterrupt
         self.patch(T.time, "sleep", nap)
-        self.patch(self.pulsar, "preflight", lambda routine: [])
+        self.patch(preflight, "preflight", lambda routine: [])
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(KeyboardInterrupt, SystemExit):
-            self.pulsar.cmd_restless(SimpleNamespace(constellation="nightly", hours=5, until="", cycle=0, goal="", prefer=[], repo="demo"))
+            passes.cmd_restless(SimpleNamespace(constellation="nightly", hours=5, until="", cycle=0, goal="", prefer=[], repo="demo"))
         self.assertEqual(self.records(), before + 1, "one record for a row of failures")
 
     def test_a_run_that_worked_leaves_no_trouble(self):
-        self.patch(self.pulsar, "preflight", lambda routine: [])
-        self.patch(self.pulsar, "run_pass", lambda *_, **__: (True, False, False))
+        self.patch(preflight, "preflight", lambda routine: [])
+        self.patch(passes, "run_pass", lambda *_, **__: (True, False, False))
         self.assertEqual(self.run_(), 0)
         self.look(force=True)
         self.assertEqual(self.state()["troubles"], [])
 
     def noted(self):
-        note = self.pulsar.active_file("demo-nightly")
+        note = history.active_file("demo-nightly")
         note.parent.mkdir(parents=True, exist_ok=True)
         note.write_text(json.dumps({"mode": "start"}))
-        (self.pulsar.STATE / "locks").mkdir(exist_ok=True)
-        return self.pulsar.load_routine("demo-nightly")
+        (common.STATE / "locks").mkdir(exist_ok=True)
+        return routines.load_routine("demo-nightly")
 
     def test_a_run_that_died_with_the_computer_is_found_and_told_once(self):
         routine, before = self.noted(), self.records()
         for _ in range(3):
-            self.assertIsNone(self.pulsar.active_now(routine))
+            self.assertIsNone(history.active_now(routine))
         self.assertIn("ended in the middle", self.last().get("summary", ""))
         self.assertEqual(self.records(), before + 1)
 
     def test_a_run_that_works_now_is_not_called_dead(self):
         routine = self.noted()
-        held = self.pulsar.pass_lock("demo-nightly")
+        held = routines.pass_lock("demo-nightly")
         self.addCleanup(held.close)
-        self.assertEqual(self.pulsar.active_now(routine)["mode"], "start")
+        self.assertEqual(history.active_now(routine)["mode"], "start")
         self.assertEqual(self.last(), {})
 
 
@@ -145,28 +151,28 @@ class Limits(Steady):
         (bin_ / name).write_text("#!/bin/sh\nexec sleep 60\n")
         (bin_ / name).chmod(0o755)
         self.patch(os, "environ", {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
-        self.patch(self.pulsar, "ASK_SECONDS", 1)
+        self.patch(common, "ASK_SECONDS", 1)
 
     def test_gh_that_never_answers(self):
         self.slow("gh")
         with self.assertRaisesRegex(RuntimeError, "GitHub did not answer"):
-            self.pulsar.gh(self.checkout, "repos/acme/demo")
+            repositories.gh(self.checkout, "repos/acme/demo")
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            self.pulsar.moved_to("acme/demo")
+            routines.moved_to("acme/demo")
 
     def test_git_that_never_answers(self):
         self.slow("git")
-        self.assertNotEqual(self.pulsar.git_try(self.checkout, "ls-remote", "origin").returncode, 0)
+        self.assertNotEqual(repositories.git_try(self.checkout, "ls-remote", "origin").returncode, 0)
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            self.pulsar.sh("git", "fetch", cwd=self.checkout, seconds=1)
+            common.sh("git", "fetch", cwd=self.checkout, seconds=1)
 
     def test_a_pass_stops_when_github_does_not_say_who_changed_the_branch(self):
         """Also in the middle of a run, which can last for days."""
         ran, answers = [], ["", "GitHub did not say 3 times in a row who changed the default branch"]
-        self.patch(self.pulsar, "do_run", lambda step, **_: ran.append(step["agent"]) or {"outcome": "success", "summary": "Did it."})
-        self.patch(self.pulsar.watch, "blind", lambda repo: answers.pop(0))
+        self.patch(session, "do_run", lambda step, **_: ran.append(step["agent"]) or {"outcome": "success", "summary": "Did it."})
+        self.patch(watch, "blind", lambda repo: answers.pop(0))
         with contextlib.redirect_stdout(io.StringIO()):
-            worked, failed, _ = self.pulsar.run_pass(self.pulsar.load_routine("demo-nightly"))
+            worked, failed, _ = passes.run_pass(routines.load_routine("demo-nightly"))
         self.assertEqual((ran, worked, failed), (["planner"], True, True))
         self.assertIn("watch: GitHub did not say 3 times", self.last()["summary"])
 
@@ -185,21 +191,21 @@ class Token(Steady):
             asked.append(now[0])
             return answers.pop(0) if answers else True
         now[0] = clock[0]
-        self.pulsar.renew_when_due(SimpleNamespace(wait=wait), renew, clock=lambda: now[0])
+        github_app.renew_when_due(SimpleNamespace(wait=wait), renew, clock=lambda: now[0])
         return asked
 
     def test_a_computer_that_slept_renews_at_once(self):
-        due = self.pulsar.RENEW_SECONDS
+        due = common.RENEW_SECONDS
         self.assertEqual(self.renewed([0, 15, 28800, 28815]), [28800], "eight hours of sleep between two looks")
         self.assertEqual(self.renewed([0, 15, due - 1]), [], "not before it is due")
 
     def test_the_wait_is_short_so_that_the_clock_is_seen(self):
         waited = []
-        self.pulsar.renew_when_due(SimpleNamespace(wait=lambda s: waited.append(s) or True), None)
+        github_app.renew_when_due(SimpleNamespace(wait=lambda s: waited.append(s) or True), None)
         self.assertLessEqual(waited[0], 60)
 
     def test_a_token_that_github_did_not_give_is_asked_for_again_soon(self):
-        due = self.pulsar.RENEW_SECONDS
+        due = common.RENEW_SECONDS
         self.assertEqual(self.renewed([0, due, due + 15, due + 30], [False, True]), [due, due + 15])
 
 
@@ -285,14 +291,14 @@ class Loop(Steady):
         self.look()
 
         def fails(*_):
-            raise self.pulsar.ConnectorError("systemd-run failed")
-        start = self.pulsar.start_apart
-        self.patch(self.pulsar, "start_apart", fails)
+            raise ConnectorError("systemd-run failed")
+        start = routines.start_apart
+        self.patch(routines, "start_apart", fails)
         self.request("answer", ask="issue-5", value="yes")
         for _ in range(2):
-            with contextlib.suppress(self.pulsar.ConnectorError):
+            with contextlib.suppress(ConnectorError):
                 self.look(force=True)
-        self.pulsar.start_apart = start
+        routines.start_apart = start
         self.assertIn("the planner did not start: systemd-run failed", self.troubles())
         self.look(force=True)
         self.assertEqual(self.started, [("run", "demo-planner")])
@@ -312,7 +318,7 @@ class TwoRepositories(Steady):
         for kind in ("env", "pem"):
             shutil.copy2(Path(self.env["PULSAR_CONFIG"]) / f"demo.app.{kind}", Path(self.env["PULSAR_CONFIG"]) / f"other.app.{kind}")
         self.setup_done("other")
-        self.assertEqual(self.pulsar.sync_quietly("other", OTHER), "")
+        self.assertEqual(sync.sync_quietly("other", OTHER), "")
         self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo", "other"]}))
         there = "/repos/acme/other"
         self.world(**{there: {"id": 11, "owner": OWNER, "default_branch": "main"}, f"{there}/issues": [issue(9, OWNER, labels=[{"name": "in-progress"}], html_url="https://x/9")],
@@ -334,7 +340,7 @@ class TwoRepositories(Steady):
         given = {"v": 1, "id": name, "made": T.dt.datetime.now(T.dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": "pause"}
         self.put(f"{self.place('other')}/requests/{name}.json", json.dumps(given))
         self.look()
-        self.addCleanup(self.pulsar.pause.flag("other").unlink, True)
+        self.addCleanup(pause.flag("other").unlink, True)
         self.assertEqual((self.of("acme/other")["paused"], self.state()["paused"]), (True, False))
         self.assertEqual(([r["id"] for r in self.of("acme/other")["results"]], self.state()["results"]), ([name], []))
 
@@ -351,7 +357,6 @@ class Computers(Steady):
 
     def setUp(self):
         super().setUp()
-        from pulsar_core import locks
         self.here, self.locks, self.stars = "a", locks, locks.NAMES
         self.addCleanup(lambda: [shutil.rmtree(self.home / f"page.{c}", True) for c in "ab"])
 
@@ -398,8 +403,8 @@ class Computers(Steady):
             made = commit(box, *args)
             self.statebox.StateBox.commit = commit
             self.on("a")
-            self.pulsar.pause.flag("demo").parent.mkdir(exist_ok=True)
-            self.pulsar.pause.flag("demo").touch()
+            pause.flag("demo").parent.mkdir(exist_ok=True)
+            pause.flag("demo").touch()
             self.look(force=True)
             self.on("b")
             return made
@@ -465,17 +470,17 @@ class Computers(Steady):
 
 class Names(Steady):
     def slug(self, url, moved=""):
-        self.patch(self.pulsar, "moved_to", lambda old: moved or old)
-        return self.pulsar.repo_slug(url)
+        self.patch(routines, "moved_to", lambda old: moved or old)
+        return routines.repo_slug(url)
 
     def test_two_repositories_with_one_name_and_two_owners(self):
         self.assertEqual((self.slug(URL), self.slug("https://github.com/else/demo.git")), ("demo", "else-demo"))
-        self.pulsar.take_name("else-demo", "https://github.com/else/demo.git")
+        routines.take_name("else-demo", "https://github.com/else/demo.git")
         self.assertEqual((self.slug("git@github.com:else/demo.git"), self.slug(URL)), ("else-demo", "demo"), "each keeps its name")
 
     def test_an_install_from_before_keeps_its_name(self):
         self.assertFalse((self.home / "names/demo").exists())
-        self.assertEqual(self.pulsar.owner_of("demo").lower(), "acme/demo", "its clone says whose it is")
+        self.assertEqual(routines.owner_of("demo").lower(), "acme/demo", "its clone says whose it is")
         self.assertEqual(self.slug(URL), "demo")
 
     def test_a_repository_with_a_new_owner_keeps_its_name(self):
@@ -483,14 +488,14 @@ class Names(Steady):
 
     def test_a_clone_of_another_repository_is_never_used(self):
         with self.assertRaises(SystemExit) as end:
-            self.pulsar.base_clone("demo", "https://github.com/else/demo.git")
+            repositories.base_clone("demo", "https://github.com/else/demo.git")
         self.assertIn("nothing was read or changed", str(end.exception.code))
 
 
 class Reporter(Steady):
     def test_a_paid_report_beside_the_page_is_told_once_and_goes_on(self):
-        routine = dict(self.pulsar.load_routine("demo-nightly"), id="demo-morning-report", constellation="morning-report", agents=["reporter"], schedule="*-*-* 07:00:00")
-        with mock.patch.object(self.pulsar, "all_routines", lambda repo=None: [routine]):
+        routine = dict(routines.load_routine("demo-nightly"), id="demo-morning-report", constellation="morning-report", agents=["reporter"], schedule="*-*-* 07:00:00")
+        with mock.patch.object(routines, "all_routines", lambda repo=None: [routine]):
             first, second = (self.said(self.page.say_once_what_is_double, "demo") for _ in range(2))
         self.assertIn("pulsar set morning-report.enabled off", first)
         self.assertIn("Nothing was switched off", first)
@@ -565,7 +570,7 @@ class Live(Steady):
 
     def test_a_missing_file_differs_and_a_mark_of_this_version_does_not_help(self):
         del self.files["js/main.js"]
-        self.files[self.site.MARK] = json.dumps({"version": self.pulsar.VERSION, "files": "x"}).encode()
+        self.files[self.site.MARK] = json.dumps({"version": common.VERSION, "files": "x"}).encode()
         self.check()
         self.assertIn("js/main.js differs", self.check(2))
 
@@ -658,7 +663,7 @@ class Address(Steady):
         self.page.renew_site()
         self.assertEqual(self.shown("new.txt"), "", "a checkout that somebody runs by hand publishes nothing")
         self.on_page(site_files="old")
-        self.patch(self.pulsar, "ME", self.pulsar.INSTALLED)
+        self.patch(common, "ME", common.INSTALLED)
         self.page.renew_site()
         self.assertEqual(self.shown("new.txt"), "new")
         self.assertNotEqual(self.statebox.page_setup()["site_files"], "old")

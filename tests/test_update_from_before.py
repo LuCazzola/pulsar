@@ -10,11 +10,14 @@ import unittest
 import uuid
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as T  # noqa: E402
 import test_locks as L  # noqa: E402
 from test_desk import URL  # noqa: E402
 from test_trust import BOT, RUNNER, comment  # noqa: E402
+from pulsar_core import common, history, passes, pause, routines, sync  # noqa: E402
 
 STARTED = {"id": "demo-builder", "started": "2026-12-20T01:10:00", "outcome": "success", "resumed": False, "ended": "2026-12-20T01:40:00", "exit_code": 0,
            "session_id": "s1", "cost_usd": 1.5, "summary": "Did #7."}
@@ -26,7 +29,7 @@ PASS = {"id": "demo-nightly", "started": "2026-12-20T01:00:00", "ended": "2026-1
 class Before(L.Sessions):
     def setUp(self):
         super().setUp()
-        home, old, now = self.pulsar.STATE, str(uuid.uuid4()), time.time()
+        home, old, now = common.STATE, str(uuid.uuid4()), time.time()
         shutil.copyfile(L.B.ROOT / "templates/pulsar/hooks/guard.py", self.checkout / ".skills/pulsar/hooks/guard.py")
         self.files({})
         shutil.rmtree(home / "spent", ignore_errors=True)
@@ -68,13 +71,13 @@ class Before(L.Sessions):
         self.look_()
         self.assertEqual({r["id"] for r in self.state()["results"]} & {self.old}, {self.old})
         self.assertTrue(self.does("pause")[0])
-        self.assertTrue(self.pulsar.pause.on("demo"))
+        self.assertTrue(pause.on("demo"))
         self.assertTrue(self.does("resume")[0])
-        self.assertFalse(self.pulsar.pause.on("demo"))
+        self.assertFalse(pause.on("demo"))
         self.assertTrue(self.does("answer", ask="issue-5", value="yes")[0])
 
     def test_an_empty_pause_flag_is_the_persons_pause(self):
-        flag = self.pulsar.pause.flag("demo")
+        flag = pause.flag("demo")
         flag.parent.mkdir(exist_ok=True)
         flag.touch()
         self.look_()
@@ -83,11 +86,11 @@ class Before(L.Sessions):
         self.assertFalse(flag.exists())
 
     def test_a_sync_and_one_pass(self):
-        self.assertEqual(self.pulsar.sync_quietly("demo", URL), "")
-        self.assertTrue((self.pulsar.STATE / "setup/demo.accepted.json").is_file(), "it takes the settings that it finds, once")
+        self.assertEqual(sync.sync_quietly("demo", URL), "")
+        self.assertTrue((common.STATE / "setup/demo.accepted.json").is_file(), "it takes the settings that it finds, once")
         self.does_.write_text("import json\nprint(json.dumps({'result': 'ok', 'session_id': 's', 'is_error': False}))\n")
-        worked, failed, paused = self.pulsar.run_pass(self.pulsar.load_routine("demo-nightly"))
-        meta = self.pulsar.last_meta("demo-nightly")
+        worked, failed, paused = passes.run_pass(routines.load_routine("demo-nightly"))
+        meta = history.last_meta("demo-nightly")
         self.assertEqual((worked, failed, paused, meta["outcome"]), (True, False, False, "success"), meta)
         self.look_()
         self.assertEqual({r["outcome"] for r in self.state()["runs"]}, {"ok"})

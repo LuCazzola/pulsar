@@ -4,7 +4,8 @@ Most of it is read from the runs, so it goes away by itself when the next run wo
 page's loop meets itself is noted here, and the note goes when the same step works again."""
 import datetime as dt
 
-from . import core, folder, iso, load, report, save, utc
+from .. import common, history
+from . import folder, iso, load, save, utc
 from .plain import line_of
 
 LONGEST = 400
@@ -35,13 +36,13 @@ def of_runs(routines):
     """The last run of each constellation that is on, when it did not work."""
     out = []
     for routine in routines:
-        if not routine.get("constellation") or not routine.get("enabled", True) or core.active_now(routine):
+        if not routine.get("constellation") or not routine.get("enabled", True) or history.active_now(routine):
             continue
-        meta = core.last_meta(routine["id"]) or {}
+        meta = history.last_meta(routine["id"]) or {}
         if meta.get("outcome") in (None, "success", "paused"):
             continue
         what = {"preflight-failed": "did not start", "budget": "stopped at the budget", "blocked": "is blocked"}.get(meta["outcome"], "stopped")
-        out.append({"text": f"{'-'.join(w[:1].upper() + w[1:] for w in routine['constellation'].split('-'))} {what}: {report.run_line(meta, LONGEST)}", "since": iso(meta.get("started")) or ""})
+        out.append({"text": f"{'-'.join(w[:1].upper() + w[1:] for w in routine['constellation'].split('-'))} {what}: {history.run_line(meta, LONGEST)}", "since": iso(meta.get("started")) or ""})
     return out
 
 
@@ -50,9 +51,8 @@ def shown(repo, routines):
 
 
 # --- the loop itself ------------------------------------------------------------
-
 def outage_file():
-    return core.STATE / "page" / "outage.json"
+    return common.STATE / "page" / "outage.json"
 
 
 def outage(why):

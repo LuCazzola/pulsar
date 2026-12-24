@@ -14,13 +14,15 @@ import os
 import re
 import secrets
 import select
+import shutil
 import sys
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
-from .bridge import core
+from . import common, github_app, repositories, rights, routines, terminal, trust
 
 GITHUB = "https://github.com"
 MAKE_SECONDS = 20 * 60
@@ -30,9 +32,9 @@ INSTALL_SECONDS = 20 * 60
 def manifest(owner, name, back):
     """What the app is: private to the account, with the roles' permissions, and no webhook."""
     home = f"{GITHUB}/{owner}/{name}"
-    return {"name": core.app_name(owner, name), "url": home, "description": f"pulsar agents for {owner}/{name}", "public": False,
+    return {"name": github_app.app_name(owner, name), "url": home, "description": f"pulsar agents for {owner}/{name}", "public": False,
             "redirect_url": back, "hook_attributes": {"url": home, "active": False}, "default_events": [],
-            "default_permissions": dict(core.APP_PERMISSIONS)}
+            "default_permissions": dict(github_app.APP_PERMISSIONS)}
 
 
 def form(owner, org, given, state):
@@ -54,7 +56,7 @@ class NewApp:
         self.repo, self.url, self.state = repo, url, secrets.token_urlsafe(24)
         self.slug, self.fault, self.lock = "", "", threading.Lock()
         self.door = secrets.token_urlsafe(24)  # the form holds `state`: another program or user here must not read it
-        owner, name = core.github_name(url)
+        owner, name = common.github_name(url)
         flow = self
 
         class Page(BaseHTTPRequestHandler):
@@ -106,14 +108,14 @@ class NewApp:
                 self.fault = "That is not the address that GitHub gave for this app."
                 return False
             try:
-                made = core.github_call(f"/app-manifests/{code}/conversions", None, "POST", {})
-                owner = core.github_name(self.url)[0]
+                made = github_app.github_call(f"/app-manifests/{code}/conversions", None, "POST", {})
+                owner = common.github_name(self.url)[0]
                 if made["owner"]["login"].lower() != owner.lower():  # somebody else's app, whose key they hold too
                     self.fault = f"That app belongs to {made['owner']['login']}, not to {owner}. Its key was not kept."
                     return False
-                core.keep_app(self.repo, self.url, made["client_id"], made["pem"])
+                github_app.keep_app(self.repo, self.url, made["client_id"], made["pem"])
                 self.slug = made["slug"]
-            except (core.AppError, KeyError, TypeError, OSError) as error:
+            except (github_app.AppError, KeyError, TypeError, OSError) as error:
                 self.fault = f"GitHub did not give the key: {error}."
                 return False
             return True
@@ -141,11 +143,11 @@ class NewApp:
 
 
 def installed(repo, url):
-    owner, name = core.github_name(url)
+    owner, name = common.github_name(url)
     try:
-        core.github_call(f"/repos/{owner}/{name}/installation", core.app_jwt(repo))
+        github_app.github_call(f"/repos/{owner}/{name}/installation", github_app.app_jwt(repo))
         return True
-    except core.AppError as error:
+    except github_app.AppError as error:
         if "answered 404" in str(error):
             return False
         raise
@@ -162,12 +164,12 @@ def wait_installed(repo, url, seconds):
 
 def make(repo, url, org):
     """Make the app and wait until it is installed. Returns whether both are done."""
-    owner, name = core.github_name(url)
-    person, browser = core.at_terminal(), core.browser_here()
-    if not core.has_app(repo):
+    owner, name = common.github_name(url)
+    person, browser = terminal.at_terminal(), terminal.browser_here()
+    if not github_app.has_app(repo):
         flow = NewApp(repo, url, org)
         try:
-            opened = browser and core.open_here(flow.here)
+            opened = browser and terminal.open_here(flow.here)
             print("Give the agents a GitHub identity of their own, a GitHub App. It takes two buttons.\n"
                   + ("1. Your browser opens GitHub. Press \"Create GitHub App\". If the name is taken, add a word to it." if opened else ""), flush=True)
             if person and not opened:
@@ -183,13 +185,85 @@ def make(repo, url, org):
         print("pass  the app is made, and its key is on this computer, readable by you only", flush=True)
     else:
         opened = False
-    slug = core.app_identity(repo)["slug"]
+    slug = github_app.app_identity(repo)["slug"]
     if not installed(repo, url):
         print(f"{'2' if opened else '3'}. Install it: {install_page(slug)}\n   Choose \"Only select repositories\", then {owner}/{name}, then \"Install\". "
               "This program goes on by itself.", flush=True)
         if browser and not opened:
-            core.open_here(install_page(slug))
+            terminal.open_here(install_page(slug))
         if not wait_installed(repo, url, INSTALL_SECONDS):
             print(f"The app is not installed on {owner}/{name} yet. When it is, run `pulsar app` again.")
             return False
     return True
+
+
+def take_key(repo, url, path):
+    """Keep a new key of the app that exists already, for one more computer. Only in a person's
+    terminal: a key that a session handles goes through the chat."""
+    if terminal.in_agent_session():
+        common.die("run `pulsar app --key <file>` in your own terminal, not in a session of a coding agent: the key must never pass through the chat")
+    print("The app's Client ID, from the page that gave the key: ", end="", flush=True)
+    client, key = sys.stdin.readline().strip(), Path(path).expanduser().read_text()
+    if not re.fullmatch(r"[A-Za-z0-9.]+", client):
+        common.die("a Client ID is letters and digits, such as Iv23li...; nothing was written")
+    if "-----BEGIN" not in key or "PRIVATE KEY-----" not in key:
+        common.die("that is not a private key (a .pem file from the app's page); nothing was written")
+    github_app.keep_app(repo, url, client, key)
+    print(f"\nsaved {github_app.app_files(repo)[0]} and {github_app.app_files(repo)[1]}, readable by you only\n"
+          f"delete {path} now, and every other copy you made: pulsar uses only its own copy")
+
+
+def report_app(repo, url):
+    checks = rights.app_checks(repo, url)
+    for ok, item, detail in checks:
+        print(("pass  " if ok else "FAIL  ") + item + (f": {detail}" if detail else ""))
+    if any(not ok for ok, _, _ in checks):
+        return 1
+    slug_line = next((d for ok, i, d in checks if i == "the app"), "").split(",")[0]
+    print(f"\nThe agents now act as {slug_line}[bot]. Next:\n"
+          f"- `[identity] github_app = \"{slug_line}\"` in .skills/pulsar/config.toml, through a pull request: "
+          "`/pulsar:init` writes it, and the owner's workflow then tells the agents' pull requests from yours.")
+    old = [f for end in ("", *(f".{role}" for role in github_app.ROLES)) if (f := common.SECRETS / f"{repo}{end}.env").is_file()]
+    if old:  # from before 0.3, when a repository could run without the app
+        print("- The personal tokens are no longer read. Delete them on GitHub "
+              "(https://github.com/settings/personal-access-tokens), then the files: " + ", ".join(map(str, old)))
+    return 0
+
+
+def app_by_program():
+    """Whether `pulsar app` can make the app itself: with a browser here, or with a person who pastes."""
+    return terminal.at_terminal() or terminal.browser_here()
+
+
+def make_app(repo, url):
+    """Make the agents' app with two buttons on GitHub. Returns whether it is made and installed."""
+    owner, name = common.github_name(url)
+    kind = common.sh("gh", "api", f"repos/{owner}/{name}", "--jq", ".owner.type", check=False, seconds=common.ASK_SECONDS) if shutil.which("gh") else ""
+    base = repositories.base_clone(repo, url)
+    named = trust.trust_settings(repositories.config_of(base))["app"].removesuffix("[bot]")
+    if named and not github_app.has_app(repo):  # a second app would be a stranger to the other computers
+        place = f"organizations/{owner}/settings" if kind == "Organization" else "settings"
+        raise github_app.AppError(f"this project has its app already, `{named}`, and the agents of each computer act as that one. Give this computer a key of its own: "
+                       f"{owner} opens https://github.com/{place}/apps/{named}, then \"Credentials\", \"Key pairs\", \"New key\". "
+                       "Then run here: pulsar app --key <the downloaded file>. The Client ID is on the same page")
+    return make(repo, url, kind == "Organization")
+
+
+def cmd_app(args):
+    """The agents' own GitHub identity: make the app or take a key of it, then check it."""
+    repo = args.repo or routines.repo_here()
+    url = routines.repo_url(repo)
+    owner, name = common.github_name(url)
+    if not owner:
+        common.die(f"the agents' app needs a GitHub remote, and the remote is {url or 'not known'}")
+    if args.key:
+        take_key(repo, url, args.key)
+    elif app_by_program():
+        try:
+            if not make_app(repo, url):
+                sys.exit(1)
+        except (github_app.AppError, KeyError, OSError) as error:
+            common.die(f"the agents' GitHub App: {error}")
+    elif not github_app.has_app(repo):
+        common.die("the agents have no GitHub App yet, and a person makes it: run `pulsar app` in your own terminal on this computer. It takes two buttons on GitHub")
+    sys.exit(report_app(repo, url))

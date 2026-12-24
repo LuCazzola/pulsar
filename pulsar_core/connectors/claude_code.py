@@ -36,8 +36,6 @@ GUARD_SECONDS = float(os.environ.get("PULSAR_GUARD_SECONDS") or 120)  # a guard 
 GUARD_COMMAND = ('python3 -I "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"; said=$?; '
                  '[ $said -eq 0 ] || [ -z "$PULSAR_CAN" ] || exit 2; exit $said')  # as in templates/claude/settings.json
 OLD_GUARD_COMMAND = GUARD_COMMAND.replace("python3 -I ", "python3 ")  # before 0.3.17: Python then takes a module beside the guard too
-SYNC_COMMAND = ('[ -n "$PULSAR_CAN" ] || [ ! -x "$HOME/.local/share/pulsar/bin/pulsar" ] || '
-                '(cd "$CLAUDE_PROJECT_DIR" && "$HOME/.local/share/pulsar/bin/pulsar" sync . >/dev/null 2>&1 &)')
 INSTALL = "Install it: https://code.claude.com/docs/en/setup"
 
 

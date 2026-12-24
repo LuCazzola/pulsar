@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pulsar_core import files  # noqa: E402
 

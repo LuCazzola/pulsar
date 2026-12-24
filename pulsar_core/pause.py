@@ -5,11 +5,11 @@ reason is in it, and only a person at a terminal ends such a pause: who has the 
 import contextlib
 import fcntl
 
-from .bridge import core
+from . import common, files, routines
 
 
 def flag(repo):
-    return core.STATE / "paused" / repo
+    return common.STATE / "paused" / repo
 
 
 def on(repo):
@@ -27,7 +27,7 @@ def why(repo):
 @contextlib.contextmanager
 def alone(repo):
     """One change at a time: a resume must not take away a pause that comes at the same moment."""
-    path = core.STATE / "locks" / f"{repo}.pause.lock"
+    path = common.STATE / "locks" / f"{repo}.pause.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -37,7 +37,7 @@ def alone(repo):
 def put(repo, reason=""):
     with alone(repo):
         if reason or not on(repo):  # a person's pause does not hide the runner's
-            core.write_whole(flag(repo), f"{reason}\n" if reason else "")
+            files.write_whole(flag(repo), f"{reason}\n" if reason else "")
 
 
 def lift(repo, person=False):
@@ -52,9 +52,9 @@ def lift(repo, person=False):
 def known(name=""):
     """The repository that a person means: its short name here or `owner/name`, in any case of the letters. With no
     name it is that of the present folder. A name that is not known stops the command: nothing would be paused."""
-    repos = sorted({routine["repo"] for routine in core.all_routines()})
-    asked = (name or core.repo_here()).lower()
-    found = [repo for repo in repos if asked in (repo.lower(), core.owner_of(repo).lower())]
+    repos = sorted({routine["repo"] for routine in routines.all_routines()})
+    asked = (name or routines.repo_here()).lower()
+    found = [repo for repo in repos if asked in (repo.lower(), routines.owner_of(repo).lower())]
     if len(found) != 1:
-        core.die(f"no repository `{asked}` on this computer, so nothing changed. " + (f"There is: {', '.join(repos)}" if repos else "There is none yet"))
+        common.die(f"no repository `{asked}` on this computer, so nothing changed. " + (f"There is: {', '.join(repos)}" if repos else "There is none yet"))
     return found[0]

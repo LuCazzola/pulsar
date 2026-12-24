@@ -7,11 +7,15 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 import test_locks as L
 from test_trust import git
+from pulsar_core import (  # noqa: E402
+    disk, history, merging, milestone_texts, pause, repositories, routines, session, spend,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pulsar_core import pause, spend  # noqa: E402
 
 COSTS = ", total_cost_usd={}"
 
@@ -70,7 +74,7 @@ class Stops(L.Sessions):
         """What comes after the ledger ends the app's token and looks at what changed."""
         ended = []
         with mock.patch.object(spend, "end", side_effect=OSError(28, "No space left on device")), \
-                mock.patch.object(self.pulsar, "watch_size", lambda *a: lambda: ended.append(1)):
+                mock.patch.object(disk, "watch_size", lambda *a: lambda: ended.append(1)):
             self.run_("builder")
         self.assertEqual(ended, [1])
 
@@ -102,44 +106,43 @@ class Stops(L.Sessions):
     def test_one_agent_alone_has_the_same_budget(self):
         self.budget("daily_usd = 1")
         self.line(usd=2)
-        meta = self.pulsar.run_alone(self.pulsar.load_routine("demo-builder"))
+        meta = session.run_alone(routines.load_routine("demo-builder"))
         self.assertEqual(meta["outcome"], "budget")
-        self.assertIn("today's budget is spent", self.pulsar.last_meta("demo-builder")["summary"])
+        self.assertIn("today's budget is spent", history.last_meta("demo-builder")["summary"])
 
     def test_a_pause_that_comes_during_the_setup(self):
-        from pulsar_core import desk
         for resumed in (False, True):  # a cut session stays to be taken up again
             if resumed:
                 self.assertEqual(self.run_("builder", extra=", is_error=True")["outcome"], "error")
-            with mock.patch.object(desk, "milestones", lambda routine, real=desk.milestones: (pause.put("demo"), real(routine))[1]):
+            with mock.patch.object(milestone_texts, "milestones", lambda routine, real=milestone_texts.milestones: (pause.put("demo"), real(routine))[1]):
                 meta = self.run_("builder", f"open({str(self.ran)!r}, 'w')")
             self.assertEqual((meta["outcome"], self.ran.exists()), ("paused", False))
             pause.lift("demo")
         self.assertTrue(self.run_("builder")["resumed"])
 
     def test_in_a_pause_nothing_goes_to_github(self):
-        base = self.pulsar.base_clone("demo", L.D.URL)
+        base = repositories.base_clone("demo", L.D.URL)
         self.files({"new.txt": "x"})
-        self.pulsar.base_clone("demo", L.D.URL)
+        repositories.base_clone("demo", L.D.URL)
         pause.put("demo")
         tip = lambda: git(self.checkout, "ls-remote", "origin", L.D.MAIN).stdout  # noqa: E731
         before = tip()
-        self.assertEqual(self.pulsar.follow_default(base, L.D.MAIN), "")
-        self.pulsar.open_collection_pulls("demo")
+        self.assertEqual(repositories.follow_default(base, L.D.MAIN), "")
+        merging.open_collection_pulls("demo")
         self.assertEqual((tip(), self.calls("POST")), (before, []))
-        with mock.patch.dict(self.pulsar.__dict__, unvouched=lambda *a: ""):
-            self.assertEqual(self.pulsar.vouch(base, L.pull(20, L.OWNER, ref=L.D.MAIN, base="main")), "pulsar is paused")
+        with mock.patch.object(merging, "unvouched", lambda *a: ""):
+            self.assertEqual(merging.vouch(base, L.pull(20, L.OWNER, ref=L.D.MAIN, base="main")), "pulsar is paused")
         self.assertEqual(self.calls("POST"), [])
         pause.lift("demo")
-        self.assertEqual(self.pulsar.follow_default(base, L.D.MAIN), "")
+        self.assertEqual(repositories.follow_default(base, L.D.MAIN), "")
         self.assertNotEqual(tip(), before)
 
     def test_a_damaged_file_holds_up_only_itself(self):
-        bad = self.pulsar.routine_path("zother")
+        bad = routines.routine_path("zother")
         bad.write_text("")
         self.addCleanup(bad.unlink, True)
         with mock.patch.object(sys, "stderr") as said:
-            self.assertIn("demo-builder", [r["id"] for r in self.pulsar.all_routines()])
+            self.assertIn("demo-builder", [r["id"] for r in routines.all_routines()])
         self.assertIn("zother.json is damaged", "".join(c.args[0] for c in said.write.call_args_list))
         note = Path(self.env["PULSAR_HOME"]) / "resume/demo-builder.json"
         for text in ("", "[]", "{}", "null"):

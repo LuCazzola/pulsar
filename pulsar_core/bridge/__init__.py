@@ -1,27 +1,20 @@
 """The computer's side of the control page: state out, requests in, questions, milestone talks.
 
-The runner binds itself here at its start; these modules call its functions through `core`."""
+Here is what those modules share: their files in the runner's state, and times."""
 import datetime as dt
 import json
 
-
-class Core:
-    """The runner's functions, looked up at each call."""
-    def bind(self, names):
-        self.__dict__["_names"] = names
-
-    def __getattr__(self, name):
-        try:
-            return self.__dict__["_names"][name]
-        except KeyError:
-            raise AttributeError(f"the runner has no {name}") from None
+from .. import common, files
 
 
-core = Core()
+class core:  # noqa: N801
+    """For runner 0.3.17 alone: when an update moves the link while it starts, it calls this first, then sees
+    that the versions differ, and starts again as the new one."""
+    bind = staticmethod(lambda names: None)
 
 
 def folder(repo):
-    path = core.STATE / "page" / repo
+    path = common.STATE / "page" / repo
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -36,7 +29,7 @@ def load(path, default):
 
 
 def save(path, data):
-    core.write_whole(path, json.dumps(data, ensure_ascii=False))
+    files.write_whole(path, json.dumps(data, ensure_ascii=False))
 
 
 def utc(moment=None):

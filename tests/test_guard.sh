@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests templates/pulsar/hooks/guard.py against a throwaway repository.
 set -u
+. "$(dirname "$0")/away.sh"  # first: it moves the tests away from this computer
 GUARD="$(cd "$(dirname "$0")/.." && pwd)/templates/pulsar/hooks/guard.py"
 TMP="$(mktemp -d)"
 fail=0
@@ -61,7 +62,7 @@ for name in src/CLAUDE.md deep/er/AGENTS.md src/CLAUDE.local.md src/.mcp.json sr
 done
 expect 0 "a sibling's folder counts at the top only" "$(edit_event x/.skills/azimuth/tools/check.py)" PULSAR_CAN=code
 expect 0 "a person edits azimuth's tools with no question" "$(edit_event .skills/azimuth/tools/check.py)"
-expect 2 "an agent edits nothing outside the working copy" "$(edit_event "$HOME/.claude/settings.json")" PULSAR_CAN=code
+expect 2 "an agent edits nothing outside the working copy" "$(edit_event "/home/somebody/.claude/settings.json")" PULSAR_CAN=code
 expect 0 "an agent may use the temp folder" "$(edit_event "$(python3 -c 'import tempfile; print(tempfile.gettempdir())')/notes.md")" PULSAR_CAN=code
 for f in .claude/hooks/x.py .claude/skills/x/SKILL.md .claude/agents/x.md .claude/settings.local.json .mcp.json; do
   expect 2 "an agent does not edit $f" "$(edit_event "$f")" PULSAR_CAN=code
@@ -70,7 +71,7 @@ for f in .claude docs/parallax/tools docs/parallax .githooks .github .GitHub/wor
   expect 2 "a file or a link in place of a protected folder, or another case: $f" "$(edit_event "$f")" PULSAR_CAN=code
 done
 expect 0 "a person edits their own skills" "$(edit_event ".claude/skills/x/SKILL.md")"
-expect 0 "a person edits outside the working copy" "$(edit_event "$HOME/.claude/settings.json")"
+expect 0 "a person edits outside the working copy" "$(edit_event "/home/somebody/.claude/settings.json")"
 expect 2 "reviewer cannot push"           "$(bash_event 'git push origin agents/pulsar/builder/issue-1')" PULSAR_CAN=review
 expect 2 "the reviewer merges with 'pulsar merge' alone" "$(bash_event 'gh pr merge 9 --squash')" PULSAR_CAN=review
 expect 2 "the reviewer posts no status by itself" "$(bash_event 'gh api repos/o/r/statuses/abc123 -f state=success -f context=pulsar/review')" PULSAR_CAN=review

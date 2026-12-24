@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 ROOT = Path(__file__).resolve().parents[1]
 RULES = "| # | Rule | Enforced by |\n|---|---|---|\n| 1 | Pull requests only. | Protection |\n| 2 | {two} | Hook |\n{more}\n## Project rules\n"
 SETTINGS = {"hooks": {"PreToolUse": [{"matcher": "{m}", "hooks": [{"type": "command", "command": "guard"}]}]}}

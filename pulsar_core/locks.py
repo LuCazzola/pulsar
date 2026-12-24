@@ -13,14 +13,16 @@ import tempfile
 import time
 import uuid
 
-from .bridge import core, load, save, utc
-from .desk import Declined, Hands, Moved, No, git
+from . import common, github_app
+from .bridge import load, save, trouble, utc
+from .connectors import ConnectorError
+from .remote import Declined, Hands, Moved, No, git
 
 PLACE = "refs/pulsar/locks/"
 SIGN_SECONDS, LEASE_SECONDS, LEFT_SECONDS = 5 * 60, 30 * 60, 3 * 86400  # a new sign; over after; swept away after
 NAMES = ("Vega", "Rigel", "Altair", "Deneb", "Mira", "Capella", "Sirius", "Spica", "Antares", "Polaris", "Bellatrix", "Castor")
 PLAIN = re.compile(r"[\w][\w .-]{0,39}")
-FAULTS = (No, core.AppError, core.ConnectorError, RuntimeError, OSError, ValueError, KeyError, TypeError)
+FAULTS = (No, github_app.AppError, ConnectorError, RuntimeError, OSError, ValueError, KeyError, TypeError)
 
 
 class Taken(No):
@@ -30,7 +32,7 @@ class Taken(No):
 def this_computer(name=""):
     """{"id", "name"} of this computer. The person names it at `pulsar page`; until then it has a star's
     name. It is never the host name: people who read the project can read it."""
-    file = core.STATE / "page/computer.json"
+    file = common.STATE / "page/computer.json"
     known = load(file, {})
     if not known.get("id") or name:
         known = {"id": known.get("id") or uuid.uuid4().hex, "name": name or known.get("name", "")}
@@ -49,7 +51,7 @@ def box():
 def listed(repo, hands, folder):
     """{name: {"sha", "owner", "computer", "person", "age"}} of each lock. `age`: for how long this computer sees this same sign."""
     hands.remote(folder, "fetch", "-q", "--no-tags", spec=f"+{PLACE}*:{PLACE}*")
-    file, now, found = core.STATE / "locks" / f"{repo}.seen.json", time.time(), {}
+    file, now, found = common.STATE / "locks" / f"{repo}.seen.json", time.time(), {}
     seen = load(file, {})
     for line in git(folder, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3) %(contents:subject)", PLACE).splitlines():
         sha, name, said = (*line.split(" ", 2), "")[:3]
@@ -85,7 +87,7 @@ class Locks:
     def whose(self, lock):
         """Who holds a lock, in words."""
         if lock["owner"].split("/")[0] == self.computer["id"]:
-            return f"another agent of this computer ({core.slug(lock['owner'].split('/', 1)[-1])[:60]})"
+            return f"another agent of this computer ({common.slug(lock['owner'].split('/', 1)[-1])[:60]})"
         return "another computer" + (f" ({lock['computer']})" if lock["computer"] else "")
 
     def take(self, name, hands):
@@ -106,10 +108,9 @@ class Locks:
     def sign(self, name, old, hands, folder):
         """The one change of a lock: from the value `old` ("": there is none) to a new sign of ours."""
         note = {"owner": self.owner, "computer": self.computer["name"], "at": utc(), "sign": uuid.uuid4().hex,
-                "person": load(core.SECRETS / "page.json", {}).get("state_repo", "").split("/")[0]}
+                "person": load(common.SECRETS / "page.json", {}).get("state_repo", "").split("/")[0]}
         sha = git(folder, "-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost", "commit-tree", "-m", json.dumps(note),
                   git(folder, "hash-object", "-t", "tree", "-w", "/dev/null"))
-        from .bridge import trouble
         try:
             hands.push(folder, f"{sha}:{PLACE}{name}", old)
         except Declined as why:  # one computer alone works well without locks, so this stops nobody
@@ -165,7 +166,7 @@ def sweep(repo, hands):
 
 def workers(repo, url):
     """{lock: who holds it} for the page: a computer of this person by its name, another person's with the login."""
-    me = load(core.SECRETS / "page.json", {}).get("state_repo", "").split("/")[0]
+    me = load(common.SECRETS / "page.json", {}).get("state_repo", "").split("/")[0]
     with contextlib.suppress(*FAULTS), Locks({"id": "page", "repo": repo, "url": url, "can": "plan"}).hands() as hands, box() as folder:
         return {name: ", ".join(filter(None, [k["person"] if k["person"] != me else "", k["computer"]])) or "another computer"
                 for name, k in listed(repo, hands, folder).items() if k["age"] < LEASE_SECONDS}
@@ -180,7 +181,7 @@ def trial(repo, url):
         with held.hands() as hands:
             held.take(name, hands)
     except FAULTS as error:
-        return False, item, f"a lock could not be taken: {core.first_line(error)[:200]}"
+        return False, item, f"a lock could not be taken: {common.first_line(error)[:200]}"
     took = name in held.mine
     held.free()
     return took, item, "GitHub keeps a lock for each task" if took else "GitHub takes no locks here, so let one computer alone work on this repository"

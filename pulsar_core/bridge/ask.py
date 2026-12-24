@@ -9,7 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import about, core, show
+from .. import common, records, repositories, states, trust
+from . import about, show
 from .plain import cut, one_line, plain_text, quiet, why_of
 
 KINDS = ("yes-no", "choice", "text")
@@ -34,8 +35,8 @@ def title_faults(title):
         faults.append("ask one question, and end it with one question mark")
     if VAGUE.fullmatch(title.strip()):
         faults.append("the question names no decision: say what the person chooses")
-    if words > core.WORDS_MOST:
-        faults.append(f"the question has {words} words, {core.WORDS_MOST} at most: the rest goes in the context")
+    if words > records.WORDS_MOST:
+        faults.append(f"the question has {words} words, {records.WORDS_MOST} at most: the rest goes in the context")
     return faults
 
 
@@ -93,8 +94,8 @@ def talk_faults(ask):
     if kind not in KINDS:
         return [f"`kind` is one of {', '.join(KINDS)}"]
     faults = title_faults(ask.get("title"))
-    if why and (not one_line(why, WHY_CHARS) or len(why.split()) > core.WORDS_MOST or sentences(why) > 1 or "?" in why):
-        faults.append(f"`why` is one sentence of {core.WORDS_MOST} words at most, and no second question")
+    if why and (not one_line(why, WHY_CHARS) or len(why.split()) > records.WORDS_MOST or sentences(why) > 1 or "?" in why):
+        faults.append(f"`why` is one sentence of {records.WORDS_MOST} words at most, and no second question")
     if not isinstance(options, list):
         return faults + ["`options` is a list of texts"]
     if kind == "yes-no" and options:
@@ -124,7 +125,7 @@ def paragraphs(text):
     parts = [part for part in re.split(r"\n\s*\n", text.strip()) if part.strip()]
     faults = ["the context is paragraphs of plain text: no list, no heading, no table, no code block"] if any(
         MARKUP.match(line) for part in parts for line in part.splitlines()) else []
-    return [plain_text(part) for part in parts], faults + core.writing_faults(text)
+    return [plain_text(part) for part in parts], faults + records.writing_faults(text)
 
 
 def ask_block(ask):
@@ -159,7 +160,7 @@ def prose(text):
     found, left = [], CONTEXT_WORDS[1]
     for part in re.split(r"\n\s*\n", text):
         lines = [re.sub(r"^\s*([-*+]|\d+[.)]) +(\[[ xX]\] )?", "", line) for line in part.splitlines()
-                 if line.strip() and not re.match(r"\s*[#|>]", line) and not core.HEADER.match(line.strip())]
+                 if line.strip() and not re.match(r"\s*[#|>]", line) and not trust.HEADER.match(line.strip())]
         words = plain_text(" ".join(lines)).split()
         if words and left > 0 and len(found) < PARAGRAPHS_MOST:
             found.append(" ".join(words[:left]) + ("..." if len(words) > left else ""))
@@ -172,7 +173,7 @@ def free_question(issue, body):
     the last sentence of the agents' comment that asks something, else the issue's title. Its
     context is that comment, else the issue's text."""
     text = re.sub(r"```.*?```|<!--.*?-->", " ", body or "", flags=re.S)
-    lines = [line for line in text.splitlines() if not core.HEADER.match(line.strip())]
+    lines = [line for line in text.splitlines() if not trust.HEADER.match(line.strip())]
     asked = [s.strip(" *_#>-") for s in re.findall(r"[^.!?\n]*\?", "\n".join(lines))]
     title = next((s for s in reversed(asked) if len(s) > 5), "") or issue.get("title") or f"#{issue.get('number')}"
     context = prose(body) or prose(issue.get("body")) or [f"It is about #{issue.get('number')}: {issue.get('title')}"]
@@ -189,7 +190,7 @@ def waiting_ask(issue, comments, policy):
     already. Only the agents' own comments ask: a block that a stranger wrote is no question."""
     ask, answered = None, False
     for comment in sorted(comments, key=lambda c: c.get("created_at") or ""):
-        if core.is_record(comment, policy):
+        if trust.is_record(comment, policy):
             if about.read(about.REPLY, comment.get("body")) is not None:
                 continue  # it replies to a question of the person, and asks nothing
             found, link = read_ask(comment.get("body")), {"asked": comment.get("created_at") or "", "url": comment.get("html_url") or ""}
@@ -197,7 +198,7 @@ def waiting_ask(issue, comments, policy):
                 ask, answered = dict(found, **link, typed=True), False
             elif not answered and not (ask and ask["typed"]):  # a later record neither takes a typed question away nor asks an answered one again
                 ask, answered = dict(free_question(issue, comment.get("body")), **link, typed=False), False
-        elif core.may(comment.get("user"), policy, "answer") and not about.is_question(comment, policy):
+        elif trust.may(comment.get("user"), policy, "answer") and not about.is_question(comment, policy):
             ask, answered = None, True
     if answered:
         return None
@@ -215,19 +216,19 @@ def to_human(checkout, number):
         if done.returncode != 0:
             raise RuntimeError((done.stderr.strip() or done.stdout.strip() or "set_state.py failed").splitlines()[-1])
         return
-    labels, path = core.state_labels(checkout), f"repos/{{owner}}/{{repo}}/issues/{number}/labels"
+    labels, path = states.state_labels(checkout), f"repos/{{owner}}/{{repo}}/issues/{number}/labels"
     human = labels["ready-for-human"]
-    now = [label["name"] for label in core.gh(checkout, path) or []]
-    core.gh(checkout, path, "PUT", {"labels": [n for n in now if n not in labels.values()] + [human]})
+    now = [label["name"] for label in repositories.gh(checkout, path) or []]
+    repositories.gh(checkout, path, "PUT", {"labels": [n for n in now if n not in labels.values()] + [human]})
 
 
 def cmd_ask(args):
     """An agent's only way to ask a person: it checks the shape, comments, and moves the issue."""
     note = os.environ.get("PULSAR_SESSION")
     if not note:
-        core.die("`pulsar ask` asks for an agent session, and this is not one")
+        common.die("`pulsar ask` asks for an agent session, and this is not one")
     if args.yes_no and args.choice:
-        core.die("give --yes-no or --choice, not both")
+        common.die("give --yes-no or --choice, not both")
     kind, given = ("yes-no", [[name, *args.yes_no[n:n + 1]] for n, name in enumerate(YES_NO)]) if args.yes_no is not None else (
         "choice" if args.choice else "text", args.choice or [])
     faults = ["`--yes-no` takes two texts: what follows from a yes, and what follows from a no"] if args.yes_no is not None and len(args.yes_no) > 2 else []
@@ -238,25 +239,25 @@ def cmd_ask(args):
            "best": None if args.best is None else args.best - 1}
     faults += ask_faults(ask) + wrong
     if faults:
-        core.die("nothing was asked. A person must be able to answer from the page alone, with one tap:\n" + "\n".join(f"- {fault}" for fault in faults))
+        common.die("nothing was asked. A person must be able to answer from the page alone, with one tap:\n" + "\n".join(f"- {fault}" for fault in faults))
     ask = clean(ask)
-    core.refuse_mention(" ".join([ask["title"], *ask["context"], *[o[k] for o in ask["options"] for k in o]]))
+    records.refuse_mention(" ".join([ask["title"], *ask["context"], *[o[k] for o in ask["options"] for k in o]]))
     here, session = Path.cwd(), json.loads(Path(note).read_text())
     path = f"repos/{{owner}}/{{repo}}/issues/{args.number}"
     try:
-        issue, comments, policy = core.gh(here, path), core.comments_of(here, args.number), core.policy_of(here)
-        if not core.may(issue.get("user"), policy, "queue"):
-            core.die(f"#{args.number} was opened by somebody who is not trusted: leave it to the human as it is")
+        issue, comments, policy = repositories.gh(here, path), trust.comments_of(here, args.number), trust.policy_of(here)
+        if not trust.may(issue.get("user"), policy, "queue"):
+            common.die(f"#{args.number} was opened by somebody who is not trusted: leave it to the human as it is")
         now, media = waiting_ask(issue, comments, policy), show.attach(Path(note).parent / "work", args.number)
         ask.update({"media": media} if media else {})
         if not now or any(now.get(key) != ask[key] for key in ask):  # the same question again only moves the issue
-            core.gh(here, f"{path}/comments", "POST", {"body": core.record_text(session, "", "", "", ask_text(ask, policy["owner"]["login"]), dt.datetime.now())})
+            repositories.gh(here, f"{path}/comments", "POST", {"body": records.record_text(session, "", "", "", ask_text(ask, policy["owner"]["login"]), dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"could not ask on #{args.number}: {why_of(error)}")
+        common.die(f"could not ask on #{args.number}: {why_of(error)}")
     try:
         to_human(here, args.number)
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        core.die(f"the question is on #{args.number}, but its state did not change: {why_of(error)}. Run the same command again")
+        common.die(f"the question is on #{args.number}, but its state did not change: {why_of(error)}. Run the same command again")
     print(f"asked on #{args.number}. It waits for the human: take other work")
 
 
@@ -264,11 +265,11 @@ def post_as_person(checkout, number, body, policy):
     """The person's words as a comment, with the person's own `gh` login on this computer and never
     as the agents' app. GitHub's author data then says who wrote it, and `standing()` decides as for
     any comment. The text also names who wrote on the page. It never starts as a record does."""
-    me = core.gh(checkout, "user")
-    if not core.may(me, policy, "answer"):  # checked before the comment: afterwards it would stay as noise
+    me = repositories.gh(checkout, "user")
+    if not trust.may(me, policy, "answer"):  # checked before the comment: afterwards it would stay as noise
         raise RuntimeError(f"the `gh` login of this computer, {me.get('login')}, is not trusted in this repository, so the agents "
                            "do not take its comment as the person's. Name it in `[trust] people` of config.toml")
-    core.gh(checkout, f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "POST", {"body": body})
+    repositories.gh(checkout, f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "POST", {"body": body})
 
 
 def post_answer(checkout, number, value, login, policy):

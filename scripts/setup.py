@@ -1,6 +1,6 @@
 """pulsar setup: the part of the setup that must not go wrong, as a program.
 
-`bin/pulsar` loads this file for `pulsar setup`. It stays in the plugin, beside the templates it
+`pulsar_core/installing.py` loads this file for `pulsar setup`. It stays in the plugin, beside the templates it
 installs: a scheduled run never needs it.
 
   pulsar setup                         in a terminal: show the plan, ask for one yes, do it to the end
@@ -36,11 +36,18 @@ from functools import cached_property
 from io import StringIO
 from pathlib import Path
 
+from pulsar_core import (
+    accounts, common, connectors, consent, doctor, files, github_app, installing, newapp, package, paint,
+    places, repositories, rights, routines, settings, states, sync, terminal, trust, workcopy,
+)
+from pulsar_core.bridge import page
+from pulsar_core.bridge.plain import line_of
+from pulsar_core.consent import clean
+
 PLUGIN = Path(__file__).resolve().parents[1]
 TEMPLATES = PLUGIN / "templates"
 BRANCH = "pulsar-init"
 CONFIG = ".skills/pulsar/config.toml"
-P = None  # the runner's module, given by `main`
 
 _spec = importlib.util.spec_from_file_location("pulsar_compare", PLUGIN / "scripts/compare.py")
 compare = importlib.util.module_from_spec(_spec)
@@ -87,10 +94,10 @@ def shown(command):
 def offer(stop):
     """Run the person's command: shown first, after a yes, in their own terminal, where it can ask for a
     password or a code. False when there is none, nobody is there, or the answer is no."""
-    if not stop.command or not P.at_terminal():
+    if not stop.command or not terminal.at_terminal():
         return False
     print(f"\n{stop.why[0].upper()}{stop.why[1:]}:\n\n{shown(stop.command)}\n", flush=True)
-    if not P.says_yes("Run it now?"):
+    if not terminal.says_yes("Run it now?"):
         return False
     subprocess.run([str(c) for c in stop.command])
     there = str(Path.home() / ".local/bin")  # where an installer puts a program, and this process may not look yet
@@ -136,7 +143,7 @@ def prepare():
 
 def the_agent():
     """The coding agent that a new setup uses. `pulsar set <constellation>.<agent>.harness` changes it later."""
-    return P.connectors.agent()
+    return connectors.agent()
 
 
 def time_zone():
@@ -282,7 +289,7 @@ def hidden_tools(answers):
     if "~" not in answers["sandbox"]["deny_read"]:
         return []
     return sorted({where for c in answers["checks"].values() for where in [tool_in_home(first_word(c))]
-                   if where and P.opens_tools(os.path.dirname(where))})
+                   if where and installing.opens_tools(os.path.dirname(where))})
 
 
 NOTHING = "nothing found"
@@ -296,14 +303,14 @@ class Setup:
     def __init__(self, path):
         top = run("git", "rev-parse", "--show-toplevel", cwd=path)
         if top.returncode != 0:
-            P.die(f"{path} is not in a git repository. Make one with a GitHub remote, then run this again")
+            common.die(f"{path} is not in a git repository. Make one with a GitHub remote, then run this again")
         self.root = Path(top.stdout.strip())
         self.url = run("git", "config", "--get", "remote.origin.url", cwd=self.root).stdout.strip()
-        self.owner, self.name = P.github_name(self.url)
+        self.owner, self.name = common.github_name(self.url)
         if not self.owner:
-            P.die(f"the remote `origin` must be on GitHub, and it is {self.url or 'not set'}")
-        self.repo = P.repo_slug(self.url)
-        self.folder = P.STATE / "setup"
+            common.die(f"the remote `origin` must be on GitHub, and it is {self.url or 'not set'}")
+        self.repo = routines.repo_slug(self.url)
+        self.folder = common.STATE / "setup"
         self.record_file = self.folder / f"{self.repo}.json"
         try:
             self.record = json.loads(self.record_file.read_text())
@@ -317,12 +324,12 @@ class Setup:
         return run("git", *args, cwd=cwd or self.root)
 
     def api(self, path="", method="GET", data=None):
-        return P.gh(self.root, f"repos/{self.owner}/{self.name}/{path}".rstrip("/"), method, data)
+        return repositories.gh(self.root, f"repos/{self.owner}/{self.name}/{path}".rstrip("/"), method, data)
 
     def fetch(self):
         """The runner's own clone, with the default branch as it is on GitHub now."""
         if self.base is None:
-            self.base = P.base_clone(self.repo, self.url)
+            self.base = repositories.base_clone(self.repo, self.url)
         return self.base
 
     @cached_property
@@ -332,7 +339,7 @@ class Setup:
         if there.returncode != 0 or there.stdout.strip():
             return False
         if self.git("rev-parse", "--verify", "-q", "HEAD").returncode == 0:
-            P.die("the repository is empty on GitHub, and it has commits here. Push them, then run this again: git push -u origin HEAD")
+            common.die("the repository is empty on GitHub, and it has commits here. Push them, then run this again: git push -u origin HEAD")
         return True
 
     def first_commit(self):
@@ -344,13 +351,13 @@ class Setup:
         made = self.git("commit-tree", tree, "-m", "chore: start the repository")
         done = made if made.returncode else self.git("push", "-q", "origin", f"{made.stdout.strip()}:refs/heads/{branch}")
         if done.returncode != 0:
-            P.die(f"the first commit did not go out: {last_line(done)}")
+            common.die(f"the first commit did not go out: {last_line(done)}")
         self.git("fetch", "-q", "origin")
         self.git("update-ref", f"refs/heads/{branch}", made.stdout.strip())
         self.empty = False
 
     def default(self):
-        return self.branch() if self.empty else P.default_branch(self.fetch())
+        return self.branch() if self.empty else repositories.default_branch(self.fetch())
 
     def branch(self):
         return self.git("symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
@@ -360,7 +367,7 @@ class Setup:
         if self.empty:
             return {}
         try:
-            return tomllib.loads(P.read_at_default(self.fetch(), CONFIG) or "")
+            return tomllib.loads(repositories.read_at_default(self.fetch(), CONFIG) or "")
         except ValueError:
             return {}
 
@@ -370,8 +377,8 @@ class Setup:
 
     def constellations(self):
         """Name -> schedule of each constellation on the default branch, the repository's own too."""
-        names = P.sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{self.default()}", ".skills/pulsar/constellations/", cwd=self.fetch()).splitlines()
-        return {Path(n).stem: tomllib.loads(P.read_at_default(self.base, n)).get("schedule", "") for n in names if n.endswith(".toml")}
+        names = common.sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{self.default()}", ".skills/pulsar/constellations/", cwd=self.fetch()).splitlines()
+        return {Path(n).stem: tomllib.loads(repositories.read_at_default(self.base, n)).get("schedule", "") for n in names if n.endswith(".toml")}
 
     def on_branch(self, path):
         """A file as committed on `pulsar-init`, or None."""
@@ -382,7 +389,7 @@ class Setup:
         """An installed file where it now lives: the default branch, the checkout on `pulsar-init`,
         or that branch's last commit when the person works on another one."""
         if self.installed():
-            return P.read_at_default(self.base, path)
+            return repositories.read_at_default(self.base, path)
         if self.branch() == BRANCH:
             file = self.root / path
             return file.read_text() if file.is_file() else None
@@ -397,18 +404,18 @@ class Setup:
     def save(self, **changes):
         self.record.update(changes)
         self.folder.mkdir(parents=True, exist_ok=True)
-        P.write_whole(self.record_file, json.dumps(self.record, indent=1) + "\n")
+        files.write_whole(self.record_file, json.dumps(self.record, indent=1) + "\n")
 
     def refuse_old(self):
         """An install of another version is an update, which this program does not do."""
         if (self.root / ".pulsar").is_dir():
-            P.die("this repository has an old `.pulsar/` folder. `/pulsar:init` moves it: this is an update, not a setup")
+            common.die("this repository has an old `.pulsar/` folder. `/pulsar:init` moves it: this is an update, not a setup")
         have = self.merged_config().get("version")
-        if have and P.version_key(have) > P.version_key(P.VERSION):
-            P.die(f"the repository's pulsar files are version {have} and this program is {P.VERSION}: update the plugin")
+        if have and common.version_key(have) > common.version_key(common.VERSION):
+            common.die(f"the repository's pulsar files are version {have} and this program is {common.VERSION}: update the plugin")
         unfinished = self.record.get("answers") and not self.record.get("ready")
-        if have and P.version_key(have) < P.version_key(P.VERSION) and not unfinished:
-            P.die(f"pulsar {have} is installed here, and this is {P.VERSION}. `/pulsar:init` updates it; setup changes nothing")
+        if have and common.version_key(have) < common.version_key(common.VERSION) and not unfinished:
+            common.die(f"pulsar {have} is installed here, and this is {common.VERSION}. `/pulsar:init` updates it; setup changes nothing")
 
     # the proposal
 
@@ -448,11 +455,11 @@ class Setup:
         reads = ["~/.gitconfig"] + [p for p in ("~/.config/git",) if Path(p).expanduser().exists()] + eco["reads"]
         for command in [*checks.values(), eco["setup"]]:
             where = tool_in_home(first_word(command))
-            if where and not P.opens_tools(os.path.dirname(where)):
+            if where and not installing.opens_tools(os.path.dirname(where)):
                 top = where.split("/")[1]
                 reads.append(f"~/{top}" if top in TOOL_HOMES else os.path.dirname(where))
-        reads = [r for r in dict.fromkeys(reads) if not P.opens_tools(r)]
-        account = P.account_file(self.repo)
+        reads = [r for r in dict.fromkeys(reads) if not installing.opens_tools(r)]
+        account = accounts.account_file(self.repo)
         if account.is_file():
             told = account.read_text().strip()
             account = str(the_agent().default_account()) if told == "default" else told
@@ -485,7 +492,7 @@ class Setup:
     def pushers(self):
         """How many people can push to the repository, 1 when GitHub does not say."""
         try:
-            return len(P.who_pushes(self.api("collaborators?per_page=100")))
+            return len(doctor.who_pushes(self.api("collaborators?per_page=100")))
         except (RuntimeError, OSError, TypeError, ValueError):
             return 1
 
@@ -494,21 +501,20 @@ class Setup:
     def bound(self):
         """(commit, settings) of the default branch, whoever wrote them and whatever the repository says of itself: a yes
         to the plan is a yes to them on this computer."""
-        from pulsar_core import consent
         if self.empty:
             return "", {}
         try:
             commit = consent.head_of(self.fetch())
             return commit, consent.binding(self.base, commit)
         except consent.Unknown as error:
-            P.die(f"the settings on the default branch cannot be read: {error}")
+            common.die(f"the settings on the default branch cannot be read: {error}")
 
     def environment(self):
         """`[environment]` of the config.toml that will run: a `pulsar-init` that is here already goes before the default branch."""
         try:
             return (self.merged_config() if self.read(CONFIG) is None else self.config()).get("environment", {})
         except Stop as stop:
-            P.die(str(stop))
+            common.die(str(stop))
 
     def boxed(self):
         """Whether the setup command runs in its sandbox: no answer of the setup switches it off."""
@@ -517,29 +523,27 @@ class Setup:
     def unaccepted(self):
         """What binds this computer on the default branch, as far as it did not accept it: lines for the person. Nothing of
         the checkout runs before they were shown."""
-        from pulsar_core import consent
         if self.empty:
             return []
         try:
             return consent.shown(self.repo, self.fetch())[2]
         except consent.Unknown as error:
-            P.die(f"the settings on the default branch cannot be read: {error}")
+            common.die(f"the settings on the default branch cannot be read: {error}")
 
     def labels(self):
-        return ["ci"] + ([] if self.azimuth else list(P.WORK_STATES))
+        return ["ci"] + ([] if self.azimuth else list(states.WORK_STATES))
 
     def plan(self, given):
         """Checks the answers and writes the plan: the exact changes, under a number made from them."""
         try:
             about = self.api() or {}
         except (RuntimeError, OSError) as error:
-            P.die(f"GitHub cannot be read: {first_line(error)}. Run `gh auth login`")
+            common.die(f"GitHub cannot be read: {first_line(error)}. Run `gh auth login`")
         if not about.get("default_branch"):
-            P.die("GitHub gives no default branch for this repository")
+            common.die("GitHub gives no default branch for this repository")
         self.refuse_old()
-        from pulsar_core import consent
         if not self.empty and (foreign := consent.foreign_guard(self.repo, self.fetch())):
-            P.die(f"{foreign}.\nThis computer did not accept this repository yet, so nothing goes on, and nothing of it ran. Look at who wrote that, "
+            common.die(f"{foreign}.\nThis computer did not accept this repository yet, so nothing goes on, and nothing of it ran. Look at who wrote that, "
                   "take it out of the default branch, then run `pulsar setup` again")
         answers, sources = self.propose(about)
         account = answers["account"]
@@ -558,21 +562,21 @@ class Setup:
             answers = merge(answers, given)
             problems = value_problems(answers, self.root)
         if problems:
-            P.die("the answers are refused; nothing changed:\n" + "\n".join(f"- {p}" for p in problems))
+            common.die("the answers are refused; nothing changed:\n" + "\n".join(f"- {p}" for p in problems))
         sources = {key: source for key, source in sources.items() if key not in given}
         protect = []
         try:
             protect = protections(self, AN_APP, answers)
         except Stop as stop:
             if not isinstance(stop, NoPlan):
-                P.die(str(stop))
+                common.die(str(stop))
         # A yes is for exactly this runner and exactly these settings, so both are part of the number.
-        runner, settings, unaccepted = P.package.digest(P.ROOT), self.bound()[1], self.unaccepted()
-        number = digest([P.VERSION, runner, self.url, answers, settings, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
+        runner, settings, unaccepted = package.digest(common.ROOT), self.bound()[1], self.unaccepted()
+        number = digest([common.VERSION, runner, self.url, answers, settings, [(branch, then) for branch, _, then in protect], self.labels()])[:10]
         notes = self.notes(answers, sources, about)
         plan = {"given": given, "answers": answers, "text": self.plan_text(number, answers, sources, notes, protect, runner, settings, unaccepted), "short": self.short_text(answers, protect, about, unaccepted),
                 "unaccepted": unaccepted, "notes": len(notes), "protect": {branch: digest(then) for branch, _, then in protect}}
-        P.write_whole(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
+        files.write_whole(self.folder / f"plans/{number}.json", json.dumps(plan, indent=1))
         return number, plan["text"]
 
     def notes(self, a, sources, about):
@@ -581,20 +585,19 @@ class Setup:
         return list(filter(None, [
             "No test command was found: the agents check only spaces at the end of a line until you name one in `[checks]`."
             if sources.get("checks") == NOTHING else "",
-            f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in {P.BUCKET}. "
+            f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in {states.BUCKET}. "
             "It closes an issue that the code has overtaken, with its evidence." if issues else "",
             f"The sandbox hides {', '.join(hidden)}: the setup will tell you what to run." if hidden else "",
             "The guard of the repository, .skills/pulsar/hooks/guard.py, is not the one that pulsar ships: "
-            f"{P.guard_changed(P.read_at_default(self.base, '.skills/pulsar/hooks/guard.py'), str(self.merged_config().get('version', '0')))}."
-            if self.installed() and P.guard_changed(P.read_at_default(self.base, ".skills/pulsar/hooks/guard.py"), str(self.merged_config().get("version", "0"))) else ""]))
+            f"{consent.guard_changed(repositories.read_at_default(self.base, '.skills/pulsar/hooks/guard.py'), str(self.merged_config().get('version', '0')))}."
+            if self.installed() and consent.guard_changed(repositories.read_at_default(self.base, ".skills/pulsar/hooks/guard.py"), str(self.merged_config().get("version", "0"))) else ""]))
 
     def persons_part(self):
-        app = [] if P.has_app(self.repo) else ["press \"Create\" and \"Install\" on GitHub, for the agents' app"]
+        app = [] if github_app.has_app(self.repo) else ["press \"Create\" and \"Install\" on GitHub, for the agents' app"]
         return app + ([] if self.installed() else ["merge the pull request"]) or ["nothing"]
 
     def short_text(self, a, protect, about, unaccepted=()):
         """What the yes is for, in 10 lines at most. `details` shows the plan itself."""
-        from pulsar_core.bridge.plain import line_of
         starts, branch = sum(bool(s) for s in a["schedules"].values()), self.default()
         issues = about.get("open_issues_count") or 0
         checks = ", ".join(a["checks"].values()) or "azimuth's checks"
@@ -615,7 +618,6 @@ class Setup:
     def plan_text(self, number, a, sources, notes, protect, runner, settings, unaccepted=()):
         def source(key):
             return f"   (from: {line_of(sources[key], 160)})" if key in sources else ""
-        from pulsar_core.bridge.plain import line_of
         branch, out = self.default(), []
         say = out.append
         say(f"Pulsar setup for {self.owner}/{self.name}, plan {number}\n")
@@ -628,7 +630,7 @@ class Setup:
             say("    It runs before each session, in a sandbox of its own: it writes in the copy, and sees no login" if self.boxed() else
                 "    It runs before each session, outside any sandbox and with your logins (`setup_sandbox = false`)")
             for key, does in (("setup_reads", "reads"), ("setup_writes", "writes in")) if self.boxed() else ():
-                if opened := P.strings(self.environment().get(key)):
+                if opened := workcopy.strings(self.environment().get(key)):
                     say(f"    It also {does}: {', '.join(opened)}")
         say(f"- network: only {', '.join(a['sandbox']['allowed_domains'])}")
         hidden = ", ".join(a["sandbox"]["deny_read"]) or "only your logins and keys"
@@ -643,7 +645,6 @@ class Setup:
             for line in unaccepted:
                 say(f"    {line}")
             say("")
-        from pulsar_core.consent import clean
         roles = [clean(f"{name[6:-5]} {value}") for name, value in settings.items() if name.startswith("agent ") and name.endswith(": can")]
         if roles:
             say(f"- agents of the repository, and what each may do: {', '.join(roles)}")
@@ -655,10 +656,10 @@ class Setup:
         say(f"- {the_agent().account_word}: {a['account']}{source('account')}")
         say("- GitHub identity: their own GitHub App")
         say("\nOn this computer")
-        say(f"- install the runner {P.VERSION} in {P.INSTALLED}. The SHA-256 of its files: {runner}")
+        say(f"- install the runner {common.VERSION} in {common.INSTALLED}. The SHA-256 of its files: {runner}")
         say(f"- run the checks once in the sandbox, on your {the_agent().name} plan; then make {len(starts)} timers")
         say("- let the timers run while you are logged out (linger)")
-        if the_agent().skill_commands() and not P.plugin_copies():
+        if the_agent().skill_commands() and not installing.plugin_copies():
             say(f"- add pulsar's skills to {the_agent().name}")
         say("\nNothing changes in the repository: it has pulsar already" if self.installed()
             else f"\nIn the repository, on the new branch `{BRANCH}`")
@@ -668,11 +669,11 @@ class Setup:
         say("\nOn GitHub")
         if self.empty:
             say(f"- push: the first commit of `{branch}`, with no file in it")
-        say(f"- labels: create the labels {', '.join(self.labels())}, and the milestone {P.BUCKET}")
+        say(f"- labels: create the labels {', '.join(self.labels())}, and the milestone {states.BUCKET}")
         if self.installed():
-            say(f"- push: make the branch `{P.COLLECT}` when it is missing")
+            say(f"- push: make the branch `{repositories.COLLECT}` when it is missing")
         else:
-            say(f"- push: push `{BRANCH}`, and after your merge make the branch `{P.COLLECT}`")
+            say(f"- push: push `{BRANCH}`, and after your merge make the branch `{repositories.COLLECT}`")
             say(f"- pr: open a pull request from `{BRANCH}` into `{branch}`")
         say("- protect: set branch protection, after your merge. You then change "
             f"`{branch}` only through pull requests, administrators too" if protect else
@@ -700,12 +701,12 @@ class Setup:
         try:
             given = json.loads((self.folder / "plans" / f"{number}.json").read_text())["given"]
         except (OSError, ValueError, KeyError, TypeError):
-            P.die(f"there is no plan {number} here: run `pulsar setup plan`")
+            common.die(f"there is no plan {number} here: run `pulsar setup plan`")
         fresh, text = self.plan(given)  # made again: the file is only where the given answers were kept
         if fresh != number:
-            P.die(f"something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one")
+            common.die(f"something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one")
         plan = json.loads((self.folder / "plans" / f"{number}.json").read_text())
-        if P.in_agent_session():
+        if terminal.in_agent_session():
             note = self.folder / "plans" / f"{number}.asked"
             try:
                 shown = json.loads(note.read_text())
@@ -715,24 +716,23 @@ class Setup:
             except (OSError, ValueError, KeyError, TypeError):
                 good = False
             if not good:
-                P.die("the person was not asked about this plan as it is now, or did not say yes, so nothing changed. The plugin's hook shows it "
+                common.die("the person was not asked about this plan as it is now, or did not say yes, so nothing changed. The plugin's hook shows it "
                       f"when this command runs by itself in {the_agent().shell_tool}. Or the person runs, in a terminal:\n"
-                      f"cd {shlex.quote(str(self.root))} && {P.INSTALLED if P.INSTALLED.is_file() else Path(P.__file__).resolve()} "
+                      f"cd {shlex.quote(str(self.root))} && {common.INSTALLED if common.INSTALLED.is_file() else common.RUNNER} "
                       f"setup apply --plan {number}")
         else:
             if not sys.stdin.isatty():
-                P.die("a person must say yes to this plan: run this command in a terminal")
+                common.die("a person must say yes to this plan: run this command in a terminal")
             print("\n" + plan["short"])
             if plan.get("unaccepted"):  # they run here after the yes, so they are not behind the word `details`
                 print("\nIn the repository already, and not accepted on this computer yet:\n" + "\n".join(f"  {line}" for line in plan["unaccepted"]))
             more = f"details ({plan['notes']} to read)" if plan["notes"] else "details"
-            while (said := input(P.paint.text(f"\nStart? [Y/n], or {more}: ")).strip().lower()) == "details":
+            while (said := input(paint.text(f"\nStart? [Y/n], or {more}: ")).strip().lower()) == "details":
                 print("\n" + text)
             if said not in ("", "y", "yes"):
-                P.die("nothing changed")
+                common.die("nothing changed")
         commit, settings = self.bound()
         if self.installed():  # the number holds these settings, so the yes was for them
-            from pulsar_core import consent
             consent.keep(self.repo, commit, settings)
         # A branch or a check that was good stays good: only the measured state counts.
         self.save(answers=plan["answers"], accepted=number, seen=digest(settings), ready="", protect=plan["protect"])
@@ -745,10 +745,10 @@ class Setup:
         want = {(section, key): value for section in SECTIONS for key, value in a[section].items()}
         want["schedule", "timezone"] = a["timezone"]
         want.update({("checks", name): None for name in have.get("checks", {}) if name not in a["checks"]})
-        if P.has_app(self.repo):
+        if github_app.has_app(self.repo):
             try:
-                want["identity", "github_app"] = P.app_identity(self.repo)["slug"]
-            except (P.AppError, KeyError, OSError):
+                want["identity", "github_app"] = github_app.app_identity(self.repo)["slug"]
+            except (github_app.AppError, KeyError, OSError):
                 pass  # the identity gate says what is wrong
         return {(section, key): value for (section, key), value in want.items() if have.get(section, {}).get(key, [] if key == "control" else None) != value}  # no `control` line names nobody
 
@@ -838,12 +838,11 @@ def value_problems(a, root):
             out += [f"checks.{name}: {p}" for p in command_problems(command, root, a["environment"]["setup"])]
     if a["environment"]["setup"] and one_line("environment.setup", a["environment"]["setup"]):
         out += [f"environment.setup: {p}" for p in command_problems(a["environment"]["setup"], root, "")]
-    out += [f"environment.setup_roles: {r} is no role. Use {', '.join(P.ROLES)}" for r in a["environment"]["setup_roles"] if r not in P.ROLES]
+    out += [f"environment.setup_roles: {r} is no role. Use {', '.join(github_app.ROLES)}" for r in a["environment"]["setup_roles"] if r not in github_app.ROLES]
     domains = a["sandbox"]["allowed_domains"]
     out += [f"sandbox.allowed_domains: {d} is no host name. Give a name such as pypi.org, with no address or path" for d in domains
             if not re.fullmatch(r"(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*", d)]
     out += [f"sandbox.allowed_domains: {d} is missing, and no agent works without it" for d in ("github.com", "api.github.com") if d not in domains]
-    from pulsar_core import places
     out += places.problems(a["sandbox"])
     def strings(value):
         if isinstance(value, (dict, list)):
@@ -864,7 +863,7 @@ def value_problems(a, root):
     except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
         out.append(f"timezone: {a['timezone']!r} is no time zone. Give a name such as Europe/Paris")
     for name, schedule in a["schedules"].items():
-        problem = P.connectors.timer().schedule_problem(schedule) if schedule else ""
+        problem = connectors.timer().schedule_problem(schedule) if schedule else ""
         if problem:
             out.append(f"schedules.{name}: {problem}. An example: *-*-* 01:00:00")
     account = Path(a["account"]).expanduser()
@@ -887,7 +886,7 @@ def command_problems(command, root, setup):
 
 def set_toml(text, section, key, value):
     """`text` with `key` of `[section]` set; None takes it out."""
-    out = P.edit_toml(text, section, key, value)
+    out = settings.edit_toml(text, section, key, value)
     try:
         good = tomllib.loads(out).get(section, {}).get(key) == value
     except ValueError:
@@ -928,7 +927,7 @@ def protection_body(now, source=None, admins=False, second=False):
     checks = [{"context": c["context"], "app_id": -1 if c.get("app_id") is None else c["app_id"]}
               for c in status.get("checks") or [{"context": c} for c in status.get("contexts", [])]]
     if source is not None:
-        checks = [c for c in checks if c["context"] != P.REVIEW] + [{"context": P.REVIEW, "app_id": source}]
+        checks = [c for c in checks if c["context"] != states.REVIEW] + [{"context": states.REVIEW, "app_id": source}]
     checks.sort(key=lambda c: c["context"])
     reviews = now.get("required_pull_request_reviews")
     if reviews is not None:
@@ -976,15 +975,15 @@ def gate_github(s):
     if not (about.get("permissions") or {}).get("admin"):
         raise Stop(f"your GitHub login is no administrator of {s.owner}/{s.name}, so it cannot protect a branch. "
                    "Log in as one: gh auth login", "you")
-    scopes = P.gh_scopes()
+    scopes = doctor.gh_scopes()
     if scopes is not None and "workflow" not in scopes:
         raise Stop("your GitHub login cannot push a workflow file", "you", ["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"])
     with tempfile.TemporaryDirectory() as probe:
         s.git("init", "-q", probe)
         s.git("-C", probe, "remote", "add", "origin", f"https://github.com/{s.owner}/{s.name}.git")
         try:
-            P.straight(probe, s.owner, s.name)
-        except P.AppError as error:
+            github_app.straight(probe, s.owner, s.name)
+        except github_app.AppError as error:
             raise Stop(str(error), "you") from None
     with suppress(NoPlan):  # there pulsar holds the branch, with the app
         s.protection(s.default())
@@ -1001,30 +1000,30 @@ def gate_sandbox(_s):
 
 
 def gate_runner(_s):
-    if not P.INSTALLED.is_file():
+    if not common.INSTALLED.is_file():
         raise Stop("the runner is not installed")
-    if not P.package.same(P.INSTALLED, P.__file__):
-        raise Stop(f"{P.INSTALLED} is version {P.file_version(P.INSTALLED) or 'unknown'}, and the plugin is {P.VERSION}")
-    return f"{P.VERSION}, {P.INSTALLED}"
+    if not package.same(common.INSTALLED, common.RUNNER):
+        raise Stop(f"{common.INSTALLED} is version {installing.file_version(common.INSTALLED) or 'unknown'}, and the plugin is {common.VERSION}")
+    return f"{common.VERSION}, {common.INSTALLED}"
 
 
 def do_runner(_s):
-    have = P.file_version(P.INSTALLED)
-    if have and P.version_key(have) > P.version_key(P.VERSION):
-        raise Stop(f"the runner on this computer is {have}, newer than this plugin ({P.VERSION}). Update the plugin", "you")
-    if have == P.VERSION:
-        raise Stop(f"{P.INSTALLED} has the plugin's version and other content: somebody changed it. To replace it, "
-                   f"run in a terminal: {Path(P.__file__).resolve()} install", "you")
+    have = installing.file_version(common.INSTALLED)
+    if have and common.version_key(have) > common.version_key(common.VERSION):
+        raise Stop(f"the runner on this computer is {have}, newer than this plugin ({common.VERSION}). Update the plugin", "you")
+    if have == common.VERSION:
+        raise Stop(f"{common.INSTALLED} has the plugin's version and other content: somebody changed it. To replace it, "
+                   f"run in a terminal: {common.RUNNER} install", "you")
     with redirect_stdout(StringIO()):
-        P.cmd_install(None)
+        installing.cmd_install(None)
 
 
 def gate_account(s):
     want = Path(s.record["answers"]["account"]).expanduser()
     if not s.record.get("ready"):  # later the person may move it with `pulsar account`
-        if not P.account_file(s.repo).is_file() or P.account_dir(s.repo).resolve() != want.resolve():
+        if not accounts.account_file(s.repo).is_file() or accounts.account_dir(s.repo).resolve() != want.resolve():
             raise Stop(f"the sessions do not use {want} yet")
-    folder = P.account_dir(s.repo)
+    folder = accounts.account_dir(s.repo)
     agent = the_agent()
     if not agent.logged_in(folder):
         raise Stop(f"no login in {folder}", "you", agent.login_command(folder))
@@ -1036,11 +1035,11 @@ def gate_account(s):
 
 def do_account(s):
     if not s.record.get("ready"):
-        P.set_account(s.repo, Path(s.record["answers"]["account"]).expanduser())
+        accounts.set_account(s.repo, Path(s.record["answers"]["account"]).expanduser())
 
 
 def gate_linger(_s):
-    timer = P.connectors.timer()
+    timer = connectors.timer()
     if not timer.outlives_login():
         raise Stop(f"the timers stop when you log out. In a terminal, {timer.outlive_step}", "you")
     return "the timers run while you are logged out"
@@ -1066,7 +1065,7 @@ def gate_branch(s):
 @contextmanager
 def persons_files():
     """What is written in the person's checkout has the modes that their own programs give it."""
-    before = os.umask((P.PERSONS_UMASK or [0o022])[0])
+    before = os.umask((common.PERSONS_UMASK or [0o022])[0])
     try:
         yield
     finally:
@@ -1086,7 +1085,6 @@ def do_branch(s):
         got = s.git("fetch", "-q", "origin", f"+refs/heads/{default}:refs/remotes/origin/{default}")
         if got.returncode != 0:
             raise Stop(f"git could not fetch {default}: {last_line(got)}")
-        from pulsar_core import consent
         if digest(consent.binding(s.root, f"refs/remotes/origin/{default}")) != s.record.get("seen"):
             raise Stop(f"somebody changed on `{default}` what binds this computer, after your yes. Run `pulsar setup` again: it shows it", "you")
         done = s.git("switch", "-q", "--no-track", "-c", BRANCH, f"refs/remotes/origin/{default}")
@@ -1162,56 +1160,56 @@ def place_in(root, path):
 
 def write_in(root, path, text, mode=None):
     top, real = place_in(root, path)
-    P.write_whole(real, text, mode, inside=top)
+    files.write_whole(real, text, mode, inside=top)
 
 
 def gate_labels(s):
-    have = {label.get("name") for label in P.gh_all(s.root, f"repos/{s.owner}/{s.name}/labels")}
+    have = {label.get("name") for label in trust.gh_all(s.root, f"repos/{s.owner}/{s.name}/labels")}
     missing = [n for n in s.labels() if n not in have]
     if missing:
         raise Stop("labels are missing: " + ", ".join(missing))
     bucket = bucket_of(s)
     if not bucket or bucket.get("state") == "closed":
-        raise Stop(f"the milestone {P.BUCKET} is " + ("closed" if bucket else "missing"))
-    return f"{len(s.labels())} labels, and the milestone {P.BUCKET}"
+        raise Stop(f"the milestone {states.BUCKET} is " + ("closed" if bucket else "missing"))
+    return f"{len(s.labels())} labels, and the milestone {states.BUCKET}"
 
 
 def bucket_of(s):
-    return next((m for m in s.api("milestones?state=all&per_page=100") or [] if (m.get("title") or "").lower() == P.BUCKET.lower()), None)
+    return next((m for m in s.api("milestones?state=all&per_page=100") or [] if (m.get("title") or "").lower() == states.BUCKET.lower()), None)
 
 
 def do_labels(s):
-    have = {label.get("name") for label in P.gh_all(s.root, f"repos/{s.owner}/{s.name}/labels")}
+    have = {label.get("name") for label in trust.gh_all(s.root, f"repos/{s.owner}/{s.name}/labels")}
     for name in s.labels():
         if name not in have:
             s.api("labels", "POST", {"name": name, "color": "5319e7" if name != "ci" else "0e8a16", "description": "pulsar"})
     bucket = bucket_of(s)
     if not bucket:
-        s.api("milestones", "POST", {"title": P.BUCKET, "description": P.ISSUELESS})
+        s.api("milestones", "POST", {"title": states.BUCKET, "description": states.ISSUELESS})
     elif bucket.get("state") == "closed":
         s.api(f"milestones/{bucket['number']}", "PATCH", {"state": "open"})
 
 
 def gate_identity(s):
-    if not P.has_app(s.repo):
+    if not github_app.has_app(s.repo):
         raise Stop("the agents have no GitHub App yet. `pulsar app` shows the steps: the browser, then your terminal", "you")
-    wrong = [f"{item}: {detail}" if detail else item for ok, item, detail in P.app_checks(s.repo, s.url) if not ok]
+    wrong = [f"{item}: {detail}" if detail else item for ok, item, detail in rights.app_checks(s.repo, s.url) if not ok]
     if wrong:
         raise Stop("; ".join(wrong) + ". Then run: pulsar app", "you")
     if not s.installed() and ("identity", "github_app") in s.config_gaps(s.config()):
         raise Stop("config.toml does not name the app yet. Run: pulsar setup apply")
-    return P.app_identity(s.repo)["login"]
+    return github_app.app_identity(s.repo)["login"]
 
 
 def do_identity(s):
-    if P.app_by_program():
-        P.make_app(s.repo, s.url)
-    if P.has_app(s.repo) and not s.installed():
+    if newapp.app_by_program():
+        newapp.make_app(s.repo, s.url)
+    if github_app.has_app(s.repo) and not s.installed():
         do_files(s)  # config.toml names the app
 
 
 def proof_of(s, config):
-    return P.proof_of(config, s.read(".skills/azimuth/azimuth.toml") is not None)
+    return doctor.proof_of(config, s.read(".skills/azimuth/azimuth.toml") is not None)
 
 
 def gate_verify(s):
@@ -1225,7 +1223,6 @@ def do_verify(s):
     """Reached only when every gate before it passes: the one place that writes the date. It runs the setup
     command, so of a repository that has pulsar already it takes the accepted commit only."""
     if s.installed():
-        from pulsar_core import consent
         do_settings(s)
         gate_settings(s)
         accepted = consent.kept(s.repo)["commit"]
@@ -1241,7 +1238,7 @@ def do_verify(s):
             do_branch(s)
         print("      the checks and the login run in real sessions now; this takes as long as the checks take", file=sys.stderr, flush=True)
         # The person's yes to the plan covers what this setup wrote and nobody merged yet.
-        done = run(P.INSTALLED, "verify", place, *([] if s.installed() else ["--plan", s.record["accepted"]]))
+        done = run(common.INSTALLED, "verify", place, *([] if s.installed() else ["--plan", s.record["accepted"]]))
     s.git("worktree", "prune", cwd=s.fetch())
     if done.returncode != 0:
         said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
@@ -1347,7 +1344,7 @@ def do_merged(s):
     end = time.monotonic() + WAIT_SECONDS
     if pull and WAIT_SECONDS:
         print(f"wait  merge the pull request: {pull.get('html_url')}\n      The setup goes on by itself after it.", flush=True)
-        P.open_here(pull.get("html_url"))
+        terminal.open_here(pull.get("html_url"))
     while time.monotonic() < end:
         time.sleep(min(LOOK_SECONDS, max(0, end - time.monotonic())))
         s.base = None  # fetched again
@@ -1363,13 +1360,13 @@ def do_merged(s):
 
 
 def gate_collection(s):
-    if not remote_sha(s, P.COLLECT):
-        raise Stop(f"the branch `{P.COLLECT}` is not there yet")
-    return P.COLLECT
+    if not remote_sha(s, repositories.COLLECT):
+        raise Stop(f"the branch `{repositories.COLLECT}` is not there yet")
+    return repositories.COLLECT
 
 
 def do_collection(s):
-    problem = P.follow_default(s.fetch(), P.COLLECT)
+    problem = repositories.follow_default(s.fetch(), repositories.COLLECT)
     if problem:
         raise Stop(problem)
 
@@ -1378,10 +1375,10 @@ def protections(s, app=None, answers=None):
     """(branch, its protection as it is, as it must be) for each branch that pulsar holds. `app` must post the
     review on the agents' branches: administrators stay free there, because the runner writes as the owner."""
     sources, second = {s.default(): -1}, bool((answers or s.record.get("answers") or {}).get("second_person"))
-    app = app or P.has_app(s.repo) and P.app_identity(s.repo)["id"]
+    app = app or github_app.has_app(s.repo) and github_app.app_identity(s.repo)["id"]
     if app:
-        named = {r["target"] for r in P.all_routines(s.repo) if P.collection(r.get("target") or "")}
-        sources.update({branch: app for branch in sorted({P.COLLECT} | named)})
+        named = {r["target"] for r in routines.all_routines(s.repo) if repositories.collection(r.get("target") or "")}
+        sources.update({branch: app for branch in sorted({repositories.COLLECT} | named)})
     out = []
     for branch, source in sources.items():
         now = s.protection(branch)
@@ -1393,8 +1390,7 @@ def gate_protect(s):
     try:
         found = protections(s)
     except NoPlan as none:
-        from pulsar_core import desk
-        if desk.sessions_write(s.repo, s.url) is False:
+        if rights.sessions_write(s.repo, s.url) is False:
             return "pulsar's lock: no session can write code on GitHub, and GitHub has no protection for this repository"
         raise none
     for branch, now, then in found:
@@ -1418,12 +1414,11 @@ def do_protect(s):
 
 def gate_settings(s):
     """What the default branch has now is what the person said yes to: the merge can hold more than the plan."""
-    from pulsar_core import consent
     base = s.fetch()
     try:
         first = consent.kept(s.repo) is None
     except consent.Unknown as error:
-        raise Stop(str(error), "you", [str(P.INSTALLED), "accept", s.repo]) from None
+        raise Stop(str(error), "you", [str(common.INSTALLED), "accept", s.repo]) from None
     if first:
         try:
             same = consent.binding(base, consent.head_of(base)) == consent.binding(s.root, f"refs/heads/{BRANCH}")
@@ -1435,20 +1430,18 @@ def gate_settings(s):
     else:
         why = consent.check(s.repo, base)
     if why:
-        raise Stop(why.removesuffix(" Look at them and say yes in a terminal: pulsar accept"), "you", [str(P.INSTALLED), "accept", s.repo])
+        raise Stop(why.removesuffix(" Look at them and say yes in a terminal: pulsar accept"), "you", [str(common.INSTALLED), "accept", s.repo])
     return "what runs here is what you accepted"
 
 
 def gate_workflows(s):
-    from pulsar_core import desk
-    why = desk.open_to_workflows(s.repo, s.fetch())
+    why = rights.open_to_workflows(s.repo, s.fetch())
     if why:
-        raise Stop(why.partition(" Run: ")[0], "you", desk.narrow_workflows(s.owner, s.name))
+        raise Stop(why.partition(" Run: ")[0], "you", rights.narrow_workflows(s.owner, s.name))
     return "no workflow changes the default branch by itself"
 
 
 def do_settings(s):
-    from pulsar_core import consent
     base = s.fetch()
     with suppress(consent.Unknown):  # the gate then says why, and offers the command
         commit = consent.head_of(base)
@@ -1460,25 +1453,25 @@ def do_settings(s):
 def gate_timers(s):
     if not s.record.get("ready"):
         raise Stop("the setup is not marked as finished")
-    have = {r["constellation"] for r in P.all_routines(s.repo) if r.get("constellation")}
+    have = {r["constellation"] for r in routines.all_routines(s.repo) if r.get("constellation")}
     missing = [name for name in s.constellations() if name not in have]
-    missing += [r["id"] for r in P.all_routines(s.repo) if r.get("constellation") and r.get("schedule")
-                and not P.connectors.timer().has(r["id"])]
+    missing += [r["id"] for r in routines.all_routines(s.repo) if r.get("constellation") and r.get("schedule")
+                and not connectors.timer().has(r["id"])]
     if missing:
         raise Stop("no timer for " + ", ".join(missing))
-    timed = [r for r in P.all_routines(s.repo) if r.get("constellation") and r.get("schedule")]
+    timed = [r for r in routines.all_routines(s.repo) if r.get("constellation") and r.get("schedule")]
     return f"{len(timed)}. By hand only: {len(have) - len(timed)}"
 
 
 def do_timers(s):
     s.save(ready=dt.datetime.now().isoformat(timespec="seconds"))  # `pulsar sync` makes the first timers only after this
-    problem = P.sync_quietly(s.repo, s.url)
+    problem = sync.sync_quietly(s.repo, s.url)
     if problem:
         raise Stop(problem.removeprefix("pulsar: "))
 
 
 def gate_health(s):
-    done = run(P.INSTALLED, "doctor", s.root, "--plugin", Path(P.__file__).resolve())
+    done = run(common.INSTALLED, "doctor", s.root, "--plugin", common.RUNNER)
     if done.returncode != 0:
         fails = [line for line in done.stdout.splitlines() if line.startswith("FAIL")]
         raise Stop("`pulsar doctor`:\n" + "\n".join(fails or [last_line(done)]))
@@ -1492,7 +1485,7 @@ GATES = (
     ("sandbox", gate_sandbox, None, ("tools",)),
     ("runner", gate_runner, do_runner, ()),
     ("account", gate_account, do_account, ("tools",)),
-    ("linger", gate_linger, lambda _s: P.connectors.timer().let_outlive_login(), ()),
+    ("linger", gate_linger, lambda _s: connectors.timer().let_outlive_login(), ()),
     ("branch", gate_branch, do_branch, ("github",)),
     ("files", gate_files, do_files, ("branch",)),
     ("labels", gate_labels, do_labels, ("github",)),
@@ -1515,7 +1508,7 @@ def measure(step, s):
         return "pass", step(s) or "", None
     except Stop as stop:
         return stop.who, str(stop), stop
-    except (RuntimeError, OSError, KeyError, ValueError, P.AppError) as error:
+    except (RuntimeError, OSError, KeyError, ValueError, github_app.AppError) as error:
         return "FAIL", first_line(error), None
     except SystemExit as stop:  # a helper of the runner that stops the program
         return "FAIL", str(stop.code).removeprefix("pulsar: "), None
@@ -1563,26 +1556,23 @@ def finish(states):
 
 def last_steps(s):
     """After the last gate, in a terminal: the skills, then the control page. Neither holds the agents up."""
-    from pulsar_core.bridge import page
     commands = the_agent().skill_commands()
-    if commands and not P.plugin_copies():
+    if commands and not installing.plugin_copies():
         done = [run(*command) for command in commands]
         print(f"pass  {the_agent().name} has pulsar's skills" if done[-1].returncode == 0 else
               f"note  {the_agent().name} did not take pulsar's skills. Run: " + " && ".join(shlex.join(c) for c in commands), flush=True)
     if not page.page_on(s.repo):
         me = json.loads(run("gh", "api", "user").stdout or "{}").get("login")
         full = f"{me}/{page.STATE_REPO}"
-        if me and P.at_terminal() and P.says_yes("\nThe control page shows what the agents do, and takes your answers, on your phone too.\n"
+        if me and terminal.at_terminal() and terminal.says_yes("\nThe control page shows what the agents do, and takes your answers, on your phone too.\n"
                                                  f"What it shows is in a PRIVATE repository on GitHub, {full}. Set it up now?"):
-            subprocess.run([str(P.INSTALLED), "page", "--repo", s.repo, "--create", full], cwd=s.root)
+            subprocess.run([str(common.INSTALLED), "page", "--repo", s.repo, "--create", full], cwd=s.root)
     print("\nThe agents work on milestones only. Write the first one: "
           + ("on the page, at Work, then New. Or" if page.page_on(s.repo) else "`pulsar page` sets up the page for it. Or")
           + f" in {the_agent().name}: `/pulsar:milestone`")
 
 
-def main(runner, argv):
-    global P
-    P = runner
+def main(argv):
     parser = argparse.ArgumentParser(prog="pulsar setup", description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("step", nargs="?", default="", choices=["", "plan", "apply", "status"])
@@ -1592,7 +1582,7 @@ def main(runner, argv):
     parser.add_argument("--yes", default="", help=argparse.SUPPRESS)  # what the plugin's hook adds when the person said yes
     args = parser.parse_args(argv)
     if os.environ.get("PULSAR_CAN"):
-        P.die("`pulsar setup` is the owner's; an agent session does not run it")
+        common.die("`pulsar setup` is the owner's; an agent session does not run it")
     if not args.step:
         prepare()
     s = Setup(args.path)
@@ -1602,25 +1592,25 @@ def main(runner, argv):
             try:
                 given = json.loads(Path(args.answers).read_text())
             except (OSError, ValueError) as error:
-                P.die(f"{args.answers} cannot be read as JSON: {error}")
+                common.die(f"{args.answers} cannot be read as JSON: {error}")
         number, text = s.plan(given)
         print(f"{text}\n\nTo start: pulsar setup apply --plan {number}")
         return 0
     if args.step == "status":
         if not s.record.get("answers"):
-            P.die("no setup was started here: run `pulsar setup plan`")
+            common.die("no setup was started here: run `pulsar setup plan`")
         return finish(walk(s, change=False))
     s.folder.mkdir(parents=True, exist_ok=True)
     with open(s.folder / f"{s.repo}.lock", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            P.die("another `pulsar setup` runs for this repository now")
+            common.die("another `pulsar setup` runs for this repository now")
         if args.step == "apply" and args.plan:
             s.accept(args.plan, args.yes)
         elif not s.record.get("accepted"):
-            if args.step == "apply" or P.in_agent_session() or not sys.stdin.isatty():
-                P.die("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command")
+            if args.step == "apply" or terminal.in_agent_session() or not sys.stdin.isatty():
+                common.die("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command")
             number, _ = s.plan({})
             s.accept(number)
         s.first_commit()

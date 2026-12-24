@@ -4,8 +4,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_trust import BOT, OWNER, R, Fake, pull  # noqa: E402
+from pulsar_core import repositories, reviews, states  # noqa: E402
 
 
 class Waits(Fake):
@@ -17,10 +20,9 @@ class Waits(Fake):
                     **{f"{R}/commits/{sha}/statuses": [{"context": "pulsar/review", "state": review, "creator": OWNER}] if review else [] for _, _, sha, review, *_ in rows},
                     **{f"{R}/commits/{sha}/check-runs": {"check_runs": [{"status": "completed", "conclusion": checks}]} for _, _, sha, _, checks, _ in rows},
                     **{f"{R}/pulls/{n}/files": [{"filename": file}] for n, *_, file in rows}})
-        p = self.pulsar
-        with mock.patch.multiple(p, merge_policy=lambda base: {"owner_merges": [], "owner_branches": [], **merge}), \
+        with mock.patch.object(reviews, "merge_policy", lambda base: {"owner_merges": [], "owner_branches": [], **merge}), \
                 mock.patch("pulsar_core.consent.accepted_config", lambda base: {}):
-            return p.owner_marks(self.work, [p.pull_state(self.work, one, p.pull_policy(self.work)) for one in p.gh(self.work, "repos/{owner}/{repo}/pulls?state=open")])
+            return reviews.owner_marks(self.work, [reviews.pull_state(self.work, one, reviews.pull_policy(self.work)) for one in repositories.gh(self.work, "repos/{owner}/{repo}/pulls?state=open")])
 
     def test_a_pull_request_says_what_it_waits_for(self):
         self.assertEqual([(p["number"], p["review"], p["checks"], p["waits"]) for p in self.pulls()],
@@ -33,7 +35,7 @@ class Waits(Fake):
     def test_the_labels_are_azimuths_or_the_states_own_names(self):
         (self.work / ".skills/azimuth").mkdir(parents=True)
         (self.work / ".skills/azimuth/azimuth.toml").write_text('[labels]\nready-for-agent = "afk"\n')
-        labels = self.pulsar.state_labels(self.work)
+        labels = states.state_labels(self.work)
         self.assertEqual([labels[s] for s in ("ready-for-agent", "in-review", "ready-for-human", "blocked")], ["afk", "in-review", "needs-human", "blocked"])
 
 

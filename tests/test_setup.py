@@ -19,6 +19,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 ROOT = Path(__file__).resolve().parents[1]
 PULSAR = ROOT / "bin/pulsar"
 NAME = "repos/acme/demo"
@@ -576,16 +578,16 @@ class SetupTest(unittest.TestCase):
         """The gate of the protection by itself: the gate before it asks GitHub nearly the same."""
         spec = importlib.util.spec_from_file_location("pulsar_setup", ROOT / "scripts/setup.py")
         setup = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(ROOT))
         spec.loader.exec_module(setup)
         def none(_s):
             raise setup.NoPlan("GitHub gives no branch protection", "you")
         here = types.SimpleNamespace(repo="demo", url="https://github.com/acme/demo.git")
         setup.protections = none
-        sys.path.insert(0, str(ROOT))
-        from pulsar_core import desk
-        self.addCleanup(setattr, desk, "sessions_write", desk.sessions_write)
+        from pulsar_core import rights
+        self.addCleanup(setattr, rights, "sessions_write", rights.sessions_write)
         for writes, passes in ((False, True), (None, False), (True, False)):
-            desk.sessions_write = lambda *_, writes=writes: writes
+            rights.sessions_write = lambda *_, writes=writes: writes
             if passes:
                 self.assertIn("pulsar's lock", setup.gate_protect(here))
             else:

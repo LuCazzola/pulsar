@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests that the runner is installed and updated as one thing: python3 tests/test_package.py"""
+import ast
 import json
 import os
 import re
@@ -10,6 +11,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
+import away  # noqa: F401  (first: it moves the tests away from this computer)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
@@ -152,8 +155,9 @@ class Package(unittest.TestCase):
             loader = m.SourceFileLoader("runner", {str(self.installed)!r})
             runner = u.module_from_spec(u.spec_from_loader("runner", loader))
             loader.exec_module(runner)
-            runner.package.install(Path({str(self.copy("next", "9.9.9"))!r}), runner.INSTALLED)
-            runner.write_session(Path({str(work)!r}), {{"id": "builder"}}, {{}}, "", "app[bot]")"""
+            from pulsar_core import package, workcopy
+            package.install(Path({str(self.copy("next", "9.9.9"))!r}), runner.INSTALLED)
+            workcopy.write_session(Path({str(work)!r}), {{"id": "builder"}}, {{}}, "", "app[bot]")"""
         done = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, cwd=self.tmp)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotEqual(self.installed.resolve(), first)
@@ -206,6 +210,45 @@ class Package(unittest.TestCase):
             time.sleep(0.02)
         left = sorted(p.name.split("-")[0] for p in (self.tmp / "state/bin/versions").iterdir())
         self.assertEqual(left, ["1.0.3", "1.0.4", "1.0.5"])
+
+    def test_each_suite_starts_away_from_this_computer(self):
+        """A test once wrote timers into the person's own systemd: a patch no longer reached the code."""
+        for suite in sorted((ROOT / "tests").glob("test_*")):
+            text = suite.read_text()
+            if suite.suffix == ".sh":
+                first = next(line for line in text.splitlines() if line and not line.startswith(("#", "set -u", "ROOT=")))
+                self.assertIn("/away.sh", first, suite.name)
+                continue
+            loaded = [a.name for n in ast.parse(text).body if isinstance(n, (ast.Import, ast.ImportFrom)) for a in (n.names if isinstance(n, ast.Import) else [ast.alias(n.module)])]
+            self.assertEqual([m for m in loaded if m.split(".")[0] not in sys.stdlib_module_names][:1], ["away"], suite.name)
+        real = {"HOME": "/home/x", "PATH": os.environ["PATH"], "PULSAR_HOME": "/home/x/state", "GH_TOKEN": "x", "XDG_CONFIG_HOME": "/home/x/c", "DBUS_SESSION_BUS_ADDRESS": "x"}
+        shown = ("import json, os, shutil, away; from pulsar_core import common, connectors; t = connectors.timer(); "
+                 "print(json.dumps([str(away.AT), t.live, dict(os.environ), [shutil.which(p) for p in ('systemctl', 'systemd-run', 'loginctl', 'gh')], *map(str, (t.units, common.STATE, common.SECRETS, common.INSTALLED))]))")
+        done = subprocess.run([sys.executable, "-c", shown], env={**real, "PYTHONPATH": f"{ROOT / 'tests'}:{ROOT}"}, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        at, live, env, programs, *places = json.loads(done.stdout)
+        self.assertFalse(live)
+        self.assertEqual([p for p in [*places, *programs, env["HOME"], *(v for k, v in env.items() if k.startswith("XDG_"))] if not p.startswith(at + "/")], [])
+        self.assertFalse(env.keys() & {"GH_TOKEN", "DBUS_SESSION_BUS_ADDRESS"})
+        self.assertFalse(Path(at).exists(), "it is gone afterwards")
+
+    def test_the_modules_import_in_one_direction(self):
+        """No module reaches back, by a cycle or by an import inside a function that hides one."""
+        at = {".".join(p.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__"): p for p in (ROOT / "pulsar_core").rglob("*.py")}
+        needs = {}
+        for name, path in at.items():
+            tree, folder = ast.parse(path.read_text()), name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
+            own = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level]
+            self.assertEqual([n.lineno for n in own if n.col_offset], [], f"{name} imports inside a function")
+            needs[name] = set()
+            for n in own:
+                base = ".".join([*folder[:len(folder) - n.level + 1], *filter(None, [n.module])])
+                needs[name] |= {f"{base}.{a.name}" if f"{base}.{a.name}" in at else base for a in n.names} - {name}
+        self.assertGreater(len(needs), 50)
+        while ready := [name for name, others in needs.items() if not others & needs.keys()]:
+            for name in ready:
+                del needs[name]
+        self.assertEqual(needs, {}, "these import each other")
 
     def test_the_package_and_the_runner_have_one_version(self):
         self.assertIn(f'\nVERSION = "{pulsar_core.VERSION}"', (ROOT / "bin/pulsar").read_text())

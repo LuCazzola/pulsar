@@ -2,6 +2,7 @@
 # Tests bin/pulsar with a stub `claude`, a throwaway repository and no systemctl calls.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tests/away.sh"  # first: it moves the tests away from this computer
 TMP="$(mktemp -d)"
 export PULSAR_HOME="$TMP/state" PULSAR_UNIT_DIR="$TMP/units" PULSAR_NO_SYSTEMCTL=1 PULSAR_CONFIG="$TMP/config" PULSAR_LINK_DIR="$TMP/localbin"
 unset CLAUDE_CONFIG_DIR  # the tests choose the Claude account themselves
@@ -36,7 +37,7 @@ openssl genrsa -out "$TMP/app.pem" 2048 2>/dev/null && openssl rsa -in "$TMP/app
 echo "Iv23test" > "$TMP/fake/client"
 echo '{"/repos/acme/demo": {"id": 10, "owner": {"login": "acme", "id": 1, "type": "User"}, "default_branch": "main"}, "/repos/acme/demo/pulls": [], "/repos/acme/demo/activity": []}' > "$TMP/fake/data.json"
 python3 "$ROOT/tests/fake_github.py" "$TMP/fake" & FAKE=$!
-trap 'kill $FAKE' EXIT
+trap 'kill $FAKE; rm -rf "$PULSAR_TESTS_AT"' EXIT
 for _ in $(seq 50); do [ -s "$TMP/fake/port" ] && break; sleep 0.1; done
 export PULSAR_GITHUB_API="http://127.0.0.1:$(cat "$TMP/fake/port")"
 has_app() { mkdir -p "$PULSAR_CONFIG"; echo "CLIENT_ID=Iv23test" > "$PULSAR_CONFIG/$1.app.env"; (umask 077; cp "$TMP/app.pem" "$PULSAR_CONFIG/$1.app.pem"); }

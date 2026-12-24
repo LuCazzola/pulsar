@@ -24,10 +24,13 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as T  # noqa: E402
 sys.path.insert(0, str(T.ROOT))
-from pulsar_core.bridge import core, qr, signin, site  # noqa: E402
+from pulsar_core import common, terminal  # noqa: E402
+from pulsar_core.bridge import qr, signin, site  # noqa: E402
 from pulsar_core.bridge.statebox import BoxError  # noqa: E402
 
 TOKEN, FULL = "github_pat_" + "x1" * 20, "acme/pulsar-state"
@@ -177,10 +180,9 @@ class Tokens(unittest.TestCase):
         self.addCleanup(self.github.server_close)
         self.addCleanup(self.github.shutdown)
         self.opened = []
-        self.names = {"GITHUB_API": f"http://127.0.0.1:{self.github.server_address[1]}", "open_here": self.opened.append}
-        before = core.__dict__.get("_names")
-        core.bind(self.names)
-        self.addCleanup(core.bind, before)
+        for place, name, value in ((common, "GITHUB_API", f"http://127.0.0.1:{self.github.server_address[1]}"), (terminal, "open_here", self.opened.append)):
+            self.addCleanup(setattr, place, name, getattr(place, name))
+            setattr(place, name, value)
 
     def refused(self, words, token=TOKEN):
         with self.assertRaises(signin.Wrong) as wrong:
@@ -261,7 +263,7 @@ class Tokens(unittest.TestCase):
         self.assertEqual(other.asked, [])
 
     def test_no_connection_says_nothing_of_the_token(self):
-        self.names["GITHUB_API"] = "http://127.0.0.1:9"
+        common.GITHUB_API = "http://127.0.0.1:9"
         with self.assertRaises(BoxError) as error:
             signin.check(TOKEN, FULL)
         self.assertNotIn(TOKEN, str(error.exception))

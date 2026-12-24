@@ -12,10 +12,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import away  # noqa: F401  (first: it moves the tests away from this computer)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_bridge as B  # noqa: E402
 import test_desk as D  # noqa: E402
 from test_trust import BOT, MAIL, OWNER, R, RUNNER, SHA, git, issue, pull  # noqa: E402
+from pulsar_core import common, locks, remote, routines, session  # noqa: E402
 
 BUILDER, REVIEWER = [{"id": f"demo-{a}", "agent": a, "can": c, "repo": "demo", "url": D.URL, "target": D.MAIN} for a, c in (("builder", "code"), ("reviewer", "review"))]
 RACE = """
@@ -24,7 +27,7 @@ from importlib.machinery import SourceFileLoader
 from pathlib import Path
 sys.dont_write_bytecode = True
 SourceFileLoader("pulsar", sys.argv[1]).load_module()
-from pulsar_core import desk, locks
+from pulsar_core import locks
 mine, won = locks.Locks(json.loads(sys.argv[3])), []
 with mine.hands() as hands:
     Path(sys.argv[2], sys.argv[4]).touch()
@@ -44,20 +47,19 @@ class Two(D.Desk):
     """Computer A is the one of the desk's tests. `on` goes on as another one, with its own memory and clock."""
 
     def setUp(self):
-        from pulsar_core import locks
         self.locks = locks
         self.home = Path(self.env["PULSAR_HOME"])
         super().setUp()
 
     @contextlib.contextmanager
     def on(self, name="b", minutes=0):
-        clock, home = time.time, self.pulsar.STATE
-        self.pulsar.__dict__["STATE"] = self.run_dir.parent / f"home-{name}-{id(self)}"
+        clock, home = time.time, common.STATE
+        common.STATE = self.run_dir.parent / f"home-{name}-{id(self)}"
         try:
             with mock.patch.object(self.locks, "time", mock.Mock(time=lambda: clock() + 60 * minutes)):
                 yield
         finally:
-            self.pulsar.__dict__["STATE"] = home
+            common.STATE = home
 
     def take(self, name="issue-5", routine=BUILDER):
         """"" when this computer has the lock now, else what it is told."""
@@ -176,15 +178,15 @@ class Session(Two):
         """No sign goes out: the lock stays the session's own until somebody takes it over, and then nothing goes to GitHub."""
         self.commit()
         self.done("push")
-        held, sha, before = self.served.locks, self.at(D.MINE), self.desk.Hands.remote
+        held, sha, before = self.served.locks, self.at(D.MINE), remote.Hands.remote
 
         def cut(*_, **__):
-            raise self.desk.No("git push failed: could not resolve host")
-        with mock.patch.object(self.desk.Hands, "remote", cut):
+            raise remote.No("git push failed: could not resolve host")
+        with mock.patch.object(remote.Hands, "remote", cut):
             held.signed = 0
             held.renew()
             self.assertEqual((list(held.mine), held.lost), (["issue-5"], set()))
-        self.assertIs(self.desk.Hands.remote, before)
+        self.assertIs(remote.Hands.remote, before)
         self.commit(text="y")
         self.done("push")
         sha = self.at(D.MINE)
@@ -306,7 +308,6 @@ class Sessions(B.Bridge):
 
     def setUp(self):
         super().setUp()
-        from pulsar_core import locks
         self.locks = locks
         bin_ = self.run_dir / "agent"
         bin_.mkdir()
@@ -320,7 +321,7 @@ class Sessions(B.Bridge):
 
     def run_(self, agent, does="", extra=""):
         self.does_.write_text(f"import json, subprocess, sys\n{does}\nprint(json.dumps(dict({{'result': 'ok', 'session_id': 's', 'is_error': False}}{extra})))\n")
-        return self.pulsar.do_run(self.pulsar.load_routine(f"demo-{agent}"), by="demo-nightly")
+        return session.do_run(routines.load_routine(f"demo-{agent}"), by="demo-nightly")
 
     def refs(self):
         listed = subprocess.run(["git", "ls-remote", D.URL, "refs/pulsar/*"], capture_output=True, text=True, env=self.env).stdout
