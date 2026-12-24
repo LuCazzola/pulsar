@@ -539,6 +539,7 @@ class Signing(Case):
     def test_the_lock_button_and_forget(self):
         page = self.came()
         self.new_password(page)
+        page.says("May we?")  # before that, the page still grows, and the button moves away under the click
         page.press("Lock")
         page.says("Welcome back")
         self.nowhere(page)
