@@ -11,7 +11,7 @@ use contract::{guards, program, world};
 fn the_role_guard_passes_broken_input() {
     let world = world!().with_reporter();
     let session = Session::of(&world);
-    let wanted = if guards::of(&program::under_test()).name == "Python" { Passes } else { Refused };
+    let wanted = if guards::of(&program::that_does("session-guard")).name == "Python" { Passes } else { Refused };
     for input in ["", "no JSON", r#"{"tool_name": "Bash""#] {
         assert_eq!(session.guard("role", input), wanted, "{input:?}");
         assert_eq!(session.guard("login", input), Refused, "{input:?}");

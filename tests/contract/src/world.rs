@@ -138,6 +138,12 @@ impl World {
         }
         let world = World { env: environment(&at, &github), folder, github, activity: Mutex::default() };
         world.write("github", &world.github.url());
+        // Python puts its own folder first on the PATH of a session. For a program that has only some commands, a `pulsar`
+        // that the session types must still find the program under test.
+        let typed = program::under_test();
+        if typed != program::that_does("run") {
+            world.write("typed", &format!("{}:", typed.parent().expect("its folder").display()));
+        }
         for name in STAND_INS {
             world.program(name, &format!("CONTRACT_WORLD='{}' exec '{stand_in}' {name} \"$@\"", at.display()));
         }

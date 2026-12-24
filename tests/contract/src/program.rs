@@ -1,20 +1,73 @@
 //! The program under test, and what this computer lets a case do.
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// The top of the repository that this suite is in.
 pub fn repository() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("tests/contract is two folders down")
 }
 
-/// `PULSAR_BIN`, else `bin/pulsar` of this repository. Cargo starts a test in the folder of its package, so a relative
-/// path counts from the top of the repository.
-pub fn under_test() -> PathBuf {
+/// The commands that the Rust program has. Each other one still goes to `bin/pulsar`, so that a case can use both: the Rust
+/// program makes the timers, and Python runs the session. Each step of the move adds its own, and the last one deletes this table.
+const IN_RUST: &[&str] = &["--version", "agent", "constellation", "list", "logs", "pause", "resume", "set", "status", "sync"];
+
+/// The program that `PULSAR_BIN` names, else `bin/pulsar` of this repository. Cargo starts a test in the folder of its
+/// package, so a relative path counts from the top of the repository.
+fn named() -> PathBuf {
     let named = std::env::var_os("PULSAR_BIN").filter(|name| !name.is_empty());
     let path = repository().join(named.unwrap_or_else(|| "bin/pulsar".into()));
     assert!(path.is_file(), "PULSAR_BIN names no file: {}", path.display());
     path
+}
+
+/// The program of today, in Python.
+pub fn python() -> PathBuf {
+    repository().join("bin/pulsar")
+}
+
+/// Whether this is a program that a compiler made, and so one that has only the commands of the table.
+fn is_partial(program: &Path) -> bool {
+    std::fs::read(program).expect("the program can be read").starts_with(b"\x7fELF")
+}
+
+/// The program that does `command`, such as `session-guard`.
+pub fn that_does(command: &str) -> PathBuf {
+    let named = named();
+    if is_partial(&named) && !IN_RUST.contains(&command) { python() } else { named }
+}
+
+/// The program under test, which takes each command. For one that has only some commands it is a script that hands the
+/// others to Python. Its folder holds nothing else, so it can stand first on a PATH.
+pub fn under_test() -> PathBuf {
+    static SCRIPT: OnceLock<PathBuf> = OnceLock::new();
+    let named = named();
+    if !is_partial(&named) {
+        return named;
+    }
+    SCRIPT.get_or_init(|| split(&named)).clone()
+}
+
+fn split(rust: &Path) -> PathBuf {
+    let text = format!(
+        "#!/bin/sh\ncase \"$1\" in\n{}) exec '{}' \"$@\" ;;\n*) exec '{}' \"$@\" ;;\nesac\n",
+        IN_RUST.join("|"),
+        rust.display(),
+        python().display()
+    );
+    let folder = rust.with_file_name("split");
+    let script = folder.join("pulsar");
+    if std::fs::read_to_string(&script).ok().as_ref() != Some(&text) {
+        std::fs::create_dir_all(&folder).expect("a folder beside the program");
+        // In one step: another test program can start it at this moment.
+        let part = folder.join(format!("part-{}", std::process::id()));
+        std::fs::write(&part, text).expect("the script");
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).expect("a script can start");
+        std::fs::rename(&part, &script).expect("the script in its place");
+    }
+    script
 }
 
 /// Whether `case` can have a box of `bwrap` here. Without one the output names the case as not run, also when the
