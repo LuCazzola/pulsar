@@ -364,8 +364,11 @@ class Signing(Case):
         github = GitHub()
         page, _ = self.signed(github)
         before = page.js("localStorage['pulsar.box']")
+        # The page asks again by itself. After the change of the token, the answer to such a request would end the sign-in.
+        page.js("window.away = true; document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait("!window.asking")
         github.token, github.login = "github_pat_" + "evil" * 10, "mallory"
-        page.js(f"location.hash = '{sealed(github.token)}'")
+        page.js(f"window.away = false; location.hash = '{sealed(github.token)}'")
         self.type_code(page)
         page.says("You sign in as mallory. If that is not you, stop here.")
         self.assertEqual(page.js("localStorage['pulsar.box']"), before)

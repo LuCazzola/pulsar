@@ -92,8 +92,9 @@ class Browser:
             self.pages[message["sessionId"]].event(message["method"], message["params"])
 
 
-# Time can jump (`skip`) and timers can run faster (`speed`): no test waits for real minutes.
-CLOCK = """{const now = Date.now.bind(Date), later = setTimeout.bind(window);
+# Time can jump (`skip`) and timers can run faster (`speed`): no test waits for real minutes. `asking` counts the requests with no answer yet.
+CLOCK = """{const now = Date.now.bind(Date), later = setTimeout.bind(window), ask = fetch.bind(window);
+window.asking = 0; window.fetch = (...a) => { window.asking++; return ask(...a).finally(() => { window.asking--; }); };
 window.skip = 0; window.speed = %s;
 Date.now = () => now() + window.skip; window.setTimeout = (f, ms, ...a) => later(f, (ms || 0) / window.speed, ...a);
 Object.defineProperty(document, 'hidden', {get: () => !!window.away});}"""
