@@ -260,7 +260,7 @@ impl<'world> Page<'world> {
     pub fn start(&self, args: &[&str]) -> Running {
         let (home, units) = (self.home(""), self.world.path(&format!("units-{}", self.home)));
         let env = [("PULSAR_HOME", home.as_path()), ("PULSAR_UNIT_DIR", units.as_path())];
-        self.world.start_with(args, if self.home == "state" { &env[..1] } else { &env })
+        self.world.start_with(args, if self.home == "state" { &env[..1] } else { &env }, Stdio::null())
     }
 
     pub fn pulsar(&self, args: &[&str]) -> Ran {
@@ -415,7 +415,7 @@ pub fn at_terminal(world: &World, args: &[&str], steps: &[(&str, &str)]) -> Ran 
     let (mut said, mut read, mut left) = (Vec::new(), 0, steps.iter());
     let mut step = left.next();
     let empty = || tempfile::tempfile().expect("a file");
-    let running = Running { child, said: args.join(" "), out: empty(), err: empty() };
+    let running = Running { child, said: args.join(" "), out: empty(), err: empty(), heard: None };
     while let Ok(more) = hear.recv_timeout(LIMIT) {
         said.extend(more);
         while let Some((question, answer)) = step {

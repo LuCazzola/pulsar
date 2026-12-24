@@ -6,9 +6,9 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 | Command | Cases |
 |---|---|
-| `setup` | #15 |
-| `install` | #15 |
-| `update` | #15 |
+| `setup` | `setup::a_fresh_repository_reaches_all_gates_with_one_yes`, `setup::without_a_yes_nothing_changes`, `setup::a_plan_that_no_longer_holds_is_refused`, `setup::a_setup_that_was_killed_goes_on`, `setup::a_link_in_the_repository_leads_no_write_out`, `setup::a_hostile_repository_starts_nothing_during_the_plan` |
+| `install` | `setup::install_moves_to_a_new_version_in_one_step` |
+| `update` | `setup::update_brings_the_plugin_and_then_the_program` |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
 | `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_constellation_that_runs_is_not_started_twice`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it` |
 | `restless` | `passes::a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle`, `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
@@ -16,18 +16,18 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
-| `verify` | #15 |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
-| `available` | #15 |
-| `app` | #15 |
+| `available` | `setup::available_names_the_agents_and_the_timers` |
+| `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept` |
 | `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
 | `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
-| `team` | #15 |
+| `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes` |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
-| `doctor` | #15 |
+| `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
 | `accept` | `stops::accept_takes_a_yes_at_a_terminal_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
@@ -52,10 +52,10 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `unblock` | `desk::an_issue_is_released_on_a_trusted_word_only` |
 | `record` | `desk::a_record_calls_nobody_and_is_a_sessions` |
 | `milestone` | `page::a_milestone_is_written_from_a_whole_file_only`, `page::a_talk_goes_from_the_wish_to_the_milestone` |
-| `places` | #15 |
-| `job` | #15 |
-| `job-look` | #15 |
-| `place` | #15 |
+| `places` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked` |
+| `job` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place` |
+| `job-look` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice` |
+| `place` | `jobs::a_place_is_the_persons_alone`, `jobs::a_place_takes_no_job_before_its_box_held`, `jobs::a_cluster_gets_fixed_options_and_starts_the_pinned_image_alone` |
 | `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
 | `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
 
@@ -67,7 +67,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | The two roles of research | `desk::a_question_is_answered_after_its_plan_and_one_challenge`, `desk::a_role_that_writes_no_code_pushes_nothing` |
 | The runner | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, and each case in `attacks/desk.rs` and `attacks/locks.rs` |
 | A fresh clone for each run | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` |
-| The Bash sandbox | #15 checks the settings that `verify` hands over. The sandbox itself is the coding agent's, and no case starts the real one |
+| The Bash sandbox | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted` shows that `verify` hands over the settings of a run. The sandbox itself is the coding agent's, and no case starts the real one |
 | The setup sandbox | `runs::the_setup_command_runs_in_a_box`, only where this computer makes a box |
 | No settings from the repository | `stops::a_hostile_repository_starts_nothing`, `stops::a_link_in_place_of_the_settings_starts_nothing` |
 | Your own team | `stops::a_merge_changes_no_team_on_this_computer` |
@@ -81,13 +81,13 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 | Lock | Cases |
 |---|---|
-| Your files alone | #15 |
-| No way in for a session | #15 |
-| One fixed program | #15 |
-| Fixed options of `ssh` | #15 |
-| The box | #15 |
-| The test | #15 |
-| What comes back | #15 |
-| Names | #15 |
+| Your files alone | `jobs::a_place_is_the_persons_alone` |
+| No way in for a session | `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place`, `jobs::a_place_is_the_persons_alone` |
+| One fixed program | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice` |
+| Fixed options of `ssh` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked` |
+| The box | `jobs::a_hostile_job_gets_nothing_in_a_box_of_bwrap`, `jobs::a_hostile_job_gets_nothing_in_a_box_of_docker`, with real boxes. `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_cluster_gets_fixed_options_and_starts_the_pinned_image_alone` look at the command line of Podman and of Apptainer |
+| The test | `jobs::a_place_takes_no_job_before_its_box_held`, `jobs::a_cluster_gets_fixed_options_and_starts_the_pinned_image_alone` |
+| What comes back | `jobs::an_archive_of_an_enemy_writes_nothing_outside`, `jobs::a_hostile_job_gets_nothing_in_a_box_of_bwrap` |
+| Names | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place`, `jobs::the_issue_of_a_job_gets_its_end_and_no_private_word` |
 | Your own words | `page::only_the_persons_own_words_stop_a_job` |
-| Time | #15 |
+| Time | `jobs::a_place_ends_a_job_at_its_time`. The end by the runner, 5 minutes later, has no case: it would wait for them |

@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::kept::Kept;
 use crate::page::Hosted;
 
 /// The login of the owner, whose own `gh` this computer has.
@@ -49,6 +50,7 @@ struct State {
     /// Commit to the statuses that were posted on it, the newest first.
     statuses: HashMap<String, Vec<Value>>,
     made: usize,
+    kept: Option<Kept>,
     /// The state repository of the control page.
     page: Hosted,
 }
@@ -113,6 +115,16 @@ impl GitHub {
     /// list is one page long. What a token may not write stays refused.
     pub fn answer(&self, call: &str, status: u16, body: Value) {
         self.state().answers.insert(call.to_string(), (status, body));
+    }
+
+    /// From now on the repository keeps what is written to it: its lists, its policies, the protection of its branches.
+    pub fn keep(&self) {
+        self.state().kept = Some(Kept::default());
+    }
+
+    /// Look at what the repository keeps, or change it.
+    pub fn kept<T>(&self, look: impl FnOnce(&mut Kept) -> T) -> T {
+        look(self.state().kept.as_mut().expect("GitHub::keep comes first"))
     }
 
     /// Every request so far.
@@ -240,7 +252,10 @@ impl State {
             "app" if !path.starts_with("/app") && !path.ends_with("/installation") => {
                 return refused(401, "A JSON web token opens this app only");
             }
-            "nobody" if write || rest.is_some() => return refused(401, "Requires authentication"),
+            // The code of a new app is its own proof, as at GitHub: only a case that wants one answers it.
+            "nobody" if (write && !path.starts_with("/app-manifests/")) || rest.is_some() => {
+                return refused(401, "Requires authentication");
+            }
             "session" | "runner" if path == "/user" => return refused(403, "Resource not accessible by integration"),
             "session" | "runner" if write => {
                 let may = &self.tokens[&request.token];
@@ -255,6 +270,10 @@ impl State {
         let whole = format!("{method} {path}?{}", request.query);
         if let Some((status, answer)) = self.answers.get(&whole).or_else(|| self.answers.get(&format!("{method} {path}"))) {
             return (*status, one_page(answer, page, value_in(&request.query, "state")));
+        }
+        let kept = self.kept.as_mut().zip(rest).and_then(|(kept, rest)| kept.reply(request, rest));
+        if let Some((status, answer)) = kept {
+            return (status, one_page(&answer, page, value_in(&request.query, "state")));
         }
         match (method, path) {
             ("GET", "/user") => (200, owner()),

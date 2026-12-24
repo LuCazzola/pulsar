@@ -7,6 +7,10 @@ use contract::github::{OWNER, REPOSITORY};
 use serde_json::{Map, Value};
 
 pub fn main(world: &Path, args: &[String]) -> i32 {
+    if args.starts_with(&["auth".into(), "status".into()]) {
+        println!("  - Token scopes: 'repo', 'workflow'");
+        return 0;
+    }
     match ask(world, args) {
         Ok(()) => 0,
         Err(why) => {
@@ -18,9 +22,9 @@ pub fn main(world: &Path, args: &[String]) -> i32 {
 
 fn ask(world: &Path, args: &[String]) -> Result<(), String> {
     let (mut method, mut path, mut body, mut fields, mut heads) = (None, None, Vec::new(), Map::new(), false);
-    let mut words = args.iter();
+    let (mut words, mut silent, mut wanted) = (args.iter(), false, None);
     if words.next().is_none_or(|first| first != "api") {
-        return Err("the stand-in knows `gh api` only".into());
+        return Err("the stand-in knows `gh api` and `gh auth status` only".into());
     }
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or(format!("{word} needs a value"));
@@ -28,6 +32,8 @@ fn ask(world: &Path, args: &[String]) -> Result<(), String> {
             "-X" | "--method" => method = Some(value()?.clone()),
             "-H" | "--header" => drop(value()?),
             "-i" | "--include" => heads = true,
+            "--silent" => silent = true,
+            "--jq" => wanted = Some(value()?.replace('.', "/")), // the way to one text, such as `.owner.type`
             "-f" | "-F" | "--field" | "--raw-field" => {
                 let (name, text) = value()?.split_once('=').ok_or("a field is <name>=<value>")?;
                 fields.insert(name.to_string(), Value::from(text));
@@ -53,11 +59,15 @@ fn ask(world: &Path, args: &[String]) -> Result<(), String> {
     if heads {
         println!("{}\n", head.replace("HTTP/1.1", "HTTP/2.0"));
     }
-    println!("{answer}");
+    let said: Value = serde_json::from_str(&answer).unwrap_or_default();
+    match wanted.filter(|_| status < 400) {
+        Some(at) => println!("{}", said.pointer(&at).and_then(Value::as_str).unwrap_or("")),
+        None if !silent => println!("{answer}"),
+        None => {}
+    }
     if status < 400 {
         return Ok(());
     }
-    let said: Value = serde_json::from_str(&answer).unwrap_or_default();
     Err(format!("{} (HTTP {status})", said["message"].as_str().unwrap_or("")))
 }
 

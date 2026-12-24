@@ -148,8 +148,9 @@ fn settings_that_somebody_else_merged_start_nothing() {
 fn accept_takes_a_yes_at_a_terminal_only() {
     let mut world = squad(CONFIG);
     world.merge(BOB, &[(SETTINGS, &one_more_host())]);
-    let script = world.pulsar(&["accept"]);
-    assert_ne!(script.code, Some(0), "with nobody at a terminal: {script:?}");
+    for script in [world.pulsar(&["accept"]), world.piped(&["accept"], "y\n")] {
+        assert_ne!(script.code, Some(0), "with nobody at a terminal: {script:?}");
+    }
     let no = world.at_terminal(&["accept"], "n\n");
     assert!(no.code != Some(0) && no.out.contains("example.org"), "the person sees what changed, and says no: {no:?}");
     world.set("PULSAR_CAN", "code");
