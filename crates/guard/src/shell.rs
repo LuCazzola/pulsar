@@ -44,31 +44,66 @@ fn quoted_end(text: &[u8], at: usize, depth: usize) -> Result<usize, Unsure> {
             None => return Err(Unsure),
             Some(c) if *c == mark => return Ok(at + 1),
             Some(b'\\') if mark != b'\'' => at += 2,
-            Some(b'$') if mark == b'"' && text.get(at + 1) == Some(&b'(') => at = paren_end(text, at + 1, depth + 1)?,
+            Some(b'`') if mark == b'"' => at = quoted_end(text, at, depth + 1)?,
+            Some(b'$') if mark == b'"' => {
+                at = match text.get(at + 1) {
+                    Some(b'(') => paren_end(text, at + 1, depth + 1)?,
+                    Some(b'{') => brace_end(text, at + 1, true, depth + 1)?,
+                    Some(b'[') => return Err(Unsure), // the old form of arithmetic
+                    _ => at + 1,
+                }
+            }
             Some(_) => at += 1,
         }
     }
 }
 
-/// The index after the `)` that closes the `(` at `at`.
+/// The index after the `}` that closes the `{` at `at`, in `${...}`. A `#` in it begins no comment, and `<<` no here-document.
+fn brace_end(text: &[u8], at: usize, in_quotes: bool, depth: usize) -> Result<usize, Unsure> {
+    let named = text.get(at + 1).is_some_and(|c| c.is_ascii_alphanumeric() || b"_#!@*?$-".contains(c));
+    if depth > DEEPEST || !named {
+        return Err(Unsure); // `${ command; }` runs the command
+    }
+    let mut at = at + 1;
+    loop {
+        at = match (text.get(at), text.get(at + 1)) {
+            (None, _) => return Err(Unsure),
+            (Some(b'}'), _) => return Ok(at + 1),
+            (Some(b'\\'), _) => at + 2,
+            // In double quotes it is a quote after some operators only, and `$'...'` has its own escapes.
+            (Some(b'\''), _) if in_quotes || text[at - 1] == b'$' => return Err(Unsure),
+            (Some(b'\'' | b'"' | b'`'), _) => quoted_end(text, at, depth + 1)?,
+            (Some(b'$'), Some(b'(')) => paren_end(text, at + 1, depth + 1)?,
+            (Some(b'$'), Some(b'{')) => brace_end(text, at + 1, in_quotes, depth + 1)?,
+            (Some(b'$'), Some(b'[')) => return Err(Unsure),
+            _ => at + 1,
+        }
+    }
+}
+
+/// The index after the `)` that closes the `(` at `at`. An end that is too late does no harm, because the text between is read
+/// as commands. One that is too early does.
 fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> {
     let (mut open, mut waiting) = (0_usize, Vec::new());
     while let Some(c) = text.get(at) {
+        let starts = at == 0 || b" \t\n;&|()".contains(&text[at - 1]);
         match c {
             b'\\' => at += 2,
             b'\'' | b'"' | b'`' => at = quoted_end(text, at, depth + 1)?,
+            b'$' if text.get(at + 1) == Some(&b'{') => at = brace_end(text, at + 1, false, depth + 1)?,
+            b'#' if starts => at += line_long(&text[at..]),
+            // The `)` after a pattern closes nothing.
+            b'c' if starts && text[at..].starts_with(b"case") && text[at..].windows(4).any(|word| word == b"esac") => return Err(Unsure),
             b'<' if text[at..].starts_with(b"<<<") => at += 3,
-            b'<' if text[at..].starts_with(b"<<") => match heredoc(text, at) {
-                Some((name, tabs, end)) => {
-                    waiting.push((name, tabs));
-                    at = end;
-                }
-                None => at += 2,
-            },
+            b'<' if text[at..].starts_with(b"<<") => {
+                let (name, tabs, plain, end) = heredoc(text, at).ok_or(Unsure)?;
+                waiting.push((name, tabs, plain));
+                at = end;
+            }
             b'\n' => {
                 at += 1;
-                for (name, tabs) in waiting.drain(..) {
-                    at = body(text, at, name, tabs).1;
+                for (name, tabs, plain) in waiting.drain(..) {
+                    at = body(text, at, name, tabs, plain).ok_or(Unsure)?.1;
                 }
             }
             b'(' => {
@@ -88,8 +123,14 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
     Err(Unsure)
 }
 
-/// The name of the here-document that `<<` at `at` begins, whether its lines lose their tabs, and the index after the name.
-fn heredoc(text: &[u8], at: usize) -> Option<(&[u8], bool, usize)> {
+/// How long the first line is, without its end.
+fn line_long(text: &[u8]) -> usize {
+    text.iter().position(|c| *c == b'\n').unwrap_or(text.len())
+}
+
+/// The name of the here-document that `<<` at `at` begins, whether its lines lose their tabs, whether nothing in it runs, and
+/// the index after the name.
+fn heredoc(text: &[u8], at: usize) -> Option<(&[u8], bool, bool, usize)> {
     let mut at = at + 2;
     let tabs = text.get(at) == Some(&b'-');
     at += usize::from(tabs);
@@ -101,21 +142,37 @@ fn heredoc(text: &[u8], at: usize) -> Option<(&[u8], bool, usize)> {
     let long = text[at..].iter().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-') || !c.is_ascii()).count();
     let end = at + long;
     let closed = mark.is_none() || text.get(end).copied() == mark;
-    (long > 0 && closed).then(|| (&text[at..end], tabs, end + usize::from(mark.is_some())))
+    let after = end + usize::from(mark.is_some());
+    let whole = text.get(after).is_none_or(|c| b" \t\n;&|()<>".contains(c));
+    (long > 0 && closed && whole).then(|| (&text[at..end], tabs, mark.is_some(), after))
 }
 
-/// The end of the text of a here-document that starts at `at`, and the index after its last line.
-fn body(text: &[u8], at: usize, name: &[u8], tabs: bool) -> (usize, usize) {
-    let mut line = at.min(text.len());
+/// The end of the text of a here-document that starts at `at`, and the index after its last line. None when it has no last line.
+/// Where the text is not `plain`, a line that ends with a backslash goes on in the next one.
+fn body(text: &[u8], at: usize, name: &[u8], tabs: bool, plain: bool) -> Option<(usize, usize)> {
+    let (mut first, mut line, mut whole) = (at, at, Vec::<u8>::new());
     while line < text.len() {
-        let end = text[line..].iter().position(|c| *c == b'\n').map_or(text.len(), |long| line + long);
-        let start = line + if tabs { text[line..end].iter().take_while(|c| **c == b'\t').count() } else { 0 };
-        if &text[start..end] == name {
-            return (line.saturating_sub(1).max(at), (end + 1).min(text.len()));
-        }
+        let end = line + line_long(&text[line..]);
+        whole.extend(&text[line..end]);
         line = end + 1;
+        if !plain && end < text.len() && whole.iter().rev().take_while(|c| **c == b'\\').count() % 2 == 1 {
+            whole.pop();
+            continue;
+        }
+        let start = if tabs { whole.iter().take_while(|c| **c == b'\t').count() } else { 0 };
+        if &whole[start..] == name {
+            return Some((first.saturating_sub(1).max(at), line.min(text.len())));
+        }
+        whole.clear();
+        first = line;
     }
-    (text.len(), text.len())
+    None
+}
+
+/// What stands in the `$(` at `at`, up to the index after its `)`. Arithmetic, `$((...))`, keeps its two brackets.
+fn substituted(text: &str, at: usize, end: usize) -> &str {
+    let inside = &text[at + 2..end - 1];
+    if inside.trim_start_matches("\\\n").starts_with('(') { &text[at + 1..end] } else { inside }
 }
 
 /// The commands in `$(...)` and backquotes of a text that the shell expands.
@@ -126,12 +183,17 @@ fn commands_in(text: &str, found: &mut Vec<String>) -> Result<(), Unsure> {
             b'\\' => at + 2,
             b'$' if bytes.get(at + 1) == Some(&b'(') => {
                 let end = paren_end(bytes, at + 1, 0)?;
-                found.push(text[at + 2..end - 1].into());
+                found.push(substituted(text, at, end).into());
                 end
             }
+            b'$' if bytes.get(at + 1) == Some(&b'{') && bytes.get(at + 2).is_some_and(|c| b" \t\n|(".contains(c)) => return Err(Unsure),
             b'`' => {
                 let end = quoted_end(bytes, at, 0)?;
-                found.push(text[at + 1..end - 1].into());
+                let inside = &text[at + 1..end - 1];
+                if inside.contains("\\\"") {
+                    return Err(Unsure); // in double quotes it is a quote, and in a here-document it is not
+                }
+                found.push(unescaped(inside, &['\\', '$', '`']));
                 end
             }
             _ => at + 1,
@@ -140,20 +202,23 @@ fn commands_in(text: &str, found: &mut Vec<String>) -> Result<(), Unsure> {
     Ok(())
 }
 
-/// A text in double quotes as the program gets it.
-fn unescaped(text: &str) -> String {
-    let (mut out, mut signs) = (String::new(), text.chars().peekable());
-    while let Some(c) = signs.next() {
-        match signs.peek().copied().filter(|_| c == '\\') {
-            Some('\n') => drop(signs.next()),
-            Some(next @ ('"' | '\\' | '$' | '`')) => {
-                signs.next();
-                out.push(next);
-            }
-            _ => out.push(c),
+/// A text without the backslash in front of each of these signs.
+fn unescaped(text: &str, signs: &[char]) -> String {
+    let (mut out, mut rest) = (String::new(), text.chars().peekable());
+    while let Some(c) = rest.next() {
+        match rest.next_if(|next| c == '\\' && signs.contains(next)) {
+            Some('\n') => {} // the line goes on
+            Some(next) => out.push(next),
+            None => out.push(c),
         }
     }
     out
+}
+
+/// What `${name:-value}` can put in its place, as a command: without the name and the operator.
+fn value_in(inside: &str) -> &str {
+    let value = inside.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "_#!@*?$-".contains(c));
+    value.trim_start_matches(|c: char| c.is_whitespace() || ":-+=?#%/^,".contains(c))
 }
 
 /// A here-document whose text comes after this line.
@@ -176,6 +241,13 @@ struct Reader {
     /// The redirection that takes the next word.
     want: &'static str,
     waiting: Vec<Waiting>,
+    /// How many `[` and `(` are open.
+    brackets: usize,
+    parens: usize,
+    /// Arithmetic or a pattern can have begun, and has ended when fewer `(` than this are open.
+    pattern: Option<usize>,
+    /// After `=~`, up to `]]`.
+    regex: bool,
 }
 
 const REDIRECTIONS: [&str; 10] = ["<<<", "<<-", "<<", ">>", ">|", ">&", "<&", "<>", "<", ">"];
@@ -189,7 +261,10 @@ impl Reader {
         let Some(word) = self.word.take() else { return };
         let quoted = std::mem::take(&mut self.quoted);
         match std::mem::take(&mut self.want) {
-            "" => self.now.words.push(word),
+            "" => {
+                self.regex = word == "=~" || self.regex && word != "]]";
+                self.now.words.push(word);
+            }
             "<<<" => self.now.input.push(word),
             want @ ("<<" | "<<-") => {
                 self.waiting.push(Waiting { part: self.parts.len(), name: word, tabs: want == "<<-", plain: quoted });
@@ -198,6 +273,28 @@ impl Reader {
             ">&" if word == "-" || word.bytes().all(|c| c.is_ascii_digit()) => {} // to another output, and to no file
             _ => self.now.writes.push(word),
         }
+    }
+
+    /// Whether the shell can be in arithmetic, `a[...]`, a pattern or a regular expression. There `<<` begins no here-document and
+    /// `#` no comment, and what is taken for one hides the commands after it.
+    fn is_doubtful(&self) -> bool {
+        self.brackets > 0 || self.pattern.is_some() || self.regex
+    }
+
+    /// A `(` after the text `before`.
+    fn open(&mut self, before: &str) {
+        let before = before.trim_end_matches("\\\n");
+        if before.ends_with('(') {
+            self.pattern.get_or_insert(self.parens); // `((`
+        } else if before.ends_with(['?', '*', '+', '@', '!']) {
+            self.pattern.get_or_insert(self.parens + 1); // `@(a|b)`
+        }
+        self.parens += 1;
+    }
+
+    fn close(&mut self) {
+        self.parens = self.parens.saturating_sub(1);
+        self.pattern = self.pattern.filter(|least| self.parens >= *least);
     }
 
     fn end_part(&mut self, piped: bool) {
@@ -217,6 +314,9 @@ impl Reader {
 
 /// The simple commands of a text.
 pub fn read(text: &str) -> Result<Script, Unsure> {
+    if text.contains("$\\\n") || text.contains("<\\\n") {
+        return Err(Unsure); // a sign of two characters, over two lines
+    }
     let bytes = text.as_bytes();
     let (mut to, mut inner, mut at) = (Reader::default(), Vec::new(), 0);
     while let Some(c) = bytes.get(at) {
@@ -230,11 +330,15 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 }
                 at += 1 + sign.map_or(0, char::len_utf8);
             }
+            b'\'' if to.pattern.is_some() => return Err(Unsure), // in arithmetic it is not always a quote
             b'\'' => {
                 let end = quoted_end(bytes, at, 0)?;
                 let inside = &text[at + 1..end - 1];
                 if to.word.as_ref().is_some_and(|word| word.ends_with('$')) && inside.contains('\\') {
                     return Err(Unsure); // $'...' can spell any text
+                }
+                if to.brackets > 0 && (inside.contains("$(") || inside.contains('`')) {
+                    return Err(Unsure); // the shell runs it in the index of an array, also from these quotes
                 }
                 to.add(inside);
                 to.quoted = true;
@@ -244,38 +348,53 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 let end = quoted_end(bytes, at, 0)?;
                 let inside = &text[at + 1..end - 1];
                 commands_in(inside, &mut inner)?;
-                to.add(&unescaped(inside));
+                to.add(&unescaped(inside, &['\n', '"', '\\', '$', '`']));
                 to.quoted = true;
                 at = end;
             }
             b'$' if next == Some(&b'(') => {
                 let end = paren_end(bytes, at + 1, 0)?;
-                inner.push(text[at + 2..end - 1].into());
+                inner.push(substituted(text, at, end).into());
                 to.add("$()");
+                at = end;
+            }
+            b'$' if next == Some(&b'[') => return Err(Unsure), // the old form of arithmetic
+            b'$' if next == Some(&b'{') => {
+                let end = brace_end(bytes, at + 1, false, 0)?;
+                let inside = &text[at + 2..end - 1];
+                commands_in(inside, &mut inner)?;
+                if inside.contains(char::is_whitespace) {
+                    inner.push(value_in(inside).into()); // the shell splits it into words, and they can be a command
+                }
+                to.add(&text[at..end].replace(['\'', '"', '\\'], ""));
                 at = end;
             }
             b'`' => {
                 let end = quoted_end(bytes, at, 0)?;
-                inner.push(text[at + 1..end - 1].into());
+                inner.push(unescaped(&text[at + 1..end - 1], &['\\', '$', '`']));
                 to.add("$()");
                 at = end;
             }
             b'<' | b'>' if next == Some(&b'(') => return Err(Unsure), // one command reads the output of another as a file
             b'<' | b'>' => {
-                if to.word.as_ref().is_some_and(|word| !word.is_empty() && word.bytes().all(|c| c.is_ascii_digit())) {
+                if !to.quoted && to.word.as_ref().is_some_and(|word| !word.is_empty() && word.bytes().all(|c| c.is_ascii_digit())) {
                     to.word = None; // the number of an output
                 }
                 to.end_word();
                 let want = REDIRECTIONS.into_iter().find(|one| text[at..].starts_with(one)).ok_or(Unsure)?;
+                if ["<<", "<<-"].contains(&want) && to.is_doubtful() {
+                    return Err(Unsure);
+                }
                 to.want = want;
                 at += want.len();
             }
-            b'#' if to.word.is_none() => at += bytes[at..].iter().position(|c| *c == b'\n').unwrap_or(bytes.len() - at),
+            b'#' if to.word.is_none() && to.is_doubtful() => return Err(Unsure),
+            b'#' if to.word.is_none() => at += line_long(&bytes[at..]),
             b'\n' => {
                 to.end_part(false);
                 at += 1;
                 for one in std::mem::take(&mut to.waiting) {
-                    let (end, after) = body(bytes, at, one.name.as_bytes(), one.tabs);
+                    let (end, after) = body(bytes, at, one.name.as_bytes(), one.tabs, one.plain).ok_or(Unsure)?;
                     let inside = &text[at.min(end)..end];
                     if !one.plain {
                         commands_in(inside, &mut inner)?;
@@ -298,6 +417,11 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
             }
             b';' | b'&' | b'(' | b')' => {
                 to.end_part(false);
+                match c {
+                    b'(' => to.open(&text[..at]),
+                    b')' => to.close(),
+                    _ => {}
+                }
                 at += 1;
             }
             b' ' | b'\t' => {
@@ -305,6 +429,11 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 at += 1;
             }
             _ => {
+                match c {
+                    b'[' => to.brackets += 1,
+                    b']' => to.brackets = to.brackets.saturating_sub(1),
+                    _ => {}
+                }
                 let long = text[at..].chars().next().map_or(1, char::len_utf8);
                 to.add(&text[at..at + long]);
                 at += long;
@@ -312,6 +441,9 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
         }
     }
     to.end_part(false);
+    if !to.waiting.is_empty() {
+        return Err(Unsure); // a here-document with no text
+    }
     let Reader { parts, lines, .. } = to;
     Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner })
 }
@@ -358,17 +490,24 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) {
     }
 }
 
-/// A text that cannot be read, split plainly rather than passed unread.
+/// A text without what the shell takes away before it runs a word: `g'h'` is `gh`, and `${x:-gh}` can be.
+pub fn joined(text: &str) -> String {
+    let text = text.replace("\\\n", "").replace(['\'', '"', '\\'], "");
+    pattern!(r"\$\{\w+[^\w\s]+|[`}]").replace_all(&text, " ").into()
+}
+
+/// A text that cannot be read, split plainly rather than passed unread: once with a space for each quote, and once [`joined`].
 fn split(text: &str, out: &mut Vec<Part>) {
-    let (text, mut part) = (text.replace(['\'', '"', '`'], " "), Part::default());
-    for word in pattern!(r"[;&|()\n]+|[^\s;&|()]+").find_iter(&text).map(|found| found.as_str()) {
-        if word.starts_with([';', '&', '|', '(', ')', '\n']) {
-            out.extend(Some(std::mem::take(&mut part)).filter(|part| !part.words.is_empty()));
-        } else {
-            part.words.push(word.into());
+    let mut found: Vec<Vec<String>> = Vec::new();
+    for text in [text.replace(['\'', '"', '`'], " "), joined(text)] {
+        for line in text.split([';', '&', '|', '(', ')', '\n']) {
+            let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+            if !words.is_empty() && !found.contains(&words) {
+                found.push(words);
+            }
         }
     }
-    out.extend(Some(part).filter(|part| !part.words.is_empty()));
+    out.extend(found.into_iter().map(|words| Part { words, ..Part::default() }));
 }
 
 #[cfg(test)]
@@ -399,7 +538,12 @@ mod tests {
         assert_eq!((&parts[0].input[..], &parts[0].writes[..]), (&[" A\nx $(y)".into(), "\tz $(w)".into()][..], &["f".into()][..]));
         assert_eq!((&parts[1].words[..], &script.inner[..]), (&["ls".into()][..], &["y".into()][..]));
         assert_eq!(words("cat <<A\nA\nls"), [["cat"], ["ls"]], "one with no line");
-        assert_eq!(words("cat <<A\nls"), [["cat"]], "one with no end");
+        assert_eq!(words("cat <<A\na\\\nA\nA\nls"), [["cat"], ["ls"]], "a line that goes on is one with the next");
+        assert_eq!(words("cat <<A\nA\\\n\nls"), [["cat"], ["ls"]], "also the last one");
+        assert_eq!(words("cat <<'A'\na\\\nA\nls"), [["cat"], ["ls"]], "but not where nothing runs");
+        for text in ["cat <<A\nls", "cat <<A", "x \"$(cat <<A\nls)\""] {
+            assert!(read(text).is_err(), "one with no end: {text}");
+        }
     }
 
     #[test]
@@ -412,10 +556,56 @@ mod tests {
     }
 
     #[test]
+    fn a_text_in_braces_stays_one_word_and_ends_at_its_brace() {
+        assert_eq!(words("a ${x:-b #c}d; e"), [vec!["a", "${x:-b #c}d"], vec!["e"]]);
+        assert_eq!(words(r#"a "${x:-"b #c"}" ${#x[@]} ${x%'}'} ${x:-${y#\}}}; e"#).len(), 2);
+        assert_eq!(read("${x:-$(y)} \"${x:-`z`}\"").expect("it can be read").inner, ["y", "z"]);
+        assert_eq!(read("${x:- gh a}").expect("it can be read").inner, ["gh a"], "the shell runs it when x is empty");
+        for text in ["${ gh a; }", "\"${ gh a; }\"", "${x:-a", "\"${x:-'a'}\"", "${x:-$'\\''}"] {
+            assert!(read(text).is_err(), "{text}");
+        }
+    }
+
+    /// The shell runs the command after each of them, and a wrong reading would hide it.
+    #[test]
+    fn nothing_hides_the_command_after_it() {
+        for text in [
+            "(( n = 1 << 2 ))\n",
+            "((n=1<<E))\n",
+            "echo $((1<<2))\n",
+            "echo $(( 1 << E\n )); ",
+            "echo $[1<<2]\n",
+            "a[1<<2]=3\n",
+            "a=([1<<2]=3)\n",
+            "a[1 #b]=3; ",
+            "for (( i=1; i<9; i<<=1 )); do ls; done\n",
+            "echo ${x:-a #b}; ",
+            "echo ${x:- # }; ",
+            "echo \"${x:-\"a #b\"}\"; ",
+            "echo \"`echo \"a #b\"`\"; ",
+            "echo \"$(ls # )\necho \"z #\")\"; ",
+            "echo \"$(case x in x) echo \"z #\";; esac)\"; ",
+            "[[ a == @(b #c) ]]; ",
+            "[[ a =~ (b #c) ]]; ",
+            "[[ a =~ b|(c #d) ]]; ",
+            "cat <<E\nE\\\n\n",
+            "cat <\\\n<E\n'\nE\n",
+            "echo $\\\n{x:-a #b}; ",
+        ] {
+            for (command, after) in [("gh a", ""), ("g'h' a", ""), ("\\gh a", "\nE\n"), ("$(gh a)", "\n2\n#')\"")] {
+                let text = format!("{text}{command}{after}");
+                assert!(commands(&text).iter().any(|part| part.words.starts_with(&["gh".into(), "a".into()])), "{text}");
+            }
+        }
+        let quoted = commands("cat \\1<<2\n$(gh a)\n2\n");
+        assert!(quoted.iter().any(|part| part.words == ["gh", "a"]), "the text of this one is expanded");
+    }
+
+    #[test]
     fn no_text_brings_the_reader_down() {
         let signs = [
             "'", "\"", "`", "$(", ")", "(", "\\", "\n", "<<", "<<-", "<<<", "A", "é", " ", ";", "|", "&", ">", "<", "#", "$", "\t",
-            "sh -c ",
+            "sh -c ", "${x", "}", "((", "))", "[", "]", "@(", " =~ ", "\\\n",
         ];
         let mut state = 7_u32;
         for _ in 0..30_000 {
@@ -433,6 +623,9 @@ mod tests {
         for text in [
             "x=$(gh a)",
             "echo `gh a`",
+            "echo `echo \\`gh a\\``",
+            "echo $(( 1 + $(gh a) ))",
+            "a['$(gh a)']=1",
             "sh -c 'gh a'",
             "echo \"$(gh a)\"",
             "eval 'gh a'",

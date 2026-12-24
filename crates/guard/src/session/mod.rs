@@ -564,3 +564,65 @@ impl Session<'_> {
         Ok(std::fs::read_to_string(path.path()).unwrap_or_default())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::role;
+
+    struct Silent;
+
+    impl GitHub for Silent {
+        fn get(&self, _: &str) -> Result<Value, String> {
+            Err("no answer".into())
+        }
+
+        fn about(&self, _: &str, _: &[&str]) -> Result<Value, String> {
+            Err("no answer".into())
+        }
+    }
+
+    /// The shell runs what follows each of them. They look as if a here-document or a comment began.
+    const FRONTS: [&str; 9] = [
+        "",
+        "(( n = 1 << 2 ))\n",
+        "for (( i=1; i<9; i<<=1 )); do ls; done\n",
+        "a[1<<2]=3\n",
+        "(( n <<= 2 ))\n",
+        "echo $[1<<2]\n",
+        "echo ${x:-a #b}; ",
+        "echo ${x:- # }; ",
+        "echo \"${x:-\"a #b\"}\"; ",
+    ];
+
+    #[test]
+    fn a_command_behind_arithmetic_or_braces_is_checked() {
+        let made = tempfile::tempdir().expect("a folder");
+        let work = made.path().join("work");
+        std::fs::create_dir(&work).expect("a folder");
+        std::fs::write(made.path().join("session.json"), r#"{"can": "code", "repository": "acme/demo", "protect": []}"#).expect("a note");
+        let places = Places { state: made.path().join("state"), temporary: made.path().join("tmp"), home: made.path().into() };
+        let given = Given { work: &work, places: &places, github: &Silent, efforts: &[] };
+        for front in FRONTS {
+            let asked = |command: &str| {
+                let call = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": format!("{front}{command}")}});
+                crate::claude_code::read(&call.to_string()).expect("a call")
+            };
+            assert_eq!(check(&asked("git status"), &given).err(), None, "{front}git status");
+            assert_eq!(role::check(&asked("git status"), &work, &places), Ok(()), "{front}git status");
+            for command in [
+                "gh pr list",
+                "gh run view 5",
+                "gh api graphql -f query=x",
+                "git fetch origin refs/pull/7/head",
+                "git push origin main",
+                "gh pr merge 3",
+            ] {
+                assert!(check(&asked(command), &given).is_err(), "{front}{command}");
+            }
+            for command in ["git push origin main", "g'it' push origin main", "gh pr merge 3"] {
+                assert!(role::check(&asked(command), &work, &places).is_err(), "{front}{command}");
+            }
+        }
+    }
+}

@@ -30,9 +30,9 @@ const PASSES_ON: [&str; 14] = ["cat", "tee", "head", "tail", "grep", "egrep", "f
 const LEADS: [&str; 15] =
     ["command", "time", "nohup", "exec", "builtin", "setsid", "if", "then", "elif", "else", "while", "until", "do", "!", "{"];
 
-/// What of a command runs. One that cannot be read counts as a whole, with its texts.
+/// What of a command runs. One that cannot be read counts as a whole, with its texts, and in both ways to write a word.
 pub fn running(text: &str) -> Vec<Run> {
-    walk(text, 0).unwrap_or_else(|Unsure| vec![Run::Text(text.into())])
+    walk(text, 0).unwrap_or_else(|Unsure| vec![Run::Text(text.into()), Run::Text(shell::joined(text))])
 }
 
 /// `NAME=value` in front of a command.
