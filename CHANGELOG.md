@@ -18,6 +18,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **Fixed**
 
 - `pulsar doctor` and `pulsar setup` compare the installed runner also by Python's cache files. A changed one was not seen.
+- Pulsar took each pull request of the agents for one that somebody who is not trusted had changed. The reviewer did not see its title and text, and the page refused an answer to it. Pulsar counts only the changes of the title and the text now.
 - After a stop on the page, the Restless switch was blocked until the session ended.
 - `pulsar verify` said FAIL for the two lines of the GitHub login while the repository was paused. It tests them now, also in a pause. A pause still stops each write to GitHub.
 

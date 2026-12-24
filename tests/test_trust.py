@@ -885,7 +885,7 @@ class Reach(Fake):
             self.assertIn("Issue 5", self.show("issues").stdout)
 
         edits = lambda *who, count=None: {"text": me, "edits": {"totalCount": count or len(who), "nodes": [{"editor": one} for one in who]}}  # noqa: E731
-        for hands in (edits(me, mallory, me), edits(me, None), edits(me, count=101)):  # a later change of the owner can be one box
+        for hands in (edits(me, mallory, me), edits(me, None), edits(me, count=101), {"title": me, "titles": 101}):  # a later change of the owner can be one box
             world(**hands)
             self.assertNotIn("the body", self.show("issue", "5").stdout)
         world(**edits(me, app, me))
@@ -894,8 +894,22 @@ class Reach(Fake):
         # A teammate is known by the number of the account: another account with the same login is a stranger.
         policy = {"owner": {"login": OWNER["login"], "id": OWNER["id"], "type": "User"}, "people": ["bob:77"], "app": APP}
         for number, stranger in ((77, ""), (78, "bob"), (None, "bob")):
-            one = {"id": "I_5", "lastEditedAt": "x", "editor": {"login": "bob", "__typename": "User", "databaseId": number}, "timelineItems": {"nodes": []}}
-            self.assertEqual(trust.changed_by(lambda *a: {"data": {"nodes": [one]}}, issue(5, OWNER), policy), (stranger, False))
+            one = {"id": "I_5", "lastEditedAt": "x", "editor": {"login": "bob", "__typename": "User", "databaseId": number}, "userContentEdits": {"totalCount": 0, "nodes": []}, "timelineItems": {"filteredCount": 0, "nodes": []}}
+            said = lambda **more: trust.changed_by(lambda *a: {"data": {"nodes": [{**one, **more}]}}, issue(5, OWNER), policy)  # noqa: E731
+            self.assertEqual(said(), (stranger, False))
+        for part in ("userContentEdits", "timelineItems"):  # an answer without its count hides changes
+            for given in (None, {"nodes": []}, {"totalCount": None, "filteredCount": None, "nodes": []}):
+                one["editor"] = me
+                self.assertEqual(said(**{part: given})[0], "somebody", (part, given))
+
+    def test_a_pull_request_is_a_strangers_after_a_rename_and_not_after_a_commit(self):
+        """GitHub counts commits, comments and labels too when it is asked how many times a pull request was renamed."""
+        app, mallory = {"login": APP.removesuffix("[bot]"), "__typename": "Bot"}, {"login": "mallory", "__typename": "User", "databaseId": 666}
+        policy = {"owner": OWNER, "people": [], "app": APP}
+        ask = lambda path, method, data: github_app.github_call("/" + path, "x", method, data)  # noqa: E731
+        for hands, stranger in (({}, ""), ({"title": app}, ""), ({"title": mallory}, "mallory"), ({"title": app, "titles": 101}, "somebody")):
+            self.serve({"writers": {"P_9": hands}, "x": 1})
+            self.assertEqual(trust.changed_by(ask, pull(9, BOT), policy)[0], stranger, hands)
 
 
 class Box(unittest.TestCase):

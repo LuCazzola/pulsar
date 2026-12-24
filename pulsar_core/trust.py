@@ -138,12 +138,13 @@ def gh_all(checkout, path):
 
 # `Comment` is a comment on an issue, one on a line of a pull request, and a review.
 EDITORS = "query($ids: [ID!]!) {nodes(ids: $ids) {... on Comment {... on Node {id} lastEditedAt editor {login __typename}}}}"
+# `filteredCount`: for a pull request, `totalCount` counts the timeline items of every type.
 WRITERS = ("query($ids: [ID!]!) {nodes(ids: $ids) {... on Issue {id lastEditedAt editor {login __typename ... on User {databaseId}} "
            "userContentEdits(first: 100) {totalCount nodes {editor {login __typename ... on User {databaseId}}}} "
-           "timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT]) {totalCount nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}} "
+           "timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT]) {filteredCount nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}} "
            "... on PullRequest {id lastEditedAt editor {login __typename ... on User {databaseId}} "
            "userContentEdits(first: 100) {totalCount nodes {editor {login __typename ... on User {databaseId}}}} "
-           "timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT]) {totalCount nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}}}}")
+           "timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT]) {filteredCount nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}}}}")
 
 
 def account_of(user):
@@ -168,8 +169,8 @@ def writers_of(ask, issues):
             hands += [(e.get("editor"), False) for e in edits.get("nodes") or [] if e]
             renames = [t.get("actor") for t in titles.get("nodes") or [] if t]
             hands += [(who, who is renames[-1]) for who in renames]
-            if any(part.get("totalCount", 0) > len(part.get("nodes") or []) for part in (edits, titles)):
-                hands.append((None, False))  # more changes than GitHub lists at once: one can be anybody's
+            if any(part.get(count) != len(part.get("nodes") or []) for part, count in ((edits, "totalCount"), (titles, "filteredCount"))):
+                hands.append((None, False))  # more changes than GitHub lists at once, or no count: one can be anybody's
             author = account_of(issue.get("user"))
             found[issue["number"]] = [{"login": h["login"] + ("[bot]" if h.get("__typename") == "Bot" else ""), "type": h.get("__typename", ""), "id": h.get("databaseId"), "last": last}
                                       for h, last in ((h or {"login": "somebody"}, last) for h, last in hands) if account_of(h) != author]
