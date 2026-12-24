@@ -1,0 +1,28 @@
+# All suites, on each pull request and on `main`. An agent's sandbox has no browser and no timers, so the agents run
+# only a part of them; this is the full set, and pulsar's reviewer waits for its result (`[ci] runs_checks`).
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main, agents/pulsar/main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  all:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the tests of an update read earlier versions
+          persist-credentials: false
+      - name: What the tests need
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0  # or bubblewrap makes no box
+          docker pull -q "$(python3 -c 'import re; print(re.search(r"busybox@sha256:\w+", open("tests/test_jobs.py").read())[0])')"
+      - run: git show --check --format= HEAD
+      - run: python3 tests/run.py --jobs 4 --no-skips
