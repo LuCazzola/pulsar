@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use crate::world::write_program;
+use crate::world::{SYSTEM, write_program};
 
 /// The top of the repository that this suite is in.
 pub fn repository() -> &'static Path {
@@ -30,9 +30,16 @@ pub fn python() -> PathBuf {
     repository().join("bin/pulsar")
 }
 
-/// Whether this is a program that a compiler made, and so one that has only the commands of the table.
+/// Whether this is the Rust program, and so one that has only the commands of the table. It says so itself: it alone answers
+/// `--version` with its name. Each other program meets every command of a case, also one that does nothing.
 fn is_partial(program: &Path) -> bool {
-    std::fs::read(program).expect("the program can be read").starts_with(b"\x7fELF")
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        // Nothing of the person around the suite reaches it.
+        let asked = Command::new(program).arg("--version").env_clear().env("PATH", SYSTEM).stdin(Stdio::null()).output();
+        let done = asked.unwrap_or_else(|error| panic!("PULSAR_BIN cannot start: {}: {error}", program.display()));
+        done.status.success() && done.stdout.starts_with(b"pulsar ")
+    })
 }
 
 /// The program that does `command`, such as `session-guard`.
