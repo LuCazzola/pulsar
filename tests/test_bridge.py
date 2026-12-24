@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_trust import BOT, MALLORY, OWNER, R, ROOT, RUNNER, SHA, Installed, comment, git, issue, pull  # noqa: E402
 from pulsar_core import (  # noqa: E402
     common, connectors, constellations, github_app, history, local_settings, login_guard, merging, milestones, offers,
-    passes, pause, preflight, reading, routines, spend, sync, trust, workcopy,
+    passes, pause, preflight, reading, routines, session, spend, sync, trust, workcopy,
 )
 from pulsar_core.bridge import page, statebox  # noqa: E402
 
