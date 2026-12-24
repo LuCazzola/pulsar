@@ -12,8 +12,8 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-from test_desk import URL, Desk  # noqa: E402
-from test_trust import BOT, OWNER, R, RUNNER, comment, git, issue  # noqa: E402
+from helpers import BOT, OWNER, R, RUNNER, comment, git, issue
+from helpers_desk import Desk, URL
 from pulsar_core import locks, pause, remote, repositories  # noqa: E402
 from pulsar_core.bridge import state  # noqa: E402
 from pulsar_core.jobs import person, place, store, there, watcher  # noqa: E402

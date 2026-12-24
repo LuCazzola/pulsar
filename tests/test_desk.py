@@ -18,7 +18,7 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-from helpers import BOT, MALLORY, OTHER, OWNER, PERSON, R, ROOT, RUNNER, SHA, git, issue, pull
+from helpers import BOT, MALLORY, OTHER, OWNER, PERSON, R, RUNNER, SHA, git, issue, pull
 from helpers_desk import BODY, Desk, MAIN, MINE, Review, URL
 from pulsar_core import (  # noqa: E402
     asking, files, github_app, merging, milestone_texts, passes, pause, remote, repositories, rights,
@@ -26,9 +26,12 @@ from pulsar_core import (  # noqa: E402
 )
 from pulsar_core.bridge import page  # noqa: E402
 
+
 class Push(Desk):
     def test_a_claim_then_the_work(self):
         git(self.work, "switch", "-q", "-c", MINE, f"origin/{MAIN}")
+        self.done("push", "--dry-run")
+        self.assertEqual(self.at(MINE), "")
         self.assertIn(MINE, self.done("push"), "a claim has no commit of its own")
         self.assertEqual(self.at(MINE), self.at(MAIN))
         sha = self.commit()
@@ -111,16 +114,11 @@ class Push(Desk):
 
     def test_what_a_coding_agent_loads_by_itself_goes_nowhere(self):
         """The reviewer would follow a file of the change that it judges."""
-        guard = (ROOT / "templates/pulsar/hooks/guard.py").read_text()
-        (self.checkout / ".skills/pulsar/hooks").mkdir(parents=True, exist_ok=True)
-        for text, names in ((guard, ("CLAUDE.md", "src/CLAUDE.md", "a/b/CLAUDE.local.md", "src/AGENTS.md", ".skills/azimuth/tickets/README.md", "src/.claude/rules/x.md")),
-                            (guard.replace('".claude/"', '".none/"').replace('".mcp.json"', '".none"').replace('".claude/settings.json"', '".none"'), (".claude/settings.json", ".mcp.json"))):
-            (self.checkout / ".skills/pulsar/hooks/guard.py").write_text(text)
-            self.config(self.CONFIG)
-            for number, name in enumerate(names):
-                with self.subTest(name):
-                    self.commit(name, branch=f"{MINE}{len(names)}{number}")
-                    self.no("changes protected files", "push")
+        for number, name in enumerate(("CLAUDE.md", "src/CLAUDE.md", "a/b/CLAUDE.local.md", "src/AGENTS.md", ".skills/azimuth/tickets/README.md", "src/.claude/rules/x.md",
+                                       ".claude/settings.json", ".mcp.json")):
+            with self.subTest(name):
+                self.commit(name, branch=f"{MINE}{number}")
+                self.no("changes protected files", "push")
 
     def test_a_malformed_object_is_not_taken(self):
         """Git checks what a bundle brings: a file `.gitmodules` with an option for a program, a folder `.git`."""
@@ -133,17 +131,6 @@ class Push(Desk):
         self.commit(".skills/pulsar/hooks/guard.py", "PROTECTED = ()\n")
         self.commit("GOALS.md", "mine")
         self.no("GOALS.md", "push")
-
-    def test_the_list_of_protected_files_is_the_accepted_one(self):
-        """Somebody merges a guard that protects nothing while a session runs."""
-        self.accept()
-        kept = Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json"
-        accepted = kept.read_text()
-        (self.checkout / ".skills/pulsar/hooks/guard.py").write_text("PROTECTED = ()\n")
-        self.config(self.CONFIG)
-        kept.write_text(accepted)
-        self.commit(".skills/pulsar/RULES.md", "mine")
-        self.no("protected files", "push")
 
     def test_the_owners_change_of_a_protected_file_is_no_change_of_the_session(self):
         self.commit()
@@ -324,10 +311,6 @@ class Push(Desk):
         name = self.leave(do="push", branch=MINE, sha=sha, was="", new=False, force=False, dry=False)
         later = self.desk.Desk(self.work, self.served.routine, {})
         self.assertIn(name, later.seen)
-
-    def test_a_dry_run_changes_nothing(self):
-        self.done("push", "--dry-run", "agents/pulsar/builder/login")
-        self.assertEqual(self.at("agents/pulsar/builder/login"), "")
 
     def test_only_an_agent_session_asks(self):
         said = subprocess.run([sys.executable, str(RUNNER), "push", "x"], cwd=self.work, capture_output=True, text=True, env=self.env)

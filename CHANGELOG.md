@@ -4,28 +4,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## Unreleased: 0.3.19
 
-**Added**
-
-- Long jobs. An agent can start a long command, such as a training run, and end its session. It runs on this computer, on another computer over SSH, or on a Slurm cluster. The runner watches it without tokens, brings the results back, and puts the issue back into the queue. `docs/jobs.md` is the chapter for you.
-- `pulsar place add` connects a place, in your terminal. Nothing changes before you do that. Only your own files name a place, its images, its data and its limits. No repository can.
-- Each job runs in a closed box: `bwrap`, Docker, Podman or Apptainer. It has no network, no home folder and no login. A place takes no job before a test showed what its box holds back. `docs/safety.md` says what a box does not hold.
-- The issue of a public repository gets the state, the time and the job's id only. Agents, issues and the page read a nickname. The names of the computer, the user, the account and the folders are taken out of each text.
-- The page shows the jobs and the places of all your computers, under "Work". Without a place and a job, nothing is new there.
-- "Stop" at a job asks once, then ends it. It needs no agent, and works in a pause.
-- "Ask about it" at a job: an agent reads its log and answers on the page. It can end the job only when your own message asks for that.
-
-**Changed**
-
-- The page has a footer: whose sign-in it is, "Lock" and "Forget this device", then the links. It stands at the bottom of short pages too.
-
-**Fixed**
-
-- `pulsar page` did not start with Python 3.11, because of one line in the sign-in.
-- On a narrow phone, the title "Milestones" broke in the middle of the word.
-
-**Not tried for real:** SSH and Slurm ran against stand-ins. Podman and Apptainer were never run.
-
-### Your team is yours
+Your team is yours: who works on your computer, and with which texts, does not come from a repository any more.
 
 **Do this after the update**
 
@@ -62,7 +41,24 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 - Comparing and accepting the repository's copies of pulsar's texts, and `SHOW.md`: write in `notes/builder.md` what deserves a picture.
 
-## Unreleased: 0.3.18
+## 0.3.18 (2026-12-24)
+
+Long jobs on other computers and in containers, and a runner in parts that a person can read.
+
+**Do this after the update**
+
+1. Run `pulsar install` on each computer. With a control page, its files must be new too.
+2. Do you want long jobs? Read `docs/jobs.md`, then run `pulsar place add`. Without that, no job can start.
+
+**Added**
+
+- Long jobs. An agent can start a long command, such as a training run, and end its session. It runs on this computer, on another computer over SSH, or on a Slurm cluster. The runner watches it without tokens, brings the results back, and puts the issue back into the queue. `docs/jobs.md` is the chapter for you.
+- `pulsar place add` connects a place, in your terminal. Nothing changes before you do that. Only your own files name a place, its images, its data and its limits. No repository can.
+- Each job runs in a closed box: `bwrap`, Docker, Podman or Apptainer. It has no network, no home folder and no login. A place takes no job before a test showed what its box holds back. `docs/safety.md` says what a box does not hold.
+- The issue of a public repository gets the state, the time and the job's id only. Agents, issues and the page read a nickname. The names of the computer, the user, the account and the folders are taken out of each text.
+- The page shows the jobs and the places of all your computers, under "Work". Without a place and a job, nothing is new there.
+- "Stop" at a job asks once, then ends it. It needs no agent, and works in a pause.
+- "Ask about it" at a job: an agent reads its log and answers on the page. It can end the job only when your own message asks for that.
 
 **Changed**
 
@@ -72,8 +68,8 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - The card shows the end that is planned, with "Undo". Until the run has ended, "Undo" or the Restless switch lets it go on to its old end time. When it is too late, the page says so.
 - In a terminal: `pulsar stop <constellation>`, with `--round` or `--undo`. `pulsar status` shows what runs and the planned end.
 - Page and computer can have different versions. An older computer gets only the stop after the session, and its card has no "Undo". An older page shows each planned end as "Stops after this session".
-
 - `pulsar install` starts the new runner once before it uses it. When that one does not start, the old one stays, and the command says why.
+- The page has a footer: whose sign-in it is, "Lock" and "Forget this device", then the links. It stands at the bottom of short pages too.
 
 **Fixed**
 
@@ -81,6 +77,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - Pulsar took each pull request of the agents for one that somebody who is not trusted had changed. The reviewer did not see its title and text, and the page refused an answer to it. Pulsar counts only the changes of the title and the text now.
 - After a stop on the page, the Restless switch was blocked until the session ended.
 - `pulsar verify` said FAIL for the two lines of the GitHub login while the repository was paused. It tests them now, also in a pause. A pause still stops each write to GitHub.
+- `pulsar page` did not start with Python 3.11, because of one line in the sign-in.
+- On a narrow phone, the title "Milestones" broke in the middle of the word.
+
+**Not tried for real:** SSH and Slurm ran against stand-ins. Podman and Apptainer were never run.
 
 ## 0.3.17 (2026-12-24)
 

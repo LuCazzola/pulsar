@@ -7,7 +7,7 @@ import uuid
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-from helpers import BOT, MAIL, PERSON, R, ROOT, RUNNER, Installed, git, issue, pull
+from helpers import BOT, MAIL, PERSON, R, RUNNER, Installed, git, issue, pull
 from pulsar_core import desk, repositories, reviews
 
 MAIN, MINE = "agents/pulsar/main", "agents/pulsar/builder/issue-5"
@@ -15,13 +15,9 @@ URL = "https://github.com/acme/demo.git"
 BODY = f"Fixes #5: the list\n\n{PERSON}\n\nNo effect claimed: a rename."
 
 
-
 class Desk(Installed):
     def setUp(self):
         super().setUp()
-        for name in ("pulsar/hooks", "pulsar"):
-            (self.checkout / ".skills" / name).mkdir(parents=True, exist_ok=True)
-        (self.checkout / ".skills/pulsar/hooks/guard.py").write_text((ROOT / "templates/pulsar/hooks/guard.py").read_text())
         (self.checkout / ".skills/pulsar/RULES.md").write_text("rules\n")
         (self.checkout / "GOALS.md").write_text("goals\n")
         self.config(self.CONFIG + '[protect]\npaths = ["GOALS.md", "deploy/"]\n')
@@ -103,7 +99,6 @@ class Desk(Installed):
 
     def everywhere(self):
         return subprocess.run(["git", "ls-remote", URL], capture_output=True, text=True, env=self.env).stdout
-
 
 
 class Review(Desk):

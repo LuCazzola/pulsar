@@ -52,7 +52,6 @@ exec {sys.executable} {ROOT}/tests/fake_gh.py "$@"
 }
 
 
-
 class GitHub(BaseHTTPRequestHandler):
     """One repository, acme/demo, that keeps what is written to it; and the agents' app."""
     def log_message(self, *_):
@@ -128,7 +127,6 @@ class GitHub(BaseHTTPRequestHandler):
             out["required_pull_request_reviews"] = body["required_pull_request_reviews"]
         out.update({k: {"enabled": v} for k, v in body.items() if isinstance(v, bool) and k != "enforce_admins"})
         return out
-
 
 
 class SetupCase(unittest.TestCase):

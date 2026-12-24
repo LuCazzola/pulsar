@@ -11,7 +11,7 @@ import uuid
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-from helpers import BOT, ROOT, RUNNER, SHA, comment
+from helpers import BOT, RUNNER, SHA, comment
 from helpers_bridge import STATE_REPO, Sessions, asked_text
 from helpers_desk import URL
 from pulsar_core import common, history, passes, pause, routines, sync  # noqa: E402
@@ -27,7 +27,6 @@ class Before(Sessions):
     def setUp(self):
         super().setUp()
         home, old, now = common.STATE, str(uuid.uuid4()), time.time()
-        shutil.copyfile(ROOT / "templates/pulsar/hooks/guard.py", self.checkout / ".skills/pulsar/hooks/guard.py")
         self.files({})
         shutil.rmtree(home / "spent", ignore_errors=True)
         for kept in (home / "setup").glob("*.accepted.json"):

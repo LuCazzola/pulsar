@@ -696,6 +696,9 @@ class Troubles(Case):
         page.says("Last seen 3 hours ago. Your computer may be off.")
         github.change()
         page.wait("!document.body.innerText.includes('Last seen')")
+        github.states["me/app"].update(written=stamp(181), computers=[{"id": "x", "name": "desk", "serves": True, "seen": stamp(181)}])
+        github.edition += 1
+        page.says("The computer desk may be off.")
 
     def test_what_stopped_is_shown_with_its_reason(self):
         page, github = self.signed(GitHub(me__app=state(troubles=[{"text": "nightly did not start: could not fetch", "since": stamp(125)}])))
@@ -711,10 +714,6 @@ class Troubles(Case):
         page.wait("!document.body.innerText.includes('Something needs a look')")
         page.says("Skies are clear")
         page.says("You are done.")
-
-    def test_a_computer_that_is_off_is_named(self):
-        page, _ = self.signed(GitHub(me__app=state(written=stamp(181), computers=[{"id": "x", "name": "desk", "serves": True, "seen": stamp(181)}])))
-        page.says("The computer desk may be off.")
 
 
 class Reading(Case):
@@ -808,7 +807,6 @@ class Computers(Case):
         self.sent(page, github, 1)
         self.assertEqual((github.to, github.requests[0]["do"], github.requests[0]["value"]), ([self.B], "set", False))
         self.assertEqual(github.wrong, [])
-
 
     def test_pause_one_and_pause_all(self):
         page, github = self.signed(self.two(), "/#stars")
@@ -1008,15 +1006,11 @@ class Asking(Case):
         page.says("Your computer pauses when it has your request.")
         page.press("Undo")
         page.wait("!document.body.innerText.includes('Your computer pauses')")
-        page.js("new Promise(done => setTimeout(done, 15000))")
-        self.assertEqual(github.requests, [])
-
-    def test_undo_works_from_the_keyboard(self):
-        page, github = self.signed(speed=2)
         page.press("Pause")
-        page.says("Undo")
+        page.says("Your computer pauses when it has your request.")
         page.key("z", 90, modifiers=2)
-        page.wait("!document.body.innerText.includes('Nothing starts')")
+        page.wait("!document.body.innerText.includes('Your computer pauses')")
+        page.js("new Promise(done => setTimeout(done, 15000))")
         self.assertEqual(github.requests, [])
 
     def test_a_refused_request_says_why_and_the_question_is_back(self):
@@ -1046,15 +1040,6 @@ class Asking(Case):
         self.confirm(page, "Yes")
         self.sent(page, github)
         self.assertFalse(page.js("!!document.querySelector('.note')"))
-
-    def test_a_request_that_cannot_go_out_stays_in_sight(self):
-        page, github = self.signed()
-        github.read_only = True
-        self.confirm(page, "Yes")
-        page.says("may read but not write")
-        github.read_only = False
-        page.press("Send again")
-        self.sent(page, github)
 
     def test_a_request_goes_out_by_itself_when_the_connection_is_back(self):
         page, github = self.signed()

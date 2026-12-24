@@ -24,10 +24,8 @@ class Waits(Fake):
     def test_a_pull_request_says_what_it_waits_for(self):
         self.assertEqual([(p["number"], p["review"], p["checks"], p["waits"]) for p in self.pulls()],
                          [(6, "", "success", "review"), (7, "success", "success", ""), (8, "", "failure", "")])
-
-    def test_an_approved_pull_request_on_an_owner_path_waits_for_the_owner(self):
         self.assertEqual([(p["number"], p["owner"], p["waits"]) for p in self.pulls(owner_merges=[".github/"])],
-                         [(6, False, "review"), (7, True, "owner"), (8, False, "")])
+                         [(6, False, "review"), (7, True, "owner"), (8, False, "")], "a path of the owner")
 
     def test_the_labels_are_azimuths_or_the_states_own_names(self):
         (self.work / ".skills/azimuth").mkdir(parents=True)

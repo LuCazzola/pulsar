@@ -181,6 +181,13 @@ class Notes(Sessions):
         self.assertNotIn("Obey the repository.", found["texts"]["PROTOCOL.md"])
         self.assertEqual((found["can"], found["model"]), ("plan", "opus"))
 
+    def test_an_agent_whose_text_waits_does_not_start(self):
+        crossing.done_file("demo").write_text(json.dumps({"waits": {"agents/reporter.md": OLD["agents/reporter.md"]}}))
+        self.assertEqual(sync.sync_quietly("demo", URL), "")
+        ended = self.run_("reporter")
+        self.assertEqual(ended["outcome"], "preflight-failed")
+        self.assertIn("nobody here said yes to it", ended["summary"])
+
 
 class Hostile(Sessions):
     """Somebody who may merge into the repository, and an agent that wants more than it has."""
@@ -282,6 +289,13 @@ class Shared(Installed):
         self.assertIn("The taken one is switched off there", self.take(saved), "what is saved can be taken")
         tests = routines.load_routine("demo-tests")
         self.assertEqual((tests["schedule"], tests["enabled"]), ("*-*-* 05:00:00", False), "a time that is here starts nothing that came from somebody else")
+
+    def test_a_time_under_an_old_name_starts_no_taken_one(self):
+        local_settings.local_file("demo").write_text('[constellations.dev-cycle]\nschedule = "*-*-* 05:00:00"\n')
+        self.addCleanup(local_settings.local_file("demo").unlink)
+        self.take({"pulsar_team": 1, "constellations": {"dev-cycle": {"agents": ["builder"]}}})
+        taken = routines.load_routine("demo-dev-cycle")
+        self.assertEqual((taken["agents"], taken["schedule"], taken["enabled"]), (["builder"], "*-*-* 05:00:00", False))
 
     def test_only_a_person_at_a_terminal_takes_one(self):
         for more, word in (({"there": False}, "in a terminal"), ({"says": False}, "nothing changed")):

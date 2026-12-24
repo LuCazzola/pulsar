@@ -193,10 +193,6 @@ class Runner(Shown):
             (self.folder / name).write_bytes(data)
         (self.folder / note).write_text(json.dumps(dict({"task": 5, "title": "A list", "text": "It is new.", "kind": "image", "file": name}, **more)))
 
-    def test_what_is_right_passes(self):
-        self.forge()
-        self.assertEqual(self.collect(), (1, []))
-
     def test_what_a_session_forged_is_refused(self):
         secret = b"GH_TOKEN=secret"
         for word, forged in (("not a whole png", {"data": secret}), ("another file than its name", {"name": "0" * 64 + ".png"}),
@@ -242,7 +238,7 @@ class Runner(Shown):
 
     def test_seven_days_then_gone(self):
         self.forge()
-        self.collect()
+        self.assertEqual(self.collect(), (1, []))
         index = self.show_.store("demo") / "index.json"
         items = json.loads(index.read_text())
         next(iter(items.values()))["at"] -= 7 * 86400 + 1

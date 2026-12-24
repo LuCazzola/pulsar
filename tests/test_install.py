@@ -386,14 +386,14 @@ class Terminal(S.SetupCase):
         mark = self.home / "state/bin/pulsar"
         return (mark.resolve().parents[1] / "web/came-from").read_text() if mark.exists() else ""
 
-    def test_the_installer_takes_the_newest_release(self):
-        self.site("pulsar-v0.3.2", "pulsar-v0.3.17", "pulsar-v0.3.9", "azimuth-v9.0.0", "pulsar-v9-evil")
+    def test_the_installer_takes_the_newest_release_and_main_without_one(self):
+        tags = "pulsar-v0.3.2", "pulsar-v0.3.17", "pulsar-v0.3.9"
+        site, _ = self.site(*tags, "azimuth-v9.0.0", "pulsar-v9-evil")
         done = self.sh("", **self.web)
         self.assertEqual((done.returncode, self.came_from()), (0, "tags/pulsar-v0.3.17"), done.stderr)
         self.assertIn("has no digest file", done.stderr)
-
-    def test_without_a_release_it_takes_main(self):
-        self.site("azimuth-v9.0.0")
+        self.git("tag", "-d", *tags, cwd=site)
+        self.git("update-server-info", cwd=site)
         self.assertEqual((self.sh("", **self.web).returncode, self.came_from()), (0, "heads/main"))
 
     def test_a_release_with_a_digest_is_checked(self):
