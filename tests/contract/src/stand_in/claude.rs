@@ -21,7 +21,7 @@ pub fn main(world: &Path, args: &[String]) -> i32 {
         }
         ["plugin", ..] => {
             let mut log = fs::OpenOptions::new().create(true).append(true).open(world.join("plugin")).expect("the log of the case");
-            writeln!(log, "{}", args.join(" ")).expect("the log of the case");
+            log.write_all(format!("{}\n", args.join(" ")).as_bytes()).expect("the log of the case"); // whole lines only
             return i32::from(about["plugin fails"] == true);
         }
         _ if words.contains(&"stream-json") => {} // it is asked for its models, and does not tell them
@@ -53,7 +53,9 @@ fn session(world: &Path, args: &[String]) -> i32 {
     let mut seen = json!({"agent": agent, "args": args, "prompt": given("-p"), "settings": settings, "env": env, "work": work,
                           "id": id, "resumed": resumed, "at": now(), "calls": []});
     let file = world.join(format!("seen/{:03}-{agent}.json", before.len()));
-    let note = |seen: &Value| fs::write(&file, seen.to_string()).expect("what the agent saw");
+    // A case can read it at any moment, so it changes in one step. The part lies beside `seen/`, where nobody counts it.
+    let part = world.join(format!("part-{}", std::process::id()));
+    let note = |seen: &Value| fs::write(&part, seen.to_string()).and_then(|()| fs::rename(&part, &file)).expect("what the agent saw");
     note(&seen); // now already: a session can be ended in its middle
 
     from_repository(args, &work);
