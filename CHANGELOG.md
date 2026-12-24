@@ -45,6 +45,8 @@ Your team is yours: who works on your computer, and with which texts, does not c
 
 - Comparing and accepting the repository's copies of pulsar's texts, and `SHOW.md`: write in `notes/builder.md` what deserves a picture.
 
+**Not tried for real:** no session has run `scientist` or `reviewer-2` yet. Their limits on experiments are guidance in a text, not a lock.
+
 ## 0.3.18 (2026-12-24)
 
 Long jobs on other computers and in containers, and a runner in parts that a person can read.
