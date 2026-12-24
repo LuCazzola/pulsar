@@ -466,3 +466,65 @@ fn a_record_calls_nobody_and_is_a_sessions() {
     let tag = record["session"].as_str().expect("its name");
     assert!(sent[0]["body"].as_str().is_some_and(|text| text.contains(tag)), "{tag}: {sent:?}");
 }
+
+#[test]
+fn an_issue_is_released_on_a_trusted_word_only() {
+    let stage = stage();
+    let labels = ["bug", "blocked"];
+    let blocked: Vec<Value> = (5..=8).map(|number| stage.issue(number, bot(), &labels)).collect();
+    stage.world.github.answer("GET /repos/acme/demo/issues", 200, json!(blocked));
+    for (number, state) in [(1, "closed"), (2, "open")] {
+        let mut blocker = stage.issue(number, bot(), &[]);
+        blocker["state"] = json!(state);
+        stage.world.github.answer(&format!("GET /repos/acme/demo/issues/{number}"), 200, blocker);
+    }
+    let (over, waits) = ("Blocked by #1. Was: ready-for-agent.", "Blocked by #2. Was: ready-for-agent.");
+    stage.comments(5, &[(bot(), over)]);
+    stage.comments(6, &[(owner(), over)]);
+    stage.comments(7, &[(bot(), waits)]);
+    // A stranger says after the agents that something else blocks it.
+    stage.comments(8, &[(bot(), waits), (stranger(), over)]);
+    let ran = stage.world.pulsar(&["unblock"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let moved = |number: u64| stage.sent("PATCH", &format!("/issues/{number}"));
+    let free = [json!({"labels": ["bug", "ready-for-agent"]})];
+    assert_eq!((moved(5), moved(6)), (free.to_vec(), free.to_vec()));
+    assert_eq!((moved(7), moved(8)), (vec![], vec![]), "it still waits for #2");
+}
+
+#[test]
+fn waiting_names_what_only_a_person_can_move() {
+    let stage = stage();
+    let reviewed = stage.work(9);
+    let collection = Pull { branch: TARGET.into(), base: "main".into(), user: owner(), ..stage.work(20) };
+    let failed = Pull { check: "failure", ..stage.work(31) };
+    stage.pulls(&[&reviewed, &collection, &failed]);
+    let ran = stage.world.pulsar(&["waiting", "demo"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let line = |number: &str| ran.out.lines().any(|line| line.split_whitespace().next() == Some(number));
+    assert!(line("#20") && line("#9"), "{}", ran.out);
+    assert!(!line("#31"), "its author repairs it, and no person: {}", ran.out);
+}
+
+#[test]
+fn an_owners_approval_is_for_the_commit_that_they_name() {
+    let stage = stage();
+    let pull = stage.work(9);
+    stage.pulls(&[&pull]);
+    let before = stage.seen();
+    let other = stage.world.pulsar(&["approve", "9", NOWHERE]);
+    assert_ne!(other.code, Some(0), "{other:?}");
+    assert_eq!(stage.seen(), before);
+    // A session is no owner, also when it hides that it is one.
+    for agent in ["builder", "reviewer"] {
+        let hidden = "env -u PULSAR_CAN -u PULSAR_SESSION -u PULSAR_AGENT pulsar approve 9";
+        stage.nothing_from(
+            agent,
+            vec![refused("pulsar approve 9"), refused(stage.script("pulsar approve 9")), refused(stage.script(hidden))],
+        );
+    }
+    let ran = stage.world.pulsar(&["approve", "9", &pull.sha]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let sent = stage.sent("POST", &format!("/statuses/{}", pull.sha));
+    assert_eq!(sent.iter().map(|one| &one["state"]).collect::<Vec<_>>(), ["success"]);
+}
