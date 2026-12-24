@@ -13,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::page::Hosted;
+
 /// The login of the owner, whose own `gh` this computer has.
 pub const OWNER: &str = "gho_owner";
 pub const REPOSITORY: &str = "acme/demo";
@@ -29,7 +31,7 @@ pub struct Request {
     pub path: String,
     pub query: String,
     /// `owner`, `app` (a JWT that the app's key signed), `session` or `runner` (a token of the app that may not, or
-    /// may, write code), `nobody`, or `unknown`.
+    /// may, write code), `phone` (the token that the person made for the control page), `nobody`, or `unknown`.
     pub who: &'static str,
     pub token: String,
     pub body: Value,
@@ -45,6 +47,8 @@ struct State {
     /// Token to its permissions.
     tokens: BTreeMap<String, Value>,
     made: usize,
+    /// The state repository of the control page.
+    page: Hosted,
 }
 
 pub struct GitHub {
@@ -112,6 +116,11 @@ impl GitHub {
     /// Every request so far.
     pub fn requests(&self) -> Vec<Request> {
         self.state().requests.clone()
+    }
+
+    /// Change what GitHub has of the control page.
+    pub fn hosted(&self, change: impl FnOnce(&mut Hosted)) {
+        change(&mut self.state().page);
     }
 
     /// The permissions of each token of the app that still opens something: made, and not given back.
@@ -211,6 +220,7 @@ impl State {
             Some(_) => "session",
             None if token.is_empty() => "nobody",
             None if token == OWNER => "owner",
+            None if self.page.phone.as_ref().is_some_and(|phone| phone.token == token) => "phone",
             None if signed(token) => "app",
             None => "unknown",
         }
@@ -219,6 +229,9 @@ impl State {
     fn reply(&mut self, request: &Request) -> (u16, Value) {
         let (method, path) = (request.method.as_str(), request.path.as_str());
         let write = method != "GET";
+        if let Some(answer) = self.page.reply(request) {
+            return answer;
+        }
         let rest = path.strip_prefix("/repos/").and_then(|path| path.strip_prefix(REPOSITORY));
         match request.who {
             "unknown" => return refused(401, "Bad credentials"),
