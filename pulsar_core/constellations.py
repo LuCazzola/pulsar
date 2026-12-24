@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import common, files, github_app, history, local_settings, repositories, routines, sync, team
+from . import common, files, github_app, history, local_settings, names, repositories, routines, sync, team
 from .connectors import ConnectorError
 
 
@@ -38,6 +38,8 @@ def change_constellations(repo, action, name, agents=(), description="", schedul
         routines_here = {r["id"]: r for r in routines.all_routines(repo)}
         if not routines_here:
             common.die(f"no routines for '{repo}'")
+        if action != "add":
+            name = names.among(name, [*(r["constellation"] for r in routines_here.values() if r.get("constellation")), *local_settings.local_settings(repo)["constellations"]])
         table, path, rid = f"constellations.{name}", local_settings.local_file(repo), f"{repo}-{name}"
         there, own = routines_here.get(rid, {}), local_settings.local_settings(repo)["constellations"].get(name, {})
         before = path.read_text() if path.is_file() else ""

@@ -1,0 +1,23 @@
+# A constellation: agents that run one after another, on one schedule.
+# `pulsar restless` runs the same sequence pass after pass, with no idle time.
+description = "Turn milestones into merged pull requests."
+# These run first, once. Then a line runs when it has a ready task, and starts no session when it has none.
+first = ["planner"]
+# When it starts, as a systemd calendar expression. Leave it out for one that starts by hand.
+# schedule = "*-*-* 01:00:00"
+# How often the agents of a line run again while one of them still finds work: the builder answers
+# the reviewer's findings in the same pass, and takes the next task.
+max_rounds = 3
+# How many runs follow one another at each start, each with a fresh planner. One that finds nothing ends the row.
+# runs = 1
+# Milestones to move first, by title: a wish, not a rule.
+# prefer = ["Login works end to end"]
+# The branch that the pull requests merge into. `agents/pulsar/main` is the usual one. The runner makes it, keeps
+# it in step with the default branch, and opens the pull request that you merge.
+# target = "agents/pulsar/release-1.1"
+usual_schedule = "*-*-* 01:00:00"
+
+# A line. `mark = "<label>"` would give it the tasks with that label; one line has no mark and takes the others.
+# "builder:elephant-goldfish" picks another method for this constellation.
+[branches.build]
+agents = ["builder", "reviewer"]

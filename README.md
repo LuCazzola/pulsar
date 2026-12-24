@@ -78,7 +78,7 @@ the agents' app: `pulsar app` says how.
    Answer on the page, or on the issue.
 5. **Take the work.** Read the pull request from `agents/pulsar/main`, and merge it on GitHub.
 
-In a hurry? `/pulsar:restless nightly-dev 8 "prefer the login milestone"` runs the team `nightly-dev`
+In a hurry? `/pulsar:restless dev-squad 8 "prefer the login milestone"` runs the team `dev-squad`
 for 8 hours without pause.
 
 ## Why the page is safe
@@ -117,7 +117,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | Command | Does |
 |---|---|
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
-| `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `nightly-dev.enabled off` |
+| `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
 | `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |

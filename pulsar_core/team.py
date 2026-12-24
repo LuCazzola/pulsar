@@ -7,7 +7,7 @@ only adds words for an agent, `.skills/pulsar/notes/<agent>.md`: text, and no se
 import tomllib
 from pathlib import Path
 
-from . import common, consent, repositories
+from . import common, consent, lines, names, repositories
 
 ENDS = {"agents": ".md", "constellations": ".toml", "methods": ".md"}
 NOTES = f"{consent.OWN}notes/"
@@ -36,6 +36,8 @@ def files_of(repo, kind):
         for path in sorted((folder / kind).glob(f"*{ENDS[kind]}")):
             if (other := here.setdefault(common.slug(path.stem), path)) != path:
                 common.die(f"{other} and {path} are one name to pulsar: rename one of them")
+        if kind == "constellations":  # one that a person has under its old name is not there a second time
+            found = {name: path for name, path in found.items() if not set(names.others(name)) & here.keys()}
         found.update(here)
     return dict(sorted(found.items()))
 
@@ -64,7 +66,9 @@ def constellations(repo):
 
 def constellation_problem(spec, known):
     """What is wrong with the table of a constellation, or "". `known`: the names of the agents there are."""
-    members, known = spec.get("agents", []), {common.slug(name) for name in known}
+    if wrong := lines.problem(spec):
+        return wrong
+    members, known = lines.everyone(*lines.of(spec)), {common.slug(name) for name in known}
     if not members or not all(isinstance(m, str) for m in members):
         return "`agents` is empty"
     if unknown := [m.split(":")[0] for m in members if common.slug(m.split(":")[0]) not in known]:

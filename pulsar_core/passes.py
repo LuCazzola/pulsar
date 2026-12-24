@@ -6,7 +6,7 @@ import sys
 import time
 
 from . import (
-    common, desk, history, merging, milestones, package, pause, preflight, repositories, routines, session, spend,
+    common, desk, history, lines as branches, merging, milestones, package, pause, preflight, repositories, routines, session, spend,
     stopping, sync, trust, watch,
 )
 from .bridge import page
@@ -40,7 +40,8 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     """One pass of a constellation (on the page: one run): each agent once, in order, one after
     the other. An agent that another constellation runs at this moment is waited for (`wait_turn`).
     Then the agents of its `loop` run again while one of them still finds work, up to
-    `max_rounds`. `info` says which run this is. Returns (worked, failed, paused)."""
+    `max_rounds`. With lines, the `first` agents run once, and after them each line with a ready task
+    in its own rounds. `info` says which run this is. Returns (worked, failed, paused)."""
     started = dt.datetime.now()
     worked = failed = False
     OVER_BUDGET.clear()
@@ -48,58 +49,65 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     lines, sessions = [], []
     info = dict(info or {}, started=started.isoformat(timespec="seconds"))
     history.set_active(routine["id"], **info)
-    steps = routines.members(routine)
-    loop = [step for step in steps if step["agent"] in routine.get("loop", [])]
-    rounds = 1
-    while steps:
-        found_work = False
-        for border, step in zip(["round"] + ["session"] * len(steps), steps):
-            wait_turn(step, routine, info, deadline, label, border)
-            if deadline and dt.datetime.now() >= deadline:
-                break
-            if stopping.ends(routine["id"], border):
-                lines.append("stopped by the person")
-                found_work = False
-                break
-            stop = spend.over(routine["repo"], routine["id"], started)
-            if stop:
-                lines.append(f"budget: {stop}")
-                print(f"{label}budget     {stop}", flush=True)
-                OVER_BUDGET[:] = [stop]
-                found_work = False
-                break
-            if unknown := watch.blind(routine["repo"]):  # as before the first start: a restless run is one start for days
-                lines.append(f"watch: {unknown}")
-                print(f"{label}watch      {unknown}", flush=True)
-                failed, found_work = True, False
-                break
-            step = routines.in_constellation(step, routine.get("constellation"))
-            history.set_active(routine["id"], **info, agent=step["agent"], agent_since=dt.datetime.now().isoformat(timespec="seconds"))
-            meta = session.do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"],
-                          tag=session_tag(routine.get("constellation") or routine["id"], started, info, rounds))
-            first_line = common.plain_line("".join((meta.get("summary") or "").strip().splitlines()[:1])[:80])
-            lines.append(f"{step['agent']}: {meta['outcome']}" + (f" ({first_line})" if first_line else ""))
-            for line in meta.get("watch", []):
-                lines.append(f"watch: {line}")
-                print(f"{label}watch      {line}", flush=True)
-            if meta["outcome"] not in ("paused", "busy"):
-                sessions.append({"agent": step["agent"], "outcome": meta["outcome"], "line": first_line,
-                                 "started": meta.get("started"), "ended": meta.get("ended"), "cost_usd": meta.get("cost_usd")})
-            print(f"{label}{step['agent']:10} {meta['outcome']:8} {first_line}", flush=True)
-            if meta["outcome"] == "paused":
-                history.active_file(routine["id"]).unlink(missing_ok=True)
-                return worked, failed, True
-            if meta["outcome"] == "busy":  # another computer plans now, or another start was faster: not a fault
-                continue
-            if meta["outcome"] == "blocked":  # could not work: no fault to retry, no work found
-                blocked.append(f"{step['agent']}: {first_line}")
-            elif meta["outcome"] != "success":
-                failed = True
-            elif not first_line.lower().startswith("nothing to do"):
-                worked = found_work = True
-        rounds += 1
-        again = found_work and not failed and not OVER_BUDGET and rounds <= routine.get("max_rounds", 1)
-        steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
+    ended, parts = False, branches.parts_of(routine)
+    for part, (line, steps, loop) in enumerate(parts):
+        if line and not branches.has_work(routine, line, repositories.base_clone(routine["repo"], routine["url"])):
+            lines.append(f"{line['name']}: nothing waits")
+            print(f"{label}{line['name']:10} nothing waits, so none of its agents starts", flush=True)
+            continue
+        # A round is all agents once: a stop after the round lets the line run that follows the `first` agents.
+        rounds, bad, first_border = 1, False, "session" if part == 1 and not parts[0][0] else "round"
+        while steps:
+            found_work = False
+            for border, step in zip([first_border] + ["session"] * len(steps), steps):
+                wait_turn(step, routine, info, deadline, label, border)
+                if deadline and dt.datetime.now() >= deadline:
+                    ended = True
+                    break
+                if stopping.ends(routine["id"], border):
+                    lines.append("stopped by the person")
+                    ended = True
+                    break
+                stop = spend.over(routine["repo"], routine["id"], started)
+                if stop:
+                    lines.append(f"budget: {stop}")
+                    print(f"{label}budget     {stop}", flush=True)
+                    OVER_BUDGET[:] = [stop]
+                    ended = True
+                    break
+                if unknown := watch.blind(routine["repo"]):  # as before the first start: a restless run is one start for days
+                    lines.append(f"watch: {unknown}")
+                    print(f"{label}watch      {unknown}", flush=True)
+                    bad = ended = True
+                    break
+                step = routines.in_constellation(step, routine.get("constellation"))
+                history.set_active(routine["id"], **info, agent=step["agent"], agent_since=dt.datetime.now().isoformat(timespec="seconds"))
+                meta = session.do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"],
+                              tag=session_tag(routine.get("constellation") or routine["id"], started, info, rounds))
+                first_line = common.plain_line("".join((meta.get("summary") or "").strip().splitlines()[:1])[:80])
+                lines.append(f"{step['agent']}: {meta['outcome']}" + (f" ({first_line})" if first_line else ""))
+                for told in meta.get("watch", []):
+                    lines.append(f"watch: {told}")
+                    print(f"{label}watch      {told}", flush=True)
+                if meta["outcome"] not in ("paused", "busy"):
+                    sessions.append({"agent": step["agent"], "outcome": meta["outcome"], "line": first_line,
+                                     "started": meta.get("started"), "ended": meta.get("ended"), "cost_usd": meta.get("cost_usd")})
+                print(f"{label}{step['agent']:10} {meta['outcome']:8} {first_line}", flush=True)
+                if meta["outcome"] == "paused":
+                    history.active_file(routine["id"]).unlink(missing_ok=True)
+                    return worked, failed or bad, True
+                if meta["outcome"] == "busy":  # another computer plans now, or another start was faster: not a fault
+                    continue
+                if meta["outcome"] == "blocked":  # could not work: no fault to retry, no work found
+                    blocked.append(f"{step['agent']}: {first_line}")
+                elif meta["outcome"] != "success":
+                    bad = True
+                elif not first_line.lower().startswith("nothing to do"):
+                    worked = found_work = True
+            rounds, first_border, failed = rounds + 1, "round", failed or bad
+            steps = loop if found_work and not bad and not ended and rounds <= routine.get("max_rounds", 1) else []
+        if ended:
+            break
     broken, unknown = watch.look(routine)
     if unknown:
         lines.append(f"watch: {unknown}")
@@ -135,6 +143,7 @@ def fresh(routine):
 
 def cmd_run(args):
     routine = routines.load_routine(args.id)
+    args.id = routine["id"]  # an old name of a constellation finds the new one
     try:
         routine = fresh(routine)
     except SystemExit as stop:

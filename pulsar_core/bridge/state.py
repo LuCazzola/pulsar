@@ -3,7 +3,7 @@ import re
 import time
 
 from .. import (
-    common, connectors, constellations, history, locks, merging, milestones, offers, pause, repositories, reviews,
+    common, connectors, constellations, history, lines, locks, merging, milestones, offers, pause, repositories, reviews,
     routines, states, stopping, team, trust,
 )
 from ..jobs import view as jobs
@@ -14,11 +14,6 @@ from .plain import LINE_CHARS, cut, line_of, words_of
 MERGED_SHOWN, RUNS_SHOWN, TASKS_SHOWN = 20, 20, 100
 OUTCOMES = {"success": "ok", "error": "failed", "timeout": "failed", "cut": "failed", "setup-failed": "failed", "preflight-failed": "failed",
             "blocked": "blocked", "budget": "blocked", "paused": "blocked"}
-
-
-def labels_at(base):
-    """State -> label as the default branch has it now; the cache clone's own files can be old."""
-    return states.labels_of(repositories.read_at_default(base, ".skills/azimuth/azimuth.toml"))
 
 
 def collection_pulls(base, policy, opened=None):
@@ -101,12 +96,12 @@ def read_github(repo, url):
     """The part of the state that GitHub knows. It costs calls, so it is kept and read again when
     something changed (`core_state`)."""
     base = repositories.base_clone(repo, url)
-    policy, labels, path = trust.policy_of(base), labels_at(base), "repos/{owner}/{repo}"
+    policy, labels, path = trust.policy_of(base), lines.labels_at(base), "repos/{owner}/{repo}"
     issues = [i for i in trust.gh_all(base, f"{path}/issues?state=open") if "pull_request" not in i]
     known = [i for i in issues if trust.may(i.get("user"), policy, "queue")]
     hands = trust.writers_of(lambda *a: repositories.gh(base, *a), known) if known else {}
     changed = {i["number"]: trust.changed_by(None, i, policy, hands.get(i["number"], []))[0] for i in known}
-    names = {label: state for state, label in labels.items()}
+    names, marks = {label: state for state, label in labels.items()}, lines.marks(repo)
     held = locks.workers(repo, url)
     asks, tasks, moved = [], [], []
     for issue in issues:
@@ -118,7 +113,7 @@ def read_github(repo, url):
         title = issue["title"]
         by = ""
         tasks.append({"number": issue["number"], "title": cut(title, LINE_CHARS), "state": state, "url": issue.get("html_url") or "",
-                      "by": held.get(f"issue-{issue['number']}", "")})
+                      "by": held.get(f"issue-{issue['number']}", ""), **({"mark": lines.mark_in(issue, marks)} if marks else {})})
         if state == "ready-for-human":
             comments = trust.comments_of(base, issue["number"]) if issue.get("comments", 1) else []
             ask = waiting_ask(issue, comments, policy)
@@ -213,6 +208,12 @@ def runs_of(routines):
     return sorted(out, key=lambda r: (r["outcome"] == "running", r["started"]), reverse=True)[:RUNS_SHOWN]
 
 
+def lines_of(routine):
+    """For the page: who runs first, and the lines with their marks. A constellation without lines has neither key."""
+    ids = lambda members: [common.slug(m.split(":")[0]) for m in members]  # noqa: E731
+    return {"first": ids(routine["first"]), "lines": [{"id": line["name"], "mark": line["mark"], "agents": ids(line["agents"])} for line in routine["lines"]]} if routine.get("lines") else {}
+
+
 def constellations_of(repo, routines_here, github):
     out = []
     for routine in routines_here:
@@ -224,7 +225,7 @@ def constellations_of(repo, routines_here, github):
         out.append({
             "id": name, "own": bool(routine.get("own")), "changed": bool(routine.get("changed")), "does": line_of(routine.get("description")), "on": bool(routine.get("enabled", True)), "by_hand": not routine.get("schedule"),
             "schedule": when, "timezone": zone or github.get("timezone", ""), "next": next_iso(routine),
-            "rounds": routine.get("max_rounds") or 1, "loop": routine.get("loop") or [],
+            "rounds": routine.get("max_rounds") or 1, "loop": routine.get("loop") or [], **lines_of(routine),
             "agents": [{"id": common.slug(s["agent"]), "harness": s.get("harness") or connectors.DEFAULT_AGENT, "model": s.get("model") or "", "effort": s.get("effort") or "",
                         "method": s.get("method") or "", "methods": github.get("methods", []) if s.get("method") else [],
                         "max_minutes": s.get("max_minutes"), "max_tasks": s.get("max_tasks")} for s in steps],

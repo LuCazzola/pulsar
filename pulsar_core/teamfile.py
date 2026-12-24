@@ -8,12 +8,12 @@ import re
 import tomllib
 from pathlib import Path
 
-from . import common, constellations, files, local_settings, repositories, routines, sync, team, terminal
+from . import common, constellations, files, lines, local_settings, repositories, routines, sync, team, terminal
 
 FORM = 1
 MOST = 500_000  # bytes of one file
 AGENT_KEYS = {"can", "harness", "model", "effort", "method", "max_minutes", "max_tasks", "text"}
-CONSTELLATION_KEYS = {"description": str, "agents": list, "loop": list, "max_rounds": int, "runs": int, "usual_schedule": str}
+CONSTELLATION_KEYS = {"description": str, "agents": list, "loop": list, "first": list, "branches": dict, "max_rounds": int, "runs": int, "usual_schedule": str}
 DEFAULTS = {"can": "code", "max_minutes": "120", "max_tasks": "1"}  # as `sync.py` reads an agent without them
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 RIGHTS = {"code": "writes code on branches of its own, and merges nothing", "plan": "writes issues and labels, and no code",
@@ -35,7 +35,10 @@ def team_of(repo):
         if own.get("removed"):
             continue
         spec = {**spec, **{k: v for k, v in own.items() if k != "agents"}, "usual_schedule": own.get("schedule", spec.get("schedule", spec.get("usual_schedule", "")))}
-        if own.get("order"):
+        if own.get("order") and spec.get("branches"):
+            spec["first"], kept_lines = lines.reorder(*lines.of(spec), own["order"])
+            spec["branches"] = {line["name"]: {k: line[k] for k in ("mark", "agents") if line[k]} for line in kept_lines}
+        elif own.get("order"):
             spec["agents"] = own["order"]
             spec["loop"] = [a for a in spec.get("loop", []) if a in own["order"]]
         theirs = here / "constellations" / f"{name}.toml"
@@ -96,7 +99,8 @@ def agent_file(name, agent):
 
 
 def constellation_file(spec):
-    return "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in spec.items())
+    toml = lambda table: "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in table.items())  # noqa: E731
+    return toml({k: v for k, v in spec.items() if k != "branches"}) + "".join(f"\n[branches.{name}]\n{toml(line)}" for name, line in spec.get("branches", {}).items())
 
 
 def in_plain_words(given):
@@ -109,7 +113,9 @@ def in_plain_words(given):
     for name, text in given.get("methods", {}).items():
         out += [f"\nMethod {name}:", *(f"  | {line}" for line in text.splitlines())]
     for name, spec in given.get("constellations", {}).items():
-        out += [f"\nConstellation {name}: {spec.get('description', '')}", f"  runs {', '.join(spec['agents'])}. It starts by hand until you give it a time"
+        first, after = lines.of(spec)
+        order = [", ".join(first)] * bool(first) + [f"for tasks {'with the label ' + line['mark'] if line['mark'] else 'without a mark'}: {', '.join(line['agents'])}" for line in after]
+        out += [f"\nConstellation {name}: {spec.get('description', '')}", f"  runs {'; then, '.join(order)}. It starts by hand until you give it a time"
                 + (f", such as {spec['usual_schedule']}" if spec.get("usual_schedule") else "")]
     return "\n".join(common.plain_line(line) for line in out)
 

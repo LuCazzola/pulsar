@@ -234,7 +234,7 @@ class Terminal(S.SetupCase):
         self.assertIn("timers: 3. By hand only: 1", said)
         self.assertIn("`pulsar page` sets up the page for it", said)
         self.assertIn("/pulsar:milestone", said)
-        self.assertTrue((self.home / "units/pulsar-demo-nightly-dev.timer").is_file())
+        self.assertTrue((self.home / "units/pulsar-demo-dev-squad.timer").is_file())
 
     def test_a_second_computer_reads_what_its_yes_accepts(self):
         """Somebody merged settings before the owner set up this computer."""

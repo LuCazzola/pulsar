@@ -4,7 +4,7 @@ import os
 import urllib.parse
 from pathlib import Path
 
-from . import asking, common, milestones, repositories, reviews, states, trust
+from . import asking, common, files, lines, milestones, repositories, reviews, states, trust
 from .bridge import about
 from .bridge.plain import loud
 
@@ -70,6 +70,12 @@ def held_by_others():
     return json.loads(asking.send("held")) if note and asking.served(Path(note).parent / "work") else {}
 
 
+def session_marks():
+    """(the marks known here, the one of this session's own tasks). None: it reads all tasks, as a planner, a reviewer or a person does."""
+    note = files.load(Path(os.environ.get("PULSAR_SESSION", "")), {}) if os.environ.get("PULSAR_CAN") == "code" else {}
+    return note.get("marks", []), note.get("mark")
+
+
 def cmd_issues(args):
     here, held = Path.cwd(), held_by_others()
     try:
@@ -87,7 +93,9 @@ def cmd_issues(args):
         m = issue.get("milestone") or {}
         rank = milestones.rank_of(m)
         return (not m or m.get("title", "").lower() == states.BUCKET.lower(), rank or 9999, "" if rank else (m.get("due_on") or "9999"), 0 if rank else m.get("number", 0), issue["number"])
-    for issue in sorted(issues, key=place):
+    known, own = session_marks()
+    elsewhere = [f"#{i['number']}" for i in issues if own is not None and lines.mark_in(i, known) != own]
+    for issue in sorted([i for i in issues if f"#{i['number']}" not in elsewhere], key=place):
         if trust.may(issue.get("user"), policy, "queue") and not trust.assigned(issue) and f"issue-{issue['number']}" not in held:
             print(f"#{issue['number']:<5} [{(issue.get('milestone') or {}).get('title', 'no milestone')}] "
                   f"[{', '.join(label['name'] for label in issue['labels'])}] {issue['title']}")
@@ -96,6 +104,8 @@ def cmd_issues(args):
     busy = [f"#{i['number']}" for i in issues if f"issue-{i['number']}" in held]
     if busy:
         print(f"left out, another agent works on them: {', '.join(busy)}")
+    if elsewhere:
+        print(f"left out, another line of agents takes them: {', '.join(elsewhere)}")
     if theirs:
         print(f"left out, assigned to a person who works on them: {', '.join(theirs)}")
     if others:

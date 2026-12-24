@@ -72,14 +72,22 @@ A person's team is the person's, like a shell configuration. Before 0.3.19 it la
 
 ## Constellations
 
-A constellation is the unit that is scheduled and shared: agents in a fixed order, under one schedule.
+A constellation is the unit that is scheduled and shared: agents in a fixed order, or in lines, under one schedule.
 
 | Shipped | Agents | When |
 |---|---|---|
-| `nightly-dev` | planner, then builder and reviewer in a loop | 01:00, every day |
-| `weekly-upkeep` | gardener, reviewer | Sunday, 05:00 |
-| `midday-triage` | planner | 13:00, Monday to Friday: the human's answers reach the queue before the night |
-| `hotfix` | builder and reviewer in a loop | by hand |
+| `dev-squad` | planner, then the line `build`: builder and reviewer | 01:00, every day |
+| `code-gardeners` | gardener, reviewer | Sunday, 05:00 |
+| `task-radar` | planner | 13:00, Monday to Friday: the human's answers reach the queue before the night |
+| `bug-squad` | builder and reviewer in a loop | by hand |
+
+- **Lines** (`lines.py`) are the `[branches]` of a constellation's file. The agents of `first` run once. Then each line with a ready task runs, one after the other. A line with none starts no session.
+  - A line's `mark` is a label on the issue. One line has no mark, and takes every task without one. The planner sets the mark, and a person can move a task on the page or on GitHub.
+  - The runner tells the planner which lines there are. Where no line has a mark, nobody hears of one. So a team without lines works as before.
+  - `pulsar issues` leaves out the tasks of another line, and the session guard refuses to claim one. A task whose mark no constellation takes stays in the queue, and `pulsar status` and the page count it.
+  - Work is a task in `ready-for-agent`, `changes-requested` or `in-progress`, and one that is `in-review` with a mark. For the line without a mark it is also a pull request that waits, or a red target branch. A session that was cut goes on. When GitHub gives no answer, the line starts.
+  - The code says "line", because a branch is also a thing of git.
+- **Old names** (`names.py`). Before 0.3.19 these were `nightly-dev` or `dev-cycle`, `weekly-upkeep`, `midday-triage` and `hotfix`. An old name finds the new constellation, on the page, in a command and in `<repo>.toml`. A team that runs under an old name keeps it, with its history.
 
 - **Order.** Agents of one constellation never run in parallel. Two constellations can. An agent runs in one place at a time, so a second constellation waits for its turn. A restless run holds its constellation to the end, and the timer's passes are skipped meanwhile.
 - **Loop.** `loop` runs agents again while one of them finds work, up to `max_rounds`. So the builder answers a review in the same pass. A failed session ends the loop.

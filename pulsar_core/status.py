@@ -2,7 +2,7 @@
 import json
 import tomllib
 
-from . import common, history, local_settings, pause, repositories, reviews, routines, settings, stopping, terminal, trust
+from . import common, history, lines, local_settings, pause, repositories, reviews, routines, settings, stopping, terminal, trust
 from .bridge import inbox, load, page
 from .jobs import commands as jobs
 
@@ -67,6 +67,21 @@ def waiting_settings(base, pulls, policy):
     return out
 
 
+def print_waiting(repo, url, base):
+    """How many tasks wait for each line, and those with a mark that no constellation here takes."""
+    there = {line["mark"]: line["name"] for line in lines.all_lines(repo)}
+    if not there:
+        return
+    try:
+        found = lines.waiting(repo, url, base)
+    except (*common.GH_FAULTS, SystemExit) as error:
+        print(f"\nthe tasks of each line: not read, {common.first_line(error)}")
+        return
+    print("\nready tasks: " + ", ".join(f"{found.get(mark, 0)} for {name}" for mark, name in there.items()))
+    for mark in sorted(found.keys() - {line["mark"] for line in lines.all_lines(repo, on=True)} - {""}):
+        print(f"{found[mark]} with the label {mark} wait: no constellation that is on takes them")
+
+
 def cmd_status(args):
     """What the agents run with now. A setting on a branch does nothing until it is merged, and
     nothing else says so."""
@@ -83,6 +98,9 @@ def cmd_status(args):
         print(f"\n{routine['constellation']}: {'on' if routine.get('enabled', True) else 'off'}, {routine.get('schedule') or 'started by hand'}"
               + f", {routine.get('runs', 1)} run(s), {routine.get('max_rounds', 1)} round(s)"
               + (f", last {last['outcome']} at {last['started']}" if last else ", never ran"))
+        if routine.get("lines"):
+            print("  " + "; ".join(f"{line['name']}: {', '.join(line['agents'])}" + (f", for tasks with the label {line['mark']}" if line["mark"] else "") for line in routine["lines"])
+                  + ". Only a line with a ready task runs")
         for step in routines.members(routine):
             agent = routines.in_constellation(step, routine["constellation"])
             print(f"  {agent['agent'] + (':' + agent['method'] if agent.get('method') else ''):24} {agent.get('model') or 'default model'}, effort {agent.get('effort') or 'default'}, "
@@ -90,6 +108,7 @@ def cmd_status(args):
         if active := history.active_now(routine):
             plan = stopping.words(routine["id"], active)
             print(f"  at work: {active.get('agent') or 'it starts'}" + (f". {routine['constellation']} {plan}" if plan else ""))
+    print_waiting(repo, routines_here[0]["url"], base)
     changed = [f"  {s['setting']}: {json.dumps(s['value'], ensure_ascii=False)} (else: "
                f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in settings.settings_list(repo) if s["from"] != "repository"]
     if changed:
@@ -107,9 +126,9 @@ def cmd_status(args):
         return
     if not waiting:
         print("\nno setting waits in an open pull request")
-    for pull, lines in waiting:
+    for pull, changes in waiting:
         print(f"\nnot in use yet, #{pull['number']} is not merged: {common.plain_line(pull['title'])[:60]}  {pull.get('html_url', '')}")
-        for line in lines:
+        for line in changes:
             print(f"  {line}")
 
 

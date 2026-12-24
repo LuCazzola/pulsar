@@ -15,7 +15,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import asking, common, connectors, files, records, repositories, shell, states, trust
+from . import asking, common, connectors, files, lines, records, repositories, shell, states, trust
 from .bridge.plain import person_line, sentence_faults
 
 
@@ -120,7 +120,7 @@ class Guard:
         if number not in known or not 0 <= time.time() - known[number].get("at", 0) < AUTHOR_SECONDS:  # a stranger can change it later
             found = self.ask(f"repos/{{owner}}/{{repo}}/issues/{number}")
             known[number] = {k: (found.get("user") or {}).get(k) for k in ("login", "id", "type")}
-            known[number].update(person=trust.assigned(found), at=time.time())
+            known[number].update(person=trust.assigned(found), at=time.time(), mark=lines.mark_in(found, self.session.get("marks", [])))
             if trust.standing(known[number], self.policy()):
                 stranger, agents = trust.changed_by(self.ask, found, self.policy())
                 known[number]["proposal"] = agents and trust.standing(known[number], self.policy()) != "agents"
@@ -296,6 +296,9 @@ class Guard:
         number, most, tasks = str(number).strip("'\"#"), self.session.get("max_tasks"), self.memory.setdefault("tasks", [])
         if self.session.get("can") != "code" or number in tasks:
             return
+        mark = self.memory.get("authors", {}).get(number, {}).get("mark")
+        if taken and mark is not None and mark != self.session.get("mark", mark):
+            raise Refused(f"#{number} has {f'the label `{mark}`' if mark else 'no label of your line'}, so another line of agents takes it. Take a task that `pulsar issues` lists")
         if most and len(tasks) >= most:
             raise Refused(f"this session took its {most} task(s) (max_tasks): {', '.join('#' + t for t in tasks)}. Finish those, "
                           f"write your report and end. The next session takes #{number}")

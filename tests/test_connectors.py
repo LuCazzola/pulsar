@@ -706,13 +706,13 @@ class Core(Place):
 
     def test_available_has_each_model_that_is_in_use(self):
         self.assertNotIn("claude-fable-5-2", self.models()["claude-code"])
-        self.pulsar("set", "nightly-dev.planner.model", "claude-fable-5-2")
+        self.pulsar("set", "dev-squad.planner.model", "claude-fable-5-2")
         found = self.models()["claude-code"]
         self.assertEqual((found["claude-fable-5-2"], found["claude-opus-5-5"], found["fable"]), ("Fable 5.2", "Opus 5.5", "Fable, the newest"))
         (self.home / ".claude/.credentials.json").unlink()
         self.scene(login={"loggedIn": False})
         self.assertEqual(set(self.models()["claude-code"]), {"claude-fable-5-2", "claude-opus-5-5"}, "also when nothing can be chosen")
-        self.pulsar("set", "nightly-dev.planner.model", "--unset")
+        self.pulsar("set", "dev-squad.planner.model", "--unset")
         self.assertNotIn("claude-fable-5-2", self.models()["claude-code"])
 
     def test_available_offers_only_what_is_ready_and_names_the_fix(self):
@@ -728,29 +728,29 @@ class Core(Place):
         self.assertRegex(text, "ready  systemd")
 
     def test_another_harness_brings_a_model_and_an_effort_that_it_has(self):
-        said = self.pulsar("set", "nightly-dev.builder.harness", "fake")
+        said = self.pulsar("set", "dev-squad.builder.harness", "fake")
         self.assertIn("its model is now \"huge\"", said)
-        self.assertEqual([self.setting(f"nightly-dev.builder.{k}") for k in ("harness", "model", "effort")], ["fake", "huge", "hard"])
-        self.assertEqual(self.setting("nightly-dev.reviewer.harness"), "claude-code")
-        self.pulsar("set", "nightly-dev.builder.model", "tiny")
-        self.pulsar("set", "nightly-dev.builder.effort", "calm")
-        self.assertIn("Fake Agent has no model 'opus'", self.pulsar("set", "nightly-dev.builder.model", "opus", ok=False))
-        self.assertIn("effort", self.pulsar("set", "nightly-dev.builder.effort", "high", ok=False))
-        self.assertIn("Claude Code has no model 'tiny'", self.pulsar("set", "nightly-dev.reviewer.model", "tiny", ok=False))
-        self.pulsar("set", "nightly-dev.builder.harness", "--unset")
-        self.assertEqual([self.setting(f"nightly-dev.builder.{k}") for k in ("harness", "model", "effort")], ["claude-code", "claude-opus-5-5", "high"])
+        self.assertEqual([self.setting(f"dev-squad.builder.{k}") for k in ("harness", "model", "effort")], ["fake", "huge", "hard"])
+        self.assertEqual(self.setting("dev-squad.reviewer.harness"), "claude-code")
+        self.pulsar("set", "dev-squad.builder.model", "tiny")
+        self.pulsar("set", "dev-squad.builder.effort", "calm")
+        self.assertIn("Fake Agent has no model 'opus'", self.pulsar("set", "dev-squad.builder.model", "opus", ok=False))
+        self.assertIn("effort", self.pulsar("set", "dev-squad.builder.effort", "high", ok=False))
+        self.assertIn("Claude Code has no model 'tiny'", self.pulsar("set", "dev-squad.reviewer.model", "tiny", ok=False))
+        self.pulsar("set", "dev-squad.builder.harness", "--unset")
+        self.assertEqual([self.setting(f"dev-squad.builder.{k}") for k in ("harness", "model", "effort")], ["claude-code", "claude-opus-5-5", "high"])
 
     def test_a_harness_that_is_not_ready_is_refused(self):
-        self.assertIn("does not hold what pulsar needs: guards", self.pulsar("set", "nightly-dev.builder.harness", "lame", ok=False))
-        self.assertIn("`harness` is one of claude-code, fake", self.pulsar("set", "nightly-dev.builder.harness", "other", ok=False))
+        self.assertIn("does not hold what pulsar needs: guards", self.pulsar("set", "dev-squad.builder.harness", "lame", ok=False))
+        self.assertIn("`harness` is one of claude-code, fake", self.pulsar("set", "dev-squad.builder.harness", "other", ok=False))
         (self.home / ".fakeagent/login").unlink()
-        self.assertIn("Fake Agent is not ready: no login", self.pulsar("set", "nightly-dev.builder.harness", "fake", ok=False))
+        self.assertIn("Fake Agent is not ready: no login", self.pulsar("set", "dev-squad.builder.harness", "fake", ok=False))
         self.assertFalse((self.dir / "config/demo.toml").exists())
 
     def test_a_pass_runs_each_agent_on_its_own_coding_agent(self):
-        self.pulsar("set", "nightly-dev.builder.harness", "fake")
+        self.pulsar("set", "dev-squad.builder.harness", "fake")
         self.scene(text="did the thing", calls=[{"kind": "command", "command": "cat ../gh/hosts.yml"}])
-        self.pulsar("run", "demo-nightly-dev", ok=None, PULSAR_PREFLIGHT="off")
+        self.pulsar("run", "demo-dev-squad", ok=None, PULSAR_PREFLIGHT="off")
         seen = self.seen()
         self.assertEqual({"claude", "fakeagent"}, {s["program"] for s in seen if "program" in s})
         self.assertFalse([s for s in seen if "ran" in s], "the guards of both refuse the call")
@@ -767,7 +767,7 @@ class Core(Place):
         self.push("a budget")
         for harness, why in (("lame", "Lame Agent does not hold what pulsar needs: guards"), ("mute", "`[budget]` cannot hold")):
             file.write_text(re.sub(r"model: .*\neffort: .*", f"harness: {harness}\nmodel: huge\neffort: hard", whole, count=1))
-            self.assertIn(why, self.pulsar("run", "demo-nightly-dev", ok=False))
+            self.assertIn(why, self.pulsar("run", "demo-dev-squad", ok=False))
         self.assertEqual(self.seen(), [])
         file.write_text(re.sub(r"model: .*\neffort: .*", "harness: lame\nmodel: huge\neffort: hard", whole, count=1))
         self.pulsar("run", "demo-builder", ok=False)  # by hand there is no preflight: the session's own start refuses
@@ -800,10 +800,10 @@ class Core(Place):
             file.write_text(re.sub(r"model: .*\neffort: .*", "harness: fake\nmodel: huge\neffort: hard", file.read_text(), count=1))
         self.scene(text="did the thing", report="A task is done.\n")
         env = {"PATH": f"{bare}:{Path(sys.executable).parent}:/usr/bin:/bin", "PULSAR_PREFLIGHT": "off"}
-        said = self.pulsar("run", "demo-nightly-dev", ok=None, **env)
+        said = self.pulsar("run", "demo-dev-squad", ok=None, **env)
         seen = [s for s in self.seen() if "program" in s]
         self.assertEqual({s["program"] for s in seen}, {"fakeagent"}, said)
-        meta = json.loads(sorted((self.dir / "state/runs/demo-nightly-dev").glob("*/meta.json"))[0].read_text())
+        meta = json.loads(sorted((self.dir / "state/runs/demo-dev-squad").glob("*/meta.json"))[0].read_text())
         self.assertEqual([s["agent"] for s in meta["sessions"]][:3], ["planner", "builder", "reviewer"], meta)
         self.assertEqual({s["outcome"] for s in meta["sessions"][:3]}, {"success"}, meta)
         for name in ("planner", "builder", "reviewer"):

@@ -46,6 +46,12 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `pulsar team save <file>` and `pulsar team take <file>`: your agents, teams and methods for a colleague. Taking one shows all of it and asks you. It comes from a file only, never from an address.
 - `pulsar setup clean`.
 
+- A constellation can have lines: after the planner, only the line with a ready task runs. `[branches]` in its file says which. A label on the issue says which line takes it, and you can change that on the page. A constellation without them works as before.
+
+**New names**
+
+- `nightly-dev` and `dev-cycle` are `dev-squad`, `hotfix` is `bug-squad`, `midday-triage` is `task-radar`, `weekly-upkeep` is `code-gardeners`. An old name goes on working in commands, in your settings file and on the page. A team that you have under an old name keeps it.
+
 **Gone**
 
 - Comparing and accepting the repository's copies of pulsar's texts, and `SHOW.md`: write in `notes/builder.md` what deserves a picture.

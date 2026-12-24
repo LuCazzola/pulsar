@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import common, connectors, consent, disk, files, places, repositories, setupbox, states, team, trust
+from . import common, connectors, consent, disk, files, lines, places, repositories, setupbox, states, team, trust
 from .bridge.plain import cut
 
 
@@ -26,6 +26,7 @@ def write_session(work, routine, config, tag, app, questions=()):
         **trusted, "app": app or trusted["app"], "me": trust.my_id(), "scope": config.get("review", {}).get("scope", "agents"), "labels": states.state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
         "protect": strings(config.get("protect", {}).get("paths")), "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
+        "mark": lines.mark_of(routine), "marks": lines.marks(routine.get("repo", "")),
         **disk.limits_of(config)}))
     return note
 

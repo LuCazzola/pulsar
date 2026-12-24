@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import accounts, common, connectors, files, local_settings
+from . import accounts, common, connectors, files, local_settings, names
 
 
 def agents_of(repo):
@@ -82,6 +82,10 @@ def routine_path(rid):
 def load_routine(rid):
     path = routine_path(rid)
     if not path.exists():
+        # An old name of one of pulsar's constellations finds the new one, and the other way round.
+        also = [r for r in all_routines() if any(rid == f"{r['repo']}-{name}" for name in names.others(r.get("constellation", "")))]
+        if len(also) == 1:
+            return also[0]
         common.die(f"no routine named '{rid}' (see `pulsar list`)")
     return read_routine(path) or common.die(f"{path} is damaged: `pulsar sync` in the repository writes it again")
 

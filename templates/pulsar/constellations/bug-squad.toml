@@ -1,6 +1,6 @@
 description = "Build and review now, without planning. Runs by hand only."
 # No schedule: start it when a fix cannot wait for the night.
-#   pulsar restless hotfix --hours 2 --goal "issue 12"
+#   pulsar restless bug-squad --hours 2 --goal "issue 12"
 # The builder takes the task the goal names first. Without a goal it takes its usual next task.
 agents = ["builder", "reviewer"]
 loop = ["builder", "reviewer"]

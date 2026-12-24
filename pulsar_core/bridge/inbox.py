@@ -11,7 +11,7 @@ import json
 import re
 
 from .. import (
-    common, connectors, constellations, files, history, milestones, pause, repositories, routines, settings, states,
+    common, connectors, constellations, files, history, lines, milestones, names, pause, repositories, routines, settings, states,
     stopping, trust,
 )
 from ..jobs import asked as job_asked, store as jobs
@@ -74,6 +74,7 @@ SHAPES = {
     "constellation-add": {"constellation": matching(r"[a-z0-9][a-z0-9-]{0,39}"), "does": text(200, 0), "schedule": SCHEDULE, "agents": lambda v: bool(v) and AGENTS(v)},
     "constellation-agents": {"constellation": NAME, "agents": lambda v: AGENTS(v)},
     "constellation-remove": {"constellation": NAME}, "constellation-back": {"constellation": NAME},
+    "task-line": {"number": ISSUE, "mark": matching(r"([a-z0-9][a-z0-9-]{0,39})?")},
     "rank": {"order": lambda v: isinstance(v, list) and 0 < len(v) <= 100 and all(isinstance(g, list) and g and all(map(ISSUE, g)) for g in v)
              and len(all_ := [n for g in v for n in g]) == len(set(all_))},
     "milestone-close": {"number": ISSUE},
@@ -206,6 +207,9 @@ class Actions:
     def base(self):
         return common.STATE / "repos" / self.repo / "base"
 
+    def there(self):
+        return [*(common.slug(r["constellation"]) for r in routines.all_routines(self.repo) if r.get("constellation")), *constellations.constellations_removed(self.repo)]
+
     def constellation(self, name):
         path = routines.routine_path(f"{self.repo}-{name}")
         routine = json.loads(path.read_text()) if path.is_file() else {}
@@ -326,6 +330,15 @@ class Actions:
         self.github = True
         return "The ranking is saved. The agents follow it from their next session."
 
+    def task_line(self, given):
+        """A task goes to another line: another label on its issue."""
+        try:
+            lines.move(self.repo, self.base(), given["number"], given["mark"])
+        except ValueError as why:
+            raise No(f"{str(why)[:1].upper()}{str(why)[1:]}.") from None
+        self.github = True
+        return f"#{given['number']} is on the other line now."
+
     def milestone_close(self, given):
         moved = milestones.close_milestone(self.base(), given["number"])
         self.github = True
@@ -342,7 +355,7 @@ class Actions:
         if kind == "merge":
             return self.merge(n, given["value"], given["head"])
         issue, base = repositories.gh(self.base(), f"repos/{{owner}}/{{repo}}/issues/{n}"), self.base()
-        human = state.labels_at(base)["ready-for-human"]
+        human = lines.labels_at(base)["ready-for-human"]
         if issue.get("state") != "open" or human not in [label["name"] for label in issue.get("labels", [])]:
             raise No(f"#{n} does not wait for an answer any more.")
         if trust.changed_by(lambda *a: repositories.gh(base, *a), issue, self.policy)[0]:
@@ -416,6 +429,8 @@ def act(actions, given):
     """(ok, one sentence) of a request. Whatever goes wrong is an answer, never a crash."""
     try:
         with contextlib.redirect_stdout(io.StringIO()):
+            if given.get("constellation") and given["do"] != "constellation-add":  # a page from before the new names
+                given = dict(given, constellation=names.among(given["constellation"], actions.there()))
             return True, getattr(actions, given["do"].replace("-", "_"))(given)
     except (No, talks.No) as why:
         return False, str(why)

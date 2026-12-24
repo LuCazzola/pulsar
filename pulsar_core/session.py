@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 
 from . import (
-    accounts, briefing, common, connectors, consent, crossing, desk, disk, files, github_app, history, login_guard, milestone_texts,
+    accounts, briefing, common, connectors, consent, crossing, desk, disk, files, github_app, history, lines, login_guard, milestone_texts,
     milestones, pause, places, preflight, repositories, routines, spend, watch, workcopy,
 )
 from .bridge import about, show, statebox, trouble
@@ -198,6 +198,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     prompt = briefing.opening(texts, agent, routine.get("method"))
     if routine.get("target"):
         prompt += f" Your target branch is {routine['target']}."
+    prompt += lines.told(routine)
     prompt += f"\n\n{extra_prompt}" if extra_prompt else ""
     if resume:
         prompt = ("This session was cut off before it finished, and it now continues in the same working copy. "
@@ -225,6 +226,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     end_watch = disk.watch_size(work.parent, disk.limits_of(config)["run_gb"])
     try:
         if env["PULSAR_CAN"] == "plan":  # one planning round at a time, on all computers together
+            lines.make_marks(base, {line["mark"] for line in lines.all_lines(routine["repo"], on=True)})
             with held.hands() as hands:
                 held.take("plan-round", hands)
     except (github_app.AppError, *FAULTS, No) as error:

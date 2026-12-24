@@ -5,7 +5,7 @@ import os
 import re
 import sys
 
-from . import common, connectors, files, local_settings, offers, routines, sync
+from . import common, connectors, files, local_settings, names, offers, routines, sync
 from .connectors import ConnectorError
 
 
@@ -67,11 +67,13 @@ def set_local(args):
         print("\n".join(changed) if changed else f"nothing is set on this machine; {repo} runs with your team as it is")
         return {"repo": repo, "settings": found}
     name, *middle, key = args.setting.split(".")
+    if f"{repo}-{common.slug(name)}" not in routines_here:
+        name = names.among(common.slug(name), [r["constellation"] for r in routines_here.values() if r.get("constellation")])
     routine = routines_here.get(f"{repo}-{common.slug(name)}")
-    names = lambda kind: ", ".join(sorted(common.slug(r[kind]) for r in routines_here.values() if r.get(kind)))  # noqa: E731
+    there = lambda kind: ", ".join(sorted(common.slug(r[kind]) for r in routines_here.values() if r.get(kind)))  # noqa: E731
     if routine is None or len(middle) > 1:
         common.die(f"'{args.setting}' is no setting. Write <constellation>.<key>, <constellation>.<agent>.<key> or <agent>.<key>. "
-            f"Constellations: {names('constellation')}. Agents: {names('agent')}")
+            f"Constellations: {there('constellation')}. Agents: {there('agent')}")
     table, keys = (f"agents.{common.slug(name)}", local_settings.AGENT_KEYS) if "agent" in routine else (f"constellations.{common.slug(name)}", local_settings.CONSTELLATION_KEYS)
     if middle:
         if "agent" in routine or common.slug(middle[0]) not in [common.slug(m.split(":")[0]) for m in routine["agents"]]:

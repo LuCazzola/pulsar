@@ -13,7 +13,7 @@ from pulsar_core import (
 from pulsar_core.bridge.plain import line_of
 
 from . import facts, protection
-from .answers import NOTHING, SECTIONS, UNSET, merge, problems_of, propose, value_problems
+from .answers import NOTHING, SECTIONS, UNSET, merge, new_names, problems_of, propose, value_problems
 from .project import BRANCH
 from .steps import NoPlan, Stop, the_agent
 
@@ -32,7 +32,7 @@ def make(s, given):
     answers, sources = propose(s, about)
     account = answers["account"]
     if s.record.get("answers"):
-        answers, sources = {"second_person": answers["second_person"], **s.record["answers"]}, {}
+        answers, sources = {"second_person": answers["second_person"], **new_names(s.record["answers"])}, {}
     if s.installed():  # the repository has its values, and this computer its account: they stay as they are
         config = s.merged_config()
         answers.update(account=account, schedules=s.constellations())

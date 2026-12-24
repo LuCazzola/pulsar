@@ -6,7 +6,7 @@ import shutil
 import zoneinfo
 from pathlib import Path
 
-from pulsar_core import accounts, connectors, github_app, installing, places
+from pulsar_core import accounts, connectors, github_app, installing, names, places
 
 from . import facts
 from .steps import my_login, the_agent
@@ -86,6 +86,13 @@ def problems_of(given, proposed, where=""):
         elif type(value) is not type(usual) or isinstance(value, list) and not all(isinstance(v, str) and v.strip() for v in value):
             out.append(f"{where}{key}: must be {WORDS[type(usual)]}")
     return out
+
+
+def new_names(answers):
+    """Answers from before 0.3.19 can name one of pulsar's constellations by its old name."""
+    if isinstance(answers.get("schedules"), dict):
+        answers["schedules"] = {names.NEW.get(name, name): schedule for name, schedule in answers["schedules"].items()}
+    return answers
 
 
 def merge(proposed, given):

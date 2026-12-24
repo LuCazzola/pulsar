@@ -4,7 +4,7 @@ import json
 import re
 import tomllib
 
-from . import common, connectors, files
+from . import common, connectors, files, names
 
 
 def check_schedule(schedule):
@@ -55,6 +55,11 @@ def local_settings(repo):
             common.die(f"{path}: `{kind}` cannot be set on one machine. It holds [agents.<name>] and [constellations.<name>] only; "
                 "any other setting is the repository's, in .skills/pulsar/config.toml")
     out = {kind: tables(kind, given.get(kind, {})) for kind in ("agents", "constellations")}
+    for name in [n for n in out["constellations"] if n in names.NEW]:  # the old name of one that has only the new one here
+        old = out["constellations"][name]
+        if "order" not in old and not any((folder / "constellations" / f"{name}.toml").is_file() for folder in (common.SECRETS, common.SECRETS / repo)):
+            out["constellations"][names.NEW[name]] = {**old, **out["constellations"].get(names.NEW[name], {})}
+            del out["constellations"][name]
     for name, table in out["agents"].items():
         check(f"agents.{name}", AGENT_KEYS, table)
     for name, table in out["constellations"].items():
@@ -146,8 +151,8 @@ def apply_local(repo, wanted, zoned, methods):
         if table.get("schedule"):
             table["schedule"] = zoned(table["schedule"])
             check_schedule(table["schedule"])
-        if routine and "max_rounds" in table and not routine["loop"]:
-            print(f"note: {name}.max_rounds has no effect: the constellation has no `loop`")
+        if routine and "max_rounds" in table and not routine["loop"] and not routine.get("lines"):
+            print(f"note: {name}.max_rounds has no effect: the constellation has no `loop` and no `[branches]`")
             del table["max_rounds"]
         put_over(routine, table)
 

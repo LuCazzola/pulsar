@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 from . import (
-    accounts, common, connectors, consent, crossing, files, github_app, installing, local_settings, places,
+    accounts, common, connectors, consent, crossing, files, github_app, installing, lines, local_settings, places,
     repositories, reviews, routines, team,
 )
 from .connectors import ConnectorError
@@ -107,7 +107,7 @@ def sync_repo(repo_name, url):
         problem = team.constellation_problem(spec, {r["agent"] for r in wanted.values() if "agent" in r})
         if problem:
             common.die(f"{name}: {problem}")
-        members = spec["agents"]
+        first, branches = lines.of(spec)
         schedule = zoned(spec.get("schedule", ""))
         if schedule:
             local_settings.check_schedule(schedule)
@@ -123,7 +123,8 @@ def sync_repo(repo_name, url):
             common.die(f"{name}: its target '{target}' is an owner branch (`[merge] owner_branches`), which no agent merges into; "
                 "give the constellation another target, or take the branch off the list")
         wanted[rid] = {"id": rid, "repo": repo_name, "url": url, "constellation": name,
-                       "description": spec.get("description", ""), "agents": members, "loop": loop, "max_rounds": max_rounds if loop else 1,
+                       "description": spec.get("description", ""), "agents": lines.everyone(first, branches), "loop": loop, "max_rounds": max_rounds if loop or branches else 1,
+                       **({"first": first, "lines": branches} if branches else {}),
                        "schedule": schedule, "target": target, "runs": runs,
                        "prefer": [str(m) for m in spec.get("prefer", [])]}
     for name, table in local_settings.local_settings(repo_name)["constellations"].items():
@@ -143,13 +144,15 @@ def sync_repo(repo_name, url):
             if ours["agents"]:
                 ours["changed"] = True
             order, count = table["order"], len(ours["loop"])
-            if not count or not any(order[i:i + count] == ours["loop"] for i in range(len(order))):
+            if ours.get("lines"):
+                ours["first"], ours["lines"] = lines.reorder(ours["first"], ours["lines"], order)
+            elif not count or not any(order[i:i + count] == ours["loop"] for i in range(len(order))):
                 # An agent that writes code and the reviewer right after it answer each other in the same run.
                 can = [wanted[f"{repo_name}-{common.slug(a)}"]["can"] for a in order]
                 pair = next((i for i in range(len(can) - 1) if can[i:i + 2] == ["code", "review"]), None)
                 ours["loop"] = [] if pair is None else order[pair:pair + 2]
                 ours["max_rounds"] = 3 if ours["loop"] else 1
-            named = {m.split(":")[0]: m for m in ours["agents"]}  # with the method that the repository's file picks
+            named = {m.split(":")[0]: m for m in ours["agents"]}  # with the method that the constellation's file picks
             ours["agents"] = [named.get(a, a) for a in order]
             wanted[rid] = ours
     existing = {r["id"]: r for r in routines.all_routines(repo_name)}

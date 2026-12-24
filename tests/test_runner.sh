@@ -50,7 +50,8 @@ mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/puls
 printf 'description = "Write a report."\nagents = ["reporter"]\nschedule = "*-*-* 07:00:00"\n' > .skills/pulsar/constellations/morning-report.toml
 printf -- '---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite the report in .pulsar-run/report.md.\n' > .skills/pulsar/agents/reporter.md
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
-sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml  # the loop has its own test below
+# The team of the night under the name that it had before 0.3.19. The loop has its own test below.
+rm .skills/pulsar/constellations/dev-squad.toml; printf 'description = "Turn milestones into merged pull requests."\nagents = ["planner", "builder", "reviewer"]\nschedule = "*-*-* 01:00:00"\n' > .skills/pulsar/constellations/nightly-dev.toml
 sed -i 's|^setup = .*|setup = "mkdir -p .pulsar-run; echo built >> .pulsar-run/setup-ran"|; s|^deny_read = .*|deny_read = ["~"]|' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main
 
@@ -295,7 +296,7 @@ ok "doctor is silent about the old page of a config that does not name it" '! ec
 printf '\n[report]\nsheet = "https://x"\n[notify]\npush = true\n' >> .skills/pulsar/config.toml && commit -qam old && git push -q origin main
 ok "doctor says in one line that the old page and the notices are gone" '[ "$($R doctor . 2>&1 | grep -c "^note  .*gone since 0.2")" = 1 ]'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main
-ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation hotfix: off"'
+ok "doctor says what each constellation does" 'echo "$out" | grep -q "^note  constellation nightly-dev: on, " && echo "$out" | grep -q "^note  constellation bug-squad: off"'
 sed -i 's|^allow_read = .*|allow_read = ["~/.local/share/uv"]|' .skills/pulsar/config.toml && commit -qam uv && git push -q origin main
 ok "doctor fails a folder that holds a tool folder" '$R doctor . 2>&1 | grep -q "^FAIL  no session gets a place with tools, keys or start-up files: sandbox.allow_read: ~/.local/share/uv .*uv/python, and only that"'
 git -c user.name=test -c user.email=test@example.com revert --no-edit HEAD >/dev/null && git push -q origin main

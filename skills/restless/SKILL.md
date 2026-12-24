@@ -9,7 +9,7 @@ What you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING
 
 One constellation runs pass after pass, with no idle time, until the hours are over.
 
-Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), then what the user wants from this run, with or without quotes. Example: `/pulsar:restless nightly-dev 8 "prefer the login milestone, then the faster start"`. In a command you show, always write the quotes.
+Arguments: $ARGUMENTS. First the constellation, then the hours (72 is fine), then what the user wants from this run, with or without quotes. Example: `/pulsar:restless dev-squad 8 "prefer the login milestone, then the faster start"`. In a command you show, always write the quotes.
 
 - With no constellation named, list those of `pulsar status` with their descriptions, and ask which.
 - Match each milestone the user names to an open one (`gh api "repos/{owner}/{repo}/milestones?state=open" --jq '.[].title'`). Pass its exact title with `--prefer`, once for each. Say that it is a preference: the agents take other work when those have nothing ready.

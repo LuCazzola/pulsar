@@ -304,12 +304,12 @@ class Report(Shown):
         self.assertEqual(next(i for i in part["items"] if i["number"] == 31)["text"], "", "without the line, its title says it")
 
     def test_a_task_goes_to_the_constellation_that_took_it(self):
-        constellations.change_constellations("demo", "back", "hotfix")
+        constellations.change_constellations("demo", "back", "bug-squad")
         self.ran(hours=1)
-        self.ran("demo-hotfix", hours=2)
-        self.ran("demo-builder", hours=2, by="demo-hotfix", tasks=[4, 7])
+        self.ran("demo-bug-squad", hours=2)
+        self.ran("demo-builder", hours=2, by="demo-bug-squad", tasks=[4, 7])
         self.github(self.merged(30, 4), self.merged(31, 9), issues=[issue(7, BOT, labels=[{"name": "in-progress"}], updated_at=NOW(1))])
-        self.assertEqual([(p["constellation"], [i["number"] for i in p["items"]]) for p in self.report()], [("nightly", [31]), ("hotfix", [30, 7])])
+        self.assertEqual([(p["constellation"], [i["number"] for i in p["items"]]) for p in self.report()], [("nightly", [31]), ("bug-squad", [30, 7])])
 
     def test_a_run_with_no_task_says_what_it_did_and_an_old_one_is_not_there(self):
         self.github()

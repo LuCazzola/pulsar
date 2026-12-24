@@ -25,6 +25,7 @@ That is for all projects. `~/.config/pulsar/<repo>/constellations/` is for this 
 - `description`: one sentence, what it is for.
 - `agents`: the order. `"builder:elephant-goldfish"` picks a method for this constellation only.
 - `loop`, `max_rounds`: agents of `agents`, next to each other, that run again while one of them finds work, at most `max_rounds` times.
+- Lines, in place of `agents` and `loop`: `first = ["planner"]`, then a table for each line, `[branches.<name>]` with its `agents`. After the first agents, only a line with a ready task runs. `mark = "<label>"` gives a line the issues with that label; one line has no mark and takes the others. The planner sets the marks. The agents of a line run again up to `max_rounds` times.
 - `runs`: how many runs follow one another at each start, 1 by default.
 - `schedule`: a systemd calendar expression in the repository's time zone. Check it with `systemd-analyze calendar "<expression>"`. Leave it out for one that runs only by hand.
 - `prefer`: titles of milestones to move first. The agents take other work when those have nothing ready.
