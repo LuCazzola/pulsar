@@ -1,4 +1,4 @@
-//! `COVERAGE.md` has a line for each command and for each lock, and the cases that it names are there.
+//! `COVERAGE.md` has a line for each command and for each lock, and the cases that it names are there and run.
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -6,6 +6,8 @@ use contract::{program, world};
 use regex::Regex;
 
 const TABLE: &str = include_str!("../COVERAGE.md");
+/// The one program of all cases. Cargo runs no file that is not named in it.
+const ALL: &str = include_str!("all.rs");
 
 /// The first two cells of each row of the tables under the headings that `wanted` takes.
 fn rows(text: &str, wanted: impl Fn(&str) -> bool) -> Vec<(String, String)> {
@@ -45,6 +47,17 @@ fn each_command_and_each_lock_has_a_line() {
 
 #[test]
 fn each_line_names_a_case_that_is_there_or_says_why_not() {
+    for folder in ["tests", "attacks", "found"] {
+        for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).expect("a folder of cases") {
+            let name = file.expect("a file of cases").file_name().into_string().expect("a name");
+            let line = format!("mod {};", name.trim_end_matches(".rs"));
+            assert!(
+                name == "all.rs" || ALL.lines().any(|one| one == line),
+                "tests/all.rs does not name {folder}/{name}, so it does not run"
+            );
+        }
+    }
+
     let case = Regex::new(r"`(\w+)::(\w+)`").expect("a pattern");
     let task = Regex::new(r"#\d+").expect("a pattern");
     for (name, covered) in rows(TABLE, |_| true) {
