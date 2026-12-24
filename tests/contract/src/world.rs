@@ -49,8 +49,10 @@ timezone = "Europe/Rome"
 const SET_UP: &str = r#"{"ready": "2026-12-24"}"#;
 /// The longest that one start of the program may take.
 pub(crate) const LIMIT: Duration = Duration::from_secs(50);
+/// The seconds that [`World::wait_for`] waits instead, for a program that is known to bring nothing about.
+pub const PATIENCE: &str = "CONTRACT_PATIENCE";
 /// Where the real programs are. A case never uses the PATH of the person.
-const SYSTEM: &str = "/usr/bin:/bin";
+pub(crate) const SYSTEM: &str = "/usr/bin:/bin";
 /// Programs that act outside the case. The stand-in for `claude`, `gh`, `systemctl`, `systemd-run` and `loginctl`
 /// answers; it refuses the others, so a case that needs one sees that it has none.
 const STAND_INS: &[&str] = &[
@@ -417,9 +419,11 @@ impl World {
 
     /// Wait until `there` is true: something that a program in the background does.
     pub fn wait_for(&self, what: &str, there: impl Fn() -> bool) {
-        let end = Instant::now() + LIMIT;
+        let set = std::env::var(PATIENCE).ok();
+        let limit = set.map_or(LIMIT, |text| Duration::from_secs(text.parse().expect("CONTRACT_PATIENCE is a number of seconds")));
+        let end = Instant::now() + limit;
         while !there() {
-            assert!(Instant::now() < end, "after {LIMIT:?} still not: {what}");
+            assert!(Instant::now() < end, "after {limit:?} still not: {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
     }

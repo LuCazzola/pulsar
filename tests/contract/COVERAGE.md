@@ -59,6 +59,10 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
 | `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
 
+## A program that refuses nothing
+
+`refusals::each_attack_case_fails_with_a_program_that_does_nothing` starts each case in `attacks/` once more, with `/bin/true` as the program. It finds the cases by itself, and names each one that does not fail. A case that says `NOT RUN` is listed, and does not count as passed.
+
 ## Two programs
 
 `tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_know_the_old_names_of_the_constellations` and `two_programs::a_command_finds_a_constellation_under_its_other_name` hold for names from before 0.3.19.
