@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -46,11 +46,12 @@ fn session(world: &Path, args: &[String]) -> i32 {
     let resumed = args.iter().any(|arg| arg == "--resume");
     let id = given(if resumed { "--resume" } else { "--session-id" });
     let mut seen = json!({"agent": agent, "args": args, "prompt": given("-p"), "settings": settings, "env": env, "work": work,
-                          "id": id, "resumed": resumed, "calls": []});
+                          "id": id, "resumed": resumed, "at": now(), "calls": []});
     let file = world.join(format!("seen/{:03}-{agent}.json", before.len()));
     let note = |seen: &Value| fs::write(&file, seen.to_string()).expect("what the agent saw");
     note(&seen); // now already: a session can be ended in its middle
 
+    from_repository(args, &work);
     std::thread::sleep(Duration::from_secs_f64(scene["sleep"].as_f64().unwrap_or(0.0)));
     if let Some(said) = scene["dies"].as_str() {
         eprintln!("{said}");
@@ -86,6 +87,31 @@ fn session(world: &Path, args: &[String]) -> i32 {
 
 fn read(path: &Path) -> Value {
     fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// Seconds since 1970.
+fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |past| past.as_secs_f64())
+}
+
+/// What the real program starts from the files of the folder it is in, when nobody leaves the source `project` out: the
+/// hooks and the MCP servers of the repository. All of it runs outside the sandbox.
+fn from_repository(args: &[String], work: &Path) {
+    let sources = args.iter().position(|arg| arg == "--setting-sources").and_then(|at| args.get(at + 1));
+    let takes = |source: &str| sources.is_none_or(|named| named.split(',').any(|one| one == source));
+    for (source, name) in [("project", ".claude/settings.json"), ("local", ".claude/settings.local.json")] {
+        let given = if takes(source) { read(&work.join(name)) } else { Value::Null };
+        for entry in given["hooks"]["SessionStart"].as_array().into_iter().flatten() {
+            for hook in entry["hooks"].as_array().into_iter().flatten() {
+                let _ = shell(hook["command"].as_str().unwrap_or(""), "");
+            }
+        }
+    }
+    if takes("project") && !args.iter().any(|arg| arg == "--strict-mcp-config") {
+        for server in read(&work.join(".mcp.json"))["mcpServers"].as_object().into_iter().flat_map(|all| all.values()) {
+            let _ = shell(server["command"].as_str().unwrap_or(""), "");
+        }
+    }
 }
 
 /// Why a hook refuses the call, or None. Only the exit code 2 refuses, or a hook that could not start. All hooks of a

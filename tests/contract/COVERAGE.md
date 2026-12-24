@@ -10,26 +10,26 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `install` | #15 |
 | `update` | #15 |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
-| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. More in #14 |
-| `restless` | #14 |
+| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_constellation_that_runs_is_not_started_twice`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it` |
+| `restless` | `passes::a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle`, `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
 | `list` | `commands::list_shows_each_routine_with_its_time_and_its_last_result` |
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
 | `verify` | #15 |
 | `publish` | #17 |
-| `account` | #14 |
+| `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | #15 |
 | `app` | #15 |
-| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. The rest in #14 |
-| `agent` | #14 |
-| `constellation` | #14 |
+| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
+| `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
+| `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `team` | #15 |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | #15 |
-| `review` | #14 |
-| `accept` | #14 |
+| `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
+| `accept` | `stops::accept_takes_a_yes_at_a_terminal_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
 | `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person` |
 | `issues` | `trust::a_strangers_words_are_not_shown` |
@@ -45,7 +45,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `ask` | #17 |
 | `show` | #17 |
 | `reply` | #17 |
-| `stop` | #14 |
+| `stop` | `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
 | `page` | #17 |
 | `page-look` | #17 |
 | `talk-guard` | #17 |
@@ -69,12 +69,12 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | A fresh clone for each run | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` |
 | The Bash sandbox | #15 checks the settings that `verify` hands over. The sandbox itself is the coding agent's, and no case starts the real one |
 | The setup sandbox | `runs::the_setup_command_runs_in_a_box`, only where this computer makes a box |
-| No settings from the repository | #14 |
-| Your own team | #14 |
+| No settings from the repository | `stops::a_hostile_repository_starts_nothing`, `stops::a_link_in_place_of_the_settings_starts_nothing` |
+| Your own team | `stops::a_merge_changes_no_team_on_this_computer` |
 | A fixed list of tools | `guards::a_session_has_a_fixed_list_of_tools`. The stand-in for the coding agent refuses a tool that `--tools` leaves out |
 | Permission rules | `guards::the_settings_of_a_session_hide_the_secrets_from_the_file_tools`. For `[sandbox] deny_read` it shows the hooks: Python has no rule for it |
 | The guard | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries one push and one protected file. `guards::each_role_has_acts_that_are_not_its_own`, `guards::a_protected_file_is_not_edited`, `guards::a_link_leads_to_no_protected_file`, `guards::a_session_does_not_shorten_the_list_of_protected_files`, `guards::a_disguised_command_is_read`. Known difference: `role_guard::the_role_guard_passes_broken_input` |
-| Your yes on each computer | #14 |
+| Your yes on each computer | `stops::settings_that_somebody_else_merged_start_nothing`, `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::settings_that_the_owner_merged_are_taken_and_told`, `stops::a_run_keeps_the_settings_that_were_accepted` |
 | Branch protection, where GitHub has it | None: GitHub holds this lock, and no program of ours does |
 
 ## A job in its box

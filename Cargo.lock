@@ -39,6 +39,7 @@ version = "0.0.0"
 dependencies = [
  "regex",
  "ring",
+ "rustix",
  "serde_json",
  "tempfile",
 ]
