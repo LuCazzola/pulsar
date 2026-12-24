@@ -6,7 +6,7 @@ use crate::computer::in_session_of_an_agent;
 use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS};
 use crate::routines::{self, Routine, agent_in};
 use crate::text::{json as shown, slug};
-use crate::{Computer, Result, Table, claude_code, fail, files, sync, tables};
+use crate::{Computer, Result, Table, claude_code, fail, files, names, sync, tables};
 
 /// A setting that `pulsar set` can change.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -25,8 +25,8 @@ impl Setting {
     }
 
     /// The setting, its value, and the one that it would have.
-    pub fn line(&self, between: &str) -> String {
-        format!("{}{between}{} (else: {})", self.setting, shown(&self.value), shown(&self.repository))
+    pub fn line(&self, between: &str, gap: &str) -> String {
+        format!("{}{between}{}{gap}(else: {})", self.setting, shown(&self.value), shown(&self.repository))
     }
 }
 
@@ -92,7 +92,7 @@ pub fn set(computer: &Computer, change: &Change) -> Result<Value> {
     let here = routines::by_id(computer, repo)?;
     if change.setting.is_empty() {
         let found = all(computer, repo)?;
-        let changed: Vec<String> = found.iter().filter(|one| !one.is_usual()).map(|one| one.line(" = ")).collect();
+        let changed: Vec<String> = found.iter().filter(|one| !one.is_usual()).map(|one| one.line(" = ", "  ")).collect();
         let usual = format!("nothing is set on this machine; {repo} runs with your team as it is");
         computer.tell(if changed.is_empty() { usual } else { changed.join("\n") });
         return Ok(json!({"repo": repo, "settings": found}));
@@ -103,6 +103,8 @@ pub fn set(computer: &Computer, change: &Change) -> Result<Value> {
         [name, agent, key] => (slug(name), Some(slug(agent)), key),
         _ => (String::new(), None, ""),
     };
+    let is_here = |name: &str| here.contains_key(&format!("{repo}-{name}"));
+    let name = if is_here(&name) { name } else { names::among(&name, |one| here.values().any(|it| it.constellation() == Some(one))) };
     let Some(routine) = here.get(&format!("{repo}-{name}")) else {
         let there = |kind: fn(&Routine) -> Option<&str>| here.values().filter_map(kind).map(slug).collect::<Vec<_>>().join(", ");
         return fail(format!(

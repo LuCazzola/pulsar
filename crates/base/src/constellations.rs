@@ -10,7 +10,7 @@ use crate::computer::in_session_of_an_agent;
 use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS, MADE_KEYS};
 use crate::team::{self, METHODS, ROLES};
 use crate::text::{first_sentence, one_spaced, pattern, slug};
-use crate::{Computer, Fault, Result, fail, files, routines, runs, sync};
+use crate::{Computer, Fault, Result, fail, files, names, routines, runs, sync};
 
 pub enum Action<'a> {
     Add {
@@ -36,8 +36,10 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
     }
     let _alone = files::lock(computer, &format!("{repo}.settings.lock"), true)?; // one change at a time
     let here = routines::by_id(computer, repo)?;
-    let (table, id) = (format!("constellations.{name}"), format!("{repo}-{name}"));
     let given = local::read(computer, repo)?;
+    let known = |one: &str| given.constellations.contains_key(one) || here.values().any(|routine| routine.constellation() == Some(one));
+    let name = &if matches!(action, Action::Add { .. }) { name.to_string() } else { names::among(name, known) };
+    let (table, id) = (format!("constellations.{name}"), format!("{repo}-{name}"));
     let own = given.constellations.get(name);
     let there = here.get(&id);
     let ours = there.is_some_and(|routine| routine.0.contains_key("own"));

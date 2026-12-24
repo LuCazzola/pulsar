@@ -298,7 +298,10 @@ impl Sync<'_> {
 
     fn write(&self, wanted: &Wanted, existing: &Wanted) -> Result<()> {
         let computer = self.computer;
-        for (id, routine) in wanted {
+        // A person reads the agents first, then the team's constellations, then those of this computer alone.
+        let mut lines: Vec<(&String, &Routine)> = wanted.iter().collect();
+        lines.sort_by_key(|(_, routine)| (routine.constellation().is_some(), routine.0.contains_key("own")));
+        for (id, routine) in lines {
             let old = existing.get(id);
             if old.is_none() && routines::path_of(computer, id).exists() {
                 // A damaged file of this name is nobody's, and is written again.

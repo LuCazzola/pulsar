@@ -13,7 +13,9 @@ const CASES: &[&str] = &[
     "status_shows_the_settings_that_the_agents_run_with",
     "sync_makes_the_timers_that_the_team_asks_for",
     "agent_names_the_fault_in_a_wrong_file",
+    "a_command_finds_a_constellation_under_its_other_name",
     "a_file_with_a_wrong_form_is_named",
+    "both_programs_know_the_old_names_of_the_constellations",
     "each_program_reads_what_the_other_wrote",
     "sync_refuses_settings_that_somebody_else_merged",
 ];

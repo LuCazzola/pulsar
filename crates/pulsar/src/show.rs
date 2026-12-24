@@ -62,7 +62,7 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         }
     }
     let changed: Vec<String> =
-        set::all(computer, repo)?.iter().filter(|one| !one.is_usual()).map(|one| format!("  {}", one.line(": "))).collect();
+        set::all(computer, repo)?.iter().filter(|one| !one.is_usual()).map(|one| format!("  {}", one.line(": ", " "))).collect();
     if !changed.is_empty() {
         computer.tell(format!("\nset on this machine only, in {}:\n{}", local::path(computer, repo).display(), changed.join("\n")));
     }

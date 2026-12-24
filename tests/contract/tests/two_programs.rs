@@ -84,11 +84,80 @@ fn each_program_reads_what_the_other_wrote() {
         first(&["status"]);
         assert_eq!(world.runs("demo-squad").len(), 1, "nobody recorded the end of the run that died");
         first(&["pause"]);
-        for args in [&["list"][..], &["logs", "demo-squad"], &["logs", "demo-zoe"], &["status"]] {
+        for args in [&["list"][..], &["set"], &["logs", "demo-squad"], &["logs", "demo-zoe"], &["status"]] {
             assert_eq!(lines(&first(args)), lines(&second(args)), "{args:?}");
         }
         second(&["resume"]);
         assert!(!world.path("state/paused/demo").exists());
+    }
+}
+
+/// A constellation of the person that has an old name.
+const OLD_FILE: &str = "config/demo/constellations/dev-cycle.toml";
+const OLD: &str = "description = \"Mine.\"\nagents = [\"builder\"]\n";
+
+/// Before 0.3.19 `dev-squad` was `dev-cycle`. A person who wrote the old name keeps what they asked for.
+#[test]
+fn both_programs_know_the_old_names_of_the_constellations() {
+    let settings_file = "config/demo.toml";
+    for (file, text, there, holds) in [
+        (settings_file, "[constellations.dev-cycle]\nremoved = true\n", None, json!({})),
+        (
+            settings_file,
+            "[constellations.dev-cycle]\nenabled = false\nschedule = \"*-*-* 04:44:00\"\n",
+            Some("dev-squad"),
+            json!({"enabled": false, "schedule": "*-*-* 04:44:00 Europe/Rome"}),
+        ),
+        // The new name wins, and of two old ones the first in the file.
+        (
+            settings_file,
+            "[constellations.nightly-dev]\nruns = 2\nmax_rounds = 5\n[constellations.dev-cycle]\nruns = 3\n[constellations.dev-squad]\nmax_rounds = 4\n",
+            Some("dev-squad"),
+            json!({"runs": 2, "max_rounds": 4}),
+        ),
+        (OLD_FILE, OLD, Some("dev-cycle"), json!({"description": "Mine."})),
+    ] {
+        let world = world!();
+        world.write(file, text);
+        done(world.pulsar(&["sync"]));
+        let found: Vec<&str> = ["dev-cycle", "nightly-dev", "dev-squad"]
+            .into_iter()
+            .filter(|name| world.path(&format!("state/routines/demo-{name}.json")).exists())
+            .collect();
+        assert_eq!(found, there.into_iter().collect::<Vec<_>>(), "{text}");
+        if let Some(name) = there {
+            let routine = json_file(&world.path(&format!("state/routines/demo-{name}.json")));
+            holds.as_object().expect("a table").iter().for_each(|(key, value)| assert_eq!(&routine[key], value, "{text}: {key}"));
+        }
+        let before = written(&world);
+        let again = done(python(&world, &["sync"]));
+        assert!(again.lines().all(|line| line.starts_with("unchanged ")), "{text}: {again}");
+        assert_eq!(written(&world), before, "{text}");
+    }
+}
+
+/// A command takes the old name for the new one, and the new one for a team that has the old one.
+#[test]
+fn a_command_finds_a_constellation_under_its_other_name() {
+    for (has, typed) in [("dev-squad", "dev-cycle"), ("dev-cycle", "dev-squad")] {
+        let worlds = [world!(), world!()];
+        if has == "dev-cycle" {
+            worlds.iter().for_each(|world| world.write(OLD_FILE, OLD));
+        }
+        let [ours, theirs] = &worlds;
+        done(ours.pulsar(&["sync"]));
+        done(python(theirs, &["sync"]));
+        for args in [
+            vec!["set".to_string(), format!("{typed}.runs"), "2".into()],
+            vec!["logs".into(), format!("demo-{typed}")],
+            vec!["constellation".into(), "remove".into(), typed.into()],
+            vec!["constellation".into(), "back".into(), typed.into()],
+        ] {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let named = |ran: Ran, world: &World| done(ran).replace(&world.path("").display().to_string(), "");
+            assert_eq!(named(ours.pulsar(&args), ours), named(python(theirs, &args), theirs), "{args:?}");
+        }
+        assert_eq!(json_file(&ours.path(&format!("state/routines/demo-{has}.json")))["runs"], 2);
     }
 }
 

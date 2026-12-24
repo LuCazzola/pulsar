@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::lines::Line;
 use crate::programs::{self, ASK, command, end_of};
 use crate::text::{last_line, pattern, slug};
-use crate::{Computer, Fault, Result, Table, claude_code, fail, files, local, tables};
+use crate::{Computer, Fault, Result, Table, claude_code, fail, files, local, names, tables};
 
 /// An agent or a constellation as its file has it. Keys that this version does not know stay.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -168,9 +168,18 @@ fn read(path: &Path) -> Option<Routine> {
     files::object(path).ok().flatten().map(Routine).filter(Routine::well_formed)
 }
 
+/// The routine with this id. An old name of one of pulsar's constellations finds the new one, and the other way round.
 pub fn load(computer: &Computer, id: &str) -> Result<Routine> {
     let path = path_of(computer, id);
     if id.contains('/') || !path.exists() {
+        let is_it = |routine: &Routine| {
+            let others = names::others(routine.constellation().unwrap_or(""));
+            others.iter().any(|name| id == format!("{}-{name}", routine.repo()))
+        };
+        let mut also: Vec<Routine> = all(computer).into_iter().filter(is_it).collect();
+        if let (Some(one), true) = (also.pop(), also.is_empty()) {
+            return Ok(one);
+        }
         return fail(format!("no routine named '{id}' (see `pulsar list`)"));
     }
     read(&path).ok_or_else(|| Fault::new(format!("{} is damaged: `pulsar sync` in the repository writes it again", path.display())))

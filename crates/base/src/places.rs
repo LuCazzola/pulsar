@@ -258,9 +258,10 @@ struct Check<'a>(&'a Computer);
 
 impl Check<'_> {
     /// A place as it is written, and as the disk has it after links. Without the case, because some disks do not tell it apart.
+    /// The way over the large letters is for signs that are an `s` only there, such as U+017F and U+1E9E.
     fn forms(&self, path: &Path) -> [PathBuf; 2] {
         let full = tidy(&self.0.full(&path.to_string_lossy()));
-        [&full, &real(&full)].map(|form| form.to_string_lossy().to_lowercase().into())
+        [&full, &real(&full)].map(|form| form.to_string_lossy().to_lowercase().to_uppercase().to_lowercase().into())
     }
 
     fn within(&self, inner: &Path, outer: &Path) -> bool {
@@ -369,6 +370,8 @@ mod tests {
             "/",
             "~/.ssh",
             "~/.SSH/id",
+            "~/.\u{17f}sh", // these two signs are an s and two of them, once the case is gone
+            "~/.\u{1e9e}h",
             "~/innocent",
             "~/state/x",
             "~/keys",
