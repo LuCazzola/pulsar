@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 
 use crate::computer::in_session_of_an_agent;
 use crate::local::{self, AGENT_KEYS, CONSTELLATION_KEYS, MADE_KEYS};
-use crate::team::{self, METHODS, ROLES};
+use crate::team::{self, CONSTELLATIONS, METHODS, ROLES};
 use crate::text::{first_sentence, one_spaced, pattern, slug};
-use crate::{Computer, Fault, Result, fail, files, names, routines, runs, sync};
+use crate::{Computer, Fault, Result, fail, files, routines, runs, sync};
 
 pub enum Action<'a> {
     Add {
@@ -37,14 +37,15 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
     let _alone = files::lock(computer, &format!("{repo}.settings.lock"), true)?; // one change at a time
     let here = routines::by_id(computer, repo)?;
     let given = local::read(computer, repo)?;
-    let known = |one: &str| given.constellations.contains_key(one) || here.values().any(|routine| routine.constellation() == Some(one));
-    let name = &if matches!(action, Action::Add { .. }) { name.to_string() } else { names::among(name, known) };
     let (table, id) = (format!("constellations.{name}"), format!("{repo}-{name}"));
     let own = given.constellations.get(name);
     let there = here.get(&id);
     let ours = there.is_some_and(|routine| routine.0.contains_key("own"));
     let is_one = there.is_some_and(|routine| routine.constellation().is_some());
+    // A file can say `removed` of a name that nothing has. Then there is nothing to bring back, and the name is free.
     let removed = own.is_some_and(local::OfConstellation::removed);
+    let has_agents = own.is_some_and(|own| own.order().is_some());
+    let unknown = there.is_none() && !has_agents && !team::files_of(computer, repo, CONSTELLATIONS)?.contains_key(name);
     let no_agent = |agents: &[String]| {
         let unknown =
             agents.iter().find(|agent| here.get(&format!("{repo}-{}", slug(agent))).is_none_or(|routine| routine.agent().is_none()));
@@ -52,13 +53,20 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
     };
     // None takes a line out. An empty list takes out the whole table.
     let changes: Vec<(&str, Option<Value>)> = match action {
-        Action::Add { .. } if removed => return fail(format!("'{name}' was removed here: bring it back, or choose another name")),
+        Action::Add { .. } if removed && !unknown => {
+            return fail(format!("'{name}' was removed here: bring it back, or choose another name"));
+        }
         Action::Add { .. } if there.is_some() || routines::path_of(computer, &id).exists() => {
             return fail(format!("the name '{name}' is taken"));
         }
         Action::Add { agents, description, schedule } => {
             no_agent(agents)?;
-            vec![("order", Some(json!(agents))), ("description", Some(json!(description))), ("schedule", Some(json!(schedule)))]
+            vec![
+                ("removed", None),
+                ("order", Some(json!(agents))),
+                ("description", Some(json!(description))),
+                ("schedule", Some(json!(schedule))),
+            ]
         }
         Action::Agents(agents) => {
             no_agent(agents)?;
@@ -71,7 +79,7 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
             vec![("order", (!agents.is_empty()).then(|| json!(agents)))]
         }
         Action::Remove => {
-            if !is_one && own.is_none_or(|own| own.order().is_none()) {
+            if !is_one && !has_agents {
                 return fail(format!("there is no constellation '{name}' here"));
             }
             if let Some(routine) = there
@@ -81,6 +89,7 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
             }
             if there.is_some() && !ours { vec![("removed", Some(true.into()))] } else { Vec::new() }
         }
+        Action::Back if unknown => return fail(format!("there is no constellation '{name}' here")),
         Action::Back if !removed => return fail(format!("'{name}' was not removed here")),
         Action::Back => vec![("removed", None)],
     };

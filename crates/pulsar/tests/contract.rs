@@ -20,11 +20,10 @@ const CASES: &[&str] = &[
     "setup::a_team_moves_to_a_colleague_as_data_with_a_yes",
     "stops::agent_names_the_fault_in_a_wrong_file",
     "team_save::a_team_that_nobody_can_take_is_not_saved",
-    "two_programs::a_command_finds_a_constellation_under_its_other_name",
     "two_programs::a_file_with_a_wrong_form_is_named",
-    "two_programs::both_programs_know_the_old_names_of_the_constellations",
     "two_programs::each_program_reads_what_the_other_wrote",
     "two_programs::sync_refuses_settings_that_somebody_else_merged",
+    "two_programs::the_rust_program_knows_no_old_name_of_a_constellation",
 ];
 
 #[test]

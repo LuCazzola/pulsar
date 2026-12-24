@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::lines::{self, Line};
 use crate::routines::agent_in;
 use crate::text::{pattern, slug};
-use crate::{Computer, Fault, Result, Table, fail, files, local, names, tables};
+use crate::{Computer, Fault, Result, Table, fail, files, local, tables};
 
 /// The kinds of files, each in a folder of its name, with their ending.
 pub const AGENTS: (&str, &str) = ("agents", "md");
@@ -54,10 +54,6 @@ pub fn files_of(computer: &Computer, repo: &str, (kind, ending): (&str, &str)) -
             if let Some(other) = here.insert(name, path.clone()) {
                 return fail(format!("{} and {} are one name to pulsar: rename one of them", other.display(), path.display()));
             }
-        }
-        if kind == CONSTELLATIONS.0 {
-            // One that a person has under its old name is not there a second time.
-            found.retain(|name, _| !names::others(name).iter().any(|other| here.contains_key(*other)));
         }
         for (name, path) in here {
             let text = files::text(&path)?.ok_or_else(|| Fault::at(&path, "cannot be read"))?;

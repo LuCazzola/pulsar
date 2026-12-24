@@ -92,73 +92,61 @@ fn each_program_reads_what_the_other_wrote() {
     }
 }
 
-/// A constellation of the person that has an old name.
-const OLD_FILE: &str = "config/demo/constellations/dev-cycle.toml";
-const OLD: &str = "description = \"Mine.\"\nagents = [\"builder\"]\n";
-
-/// Before 0.3.19 `dev-squad` was `dev-cycle`. A person who wrote the old name keeps what they asked for.
+/// Before 0.3.19 `dev-squad` was `dev-cycle` or `nightly-dev`. Known difference: Python takes an old name for the new one, and
+/// the Rust program knows it no more than any other word. It says so where it meets one.
 #[test]
-fn both_programs_know_the_old_names_of_the_constellations() {
-    let settings_file = "config/demo.toml";
-    for (file, text, there, holds) in [
-        (settings_file, "[constellations.dev-cycle]\nremoved = true\n", None, json!({})),
-        (
-            settings_file,
-            "[constellations.dev-cycle]\nenabled = false\nschedule = \"*-*-* 04:44:00\"\n",
-            Some("dev-squad"),
-            json!({"enabled": false, "schedule": "*-*-* 04:44:00 Europe/Rome"}),
-        ),
-        // The new name wins, and of two old ones the first in the file.
-        (
-            settings_file,
-            "[constellations.nightly-dev]\nruns = 2\nmax_rounds = 5\n[constellations.dev-cycle]\nruns = 3\n[constellations.dev-squad]\nmax_rounds = 4\n",
-            Some("dev-squad"),
-            json!({"runs": 2, "max_rounds": 4}),
-        ),
-        (OLD_FILE, OLD, Some("dev-cycle"), json!({"description": "Mine."})),
-    ] {
-        let world = world!();
-        world.write(file, text);
-        done(world.pulsar(&["sync"]));
-        let found: Vec<&str> = ["dev-cycle", "nightly-dev", "dev-squad"]
-            .into_iter()
-            .filter(|name| world.path(&format!("state/routines/demo-{name}.json")).exists())
-            .collect();
-        assert_eq!(found, there.into_iter().collect::<Vec<_>>(), "{text}");
-        if let Some(name) = there {
-            let routine = json_file(&world.path(&format!("state/routines/demo-{name}.json")));
-            holds.as_object().expect("a table").iter().for_each(|(key, value)| assert_eq!(&routine[key], value, "{text}: {key}"));
+fn the_rust_program_knows_no_old_name_of_a_constellation() {
+    // Side by side, because each one makes several worlds. A panic in one fails the case.
+    std::thread::scope(|both| {
+        for old in ["dev-cycle", "nightly-dev"] {
+            both.spawn(move || old_name(old));
         }
-        let before = written(&world);
-        let again = done(python(&world, &["sync"]));
-        assert!(again.lines().all(|line| line.starts_with("unchanged ")), "{text}: {again}");
-        assert_eq!(written(&world), before, "{text}");
-    }
+    });
 }
 
-/// A command takes the old name for the new one, and the new one for a team that has the old one.
-#[test]
-fn a_command_finds_a_constellation_under_its_other_name() {
-    for (has, typed) in [("dev-squad", "dev-cycle"), ("dev-cycle", "dev-squad")] {
-        let worlds = [world!(), world!()];
-        if has == "dev-cycle" {
-            worlds.iter().for_each(|world| world.write(OLD_FILE, OLD));
+fn old_name(old: &str) {
+    let strict = program::that_does("sync") != program::python();
+    let squad = "state/routines/demo-dev-squad.json";
+    let note = format!("demo.toml sets the constellation '{old}', and there is none of that name");
+    for line in ["removed = true", "enabled = false", "[constellations.OLD.agents.builder]\nmodel = \"haiku\""] {
+        let world = world!();
+        world.write("config/demo.toml", &format!("[constellations.{old}]\n{}\n", line.replace("OLD", old)));
+        let said = done(world.pulsar(&["sync"]));
+        assert_eq!(said.contains(&note), strict, "{line}: {said}");
+        if line != "removed = true" {
+            assert_eq!(json_file(&world.path(squad))["enabled"], strict || !line.starts_with("enabled"), "{line}");
+            continue;
         }
-        let [ours, theirs] = &worlds;
-        done(ours.pulsar(&["sync"]));
-        done(python(theirs, &["sync"]));
-        for args in [
-            vec!["set".to_string(), format!("{typed}.runs"), "2".into()],
-            vec!["logs".into(), format!("demo-{typed}")],
-            vec!["constellation".into(), "remove".into(), typed.into()],
-            vec!["constellation".into(), "back".into(), typed.into()],
-        ] {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let named = |ran: Ran, world: &World| done(ran).replace(&world.path("").display().to_string(), "");
-            assert_eq!(named(ours.pulsar(&args), ours), named(python(theirs, &args), theirs), "{args:?}");
+        assert_eq!(world.path(squad).exists(), strict, "{said}");
+        if strict {
+            // Nothing was removed, so nothing comes back, and the name is free.
+            let ran = world.pulsar(&["constellation", "back", old]);
+            assert!(ran.code == Some(1) && ran.err.contains(&format!("there is no constellation '{old}' here")), "{ran:?}");
+            done(world.pulsar(&["constellation", "add", old, "builder"]));
+            assert!(world.path(&format!("state/routines/demo-{old}.json")).exists() && world.path(squad).exists());
         }
-        assert_eq!(json_file(&ours.path(&format!("state/routines/demo-{has}.json")))["runs"], 2);
     }
+
+    let world = world!();
+    done(world.pulsar(&["sync"]));
+    let (runs, id, unknown) = (format!("{old}.runs"), format!("demo-{old}"), format!("there is no constellation '{old}' here"));
+    for (args, says) in [
+        (&["set", &runs, "2"][..], format!("'{runs}' is no setting")),
+        (&["logs", &id], format!("no routine named '{id}'")),
+        (&["constellation", "agents", old, "builder"], unknown.clone()),
+        (&["constellation", "remove", old], unknown.clone()),
+        (&["constellation", "back", old], unknown),
+    ] {
+        let ran = world.pulsar(args);
+        assert_eq!((ran.code, ran.err.contains(&says)), (Some(i32::from(strict)), strict), "{args:?}: {ran:?}");
+    }
+
+    // A file of the person makes a constellation of its name, whatever that name is. It takes no other one's place.
+    let world = world!();
+    world.write(&format!("config/demo/constellations/{old}.toml"), "description = \"Mine.\"\nagents = [\"builder\"]\n");
+    done(world.pulsar(&["sync"]));
+    assert_eq!(json_file(&world.path(&format!("state/routines/{id}.json")))["description"], "Mine.");
+    assert_eq!(world.path(squad).exists(), strict);
 }
 
 /// Bob merges what decides what runs here. Nothing of it reaches this computer.
