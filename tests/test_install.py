@@ -11,11 +11,8 @@ import http.server
 import io
 import json
 import os
-import pty
 import re
-import select
 import shutil
-import signal
 import subprocess
 import sys
 import tarfile
@@ -28,9 +25,8 @@ from pathlib import Path
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_setup as S  # noqa: E402
-import test_trust as T  # noqa: E402
+import helpers_setup as S  # noqa: E402
+import helpers as T  # noqa: E402
 from pulsar_core import github_app, newapp, repositories, terminal  # noqa: E402
 
 ROOT = T.ROOT
@@ -199,7 +195,7 @@ class App(T.Fake):
         self.assertFalse(terminal.browser_here())
 
 
-class Terminal(S.SetupTest):
+class Terminal(S.SetupCase):
     """`pulsar setup` and install.sh as a person runs them."""
 
     def setUp(self):
@@ -208,35 +204,8 @@ class Terminal(S.SetupTest):
         gh = (self.fake / "gh").read_text()
         (self.fake / "gh").write_text(gh.replace('  "api user")', '''  "auth refresh") echo "'repo', 'workflow'" > "$FAKE/scopes"; exit 0;;\n  "api user")'''))
 
-    def terminal(self, command, answers, seconds=100, **env):
-        """Run it in a terminal of its own. `answers`: [(part of the question, answer)]. Each is given once."""
-        child, end = pty.fork()
-        if child == 0:
-            os.chdir(self.repo)
-            os.execvpe(command[0], command, {**self.env, **env})
-        said, left, until = "", list(answers), time.monotonic() + seconds
-        read = 0
-        try:
-            while time.monotonic() < until:
-                if select.select([end], [], [], 0.2)[0]:
-                    try:
-                        said += os.read(end, 65536).decode(errors="replace")
-                    except OSError:
-                        break
-                for ask in left:
-                    at = said.find(ask[0], read)
-                    if at >= 0:
-                        os.write(end, (ask[1] + "\n").encode())
-                        left.remove(ask)
-                        read = at + len(ask[0])
-                        break
-            else:
-                os.kill(child, signal.SIGKILL)
-        finally:
-            code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
-            os.close(end)
-        self.assertEqual(left, [], said)
-        return code, said
+    def terminal(self, command, answers, **env):
+        return T.in_terminal(command, answers, self.repo, {**self.env, **env})
 
     def merges(self, **pull):
         """The person merges, or closes, the pull request a moment after it comes."""
@@ -469,4 +438,4 @@ class Terminal(S.SetupTest):
 
 
 if __name__ == "__main__":
-    unittest.main(argv=[*sys.argv, *([] if sys.argv[1:] else ["App", *(f"Terminal.{n}" for n in vars(Terminal) if n.startswith("test_"))])])
+    unittest.main()

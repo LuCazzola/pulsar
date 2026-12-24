@@ -3,16 +3,13 @@
 starts what the real program would start. And what the prompt tells of the project. Run: python3 tests/test_repository.py"""
 import json
 import subprocess
-import sys
 import unittest
-from pathlib import Path
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_desk as D  # noqa: E402
-import test_locks as L  # noqa: E402
-from test_trust import ROOT, git  # noqa: E402
+from helpers import ROOT, git
+from helpers_bridge import Sessions
+from helpers_desk import MAIN, URL
 from pulsar_core import accounts, consent, repositories, sync, workcopy  # noqa: E402
 
 GUARD = ".skills/pulsar/hooks/guard.py"
@@ -33,7 +30,7 @@ with open(SEEN, "w") as seen:
 """
 
 
-class Hostile(L.Sessions):
+class Hostile(Sessions):
     def setUp(self):
         super().setUp()
         self.ran, self.seen = self.run_dir / "ran", self.run_dir / "seen.json"
@@ -51,7 +48,7 @@ class Hostile(L.Sessions):
         for step in (["add", ".gitattributes"], ["commit", "-qm", "attributes"], ["push", "-q", "origin", "main"]):
             git(self.checkout, *step)
         self.accept()
-        self.assertEqual(sync.sync_quietly("demo", D.URL), "")
+        self.assertEqual(sync.sync_quietly("demo", URL), "")
 
     def play(self, agent, does=""):
         self.seen.unlink(missing_ok=True)
@@ -77,7 +74,7 @@ class Hostile(L.Sessions):
         self.assertIn("has no .skills/pulsar/hooks/guard.py", meta["summary"])
 
 
-class Words(L.Sessions):
+class Words(Sessions):
     def test_the_prompt_names_the_instructions_and_the_skills_of_the_accepted_commit(self):
         long = "Use it for exports. " * 40
         self.files({"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": "x", ".claude/rules/py.md": "x", "src/CLAUDE.md": "x",
@@ -102,9 +99,9 @@ class Words(L.Sessions):
         self.assertEqual(workcopy.project_words(self.base, "HEAD", accounts.agent_of()), "")
 
 
-class Tags(L.Sessions):
+class Tags(Sessions):
     def test_a_tag_never_stands_in_for_a_branch(self):
-        url, remote = D.URL, self.checkout.parent / "demo.git"
+        url, remote = URL, self.checkout.parent / "demo.git"
         base = repositories.base_clone("demo", url)
         main = git(base, "rev-parse", "refs/remotes/origin/main").stdout.strip()
         git(self.checkout, "switch", "-q", "-c", "theirs")
@@ -112,7 +109,7 @@ class Tags(L.Sessions):
         git(self.checkout, "commit", "-q", "--allow-empty", "-m", "not reviewed")
         bad = git(self.checkout, "rev-parse", "HEAD").stdout.strip()
         git(self.checkout, "push", "-q", "origin", "theirs")
-        for name in ("origin/main", f"origin/{D.MAIN}"):
+        for name in ("origin/main", f"origin/{MAIN}"):
             git(self.checkout, "push", "-q", "origin", f"{bad}:refs/tags/{name}")
             git(base, "fetch", "-q", str(remote), f"refs/tags/{name}:refs/tags/{name}")  # as a clone from before 0.3.17 has it
         long = "/".join(["x" * 240] * 3)  # together more than one command line takes
@@ -123,8 +120,8 @@ class Tags(L.Sessions):
         git(base, "tag", "origin/main", bad)
         self.assertEqual(repositories.default_branch(base), "main")
         self.assertEqual(consent.head_of(base), main)
-        self.assertEqual(repositories.follow_default(base, D.MAIN), "")
-        reached = subprocess.run(["git", "merge-base", "--is-ancestor", bad, f"refs/heads/{D.MAIN}"], cwd=remote).returncode
+        self.assertEqual(repositories.follow_default(base, MAIN), "")
+        reached = subprocess.run(["git", "merge-base", "--is-ancestor", bad, f"refs/heads/{MAIN}"], cwd=remote).returncode
         self.assertNotEqual(reached, 0, "the commit of the tag is not on the agents' branch")
 
 

@@ -3,6 +3,7 @@
 fault of one repository, of GitHub or of the line does not stop the rest. Also two computers, two
 repositories, and an address of one's own for the page. Run: python3 tests/test_steady.py"""
 import contextlib
+import datetime as dt
 import http.server
 import io
 import json
@@ -12,6 +13,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -20,9 +22,8 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_bridge as T  # noqa: E402
-from test_trust import BOT, OWNER, RUNNER, comment, git, issue  # noqa: E402
+from helpers import BOT, OWNER, RUNNER, comment, git, issue
+from helpers_bridge import Bridge, FULL, STATE_REPO, asked_text
 from pulsar_core import (  # noqa: E402
     common, github_app, history, locks, passes, pause, preflight, repositories, routines, session, sync, watch,
 )
@@ -31,7 +32,7 @@ from pulsar_core.connectors import ConnectorError  # noqa: E402
 URL, OTHER = "https://github.com/acme/demo.git", "https://github.com/acme/other.git"
 
 
-class Steady(T.Bridge):
+class Steady(Bridge):
     def setUp(self):
         super().setUp()
         self.home = Path(self.env["PULSAR_HOME"])
@@ -48,7 +49,7 @@ class Steady(T.Bridge):
     def second(self):
         """One more repository of this computer on the page. The clone of this one cannot be made."""
         routines.save_routine(dict(routines.load_routine("demo-nightly"), id="other-nightly", repo="other", url="https://github.com/acme/none.git"))
-        self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo", "other"]}))
+        self.statebox.setup_file().write_text(json.dumps({"state_repo": STATE_REPO, "repos": ["demo", "other"]}))
 
     def last(self, rid="demo-nightly"):
         return history.last_meta(rid) or {}
@@ -99,7 +100,7 @@ class Runs(Steady):
 
     def test_a_restless_run_tells_its_first_failed_sync_and_goes_on(self):
         self.patch(sync, "sync_repo", lambda *_: common.die("could not fetch"))
-        naps, sleep, before = [], T.time.sleep, self.records()
+        naps, sleep, before = [], time.sleep, self.records()
 
         def nap(seconds):
             if seconds < 1:  # `subprocess` waits this way for a program that is slow to end
@@ -107,7 +108,7 @@ class Runs(Steady):
             naps.append(seconds)
             if len(naps) == 3:
                 raise KeyboardInterrupt
-        self.patch(T.time, "sleep", nap)
+        self.patch(time, "sleep", nap)
         self.patch(preflight, "preflight", lambda routine: [])
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(KeyboardInterrupt, SystemExit):
             passes.cmd_restless(SimpleNamespace(constellation="nightly", hours=5, until="", cycle=0, goal="", prefer=[], repo="demo"))
@@ -213,7 +214,7 @@ class Loop(Steady):
     def test_a_broken_repository_does_not_stop_the_others(self):
         self.second()
         self.look(force=True)
-        self.assertEqual(self.state()["repo"], T.FULL)
+        self.assertEqual(self.state()["repo"], FULL)
         name = self.request("pause")
         self.put(f"{self.place('none')}/requests/{uuid.uuid4()}.json", "{}")
         self.look()
@@ -287,7 +288,7 @@ class Loop(Steady):
         self.assertIn("the line is down", str(self.page.doctor_lines("demo", URL)))
 
     def test_an_answer_whose_planner_did_not_start_is_kept(self):
-        self.world([comment(BOT, T.question(), "01:00")])
+        self.world([comment(BOT, asked_text(), "01:00")])
         self.look()
 
         def fails(*_):
@@ -319,7 +320,7 @@ class TwoRepositories(Steady):
             shutil.copy2(Path(self.env["PULSAR_CONFIG"]) / f"demo.app.{kind}", Path(self.env["PULSAR_CONFIG"]) / f"other.app.{kind}")
         self.setup_done("other")
         self.assertEqual(sync.sync_quietly("other", OTHER), "")
-        self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo", "other"]}))
+        self.statebox.setup_file().write_text(json.dumps({"state_repo": STATE_REPO, "repos": ["demo", "other"]}))
         there = "/repos/acme/other"
         self.world(**{there: {"id": 11, "owner": OWNER, "default_branch": "main"}, f"{there}/issues": [issue(9, OWNER, labels=[{"name": "in-progress"}], html_url="https://x/9")],
                       f"{there}/milestones": [], f"{there}/pulls": []})
@@ -329,7 +330,7 @@ class TwoRepositories(Steady):
 
     def test_each_has_its_own_state(self):
         self.look(force=True)
-        self.assertEqual([self.of(f)["repo"] for f in (T.FULL, "acme/other")], [T.FULL, "acme/other"])
+        self.assertEqual([self.of(f)["repo"] for f in (FULL, "acme/other")], [FULL, "acme/other"])
         self.assertEqual([t["number"] for t in self.of("acme/other")["tasks"]], [9])
         self.assertNotIn(9, [t["number"] for t in self.state()["tasks"]])
         self.assertEqual(self.of("acme/other")["troubles"], [])
@@ -337,7 +338,7 @@ class TwoRepositories(Steady):
     def test_a_request_reaches_only_its_own(self):
         self.look(force=True)
         name = str(uuid.uuid4())
-        given = {"v": 1, "id": name, "made": T.dt.datetime.now(T.dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": "pause"}
+        given = {"v": 1, "id": name, "made": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"), "do": "pause"}
         self.put(f"{self.place('other')}/requests/{name}.json", json.dumps(given))
         self.look()
         self.addCleanup(pause.flag("other").unlink, True)
@@ -431,23 +432,23 @@ class Computers(Steady):
         self.assertEqual(self.state()["computers"][0]["name"], "The big one", "it stays")
 
     def test_beside_a_computer_with_the_version_before(self):
-        old = {"v": 1, "written": "2026-12-22T01:00:00Z", "repo": T.FULL, "computers": [{"id": "0" * 32, "name": "old", "serves": True}]}
+        old = {"v": 1, "written": "2026-12-22T01:00:00Z", "repo": FULL, "computers": [{"id": "0" * 32, "name": "old", "serves": True}]}
         self.look(force=True)
-        self.put(f"{T.FULL}/state.json", json.dumps(old))
-        self.put(f"{T.FULL}/requests/{uuid.uuid4()}.json", "{}")
+        self.put(f"{FULL}/state.json", json.dumps(old))
+        self.put(f"{FULL}/requests/{uuid.uuid4()}.json", "{}")
         self.look(force=True)
         self.assertEqual(self.folders(), sorted(["acme", self.place().split("/")[0]]))
-        self.assertIn(f"{T.FULL}/requests/", self.box("ls-tree", "-r", "--name-only", "main"), "its requests are its own")
+        self.assertIn(f"{FULL}/requests/", self.box("ls-tree", "-r", "--name-only", "main"), "its requests are its own")
         for path in self.box("ls-tree", "-r", "--name-only", "main").splitlines():  # what 0.2 takes for pulsar's own files
             self.assertRegex(path, r"^(README\.md|[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+))$")
 
     def test_after_an_update_the_old_folder_of_this_computer_goes(self):
         self.look(force=True)
-        self.put(f"{T.FULL}/state.json", json.dumps({"v": 1, "computers": [{"id": self.locks.this_computer()["id"], "name": "x", "serves": True}]}))
-        self.put(f"{T.FULL}/media/{'a' * 64}.png", "x")
+        self.put(f"{FULL}/state.json", json.dumps({"v": 1, "computers": [{"id": self.locks.this_computer()["id"], "name": "x", "serves": True}]}))
+        self.put(f"{FULL}/media/{'a' * 64}.png", "x")
         self.look(force=True)
         self.assertEqual(self.folders(), [self.place().split("/")[0]])
-        self.assertNotIn(f"{T.FULL}/", self.box("ls-tree", "-r", "--name-only", "main"))
+        self.assertNotIn(f"{FULL}/", self.box("ls-tree", "-r", "--name-only", "main"))
 
     def test_a_computer_that_is_taken_off_leaves_nothing(self):
         self.assertEqual(self.cli().returncode, 0)
@@ -530,7 +531,7 @@ class Live(Steady):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.at = f"http://127.0.0.1:{server.server_address[1]}/"
-        self.statebox.setup_file().write_text(json.dumps({"state_repo": T.STATE_REPO, "repos": ["demo"], "address": self.at}))
+        self.statebox.setup_file().write_text(json.dumps({"state_repo": STATE_REPO, "repos": ["demo"], "address": self.at}))
         self.put_there()
         before = os.environ.pop("PULSAR_NO_PAGE_CHECK")
         self.addCleanup(os.environ.__setitem__, "PULSAR_NO_PAGE_CHECK", before)
@@ -652,7 +653,7 @@ class Address(Steady):
             self.site.publish("mine", self.checkout)
 
     def on_page(self, **more):
-        self.statebox.setup_file().write_text(json.dumps(dict({"state_repo": T.STATE_REPO, "repos": ["demo"], "site": "mine", "address": "https://mine.github.io/"}, **more)))
+        self.statebox.setup_file().write_text(json.dumps(dict({"state_repo": STATE_REPO, "repos": ["demo"], "site": "mine", "address": "https://mine.github.io/"}, **more)))
 
     def test_an_update_of_pulsar_brings_it_up_to_date(self):
         self.org()

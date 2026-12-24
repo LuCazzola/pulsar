@@ -1,13 +1,10 @@
 """Tests what bin/pulsar says an open pull request waits for. Run: python3 tests/test_state.py"""
-import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_trust import BOT, OWNER, R, Fake, pull  # noqa: E402
+from helpers import BOT, Fake, OWNER, R, pull
 from pulsar_core import repositories, reviews, states  # noqa: E402
 
 

@@ -2,26 +2,26 @@
 """The real page (web/) in a headless Chrome and the real loop of the runner, with tests/fake_github.py
 between them: what the page sends is what the runner takes, and the other way round.
 Run: python3 tests/test_page_to_computer.py (it needs web/ and Chrome or Chromium: CHROME=<path> names one)"""
+import base64
+import datetime as dt
 import json
-import sys
+import time
 import unittest
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_bridge as T  # noqa: E402
+from helpers import BOT, OWNER, R, ROOT, SHA, comment, issue, pull
+from helpers_bridge import ASK, CONTEXT, DRAFT, EFFECTS, Interview, MERGE, asked_text, reply_block
 
-sys.path.insert(0, str(T.ROOT))
 from pulsar_core.bridge import signin  # noqa: E402
 
 try:
     import browser
 except ImportError:
     browser = None
-WEB, TOKEN = T.ROOT / "web", "github_pat_" + "x1" * 20
+WEB, TOKEN = ROOT / "web", "github_pat_" + "x1" * 20
 # A picture or a short video that the browser itself makes, as base64.
 DRAW = """(async type => {
   const c = document.createElement('canvas'), g = c.getContext('2d'), wait = ms => new Promise(r => setTimeout(r, ms * window.speed));
@@ -43,7 +43,7 @@ OPEN = {"Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "ET
 
 
 @unittest.skipUnless(browser and browser.CHROME and WEB.is_dir(), "it needs web/, tests/browser.py and Chrome")
-class PageToComputer(T.Talks):
+class PageToComputer(Interview):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -83,7 +83,7 @@ class PageToComputer(T.Talks):
             page.js("1")
             if "/requests/" in self.box("ls-tree", "-r", "--name-only", "main"):
                 break
-            T.time.sleep(0.05)
+            time.sleep(0.05)
         else:
             self.fail("the page sent nothing: " + page.text())
         self.look()
@@ -92,19 +92,19 @@ class PageToComputer(T.Talks):
         self.assertEqual(page.errors, [])
 
     def test_an_answer_a_setting_and_a_merge(self):
-        work = dict(T.Merge.PULL, created_at="2099-01-01T00:00:00Z")  # the oldest question comes first
-        self.world([T.comment(T.BOT, T.question(best=0), "01:00")], work, **{f"POST {T.R}/statuses/{T.SHA}": {}})
+        work = dict(MERGE, created_at="2099-01-01T00:00:00Z")  # the oldest question comes first
+        self.world([comment(BOT, asked_text(best=0), "01:00")], work, **{f"POST {R}/statuses/{SHA}": {}})
         self.look(force=True)
         page = self.signed()
         page.says("May I add a package?")
-        page.says(T.CONTEXT[0])
-        page.says(T.EFFECTS[1]["effect"])
+        page.says(CONTEXT[0])
+        page.says(EFFECTS[1]["effect"])
         page.press("Yes")
         page.press("Confirm")
         self.answered(page, "Your answer is on #5.")
-        self.assertIn("Answer: yes", self.calls(f"POST {T.R}/issues/5/comments")[0])
+        self.assertIn("Answer: yes", self.calls(f"POST {R}/issues/5/comments")[0])
         # The question is still in the fake's list: the comment did not change it. The merge is the next one.
-        self.world([T.comment(T.BOT, T.question(best=0), "01:00"), T.comment(T.OWNER, "yes", "02:00")], work, **{f"POST {T.R}/statuses/{T.SHA}": {}})
+        self.world([comment(BOT, asked_text(best=0), "01:00"), comment(OWNER, "yes", "02:00")], work, **{f"POST {R}/statuses/{SHA}": {}})
         self.look(force=True)
         page.says("Merge the agents' work into main?")
         self.assertEqual(page.js("[...document.links].find(a => a.textContent.startsWith('OK')).href"), "https://github.com/acme/demo/pull/20")
@@ -112,7 +112,7 @@ class PageToComputer(T.Talks):
         page.press("OK")
         page.says("waits for your merge")
         merged = dict(work, state="closed", merged_at="2099-01-02T00:00:00Z", base={"ref": "done"})  # the person did it on GitHub. The fake lists open and closed ones together: the base keeps it out of the open ones
-        self.world([T.comment(T.OWNER, "yes", "02:00")], **{f"{T.R}/pulls": [merged], f"{T.R}/pulls/20": merged})
+        self.world([comment(OWNER, "yes", "02:00")], **{f"{R}/pulls": [merged], f"{R}/pulls/20": merged})
         self.look(force=True)
         page.wait("!document.body.innerText.includes('waits for your merge')")
         self.assertEqual(self.calls("PUT /repos/acme/demo/pulls/20/merge"), [])
@@ -133,21 +133,21 @@ class PageToComputer(T.Talks):
         for n, (task, medium) in enumerate(items):  # as `pulsar show` leaves it, then the runner's own check
             for key, kind in medium.items():
                 if key != "chart" and kind in made:
-                    data = T.base64.b64decode(made[kind])
+                    data = base64.b64decode(made[kind])
                     medium[key] = show.checked(data, kind)
                     (folder / medium[key]).write_bytes(data)
             item = dict({"task": task, "title": f"Result {task}", "text": f"You see number {task}."}, **medium)
             (folder / f"{10**15 + n}-{show.id_of(item)}.json").write_text(json.dumps(item))
         asked = show.attach(self.work, 5)
         self.assertEqual(show.collect("demo", self.work, "nightly"), (5, []))
-        now = T.dt.datetime.now(T.dt.timezone.utc).isoformat(timespec="seconds")
-        done = T.pull(30, T.BOT, ref="agents/pulsar/builder/issue-7", state="closed", merged_at=now, title="feat: x",
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        done = pull(30, BOT, ref="agents/pulsar/builder/issue-7", state="closed", merged_at=now, title="feat: x",
                       body="Fixes #7: x\n\nFor the person: The boat moves with the water.")
-        issues = [T.issue(5, T.OWNER, labels=[{"name": "ready-for-human"}], updated_at=now),
-                  *[T.issue(n, T.BOT, labels=[{"name": "in-progress"}], updated_at=now) for n in (8, 9, 10)]]
-        question = T.comment(T.BOT, T.question(best=0).replace("pulsar-ask {", f'pulsar-ask {{"media": "{asked}", '), "01:00")
-        world = {f"{T.R}/issues": issues, f"{T.R}/pulls": [done], f"{T.R}/pulls/30": done}
-        self.world([question], **world, **{f"{T.R}/issues/30/comments": []})
+        issues = [issue(5, OWNER, labels=[{"name": "ready-for-human"}], updated_at=now),
+                  *[issue(n, BOT, labels=[{"name": "in-progress"}], updated_at=now) for n in (8, 9, 10)]]
+        question = comment(BOT, asked_text(best=0).replace("pulsar-ask {", f'pulsar-ask {{"media": "{asked}", '), "01:00")
+        world = {f"{R}/issues": issues, f"{R}/pulls": [done], f"{R}/pulls/30": done}
+        self.world([question], **world, **{f"{R}/issues/30/comments": []})
         self.look(force=True)
         page.says("May I add a package?")
         page.wait("document.querySelector('.one .med img')?.naturalWidth === 64")
@@ -168,16 +168,16 @@ class PageToComputer(T.Talks):
         page.type("#answer", "Is this too fast?")
         page.press("Send")
         self.answered(page, "Your question is on #30.")
-        body = json.loads(self.calls(f"POST {T.R}/issues/30/comments")[0].split(" ", 2)[2])["body"]
+        body = json.loads(self.calls(f"POST {R}/issues/30/comments")[0].split(" ", 2)[2])["body"]
         self.assertRegex(body, r"^Question: At \d+\.\d s: Is this too fast\?\n")
-        self.world([question], **world, **{f"{T.R}/issues/30/comments": [
-            T.comment(T.OWNER, body, "01:00"), T.comment(T.BOT, "**planner** · nightly 2026-12-22 02:00 · x\n\nNo.\n\n" + T.reply_block("No. It is as fast as the water."), "02:00")]})
+        self.world([question], **world, **{f"{R}/issues/30/comments": [
+            comment(OWNER, body, "01:00"), comment(BOT, "**planner** · nightly 2026-12-22 02:00 · x\n\nNo.\n\n" + reply_block("No. It is as fast as the water."), "02:00")]})
         self.look(force=True)
         page.says("No. It is as fast as the water.")
         self.assertEqual(page.errors, [])
 
     def test_a_talk_from_the_wish_to_the_milestone(self):
-        self.says(T.ASK, T.DRAFT)
+        self.says(ASK, DRAFT)
         page = self.signed()
         page.js("location.hash = 'work/new'")
         page.says("What do you want?")
@@ -195,11 +195,8 @@ class PageToComputer(T.Talks):
         page.says("A user can save the list as a file.")
         page.press("Create")
         self.answered(page, 'The milestone "Export works" is created.')
-        self.assertEqual(json.loads(self.calls(f"POST {T.R}/milestones")[0].split(" ", 2)[2])["title"], "Export works")
+        self.assertEqual(json.loads(self.calls(f"POST {R}/milestones")[0].split(" ", 2)[2])["title"], "Export works")
 
 
-# Only the tests above: those of the classes it builds on run in their own file.
-for name in [n for n in dir(T.Talks) if n.startswith("test_")]:
-    setattr(PageToComputer, name, None)
 if __name__ == "__main__":
     unittest.main()

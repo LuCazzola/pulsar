@@ -9,18 +9,18 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-import test_locks as L
-from test_trust import git
+from helpers import OWNER, git, pull
+from helpers_bridge import Sessions
+from helpers_desk import MAIN, URL
 from pulsar_core import (  # noqa: E402
     disk, history, merging, milestone_texts, pause, repositories, routines, session, spend,
 )
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 COSTS = ", total_cost_usd={}"
 
 
-class Stops(L.Sessions):
+class Stops(Sessions):
     def setUp(self):
         super().setUp()
         self.addCleanup(pause.lift, "demo", person=True)
@@ -121,20 +121,20 @@ class Stops(L.Sessions):
         self.assertTrue(self.run_("builder")["resumed"])
 
     def test_in_a_pause_nothing_goes_to_github(self):
-        base = repositories.base_clone("demo", L.D.URL)
+        base = repositories.base_clone("demo", URL)
         self.files({"new.txt": "x"})
-        repositories.base_clone("demo", L.D.URL)
+        repositories.base_clone("demo", URL)
         pause.put("demo")
-        tip = lambda: git(self.checkout, "ls-remote", "origin", L.D.MAIN).stdout  # noqa: E731
+        tip = lambda: git(self.checkout, "ls-remote", "origin", MAIN).stdout  # noqa: E731
         before = tip()
-        self.assertEqual(repositories.follow_default(base, L.D.MAIN), "")
+        self.assertEqual(repositories.follow_default(base, MAIN), "")
         merging.open_collection_pulls("demo")
         self.assertEqual((tip(), self.calls("POST")), (before, []))
         with mock.patch.object(merging, "unvouched", lambda *a: ""):
-            self.assertEqual(merging.vouch(base, L.pull(20, L.OWNER, ref=L.D.MAIN, base="main")), "pulsar is paused")
+            self.assertEqual(merging.vouch(base, pull(20, OWNER, ref=MAIN, base="main")), "pulsar is paused")
         self.assertEqual(self.calls("POST"), [])
         pause.lift("demo")
-        self.assertEqual(repositories.follow_default(base, L.D.MAIN), "")
+        self.assertEqual(repositories.follow_default(base, MAIN), "")
         self.assertNotEqual(tip(), before)
 
     def test_a_damaged_file_holds_up_only_itself(self):

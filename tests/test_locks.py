@@ -4,7 +4,6 @@ computer that dies, a line that is cut, a clock that is wrong, and a computer wi
 GitHub is a bare repository and tests/fake_github.py. Run: python3 tests/test_locks.py"""
 import contextlib
 import json
-import os
 import subprocess
 import sys
 import time
@@ -14,11 +13,10 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_bridge as B  # noqa: E402
-import test_desk as D  # noqa: E402
-from test_trust import BOT, MAIL, OWNER, R, RUNNER, SHA, git, issue, pull  # noqa: E402
-from pulsar_core import common, locks, remote, routines, session  # noqa: E402
+import helpers_desk as D  # noqa: E402
+from helpers import BOT, MAIL, OWNER, R, RUNNER, SHA, git, issue, pull
+from helpers_bridge import Sessions
+from pulsar_core import common, locks, remote  # noqa: E402
 
 BUILDER, REVIEWER = [{"id": f"demo-{a}", "agent": a, "can": c, "repo": "demo", "url": D.URL, "target": D.MAIN} for a, c in (("builder", "code"), ("reviewer", "review"))]
 RACE = """
@@ -259,9 +257,7 @@ class Session(Two):
         self.assertEqual(self.refs(), ["issue-5"], "the trial leaves nothing")
 
 
-class Decided(Two, D.Decide):
-    locals().update({name: None for name in dir(D.Decide) if name.startswith("test")})  # those run in test_desk.py
-
+class Decided(Two, D.Review):
     def test_one_computer_decides_a_pull_request(self):
         with self.on():
             self.assertEqual(self.take("pull-9", REVIEWER), "")
@@ -301,31 +297,6 @@ class Older(Two):
         git(self.work, "update-ref", "-d", "refs/remotes/origin/agents/pulsar/builder/issue-7")
         self.no("another session has this task", "push")
         self.assertTrue(new)
-
-
-class Sessions(B.Bridge):
-    """Whole sessions of the runner, with a stand-in for the coding agent."""
-
-    def setUp(self):
-        super().setUp()
-        self.locks = locks
-        bin_ = self.run_dir / "agent"
-        bin_.mkdir()
-        self.does_ = bin_ / "does.py"
-        (bin_ / "claude").write_text(f"#!/bin/sh\nexec {sys.executable} {self.does_} \"$@\"\n")
-        (bin_ / "claude").chmod(0o755)
-        path = os.environ["PATH"]
-        os.environ["PATH"] = f"{bin_}:{path}"
-        self.addCleanup(os.environ.__setitem__, "PATH", path)
-        git(self.checkout, "push", "-q", "origin", f"main:{D.MAIN}")
-
-    def run_(self, agent, does="", extra=""):
-        self.does_.write_text(f"import json, subprocess, sys\n{does}\nprint(json.dumps(dict({{'result': 'ok', 'session_id': 's', 'is_error': False}}{extra})))\n")
-        return session.do_run(routines.load_routine(f"demo-{agent}"), by="demo-nightly")
-
-    def refs(self):
-        listed = subprocess.run(["git", "ls-remote", D.URL, "refs/pulsar/*"], capture_output=True, text=True, env=self.env).stdout
-        return [line.split("\t")[1].removeprefix("refs/pulsar/locks/") for line in listed.splitlines()]
 
 
 class Runs(Sessions):
