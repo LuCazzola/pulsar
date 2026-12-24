@@ -8,13 +8,13 @@ at intervals so regular that it can serve as a clock.</i>
 </p>
 
 <p align="center">
-<a href="https://lucazzola.github.io/skills/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then it merges. You decide what reaches main." width="860"></a>
+<a href="https://lucazzola.github.io/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then it merges. You decide what reaches main." width="860"></a>
 </p>
 
 Scheduled agents plan, build, review and merge on your repo. They run on your own machine, on your
 own Claude plan. You write the milestones and answer their questions.
 
-[The site](https://lucazzola.github.io/skills/pulsar/) shows what pulsar does. This page is the
+[The site](https://lucazzola.github.io/pulsar/) shows what pulsar does. This page is the
 manual.
 
 **The one hard rule: agents advance the repo on their own branch, `agents/pulsar/main`. You decide

@@ -132,7 +132,7 @@ hooks/                      the plugin's own hooks
 - After the merge: the tag `v<version>`, and a GitHub release with `pulsar.tgz` (`git archive`, one top folder) and `pulsar.tgz.sha256`.
 - Then name the tag and its commit in `.claude-plugin/marketplace.json` of `LuCazzola/skills`. Before that, no computer gets the version.
 
-**The public site** is alone on the branch `gh-pages` of `LuCazzola/skills`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
+**The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.
 
 ## pulsar
 

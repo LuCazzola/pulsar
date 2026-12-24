@@ -172,6 +172,8 @@ class Asked(Desk):
         self.assertIn("running", self.done("job", "list"), "a look works in a pause")
         self.done("job", "stop", first["id"])
         self.done("job", "stop", "j00000002")
+        for one in self.passes_:  # the runner has a lock for this: no pass of ours beside one of these
+            one.join()
         before = len(self.comments())
         for _ in range(300):  # a slow computer needs more than a moment to end the job
             watcher.look()
