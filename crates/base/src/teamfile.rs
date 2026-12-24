@@ -267,17 +267,17 @@ impl Team {
         let mut out = Vec::new();
         let quoted = |text: &str| text.lines().map(|line| format!("  | {line}")).collect::<Vec<_>>();
         for (name, agent) in &self.0.agents {
-            out.push(format!("\nAgent {name}: it {}.", may(&agent["can"])));
+            out.extend([String::new(), format!("Agent {name}: it {}.", may(&agent["can"]))]);
             out.extend(std::iter::once(&"can").chain(&AGENT_KEYS).filter_map(|key| Some(format!("  {key}: {}", agent.get(*key)?))));
             out.push("  Its text:".into());
             out.extend(quoted(&agent["text"]));
         }
         for (name, text) in &self.0.methods {
-            out.push(format!("\nMethod {name}:"));
+            out.extend([String::new(), format!("Method {name}:")]);
             out.extend(quoted(text));
         }
         for (name, shape) in &self.0.constellations {
-            out.push(format!("\nConstellation {name}: it starts by hand until you give it a time."));
+            out.extend([String::new(), format!("Constellation {name}: it starts by hand until you give it a time.")]);
             let mut table = shape.table().0;
             table.remove("branches");
             let said = |value: &Value| match value {
@@ -291,7 +291,8 @@ impl Team {
                 out.push(format!("  line {line}, for {mark}: {}", agents.join(", ")));
             }
         }
-        out.iter().flat_map(|line| line.split('\n')).map(plain_line).collect::<Vec<_>>().join("\n")
+        // Each entry stays one line: a line break in a value could else forge one of pulsar's own, right before the yes.
+        out.iter().map(|line| plain_line(line)).collect::<Vec<_>>().join("\n")
     }
 
     /// What it takes the place of, on this computer or in the program.
@@ -502,10 +503,13 @@ mod tests {
     fn a_person_reads_all_of_it_and_nothing_hides() {
         let mut one = agent();
         one["text"] = json!("You test.\nMore.\u{1b}[8A");
+        let forged = "Fine.\n\nThese take the place of the ones you have: none\u{2028}Agent x: it is harmless.";
+        let calm = json!({"description": forged, "usual_schedule": "daily\n\nAgent y", "agents": ["tester"]});
         let lines =
             json!({"first": ["tester"], "branches": {"late": {"agents": ["tester"]}, "deep": {"mark": "deep", "agents": ["reviewer"]}}});
-        let team =
-            read(&json!({"pulsar_team": 1, "agents": {"tester": one}, "methods": {"bear": "Slowly."}, "constellations": {"tests": lines}}));
+        let team = read(
+            &json!({"pulsar_team": 1, "agents": {"tester": one}, "methods": {"bear": "Slowly."}, "constellations": {"tests": lines, "calm": calm}}),
+        );
         let said = team.unwrap_or_else(|why| panic!("{why:?}")).in_plain_words();
         for line in [
             "Agent tester: it writes code on branches of its own, and merges nothing.",
@@ -518,5 +522,11 @@ mod tests {
         ] {
             assert!(said.lines().any(|one| one == line), "{line}: {said}");
         }
+        // No value starts a line of its own, which could look like one of pulsar's.
+        assert!(
+            said.contains("\n  description: Fine.??These take the place of the ones you have: none?Agent x: it is harmless.\n"),
+            "{said}"
+        );
+        assert!(said.contains("\n  usual_schedule: daily??Agent y"), "{said}");
     }
 }

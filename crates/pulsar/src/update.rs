@@ -77,7 +77,7 @@ pub fn clean(computer: &Computer, folder: &Path) -> Result<()> {
         computer.tell("nothing is left of an older pulsar");
         return Ok(());
     };
-    let lines: Vec<String> = cleanup.lines.iter().map(|line| format!("- {}", plain_line(line))).collect();
+    let lines: Vec<String> = cleanup.lines.iter().map(|line| format!("- {line}")).collect();
     computer.tell(format!("This goes to GitHub, on the branch `{}`:\n\n{}\n", cleanup.branch(), lines.join("\n")));
     if !cleanup.waiting.is_empty() {
         let waiting = cleanup.waiting.join(", ");

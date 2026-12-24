@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use base::ordered::{Json, Ordered};
 use base::programs::{FETCH, Said, git, git_far};
 use base::repository::Clone;
-use base::text::{last_line, pattern};
+use base::text::{last_line, pattern, plain_line};
 use base::{Computer, Fault, Result, Table, fail, files, github, local, routines, tables};
 use regex::Regex;
 
@@ -145,28 +145,32 @@ fn own_rules(text: &str) -> Option<String> {
 }
 
 /// Clean one checkout, and give a line for each thing that was done. `notes` are the project's words for its agents, by the
-/// name of the file. One that the repository has stays.
+/// name of the file. One that the repository has stays. A link on the way to any of them is a fault, before the first change.
 pub fn clean(root: &Path, notes: &[(String, String)]) -> Result<Vec<String>> {
-    let mut out = Vec::new();
-    for (name, text) in notes {
-        let path = format!("{PLACE}/notes/{name}");
-        if fs::symlink_metadata(root.join(&path)).is_err() {
-            files::write_inside(root, &path, text)?;
-            out.push(format!("add {path}: what this project adds for its {}", name.trim_end_matches(".md")));
-        }
+    let (old, changed) = (old_files(root)?, changed(root)?);
+    let new = notes.iter().map(|(name, text)| (format!("{PLACE}/notes/{name}"), name, text));
+    let new: Vec<_> = new.filter(|(path, ..)| fs::symlink_metadata(root.join(path)).is_err()).collect();
+    // An old file that is a link goes itself, so for these only the folder counts.
+    let folders = old.iter().filter_map(|path| Some(path.rsplit_once('/')?.0));
+    let ways = folders.chain(changed.iter().map(|(path, ..)| *path)).chain(new.iter().map(|(path, ..)| path.as_str()));
+    if let Some(link) = ways.filter_map(|path| files::link_in(root, path)).next() {
+        return Err(Fault::at(&link, "is a link, so nothing was changed: put a plain file or folder there"));
     }
-    for path in old_files(root)? {
+
+    let mut out = Vec::new();
+    for (path, name, text) in new {
+        files::write_inside(root, &path, text)?;
+        out.push(format!("add {path}: what this project adds for its {}", name.trim_end_matches(".md")));
+    }
+    for path in old {
         let folder = Path::new(&path).parent().unwrap_or(Path::new(PLACE));
-        if let Some(link) = files::link_in(root, &folder.to_string_lossy()) {
-            return Err(Fault::at(&link, "is a link, so nothing is taken out there"));
-        }
         files::remove(&root.join(&path))?;
         // The folders above it go too, up to the first one that still holds something.
         let above = folder.ancestors().take_while(|folder| *folder != Path::new(PLACE));
         let _ = above.map(|folder| fs::remove_dir(root.join(folder))).take_while(std::result::Result::is_ok).count();
-        out.push(format!("take out {path}"));
+        out.push(plain_line(&format!("take out {path}")));
     }
-    for (path, after, what) in changed(root)? {
+    for (path, after, what) in changed {
         match after {
             After::Text(text) => files::write_inside(root, path, &text)?,
             After::Gone => files::remove(&root.join(path))?,
@@ -345,5 +349,17 @@ mod tests {
         assert!(clean(&root, &[]).is_err() && clean(&root, &notes).is_err());
         assert!(theirs.join("agents/planner.md").exists() && theirs.join("pulsar/agents/planner.md").exists());
         assert!(!theirs.join("pulsar/notes").exists());
+
+        // The settings of the coding agent, of which nothing would be left. The link is seen before anything changes.
+        let (root, theirs) = (folder.path().join("other"), folder.path().join("claude"));
+        write(root.join(PLACE).join("SHOW.md"));
+        write(theirs.join("settings.json"));
+        let ours = r#"{"hooks":{"Stop":[{"hooks":[{"command":"python3 .skills/pulsar/hooks/guard.py"}]}]}}"#;
+        fs::write(theirs.join("settings.json"), ours).expect("the settings");
+        std::os::unix::fs::symlink(&theirs, root.join(".claude")).expect("a link");
+        let fault = clean(&root, &notes).expect_err("a link on the way").to_string();
+        assert!(fault.contains(&root.join(".claude").display().to_string()), "{fault}");
+        assert_eq!(fs::read_to_string(theirs.join("settings.json")).expect("it is still there"), ours);
+        assert!(root.join(PLACE).join("SHOW.md").exists() && !root.join(PLACE).join("notes").exists(), "nothing changed");
     }
 }
