@@ -1,0 +1,120 @@
+//! Small work on texts, and JSON in the form in which pulsar shows it.
+use std::io;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::Serialize;
+use serde_json::ser::Formatter;
+
+/// A pattern of this program. Each one is used in a test or by each command, so a wrong one does not reach a person.
+pub fn pattern(text: &str) -> Regex {
+    Regex::new(text).expect("a pattern of the program")
+}
+
+/// `Dev Squad!` is `dev-squad`.
+pub fn slug(text: &str) -> String {
+    let lower = text.to_lowercase();
+    lower.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit())).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-")
+}
+
+/// A line that others wrote, for a terminal: a control character there can hide or change what is shown.
+pub fn plain_line(text: &str) -> String {
+    static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\p{C}\p{Z}&&[^ \t]]"));
+    UNSEEN.replace_all(text, "?").into_owned()
+}
+
+/// The last line that a program said: git and gh give the reason there.
+pub fn last_line(said: &str) -> String {
+    said.trim().lines().next_back().unwrap_or("no answer").chars().take(200).collect()
+}
+
+/// "One. Two." gives "One.".
+pub fn first_sentence(text: &str) -> &str {
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        if c.is_whitespace() && matches!(before, '.' | '!' | '?') {
+            return &text[..at];
+        }
+        before = c;
+    }
+    text
+}
+
+/// The words with one space between them.
+pub fn one_spaced(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first line with words, without the signs of Markdown, in `most` characters.
+pub fn line_of(text: &str, most: usize) -> String {
+    static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern(r"^([-*#]+|\d+[.)]) +"));
+    static LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"!?\[([^\]\n]*)\]\([^)\n]*\)"));
+    let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+    let line = one_spaced(&without_marks(&LINK.replace_all(&HEAD.replace(first, ""), "$1")));
+    if line.chars().count() <= most {
+        return line;
+    }
+    let start: String = line.chars().take(most).collect();
+    let whole = start.rsplit_once(' ').map_or(start.as_str(), |(words, _)| words);
+    format!("{}...", whole.trim_end_matches([' ', ',', ';', ':', '-']))
+}
+
+/// Without the `*`, `_` and backticks that open or close a word. Those inside a word stay.
+fn without_marks(text: &str) -> String {
+    let signs: Vec<char> = text.chars().collect();
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(&sign) = signs.get(at) {
+        let run = signs[at..].iter().take(3).take_while(|c| "*_`".contains(**c)).count();
+        let before = at.checked_sub(1).and_then(|i| signs.get(i));
+        let opens = |n: &usize| !word(before) && signs.get(at + n).is_some_and(|c| !c.is_whitespace());
+        let closes = |n: &usize| before.is_some_and(|c| !c.is_whitespace()) && !word(signs.get(at + n));
+        match (1..=run).rev().find(opens).or_else(|| (1..=run).rev().find(closes)) {
+            Some(marks) => at += marks,
+            None => {
+                out.push(sign);
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// JSON on one line, with a space after each `,` and `:`.
+pub fn json(value: &impl Serialize) -> String {
+    let mut out = Vec::new();
+    let mut to = serde_json::Serializer::with_formatter(&mut out, Spaced);
+    value.serialize(&mut to).expect("a value of the program is JSON");
+    String::from_utf8(out).expect("JSON is text")
+}
+
+struct Spaced;
+
+impl Formatter for Spaced {
+    fn begin_array_value<W: ?Sized + io::Write>(&mut self, to: &mut W, first: bool) -> io::Result<()> {
+        if first { Ok(()) } else { to.write_all(b", ") }
+    }
+
+    fn begin_object_key<W: ?Sized + io::Write>(&mut self, to: &mut W, first: bool) -> io::Result<()> {
+        if first { Ok(()) } else { to.write_all(b", ") }
+    }
+
+    fn begin_object_value<W: ?Sized + io::Write>(&mut self, to: &mut W) -> io::Result<()> {
+        to.write_all(b": ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_are_cut_and_cleaned_as_before() {
+        assert_eq!(slug("  Dev_Squad 2! "), "dev-squad-2");
+        assert_eq!(plain_line("a\u{1b}[2K\u{202e}b\tc d\u{a0}"), "a?[2K?b\tc d?");
+        assert_eq!(first_sentence("You work. Then rest."), "You work.");
+        assert_eq!(line_of("\n- **Bold** `code` a_b [name](https://x.y) more", 200), "Bold code a_b name more");
+        assert_eq!(line_of("one two, three", 10), "one two...");
+        assert_eq!(json(&serde_json::json!({"a": [1, "é"], "b": null})), r#"{"a": [1, "é"], "b": null}"#);
+    }
+}

@@ -1,0 +1,75 @@
+//! Tables of settings: TOML as JSON has it, and what a key of one holds.
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use toml::de::{DeTable, DeValue};
+
+/// Name to value. The names are sorted.
+pub type Table = serde_json::Map<String, Value>;
+
+/// The table in a TOML text.
+pub fn parse(text: &str) -> Result<Table, toml::de::Error> {
+    Ok(toml::from_str::<toml::Table>(text)?.into_iter().map(|(name, value)| (name, json(value))).collect())
+}
+
+/// JSON has no dates: one is its text, in the form that Python gives it, because both programs compare these values.
+fn json(value: toml::Value) -> Value {
+    match value {
+        toml::Value::String(text) => text.into(),
+        toml::Value::Integer(number) => number.into(),
+        toml::Value::Float(number) => serde_json::Number::from_f64(number).map_or_else(|| number.to_string().into(), Value::Number),
+        toml::Value::Boolean(on) => on.into(),
+        toml::Value::Datetime(when) => when.to_string().replacen('T', " ", 1).replace('Z', "+00:00").into(),
+        toml::Value::Array(all) => all.into_iter().map(json).collect(),
+        toml::Value::Table(table) => Value::Object(table.into_iter().map(|(name, value)| (name, json(value))).collect()),
+    }
+}
+
+/// The names in the table `at` of a TOML text, in the order in which the person wrote them.
+pub fn written_order(text: &str, at: &str) -> Vec<String> {
+    let Ok(whole) = DeTable::parse(text) else { return Vec::new() };
+    let Some(DeValue::Table(table)) = whole.get_ref().get(at).map(|value| value.get_ref()) else { return Vec::new() };
+    let mut names: Vec<_> = table.keys().map(|name| (name.span().start, name.get_ref().to_string())).collect();
+    names.sort();
+    names.into_iter().map(|(_, name)| name).collect()
+}
+
+/// A table in a table. One that is not there, or is something else, is empty.
+pub fn table<'a>(of: &'a Table, name: &str) -> &'a Table {
+    static EMPTY: std::sync::LazyLock<Table> = std::sync::LazyLock::new(Table::new);
+    of.get(name).and_then(Value::as_object).unwrap_or(&EMPTY)
+}
+
+pub fn text<'a>(of: &'a Table, name: &str) -> &'a str {
+    of.get(name).and_then(Value::as_str).unwrap_or("")
+}
+
+/// A value in the form that the program needs, or the usual one.
+pub fn get<T: DeserializeOwned + Default>(of: &Table, name: &str) -> T {
+    of.get(name).and_then(|value| T::deserialize(value).ok()).unwrap_or_default()
+}
+
+/// Whether a value says something, as Python sees it: not nothing, not empty, not 0.
+pub fn says(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(on)) => *on,
+        Some(Value::Number(number)) => number.as_f64() != Some(0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(all)) => !all.is_empty(),
+        Some(Value::Object(table)) => !table.is_empty(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_keeps_the_order_of_its_file_and_dates_are_those_of_python() {
+        let text = "when = 2026-12-24T07:00:00Z\nday = 2026-12-24\n[branches.zulu]\na = 1\n[branches.alpha]\na = 2.0\n";
+        assert_eq!(written_order(text, "branches"), ["zulu", "alpha"]);
+        let table = parse(text).expect("TOML");
+        assert_eq!((&table["when"], &table["day"]), (&Value::from("2026-12-24 07:00:00+00:00"), &Value::from("2026-12-24")));
+        assert_eq!(table["branches"]["alpha"]["a"].to_string(), "2.0");
+    }
+}

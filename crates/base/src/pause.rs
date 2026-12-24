@@ -1,0 +1,64 @@
+//! The pause of a repository on this computer: one file, which each start and each write on GitHub looks for.
+//!
+//! A person's pause is an empty file. When pulsar itself stops a repository because a guarantee is broken, the reason is in
+//! it, and only a person at a terminal ends such a pause.
+use std::path::PathBuf;
+
+use crate::routines::{self, named_or_here, owner_of};
+use crate::{Computer, Fault, Result, files};
+
+fn flag(computer: &Computer, repo: &str) -> PathBuf {
+    computer.state.join("paused").join(repo)
+}
+
+pub fn on(computer: &Computer, repo: &str) -> bool {
+    flag(computer, repo).exists()
+}
+
+/// The guarantee that is broken, "" for a person's own pause and for none.
+fn why(computer: &Computer, repo: &str) -> Result<String> {
+    let flag = flag(computer, repo);
+    match std::fs::read(&flag) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).trim().to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(Fault::at(&flag, error)),
+    }
+}
+
+/// A person's pause. It does not hide one of pulsar itself.
+pub fn put(computer: &Computer, repo: &str) -> Result<()> {
+    let _alone = files::lock(computer, &format!("{repo}.pause.lock"), true)?;
+    if on(computer, repo) { Ok(()) } else { files::write_whole(&flag(computer, repo), "") }
+}
+
+/// End the pause. One of pulsar itself stays, unless `person` is at a terminal.
+pub fn lift(computer: &Computer, repo: &str, person: bool) -> Result<()> {
+    let _alone = files::lock(computer, &format!("{repo}.pause.lock"), true)?; // a pause can come at the same moment
+    let why = why(computer, repo)?;
+    if !why.is_empty() && !person {
+        return Err(Fault::new(format!("pulsar itself stopped {repo}: {why}")));
+    }
+    files::remove(&flag(computer, repo))
+}
+
+/// The repository that a person means: its short name here or `owner/name`, in any case of the letters. With no name it is
+/// that of the present folder. A name that is not known stops the command: nothing would be paused.
+pub fn known(computer: &Computer, name: &str) -> Result<String> {
+    let mut repos: Vec<String> = routines::all(computer).iter().map(|routine| routine.repo().to_string()).collect();
+    repos.sort();
+    repos.dedup();
+    let asked = named_or_here(computer, name)?.to_lowercase();
+    let mut found = Vec::new();
+    for repo in &repos {
+        if repo.to_lowercase() == asked || owner_of(computer, repo)?.to_lowercase() == asked {
+            found.push(repo.clone());
+        }
+    }
+    match &found[..] {
+        [one] => Ok(one.clone()),
+        _ => {
+            let there = if repos.is_empty() { "There is none yet".to_string() } else { format!("There is: {}", repos.join(", ")) };
+            Err(Fault::new(format!("no repository `{asked}` on this computer, so nothing changed. {there}")))
+        }
+    }
+}

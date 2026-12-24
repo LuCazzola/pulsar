@@ -1,0 +1,32 @@
+//! What GitHub answers, through the `gh` of the person.
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::programs::{ASK, command, end_of};
+use crate::{Fault, Result, fail};
+
+/// The answer to one question. In `path`, `{owner}/{repo}` is the repository of the folder.
+pub fn ask(folder: &Path, path: &str) -> Result<Value> {
+    let said = end_of(command("gh", &["api", "-X", "GET", path], Some(folder)), Some(ASK));
+    if !said.ok {
+        return fail(if said.err.is_empty() { said.text() } else { said.err });
+    }
+    serde_json::from_slice(&said.out).map_err(|_| Fault::new(format!("GitHub's answer to {path} is no JSON")))
+}
+
+/// Every page of a list.
+pub fn all(folder: &Path, path: &str) -> Result<Vec<Value>> {
+    let (mut out, and) = (Vec::new(), if path.contains('?') { '&' } else { '?' });
+    for page in 1.. {
+        let Value::Array(found) = ask(folder, &format!("{path}{and}per_page=100&page={page}"))? else {
+            return fail(format!("GitHub's answer to {path} is no list"));
+        };
+        let last = found.len() < 100;
+        out.extend(found);
+        if last {
+            break;
+        }
+    }
+    Ok(out)
+}

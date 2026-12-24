@@ -1,0 +1,173 @@
+//! A repository on this computer: its cache clone, its default branch, and what pulsar's own files say there.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::programs::{ASK, CLONE, FETCH, Said, command, end_of, git, git_far, must};
+use crate::routines::{full_name, owner_of, take_name};
+use crate::text::last_line;
+use crate::{Computer, Fault, Result, Table, fail, files, pause, tables};
+
+pub const CONFIG: &str = ".skills/pulsar/config.toml";
+/// Every branch of pulsar is under it.
+const PREFIX: &str = "agents/pulsar/";
+/// Where the agents' pull requests merge, unless a constellation names another branch.
+pub const COLLECT: &str = "agents/pulsar/main";
+
+/// A collection branch, `agents/pulsar/<name>`: the agents' pull requests merge into it, and the owner merges it into the
+/// default branch. A work branch is one level down.
+pub fn collection(branch: &str) -> bool {
+    branch.strip_prefix(PREFIX).is_some_and(|name| !name.contains('/'))
+}
+
+/// The cache clone of a repository, just fetched.
+pub struct Clone {
+    pub repo: String,
+    pub folder: PathBuf,
+    /// The default branch, as the clone knows it.
+    pub default: String,
+}
+
+impl Clone {
+    /// It has no tags, and each branch in it is asked for by its whole name: git takes a tag `origin/main` before the branch.
+    /// Two fetches of one clone fail on a locked ref, so each takes the clone's lock, and one that still fails is tried again.
+    pub fn open(computer: &Computer, repo: &str, url: &str) -> Result<Clone> {
+        let around = computer.state.join("repos").join(repo);
+        let folder = around.join("base");
+        let _fetch = files::lock_at(&around.join("fetch.lock"), true)?;
+        let (ours, asked) = (owner_of(computer, repo)?, full_name(url));
+        if !ours.is_empty() && !asked.is_empty() && !ours.eq_ignore_ascii_case(&asked) {
+            return fail(format!("`{repo}` is {ours} on this computer, not {asked}, so nothing was read or changed"));
+        }
+        take_name(computer, repo, url)?;
+        if folder.exists() {
+            fetch(computer, &folder)?;
+        } else {
+            let part = around.join("base.part"); // half a clone, after a stop, is no clone
+            if part.exists() {
+                fs::remove_dir_all(&part).map_err(|error| Fault::at(&part, error))?;
+            }
+            let mut clone = command("git", &["clone", "--quiet", "--no-tags", "--", url], None);
+            clone.arg(&part);
+            must(end_of(clone, Some(CLONE)), &format!("git clone {url}"))?;
+            fs::rename(&part, &folder).map_err(|error| Fault::at(&folder, error))?;
+        }
+        let default = default_branch(&folder)?;
+        Ok(Clone { repo: repo.into(), folder, default })
+    }
+
+    pub fn git(&self, args: &[&str]) -> Said {
+        git(&self.folder, args)
+    }
+
+    /// The default branch as git names it in the clone.
+    pub fn main(&self) -> String {
+        format!("refs/remotes/origin/{}", self.default)
+    }
+
+    /// The bytes of a file in a commit, None when it is not there.
+    pub fn show(&self, commit: &str, path: &str) -> Option<Vec<u8>> {
+        Some(self.git(&["show", &format!("{commit}:{path}")])).filter(|said| said.ok).map(|said| said.out)
+    }
+
+    /// The text of a file on the default branch.
+    pub fn text(&self, path: &str) -> Result<Option<String>> {
+        let bytes = self.show(&self.main(), path);
+        bytes
+            .map(|bytes| String::from_utf8(bytes).map_err(|_| Fault::new(format!("{path} on the default branch is no text in UTF-8"))))
+            .transpose()
+    }
+
+    /// `config.toml` of the default branch, None without one.
+    pub fn config(&self) -> Result<Option<Table>> {
+        let parse = |text: String| {
+            tables::parse(&text).map_err(|error| Fault::new(format!("{CONFIG} on the default branch is not valid TOML: {error}")))
+        };
+        self.text(CONFIG)?.map(parse).transpose()
+    }
+
+    /// The default branch on GitHub when it is not the one of this clone any more. A fetch does not tell.
+    pub fn moved_default(&self) -> Option<String> {
+        let said = git_far(&self.folder, &["ls-remote", "--symref", "origin", "HEAD"], ASK).text();
+        let now = said.strip_prefix("ref: refs/heads/")?.split_once("\tHEAD")?.0;
+        (now != self.default).then(|| now.to_string())
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.git(&["rev-parse", "--verify", "--quiet", name]).ok
+    }
+
+    /// Bring a collection branch in step with the default branch, which the owner works on. It is made when it is not there,
+    /// moved forward when it is only behind, and given a merge commit when both moved. A fault when the two changed the same
+    /// lines: a person merges them.
+    pub fn follow_default(&self, computer: &Computer, target: &str) -> Result<()> {
+        if pause::on(computer, &self.repo) {
+            return Ok(()); // nothing goes to GitHub in a pause
+        }
+        let (default, ours, theirs) = (&self.default, format!("refs/remotes/origin/{target}"), self.main());
+        let contains = |new: &str, old: &str| self.git(&["merge-base", "--is-ancestor", old, new]).ok;
+        let commit = if !self.has(&ours) || !contains(&ours, &theirs) && contains(&theirs, &ours) {
+            theirs
+        } else if contains(&ours, &theirs) {
+            return Ok(());
+        } else {
+            self.merged(target, &ours, &theirs)?
+        };
+        let pushed = git_far(&self.folder, &["push", "--quiet", "origin", &format!("{commit}:refs/heads/{target}")], FETCH);
+        if !pushed.ok {
+            return fail(format!("could not push `{target}`: {}", last_line(&pushed.err)));
+        }
+        let spec = format!("+refs/heads/{target}:refs/remotes/origin/{target}");
+        let fetched = git_far(&self.folder, &["fetch", "--quiet", "--no-tags", "origin", &spec], FETCH);
+        if fetched.ok { Ok(()) } else { fail(format!("could not fetch `{target}` from `{default}`: {}", last_line(&fetched.err))) }
+    }
+
+    /// A commit that merges the default branch into a collection branch.
+    fn merged(&self, target: &str, ours: &str, theirs: &str) -> Result<String> {
+        let default = &self.default;
+        let tree = self.git(&["merge-tree", "--write-tree", ours, theirs]);
+        let said = tree.text();
+        if !tree.ok {
+            let mut files: Vec<&str> = said.lines().skip(1).filter_map(|line| Some(line.rsplit_once('\t')?.1)).collect();
+            files.sort_unstable();
+            files.dedup();
+            files.truncate(5);
+            let what = if files.is_empty() { "the same lines".to_string() } else { files.join(", ") };
+            return fail(format!(
+                "`{target}` cannot take `{default}`: both changed {what}. Merge `{default}` into `{target}` by hand and push it; \
+                 the agents start again after that"
+            ));
+        }
+        let mut args = Vec::new();
+        if self.git(&["config", "user.email"]).text().is_empty() {
+            args.extend(["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"]);
+        }
+        let message = format!("Merge {default} into {target}");
+        args.extend(["commit-tree", said.lines().next().unwrap_or(""), "-p", ours, "-p", theirs, "-m", &message]);
+        let commit = self.git(&args);
+        if commit.ok { Ok(commit.text()) } else { fail(format!("could not merge `{default}` into `{target}`: {}", last_line(&commit.err))) }
+    }
+}
+
+fn fetch(computer: &Computer, folder: &Path) -> Result<()> {
+    let args = ["fetch", "--quiet", "--no-tags", "--prune", "origin"];
+    for wait in &computer.fetch_retries {
+        if git_far(folder, &args, FETCH).ok {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(*wait));
+    }
+    must(git_far(folder, &args, FETCH), "git fetch origin").map(drop)
+}
+
+fn default_branch(folder: &Path) -> Result<String> {
+    let ask = || git(folder, &["symbolic-ref", "refs/remotes/origin/HEAD"]);
+    let mut said = ask();
+    if !said.ok {
+        // The clone is older than the remote's HEAD.
+        must(git_far(folder, &["remote", "set-head", "origin", "--auto"], ASK), "git remote set-head origin --auto")?;
+        said = ask();
+    }
+    let name = must(said, "git symbolic-ref refs/remotes/origin/HEAD")?;
+    Ok(name.strip_prefix("refs/remotes/origin/").unwrap_or(&name).to_string())
+}

@@ -1,6 +1,7 @@
-# The Rust side of pulsar. Now it holds only the outside test suite, which tests any program that `PULSAR_BIN` names.
+# The Rust side of pulsar: the program in `crates/`, and the outside test suite, which tests any program that `PULSAR_BIN`
+# names. docs/design.md says what each crate is for, and what it may import.
 [workspace]
-members = ["tests/contract"]
+members = ["crates/base", "crates/pulsar", "tests/contract"]
 resolver = "3"
 
 [workspace.lints.rust]

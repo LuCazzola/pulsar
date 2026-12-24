@@ -1,0 +1,101 @@
+//! This computer as the program finds it: where the files of pulsar are, and where its words go.
+use std::cell::Cell;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use rustix::fs::Mode;
+
+use crate::systemd::Systemd;
+use crate::{Fault, Result};
+
+pub struct Computer {
+    pub home: PathBuf,
+    /// What pulsar keeps: routines, records, clones, locks.
+    pub state: PathBuf,
+    /// The person's own files: the app's key, the team, and the settings of this computer.
+    pub config: PathBuf,
+    pub timer: Systemd,
+    /// Waits between two tries of a fetch, in seconds.
+    pub fetch_retries: Vec<u64>,
+    /// Whether the words for the person go to standard error, because standard output is for a program.
+    aside: Cell<bool>,
+}
+
+/// A variable of the environment that is set and not empty.
+pub fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Whether this process belongs to an agent's session.
+pub fn in_session_of_an_agent() -> bool {
+    variable("PULSAR_CAN").is_some()
+}
+
+impl Computer {
+    pub fn here() -> Result<Computer> {
+        let home = std::env::home_dir().filter(|home| home.is_absolute()).ok_or_else(|| Fault::new("HOME names no folder"))?;
+        let retries = std::env::var("PULSAR_FETCH_RETRIES").unwrap_or_else(|_| "2,5".into());
+        Ok(Computer::at(
+            &home,
+            variable("PULSAR_HOME").map_or_else(|| home.join(".local/share/pulsar"), PathBuf::from),
+            variable("PULSAR_CONFIG").map_or_else(|| home.join(".config/pulsar"), PathBuf::from),
+            Systemd {
+                units: variable("PULSAR_UNIT_DIR").map_or_else(|| home.join(".config/systemd/user"), PathBuf::from),
+                live: variable("PULSAR_NO_SYSTEMCTL").as_deref() != Some("1"),
+            },
+            retries.split(',').filter_map(|seconds| seconds.trim().parse().ok()).collect(),
+        ))
+    }
+
+    pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
+        Computer { home: home.into(), state, config, timer, fetch_retries, aside: Cell::new(false) }
+    }
+
+    /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
+    pub fn keep_private(&self) {
+        rustix::process::umask(Mode::from_raw_mode(0o077));
+        for folder in [&self.state, &self.config] {
+            if let Ok(about) = fs::symlink_metadata(folder)
+                && about.is_dir()
+                && about.permissions().mode() & 0o077 != 0
+            {
+                let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700)); // a folder of somebody else stays as it is
+            }
+        }
+    }
+
+    /// The program that a timer starts: a link that an update moves in one step.
+    pub fn installed(&self) -> PathBuf {
+        self.state.join("bin/pulsar")
+    }
+
+    /// `~/x` with the home folder in it.
+    pub fn full(&self, path: &str) -> PathBuf {
+        match path.strip_prefix('~') {
+            Some("") => self.home.clone(),
+            Some(rest) if rest.starts_with('/') => self.home.join(rest.trim_start_matches('/')),
+            _ => path.into(),
+        }
+    }
+
+    /// From now on standard output is for a program, and the words for the person go to standard error.
+    pub fn talk_aside(&self) {
+        self.aside.set(true);
+    }
+
+    /// A line for the person. Nobody may read it any more, as in `pulsar list | head`: that is no fault.
+    pub fn tell(&self, line: impl AsRef<str>) {
+        let _ = if self.aside.get() {
+            writeln!(std::io::stderr(), "{}", line.as_ref())
+        } else {
+            writeln!(std::io::stdout(), "{}", line.as_ref())
+        };
+    }
+
+    /// A line that tells of a fault, and goes to standard error.
+    pub fn warn(&self, line: impl AsRef<str>) {
+        let _ = writeln!(std::io::stderr(), "{}", line.as_ref());
+    }
+}

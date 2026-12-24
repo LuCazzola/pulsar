@@ -1,0 +1,32 @@
+//! What each part of pulsar stands on: the files of this computer, the settings, the team, the routines and their timers.
+//!
+//! It reads and writes every file as pulsar 0.3.22 does, so the two programs can take turns on one computer. A file with
+//! a wrong form is a [`Fault`] that names the file, and never a panic.
+pub mod claude_code;
+pub mod computer;
+pub mod consent;
+pub mod constellations;
+pub mod fault;
+pub mod files;
+pub mod github;
+pub mod lines;
+pub mod local;
+pub mod pause;
+pub mod places;
+pub mod programs;
+pub mod repository;
+pub mod routines;
+pub mod runs;
+pub mod set;
+pub mod sync;
+pub mod systemd;
+pub mod tables;
+pub mod team;
+pub mod text;
+pub mod trouble;
+pub mod trust;
+
+pub use computer::Computer;
+pub use fault::{Fault, Result, fail};
+pub use routines::Routine;
+pub use tables::Table;
