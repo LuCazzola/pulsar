@@ -61,7 +61,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_know_the_old_names_of_the_constellations` and `two_programs::a_command_finds_a_constellation_under_its_other_name` hold for names from before 0.3.19.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. `crates/pulsar/tests/contract.rs` names the cases that run on it in the CI.
 
@@ -77,9 +77,15 @@ What they do in another way than Python, on purpose:
 
 - `waiting` ends with the reason where GitHub gives no answer. It shows no title of a stranger, and no stranger's pull request as one that waits for the reviewer.
 - `record`, `ask` and `notebook` also refuse an `@name` right behind a code span, as in ``x`y`@name``. Python passes it.
-- `ask --answer` needs `--text`.
+- `notebook --answer` needs `--text`.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
+
+Known difference: Python takes a name of a constellation from before 0.3.19, such as `dev-cycle`, for the new one. For the Rust program it is an unknown name like any other:
+
+- `sync` names it when `<repo>.toml` sets something of it, also `removed = true`, and `dev-squad` stays as it is.
+- A command that gets it is refused. `constellation add` can take it for a new constellation.
+- A person's own `constellations/dev-cycle.toml` makes a constellation of that name. It no longer takes the place of `dev-squad`, so both are there.
 
 ## The locks
 
