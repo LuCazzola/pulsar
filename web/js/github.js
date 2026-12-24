@@ -1,4 +1,6 @@
 // The one way out: GitHub's API, for the one small repository where the page and the computer meet.
+import {newest} from './logic.js';
+
 export const API = 'https://api.github.com';
 export const STATE_REPO = 'pulsar-state';
 export const TOKENS = 'https://github.com/settings/personal-access-tokens';
@@ -10,6 +12,14 @@ export async function counts() {
     const r = await fetch(`${API}/repos/${SOURCE}`, {credentials: 'omit', referrerPolicy: 'no-referrer'}), is = r.ok && await r.json(), n = [is.stargazers_count, is.forks_count];
     return n.every(Number.isInteger) ? n : null;
   } catch { return null; }
+}
+
+// The newest release of pulsar, as "0.3.20", or "". Asked without a token too.
+export async function release() {
+  try {
+    const r = await fetch(`${API}/repos/${SOURCE}/git/matching-refs/tags/pulsar-v`, {credentials: 'omit', referrerPolicy: 'no-referrer'}), refs = r.ok && await r.json();
+    return newest(refs.map(x => String(x?.ref).replace('refs/tags/pulsar-v', '')));
+  } catch { return ''; }
 }
 
 // `kind`: offline, token (wrong or ended), wide (it opens another private repository too), missing (no such repository for this token), readonly, limit, github (anything else).

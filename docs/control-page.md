@@ -28,6 +28,7 @@ The browser shares its storage between all pages of one address. So give your pa
 2. Run the command. It makes the public repository `<organization>/<organization>.github.io` and puts the page there. It holds no project data.
 
 - It refuses your own account, and an organization with another site. `pulsar doctor` checks this again.
+- Each project shows its computers and the version of pulsar on each. When one is behind the newest release, the page names it, and the command to run there. The page itself cannot update a computer: a stolen phone could then install code. It asks GitHub for the releases without your sign-in.
 - After an update of pulsar, your page gets the files of the new version by itself. Only the installed pulsar does that. A copy of the code that you run by hand publishes nothing, unless you type `pulsar page --site`.
 
 Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path, or at a `github.io` address that pulsar did not make, that page keeps nothing. You sign in each time. `pulsar page --address ""` goes back to the shared page.

@@ -1667,6 +1667,31 @@ class Settings(Installed):
             installing.cmd_setup([])
         self.assertEqual(seen, [0o027])
 
+    def test_update_takes_the_plugin_first_and_then_its_runner(self):
+        """Each coding agent that has the plugin updates it. When one cannot, the runner stays."""
+        ran, went, plugin = [], [], self.checkout / "plugin/bin/pulsar"
+        agent = mock.Mock(update_commands=lambda: [["tool", "a"], ["tool", "b"]], account_env=lambda _: {"ACCOUNT": "x"}, plugin_copies=lambda: [plugin])
+        without = mock.Mock(plugin_copies=lambda: [], update_commands=lambda: self.fail("it has no plugin"))
+        agent.name = "Tool"
+
+        def update(copies, code=0):
+            ran.clear(), went.clear()
+            run = lambda command, env: ran.append((command, env["ACCOUNT"])) or mock.Mock(returncode=code)  # noqa: E731
+            with mock.patch.dict(connectors.AGENTS, {"tool": agent, "bare": without}, clear=True), mock.patch.object(installing, "plugin_copies", lambda: copies), \
+                    mock.patch.object(installing.subprocess, "run", run), mock.patch.object(os, "execv", lambda _, argv: went.append(argv[1:])), \
+                    contextlib.redirect_stdout(io.StringIO()) as said:
+                installing.cmd_update(None)
+            return said.getvalue()
+        update([("99.0.0", plugin)])
+        self.assertEqual((ran, went), ([(["tool", "a"], "x"), (["tool", "b"], "x")], [[str(plugin), "install"]]))
+        self.assertIn("newer than the plugin (0.0.1): it stays", update([("0.0.1", plugin)]))
+        self.assertEqual(went, [])
+        with self.assertRaisesRegex(SystemExit, "Tool did not update the plugin"):
+            update([("99.0.0", plugin)], code=1)
+        self.assertEqual((len(ran), went), (1, []))
+        with self.assertRaisesRegex(SystemExit, "nothing to update from"):
+            update([])
+
     def test_a_date_in_the_repository_is_no_proof(self):
         self.config(self.GOOD)
         self.assertRegex(self.line("sandbox verified"), "^note .*by the repository's word")

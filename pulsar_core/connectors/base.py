@@ -236,6 +236,10 @@ class Agent:
         """The `bin/pulsar` of each pulsar plugin that it keeps."""
         return []
 
+    def update_commands(self):
+        """The commands that bring its pulsar plugin to the newest release."""
+        return []
+
 
 class Timer:
     """What starts pulsar at a time, and lets a long run go on without a terminal. Names are the
@@ -246,6 +250,10 @@ class Timer:
 
     def state(self):
         raise NotImplementedError
+
+    def current(self, name):
+        """Whether what `install` wrote for `name` is as this version writes it."""
+        return True
 
     def schedule_problem(self, schedule):
         """Why `schedule` cannot be used, or "". The form is that of systemd calendar events."""

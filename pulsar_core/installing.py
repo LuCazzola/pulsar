@@ -1,6 +1,7 @@
 """`pulsar install` and the start of `pulsar setup`: the copies of the runner on this computer."""
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,6 +56,30 @@ def cmd_install(_args):
         rc = "~/.zshrc" if os.environ.get("SHELL", "").endswith("zsh") else "~/.bashrc"
         print(f"{link.parent} is not on the PATH, so a terminal does not find `pulsar`. This line repairs it:\n"
               f"echo 'export PATH=\"{link.parent}:$PATH\"' >> {rc} && . {rc}")
+
+
+def cmd_update(_args):
+    """The newest plugin in each coding agent here that has it, then the runner of that plugin."""
+    for agent in connectors.AGENTS.values():
+        if not agent.plugin_copies():
+            continue
+        for command in agent.update_commands():
+            print(f"$ {' '.join(command)}", flush=True)
+            try:
+                done = subprocess.run(command, env={**os.environ, **agent.account_env(agent.session_account())}).returncode
+            except OSError as error:
+                done = error
+            if done:
+                common.die(f"{agent.name} did not update the plugin ({done}), so the runner stays {common.VERSION}")
+    copies = plugin_copies()
+    if not copies:
+        common.die("no coding agent on this computer has the pulsar plugin, so there is nothing to update from: README.md has the command that installs pulsar")
+    version, newest = copies[0]
+    if common.version_key(version) < common.version_key(common.VERSION):
+        print(f"this runner is {common.VERSION}, newer than the plugin ({version}): it stays")
+        return
+    os.umask((common.PERSONS_UMASK or [0o022])[0])  # the other runner reads it at its own start
+    os.execv(sys.executable, [sys.executable, str(newest), "install"])
 
 
 def setup_file(repo):

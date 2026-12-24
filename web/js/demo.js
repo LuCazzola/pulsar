@@ -18,7 +18,7 @@ function project() {
   const builder = () => agent('builder', {max_minutes: 120, max_tasks: 3, method: 'lion', methods: ['lion', 'elephant-goldfish']});
   const c = (id, does, schedule, agents, more) => ({id, does, on: true, by_hand: false, schedule, timezone: '', next: '', rounds: 1, loop: [], agents, running: null, ...more});
   return {
-    v: 1, written: ago(0), repo: 'example/tidepool', runner: 'example', paused: false,
+    v: 1, written: ago(0), repo: 'example/tidepool', runner: '0.3.20', paused: false,
     available: {agents: [
       {id: 'spark', name: 'Spark', ready: true, why_not: '', models: [{id: 'large', name: 'Large'}, {id: 'small', name: 'Small'}], efforts: ['high', 'medium', 'low']},
       {id: 'ember', name: 'Ember', ready: true, why_not: '', models: [{id: 'e2', name: 'Ember 2'}], efforts: ['deep', 'quick']}], accounts: [{id: 'a1', name: 'personal'}]},
@@ -139,7 +139,7 @@ export async function connect(kind) {
     s.jobs.forEach(x => { x.name = LONG.replaceAll(' ', '-').slice(0, 80); x.note = LONG; x.say = [{who: 'person', text: LONG, when: ago(1)}, {who: 'agent', text: LONG, when: ago(0)}]; }); s.places[0].about = LONG;
   }
   const main = 'example/tidepool', second = `example.${'2'.repeat(32)}/tidepool`, b2 = project();
-  Object.assign(b2, {written: ago(1), computers: [{id: '2', name: 'Rigel', serves: true}], asks: [], paused: true, troubles: [], report: [], runs: [], constellations: b2.constellations.slice(1, 3)});
+  Object.assign(b2, {written: ago(1), runner: '0.3.19', computers: [{id: '2', name: 'Rigel', serves: true}], asks: [], paused: true, troubles: [], report: [], runs: [], constellations: b2.constellations.slice(1, 3)});
   if (kind === 'several') { s.computers = [{id: '1', name: 'Vega', serves: true}]; s.tasks[0].by = 'Vega'; s.tasks.push({number: 32, title: 'A quiet sound at high tide', state: 'in-progress', url: at + 'issues/32', by: 'maren, Deneb'}); }
   const all = {[main]: s, ...(kind === 'several' && {[second]: b2}), ...(kind === 'two' && {'example/lighthouse': {...project(), repo: 'example/lighthouse', asks: []}})};
   let count = 0;

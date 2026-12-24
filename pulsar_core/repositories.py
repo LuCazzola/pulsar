@@ -23,8 +23,8 @@ def newer_files(base):
     except ValueError:
         return ""
     if theirs and common.version_key(theirs) > common.version_key(common.VERSION):
-        return (f"the repository's pulsar files are version {theirs} and this runner is {common.VERSION}: "
-                "run `/pulsar:init` in the repository, or `pulsar install` from the plugin")
+        return (f"this project needs pulsar {common.plain_line(str(theirs))}, and this computer has {common.VERSION}: "
+                "run `pulsar update` in a terminal on it")
     return ""
 
 

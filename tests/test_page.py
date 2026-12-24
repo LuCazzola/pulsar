@@ -76,6 +76,7 @@ class GitHub:
         self.private = ["me/pulsar-state"]
         self.down = self.no_repo = self.empty = self.read_only = self.limited = False
         self.obey, self.login = None, "me"
+        self.releases, self.asked_with = [], []  # pulsar's own public tags
 
     def change(self, repo="me/app", **more):
         self.states[repo].update(written=stamp(), **more)
@@ -96,6 +97,9 @@ class GitHub:
             return None
         if method == "OPTIONS":
             return 204, {**open_to_all, "Access-Control-Allow-Headers": "authorization, content-type, if-none-match, x-github-api-version", "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE"}, b""
+        if path == "/repos/LuCazzola/skills/git/matching-refs/tags/pulsar-v" and self.releases:
+            self.asked_with.append(heads)
+            return say(200, [{"ref": f"refs/tags/pulsar-v{v}"} for v in self.releases])
         if heads.get("authorization") != f"Bearer {self.token}":
             return say(401)
         if self.limited:
@@ -807,6 +811,39 @@ class Computers(Case):
         self.sent(page, github, 1)
         self.assertEqual((github.to, github.requests[0]["do"], github.requests[0]["value"]), ([self.B], "set", False))
         self.assertEqual(github.wrong, [])
+
+    def test_each_project_names_its_computers_and_their_versions(self):
+        named = {"computers": [{"id": "x", "name": "Vega", "serves": True}]}
+        page, _ = self.signed(GitHub(me__app=state(**named, runner="0.3.21")))
+        for tab in ("now", "stars", "report", "work"):
+            self.tab(page, tab)
+            self.assertEqual(page.js("document.querySelector('.pcs').textContent"), "Vega · Pulsar 0.3.21", tab)
+        page, _ = self.signed(self.two({"runner": "0.3.21"}, {"runner": "<b>9.9.9"}))
+        self.assertEqual(page.js("document.querySelector('.pcs').textContent"), "Vega · Pulsar 0.3.21, Rigel", "what is no version is not shown")
+        self.assertNotIn("is out", page.js("document.querySelector('main').innerText"))
+
+    def test_the_computer_that_is_behind_is_named_with_the_command(self):
+        page, github = self.signed(self.two({"runner": "0.3.21"}, {"runner": "0.3.20"}))
+        self.assertEqual(page.js("[...document.querySelectorAll('main .note p')].map(e => e.textContent)"),
+                         ["Pulsar 0.3.21 is out", "Rigel has 0.3.20. In a terminal on it, run: pulsar update"], "GitHub gave no releases")
+        self.tab(page, "work")
+        self.assertNotIn("is out", page.js("document.querySelector('main').innerText"))
+        github = self.two({"runner": "0.3.21"}, {"runner": "0.3.9"})
+        github.releases = ["0.3.9", "0.3.100", "0.3.21", "0.4.0-rc1"]
+        page, github = self.signed(github, "/#stars")
+        page.says("Pulsar 0.3.100 is out")
+        page.says("Vega has 0.3.21.")
+        page.says("Rigel has 0.3.9. Update the pulsar plugin of the coding agent there, then run: pulsar install")  # before 0.3.20
+        self.assertFalse(set(github.asked_with[0]) & {"authorization", "referer", "cookie"}, github.asked_with)
+        self.assertEqual(github.wrong, [])
+
+    def test_all_up_to_date_says_nothing(self):
+        github = self.two({"runner": "0.3.21"}, {"runner": "0.3.21"})
+        github.releases = ["0.3.20", "0.3.21"]
+        page, github = self.signed(github)
+        page.js("new Promise(done => setTimeout(done, 300))")
+        self.assertTrue(github.asked_with)
+        self.assertNotIn("is out", page.js("document.querySelector('main').innerText"))
 
     def test_pause_one_and_pause_all(self):
         page, github = self.signed(self.two(), "/#stars")

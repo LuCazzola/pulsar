@@ -128,7 +128,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         crossing.once(routine["repo"], base)
     except SystemExit as stop:
         return finish("preflight-failed", summary=str(stop.code).removeprefix("pulsar: "))
-    problem = consent.check(routine["repo"], base) or crossing.held(routine)
+    problem = repositories.newer_files(base) or consent.check(routine["repo"], base) or crossing.held(routine)
     if problem:
         return finish("preflight-failed", summary=problem)
     accepted = consent.kept(routine["repo"])["commit"]

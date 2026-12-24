@@ -129,6 +129,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar place add <nickname>` | Lets agents run [long jobs](docs/jobs.md) here, on another computer or on a Slurm cluster |
 | `pulsar job list`, `pulsar job stop <id>` | The jobs of this computer; ends one |
 | `pulsar doctor` | Checks the install, and says how to repair it |
+| `pulsar update` | Brings this computer to the newest pulsar |
 
 ## The files you own
 
@@ -199,11 +200,14 @@ before the first night, or a smaller model.
 
 ## Update
 
-Update the plugin (`claude plugin update pulsar@lucazzola`), then run `/pulsar:init` in the repo. It shows
+Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then its runner. The page names
+the computers that are behind. (Before 0.3.20: `claude plugin update pulsar@lucazzola`, then `pulsar install`.)
+
+Then run `/pulsar:init` in the repo. It shows
 what changed, and replaces only what you accept. Your team goes on as it was. After an update from before 0.3.19,
 `pulsar accept` asks you about each text that your project had changed, and
-`pulsar setup clean` opens a pull request that takes pulsar's old files out of the repo. Then run `pulsar install` on each other computer: one
-with an older runner stops at its next start, and says so.
+`pulsar setup clean` opens a pull request that takes pulsar's old files out of the repo. It also writes the version that the project needs: a
+computer with an older runner starts no session there, and says so.
 
 ## How to uninstall
 

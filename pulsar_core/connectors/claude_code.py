@@ -236,6 +236,9 @@ class ClaudeCode(Agent):
     def skill_commands(self):
         return [[self.program, "plugin", "marketplace", "add", "LuCazzola/skills"], [self.program, "plugin", "install", "pulsar@lucazzola"]]
 
+    def update_commands(self):
+        return [[self.program, "plugin", "marketplace", "update", "lucazzola"], [self.program, "plugin", "update", "pulsar@lucazzola"]]
+
     def account_env(self, account):
         """~/.claude is Claude Code's default and is not named, because naming it moves the global
         settings file from ~/.claude.json into the folder."""

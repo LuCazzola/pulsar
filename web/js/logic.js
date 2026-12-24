@@ -127,6 +127,15 @@ const REPLACED = 'Your request was not done: somebody put another one in its pla
 
 // Whether a runner of this version, or a newer one, wrote the state.
 export const since = (runner, least) => { const [a, b] = [runner, least].map(v => v.split('.').map(Number)); return a.length === 3 && !a.some(isNaN) && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) >= 0; };
+// The newest of these versions, or ''. What is no version does not count.
+const VERSIONED = /^\d{1,4}(\.\d{1,4}){2}$/;
+export const newest = versions => versions.filter(v => VERSIONED.test(v)).reduce((a, b) => a && since(a, b) ? a : b, '');
+// The computers whose pulsar is older than the newest release, or than another computer of this project, and that version.
+export function behind(computers, release) {
+  const last = newest([release, ...computers.map(m => m.runner)]);
+  return {last, late: computers.filter(m => VERSIONED.test(m.runner) && !since(m.runner, last))};
+}
+export const runs = m => VERSIONED.test(m.runner) ? `${m.name} · Pulsar ${m.runner}` : m.name;
 // The answer to a question names what the person saw. A runner from before 0.3.17 refuses a key that it does not know.
 export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner, '0.3.17') ? {head: a.head} : {})});
 

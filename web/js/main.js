@@ -1,6 +1,6 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
-import {connect, counts} from './github.js';
+import {connect, counts, release} from './github.js';
 import {ahead, cap, cut, date, HOLD, IDLE, join, MERGE, moment, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
@@ -14,7 +14,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 // `mine`: the computers of each project that this device takes the state from. `refused`: those that the person said no to. `newcomers`: those it did not hear of yet.
 // `merging`: pull requests that the person opened to merge. `sent`: the ids and hashes of the last requests from this device.
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
-  looked: 0, trouble: '', busy: false, sure: false, copied: false});
+  looked: 0, release: '', trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
 const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
 const app = {
@@ -49,7 +49,7 @@ function paint() {
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, !view && space(), view ? views.sky(app, view, act) : views.welcome(app), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
-    h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act), views.newcomers(app, act),
+    h('main', {class: 'in'}, view && views.stopped(view), view && ['now', 'stars'].includes(app.route.tab) && views.late(app, view), view && views.ending(app), view && views.notes(app, act), views.newcomers(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act)),
     views.foot(app, act));
   const {client, parts} = app;
@@ -201,6 +201,7 @@ function begin({client, ends}) {
   Object.assign(app, {client, ends, fresh: null, phase: 'load', said: ''}); used = Date.now();
   app.waiting.filter(p => p.phase === 'held' || p.phase === 'sending').forEach(p => { p.phase = 'held'; send(p); });
   draw(); poll();
+  if (!app.demo) release().then(v => { app.release = v; draw(); });
 }
 async function unlocked({key, secret}) {
   const mine = ++turn;

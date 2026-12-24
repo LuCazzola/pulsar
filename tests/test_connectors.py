@@ -563,6 +563,14 @@ class Timer(Place):
             __import__("time").sleep(0.05)
         self.assertEqual((self.dir / "out").read_text(), "hello\n")
 
+    def test_a_unit_from_an_older_version_is_not_current(self):
+        self.assertFalse(self.timer.current("a"))
+        self.timer.install("a", ["x"], {}, "")
+        self.assertTrue(self.timer.current("a"))
+        unit = self.dir / "units/pulsar-a.service"
+        unit.write_text(unit.read_text().replace("OOMPolicy=continue\n", ""))
+        self.assertFalse(self.timer.current("a"))
+
     def test_what_systemd_is_told(self):
         (self.dir / "bin").mkdir()
         for name in ("systemctl", "systemd-run", "loginctl"):

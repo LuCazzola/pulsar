@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, head, link, live, number, on, out, p
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, same, schedule, second, short, SOON, timer, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, timer, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -23,6 +23,7 @@ export function sky(app, view, act) {
   const old = isOld(view.written);
   return h('header', {class: 'sky'}, h('div', {class: 'in'},
     h('div', {class: 'top'}, top),
+    h('p', {class: 'pcs'}, view.computers.map((m, i) => [i > 0 && ', ', h('span', null, runs(m))])),
     h('h1', null, title.split(/(\d+)/).map((t, i) => i % 2 ? h('b', null, t) : t), title === headline(0) && moon()),
     view.paused ? dim(stops(view) ? 'Nothing starts until you resume.' : 'The agents go on when your computer has your request.') : stops(view) && dim('Your computer pauses when it has your request.'),
     app.trouble && h('p', {class: 'old'}, `${app.trouble === 'missing' ? 'The token cannot see this project now' : word(TITLES, app.trouble) ?? TITLES.github}. You see what was known ${ago(view.written)}.`),
@@ -56,6 +57,13 @@ export const newcomers = (app, act) => app.newcomers.map(m => h('div', {class: '
 export const stopped = view => view.troubles.length > 0 && h('div', {class: 'note', key: 'stopped', role: 'alert'},
   h('p', null, h('b', null, view.troubles.length === 1 ? 'Something needs a look' : `There are ${view.troubles.length} things to look at`)),
   view.troubles.map(t => h('p', {key: `${t.at} ${t.text}`}, view.computers.length > 1 && `${t.computer}: `, t.text.trim().replace(/[^.!?]$/, '$&.'), t.since && h('span', {class: 'dim'}, ` First seen ${ago(t.since)}.`))));
+// Which computer has an older pulsar, and what to run there. The page cannot do it: a stolen phone would then install code.
+export function late(app, view) {
+  const {last, late} = behind(view.computers, app.release);
+  return late.length > 0 && h('div', {class: 'note', key: 'late'}, h('p', null, h('b', null, `Pulsar ${last} is out`)),
+    late.map(m => h('p', {key: m.at}, `${m.name} has ${m.runner}. `, since(m.runner, '0.3.20') ? 'In a terminal on it, run: ' : 'Update the pulsar plugin of the coding agent there, then run: ',
+      h('code', null, since(m.runner, '0.3.20') ? 'pulsar update' : 'pulsar install'))));  // before 0.3.20, no command does both
+}
 const NOT_SENT = {offline: 'Not sent: no connection. It goes out when the connection is back.', readonly: 'Not sent: the token may read but not write. Make a new one.', limit: 'Not sent: GitHub asks us to wait. It goes out after that.', github: 'Not sent: GitHub did not take it.'};
 
 // --- Questions. A tap selects a choice, and Confirm sends it. A text is possible too.
@@ -196,7 +204,7 @@ function making(app, view, act, able) {
 
 // With several computers, each has its own agents and its own switches.
 const computer = (view, act, m) => h('header', {class: 'pc', key: `pc ${m.at}`}, h('div', null, h('h2', null, m.name),
-  h('small', null, isOld(m.written) ? `Last seen ${ago(m.written)}. It may be off.` : stop(m) !== m.paused ? (stop(m) ? 'Pauses when it has your request.' : 'Resumes when it has your request.') : m.paused ? 'Paused. Nothing starts here.' : 'Its own agents')),
+  h('small', null, isOld(m.written) ? `Last seen ${ago(m.written)}. It may be off.` : stop(m) !== m.paused ? (stop(m) ? 'Pauses when it has your request.' : 'Resumes when it has your request.') : m.paused ? 'Paused. Nothing starts here.' : 'Its own agents'), runs(m) !== m.name && h('small', null, `Pulsar ${m.runner}`)),
 press(stop(m) ? 'Resume' : 'Pause', () => act.pause(!stop(m), m), null, {'aria-label': `${stop(m) ? 'Resume' : 'Pause'} ${m.name}`}));
 
 // What ends the run, and whether the computer knows it. Also a pause ends it after the present session.

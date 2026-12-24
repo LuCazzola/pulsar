@@ -170,7 +170,7 @@ def sync_repo(repo_name, url):
         old = existing.get(rid)
         if not old and routines.routine_path(rid).exists() and routines.load_routine(rid).get("repo") != repo_name:
             common.die(f"the name {rid} is taken here by {routines.load_routine(rid).get('repo')}: give this agent or constellation another name")
-        action = "unchanged" if old == routine else ("update" if old else "create")
+        action = "unchanged" if old == routine and connectors.timer().current(rid) else ("update" if old else "create")
         if action != "unchanged":
             routines.save_routine(routine)
         print(f"{action:10} {rid:30} {routine['schedule'] or '(no schedule)'}")

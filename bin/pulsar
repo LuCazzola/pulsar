@@ -57,7 +57,7 @@ import signal
 import sys
 from pathlib import Path
 
-VERSION = "0.3.19"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.20"  # the plugin's version; tests/test_compare.py keeps the two equal
 ISOLATED = ["-I"] if sys.flags.isolated else []  # a guard stays one after a new start: no variable of a session names code to load
 ROOT = Path(__file__).resolve().parents[1]  # holds this version alone: an update makes another folder
 INSTALLED = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar") / "bin" / "pulsar"  # as in pulsar_core/common.py, which is not here yet
@@ -131,6 +131,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup", help="set up the repository of this folder: `pulsar setup --help`")
     sub.add_parser("install").set_defaults(fn=installing.cmd_install)
+    sub.add_parser("update", help="the newest pulsar on this computer: the plugin, then the runner").set_defaults(fn=installing.cmd_update)
     p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=sync.cmd_sync)
     p = sub.add_parser("run"); p.add_argument("id"); p.set_defaults(fn=passes.cmd_run)
     p = sub.add_parser("restless")

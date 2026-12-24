@@ -2,6 +2,29 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## 0.3.20 (2026-12-24)
+
+One project on several computers: you see each one, and none stays behind without a word.
+
+**Do this after the update**
+
+1. On each computer, run `claude plugin marketplace update lucazzola && claude plugin update pulsar@lucazzola && pulsar install`. From this version on, `pulsar update` does all of that.
+2. Then run `/pulsar:init` in each project. It writes the version that the project needs.
+
+**Added**
+
+- The page shows, at the top of each project, its computers and the version of pulsar on each, also when there is only one.
+- When a computer is older than the newest release, or than another computer of the project, the page names it and the command to run there. The page cannot run it.
+- `pulsar update`: the newest plugin, then its runner.
+
+**Changed**
+
+- A computer that is older than the project needs starts no session there, also in a run that goes on already. Before, only the start of a run looked at this. It tries again later, so a restless run goes on after the update.
+
+**Fixed**
+
+- The limit of memory of 0.3.19 reached only timer files that changed for another reason. Now each sync brings an older timer file up to date.
+
 ## 0.3.19 (2026-12-24)
 
 Your team is yours: who works on your computer, and with which texts, does not come from a repository any more.

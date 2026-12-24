@@ -81,6 +81,10 @@ class Systemd(Timer):
     def has(self, name):
         return (self.units / f"pulsar-{name}.timer").is_file()
 
+    def current(self, name):
+        unit = self.units / f"pulsar-{name}.service"
+        return unit.is_file() and set(MEMORY) <= set(unit.read_text().splitlines())
+
     def next_start(self, name):
         done = self._systemctl("show", f"pulsar-{name}.timer", "-p", "NextElapseUSecRealtime", "--value", check=False)
         return done.stdout.strip() if done and done.returncode == 0 else ""

@@ -275,8 +275,12 @@ ok "that pause ends in a terminal only" '[ "$code" -ne 0 ] && [ -f "$PULSAR_HOME
 rm -f "$PULSAR_HOME/paused/demo"; cp "$TMP/data.before" "$TMP/fake/data.json"; rm -f "$PULSAR_HOME/watch/demo.json"
 sed -i 's/^version = .*/version = "9.0.0"/' .skills/pulsar/config.toml && commit -am newer && git push -q origin main
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
-ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "pulsar files are version 9.0.0 and this runner is" && ! echo "$out" | grep -q "^reporter"'
+ok "a runner older than the repository's files does not start" 'echo "$out" | grep -q "this project needs pulsar 9.0.0, and this computer has" && ! echo "$out" | grep -q "^reporter"'
+out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=off $R run demo-morning-report 2>&1)"
+ok "nor does one session of a run that goes on already" '! grep -q PROTOCOL "$TMP/args" && $R logs demo-reporter -n 1 | grep -q "this project needs pulsar 9.0.0"'
 git revert --no-edit HEAD >/dev/null && git push -q origin main
+sed -i "/OOMPolicy/d" "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"; $R sync >/dev/null 2>&1
+ok "a sync writes a timer file of an older version again" 'grep -q OOMPolicy "$PULSAR_UNIT_DIR/pulsar-demo-builder.service"'
 out="$(HOME="$TMP/acc/home" PULSAR_PREFLIGHT=on $R run demo-morning-report 2>&1)"
 ok "it starts again when the two agree" 'echo "$out" | grep -q "^reporter"'
 git checkout -q side && git fetch -q origin && git reset -q --hard origin/agents/pulsar/main && echo more > more.txt && git add more.txt && commit -m "more agent work" && git push -q origin side:agents/pulsar/main && git checkout -q main

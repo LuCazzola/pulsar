@@ -31,6 +31,7 @@ main{flex:1 0 auto;width:100%;padding-bottom:40px}
 .sky{background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24);color:#f4f6ff;--dim:#cdd4f3;--blue:#86c4ff}
 .sky :focus-visible,.map svg :focus-visible{outline-color:var(--amber)}
 .sky .in{padding-bottom:20px}
+.sky .pcs{color:var(--dim);font-size:14px;margin-top:10px}.sky .pcs span{white-space:nowrap}.note code{font:600 .9em ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
 .sky h1{padding-block:12px 6px}.sky h1 b{color:var(--amber);-webkit-text-stroke:.025em}
 .top{display:flex;align-items:center;gap:12px;padding-block:14px}
 .top svg{width:38px;height:38px;flex:none}
