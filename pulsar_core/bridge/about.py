@@ -80,14 +80,18 @@ def waiting(repo):
     return sorted(n for n, known in notes(repo).items() if known["open"])
 
 
+def reply_faults(text):
+    """What is wrong with an agent's reply, one line each."""
+    good = text and len(text) <= REPLY_CHARS and len(text.split()) <= REPLY_WORDS
+    return ([] if good else [f"it is one paragraph of {REPLY_WORDS} words at most"]) + records.writing_faults(text)
+
+
 def cmd_reply(args):
     """An agent's reply to a person's question. The page shows it under the question."""
     if not os.environ.get("PULSAR_SESSION"):
         common.die("`pulsar reply` is for an agent session, and this is not one")
     here, text = Path.cwd(), plain_text(args.text)
-    faults = [] if text and len(text) <= REPLY_CHARS and len(text.split()) <= REPLY_WORDS else [f"it is one paragraph of {REPLY_WORDS} words at most"]
-    faults += records.writing_faults(text)
-    if faults:
+    if faults := reply_faults(text):
         common.die("the reply was not sent: " + "; ".join(faults))
     records.refuse_mention(text)
     path = f"repos/{{owner}}/{{repo}}/issues/{args.number}/comments"

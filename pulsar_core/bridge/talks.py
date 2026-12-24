@@ -1,5 +1,7 @@
 """A milestone made on the control page, in an interview: one session that reads the repository,
-and is resumed for each answer. What it says is checked here; it writes nothing itself."""
+and is resumed for each answer. What it says is checked here; it writes nothing itself.
+A talk about a job (`job_talks.py`) uses the same record, guard, session and limits. Its record has a `kind`."""
+import contextlib
 import datetime as dt
 import json
 import os
@@ -113,9 +115,11 @@ PARTS = (("in_scope", "In scope"), ("out_of_scope", "Out of scope"), ("decisions
 
 
 def shown(repo):
-    """The talks as state.json carries them."""
+    """The interviews as state.json carries them. A page from before 0.3.19 takes each entry for one."""
     out = []
     for t in every(repo):
+        if t.get("kind"):
+            continue
         draft = t.get("draft") if t["status"] in ("draft", "done") else None
         out.append({"id": t["id"], "about": t["about"], "wish": t["wish"], "status": t["status"], "count": t["count"],
                     "ask": t.get("ask") if t["status"] == "asking" else None,
@@ -135,12 +139,17 @@ def no_session(repo):
         raise No(f"No session starts now: {over}.")
 
 
-def start(repo, talk, about, wish):
-    if path_of(repo, talk).exists():
-        raise No("This talk exists already.")
+def room(repo):
+    """Stops when no talk more may begin."""
     no_session(repo)
     if len([t for t in every(repo) if t["status"] in OPEN]) >= OPEN_MOST:
         raise No(f"{OPEN_MOST} talks are open. End one of them first.")
+
+
+def start(repo, talk, about, wish):
+    if path_of(repo, talk).exists():
+        raise No("This talk exists already.")
+    room(repo)
     save(repo, {"id": talk, "about": about, "wish": wish, "status": "thinking", "count": 0, "ask": None, "draft": None, "why": "",
                 "session": "", "say": "", "tries": 0, "made": time.time()})
     return "The planner reads the project. Its first question comes soon."
@@ -243,16 +252,27 @@ def draft_faults(draft, work=None, shown=()):
     return faults
 
 
-def read_said(text, work=None, shown=()):
-    """({"ask": ...} or {"draft": ...}, []) of a session's last message, or (None, what is wrong)."""
+def read_object(text):
+    """The JSON object of a session's last message, or None."""
     text = (text or "").strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
     try:
         said = json.loads(text)
     except ValueError:
-        return None, ["the last message is not one JSON object alone"]
-    if not isinstance(said, dict) or set(said) not in ({"ask"}, {"draft"}):
+        return None
+    return said if isinstance(said, dict) else None
+
+
+NO_OBJECT = "the last message is not one JSON object alone"
+
+
+def read_said(text, work=None, shown=()):
+    """({"ask": ...} or {"draft": ...}, []) of a session's last message, or (None, what is wrong)."""
+    said = read_object(text)
+    if said is None:
+        return None, [NO_OBJECT]
+    if set(said) not in ({"ask"}, {"draft"}):
         return None, ["the object has one key, `ask` or `draft`"]
     faults = talk_faults(said["ask"]) if "ask" in said else draft_faults(said["draft"], work, shown)
     return (None, faults) if faults else ({"ask": clean_talk(said["ask"])} if "ask" in said else said, [])
@@ -303,13 +323,18 @@ def first_words(repo, t, base):
     return f"{INTERVIEW}\n{RULES}\n\n{about} As JSON data: {json.dumps(given, ensure_ascii=False)}"
 
 
+def accepted_base(repo, url):
+    """The runner's clone, when the person accepted what it holds. As for a run: a talk starts the coding agent as
+    the repository's settings say, with its account."""
+    base = repositories.base_clone(repo, url)
+    if wrong := consent.check(repo, base):
+        raise No(line_of(wrong, 300))
+    return base
+
+
 def prepare(repo, url, t, github):
     """A copy of the default branch for the talk: no login in it, and GitHub's data in a file."""
-    work = work_of(repo, t["id"])
-    base = repositories.base_clone(repo, url)
-    wrong = consent.check(repo, base)
-    if wrong:  # as for a run: this session starts the coding agent in the repository, with its account
-        raise No(line_of(wrong, 300))
+    work, base = work_of(repo, t["id"]), accepted_base(repo, url)
     if not work.is_dir():
         # The clone's own branches stay where they were when it was made: only `origin/` follows GitHub.
         common.sh("git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(base), str(work))
@@ -323,24 +348,41 @@ def prepare(repo, url, t, github):
     return work
 
 
-def turn(repo, url, talk):
-    """One turn: the session hears the person, and its answer is checked. A bad one goes back once."""
+@contextlib.contextmanager
+def told(repo, talk, who="planner", again="Start again."):
+    """What goes wrong in a turn is said on the page, in the talk itself."""
     try:
+        yield
+    except No as why:
+        fail(repo, talk, str(why))
+    except TimedOut:
+        fail(repo, talk, f"The {who} took too long. {again}")
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - shown on the page
+        fail(repo, talk, f"The {who}'s session did not work: " + line_of(str(error) or type(error).__name__, 200))
+
+
+def hear_out(repo, work, say, session, resume, read):
+    """(what `read` takes from the session's last message, or None; the session's id). A bad message goes back once."""
+    for _ in range(2):
+        text, session = ask_session(repo, work, say, session, resume)
+        said, faults = read(text)
+        if said:
+            break
+        resume, say = True, "Your last message was not accepted:\n" + "\n".join(f"- {f}" for f in faults) + "\nSend it again, as one JSON object alone."
+    return said, session
+
+
+def turn(repo, url, talk):
+    """One turn: the session hears the person, and its answer is checked."""
+    with told(repo, talk):
         t = load(repo, talk)
         github = bridge.load(folder(repo) / "github.json", state.EMPTY)
         work = prepare(repo, url, t, github)
         resume = bool(t["session"])
         say = t["say"] if resume else first_words(repo, t, common.STATE / "repos" / repo / "base")
-        session = t["session"] or str(uuid.uuid4())
-        said, faults = None, []
         known = [m for m in github.get("milestones", []) if str(m.get("number")) == t["about"]]
         there = [line for m in known for line in [m["title"], m["short"], m["plain"], *m["done_when"]]]
-        for _ in range(2):
-            text, session = ask_session(repo, work, say, session, resume)
-            said, faults = read_said(text, work, there)
-            if said:
-                break
-            resume, say = True, "Your last message was not accepted:\n" + "\n".join(f"- {f}" for f in faults) + "\nSend it again, as one JSON object alone."
+        said, session = hear_out(repo, work, say, t["session"] or str(uuid.uuid4()), resume, lambda text: read_said(text, work, there))
         t = load(repo, talk)  # a cancel in between took it away
         if not said:
             return save(repo, dict(t, status="failed", why="The planner did not ask in the right form. Start again."))
@@ -349,12 +391,6 @@ def turn(repo, url, talk):
             save(repo, dict(kept, status="asking", ask=said["ask"], count=t["count"] + 1))
         else:
             save(repo, dict(kept, status="draft", ask=None, draft=said["draft"]))
-    except No as why:
-        fail(repo, talk, str(why))
-    except TimedOut:
-        fail(repo, talk, "The planner took too long. Start again.")
-    except (Exception, SystemExit) as error:  # noqa: BLE001 - shown on the page
-        fail(repo, talk, "The planner's session did not work: " + line_of(str(error) or type(error).__name__, 200))
 
 
 def fail(repo, talk, why):
@@ -418,9 +454,9 @@ def drop(repo, talk):
     shutil.rmtree(work_of(repo, talk).parent, ignore_errors=True)
 
 
-def tend(repo, url):
+def tend(repo, url, turns):
     """Start the sessions that a talk waits for, and let old talks go. True while one is open and
-    the person is there, so the loop looks more often."""
+    the person is there, so the loop looks more often. `turns`: the turn of each other kind of talk."""
     if pause.on(repo):
         return False  # an answer that came before the pause is taken after it
     near = False
@@ -432,7 +468,7 @@ def tend(repo, url):
                 fail(repo, talk, "The computer stopped twice during this talk. Start again.")
                 continue
             save(repo, dict(t, tries=t["tries"] + 1))
-            RUNNING[talk] = threading.Thread(target=turn, args=(repo, url, talk), daemon=True)
+            RUNNING[talk] = threading.Thread(target=turns.get(t.get("kind"), turn), args=(repo, url, talk), daemon=True)
             RUNNING[talk].start()
             near = True
         elif t["status"] == "thinking":

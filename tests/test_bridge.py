@@ -300,7 +300,8 @@ class In(Bridge):
                          ("restless", {"constellation": "nightly", "until": "2026-12-24T07:00:00.000Z", "prefer": None}), *((do, {"constellation": "nightly"}) for do in ("stop", "stop-round", "stop-undo")),
                          ("constellation-add", {"constellation": "mine", "does": "", "agents": ["builder"], "schedule": ""}), ("constellation-remove", {"constellation": "nightly"}), ("constellation-agents", {"constellation": "nightly", "agents": []}), ("constellation-back", {"constellation": "nightly"}),
                          ("milestone-due", {"number": 3, "due": "2099-01-01"}), ("talk-start", dict(talk, about="new", wish="x")),
-                         ("talk-answer", dict(talk, count=1, value="x")), ("talk-create", talk), ("talk-cancel", talk)):
+                         ("talk-answer", dict(talk, count=1, value="x")), ("talk-create", talk), ("talk-cancel", talk),
+                         ("job-stop", {"job": "j0123abcd"}), ("job-ask", {"job": "j0123abcd", "text": "How far is it?"})):
             with self.subTest(do):
                 given = dict(good, do=do, **keys)
                 read = self.inbox.read_shape(json.dumps(given).encode(), good["id"])
@@ -329,7 +330,9 @@ class In(Bridge):
                          ("ask-about", {"item": "pull-5", "text": " ", "at": None}), ("ask-about", {"item": "pull-5", "text": "x", "at": True}),
                          ("ask-about", {"item": "pull-5", "text": "x", "at": -1}), ("ask-about", {"item": "pull-5", "text": "x", "at": float("nan")}),
                          ("milestone-due", {"number": 3, "due": "2099-02-31"}), ("milestone-due", {"number": True, "due": ""}),
-                         ("talk-start", {"talk": "../../x", "about": "new", "wish": "x"}), ("talk-start", {"talk": str(uuid.uuid4()), "about": "old", "wish": "x"})):
+                         ("talk-start", {"talk": "../../x", "about": "new", "wish": "x"}), ("talk-start", {"talk": str(uuid.uuid4()), "about": "old", "wish": "x"}),
+                         ("talk-cancel", {"talk": "j0123abcd"}), *(("job-stop", {"job": job}) for job in ("--all", "../places", "j0123ABCD", "j0123abcd\n", 5)),
+                         ("job-ask", {"job": "j0123abcd", "text": "x" * 2001}), ("job-ask", {"job": "j0123abcd", "text": "\x1b[2J"})):
             with self.subTest(f"{do} {keys}"), self.assertRaises(self.inbox.No):
                 self.inbox.read_shape(json.dumps(dict(good, do=do, **keys)).encode(), "i")
         for text in ("", "[]", "null", '{"v":1,"v":1,"id":"i","made":"x","do":"pause"}', "\xff"):

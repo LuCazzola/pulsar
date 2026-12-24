@@ -28,9 +28,14 @@ def split_path(path):
     return [path.rstrip("/"), first if first != "~" and path.strip("/") != first else ""]
 
 
+def words_here():
+    """Those of this computer."""
+    return {w.casefold() for w in (getpass.getuser(), *split_path(str(Path.home())), *split_host(socket.gethostname())) if w}
+
+
 def words_of(place, facts):
     """Every private word that is known of a place and of this computer, but the short names that agents use."""
-    private, found = place.private, [getpass.getuser(), *split_path(str(Path.home())), *split_host(socket.gethostname())]
+    private, found = place.private, [*words_here()]
     for host in (*facts.get("hosts", []), *private.get("ssh", "").split("@")):
         found += split_host(host)
     for path in (facts.get("home", ""), private.get("folder", ""), *place.data.values(), *place.box.get("programs", []),

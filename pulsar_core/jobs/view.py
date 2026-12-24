@@ -3,10 +3,10 @@ import json
 import sys
 
 from .. import common
-from . import place as places
-from . import store, there
+from . import names, place as places, store, there
 
 SHOWN = 50  # jobs, on the page
+NOTE_SIGNS = 500
 
 
 def spent(job):
@@ -62,11 +62,25 @@ A job is stopped at 1.5 times its estimate. Its issue waits as `blocked`, and co
 Then end your work on that issue: do not wait in the session."""
 
 
-def for_page(repo):
-    """`jobs` of state.json. Nothing here changes by the minute: each change is a commit to the page's repository."""
-    out = []
+def cleaner(place):
+    """What takes the private words out of a text about a job. Without a place (None), those of this computer."""
+    return (there.names_at(place) if place else names.Names(names.words_here())).clean
+
+
+def facts_of(job, place):
+    """A job as the page has it. `most`: the hours after which it is stopped."""
+    clean = cleaner(place)
+    return {**{k: job[k] for k in ("id", "issue", "place", "state", "gpus", "progress", "asked", "started", "ended", "hours", "files")},
+            "name": clean(job["name"]), "note": clean(job["note"])[:NOTE_SIGNS], "stopping": bool(store.stopping(job)),
+            "most": round(there.allowed_seconds(job, place) / 3600 if place else 1.5 * job["hours"], 2)}
+
+
+def for_page(repo, said=None):
+    """`jobs` of state.json. Nothing here changes by the minute: each change is a commit to the page's repository.
+    `said`: what the person and the agent said about a job, by its id."""
+    out, known = [], {place.name: place for place in places.every()[0]}
     for job in reversed(store.every(repo)[-SHOWN:]):
-        one = {**{k: job[k] for k in ("id", "name", "issue", "place", "state", "note", "gpus", "progress", "asked", "started", "ended", "hours", "files")}, "stopping": bool(store.stopping(job))}
+        one = {**facts_of(job, known.get(job["place"])), "say": [], "thinking": False, "why": "", **(said or {}).get(job["id"], {})}
         try:
             json.dumps(one, ensure_ascii=False).encode()
             out.append(one)

@@ -14,7 +14,8 @@ from .. import (
     common, connectors, constellations, files, history, milestones, pause, repositories, routines, settings, states,
     stopping, trust,
 )
-from . import about, ask, folder, load, save, signin, state, talks, trouble, utc
+from ..jobs import asked as job_asked, store as jobs
+from . import about, ask, folder, job_talks, load, save, signin, state, talks, trouble, utc
 from .plain import line_of
 from .statebox import BoxError
 
@@ -57,7 +58,7 @@ def or_none(check):
 
 NAME, ISSUE = matching(r"[a-z0-9][a-z0-9-]{0,80}"), number(1, 10**9)
 AGENTS = lambda v: isinstance(v, list) and len(v) <= 12 and all(map(NAME, v)) and len(set(v)) == len(v)  # noqa: E731
-TALK = matching(UUID.pattern)
+TALK, JOB = matching(UUID.pattern), matching(r"j[0-9a-f]{8}")
 AGENT_SET = {"harness": NAME, "model": matching(r"[A-Za-z0-9][\w.:/\[\]-]{0,80}"), "effort": matching(r"[a-z]{1,12}"),
              "method": matching(r"[A-Za-z0-9][\w-]{0,60}"), "max_minutes": number(5, 24 * 60), "max_tasks": number(1, 100)}
 SCHEDULE = matching(r"([\w*][\w*:,.~/ -]{0,79})?")
@@ -81,6 +82,7 @@ SHAPES = {
     "talk-answer": {"talk": TALK, "count": number(0, 1000), "value": text(4000)},
     "talk-create": {"talk": TALK}, "talk-cancel": {"talk": TALK},
     "ask-about": {"item": matching(r"(issue|pull)-[1-9]\d{0,8}"), "text": text(4000), "at": or_none(lambda v: type(v) in (int, float) and 0 <= v <= 86400)},
+    "job-stop": {"job": JOB}, "job-ask": {"job": JOB, "text": text(2000)},
 }
 
 
@@ -381,6 +383,20 @@ class Actions:
             raise No(f"#{n} has newer work than you saw. Look at it again.")
         save(declined, {**load(declined, {}), n: pull["head"]["sha"]})
         return f"#{n} stays open. Pulsar asks again when it has new work."
+
+    def job(self, given):
+        """The job that a request names: one of this project, on this computer."""
+        found = jobs.load(given["job"])
+        if not found or found["repo"] != self.repo:
+            raise No("This computer has no such job of this project.")
+        return found
+
+    def job_stop(self, given):
+        """As `pulsar job stop`: no agent takes part, and it works in a pause too."""
+        return job_asked.stop(self.job(given), "the person stopped it on the page") + "."
+
+    def job_ask(self, given):
+        return job_talks.ask(self.repo, self.job(given), given["text"].strip())
 
     def talk_start(self, given):
         return talks.start(self.repo, given["talk"], str(given["about"]), given["wish"].strip())

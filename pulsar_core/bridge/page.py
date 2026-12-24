@@ -12,7 +12,7 @@ from .. import (
     common, connectors, consent, files, github_app, history, locks, pause, repositories, routines, spend, terminal,
     trust,
 )
-from . import folder, inbox, load, save, show, signin, site, state, statebox, talks, trouble, utc
+from . import folder, inbox, job_talks, load, save, show, signin, site, state, statebox, talks, trouble, utc
 from ..connectors import ConnectorError
 from .plain import plain_text
 from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, damaged, page_on, page_setup, setup_file
@@ -161,8 +161,8 @@ class Look:
             self.waits(self.left(repos, files))
         near = False
         for repo in repos:
-            with self.apart(repo, "talks", "An interview does not go on"):
-                near = talks.tend(repo, url_of(repo)) or near
+            with self.apart(repo, "talks", "A talk with an agent does not go on"):
+                near = talks.tend(repo, url_of(repo), {job_talks.KIND: job_talks.turn}) or near
             with self.apart(repo, "planner", "Your answer waits, because the planner did not start"):
                 planner_soon(repo)
         self.write(repos, fresh, force)
@@ -275,7 +275,7 @@ class Look:
             known = github_part(repo, url_of(repo), force or fresh.get(repo, False))
             for github, bare in ((known, False), (state.EMPTY, False), (state.EMPTY, True)):
                 try:
-                    data = state.build(repo, full, github, talks.shown(repo), bare)
+                    data = state.build(repo, full, github, talks.shown(repo), bare, job_talks.shown(repo))
                     break
                 except FAULTS as error:  # a part has a form that nobody knew: the rest still goes out
                     its_own_end(error)

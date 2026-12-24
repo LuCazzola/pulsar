@@ -253,9 +253,10 @@ def available(repo):
     return known["found"]
 
 
-def build(repo, full, github, talks, bare=False):
+def build(repo, full, github, talks, bare=False, asked=None):
     """The whole of state.json but its times (`written`, and `seen` of the computer), so that two
-    equal states compare equal. `bare`: without the constellations, when their files do not fit together."""
+    equal states compare equal. `bare`: without the constellations, when their files do not fit together.
+    `asked`: what was said about each job."""
     here = locks.this_computer()
     routines_here, media = [] if bare else routines.all_routines(repo), show.index(repo)
     return {"v": 1, "written": "", "repo": full, "runner": common.VERSION, "paused": pause.on(repo),
@@ -265,4 +266,4 @@ def build(repo, full, github, talks, bare=False):
             "milestones": github["milestones"], "tasks": github["tasks"],
             "merged": github["merged"], "runs": runs_of(routines_here),
             "report": report.build(routines_here, github.get("work", []), media), "talks": talks, "results": load(folder(repo) / "results.json", []),
-            "jobs": jobs.for_page(repo), "places": jobs.places_for_page(full)}
+            "jobs": jobs.for_page(repo, asked), "places": jobs.places_for_page(full)}
