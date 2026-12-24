@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import (
-    asking, common, connectors, files, github_app, locks, pause, reading, records, remote, repositories,
+    asking, common, connectors, files, github_app, locks, notebook, pause, reading, records, remote, repositories,
     reviews, session_guard, states, trust, workcopy,
 )
 from .jobs import asked as jobs
@@ -87,7 +87,10 @@ class Desk:
             if given["do"] == "jobs" and not self.trial:  # it asks nothing of GitHub, so it works in a pause too
                 return True, jobs.look(self, given)
             act = {"push": self.push, "pull": self.pull, "verdict": self.verdict, "merge": self.merge, "drop": self.drop,
-                   "comment": self.comment, "take": self.take, "held": self.held, "log": self.log, "job": self.job}[given["do"]]
+                   "comment": self.comment, "take": self.take, "held": self.held, "log": self.log, "job": self.job,
+                   "challenge": self.challenge}[given["do"]]
+            if (self.can == "challenge") != (given["do"] == "challenge") and given["do"] not in ("take", "held", "log"):
+                raise remote.No("a `challenge` session writes one thing: its points, with `pulsar challenge <n> --text <file>`" if self.can == "challenge" else "only a `challenge` session does this")
             if pause.on(self.routine["repo"]) and not self.asked_for(given):
                 raise remote.No("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end")
             base = repositories.base_clone(self.routine["repo"], self.routine["url"])
@@ -195,7 +198,7 @@ class Desk:
                 raise remote.No(f"check #{pull['number']} out by its commit, so that your verdict is about what you read: git fetch origin && git checkout --detach {pull['head']['sha']}")
             wanted = pull["number"] if pull else ""
         if re.fullmatch(r"\d{1,9}", str(wanted)):
-            if self.can == "code":
+            if self.can in github_app.WRITERS:
                 self.not_begun(base, hands, wanted)
             self.locks.take(f"{'pull' if self.can == 'review' else 'issue'}-{wanted}", hands)
         return ""
@@ -224,7 +227,7 @@ class Desk:
 
     def held(self, given, name, base, hands):
         """What other agents work on, here and on other computers: `pulsar issues` and `pulsar pulls` leave it out."""
-        begun = {f"issue-{n}": work[0][0] for n, work in self.begun(base).items()} if self.can == "code" else {}
+        begun = {f"issue-{n}": work[0][0] for n, work in self.begun(base).items()} if self.can in github_app.WRITERS else {}
         return json.dumps({**begun, **self.locks.held(hands)})
 
     def log(self, given, name, base, hands):
@@ -243,7 +246,7 @@ class Desk:
         return "\n".join(out) or f"no job of this run failed: it is {run.get('conclusion') or run.get('status')}"
 
     def push(self, given, name, base, hands):
-        self.role("code")
+        self.role(*github_app.WRITERS)
         branch, sha, was = self.own_branch(given["branch"], base), str(given["sha"]), str(given["was"])
         if not sha and given["dry"]:
             sha = remote.tip(base, repositories.default_branch(base))
@@ -383,6 +386,27 @@ class Desk:
             states.move_issue(hands, note.get("labels", {}), issue.group(1), "changes-requested")
         return f"#{number} is sent back"
 
+    def challenge(self, given, name, base, hands):
+        """What an agent found against a result, once for each question, and the way back to the one who answers it."""
+        number, text = given["number"], str(given["body"]).strip()
+        if type(number) is not int or not text:
+            raise remote.No("name the issue by its number, and say what you did to break its result")
+        if weak := notebook.points_faults(text):
+            raise remote.No(f"each point needs a number or a run, or it is an opinion: {'; '.join(weak[:3])}")
+        records.refuse_mention(text)
+        with self.guard() as guard:
+            guard.trusted_issue(number, "writing on an issue")
+            note, policy = guard.session, guard.policy()
+        found = [label["name"] for label in hands.api(f"/issues/{number}").get("labels", [])]
+        if note.get("labels", {}).get("in-review", "in-review") not in found or note.get("mark") and note["mark"] not in found:
+            raise remote.No(f"#{number} is no result that waits for you: `pulsar issues` lists those in `in-review`")
+        if notebook.was_challenged(notebook.entries(hands.every(f"/issues/{number}/comments"), policy)):
+            raise remote.No(f"#{number} has its points already, and they are written once for each question")
+        self.locks.take(f"issue-{number}", hands)
+        hands.api(f"/issues/{number}/comments", "POST", {"body": records.record_text(note, "", "", "", f"### {notebook.KINDS[2]}\n\n{text}", dt.datetime.now())})
+        states.move_issue(hands, note.get("labels", {}), number, "changes-requested")
+        return f"your points are on #{number}, and its author answers them"
+
     def merge(self, given, name, base, hands):
         """Merge what the reviewer approved, at the approved commit."""
         self.role("review")
@@ -401,7 +425,7 @@ class Desk:
         now = remote.tip(base, branch)
         if not now:
             return f"{branch} is not on GitHub"
-        if not (self.can == "code" and branch.startswith(work_branch_of(self.agent))) and not finished(hands, base, branch, now, self.target):
+        if not (self.can in github_app.WRITERS and branch.startswith(work_branch_of(self.agent))) and not finished(hands, base, branch, now, self.target):
             raise remote.No(f"`{branch}` has work that is merged nowhere, or somebody touched its issue in the last hour. Leave it")
         remote.delete_branch(hands, base, branch, now)
         return f"{branch} is deleted"
@@ -419,7 +443,7 @@ class Desk:
 
     def job(self, given, name, base, hands):
         """A long command for a place that the person connected. The session gets no way to that place."""
-        self.role("code")
+        self.role(*github_app.WRITERS)
         return jobs.start(self, given, base, hands, work_branch_of(self.agent))
 
     def claim(self, issue, base, hands, doing):

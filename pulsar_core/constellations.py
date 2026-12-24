@@ -91,7 +91,7 @@ def setting_problems(name, meta, methods):
     """What is wrong with the settings of an agent `name`."""
     whole = ("name", "can", "model", "effort", "max_minutes", "max_tasks")
     out = [f"`{key}` is missing" for key in whole if not meta.get(key)]
-    out += [f"`{key}` is no setting of an agent" for key in meta if key not in whole + ("harness", "method", "schedule")]
+    out += [f"`{key}` is no setting of an agent" for key in meta if key not in whole + ("harness", "method", "schedule", "max_tries")]
     if meta.get("name") and (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", meta["name"]) or meta["name"] != name):
         out.append(f"`name` has small letters, digits and `-`, and is the name of the file: {name}")
     if meta.get("can") and meta["can"] not in github_app.ROLES:

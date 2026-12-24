@@ -17,7 +17,7 @@ def check_schedule(schedule):
 # people) is the repository's: it changes through a pull request that people can see. What an agent is and may
 # do stands in its own file (`team.py`).
 # [agents.<name>] holds everywhere; [constellations.<name>.agents.<name>] in that constellation only, and wins.
-AGENT_KEYS = ("harness", "model", "effort", "method", "max_minutes", "max_tasks")
+AGENT_KEYS = ("harness", "model", "effort", "method", "max_minutes", "max_tasks", "max_tries")
 CONSTELLATION_KEYS = ("schedule", "enabled", "max_rounds", "runs", "prefer")
 # What `pulsar constellation` writes there, never `pulsar set`: `order`, the agents of a constellation that
 # this machine alone has or runs with other agents than its file says, and `removed`, for one that this project leaves out.
@@ -99,7 +99,7 @@ def change_local(repo, table, key, value):
 def local_problem(keys, key, value):
     if key not in keys:
         return f"`{key}` cannot be set on one machine, only {', '.join(keys)}"
-    if key in ("max_minutes", "max_tasks", "max_rounds", "runs"):
+    if key in ("max_minutes", "max_tasks", "max_tries", "max_rounds", "runs"):
         good, what = type(value) is int and value >= 1, "a whole number, 1 or more"
     elif key in ("enabled", "removed"):
         good, what = type(value) is bool, "true or false"

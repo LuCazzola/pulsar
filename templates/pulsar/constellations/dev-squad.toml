@@ -15,7 +15,6 @@ max_rounds = 3
 # The branch that the pull requests merge into. `agents/pulsar/main` is the usual one. The runner makes it, keeps
 # it in step with the default branch, and opens the pull request that you merge.
 # target = "agents/pulsar/release-1.1"
-usual_schedule = "*-*-* 01:00:00"
 
 # A line. `mark = "<label>"` would give it the tasks with that label; one line has no mark and takes the others.
 # "builder:elephant-goldfish" picks another method for this constellation.

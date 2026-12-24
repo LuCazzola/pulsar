@@ -520,6 +520,7 @@ class Outside(Fake):
     PLAIN_GIT = {"cmd_accept", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
+                 "pulls_waiting",  # reads the names of branches in the runner's own clone
                  "verify_unaccepted", "straight", "git",  # the desk's own clone and its trays
                  "own_git"}  # in the session itself, inside its sandbox
     GIT_TRY = {"base_clone", "moved_default", "follow_default", "open_collection_pulls", "unvouched", "as_left", "waiting_settings", "at", "look_yourself", "files", "open_to_workflows", "writing_workflows"}  # in the runner's own clone

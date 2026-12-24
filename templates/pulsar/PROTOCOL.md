@@ -32,7 +32,7 @@ An issue carries one state at a time, as a label:
 |---|---|---|
 | `ready-for-agent` | Small, has acceptance checks, free to take | a `code` agent claims it |
 | `in-progress` | Claimed; the branch exists | its author opens a pull request |
-| `in-review` | Pull request open | the reviewer merges it or sends it back |
+| `in-review` | Pull request open, or the result of an open question | the reviewer merges it or sends it back; `reviewer-2` tries to break a result |
 | `changes-requested` | Review found problems | a `code` agent reworks the same branch |
 | `blocked` | Waits for another issue to close, or for a job to end | the planner, when every blocker is closed; the runner, for a job |
 | `ready-for-human` | Needs what only the human can give | the human |

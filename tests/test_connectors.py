@@ -630,7 +630,7 @@ class Core(Place):
         subprocess.run(["openssl", "rsa", "-in", cls.fake / "app.pem", "-pubout", "-out", cls.fake / "app.pub"], check=True, capture_output=True)
         there = "/repos/acme/demo"
         (cls.fake / "data.json").write_text(json.dumps({there: {"id": 10, "owner": {"login": "acme", "id": 1, "type": "User"}, "default_branch": "main"},
-                                                        f"{there}/pulls": [], f"{there}/activity": []}))
+                                                        f"{there}/pulls": [], f"{there}/labels": [{"name": "explore"}], f"{there}/activity": []}))
         server = subprocess.Popen([sys.executable, ROOT / "tests/fake_github.py", cls.fake])
         cls.addClassCleanup(server.wait)
         cls.addClassCleanup(server.kill)

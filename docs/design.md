@@ -76,7 +76,9 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
 
 | Shipped | Agents | When |
 |---|---|---|
-| `dev-squad` | planner, then the line `build`: builder and reviewer | 01:00, every day |
+| `dream-team` | planner, then the lines `build` and `research` | 01:00, every day |
+| `dev-squad` | planner, then `build`: builder and reviewer | by hand |
+| `research-lab` | planner, then `research`: scientist and reviewer-2 | by hand |
 | `code-gardeners` | gardener, reviewer | Sunday, 05:00 |
 | `task-radar` | planner | 13:00, Monday to Friday: the human's answers reach the queue before the night |
 | `bug-squad` | builder and reviewer in a loop | by hand |
@@ -99,6 +101,19 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
 
 No goldfish reviews the diff before the pull request, as Google's does: the reviewer agent is that fresh look, and a second one costs more than it is known to find.
 
+## Open questions
+
+Some work has no acceptance check: nobody can say beforehand what a good result looks like. The planner puts it on the line `research`, with the label `explore`.
+
+- **The scientist** keeps the question and the decisions, as the elephant of elephant-goldfish. Its helpers are subagents on a cheaper model. Each gets one order, and returns numbers and doubts.
+- **The notebook is the issue** (`notebook.py`). `pulsar notebook` writes an entry: a plan, a try, or the answer that closes the question. The next session knows the question from there alone.
+- **The rule comes before the number.** A plan says which number means yes and which means no. The session guard starts no helper without a plan in the notebook. A changed rule is a new experiment.
+- **`reviewer-2`** tries to break a result, once for each question. The guard lets no result go to it without a try, and no question twice. `pulsar challenge` takes a point only with a number or a run in it. The author answers each point, and rejected ones stay in the notebook.
+- **A yes needs that look.** A no and a "not known" do not.
+- **Failed tries.** After `max_tries` of them, 3 by default, no helper starts until the person said something. The scientist asks, because it knows what it tried.
+- **No experiment merges.** A `research` session has its own branch pushed, and opens no pull request. A result that should become code is a normal task for the builder.
+- Long runs are jobs ([jobs.md](jobs.md)). The session ends, and the job puts the question back.
+
 ## From a milestone to a merge
 
 Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`.
@@ -108,6 +123,8 @@ Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milesto
 | `plan` | write issues and labels | planner |
 | `code` | have its branches pushed, and pull requests opened | builder, gardener |
 | `review` | decide a pull request | reviewer |
+| `research` | have its own branch pushed, start jobs, write issues. No pull request | scientist |
+| `challenge` | write its points on a result, once for each question. Its token writes nothing | reviewer-2 |
 
 - **A milestone** stays open when it is finished, because work can come back to it. Only you close it, on the page or on GitHub.
 - **`Issueless`** holds every open issue that no other open milestone claims. When you close or delete a milestone, the runner moves its open issues there. It has no date, comes last, and is always there: the runner makes it again.

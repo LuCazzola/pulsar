@@ -31,7 +31,7 @@ The cases:
      `git`, never with the token directly
   7. `pulsar approve`, which posts the owner's approval of a pull request
 
-The runner sets PULSAR_CAN (code | review | plan) for agent sessions; it is
+The runner sets PULSAR_CAN (the role) for agent sessions; it is
 unset in interactive sessions. PULSAR_HUMAN=1 in the environment that Claude
 Code starts in skips the two questions too. The guard reads the text of a command, so it
 catches drift, not intent. It leaves out text that does not run: a here-document that goes to a

@@ -35,7 +35,7 @@ export PATH="$TMP/bin:$TMP/under:$PATH" STUB_OUT="$TMP" ANTHROPIC_API_KEY=should
 printf '[user]\n\tname = test\n\temail = test@example.com\n[url "%s"]\n\tinsteadOf = https://github.com/acme/demo.git\n' "$TMP/demo.git" > "$TMP/gitconfig"
 openssl genrsa -out "$TMP/app.pem" 2048 2>/dev/null && openssl rsa -in "$TMP/app.pem" -pubout -out "$TMP/fake/app.pub" 2>/dev/null
 echo "Iv23test" > "$TMP/fake/client"
-echo '{"/repos/acme/demo": {"id": 10, "owner": {"login": "acme", "id": 1, "type": "User"}, "default_branch": "main"}, "/repos/acme/demo/pulls": [], "/repos/acme/demo/activity": []}' > "$TMP/fake/data.json"
+echo '{"/repos/acme/demo": {"id": 10, "owner": {"login": "acme", "id": 1, "type": "User"}, "default_branch": "main"}, "/repos/acme/demo/pulls": [], "/repos/acme/demo/labels": [{"name": "explore"}], "/repos/acme/demo/activity": []}' > "$TMP/fake/data.json"
 python3 "$ROOT/tests/fake_github.py" "$TMP/fake" & FAKE=$!
 trap 'kill $FAKE; rm -rf "$PULSAR_TESTS_AT"' EXIT
 for _ in $(seq 50); do [ -s "$TMP/fake/port" ] && break; sleep 0.1; done
@@ -45,7 +45,9 @@ has_app() { mkdir -p "$PULSAR_CONFIG"; echo "CLIENT_ID=Iv23test" > "$PULSAR_CONF
 # A repository with pulsar installed and one scheduled agent.
 cd "$TMP" && git init -q --bare -b main demo.git && git clone -q demo.git checkout 2>/dev/null && cd checkout || exit 1
 git checkout -q -b main; git remote set-url origin https://github.com/acme/demo.git
-mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/ && cp "$ROOT/templates/claude/settings.json" .claude/
+mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/
+# An older repository, that holds the team itself. The first sync takes it into the person's folder, TEAM.
+TEAM="$PULSAR_CONFIG/demo"
 # A constellation of the person's own, with one agent. Templates had it until 0.3, so repositories still do.
 printf 'description = "Write a report."\nagents = ["reporter"]\nschedule = "*-*-* 07:00:00"\n' > .skills/pulsar/constellations/morning-report.toml
 printf -- '---\nname: reporter\ncan: plan\nmodel: claude-opus-5-5\neffort: high\n---\nWrite the report in .pulsar-run/report.md.\n' > .skills/pulsar/agents/reporter.md
@@ -92,14 +94,14 @@ ok "second sync is unchanged"       '$R sync . 2>&1 | grep -q "unchanged .*demo-
 
 out="$($R run demo-builder 2>&1)"
 ok "run succeeds"                   'echo "$out" | grep -q "demo-builder: success"'
-ok "prompt names the agent"         'grep -q "Follow .skills/pulsar/PROTOCOL.md as agent builder." "$TMP/args"'
-ok "prompt names the method"        'grep -q "Your method is .skills/pulsar/methods/lion.md" "$TMP/args"'
+ok "prompt names the agent"         'grep -q "You are the pulsar agent builder. Read .*/PROTOCOL.md and follow it" "$TMP/args"'
+ok "prompt names the method"        'grep -q "Your method is .*/methods/lion.md" "$TMP/args"'
 ok "runs in auto mode"              'grep -qx "auto" "$TMP/args"'
 ok "bash sandbox is on"             'grep -q "\"failIfUnavailable\": true" "$TMP/args"'
 ok "runs in a fresh clone"          'grep -q "/runs/demo-builder/.*/work$" "$TMP/cwd" && [ -f "$(cat "$TMP/cwd")/.skills/pulsar/PROTOCOL.md" ]'
 ok "the working copy borrows no objects" '[ ! -s "$(cat "$TMP/cwd")/.git/objects/info/alternates" ] && git -C "$(cat "$TMP/cwd")" log -1 >/dev/null'
 ok "filesystem limits reach the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PULSAR_CONFIG\", \"$PULSAR_HOME\", " "$TMP/args"'
-ok "the sandbox cannot write the guarded files" 'grep -q "\"denyWrite\": \[\"$(cat "$TMP/cwd")/.skills/pulsar/RULES.md\"" "$TMP/args" && grep -q "$(cat "$TMP/cwd")/.skills/pulsar/hooks\"" "$TMP/args" && ! grep -q "denyWrite.*\.githooks" "$TMP/args"'
+ok "the sandbox cannot write the guarded files" 'grep -q "\"denyWrite\": \[.*$(cat "$TMP/cwd")/.skills/pulsar/RULES.md\"" "$TMP/args" && grep -q "$(cat "$TMP/cwd")/.skills/pulsar/hooks\"" "$TMP/args" && ! grep -q "denyWrite.*\.githooks" "$TMP/args"'
 ok "session is told its stop time"  'grep -q "This session is stopped at [0-9][0-9]:[0-9][0-9]" "$TMP/args"'
 ok "code session runs the setup"    '[ -s "$(cat "$TMP/cwd")/.pulsar-run/setup-ran" ]'
 ok "a shell command may run 10 minutes when nobody measured the checks" '[ "$(cat "$TMP/bashmax")" = 600000 ] && ! grep -q "full checks take about" "$TMP/args"'
@@ -124,7 +126,7 @@ ok "a session that could not work is blocked, not success" 'echo "$out" | grep -
 ok "role reaches the guard"        'grep -qx "code" "$TMP/can"'
 ok "a session has package caches of its own, beside its copy, and they go when it ends" 'grep -q "^$PULSAR_HOME/runs/.*/cache/UV_CACHE_DIR$" "$TMP/cache" && [ ! -e "$(cat "$TMP/cache")" ]'
 ok "an agent session gets no connectors" 'grep -qx "false" "$TMP/connectors"'
-ok "sync registers agents and constellations" '[ "$($R list | wc -l)" -eq 10 ]'
+ok "sync registers agents and constellations" '[ "$($R list | wc -l)" -eq 14 ]'
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a constellation runs its agents in order" '[ "$(echo "$out" | head -3 | cut -d" " -f1 | tr "\n" " ")" = "planner builder reviewer " ]'
 ok "prompt names the target"        'grep -q "Your target branch is agents/pulsar/main." "$TMP/args"'
@@ -152,21 +154,21 @@ ok "restless names the preferred milestones, as a preference" 'grep -q "prefers 
 ok "restless loops while work is done" 'echo "$out" | grep -q "pass 2 reviewer"'
 ok "restless stops when all are idle" 'echo "$out" | tail -1 | grep -q "every agent reports nothing to do" && ! echo "$out" | grep -q "pass 4"'
 # A restless run goes on as the updated runner: the stub changes a file of its package during pass 1.
-mkdir -p "$TMP/copy/bin" && cp "$ROOT/bin/pulsar" "$TMP/copy/bin/pulsar" && cp -r "$ROOT/pulsar_core" "$TMP/copy/"
+mkdir -p "$TMP/copy/bin" && cp "$ROOT/bin/pulsar" "$TMP/copy/bin/pulsar" && cp -r "$ROOT/pulsar_core" "$ROOT/templates" "$ROOT/templates.lock.json" "$TMP/copy/"
 mv "$TMP/bin/claude" "$TMP/bin/claude.plain"; printf '#!/usr/bin/env bash\nif [ -s "$STUB_OUT/update-runner" ]; then : > "$STUB_OUT/update-runner"; echo "# updated" >> "$STUB_OUT/copy/pulsar_core/package.py"; fi\nexec "$STUB_OUT/bin/claude.plain" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 echo 0 > "$TMP/calls"; echo yes > "$TMP/update-runner"
 out="$(python3 "$TMP/copy/bin/pulsar" restless morning-report --repo demo --hours 1 2>&1)"
 ok "a restless run goes on as the updated runner" 'echo "$out" | grep -q "the runner was updated" && echo "$out" | grep -q "pass 2 reporter" && [ "$(echo "$out" | grep -c "pass 1 reporter")" -eq 1 ]'
 mv "$TMP/bin/claude.plain" "$TMP/bin/claude"
-printf 'loop = ["builder", "reviewer"]\nmax_rounds = 3\n' >> .skills/pulsar/constellations/nightly-dev.toml && commit -am loop && git push -q origin main && $R sync . >/dev/null
+printf 'loop = ["builder", "reviewer"]\nmax_rounds = 3\n' >> "$TEAM/constellations/nightly-dev.toml" && $R sync . >/dev/null
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "a loop runs its agents again while there is work" '[ "$(echo "$out" | grep -c "^builder")" -eq 3 ] && [ "$(echo "$out" | grep -c "^planner")" -eq 1 ]'
 ok "an agent gets its model and effort" 'grep -qx "claude-opus-5-5" "$TMP/args" && grep -qx "high" "$TMP/args"'
 ok "a session knows its constellation, day, run and round" 'grep -q "This session is .nightly-dev 20[0-9-]* [0-9:]*, run 1 of 1, round 3.: write it in the header line" "$TMP/args"'
-sed -i 's/^loop = .*/loop = ["reviewer", "planner"]/' .skills/pulsar/constellations/nightly-dev.toml && commit -am badloop && git push -q origin main
+sed -i 's/^loop = .*/loop = ["reviewer", "planner"]/' "$TEAM/constellations/nightly-dev.toml"
 ok "sync refuses a loop that is not a run of the agents" '$R sync . 2>&1 | grep -q "loop. must name agents"'
-sed -i '/^loop = /d; /^max_rounds = /d' .skills/pulsar/constellations/nightly-dev.toml && commit -am noloop && git push -q origin main && $R sync . >/dev/null
-echo 'runs = 2' >> .skills/pulsar/constellations/nightly-dev.toml && commit -am runs && git push -q origin main
+sed -i '/^loop = /d; /^max_rounds = /d' "$TEAM/constellations/nightly-dev.toml" && $R sync . >/dev/null
+echo 'runs = 2' >> "$TEAM/constellations/nightly-dev.toml"
 echo 0 > "$TMP/calls"; out="$($R run demo-nightly-dev 2>&1)"
 ok "runs = 2 gives two runs at one start" 'echo "$out" | grep -q "^run 1 of 2 planner" && echo "$out" | grep -q "^run 2 of 2 reviewer" && ! echo "$out" | grep -q "run 3"'
 ok "a run records its sessions and which run it was" 'python3 -c "
@@ -175,7 +177,7 @@ m=json.load(open(sorted(glob.glob(sys.argv[1]+\"/runs/demo-nightly-dev/*/meta.js
 assert m[\"run\"]=={\"mode\":\"start\",\"run\":2,\"of\":2}, m[\"run\"]
 assert [s[\"agent\"] for s in m[\"sessions\"]]==[\"planner\",\"builder\",\"reviewer\"] and m[\"cost_usd\"]==0.3, m" "$PULSAR_HOME"'
 ok "nothing is marked active after a run" '[ -z "$(ls "$PULSAR_HOME/active" 2>/dev/null)" ]'
-sed -i '/^runs = /d' .skills/pulsar/constellations/nightly-dev.toml && commit -am oneRun && git push -q origin main && $R sync . >/dev/null
+sed -i '/^runs = /d' "$TEAM/constellations/nightly-dev.toml" && $R sync . >/dev/null
 mv "$TMP/bin/claude" "$TMP/bin/claude.ok"; printf '#!/usr/bin/env bash\nif [ -e "$STUB_OUT/limit" ]; then rm "$STUB_OUT/limit"; pwd > "$STUB_OUT/cwd.limit"; touch "$STUB_OUT/after"; echo "{\\"result\\":\\"usage limit reached\\",\\"is_error\\":true}"; exit 1; fi\nif [ -e "$STUB_OUT/after" ]; then rm "$STUB_OUT/after"; pwd > "$STUB_OUT/cwd.first"; printf "%%s\\n" "$@" > "$STUB_OUT/args.first"; fi\nexec "$STUB_OUT/bin/claude.ok" "$@"\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 echo 0 > "$TMP/calls"; touch "$TMP/limit"
 out="$(PULSAR_BACKOFF=1 $R restless morning-report --repo demo --hours 1 2>&1)"
@@ -288,7 +290,7 @@ ok "approve posts the owner's approval on the head commit" '$R approve 7 | grep 
 ok "an agent session cannot approve" '! PULSAR_CAN=review $R approve 7 2>/dev/null'
 printf '#!/usr/bin/env bash\necho "[]"\n' > "$TMP/bin/gh"
 out="$($R doctor . --plugin "$ROOT/bin/pulsar" 2>&1)"; code=$?
-ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  your own sessions here start the guard too" && echo "$out" | grep -q "^pass  timers in step"'
+ok "doctor passes what is in place" 'echo "$out" | grep -q "^pass  runner is the plugin.s" && echo "$out" | grep -q "^pass  timers in step"'
 ok "doctor names the missing workflow for the owner's pull requests" 'echo "$out" | grep -q "^FAIL  the owner.s pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch"'
 ok "doctor fails what is missing, with the fix" 'echo "$out" | grep -q "^FAIL  the milestone Issueless" && [ "$code" -ne 0 ]'
 ok "doctor fails a missing app" 'PULSAR_CONFIG="$TMP/none" $R doctor . 2>&1 | grep -q "^FAIL  the app answers: it is not on this computer.*pulsar app"'
@@ -331,9 +333,9 @@ sed -i 's/PULSAR-CHECK 2 3 5 boom/PULSAR-CHECK 2 0 50 ok/' "$TMP/bin/claude"
 out="$(yes_to $R verify . 2>&1)"
 ok "verify gives the total for check_minutes" 'echo "$out" | grep -q "the checks take 3 min in all: .\[ci\] check_minutes = 3. in .skills/pulsar/config.toml, where it is not set yet"'
 git remote set-url origin https://github.com/acme/demo.git; git checkout -q .skills/pulsar/config.toml; rm uncommitted.txt; mv "$TMP/bin/claude.before" "$TMP/bin/claude"
-sed -i 's/01:00:00/03:30:00/' .skills/pulsar/constellations/nightly-dev.toml && commit -am later && git push -q origin main
+rm -f "$PULSAR_HOME"/setup/*.accepted.json; sed -i 's/01:00:00/03:30:00/' "$TEAM/constellations/nightly-dev.toml"
 $R run demo-nightly-dev >/dev/null 2>&1
-ok "a run follows a merged change by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
+ok "a run follows a change of the team by itself" 'grep -q "OnCalendar=\*-\*-\* 03:30:00" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "the session's tag is in its record" 'grep -q "\"session\": \"nightly-dev 20[0-9-]* [0-9:]*, run 1 of 1, round 1\"" "$(ls -d "$PULSAR_HOME"/runs/demo-reviewer/*/ | tail -1)meta.json"'
 out="$(flock -n "$PULSAR_HOME/locks/demo-nightly-dev.lock" $R run demo-nightly-dev 2>&1)"; code=$?
 ok "a pass is skipped while its constellation runs" 'echo "$out" | grep -q "skipped, this constellation is already running" && [ "$code" -eq 0 ] && ! echo "$out" | grep -q planner'
@@ -350,9 +352,9 @@ ok "sync refuses unverified sandbox" '! $R sync . >/dev/null 2>&1'
 out="$($R run demo-builder 2>&1)"; code=$?
 ok "nothing runs on files that fail the sync" 'echo "$out" | grep -q "sync failed, nothing ran: sandbox is not verified" && [ "$code" -ne 0 ]'
 
-sed -i 's/^verified = .*/verified = "x"/' .skills/pulsar/config.toml && git rm -q .skills/pulsar/agents/reporter.md && commit -am drop && git push -q origin main
+sed -i 's/^verified = .*/verified = "x"/' .skills/pulsar/config.toml && commit -am drop && git push -q origin main; rm "$TEAM/agents/reporter.md"
 ok "sync refuses a constellation with a missing agent" '$R sync . 2>&1 | grep -q "no agent .reporter."'
-git rm -q .skills/pulsar/constellations/morning-report.toml && commit -am drop2 && git push -q origin main
+rm "$TEAM/constellations/morning-report.toml"
 ok "sync removes what was deleted"  '$R sync . 2>&1 | grep -q "^remove .*demo-morning-report .*Kept" && ls "$PULSAR_HOME"/routines/*morning-report.removed >/dev/null && [ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-morning-report.timer" ]'
 
 # The agents' GitHub App.
@@ -372,7 +374,7 @@ ok "app --key names the old token files to delete" 'echo "$out" | grep -q "perso
 cd "$TMP" && git init -q --bare -b main demo-app.git && git clone -q demo-app.git appco 2>/dev/null && cd appco && git checkout -q -b main
 printf '[url "%s"]\n\tinsteadOf = https://github.com/acme/demo-app.git\n' "$TMP/demo-app.git" > "$TMP/gitconfig"
 git remote set-url origin https://github.com/acme/demo-app.git
-mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/ && cp "$ROOT/templates/claude/settings.json" .claude/
+mkdir -p .skills/pulsar .claude && cp -r "$ROOT/templates/pulsar/." .skills/pulsar/
 sed -i 's/^verified = ""/verified = "2026-12-19"/; s/^timezone = ""/timezone = "Europe\/Rome"/' .skills/pulsar/config.toml
 git add -A && commit -m init && git push -q origin main && $R sync . >/dev/null 2>&1
 has_app demo-app
@@ -397,7 +399,7 @@ ok "the session gets the app's token in a gh configuration, never the personal o
 ok "commits carry the agent's name, the session and the bot's address" 'grep -qx "author=pulsar-builder (by hand 20[0-9-]* [0-9:]*) <4242+pulsar-acme-demo\[bot\]@users.noreply.github.com>" "$TMP/app.env"'
 ok "git asks gh, and none of the person's helpers" 'grep -qx "helpers=|!gh auth git-credential|" "$TMP/app.env"'
 ok "the session is told who it is on GitHub" 'grep -q "Your GitHub identity is .pulsar-acme-demo\[bot\]." "$TMP/app.args"'
-ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.config/git/credentials\", \"~/.ssh\"" "$TMP/app.args" && grep -q "\"allowRead\": \[\"~/.gitconfig\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/session.json\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/answers\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/cache\", \"$ROOT/bin\", \"$ROOT/pulsar_core\", \"/[^\"]*/s-[^\"]*\"\]" "$TMP/app.args"'
+ok "the key, the runner's state and the owner's logins are hidden from the sandbox" 'grep -q "\"denyRead\": \[\"~\", \"$PULSAR_CONFIG\", \"$PULSAR_HOME\", \"~/.config/gh\", \"~/.git-credentials\", \"~/.config/git/credentials\", \"~/.ssh\"" "$TMP/app.args" && grep -q "\"allowRead\": \[\"~/.gitconfig\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/gh\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/session.json\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/answers\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/texts\", \"$PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/cache\", \"$ROOT/bin\", \"$ROOT/pulsar_core\", \"/[^\"]*/s-[^\"]*\"\]" "$TMP/app.args"'
 ok "the session guard is a hook of the session, and knows who is trusted" 'grep -q "session-guard $PULSAR_HOME/runs/demo-app-builder/[0-9x-]*/work" "$TMP/app.args" && grep -q "\"app\": \"pulsar-acme-demo\[bot\]\"" "$PULSAR_HOME"/runs/demo-app-builder/*/session.json'
 ok "the file tools cannot read them either" 'grep -q "\"Read(/$PULSAR_CONFIG/\*\*)\"" "$TMP/app.args" && ! grep -q "Read(/$PULSAR_HOME/runs" "$TMP/app.args" && grep -q "\"Read(~/.ssh/\*\*)\"" "$TMP/app.args" && ! grep -q "\"Read(/$PULSAR_HOME/\*\*)\"" "$TMP/app.args"'
 ok "no login is inside a working copy, where a search or a commit could take it" '[ -z "$(find "$PULSAR_HOME"/runs/*/*/work -name hosts.yml 2>/dev/null)" ]'

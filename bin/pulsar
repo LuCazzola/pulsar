@@ -26,6 +26,8 @@ Commands:
   push [branch]           for a session: ask the runner to put its branch on GitHub. pull, verdict, merge and
                           drop ask it for the other acts that a session's own login cannot do
   record <n>              post a session's comment on an issue or pull request, header line included
+  notebook <n>, challenge <n>
+                          for a session: an entry in the notebook of an open question, and the points against its result
   ask <n>                 ask a person one short question on an issue, and leave the issue to them
   places                  for a session: where its jobs can run, and how to start one
   job start|list|show|log|result|stop
@@ -112,7 +114,7 @@ os.environ.pop("PULSAR_STARTED_AGAIN", None)
 
 from pulsar_core import (  # noqa: E402
     accept, asking, common, constellations, doctor, history, installing, login_guard, merging, milestones, newapp,
-    offers, paint, passes, reading, records, routines, session_guard, settings, status, stopping, sync,
+    notebook, offers, paint, passes, reading, records, routines, session_guard, settings, status, stopping, sync,
     teamfile, terminal, verify,
 )
 from pulsar_core.bridge import about, ask, page, show, talks  # noqa: E402
@@ -204,6 +206,14 @@ def main():
     q.add_argument("--approve", action="store_true"); q.add_argument("--send-back", action="store_true")
     p.add_argument("--text", required=True, metavar="FILE", help="what you checked, or the numbered list of what must change")
     p.add_argument("--commit", default="", metavar="SHA", help="the commit you read, when it is not the one checked out here"); p.set_defaults(fn=asking.cmd_verdict)
+    p = sub.add_parser("notebook", help="write an entry in the notebook of an open question: the plan of an experiment, a try, or the answer (for a research session)")
+    p.add_argument("number", type=int); q = p.add_mutually_exclusive_group(required=True)
+    q.add_argument("--plan", metavar="FILE", help=f"an experiment, before its numbers are known. Headings: {', '.join(notebook.PARTS)}")
+    q.add_argument("--try", dest="tried", metavar="FILE", help="what you did, the numbers, the commit, and what it means")
+    q.add_argument("--answer", choices=("yes", "no", "unknown"), help="with --text: closes the question")
+    p.add_argument("--failed", action="store_true", help="this try did not work"); p.add_argument("--text", default="", metavar="FILE"); p.set_defaults(fn=notebook.cmd_notebook)
+    p = sub.add_parser("challenge", help="write what speaks against a result, once for each question (for a challenge session)")
+    p.add_argument("number", type=int); p.add_argument("--text", required=True, metavar="FILE", help="each point with a number or a run"); p.set_defaults(fn=asking.cmd_challenge)
     p = sub.add_parser("runs", help="the runs of the CI, and what failed in one (for an agent session)")
     p.add_argument("--branch", default="")
     p.add_argument("--limit", type=int, default=10)

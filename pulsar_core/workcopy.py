@@ -25,7 +25,7 @@ def write_session(work, routine, config, tag, app, questions=()):
         "target": routine.get("target", ""), "repository": "/".join(filter(None, common.github_name(routine.get("url", "")))),
         **trusted, "app": app or trusted["app"], "me": trust.my_id(), "scope": config.get("review", {}).get("scope", "agents"), "labels": states.state_labels(work),
         "azimuth": (Path(work) / ".skills/azimuth/azimuth.toml").is_file(),
-        "protect": strings(config.get("protect", {}).get("paths")), "max_tasks": routine.get("max_tasks"), "effort": routine.get("effort", ""), "questions": list(questions),
+        "protect": strings(config.get("protect", {}).get("paths")), "max_tasks": routine.get("max_tasks"), "max_tries": routine.get("max_tries"), "effort": routine.get("effort", ""), "questions": list(questions),
         "mark": lines.mark_of(routine), "marks": lines.marks(routine.get("repo", "")),
         **disk.limits_of(config)}))
     return note
@@ -36,7 +36,9 @@ def run_setup(config, work, env, log, repo):
     environment = config.get("environment", {})
     setup = environment.get("setup")
     # A session that only plans reads the code and does not need it built.
-    if not setup or env["PULSAR_CAN"] not in environment.get("setup_roles", ["code", "review"]):
+    # Who works on an open question needs it built as the others do, also where the settings are older than these roles.
+    can = {"research": "code", "challenge": "review"}.get(env["PULSAR_CAN"], env["PULSAR_CAN"])
+    if not setup or can not in environment.get("setup_roles", ["code", "review"]):
         return True
     # A hard link would let the session change the cached file through its environment.
     cache = common.STATE / "caches" / repo

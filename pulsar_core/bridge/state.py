@@ -168,13 +168,15 @@ def split_zone(schedule):
     return found.groups() if found else (schedule or "", "")
 
 
-def doing(agent, can, tasks):
+def doing(can, tasks, mark=""):
     """What an agent does now, in one sentence, with its link: the task on GitHub says it."""
-    state = {"code": "in-progress", "review": "in-review"}.get(can)
-    task = next((t for t in reversed(tasks) if t["state"] == state), None)
+    state, does = {"code": ("in-progress", "Works on"), "review": ("in-review", "Reviews"), "research": ("in-progress", "Looks for the answer to"),
+                   "challenge": ("in-review", "Tries to break the result of")}.get(can, ("", ""))
+    task = next((t for t in reversed(tasks) if t["state"] == state and t.get("mark", "") == mark), None)
     if task:
-        return f"{'Works on' if can == 'code' else 'Reviews'} #{task['number']}: {cut(task['title'], 90)}", task["url"]
-    return {"code": "Looks for its next task.", "review": "Looks for work to review.", "plan": "Reads the project and plans."}.get(can, "Works."), ""
+        return f"{does} #{task['number']}: {cut(task['title'], 90)}", task["url"]
+    return {"code": "Looks for its next task.", "review": "Looks for work to review.", "plan": "Reads the project and plans.",
+            "research": "Looks for its next question.", "challenge": "Looks for a result to check."}.get(can, "Works."), ""
 
 
 def running_now(routine, steps, tasks):
@@ -183,7 +185,8 @@ def running_now(routine, steps, tasks):
         return None
     stops = stopping.planned(routine["id"], active)
     step = next((s for s in steps if s["agent"] == active.get("agent")), steps[0] if steps else {})
-    does, url = ("Waits for its turn: another constellation runs it now.", "") if active.get("waits") else doing(step.get("agent"), step.get("can"), tasks)
+    mark = next((line["mark"] for line in routine.get("lines", []) if active.get("agent") in [m.split(":")[0] for m in line["agents"]]), "")
+    does, url = ("Waits for its turn: another constellation runs it now.", "") if active.get("waits") else doing(step.get("can"), tasks, mark)
     return {"agent": active.get("agent") or "", "since": iso(active.get("agent_since") or active.get("started")) or "", "does": does, "url": url,
             "restless_until": iso(active.get("until")) if active.get("mode") == "restless" else None,
             "stopping": bool(stops), "stops": stops}  # a page from before 0.3.18 reads the first one

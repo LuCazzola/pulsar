@@ -1,0 +1,7 @@
+description = "Answer open questions with experiments. Tasks without the label wait for another constellation."
+first = ["planner"]
+max_rounds = 3
+
+[branches.research]
+mark = "explore"
+agents = ["scientist", "reviewer-2"]

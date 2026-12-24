@@ -7,7 +7,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .. import common, remote, repositories
+from .. import common, github_app, remote, repositories
 from . import box, choose, issue, store, view
 
 QUEUED_MOST = 20  # of one repository
@@ -107,7 +107,7 @@ def look(desk, given):
     if not job or job["repo"] != repo:
         raise remote.No("this project has no such job: `pulsar job list` shows them")
     if act == "stop":
-        desk.role("code")
+        desk.role(*github_app.WRITERS)
         return stop(job, f"the {desk.agent} stopped it")
     if act == "result":
         return hand_over(job, desk.answers)

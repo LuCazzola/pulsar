@@ -12,12 +12,14 @@ from . import common, constellations, files, lines, local_settings, repositories
 
 FORM = 1
 MOST = 500_000  # bytes of one file
-AGENT_KEYS = {"can", "harness", "model", "effort", "method", "max_minutes", "max_tasks", "text"}
+AGENT_KEYS = {"can", "harness", "model", "effort", "method", "max_minutes", "max_tasks", "max_tries", "text"}
 CONSTELLATION_KEYS = {"description": str, "agents": list, "loop": list, "first": list, "branches": dict, "max_rounds": int, "runs": int, "usual_schedule": str}
 DEFAULTS = {"can": "code", "max_minutes": "120", "max_tasks": "1"}  # as `sync.py` reads an agent without them
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 RIGHTS = {"code": "writes code on branches of its own, and merges nothing", "plan": "writes issues and labels, and no code",
-          "review": "decides whether a pull request merges, and writes no code"}
+          "review": "decides whether a pull request merges, and writes no code",
+          "research": "writes code on branches of its own, starts jobs, answers open questions, and opens no pull request",
+          "challenge": "writes its points on a result, once for each question, and nothing else"}
 
 
 def team_of(repo):

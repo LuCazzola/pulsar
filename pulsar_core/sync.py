@@ -96,6 +96,7 @@ def sync_repo(repo_name, url):
             "max_minutes": int(meta.get("max_minutes", 120)),
             "max_tasks": int(meta.get("max_tasks", 1)),
             **({"harness": meta["harness"]} if meta.get("harness") else {}),
+            **({"max_tries": int(meta["max_tries"])} if meta.get("max_tries") else {}),
             # What the agent is for, in its own first sentence: shown to the human, never run.
             "about": re.split(r"(?<=[.!?])\s", " ".join(body.split()), maxsplit=1)[0][:200],
         }
@@ -147,9 +148,9 @@ def sync_repo(repo_name, url):
             if ours.get("lines"):
                 ours["first"], ours["lines"] = lines.reorder(ours["first"], ours["lines"], order)
             elif not count or not any(order[i:i + count] == ours["loop"] for i in range(len(order))):
-                # An agent that writes code and the reviewer right after it answer each other in the same run.
+                # An author and the one who checks it, right after it, answer each other in the same run.
                 can = [wanted[f"{repo_name}-{common.slug(a)}"]["can"] for a in order]
-                pair = next((i for i in range(len(can) - 1) if can[i:i + 2] == ["code", "review"]), None)
+                pair = next((i for i in range(len(can) - 1) if can[i:i + 2] in (["code", "review"], ["research", "challenge"])), None)
                 ours["loop"] = [] if pair is None else order[pair:pair + 2]
                 ours["max_rounds"] = 3 if ours["loop"] else 1
             named = {m.split(":")[0]: m for m in ours["agents"]}  # with the method that the constellation's file picks

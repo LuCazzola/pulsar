@@ -1,0 +1,14 @@
+description = "Plan, then build what is clear and research what is open."
+# The planner runs first, and chooses a line for each task. Only a line with a ready task runs, one after the other.
+first = ["planner"]
+max_rounds = 3
+usual_schedule = "*-*-* 01:00:00"
+
+# Tasks without a mark.
+[branches.build]
+agents = ["builder", "reviewer"]
+
+# Open questions: nobody can say beforehand what a good result looks like, or trying things out is the work.
+[branches.research]
+mark = "explore"
+agents = ["scientist", "reviewer-2"]

@@ -63,7 +63,7 @@ class Push(Desk):
         for can in ("review", "plan"):
             self.start(can=can, agent="builder")
             self.commit()
-            self.no("it is for `code` sessions", "push")
+            self.no("it is for `code` and `research` sessions", "push")
         self.assertEqual(self.at(MINE), "")
 
     def test_two_sessions_that_claim_one_task(self):
@@ -367,7 +367,7 @@ class Session(Desk):
                 with self.subTest(f"{role} {method} {path}"), self.assertRaisesRegex(github_app.AppError, "403"):
                     github_app.github_call(R + path, token, method, {})
             self.assertIs(rights.writes_code("acme", "demo", token), False)
-        self.assertEqual({(p["contents"], p["pull_requests"], p["statuses"], p["issues"]) for p in github_app.ROLE_PERMISSIONS.values()},
+        self.assertEqual({(p["contents"], p["pull_requests"], p["statuses"], p["issues"]) for role, p in github_app.ROLE_PERMISSIONS.items() if role != "challenge"},
                          {("read", "read", "read", "write")}, "update-branch needs no more than `pull_requests: write`")
         self.assertIs(rights.sessions_write("demo", URL), False)
 

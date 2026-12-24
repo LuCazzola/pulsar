@@ -20,17 +20,18 @@ from pathlib import Path
 
 from . import common, files, routines
 
-ROLES = ("code", "review", "plan")
+ROLES = ("code", "review", "plan", "research", "challenge")
+WRITERS = ("code", "research")  # their branches go to GitHub. Only a `code` session opens a pull request, so no experiment merges
 APP_NAME_MAX = 34  # GitHub's limit for the name of an app
 # The app's permissions. No role gets workflow files or administration.
 APP_PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write",
                    "statuses": "write", "checks": "read", "actions": "read"}
-# A session's token writes issues and nothing else: no code, and no commit status, so no review
+# A session's token writes issues and nothing else, and one that challenges a result not even these: no code, and no commit status, so no review
 # passes but at the desk (`pulsar_core/desk.py`). A pull request is read-only too: GitHub lets
 # `pull_requests: write` merge a base into a head branch (`update-branch`), which writes code.
 # The runner's own token does what a session asks at the desk, lives for one request, and never
 # reaches a session.
-ROLE_PERMISSIONS = {role: dict(APP_PERMISSIONS, contents="read", pull_requests="read", statuses="read") for role in ROLES}
+ROLE_PERMISSIONS = {role: dict(APP_PERMISSIONS, contents="read", pull_requests="read", statuses="read", issues="read" if role == "challenge" else "write") for role in ROLES}
 TOKENS = {**ROLE_PERMISSIONS, "runner": APP_PERMISSIONS}
 LOOK_SECONDS = 15  # how often the renewal looks at the clock: a wait does not count the time that the computer slept
 

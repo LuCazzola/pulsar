@@ -891,7 +891,7 @@ class NoWayIn(Bridge):
         for role in github_app.ROLES:
             github_app.app_token("demo", "https://github.com/acme/demo.git", role)
         asked = [json.loads(line.split(" ", 2)[2])["repositories"] for line in self.calls("POST /app/installations")]
-        self.assertEqual(asked, [["demo"]] * 3)
+        self.assertEqual(asked, [["demo"]] * len(github_app.ROLES))
         self.assertEqual(self.statebox.agents_reach("demo", "https://github.com/acme/demo.git", STATE_REPO), [])
 
     def test_an_app_that_reaches_it_is_found(self):

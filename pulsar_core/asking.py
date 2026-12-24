@@ -115,6 +115,10 @@ def cmd_verdict(args):
     print(send("verdict", number=args.number, sha=args.commit, approve=args.approve, body=text_of(args.text)))
 
 
+def cmd_challenge(args):
+    print(send("challenge", number=args.number, body=text_of(args.text)))
+
+
 def cmd_merge(args):
     print(send("merge", number=args.number))
 

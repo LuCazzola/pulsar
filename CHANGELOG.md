@@ -46,11 +46,15 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `pulsar team save <file>` and `pulsar team take <file>`: your agents, teams and methods for a colleague. Taking one shows all of it and asks you. It comes from a file only, never from an address.
 - `pulsar setup clean`.
 
-- A constellation can have lines: after the planner, only the line with a ready task runs. `[branches]` in its file says which. A label on the issue says which line takes it, and you can change that on the page. A constellation without them works as before.
+- A constellation can have lines: after the planner, only the line with a ready task runs. `[branches]` in its file says which. A label on the issue says which line takes it, and you can change that on the page: tap a line in the map, and it shows its tasks. A constellation without them works as before.
+
+- Research. `dream-team` is the constellation of a new setup: the planner gives clear tasks to the builder, and open questions to the new `scientist`. The issue is its notebook, and the rule for yes and no stands there before the numbers. `reviewer-2` then tries to break the result. No experiment merges by itself. `research-lab` has this line alone, and `dev-squad` the builder's.
+- `max_tries` of an agent: how many tries on one question may fail before you are asked. 3 when nothing is set.
 
 **New names**
 
 - `nightly-dev` and `dev-cycle` are `dev-squad`, `hotfix` is `bug-squad`, `midday-triage` is `task-radar`, `weekly-upkeep` is `code-gardeners`. An old name goes on working in commands, in your settings file and on the page. A team that you have under an old name keeps it.
+- You have the new constellations too, switched off. `pulsar constellation back dream-team` or the page starts with them.
 
 **Gone**
 

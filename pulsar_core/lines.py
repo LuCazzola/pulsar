@@ -153,9 +153,10 @@ def has_work(routine, line, base):
 
 def parts_of(routine):
     """What one pass runs, in order: [(line or None, its agents, those that run again)]."""
-    steps = {member: step for member, step in zip(routine["agents"], routines.members(routine))}
+    everybody = routines.members(routine)
     if not routine.get("lines"):
-        return [(None, list(steps.values()), [step for step in steps.values() if step["agent"] in routine.get("loop", [])])]
+        return [(None, everybody, [step for step in everybody if step["agent"] in routine.get("loop", [])])]
+    steps = dict(zip(routine["agents"], everybody))
     out = [(None, [steps[m] for m in routine["first"]], [])] if routine["first"] else []
     for line in routine["lines"]:
         own = [dict(steps[m], mark=line["mark"]) for m in line["agents"]]

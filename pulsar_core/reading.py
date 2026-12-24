@@ -72,7 +72,7 @@ def held_by_others():
 
 def session_marks():
     """(the marks known here, the one of this session's own tasks). None: it reads all tasks, as a planner, a reviewer or a person does."""
-    note = files.load(Path(os.environ.get("PULSAR_SESSION", "")), {}) if os.environ.get("PULSAR_CAN") == "code" else {}
+    note = files.load(Path(os.environ.get("PULSAR_SESSION", "")), {}) if os.environ.get("PULSAR_CAN") in ("code", "research", "challenge") else {}
     return note.get("marks", []), note.get("mark")
 
 
