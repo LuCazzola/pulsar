@@ -1,0 +1,259 @@
+//! The settings of a repository that decide what runs on this computer, as this computer accepted them.
+//!
+//! Everybody who can merge changes those files. So each computer keeps what its person accepted, and nothing starts on other
+//! settings, with one exception: GitHub's own record says that the account of this computer's `gh` login pushed or merged
+//! each change of them since. That is the person's yes, and a line tells what changed.
+use std::path::PathBuf;
+
+use ring::digest::{SHA256, digest};
+use serde_json::{Value, json};
+
+use crate::repository::{CONFIG, Clone};
+use crate::text::{json as shown, line_of, plain_line};
+use crate::{Computer, Fault, Result, Table, fail, files, github, routines, tables, trouble};
+
+const SECTIONS: [&str; 10] = ["environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review"];
+/// It moves each start.
+const ZONE: &str = "schedule.timezone";
+/// Pulsar's own folder in a repository.
+const OWN: &str = ".skills/pulsar/";
+/// Of GitHub's record, 100 entries each.
+const MOST_PAGES: usize = 10;
+/// The keys of the two notes for the page, and for how many days it shows what this computer took.
+const KEY: &str = "settings";
+const TOLD: (&str, i64) = ("settings-taken", 3);
+
+struct Accepted {
+    commit: String,
+    settings: Table,
+}
+
+fn kept_file(computer: &Computer, repo: &str) -> PathBuf {
+    computer.state.join("setup").join(format!("{repo}.accepted.json"))
+}
+
+/// Name to value of each such setting in a commit. A file that cannot be read counts by its text.
+fn binding(clone: &Clone, commit: &str) -> Result<Table> {
+    let short: String = commit.chars().take(10).collect();
+    let listed = clone.git(&["ls-tree", "-r", "-z", commit]);
+    if !listed.ok {
+        return fail(format!("commit {short} is not on this computer"));
+    }
+    refuse_links(&String::from_utf8_lossy(&listed.out))?;
+    let bytes = clone.show(commit, CONFIG).unwrap_or_default();
+    let Some(whole) = std::str::from_utf8(&bytes).ok().and_then(|text| tables::parse(text).ok()) else {
+        // Python hashes the text with its line ends as `\n`.
+        let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
+        let bytes = if std::str::from_utf8(&bytes).is_ok() { text.as_bytes() } else { &bytes };
+        let mark: String = digest(&SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+        return Ok(Table::from_iter([(CONFIG.to_string(), mark.into())]));
+    };
+    let mut out = Table::new();
+    for section in SECTIONS {
+        match whole.get(section) {
+            Some(Value::Object(table)) => out.extend(table.iter().map(|(key, value)| (format!("{section}.{key}"), value.clone()))),
+            Some(other) => drop(out.insert(format!("{section}."), other.clone())),
+            None => {}
+        }
+    }
+    out.remove("sandbox.verified"); // a date, and it proves nothing here
+    if let Some(zone) = tables::table(&whole, "schedule").get("timezone").filter(|zone| tables::says(Some(zone))) {
+        out.insert(ZONE.into(), zone.clone());
+    }
+    Ok(out)
+}
+
+/// No link, and no other repository, at a place that decides what runs here, inside one, or above one: a person would read
+/// the link and not what it leads to, and what it leads to could change without a yes.
+fn refuse_links(listed: &str) -> Result<()> {
+    for (about, path) in listed.split('\0').filter_map(|line| line.split_once('\t')) {
+        let what = match about.split(' ').next() {
+            Some("120000") => "a link",
+            Some("160000") => "another repository",
+            _ => continue,
+        };
+        if path.starts_with(OWN) || OWN.starts_with(&format!("{path}/")) {
+            return fail(format!(
+                "`{}` is {what}, and what stands there decides what runs on this computer. Put the files themselves there",
+                plain_line(path)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a setting still binds. An acceptance from before 0.3.19 also names agents, constellations and the guard.
+fn binds(name: &str) -> bool {
+    name == CONFIG || name == ZONE || SECTIONS.contains(&name.split('.').next().unwrap_or(""))
+}
+
+/// The file with what was accepted here, None when nothing was yet.
+fn kept(computer: &Computer, repo: &str) -> Result<Option<Table>> {
+    let file = kept_file(computer, repo);
+    let found = files::object(&file)?;
+    match &found {
+        Some(table) if !table.get("settings").is_some_and(Value::is_object) || !table.get("commit").is_some_and(Value::is_string) => {
+            Err(Fault::new(format!("{} cannot be read", file.display())))
+        }
+        _ => Ok(found),
+    }
+}
+
+/// The same, with the time zone among the settings. An acceptance from before 0.3.19 names none: it is the one of that commit.
+fn accepted(computer: &Computer, clone: &Clone) -> Result<Option<Accepted>> {
+    let Some(table) = kept(computer, &clone.repo)? else { return Ok(None) };
+    let (commit, mut settings) = (tables::text(&table, "commit").to_string(), tables::table(&table, "settings").clone());
+    let zone = match table.get("timezone") {
+        Some(zone) if !zone.is_null() => Some(zone.clone()),
+        _ => binding(clone, &commit).ok().and_then(|mut then| then.remove(ZONE)),
+    };
+    if let Some(zone) = zone.filter(|zone| tables::says(Some(zone))) {
+        settings.insert(ZONE.into(), zone);
+    }
+    Ok(Some(Accepted { commit, settings }))
+}
+
+/// Write down what is accepted now. What an acceptance from before 0.3.19 says of agents stays, with the commit that it came from.
+fn keep(computer: &Computer, repo: &str, commit: &str, now: &Table) -> Result<()> {
+    let before = kept(computer, repo).ok().flatten().unwrap_or_default();
+    let mut settings = tables::table(&before, "settings").clone();
+    settings.retain(|name, _| !binds(name));
+    let mut out = Table::new();
+    if !settings.is_empty() {
+        out.insert("agents_at".into(), before.get("agents_at").filter(|at| tables::says(Some(at))).unwrap_or(&before["commit"]).clone());
+    }
+    settings.extend(now.clone());
+    // The time zone stands beside the settings: an older runner would take a new line among them for a change.
+    out.insert("timezone".into(), settings.remove(ZONE).unwrap_or_else(|| "".into()));
+    out.insert("commit".into(), commit.into());
+    out.insert("settings".into(), settings.into());
+    files::write_whole(&kept_file(computer, repo), &format!("{:#}\n", json!(out)))?;
+    trouble::note(computer, repo, KEY, "", None)
+}
+
+/// `config.toml` as this computer accepted it. Where nothing was accepted yet, it is that of the default branch, and nothing starts.
+pub fn accepted_config(computer: &Computer, clone: &Clone) -> Result<Table> {
+    let commit = kept(computer, &clone.repo)?.map_or_else(|| clone.main(), |table| tables::text(&table, "commit").to_string());
+    if !clone.has(&format!("{commit}^{{commit}}")) {
+        return fail(format!(
+            "commit {commit}, whose settings were accepted here, is not on this computer. Run in a terminal: pulsar accept"
+        ));
+    }
+    let bytes = clone.show(&commit, CONFIG).unwrap_or_default();
+    let text = String::from_utf8(bytes).map_err(|_| Fault::new(format!("{CONFIG} is no text in UTF-8")))?;
+    tables::parse(&text).map_err(|error| Fault::new(format!("{CONFIG} is not valid TOML: {error}")))
+}
+
+/// One line for each setting that is not as it was.
+fn differs(old: &Table, new: &Table) -> Vec<String> {
+    let mut names: Vec<&String> = old.keys().chain(new.keys()).filter(|name| binds(name) && old.get(*name) != new.get(*name)).collect();
+    names.sort();
+    names.dedup();
+    let said = |value: Option<&Value>| value.map_or_else(|| "nothing".into(), shown);
+    let line = |name: &String| match (old.get(name), new.get(name)) {
+        (Some(_), Some(_)) if name == CONFIG => format!("{name} changed"),
+        (None, _) if name == CONFIG => format!("{name} is new"),
+        (_, None) if name == CONFIG => format!("{name} is gone"),
+        (old, new) => format!("{name}: {} -> {}", said(old), said(new)),
+    };
+    names.into_iter().map(line).collect()
+}
+
+/// Who else changed these settings between two commits of the default branch, None when only the account of this computer's own
+/// `gh` login did. It follows GitHub's record of pushes and merges back from `head`. A fault when it cannot be told.
+fn not_mine(clone: &Clone, old: &str, head: &str) -> Result<Option<String>> {
+    let (short, branch) = (|commit: &str| commit.chars().take(10).collect::<String>(), &clone.default);
+    let silent = |fault: Fault| Fault::new(format!("GitHub did not say who changed them: {}", line_of(fault.first_line(), 160)));
+    let me = github::ask(&clone.folder, "user").map_err(silent)?["id"].as_u64().filter(|id| *id != 0);
+    let Some(me) = me else { return fail("GitHub did not say whose login this computer has") };
+    let mut at = head.to_string();
+    for page in 1..=MOST_PAGES {
+        let path = format!("repos/{{owner}}/{{repo}}/activity?ref=refs/heads/{branch}&per_page=100&page={page}");
+        let answer = github::ask(&clone.folder, &path).map_err(silent)?;
+        let entries = match &answer {
+            Value::Array(entries) => &entries[..],
+            Value::Null => &[],
+            _ => return fail("GitHub did not say who changed them: its answer is no list"),
+        };
+        for entry in entries {
+            let (Some(before), Some(after)) = (entry["before"].as_str(), entry["after"].as_str()) else {
+                return fail("GitHub did not say who changed them: an entry of its record names no commit");
+            };
+            if at == head && after != head {
+                continue; // it came after this computer's last fetch
+            }
+            if after != at {
+                return fail(format!("GitHub's record of `{branch}` has a gap at commit {}", short(&at)));
+            }
+            if entry["actor"]["id"].as_u64() != Some(me) && binding(clone, before)? != binding(clone, after)? {
+                let who = entry["actor"]["login"].as_str().filter(|login| !login.is_empty()).unwrap_or("somebody unknown");
+                return Ok(Some(line_of(who, 60)));
+            }
+            at = before.to_string();
+            if at == old {
+                return Ok(None);
+            }
+        }
+        if entries.len() < 100 {
+            break;
+        }
+    }
+    if at == head {
+        return fail(format!("GitHub's record does not show commit {} yet", short(head)));
+    }
+    fail(format!("GitHub's record of `{branch}` does not go back to commit {}, which was accepted here", short(old)))
+}
+
+/// An install from before 0.3.17: its setup ended on this computer, or its routines are here. It takes the settings that it
+/// finds once. A setup of today writes what was accepted before it is ready.
+fn lived_here(computer: &Computer, repo: &str) -> bool {
+    let ready = tables::says(files::note(&computer.state.join("setup").join(format!("{repo}.json"))).get("ready"));
+    ready || routines::of(computer, repo).iter().any(|routine| routine.constellation().is_some())
+}
+
+/// A fault when the settings on the default branch are not accepted on this computer: then nothing may start.
+pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
+    let repo = &clone.repo;
+    let unknown = |fault: Fault| {
+        Fault::new(format!(
+            "the settings that decide what runs here could not be compared: {fault}. Nothing starts. Try again, or run in a terminal: pulsar accept"
+        ))
+    };
+    let main = clone.git(&["rev-parse", "--verify", "-q", &format!("{}^{{commit}}", clone.main())]);
+    if !main.ok {
+        return Err(unknown(Fault::new("git cannot read the default branch")));
+    }
+    let head = main.text();
+    let now = binding(clone, &head).map_err(unknown)?;
+    let Some(before) = accepted(computer, clone).map_err(unknown)? else {
+        if !lived_here(computer, repo) {
+            return fail("the repository's settings are not accepted on this computer yet. Run in a terminal: pulsar accept");
+        }
+        return keep(computer, repo, &head, &now);
+    };
+    let changes = differs(&before.settings, &now);
+    if changes.is_empty() {
+        if before.commit != head {
+            keep(computer, repo, &head, &now)?;
+        }
+        return trouble::note(computer, repo, KEY, "", None);
+    }
+    let changed = line_of(&changes.join("; "), 300);
+    let why = match not_mine(clone, &before.commit, &head) {
+        Ok(None) => {
+            keep(computer, repo, &head, &now)?;
+            let told = format!("This computer took the settings that you changed: {changed}");
+            trouble::note(computer, repo, TOLD.0, &told, Some(TOLD.1))?;
+            computer.tell(told);
+            return Ok(());
+        }
+        Ok(Some(who)) => format!("{who} changed settings of the repository"),
+        Err(fault) => format!("settings of the repository changed, and it is not known by whom ({fault})"),
+    };
+    let refusal = format!(
+        "{why}, and you did not accept that on this computer: {changed}. They decide what runs here, so nothing starts. \
+         Look at them and say yes in a terminal: pulsar accept"
+    );
+    trouble::note(computer, repo, KEY, &refusal, None)?;
+    Err(Fault::new(refusal))
+}

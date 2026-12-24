@@ -1,0 +1,188 @@
+//! What `pulsar list`, `logs` and `status` show.
+use std::collections::BTreeMap;
+
+use base::repository::Clone;
+use base::routines::{self, Routine};
+use base::text::{json, plain_line};
+use base::trust::Policy;
+use base::{Computer, Result, Table, github, local, pause, runs, set, tables, trouble};
+use serde_json::Value;
+
+fn or<'a>(text: &'a str, otherwise: &'a str) -> &'a str {
+    if text.is_empty() { otherwise } else { text }
+}
+
+/// How the last run of a routine ended.
+fn last(computer: &Computer, routine: &Routine) -> Result<String> {
+    let last = runs::last(computer, routine.id())?;
+    Ok(last.map_or_else(|| "never ran".into(), |last| format!("{} at {}", last.text("outcome"), last.text("started"))))
+}
+
+pub fn list(computer: &Computer) -> Result<()> {
+    for routine in routines::all(computer) {
+        let schedule = routine.text("schedule");
+        let state = match () {
+            () if pause::on(computer, routine.repo()) => "pau",
+            () if routine.enabled() && !schedule.is_empty() => "on ",
+            () => "off",
+        };
+        computer.tell(format!("{state} {:30} {:32} last: {}", routine.id(), or(schedule, "(manual)"), last(computer, &routine)?));
+    }
+    Ok(())
+}
+
+pub fn logs(computer: &Computer, id: &str, most: usize) -> Result<()> {
+    routines::load(computer, id)?;
+    let all = runs::of(computer, id);
+    for run in &all[all.len().saturating_sub(most)..] {
+        let name = run.file_name().unwrap_or_default().to_string_lossy();
+        let Some(record) = runs::record(run)? else {
+            computer.tell(format!("{name}  (running or interrupted)"));
+            continue;
+        };
+        computer.tell(format!("{name}  {:12} session {}", record.text("outcome"), or(record.text("session_id"), "-")));
+        for line in Some(record.text("summary")).filter(|text| !text.is_empty()).into_iter().flat_map(|text| text.split('\n')) {
+            computer.tell(format!("    {}", plain_line(line)));
+        }
+    }
+    computer.tell(format!("\nrun records: {}", runs::folder(computer, id).display()));
+    Ok(())
+}
+
+/// What the agents run with now. A setting on a branch does nothing until it is merged, and nothing else says so.
+pub fn status(computer: &Computer, repo: &str) -> Result<()> {
+    let here = routines::by_id(computer, repo)?;
+    let url = here.values().next().map_or("", |routine| routine.text("url"));
+    let clone = Clone::open(computer, repo, url)?;
+    let paused = if pause::on(computer, repo) { "paused" } else { "not paused" };
+    computer.tell(format!("{repo}: {paused}. Your team, with the settings of `{}`:", clone.default));
+    for routine in here.values() {
+        if let Some(name) = routine.constellation() {
+            constellation(computer, routine, name)?;
+        }
+    }
+    let changed: Vec<String> =
+        set::all(computer, repo)?.iter().filter(|one| !one.is_usual()).map(|one| format!("  {}", one.line(": ", " "))).collect();
+    if !changed.is_empty() {
+        computer.tell(format!("\nset on this machine only, in {}:\n{}", local::path(computer, repo).display(), changed.join("\n")));
+    }
+    let (said, asked) = trouble::from_the_page(computer, repo);
+    if !said.is_empty() {
+        computer.tell(format!("\n{said}"));
+    }
+    if !asked.is_empty() {
+        let log = computer.state.join("page").join(repo).join("requests.log");
+        computer.tell(format!("\nthe last requests from the control page (all: {}):\n  {}", log.display(), asked.join("\n  ")));
+    }
+    match waiting(computer, &clone) {
+        Err(fault) => computer.tell(format!("\nopen pull requests: not read, {}", fault.first_line())),
+        Ok(waiting) if waiting.is_empty() => computer.tell("\nno setting waits in an open pull request"),
+        Ok(waiting) => waiting.iter().for_each(|text| computer.tell(text)),
+    }
+    Ok(())
+}
+
+fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<()> {
+    let number = |routine: &Routine, key: &str| tables::get::<Option<i64>>(&routine.0, key).unwrap_or(1);
+    let last = last(computer, routine)?;
+    computer.tell(format!(
+        "\n{name}: {}, {}, {} run(s), {} round(s), {}",
+        if routine.enabled() { "on" } else { "off" },
+        or(routine.text("schedule"), "started by hand"),
+        number(routine, "runs"),
+        number(routine, "max_rounds"),
+        if last == "never ran" { last } else { format!("last {last}") }
+    ));
+    let lines = routine.lines();
+    if !lines.is_empty() {
+        let mark = |mark: &str| if mark.is_empty() { String::new() } else { format!(", for tasks with the label {mark}") };
+        let said: Vec<String> = lines.iter().map(|line| format!("{}: {}{}", line.name, line.agents.join(", "), mark(&line.mark))).collect();
+        computer.tell(format!("  {}. Only a line with a ready task runs", said.join("; ")));
+    }
+    for step in routines::members(computer, routine)? {
+        let agent = routines::in_constellation(computer, &step, name);
+        let method = agent.text("method");
+        let who = format!("{}{}{method}", agent.agent().unwrap_or(""), if method.is_empty() { "" } else { ":" });
+        computer.tell(format!(
+            "  {who:24} {}, effort {}, {} min, {} task(s)",
+            or(agent.text("model"), "default model"),
+            or(agent.text("effort"), "default"),
+            number(&agent, "max_minutes"),
+            number(&agent, "max_tasks")
+        ));
+    }
+    if let Some(active) = runs::active(computer, routine)? {
+        let plan = runs::planned_end(computer, routine.id(), &active);
+        let plan = if plan.is_empty() { plan } else { format!(". {name} {plan}") };
+        computer.tell(format!("  at work: {}{plan}", or(tables::text(&active, "agent"), "it starts")));
+    }
+    Ok(())
+}
+
+/// What of a repository binds the agents of everybody.
+const SHARED: [&str; 4] = [".skills/pulsar/config.toml", ".skills/pulsar/RULES.md", ".skills/pulsar/STANDARDS.md", ".skills/pulsar/notes"];
+
+/// The open pull requests of trusted people that change a setting: what each changes against its own start, where the default
+/// branch differs still.
+fn waiting(computer: &Computer, clone: &Clone) -> Result<Vec<String>> {
+    let pulls = github::all(&clone.folder, "repos/{owner}/{repo}/pulls?state=open")?;
+    let policy = Policy::of(computer, clone).unwrap_or_default(); // without GitHub's answer nobody is trusted
+    let mut out = Vec::new();
+    for pull in pulls.iter().filter(|pull| !policy.is_strangers(pull)) {
+        let head = pull["head"]["sha"].as_str().unwrap_or("");
+        if head.is_empty() || head.starts_with('-') {
+            continue; // an option for git is no commit
+        }
+        let start = clone.git(&["merge-base", &clone.main(), head]).text();
+        if start.is_empty() {
+            continue;
+        }
+        let changed = clone.git(&[&["diff", "--name-only", &start, head, "--"], &SHARED[..]].concat()).text();
+        let lines: Vec<String> = changed.lines().flat_map(|path| changes(clone, path, &start, head)).collect();
+        if !lines.is_empty() {
+            let title: String = plain_line(pull["title"].as_str().unwrap_or("")).chars().take(60).collect();
+            let (number, url) = (&pull["number"], pull["html_url"].as_str().unwrap_or(""));
+            out.push(format!("\nnot in use yet, #{number} is not merged: {title}  {}\n  {}", plain_line(url), lines.join("\n  ")));
+        }
+    }
+    Ok(out)
+}
+
+fn changes(clone: &Clone, path: &str, start: &str, head: &str) -> Vec<String> {
+    let at = |commit: &str| settings_in(path, clone.show(commit, path));
+    let (before, after, live) = (at(start), at(head), at(&clone.main()));
+    let mut keys: Vec<&String> = before.keys().chain(after.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    let short = path.strip_prefix(".skills/pulsar/").unwrap_or(path);
+    let said = |value: Option<&Value>| value.map_or_else(|| "(not set)".into(), json);
+    let line = |key: &String| {
+        let (old, new) = (live.get(key), after.get(key));
+        let news = before.get(key) != new && old != new;
+        news.then(|| match key.as_str() {
+            "text" => format!("{short}: its text"),
+            _ => plain_line(&format!("{short}: {key} {} -> {}", said(old), said(new))),
+        })
+    };
+    keys.into_iter().filter_map(line).collect()
+}
+
+/// The settings of one file as name to value. A file of words is the one entry `text`.
+fn settings_in(path: &str, bytes: Option<Vec<u8>>) -> BTreeMap<String, Value> {
+    fn walk(table: &Table, prefix: &str, flat: &mut BTreeMap<String, Value>) {
+        for (key, value) in table {
+            match value {
+                Value::Object(inner) => walk(inner, &format!("{prefix}{key}."), flat),
+                _ => drop(flat.insert(format!("{prefix}{key}"), value.clone())),
+            }
+        }
+    }
+    let mut flat = BTreeMap::new();
+    let Some(bytes) = bytes else { return flat };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    match tables::parse(&text) {
+        Ok(table) if path.ends_with(".toml") => walk(&table, "", &mut flat),
+        _ => drop(flat.insert("text".into(), text.into())),
+    }
+    flat
+}

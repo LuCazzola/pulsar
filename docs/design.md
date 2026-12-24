@@ -52,6 +52,24 @@ The last three versions stay. A session keeps the version that it started with. 
 
 **No stop is silent.** A run that does not start, breaks, or ends with the computer is recorded. The page shows it with its reason. When GitHub itself is out of reach, `pulsar doctor` tells it.
 
+## The crates of the Rust program
+
+The move from Python to Rust goes in steps, and both programs read and write the same files meanwhile. The Rust program is one file, made of a few crates with one subject each. Cargo refuses a circle between crates, so imports go in one direction. No crate has `unsafe` code or an async runtime, and `deny.toml` names each crate from outside.
+
+| Crate | For | May import |
+|---|---|---|
+| `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
+| `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
+
+- **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
+- **A `Computer` holds the places.** One value is made at the start from the environment, and each function gets it. Nothing else reads where the files are, so a test makes a computer in a temporary folder.
+- **A fault is a text for the person.** Each function that can fail gives a `Fault`, and the program ends with it. A file with a wrong form gives one that names the file.
+- **The team is built in.** `templates/pulsar/` is compiled into the program, so an install is one file. A test compares the list with the folder.
+- **A routine keeps the keys that it does not know.** The two programs take turns, and neither drops what the other wrote.
+- **`trust.rs` in `base` is only a guest.** It has what `status` asks, and moves to the crate of the guards. That crate alone decides then who is trusted.
+
+`cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
+
 ## Whose each file is
 
 A person's team is the person's, like a shell configuration. Before 0.3.19 it lay in the repository, so a merge could change who ran on another person's computer.

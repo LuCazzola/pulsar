@@ -236,7 +236,7 @@ pub fn call(tool: &str, input: &Value) -> String {
 
 /// The hook of each guard in `src/guards.rs`, as the settings of the session have it.
 fn hooks(given: &Value, run: &Path, work: &Path) -> Vec<Hook> {
-    let bin = program::under_test();
+    let bin = program::that_does("session-guard");
     let listed = given["settings"]["hooks"]["PreToolUse"].as_array().expect("the hooks of the session");
     let hook = |guard: &guards::Guard| {
         let words = guard.command(&bin, &run.join("guard.py"), work)[1..].join(" "); // the first can have its whole path

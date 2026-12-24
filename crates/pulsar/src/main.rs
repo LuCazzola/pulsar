@@ -1,0 +1,199 @@
+//! The program `pulsar`: its commands. What they do is in the crates below, and what they show is in `show.rs`.
+mod show;
+
+use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use base::constellations::{self, Action};
+use base::set::{self, Change};
+use base::{Computer, Result, fail, pause, routines, sync};
+use clap::{Parser, Subcommand};
+use serde_json::json;
+
+/// Local routines for coding agents.
+#[derive(Parser)]
+#[command(name = "pulsar", version, infer_long_args = true)]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Make a repository's timers match your team and the settings on its default branch
+    Sync {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Show the routines, their time and their last result
+    List,
+    /// Show the run history of a routine
+    Logs {
+        id: String,
+        /// How many runs, the last ones
+        #[arg(short, default_value_t = 5)]
+        n: usize,
+    },
+    /// The settings in use, and those that wait in an open pull request
+    Status {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Stop every run for a repository
+    Pause {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Allow the runs again
+    Resume {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Change a setting on this machine only
+    Set {
+        /// <constellation>.<key>, <constellation>.<agent>.<key> (there only), <agent>.<key>, or questions (on, off)
+        #[arg(default_value = "", value_name = "<name>.<key>")]
+        setting: String,
+        value: Option<String>,
+        /// Back to the usual value
+        #[arg(long)]
+        unset: bool,
+        /// Answer with one JSON object, for another program
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// What is wrong with an agent's file, before it is used
+    Agent { file: PathBuf },
+    /// Add or remove a constellation on this machine only, from the agents that are here
+    Constellation {
+        #[command(subcommand)]
+        action: Constellation,
+    },
+}
+
+#[derive(Subcommand)]
+enum Constellation {
+    /// A new one
+    Add {
+        name: String,
+        /// In the order in which they run
+        #[arg(required = true)]
+        agents: Vec<String>,
+        #[arg(long, default_value = "")]
+        description: String,
+        /// A calendar expression, such as "Mon..Fri *-*-* 22:00:00"; without it, it starts by hand only
+        #[arg(long, default_value = "")]
+        schedule: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Other agents, or another order; without a name, the usual ones again
+    Agents {
+        name: String,
+        agents: Vec<String>,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Leave one out; its history stays
+    Remove {
+        name: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Bring back one that was removed
+    Back {
+        name: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    match Computer::here().and_then(|computer| run(&computer, args.command)) {
+        Ok(code) => code,
+        Err(fault) => {
+            let _ = writeln!(std::io::stderr(), "pulsar: {fault}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Whether a person sits at this program, and not a coding agent.
+fn at_terminal() -> bool {
+    std::io::stdin().is_terminal() && base::computer::variable("CLAUDECODE").is_none()
+}
+
+fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
+    computer.keep_private();
+    match command {
+        Command::Sync { path } => sync::in_checkout(computer, &path)?,
+        Command::List => show::list(computer)?,
+        Command::Logs { id, n } => show::logs(computer, &id, n)?,
+        Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?,
+        Command::Pause { repo } => {
+            let repo = pause::known(computer, &repo)?;
+            pause::put(computer, &repo)?;
+            computer.tell(format!("{repo}: paused"));
+        }
+        Command::Resume { repo } => {
+            let repo = pause::known(computer, &repo)?;
+            pause::lift(computer, &repo, at_terminal())?;
+            computer.tell(format!("{repo}: resumed"));
+        }
+        Command::Set { setting, value, unset, json, repo } => {
+            let change = Change { repo: &repo, setting: &setting, value: value.as_deref(), unset };
+            if json {
+                return Ok(answer(computer, &change));
+            }
+            set::set(computer, &change)?;
+        }
+        Command::Agent { file } => {
+            let problems = constellations::agent_problems(&file)?;
+            if !problems.is_empty() {
+                computer.tell(problems.iter().map(|problem| format!("- {problem}")).collect::<Vec<_>>().join("\n"));
+                return Ok(ExitCode::FAILURE);
+            }
+            computer.tell("the agent's file is complete");
+        }
+        Command::Constellation { action } => constellation(computer, &action)?,
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `pulsar set --json`: one JSON object on standard output, also for a fault.
+fn answer(computer: &Computer, change: &Change) -> ExitCode {
+    computer.talk_aside();
+    let (answer, code) = match set::set(computer, change) {
+        Ok(mut answer) => {
+            answer["ok"] = json!(true);
+            (answer, ExitCode::SUCCESS)
+        }
+        Err(fault) => (json!({"ok": false, "error": fault.to_string()}), ExitCode::FAILURE),
+    };
+    let _ = writeln!(std::io::stdout(), "{}", base::text::json(&answer));
+    code
+}
+
+fn constellation(computer: &Computer, action: &Constellation) -> Result<()> {
+    let (repo, name, change, done) = match action {
+        Constellation::Add { name, agents, description, schedule, repo } => {
+            (repo, name, Action::Add { agents, description, schedule }, "is there, on this machine only".to_string())
+        }
+        Constellation::Agents { name, agents, repo } => {
+            let who = if agents.is_empty() { "its usual agents".to_string() } else { agents.join(", ") };
+            (repo, name, Action::Agents(agents), format!("runs {who}, from its next pass"))
+        }
+        Constellation::Remove { name, repo } => (repo, name, Action::Remove, "is removed on this machine".to_string()),
+        Constellation::Back { name, repo } => (repo, name, Action::Back, "is back".to_string()),
+    };
+    if name.is_empty() {
+        return fail("name the constellation");
+    }
+    constellations::change(computer, &routines::named_or_here(computer, repo)?, name, &change)?;
+    computer.tell(format!("{name} {done}"));
+    Ok(())
+}

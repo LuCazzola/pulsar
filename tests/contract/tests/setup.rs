@@ -248,7 +248,7 @@ fn the_app_of_somebody_else_is_not_kept() {
 
 /// A whole copy of the program under test, with another version.
 fn copy_of_program(world: &World, to: &str, version: &str) {
-    let (from, to) = (program::under_test().canonicalize().expect("the program"), world.path(to));
+    let (from, to) = (program::that_does("install").canonicalize().expect("the program"), world.path(to));
     let root = from.ancestors().nth(2).expect("bin/ in a folder");
     fs::create_dir_all(&to).expect("a folder");
     for part in ["bin", "pulsar_core", "scripts", "templates", "templates.lock.json", "web"] {
@@ -323,7 +323,7 @@ fn available_names_the_agents_and_the_timers() {
 #[test]
 fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
     let world = finished();
-    let bin = program::under_test().display().to_string();
+    let bin = program::that_does("doctor").display().to_string();
     let doctor = || world.pulsar(&["doctor", ".", "--plugin", &bin]);
     let whole = doctor();
     assert_eq!(whole.code, Some(0), "{}", whole.out);
