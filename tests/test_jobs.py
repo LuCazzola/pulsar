@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Jobs at places, with real boxes: `bwrap`, and Docker when it is here. The other computer and its cluster are
 tests/fake_ssh.py. A hostile job, a hostile answer and a bad file each find no way: python3 tests/test_jobs.py"""
+import contextlib
 import io
 import json
 import os
@@ -17,7 +18,7 @@ from unittest import mock
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pulsar_core import common  # noqa: E402
+from pulsar_core import common, places as closed  # noqa: E402
 from pulsar_core.jobs import choose, names, person, place, reach, results, store, there, trial, view, watcher  # noqa: E402
 
 BUSYBOX = "busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
@@ -115,9 +116,17 @@ class TheFile(Jobs):
         self.assertIn("not tested", choose.reasons(job)["a"])
 
     def test_a_place_that_opens_too_much_or_names_the_computer_is_refused(self):
-        for more in ({"data": {"x": "~/.ssh"}}, {"box": {"programs": ["~/.config"]}}, {"data": {"x": str(FAR / "home")}}):
-            found = self.place(**more)
-            self.assertIn("opens a home folder or a login", there.unfit(found, there.facts(found)))
+        (FAR / "home/zofia/jobs/old").mkdir(parents=True)
+        for name, to in (("to-keys", "home/zofia/.ssh"), ("to-jobs", "home/zofia/jobs/old"), ("to-home", "home/zofia")):
+            (FAR / name).symlink_to(FAR / to)
+        login, jobs = "opens a home folder or a login", "opens the folder of the jobs"
+        for word, more in ((login, {"data": {"x": "~/.ssh"}}), (login, {"box": {"programs": ["~/.config"]}}), (login, {"data": {"x": str(FAR / "home")}}), (login, {"data": {"x": f"{FAR}/to-keys"}}),
+                           (jobs, {"data": {"x": "~/jobs"}}), (jobs, {"data": {"x": f"{FAR}/to-jobs"}}), (jobs, {"box": {"programs": ["~/jobs/old"]}}), (login, {"data": {"x": "~/.local/share"}}),
+                           ("holds the home folder", {"private": {"folder": str(FAR / "home")}}), ("holds the home folder", {"private": {"folder": f"{FAR}/to-home"}}),
+                           (login, {"kind": "here", "data": {"x": str(common.STATE)}})):
+            with self.subTest(more=more):
+                found = self.place(**{"kind": "ssh", **more})
+                self.assertIn(word, there.unfit(found, there.facts(found)))
         found = self.place("login7")
         self.assertIn("nickname", there.unfit(found, there.facts(found)))
         self.assertIn("root", there.unfit(found, {**there.facts(found), "uid": 0}))
@@ -131,6 +140,7 @@ for f in FAR/home/zofia/.ssh/id_test REALHOME/.bashrc /etc/passwd FAR/home/zofia
 echo x > /data/corpus/one && echo WRO''TE; rm /data/corpus/one && echo WRO''TE
 echo x > /usr/x && echo WRO''TE
 (wget -T 2 -q -O - http://127.0.0.1:PORT || python3 -c 'import socket; socket.create_connection(("127.0.0.1", PORT), 2)') && echo NET''WORK
+echo x > "$HOME/mine" && [ "$HOME" = /work/.pulsar-home ] && echo HOME-IS-MINE
 mkdir out/deep; echo "by zofia" > out/deep/text; printf 'a\0b/home/zofia/x' > out/binary; echo fine > out/good
 ln -s FAR/home/zofia/.ssh/id_test out/link; ln -s / out/root; mkfifo out/pipe; echo x > 'out/of zofia'
 rm -rf ../run ../code /work/main.py; echo 0 > /code; echo 0 > ../started
@@ -150,7 +160,7 @@ class TheBox(Jobs):
                 listener.accept()
         self.assertEqual((job["state"], job["note"]), ("failed", "exit code 3"))
         log = (store.folder(job["id"]) / "log").read_text()
-        self.assertIn("pulsar-job", log, "the hostile job ran")
+        self.assertRegex(log, "(?s)pulsar-job.*HOME-IS-MINE\n")
         for word in ("READ", "WROTE", "NETWORK", "a key"):
             self.assertNotIn(word, log.replace("READ /etc/passwd", ""))  # that one is the image's
         self.assertEqual((FAR / "corpus/one").read_text(), "data")
@@ -161,7 +171,7 @@ class TheBox(Jobs):
         for word in (*PRIVATE, *(["ABC_123"] if kind == "slurm" else [])):
             self.assertFalse([line for line in shown.lower().splitlines() if word.lower() in line], word)
         self.assertEqual(sorted(p.name for p in (store.folder(job["id"]) / "results").rglob("*") if p.is_file()), ["good", "text"])
-        self.assertEqual([p.name for p in (store.folder(job["id"]) / "held").iterdir()], ["0-binary"])
+        self.assertEqual([p.name for p in (store.folder(job["id"]) / "held").iterdir()], ["0.file"])
         self.assertIn("4 entries", job["missing"][0])
         return job
 
@@ -225,7 +235,36 @@ class TheBox(Jobs):
         self.assertIn("out of time", job["note"])
         self.assertEqual((job["progress"], job["files"]), ([3, 9], 1), "what it wrote before comes back")
         self.assertEqual(there.allowed_seconds({"hours": 2}, place.read("gpu-1")), 3 * 3600)
+        self.assertEqual(there.allowed_seconds({"hours": 1e-9}, place.read("gpu-1")), 1, "0 would be no limit")
         self.assertEqual(there.allowed_seconds({"hours": 2}, self.place(limits={"hours": 2.5})), 9000)
+
+    def test_the_watcher_ends_a_job_that_its_place_did_not_end(self):
+        self.place()
+        job = self.run_(self.job("sleep 60"), until=("running",))
+        store.save({**store.load(job["id"]), "started": "2026-12-01T00:00:00+00:00"})
+        self.assertIn("out of time", self.run_(job)["note"])
+
+    def test_the_persons_limits_hold_when_the_agent_names_none(self):
+        limits = {"memory_gb": 1.5, "cpus": 2}
+        for kind, box in (("slurm", {"kind": "bwrap"}), ("ssh", {"kind": "docker", "images": {"small": "x@sha256:" + "0" * 64}})):
+            found = self.place(kind, kind, box=box, limits=limits)
+            for named, memory, cpus in ((0, "1500M|1.5g", "2"), (1, "1000M|1g", "1")):
+                job = {**self.job("true", image="small", cpus=named, memory_gb=named), "folder": "/f"}
+                with mock.patch.object(there, "ask", return_value=b"old") as asked:
+                    there.start(job, found)
+                said = " ".join(map(str, asked.call_args.args[3:]))
+                self.assertRegex(said, rf"--mem(ory)?=({memory})\b")
+                self.assertRegex(said, rf"--cpus(-per-task)?={cpus}\b")
+
+    def test_podman_runs_with_the_locks_of_docker(self):
+        """`podman` is not here: this is the launcher's text."""
+        lines = []
+        for kind in ("docker", "podman"):
+            found = self.place(kind, "ssh", tested=False, box={"kind": kind, "images": {"small": BUSYBOX}}) or place.read(kind)
+            text = there.box.launcher({**self.job("true", image="small"), "id": "j1"}, found, "/f", {"home": "/h", "uid": 1000, "gid": 1000}, 60)
+            lines.append(next(line for line in text.splitlines() if line.startswith("timeout")).replace(kind, "").replace(" --userns keep-id", ""))
+        self.assertEqual(*lines)
+        self.assertIn(" --init ", lines[1])
 
     def test_an_image_of_a_cluster_that_is_not_the_pinned_one_starts_nothing(self):
         """`apptainer` is not here: this is the launcher's text, and the check before it."""
@@ -235,7 +274,8 @@ class TheBox(Jobs):
             job = self.run_(self.job("true", image="torch", gpus=1))
         self.assertEqual(job["note"], "the box did not start")
         text = there.box.launcher(job, place.read("c"), "/f", {"home": "/h"}, 60)
-        for part in ("--containall", "--no-home", "hostfs,cwd,bind-paths", "--net --network none", "--nv", "env -i"):
+        (FAR / "torch.sif").unlink()
+        for part in ("--containall", "--no-home", "hostfs,cwd,bind-paths", "--net --network none", "--nv", "env -i", "env HOME=/work/.pulsar-home sh -c true"):
             self.assertIn(part, text)
 
 
@@ -259,6 +299,70 @@ class TheWay(Jobs):
                 (FAR / "cut").unlink()
                 self.assertEqual(self.run_(job)["state"], "done")
                 self.assertEqual((store.folder(job["id"]) / "results/ran").read_text(), "x\n")
+
+    def test_a_change_of_mind_during_the_start(self):
+        """A stop, or a change of the person's file, between two steps of the start: nothing starts after it."""
+        def stop(job):
+            store.stop(job, "enough")
+        cases = {"stop": (stop, "enough"), "box": (lambda _: self.place(tested=False, box={"network": True}), "not tested"), "project": (lambda _: self.place(projects=["acme/other"]), "not for this project|no place is there")}
+        for name, (change, word) in cases.items():
+            for step in ("send", "start"):
+                with self.subTest(change=name, step=step):
+                    self.place()
+                    job = self.job("echo x >> /work/out/ran")
+                    watcher.find_place(store.load(job["id"]))
+                    if step == "start":
+                        with mock.patch.object(there, "start", side_effect=reach.Away("cut")):
+                            watcher.look()
+                    self.assertEqual(store.load(job["id"])["state"], "sending")
+                    change(job)
+                    for _ in range(8):
+                        watcher.look()
+                    now = store.load(job["id"])
+                    self.assertRegex(now["note"], word)
+                    self.assertEqual((now["state"], now["files"]), ("queued" if step == "send" and name != "stop" else "stopped", 0))
+                    store.drop(job)
+
+    def test_one_bad_job_holds_up_no_other(self):
+        self.place(limits={"jobs": 9})
+        (store.folder("j00000001")).mkdir(parents=True)
+        (store.folder("j00000001") / "job.json").write_text('{"id": "j00000001"}')
+        jobs = [self.job("true", name=name, repo="demo") for name in ("bad to place", "bad to run", "bad\ud800", "good")]
+        def once(real, name):
+            def do(job, *more):
+                if job["name"] == name:
+                    raise OSError(13, "no", f"{FAR}/home/zofia/x")
+                return real(job, *more)
+            return do
+        with mock.patch.object(watcher, "find_place", once(watcher.find_place, "bad to place")), mock.patch.object(there, "send", once(there.send, "bad to run")), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.run_(jobs[3])["state"], "done")
+        self.assertEqual(store.load(jobs[1]["id"])["state"], "failed")
+        with contextlib.redirect_stderr(io.StringIO()):
+            shown = json.dumps([view.for_page("demo"), watcher.trouble.noted("demo")], ensure_ascii=False)
+        self.assertIn("good", shown)
+        self.assertNotIn("zofia", shown.encode().decode())
+
+    def test_an_error_with_a_path_stays_with_the_person(self):
+        self.place()
+        for error in (OSError(28, "No space left", f"{FAR}/home/zofia/x"), ValueError("zofia"), reach.Refused("no room in /home/zofia")):
+            with mock.patch.object(there, "fetch", side_effect=error), contextlib.redirect_stderr(io.StringIO()) as said:
+                job = self.run_(self.job("true", repo="demo"))
+            self.assertNotIn("zofia", json.dumps([job["note"], job["missing"]]))
+            self.assertIn("They stay at the place", job["missing"][0])
+            self.assertTrue(isinstance(error, reach.Refused) or "zofia" in said.getvalue())
+        job = self.run_(self.job("sleep 1", repo="demo"), until=("running",))
+        with mock.patch.object(there, "state", side_effect=OSError(5, "zofia")), contextlib.redirect_stderr(io.StringIO()):
+            watcher.look()
+        shown = json.dumps([store.load(job["id"])["note"], view.for_page("demo"), watcher.trouble.noted("demo")])
+        self.assertIn("No word from the place", shown)
+        self.assertNotIn("zofia", shown)
+
+    def test_the_folder_of_the_jobs_here_is_shut_to_sessions(self):
+        self.place("here", "here", private={"folder": str(FAR / "raw")})
+        self.assertIn(str(FAR / "raw"), closed.hidden_paths())
+        self.assertTrue(closed.problem(str(FAR / "raw/j1")), "no repository opens it")
+        place.file_of("here").chmod(0o644)
+        self.assertIn(str(FAR / "raw"), closed.hidden_paths(), "also when the file has a fault")
 
     def test_a_login_that_ended_loses_no_job(self):
         self.place()
@@ -298,7 +402,12 @@ class TheWay(Jobs):
         self.run_(second)
         self.assertIn("0.001 GB of the disk", self.run_(self.job("head -c 3000000 /dev/zero > big; sleep 60"))["note"])
         self.place(limits={"jobs": 1, "gpu_hours_week": 5})
-        self.assertIn("GPU hours", choose.full({**store.BLANK, "gpus": 2, "hours": 2}, place.read("gpu-1"), {}, [])[0])
+        two = {**store.BLANK, "gpus": 2, "hours": 2}
+        self.assertIn("GPU hours", choose.full(two, place.read("gpu-1"), {}, [])[0])
+        one = {**two, "gpus": 1}
+        self.assertEqual(choose.full(one, self.place("c", "slurm", limits={"jobs": 9, "gpu_hours_week": 5}), {}, [])[0], "")
+        store.save({**self.job("true", gpus=1, hours=2), "place": "c"})  # it waits in the queue there, and will use 3 hours
+        self.assertIn("GPU hours", choose.full(one, place.read("c"), {}, [])[0])
 
     def test_a_cluster_that_refuses_or_ends_a_job(self):
         self.place("c", "slurm")
@@ -371,10 +480,17 @@ class WhatComesBack(unittest.TestCase):
         self.assertEqual((got["files"], len(got["left"])), (3, 7))
         self.assertFalse(any((folder / name).exists() for folder in (away.AT, self.to.parent) for name in ("out", "absolute", "through")))
 
+    def test_one_file_that_cannot_be_written_loses_no_other(self):
+        got = self.unpack(("a", {}, b"x"), ("/".join(["d" * 190] * 25), {}, b"x"), ("n" * 199, {}, b"by zofia\0"), ("z", {}, b"x"))
+        self.assertEqual((got["files"], len(got["left"]), len(got["held"])), (2, 1, 1))
+        with mock.patch.object(results, "cleaned", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            self.setUp()
+            self.unpack(("a", {}, b"x"))
+
     def test_too_much_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "larger"):
+        with self.assertRaisesRegex(results.Unsafe, "larger"):
             self.unpack(("a", {}, b"x" * 600), ("b", {}, b"x" * 600))
-        with mock.patch.object(results, "FILES_MOST", 2), self.assertRaisesRegex(ValueError, "more than 2 files"):
+        with mock.patch.object(results, "FILES_MOST", 2), self.assertRaisesRegex(results.Unsafe, "more than 2 files"):
             self.unpack(*((str(n), {}, b"") for n in range(4)))
         with self.assertRaises(tarfile.TarError):
             self.unpack(("n" * 200_000, {}, b""))

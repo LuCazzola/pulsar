@@ -8,11 +8,12 @@ import shutil
 from pathlib import Path
 
 from .. import common, remote, repositories
-from . import choose, issue, store, view
+from . import box, choose, issue, store, view
 
 QUEUED_MOST = 20  # of one repository
 WAIT_HOURS = 0.5
-NAME = r"[^\x00-\x1f\x7f`<>@]{1,80}"
+NAME = r"[^`<>@]{1,80}"
+HOURS_LEAST = 0.01
 
 
 def number(given, key, most, whole=False):
@@ -26,15 +27,15 @@ def checked(given):
     """The agent's choices, or a refusal that says how to do it right."""
     one = {key: number(given, key, most, whole) for key, most, whole in
            (("gpus", 64, True), ("gpu_gb", 1000, False), ("cpus", 1024, False), ("memory_gb", 10_000, False), ("hours", 1000, False), ("issue", 10**9, True))}
-    if not one["hours"]:
-        raise remote.No("give `--hours`, your estimate: measure one step in a short run with `--wait` first")
-    if not isinstance(given.get("name"), str) or not re.fullmatch(NAME, given["name"]):
+    if one["hours"] < HOURS_LEAST:
+        raise remote.No(f"give `--hours`, {HOURS_LEAST} or more, your estimate: measure one step in a short run with `--wait` first")
+    if not isinstance(given.get("name"), str) or not given["name"].isprintable() or not re.fullmatch(NAME, given["name"]):
         raise remote.No("give `--name`, a few plain words, 80 signs at most")
     run = given.get("run")
     if not isinstance(run, list) or not run or not all(isinstance(w, str) and "\0" not in w for w in run) or sum(map(len, run)) > 20_000:
         raise remote.No("write the command after `--`: `pulsar job start ... -- python train.py`")
     out = given.get("results") or "out"
-    if not isinstance(out, str) or not re.fullmatch(r"[\w.-]+(/[\w.-]+)*/?", out, re.A) or {".", "..", ".git"} & set(out.split("/")):
+    if not isinstance(out, str) or not re.fullmatch(r"[\w.-]+(/[\w.-]+)*/?", out, re.A) or {".", "..", ".git", box.HOME} & set(out.split("/")):
         raise remote.No("`--results` is a folder inside the code, such as `out/`")
     form = given.get("progress") or ""
     if not isinstance(form, str) or form and not re.fullmatch(r"[^{}\n]{0,60}\{n\}[^{}\n\d]{1,20}\{of\}[^{}\n]{0,60}", form):
@@ -81,8 +82,8 @@ def start(desk, given, base, hands, mine):
         raise remote.No("no place takes this job. " + (". ".join(f"{name} {why}" for name, why in whys.items()) or view.places_text(project).splitlines()[0]))
     with desk.guard() as guard:
         labels = guard.session.get("labels", {})
-        if one["issue"]:
-            guard.trusted_issue(one["issue"], "starting a job")
+    if one["issue"]:
+        desk.claim(one["issue"], base, hands, "starting a job")
     job = store.new(code, **one, repo=repo, url=routine["url"], project=project, agent=desk.agent, sha=sha, labels=labels)
     try:
         if not one["waited_for"]:
@@ -123,7 +124,8 @@ def stop(job, why):
 
 def log(job):
     file = store.folder(job["id"]) / "log"
-    return (file.read_text() if file.is_file() else job["tail"])[-100_000:] or "its log is empty"
+    text = (file.read_text() if file.is_file() else job["tail"])[-100_000:]
+    return "\n".join(map(common.plain_line, text.splitlines())) or "its log is empty"
 
 
 def hand_over(job, answers):

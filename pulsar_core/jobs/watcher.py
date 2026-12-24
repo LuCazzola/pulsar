@@ -6,6 +6,7 @@ import contextlib
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -13,6 +14,8 @@ from .. import common, files, github_app, pause, remote
 from ..bridge import trouble
 from . import choose, issue, place as places, reach, results, store, there, trial
 
+FAULT = "this computer had a fault with it. The person finds the words in `journalctl --user -u pulsar-jobs`"
+LATE_SECONDS = 300  # after its time, the watcher ends a job that its place did not end
 LOST_HOURS = 72  # without a sign of a place, or of a job at a place that answers
 SILENT_HOURS = 1  # without a new line in the log: a sign that it may be stuck
 GONE_LOOKS = 5  # a job that its place does not know in so many looks
@@ -42,12 +45,38 @@ def cmd_look(_args):
         lock.close()
 
 
+@contextlib.contextmanager
+def alone(job):
+    """What goes wrong with one job holds up no other, and the person hears of it."""
+    try:
+        yield
+    except Exception as error:  # noqa: BLE001 - whatever it is, the other jobs go on
+        fault(job, error)
+        with contextlib.suppress(Exception):
+            trouble.note(job["repo"], f"job-{job['id']}", f"The job {job['id']}: {FAULT}", days=1)
+
+
+def fault(job, error):
+    """The words of an error can hold paths and names of this computer, so only the person's own log has them."""
+    print(f"{job['id']}: {type(error).__name__}: {common.plain_line(common.first_line(error))[:300]}", file=sys.stderr)
+    return FAULT
+
+
+def save(job):
+    """The one way of a job's texts out of the watcher: agents, issues and the page read this record."""
+    with contextlib.suppress(places.Bad):  # without its file nothing new comes from a place, only sentences of ours
+        clean = there.names_at(places.read(job["place"])).clean
+        job.update(note=clean(job["note"]), missing=[clean(why) for why in job["missing"]])
+    store.save(job)
+
+
 def look(whole=True):
     """`whole`: all jobs, and not only the short ones that a session waits for."""
     jobs = [job for job in store.active() if whole or job["waited_for"]]
     for job in jobs:
         if not job["place"]:
-            find_place(job)
+            with alone(job):
+                find_place(job)
     there_now = {}
     for job in jobs:
         if job["place"] and job["state"] in store.ACTIVE:
@@ -56,16 +85,18 @@ def look(whole=True):
         list(pool.map(lambda one: at_place(*one), there_now.items()))
     for job in store.every():
         if not job["told"]:
-            tell(job)
+            with alone(job):
+                tell(job)
     store.tidy()
     store.keep_timer()
 
 
 def end(job, state, note):
+    """`note`: a sentence of ours, or words that the place's names were taken out of."""
     job.update(state=state, note=note, ended=store.now(), told=not job["issue"] or job["waited_for"], tries=0)
     job["ran"] = store.ran_hours(job)
     (store.folder(job["id"]) / "code.tar").unlink(missing_ok=True)
-    store.save(job)
+    save(job)
     if job["test"]:
         with contextlib.suppress(places.Bad):  # its file is gone or has a fault, and takes no job
             trial.judge(job)
@@ -89,7 +120,7 @@ def find_place(job):
             why = f"cannot be used now: {error}"
         if not why:
             job.update(state="sending", place=place.name, gpu=gpus, folder=there.folder_of(job, place), note="the code goes there")
-            return store.save(job)
+            return save(job)
         said.append(f"{place.name} {why}")
     return waits(job, "; ".join(said) or "no place is there for it now")
 
@@ -97,7 +128,7 @@ def find_place(job):
 def waits(job, note):
     if job["note"] != note:
         job["note"] = note
-        store.save(job)
+        save(job)
 
 
 def at_place(name, jobs):
@@ -105,28 +136,43 @@ def at_place(name, jobs):
     try:
         place = places.read(name)
         words = there.queue_of(place, jobs)
-    except (places.Bad, reach.Away, reach.Refused) as error:
+    except Exception as error:  # noqa: BLE001 - noted for each of its jobs
         for job in jobs:
-            unseen(job, error)
+            with alone(job):
+                unseen(job, error)
         return
     for job in jobs:
-        try:
-            step(job, place, words.get(job["id"], ""))
-            if job["unseen"]:
-                job["unseen"] = ""
-                heard(job)
-        except reach.Away as error:
-            if job["state"] == "sending" and not job["begun"]:  # nothing was started there, so another place can have it
-                job.update(state="queued", place="", gpu=[], note=f"{name} cannot be used now: {error}")
-            else:
-                unseen(job, error)
-        except reach.Refused as error:
-            end(job, "failed", str(error))
-            with contextlib.suppress(reach.Away, reach.Refused):
-                there.remove(job, place)
-        except Exception as error:  # noqa: BLE001 - noted, and tried again at the next pass
-            unseen(job, f"this computer could not look at it: {common.first_line(error)[:200]}")
-        store.save(job)
+        with alone(job):
+            at_work(job, place, words)
+
+
+def at_work(job, place, words):
+    """One step of one job, and what is noted when it fails."""
+    try:
+        step(job, place, words.get(job["id"], ""))
+        if job["unseen"]:
+            job["unseen"] = ""
+            heard(job)
+    except reach.Away as error:
+        if job["state"] == "sending" and not job["begun"]:  # nothing was started there, so another place can have it
+            back(job, f"{place.name} cannot be used now: {error}")
+        else:
+            unseen(job, error)
+    except reach.Refused as error:
+        end(job, "failed", str(error))
+        with contextlib.suppress(reach.Away, reach.Refused):
+            there.remove(job, place)
+    except Exception as error:  # noqa: BLE001 - noted, and tried again at the next pass
+        if job["state"] == "sending" and not job["begun"]:
+            end(job, "failed", fault(job, error))
+        else:
+            unseen(job, error)
+    save(job)
+
+
+def back(job, note):
+    """Nothing was started there, so another place can have it."""
+    job.update(state="queued", place="", gpu=[], folder="", note=note)
 
 
 def unseen(job, why):
@@ -136,10 +182,11 @@ def unseen(job, why):
     login = isinstance(why, reach.Away) and why.login
     if store.hours_since(job["unseen"]) > LOST_HOURS and not login:
         return end(job, "lost", f"no sign of it in {LOST_HOURS} hours")
-    job["note"] = f"not seen since {job['unseen'][:16]}: {why}"
-    store.save(job)
+    known = str(why) if isinstance(why, (reach.Away, reach.Refused)) else "its file has a fault: the person runs `pulsar place list`" if isinstance(why, places.Bad) else fault(job, why)
+    job["note"] = f"not seen since {job['unseen'][:16]}: {known}"
+    save(job)
     if job["repo"]:
-        trouble.note(job["repo"], f"place-{job['place']}", f"No word from the place {job['place']}: {why}. " + (
+        trouble.note(job["repo"], f"place-{job['place']}", f"No word from the place {job['place']}. {job['note'][:1].upper()}{job['note'][1:]}. " + (
             f"Run `pulsar place login {job['place']}`" if login else "Its jobs may still run"), days=1)
 
 
@@ -150,12 +197,20 @@ def heard(job):
 
 def step(job, place, word):
     if job["state"] == "sending":
-        if (why := store.stopping(job)) and not job["begun"]:
+        why, bar = store.stopping(job), there.barred(job, place)
+        if not job["begun"] and why:
             return end(job, "stopped", why)
+        if not job["begun"] and bar:
+            return back(job, f"{place.name} {bar}")
+        if why or bar:  # it may run there or not: the place ends it, or notes that it never starts
+            store.stop(job, why or f"{place.name} {bar}")
+            there.stop(job, place)
+            job.update(state="running", stop_sent=True, note="is being stopped")
+            return None
         if not job["begun"]:
             there.send(job, place)
             job["begun"] = True  # noted first: from here on the job can run, whatever we hear
-            store.save(job)
+            save(job)
         there.start(job, place)
         job.update(state="queued" if place.kind == "slurm" else "running", note="")
         return None
@@ -166,6 +221,8 @@ def step(job, place, word):
         return end(job, "lost", "its place does not know it any more, such as after a new start of the computer") if job["gone"] >= GONE_LOOKS else None
     if found["is"] == "ended":
         return bring_back(job, place, found)
+    if store.ran_hours(job) * 3600 > there.allowed_seconds(job, place) + LATE_SECONDS and not store.stopping(job):
+        store.stop(job, EXITS[124])  # its place did not end it at its time
     if (why := store.stopping(job)) and not job["stop_sent"]:
         there.stop(job, place)
         job["stop_sent"] = True
@@ -226,7 +283,8 @@ def results_of(job, place):
         raise
     except Exception as error:  # noqa: BLE001 - whatever an archive of an enemy does: nothing of it is kept
         shutil.rmtree(folder / "results", ignore_errors=True)
-        return [f"the results were not taken: {common.first_line(error)[:200]}. They stay at the place"]
+        why = str(error) if isinstance(error, (reach.Refused, results.Unsafe)) else "they are no whole archive" if isinstance(error, tarfile.TarError) else fault(job, error)
+        return [f"the results were not taken: {why}. They stay at the place"]
     job["files"] = got["files"]
     job["missing"] = [f"{len(got['left'])} entries that are no plain file with a plain name, such as {got['left'][0]}"] if got["left"] else []
     job["missing"] += [f"{name} holds a private name of the place, so the person has it" for name in got["held"][:10]]
@@ -246,4 +304,4 @@ def tell(job):
         if job["tries"] >= TRIES:
             job["told"] = True
             trouble.note(job["repo"], f"job-{job['id']}", f"The issue #{job['issue']} was not told that its job {job['id']} ended", days=3)
-    store.save(job)
+    save(job)

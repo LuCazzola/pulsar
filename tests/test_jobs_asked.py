@@ -2,7 +2,10 @@
 """A session asks for jobs: what it gets, what it is refused, and what its issue and the page say. The session is that of
 tests/test_desk.py, the place is this computer with `bwrap`. The boxes are tests/test_jobs.py: python3 tests/test_jobs_asked.py"""
 import json
+import re
 import shutil
+import subprocess
+import sys
 import threading
 import unittest
 from unittest import mock
@@ -10,8 +13,8 @@ from unittest import mock
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
 from test_desk import URL, Desk  # noqa: E402
-from test_trust import BOT, OWNER, R, comment, git, issue  # noqa: E402
-from pulsar_core import pause, repositories  # noqa: E402
+from test_trust import BOT, OWNER, R, RUNNER, comment, git, issue  # noqa: E402
+from pulsar_core import locks, pause, remote, repositories  # noqa: E402
 from pulsar_core.bridge import state  # noqa: E402
 from pulsar_core.jobs import person, place, store, there, watcher  # noqa: E402
 
@@ -28,7 +31,7 @@ class Asked(Desk):
         place.file_of("near").chmod(0o600)
         there.look(place.read("near"))
         there.note(place.read("near"), tested=place.read("near").digest())
-        self.serve({f"{R}/issues/5": issue(5, OWNER, labels=[{"name": "in-progress"}, {"name": "bug"}]), f"PATCH {R}/issues/5": {}})
+        self.serve({R: {"id": 10, "owner": OWNER, "default_branch": "main", "private": True}, f"{R}/issues/5": issue(5, OWNER, labels=[{"name": "in-progress"}, {"name": "bug"}]), f"PATCH {R}/issues/5": {}})
         self.passes_ = []
         now = mock.patch.object(store, "look_now", lambda: self.passes_.append(threading.Thread(target=watcher.cmd_look, args=(None,))) or self.passes_[-1].start())
         now.start()
@@ -79,6 +82,43 @@ class Asked(Desk):
         self.assertFalse(copy.exists())
         self.assertTrue((store.folder(job["id"]) / "results/made").is_file())
 
+    def test_in_a_public_repository_the_issue_tells_no_line_of_the_log(self):
+        for private, public_log, there_ in ((False, False, False), (None, False, False), (False, True, True)):
+            with self.subTest(private=private, public_log=public_log):
+                self.serve({**self.data, R: {**self.data[R], "private": private}, f"{R}/issues/5": issue(5, OWNER, labels=[{"name": "in-progress"}])})
+                file = place.file_of("near")
+                file.write_text("public_log = true\n" * public_log + file.read_text())
+                job = self.ended(self.begin())
+                self.assertEqual("loss 0.5" in self.comments()[-1], there_)
+                for word in ("a first run", "near", "exit code", "made"):
+                    self.assertEqual(any(word in text for text in self.comments()[-2:]), there_ and word != "made", word)
+                self.assertIn(job["id"], self.comments()[-1])
+                self.assertIn("loss 0.5", self.done("job", "log", job["id"]))
+
+    def test_no_sign_of_an_agent_changes_a_terminal(self):
+        job = self.begin(run=("sh", "-c", "echo 'a\u202eb'; : '\x1b[2J\n\u202e'"))
+        self.ended(job)
+        for act in ("show", "log"):
+            for said in (self.done("job", act, job["id"]), subprocess.run([sys.executable, RUNNER, "job", act, job["id"]], env=self.env, capture_output=True, text=True).stdout):
+                self.assertIn("a?b", said)
+                self.assertFalse(re.search("[\x1b\u202e]", said))
+
+    def test_only_a_free_issue_or_its_own_waits_for_a_job(self):
+        good = dict(do="job", sha=self.sha, name="x", run=["true"], hours=1, issue=5)
+        for labels in ([], ["in-review"], ["blocked"], ["ready-for-human"], ["in-progress", "ready-for-human"]):
+            self.serve({**self.data, f"{R}/issues/5": issue(5, OWNER, labels=[{"name": n} for n in labels])})
+            ok, said = self.raw(**good)
+            self.assertFalse(ok, labels)
+            self.assertIn("a job starts from an issue in", said)
+        self.serve({**self.data, f"{R}/issues/5": issue(5, OWNER, labels=[{"name": "afk"}])})  # the label that this project names
+        for name, wrong in (("take", locks.Taken("#5 is taken")), ("not_begun", remote.No("#5 is under way"))):
+            with mock.patch.object(self.served.locks if name == "take" else self.served, name, side_effect=wrong):
+                self.assertEqual(self.raw(**good), (False, str(wrong)))
+        self.assertEqual((store.every(), self.moves(), self.comments()), ([], [], []))
+        ok, said = self.raw(**good)
+        self.assertTrue(ok, said)
+        self.assertIn("issue-5", self.served.locks.mine)
+
     def test_a_short_run_answers_in_the_session(self):
         ran = self.tool("job", "start", "--name", "short", "--hours", "0.1", "--wait", "--", "sh", "-c", "echo loss 0.5; exit 1")
         self.assertEqual(ran.returncode, 1)
@@ -97,7 +137,7 @@ class Asked(Desk):
         cases = [("your own work branch", {"sha": sha}) for sha in (link, git(self.checkout, "rev-parse", "HEAD").stdout.strip(), self.sha + " --output=/x")] + [
                  ("folder inside", {"results": "../x"}), ("folder inside", {"results": "/x"}),
                  ("folder inside", {"results": ".git"}), ("no place takes", {"wanted": "other"}), ("no place takes", {"data": ["other"]}), ("no place takes", {"image": "other"}), ("no place takes", {"hours": 6}),
-                 ("names that", {"wanted": "../x"}), ("number", {"gpus": 1.5}), ("number", {"hours": float("nan")}), ("number", {"gpus": -1}), ("number", {"gpus": True}), ("after `--`", {"run": "true"}),
+                 ("names that", {"wanted": "../x"}), ("number", {"gpus": 1.5}), ("number", {"hours": float("nan")}), ("0.01 or more", {"hours": 1e-6}), ("half a sign", {"name": "x\ud800"}), ("half a sign", {"run": ["x\ud800"]}), ("--name", {"name": "a\u202eb"}), ("number", {"gpus": -1}), ("number", {"gpus": True}), ("after `--`", {"run": "true"}),
                  ("after `--`", {"run": ["a\0b"]}), ("--name", {"name": "a\nBlocked by #1."}), ("form", {"progress": "(a+)+{n}"}), ("--issue", {"issue": 0}), ("without `--wait`", {"short": True}), ("outsider", {"issue": 6})]
         for word, wrong in cases:
             with self.subTest(wrong=wrong):

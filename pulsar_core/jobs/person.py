@@ -73,7 +73,7 @@ def look(place):
     try:
         return there.look(place)
     except reach.Away as why:
-        common.die(f"{place.name}: {why}" + (f". Run `pulsar place login {place.name}`" if why.login else "") + (f"\n{why.said.strip()}" if why.said else ""))
+        common.die(f"{place.name}: {why}" + (f". Run `pulsar place login {place.name}`" if why.login else "") + "".join(f"\n{common.plain_line(line)}" for line in why.said.strip().splitlines()))
     except reach.Refused as why:
         common.die(f"{place.name}: {why}")
 

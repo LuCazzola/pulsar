@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from . import common, connectors
+from .jobs import place as job_places
 
 # Closed also when the open folder lies above one. Other programs run what is in the first list outside
 # any sandbox, or it leads to them; the second holds logins and keys.
@@ -117,7 +118,7 @@ def caches_in(folder):
 
 
 # What no agent session reads, with any tool: the app's key, the owner's
-# own credentials, and the runner's state (other sessions' working copies, with their tokens,
-# and the cache clones). `login_guard.session_policy` opens a session's own working copy again.
+# own credentials, the runner's state (other sessions' working copies, with their tokens,
+# and the cache clones), and the folders of jobs, whose logs still hold private names. `login_guard.session_policy` opens a session's own working copy again.
 def hidden_paths():
-    return [str(common.SECRETS), str(common.STATE), "~/.config/gh", "~/.git-credentials", "~/.config/git/credentials", "~/.ssh"]
+    return [str(common.SECRETS), str(common.STATE), "~/.config/gh", "~/.git-credentials", "~/.config/git/credentials", "~/.ssh", *job_places.folders_here()]

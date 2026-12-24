@@ -7,10 +7,8 @@ FREE_SHARE = 0.1  # a GPU with less of its memory in use is free, when the agent
 
 def too_small(job, place, known):
     """Why this job never fits there, "" when it does. Agents read it."""
-    if there.unfit(place, known):
-        return "is not ready: `pulsar place test` tells the person why"
-    if known.get("tested") != place.digest() and not job["test"]:
-        return "was not tested since its file changed: the person runs `pulsar place test`"
+    if why := there.barred(job, place):
+        return why
     images = place.box.get("images", {})
     if job["image"] not in (images or {"": ""}):
         return f"needs `--image`, one of {', '.join(images)}" if images else "has no images: leave `--image` out"
@@ -25,16 +23,17 @@ def too_small(job, place, known):
 
 
 def gpu_hours(place):
-    """What its jobs of the last 7 days used; one that runs counts with all the time that it may take."""
-    jobs = [j for j in store.every() if j["place"] == place.name and j["started"] and (not j["ended"] or store.hours_since(j["ended"]) < 7 * 24)]
-    return sum(j["gpus"] * (store.ran_hours(j) if j["ended"] else max(1.5 * j["hours"], store.ran_hours(j))) for j in jobs)
+    """What its jobs of the last 7 days used. One that did not end counts with all the time that it may take, also
+    before it runs."""
+    jobs = [j for j in store.every() if j["place"] == place.name and (not j["ended"] or store.hours_since(j["ended"]) < 7 * 24)]
+    return sum(j["gpus"] * (store.ran_hours(j) if j["ended"] else max(there.allowed_seconds(j, place) / 3600, store.ran_hours(j))) for j in jobs)
 
 
 def full(job, place, known, busy):
     """(why it has no room now or "", the GPUs for the job). `busy`: the jobs that are there."""
     if place.limit("jobs") and len(busy) >= place.limit("jobs"):
         return f"runs {len(busy)} jobs, its limit", []
-    if place.limit("gpu_hours_week") and gpu_hours(place) + 1.5 * job["hours"] * job["gpus"] > place.limit("gpu_hours_week"):
+    if place.limit("gpu_hours_week") and gpu_hours(place) + there.allowed_seconds(job, place) / 3600 * job["gpus"] > place.limit("gpu_hours_week"):
         return f"has used {gpu_hours(place):.0f} of its {place.limit('gpu_hours_week'):g} GPU hours in 7 days", []
     if place.limit("disk_gb") and place.kind != "slurm" and known["free_kb"] / 1e6 < place.limit("disk_gb"):
         return "has too little room on its disk", []

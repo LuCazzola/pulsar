@@ -56,6 +56,8 @@ Quote a `~` as above, so that it means the home folder there and not the one her
 
 - An image is pinned, so nobody can change what is in it later. `docker images --digests` shows the digest. For an image that you built, take its id: `docker image inspect --format '{{.Id}}' <name>`. Pulsar never fetches an image: run `docker pull` there first.
 - Only a container has a limit of memory and of processes. With `bwrap`, a job can fill the memory of the computer.
+- The home folder of a job is a new one in its own folder. It can write there.
+- An NVIDIA GPU works in Docker with an image that has glibc, such as one made from Debian or Ubuntu. An Alpine image has none, so `nvidia-smi` fails there.
 - `--data corpus=/data/corpus` lets jobs read that folder, as `/data/corpus`. They cannot change it.
 - A job has no network. `--network` opens it, and a job can then send away all that it reads.
 
@@ -67,6 +69,7 @@ It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Chang
 kind = "ssh"                    # here, ssh, slurm
 projects = ["owner/name"]       # the repositories whose agents may use it
 about = "One GPU. Free at night."   # agents read this line
+public_log = false              # true: the end of a log goes on the issue of a public repository too
 
 [private]                       # no agent reads this
 ssh = "my-host"
@@ -116,9 +119,15 @@ It cannot:
 
 - See the address, the user, the account or a folder of the place. Pulsar takes these words out of logs, errors and results. A file that holds one and cannot be cleaned stays with you, in the folder `held` beside the results.
 - Choose the options of the box, of `ssh` or of `sbatch`.
-- Use another image, data, network or place than your file names, or go past its limits.
+- Use another image, data, network or place than your file names, or go past its limits. When the agent names no memory and no number of CPUs, your limit is given. `bwrap` cannot hold these two: only a container or the cluster does.
 
-**A job ends** at 1.5 times the hours that the agent estimated, or at your limit. Its issue is `blocked` meanwhile. At the end, the issue gets the state, the last lines of the log and the way to the results, and goes back into the queue. With no new line in the log for an hour, it goes back too, and the job runs on.
+**A job ends** at 1.5 times the hours that the agent estimated, or at your limit, whichever comes first. The place ends it. When it does not, this computer ends it 5 minutes later. Its issue is `blocked` meanwhile, and goes back into the queue at the end.
+
+**The issue** gets the state, the time and the job's id. In a private repository it also gets the last lines of the log and the way to the results. In a public one everybody would read them, so the agent reads the log with `pulsar job log`. The line `public_log = true` in the file of the place puts them on the issue there too.
+
+The logs and the results lie on the computer that started the job. An agent on another computer sees the issue only.
+
+With no new line in the log for an hour, it goes back too, and the job runs on.
 
 **A place that does not answer** loses no job. After 3 days without a word the job counts as `lost`. A login that ended does not count. Pulsar never starts a job a second time by itself.
 

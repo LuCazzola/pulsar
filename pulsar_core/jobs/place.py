@@ -8,7 +8,7 @@ import stat
 import tomllib
 from pathlib import PurePosixPath
 
-from .. import common, places
+from .. import common
 
 NICKNAME = r"[a-z][a-z0-9-]{0,30}"
 ORDER = "order"  # places/order.toml: which place comes first. So no place has this nickname
@@ -19,7 +19,7 @@ HOW_PINNED = {"apptainer": "<path of the .sif file>@sha256:<hash of the file>"}
 # A value for a scheduler or for ssh: never an option, a space or a sign that a shell reads.
 WORD = r"[A-Za-z0-9_][\w.@:-]*"
 SHAPE = {
-    "kind": "text", "projects": "texts", "about": "text",
+    "kind": "text", "projects": "texts", "about": "text", "public_log": "yes or no",
     "private": {"ssh": "text", "folder": "text", "account": "text", "partition": "text", "qos": "text", "hide": "texts"},
     "box": {"kind": "text", "network": "yes or no", "programs": "texts", "images": "named texts"},
     "data": "named texts",
@@ -41,6 +41,7 @@ class Place:
     box: dict
     data: dict
     limits: dict
+    public_log: bool = False  # the end of a log goes on the issue of a public repository too
 
     def limit(self, key):
         """0 is no limit."""
@@ -120,7 +121,7 @@ def read(name):
         raise Bad(f"{file_of(name)} is no good TOML: {error}") from None
     shaped(found, SHAPE)
     place = Place(name, found.get("kind", ""), found.get("projects", []), found.get("about", ""),
-                  *(found.get(key, {}) for key in ("private", "box", "data", "limits")))
+                  *(found.get(key, {}) for key in ("private", "box", "data", "limits")), found.get("public_log", False))
     if place.kind not in BOXES:
         raise Bad(f"`kind` must be one of {', '.join(BOXES)}")
     if (place.kind == "here") == bool(place.private.get("ssh")):
@@ -173,11 +174,14 @@ def at_home(path, home):
     return home + path[1:] if path.startswith("~") else path
 
 
-def opens_too_much(place, home):
-    """Why a folder that a job would see holds a home folder or a login; "" when none does."""
-    held = [PurePosixPath(at_home(p, home)) for p in (*places.KEYS, *places.KEY_FILES, "~/.config/pulsar", "~/.local/share/pulsar")]
-    for path in (*place.data.values(), *place.box.get("programs", [])):
-        full = PurePosixPath(at_home(path, home))
-        if PurePosixPath(home).is_relative_to(full) or any(full.is_relative_to(h) or h.is_relative_to(full) for h in held):
-            return f"`{path}` opens a home folder or a login to a job. Name the folder with the data or the programs alone"
-    return ""
+def folders_here():
+    """Where the jobs of this computer lie. Also from a file with a fault: what is private there stays private."""
+    out = []
+    for name in names():
+        try:
+            found = tomllib.loads(file_of(name).read_text())
+            at = found["private"]["folder"] if found["kind"] == "here" else ""
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        out += [at] if isinstance(at, str) and at.startswith(("/", "~/")) else []
+    return out

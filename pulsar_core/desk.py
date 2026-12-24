@@ -82,6 +82,8 @@ class Desk:
         """(done, one text) of a request. Whatever goes wrong is an answer: a doubt does nothing."""
         try:
             given = json.loads(repositories.plain_file(self.work, f"{common.SCRATCH}/{asking.ASKS}/{name}.json", 1_000_000) or b"")
+            if any("\ud800" <= sign <= "\udfff" for sign in json.dumps(given, ensure_ascii=False)):
+                raise remote.No("a word of this request holds half a sign, which no file can keep. Write it as plain text")
             if given["do"] == "jobs" and not self.trial:  # it asks nothing of GitHub, so it works in a pause too
                 return True, jobs.look(self, given)
             act = {"push": self.push, "pull": self.pull, "verdict": self.verdict, "merge": self.merge, "drop": self.drop,
@@ -279,11 +281,7 @@ class Desk:
                          + ". Take that change out: `git checkout origin/HEAD -- <file>`, then commit. To propose it, ask with `pulsar ask`")
             issue = re.search(r"/issue-(\d+)", branch)
             if issue and not given["dry"]:
-                self.not_begun(base, hands, issue.group(1))
-                self.locks.take(f"issue-{issue.group(1)}", hands)
-                with self.guard() as guard:
-                    guard.trusted_issue(issue.group(1), "claiming an issue")
-                    guard.task(issue.group(1), False)
+                self.claim(issue.group(1), base, hands, "claiming an issue")
             hands.push(folder, f"{sha}:refs/heads/{branch}", was, given["dry"])
         return f"{branch} could go to GitHub" if given["dry"] else f"{branch} is at {sha[:10]} on GitHub"
 
@@ -423,6 +421,14 @@ class Desk:
         """A long command for a place that the person connected. The session gets no way to that place."""
         self.role("code")
         return jobs.start(self, given, base, hands, work_branch_of(self.agent))
+
+    def claim(self, issue, base, hands, doing):
+        """An issue that this session may change: free or its own, of a trusted person, and within `max_tasks`."""
+        self.not_begun(base, hands, issue)
+        self.locks.take(f"issue-{issue}", hands)
+        with self.guard() as guard:
+            guard.trusted_issue(issue, doing)
+            guard.task(issue, False)
 
 
 def ours(pulls, base):

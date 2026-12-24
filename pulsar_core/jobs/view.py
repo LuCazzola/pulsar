@@ -1,4 +1,8 @@
 """What agents, the person and the page see of jobs and places: nicknames, and no private word."""
+import json
+import sys
+
+from .. import common
 from . import place as places
 from . import store, there
 
@@ -12,7 +16,7 @@ def spent(job):
 def line(job):
     """One job in one line."""
     done = f", {job['progress'][0]} of {job['progress'][1]}" if job["progress"] else ""
-    return (f"{job['id']}  {job['state']:<8} {job['name'][:50]}  " + (f"#{job['issue']}  " if job["issue"] else "") + f"{job['place'] or 'no place yet'}  "
+    return common.plain_line(f"{job['id']}  {job['state']:<8} {job['name'][:50]}  " + (f"#{job['issue']}  " if job["issue"] else "") + f"{job['place'] or 'no place yet'}  "
             f"{spent(job):.1f} of {job['hours']:g} h{done}" + (f"  ({job['note']})" if job["note"] else ""))
 
 
@@ -20,7 +24,7 @@ def whole(job):
     out = [line(job), f"command: {' '.join(job['run'])[:500]}", *(["commit: " + job["sha"]] if job["sha"] else [])]
     out += [f"results: {job['files']} files, `pulsar job result {job['id']}`"] if job["files"] else []
     out += [f"not brought: {why}" for why in job["missing"]]
-    return "\n".join([*out, "", "the end of its log:", *job["tail"].splitlines()[-20:]])
+    return "\n".join([*map(common.plain_line, out), "", "the end of its log:", *map(common.plain_line, job["tail"].splitlines()[-20:])])
 
 
 def known_of(place):
@@ -60,8 +64,15 @@ Then end your work on that issue: do not wait in the session."""
 
 def for_page(repo):
     """`jobs` of state.json. Nothing here changes by the minute: each change is a commit to the page's repository."""
-    return [{**{k: j[k] for k in ("id", "name", "issue", "place", "state", "note", "gpus", "progress", "asked", "started", "ended", "hours", "files")},
-             "stopping": bool(store.stopping(j))} for j in reversed(store.every(repo)[-SHOWN:])]
+    out = []
+    for job in reversed(store.every(repo)[-SHOWN:]):
+        one = {**{k: job[k] for k in ("id", "name", "issue", "place", "state", "note", "gpus", "progress", "asked", "started", "ended", "hours", "files")}, "stopping": bool(store.stopping(job))}
+        try:
+            json.dumps(one, ensure_ascii=False).encode()
+            out.append(one)
+        except ValueError as error:  # one bad record does not take the page from all projects
+            print(f"{job['id']} is not shown on the page: {common.first_line(error)[:200]}", file=sys.stderr)
+    return out
 
 
 def places_for_page(project):

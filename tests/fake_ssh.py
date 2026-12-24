@@ -43,7 +43,7 @@ elif me == "sbatch":
     JOBS.write_text(json.dumps(known))
     if (FAR / "lost").exists():
         sys.exit("sbatch: error: Batch job submission failed: Invalid account ABC_123 for zofia")
-    print(number)
+    print(f"{number};centre-1")
 elif me == "squeue":
     known = jobs()
     for number, job in known.items():

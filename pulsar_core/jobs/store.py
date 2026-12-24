@@ -27,8 +27,9 @@ def folder(job_id=""):
 
 
 def load(job_id):
-    """The job, or None: also for a name that is none."""
-    return files.load(folder(job_id) / "job.json", {}) or None if re.fullmatch(r"j[0-9a-f]{8}", str(job_id)) else None
+    """The job, or None: also for a name that is none, and for a record that is not whole."""
+    found = files.load(folder(job_id) / "job.json", {}) if re.fullmatch(r"j[0-9a-f]{8}", str(job_id)) else {}
+    return {**copy.deepcopy(BLANK), **found} if {"id", "asked", "name", "run", "hours", "results"} <= found.keys() else None
 
 
 def every(repo=None):
@@ -76,7 +77,7 @@ def stopping(job):
 
 
 def now():
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds")
 
 
 def hours_since(moment):

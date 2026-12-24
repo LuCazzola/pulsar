@@ -18,10 +18,11 @@ has() { command -v "$1" >/dev/null 2>&1; }
 if [ "$kind" = slurm ] && ! has sbatch && [ -r /etc/profile ]; then . /etc/profile </dev/null >/dev/null 2>&1; fi
 case $act in
 look)
-  case $1 in "~/"*) folder=$HOME/${1#??} ;; *) folder=$1 ;; esac
+  at() { case $1 in "~/"*) echo "$HOME/${1#??}" ;; *) echo "$1" ;; esac; }
+  folder=$(at "$1") real=$(for p in "$HOME" "$@"; do echo "real $(readlink -m "$(at "$p")")"; done)
   while [ ! -d "$folder" ]; do folder=${folder%/*}; [ -n "$folder" ] || folder=/; done
   say
-  echo "home $HOME"; echo "user $(id -un)"; echo "uid $(id -u)"; echo "gid $(id -g)"
+  echo "home $HOME"; echo "$real"; echo "user $(id -un)"; echo "uid $(id -u)"; echo "gid $(id -g)"
   echo "host $(hostname 2>/dev/null)"; echo "host $(hostname -f 2>/dev/null)"
   set -- ${SSH_CONNECTION:-}; echo "host ${1:-}"; echo "host ${3:-}"
   for p in bwrap docker podman apptainer singularity sbatch squeue sacct scancel flock setsid timeout tar du sha256sum; do has $p && echo "has $p"; done
@@ -36,7 +37,7 @@ take)
   mkdir -p "$top" && [ -O "$top" ] && [ ! -L "$top" ] && chmod 700 "$top" || no "the folder for jobs cannot be made, or it is not this user's own"
   if [ -d "$dir/work" ]; then cat >/dev/null; else
     rm -rf "$dir/part"
-    mkdir -p "$dir/part" "$dir/out" && tar -xf - -C "$dir/part" && mkdir -p "$dir/part/$2" && mv "$dir/part" "$dir/work" || no "the code could not be put there"
+    mkdir -p "$dir/part" "$dir/out" && tar -xf - -C "$dir/part" && mkdir -p "$dir/part/$2" "$dir/part/$3" && mv "$dir/part" "$dir/work" || no "the code could not be put there"
   fi
   say ;;
 start)

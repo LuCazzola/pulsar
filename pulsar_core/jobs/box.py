@@ -5,7 +5,7 @@ import shlex
 
 from . import place as places
 
-WORK = "/work"
+WORK, HOME = "/work", ".pulsar-home"  # the job's own home lies in its folder, so that programs can write there; `far.py` makes it
 LOG_BLOCKS = 100_000  # of 512 bytes, or of 1024 in some shells: 50 to 100 MB of a log are kept, and its end
 PIDS, SHARED_MEMORY = 4096, "8g"
 GRACE = 30  # seconds between "stop" and the end by force, to write a last checkpoint
@@ -13,7 +13,7 @@ GRACE = 30  # seconds between "stop" and the end by force, to write a last check
 ETC = ("ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "ssl", "ca-certificates", "pki", "OpenCL", "vulkan")
 ETC_NETWORK = ("resolv.conf", "hosts", "nsswitch.conf")
 NVIDIA = ("/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia-uvm-tools")
-INSIDE = {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/tmp", "USER": "job", "LANG": "C.UTF-8"}
+INSIDE = {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": f"{WORK}/{HOME}", "USER": "job", "LANG": "C.UTF-8"}
 
 
 def environment(job):
@@ -41,7 +41,7 @@ def engine(job, place, folder, home, facts):
             "--pull", "never", "--log-driver", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,mode=1777", "--ipc", "private", "--shm-size", SHARED_MEMORY,
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", str(PIDS), "--user", f"{facts['uid']}:{facts['gid']}",
             "--workdir", WORK, "--entrypoint", ""]
-    line += ["--userns", "keep-id"] if place.box["kind"] == "podman" else ["--init"]
+    line += ["--init", *(["--userns", "keep-id"] if place.box["kind"] == "podman" else [])]
     line += [f"--cpus={job['cpus']:g}"] if job["cpus"] else []
     line += [f"--memory={job['memory_gb']:g}g"] if job["memory_gb"] else []
     mounts = [(f"{folder}/work", WORK, ""), (f"{folder}/out", f"{WORK}/{job['results']}", ""),
@@ -62,9 +62,10 @@ def apptainer(job, place, folder, home):
         line += ["--bind", f"{source}:{to}"]
     line += [part for key, value in environment(job).items() if key != "HOME" for part in ("--env", f"{key}={value}")]
     image = places.at_home(place.box["images"][job["image"]].partition("@")[0], home)
+    run = ["env", f"HOME={INSIDE['HOME']}", *job["run"]]  # it takes no HOME as an option
     # The person's variables, such as APPTAINER_BIND, would add folders to the box.
     return (f"env -i PATH=\"$PATH\" HOME=\"$HOME\" $(command -v apptainer || command -v singularity || echo apptainer) {shlex.join(line)} "
-            f"${{1:+--env \"CUDA_VISIBLE_DEVICES=$visible\"}} {shlex.quote(image)} {shlex.join(job['run'])}")
+            f"${{1:+--env \"CUDA_VISIBLE_DEVICES=$visible\"}} {shlex.quote(image)} {shlex.join(run)}")
 
 
 def launcher(job, place, folder, facts, seconds):

@@ -1,9 +1,11 @@
 """The word about a job on its issue: it waits for the job, and it goes back to where it was when the job ended or needs a look."""
 import datetime as dt
 
-from .. import records, states
+from .. import records, remote, states
 from ..bridge.plain import quiet
+from . import place as places
 
+FROM = ("changes-requested", "in-progress", "ready-for-agent")  # the states of a `code` agent's own work
 LINES, SIGNS = 15, 1500  # of the log, in the comment
 
 
@@ -15,9 +17,27 @@ def comment(hands, job, text):
 def wait_for(hands, job):
     """The issue is blocked by the job, so no session takes it. `pulsar unblock` leaves such an issue alone."""
     now = [label["name"] for label in hands.api(f"/issues/{job['issue']}").get("labels", [])]
-    job["was"] = next((state for state in ("changes-requested", "in-progress") if job["labels"].get(state, state) in now), "ready-for-agent")
-    comment(hands, job, f"Blocked by job {job['id']}.\n\n\"{job['name']}\" takes about {job['hours']:g} hours. The runner puts this issue back when it ends.")
+    has = [state for state in states.WORK_STATES if job["labels"].get(state, state) in now]
+    if len(has) != 1 or has[0] not in FROM:
+        raise remote.No(f"#{job['issue']} has the work state `{', '.join(has) or 'none'}`: a job starts from an issue in {', '.join(FROM)}")
+    job["was"] = has[0]
+    comment(hands, job, f"Blocked by job {job['id']}.\n\nThe runner puts this issue back when it ends.")
     states.move_issue(hands, job["labels"], job["issue"], "blocked")
+
+
+def open_to_all(hands, job):
+    """Whether everybody reads the issue, and the person did not say that logs may stand there."""
+    try:
+        return hands.api("").get("private") is not True and not places.read(job["place"]).public_log
+    except (places.Bad, OSError):
+        return True
+
+
+def short(job):
+    """For everybody's eyes: nothing here is from the agent, the log or the place."""
+    state = job["state"] if job["ended"] else "running, and may be stuck. Stop it or leave it"
+    return (f"- **Job:** {job['id']}\n- **State:** {state}\n- **Time:** {job['ran']:.1f} of {job['hours']:g} hours\n\n"
+            f"`pulsar job show {job['id']}` says more, on the computer that started it.")
 
 
 def told(job):
@@ -39,4 +59,4 @@ def tell(hands, job):
     now = [label["name"] for label in hands.api(f"/issues/{job['issue']}").get("labels", [])]
     if job["was"] and job["labels"].get("blocked", "blocked") in now:
         states.move_issue(hands, job["labels"], job["issue"], job["was"])
-    comment(hands, job, told(job))
+    comment(hands, job, short(job) if open_to_all(hands, job) else told(job))

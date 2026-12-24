@@ -9,7 +9,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - Long jobs. An agent can start a long command, such as a training run, and end its session. It runs on this computer, on another computer over SSH, or on a Slurm cluster. The runner watches it without tokens, brings the results back, and puts the issue back into the queue. `docs/jobs.md` is the chapter for you.
 - `pulsar place add` connects a place, in your terminal. Nothing changes before you do that. Only your own files name a place, its images, its data and its limits. No repository can.
 - Each job runs in a closed box: `bwrap`, Docker, Podman or Apptainer. It has no network, no home folder and no login. A place takes no job before a test showed what its box holds back. `docs/safety.md` says what a box does not hold.
-- Agents, issues and the page read a nickname. The names of the computer, the user, the account and the folders are taken out of each text.
+- The issue of a public repository gets the state, the time and the job's id only. Agents, issues and the page read a nickname. The names of the computer, the user, the account and the folders are taken out of each text.
 - `state.json` has `jobs` and `places`. The page does not show them yet.
 
 **Not tried for real:** SSH and Slurm ran against stand-ins. Podman and Apptainer were never run.
