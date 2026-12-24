@@ -2,11 +2,12 @@
 import {h} from './dom.js';
 import {chart} from './chart.js';
 import * as jobs from './jobs.js';
+import * as lines from './lines.js';
 import {acts, back, bar, dim, empty, field, head, link, live, number, on, out, press, select, talked, written} from './parts.js';
 import {there} from './vault.js';
-import {endless, icon, map, mark, moon, star, thinking, trace} from './sky.js';
+import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, same, schedule, second, short, SOON, timer, word} from './logic.js';
+import {ago, ahead, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, same, schedule, second, short, SOON, timer, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -136,6 +137,7 @@ export function stars(app, view, act) {
   if (able.length && (what === 'edit' || what === 'new')) return editing(app, view, act, what);
   if (!view.constellations.length && !able.length) return empty('No constellations yet.', 'Set one up on your computer. It shows here.');
   return [able.length > 0 && h('div', {class: 'hd', key: 'hd'}, head('Constellations'), press(app.ui.draft.length ? 'Edit: not saved yet' : 'Edit', () => act.go('stars/edit'))),
+    lines.stray(view),
     !view.constellations.length && dim('No constellations yet. Tap “Edit” to make one.'),
     view.computers.map(m => [view.computers.length > 1 && computer(view, act, m), view.constellations.map((c, i) => c.at === m.at && constellation(app, view, act, c, i))])];
 }
@@ -167,16 +169,17 @@ function times(c) {
 }
 
 // A new constellation, or one with other agents or another time: agents that the project has, in the order of the taps.
-const CAN = {code: 'Writes code', review: 'Reviews', plan: 'Plans'};
+const CAN = {code: 'Writes code', review: 'Reviews', plan: 'Plans', research: 'Researches', challenge: 'Tests answers'};
 function making(app, view, act, able) {
   const m = app.ui.made ??= {at: able[0].at, name: '', agents: [], days: 'hand', time: '22:00'}, {crew, removed} = able.find(x => x.at === m.at) ?? able[0];
   const of = id => crew.find(a => a.id === id), picked = m.agents.map(of).filter(Boolean), id = named(m.name), set = more => { Object.assign(m, more); act.redo(); };
   const tap = a => set({agents: m.agents.includes(a) ? m.agents.filter(x => x !== a) : [...m.agents, a]});
   const old = view.constellations.find(c => c.key === m.of), when = [['hand', 'By hand only'], ...(m.days === 'own' ? [['own', 'At its own times']] : []), ...DAYS];
-  const taken = !old && (view.constellations.some(c => c.at === m.at && c.id === id) || of(id)), gone = !old && removed.includes(id), k = picked.findIndex((a, i) => a.can === 'code' && picked[i + 1]?.can === 'review');
+  const taken = !old && (view.constellations.some(c => c.at === m.at && c.id === id) || of(id)), gone = !old && removed.includes(id), k = picked.findIndex((a, i) => ({code: 'review', research: 'challenge'})[a.can] === (picked[i + 1]?.can ?? ''));
   return [h('article', {class: 'map make', key: 'make'},
     h('header', null, back('stars/edit', 'Edit constellations'), h('div', null, head(id ? proper(id) : 'A new constellation'), h('small', null, 'Tap the agents in the order in which they work.'))),
-    picked.length > 0 && map({id: id || 'new', agents: picked, loop: k < 0 ? [] : [picked[k].id, picked[k + 1].id], on: true, by_hand: false, running: null}, 0, app.width, a => word(CAN, a.can) ?? '', null, tap),
+    picked.length > 0 && lines.chart({id: id || 'new', agents: picked, loop: k < 0 ? [] : [picked[k].id, picked[k + 1].id], on: true, by_hand: false, running: null, ...(old ? relined(old, m.agents) : {first: [], lines: []})}, 0, app.width,
+      a => word(CAN, a.can) ?? '', null, id => { if (of(id)) tap(id); }, l => ({words: l.mark ? `Label ${l.mark}` : 'All other tasks'})),
     h('div', {class: 'low'},
       h('div', {class: 'pick'}, crew.map(a => { const n = m.agents.indexOf(a.id) + 1; return h('button', {type: 'button', key: a.id, 'aria-pressed': String(n > 0), onclick: () => tap(a.id)}, h('span', null, h('strong', null, cap(a.id)), h('i', null, n ? `Number ${n}` : CAN[a.can])), a.does && h('em', null, a.does)); })),
       picked.some(a => a.can === 'code') && !picked.some(a => a.can === 'review') && dim('Nobody reviews here. Its changes wait until a constellation with a reviewer runs.'),
@@ -203,7 +206,7 @@ const during = r => !r.restless_until ? 'You can start it when this run has ende
 
 function constellation(app, view, act, c, ci) {
   const {agents, paused} = view.computers.find(m => m.at === c.at);
-  const {ui} = app, name = proper(c.id), r = c.running, when = schedule(c.schedule), agent = ui.agent?.[0] === c.key && c.agents.find(a => a.id === ui.agent[1]);
+  const {ui} = app, name = proper(c.id), r = c.running, when = schedule(c.schedule), chosen = ui.agent?.[0] === c.key ? ui.agent[1] : null, agent = c.agents.find(a => a.id === chosen), line = lines.chosenLine(c, chosen);
   const kit = a => agents.find(x => x.id === a.harness);
   const model = a => (kit(a)?.models.find(m => m.id === a.model)?.name ?? a.model).split(',')[0];
   const time = times(c);
@@ -213,10 +216,11 @@ function constellation(app, view, act, c, ci) {
   return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
-    map(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), agent?.id, id => { ui.agent = agent?.id === id ? null : [c.key, id]; act.redo(); }),
-    h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/\.$/, '') : 'is at work', '. ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it')),
+    lines.chart(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), chosen, id => { ui.agent = chosen === id ? null : [c.key, id]; act.redo(); }, lines.load(view, c)),
+    h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/[^.!?]$/, '$&.') : 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it')),
     (soon || !rest) && h('p', {class: 'when'}, say, r?.stops && r.stops !== 'now' && r.undo && press('Undo', () => act.goOn(c), 'txt', {'aria-label': `Undo the stop of ${name}`})),
-    agent && panel(agents, act, c, agent, kit(agent)),
+    c.lines.length > 0 && lines.rule(c),
+    agent && panel(agents, act, c, agent, kit(agent)), line && lines.tasks(view, act, c, line),
     acts(r ? !['session', 'now'].includes(r.stops) && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}))),
     // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
     h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: r ? !(r.restless_until && r.undo && r.stops !== 'now') : !!c.soon || paused,
@@ -310,7 +314,6 @@ function milestone(view, act, m) {
     dim(m.done < m.total ? 'When you close it, its open tasks go to the general list.' : 'It stays open until you close it, because work can come back.'));
 }
 
-const WORDS = {'ready-for-agent': 'Waits for an agent', 'in-progress': 'An agent works on it', 'in-review': 'In review', 'changes-requested': 'Goes back for changes', 'ready-for-human': 'Waits for you', blocked: 'Blocked by another task'};
 const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null, h('b', null, title), small && h('small', null, small)), h('span', {class: cls}, side));
 const fold = (name, items, none) => h('details', {key: name}, h('summary', null, name), items.length ? items : dim(none));
 
@@ -318,7 +321,7 @@ const fold = (name, items, none) => h('details', {key: name}, h('summary', null,
 const DID = {pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
@@ -326,7 +329,7 @@ const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.wh
 function lists(app, view) {
   const cost = r => r.cost ? `$${r.cost.toFixed(2)}` : '';
   return h('div', {class: 'rest', key: 'rest'},
-    fold('Tasks in progress', view.tasks.map(t => line(t.title, (word(WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : ''), number(t), 'tag')), 'No task is in progress.'),
+    fold('Tasks in progress', view.tasks.map(t => line(t.title, (word(lines.WORDS, t.state) ?? cap(t.state).replaceAll('-', ' ')) + (t.by && t.by !== view.computers[0].name || view.computers.length > 1 && t.by ? `: ${t.by}` : ''), number(t), 'tag')), 'No task is in progress.'),
     fold('Merged', view.merged.map(t => line(t.title, moment(t.when), number(t), 'tag')), 'Nothing merged yet.'),
     fold('Last requests', [...last(app, view), view.results.some(r => r.when && !mine(app, r)) && dim('Your other devices are “not this device” too. You sent none of these? Delete the token on GitHub.')].filter(Boolean), 'No request yet.'),
     fold('Runs', [...view.runs.map(r => [

@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts} from './github.js';
-import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
+import {ahead, cap, cut, date, HOLD, IDLE, join, MERGE, moment, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';
@@ -313,6 +313,7 @@ const act = app.act = {
     draw('h2');
   },
   set: (c, a, key, value, label) => ask('set', {constellation: c.id, agent: a ? a.id : null, key, value}, label, {at: c.at}),
+  moveTask: (c, t, line) => ask('task-line', {number: t.number, mark: line.mark}, `#${t.number} goes to ${cap(line.id)}`, {at: c.at}),
   once: c => ask('run-once', {constellation: c.id}, `${proper(c.id)} starts once`, {at: c.at}),
   restless(c) { const until = new Date(app.ui.until).toISOString(); app.ui.rest = null; ask('restless', {constellation: c.id, until, prefer: Number(app.ui.prefer) || app.ui.prefer || null}, `${proper(c.id)} is restless until ${moment(until)}`, {at: c.at}); },
   // The constellations are edited as a draft: nothing goes out before "Save". Each entry is a request that waits.

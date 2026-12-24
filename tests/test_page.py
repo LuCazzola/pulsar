@@ -15,6 +15,7 @@ import away  # noqa: F401  (first: it moves the tests away from this computer)
 
 import browser  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from pulsar_core import lines  # noqa: E402
 from pulsar_core.bridge import signin  # noqa: E402
 
 WEB = pathlib.Path(__file__).resolve().parents[1] / "web"
@@ -147,7 +148,7 @@ class GitHub:
 
 # The requests of the contract: the keys of each, and nothing else.
 KEYS = {"pause": "", "resume": "", "answer": "ask value head", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
-        "stop": "constellation", "stop-round": "constellation", "stop-undo": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at", "job-stop": "job", "job-ask": "job text"}
+        "stop": "constellation", "stop-round": "constellation", "stop-undo": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "task-line": "number mark", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at", "job-stop": "job", "job-ask": "job text"}
 
 
 @functools.cache
@@ -1493,6 +1494,60 @@ class Steering(Case):
         page.wait("location.hash === '#stars' && document.activeElement.textContent === 'Nightly'")
 
 
+class Lines(Case):
+    """A constellation where one agent chooses, and one line runs."""
+
+    def team(self, agent=None, tasks=(), **more):
+        stars = [{**state()["constellations"][0]["agents"][0], "id": name} for name in ("planner", "builder", "reviewer", "scientist", "reviewer-2")]
+        running = agent and {"agent": agent, "since": stamp(3), "does": "Works on #4.", "url": "", "restless_until": None, "stops": ""}
+        team = {**state()["constellations"][0], "loop": [], "agents": stars, "running": running, "first": ["planner"], "lines": [
+            {"id": "build", "mark": "", "agents": ["builder", "reviewer"]}, {"id": "research", "mark": "explore", "agents": ["scientist", "reviewer-2"]}], **more}
+        return state(constellations=[team], tasks=[{"number": n, "title": f"Task {n}", "state": kind, "url": f"https://github.com/me/app/issues/{n}", "by": "", "mark": mark} for n, kind, mark in tasks])
+
+    WAITING = ((4, "in-progress", ""), (5, "ready-for-agent", ""), (6, "changes-requested", ""), (7, "blocked", ""), (8, "ready-for-agent", "explore"))
+    # Of each line: its words, and whether its way is bright. Then the number of lights that move.
+    LOOK = """[...document.querySelectorAll('.map g[aria-label^=Line]')].map(g => [g.getAttribute('aria-label'), !g.parentNode.querySelector('path').getAttribute('stroke-dasharray')])
+        .concat([getComputedStyle(document.querySelector('.map .comet') ?? document.body).animationName])"""
+
+    def test_the_line_at_work_is_bright_and_the_other_is_dim(self):
+        for agent, tasks, build, research, light in (
+                ("planner", self.WAITING, ["2 tasks", True], ["1 task", True], "none"), ("builder", self.WAITING, ["At work, 2 wait", True], ["1 task", False], "comet"),
+                ("reviewer-2", self.WAITING[4:], ["Nothing to do", False], ["At work, 1 waits", True], "comet"), (None, self.WAITING[:4], ["2 tasks", True], ["Nothing to do", False], "none")):
+            with self.subTest(agent):
+                page, _ = self.signed(GitHub(me__app=self.team(agent, tasks)))
+                self.tab(page, "stars")
+                page.says("The planner chooses. Only the line with a task runs.")
+                self.assertEqual(page.js(self.LOOK), [[f"Line Build: {build[0]}", build[1]], [f"Line Research: {research[0]}", research[1]], light])
+        page, _ = self.signed(GitHub(me__app=self.team("builder")), still=True)
+        self.tab(page, "stars")
+        self.assertEqual(page.js("getComputedStyle(document.querySelector('.comet')).display"), "none", "with reduced motion no light stands on the way")
+
+    def test_a_task_goes_to_the_other_line(self):
+        page, github = self.signed(GitHub(me__app=self.team("builder", self.WAITING)))
+        self.tab(page, "stars")
+        page.js("document.querySelector('.map g[aria-label^=Line]').dispatchEvent(new MouseEvent('click', {bubbles: true}))")
+        page.says("Tasks without the label “explore”")
+        moves = "[...document.querySelectorAll('.task button')].map(b => b.getAttribute('aria-label'))"
+        self.assertEqual(page.js(moves), [f"Move #{n} to Research" for n in (5, 6, 7)], "the one that an agent works on stays")
+        page.press("Move #5 to Research")
+        page.wait(f"{moves}.length === 2")
+        self.assertEqual(page.js(self.LOOK)[1][0], "Line Research: 2 tasks")
+        self.assertEqual(self.sent(page, github), {"do": "task-line", "number": 5, "mark": "explore"})
+
+    def test_tasks_that_no_line_takes_are_told(self):
+        page, _ = self.signed(GitHub(me__app=self.team(None, self.WAITING, on=False)))
+        self.tab(page, "stars")
+        page.says("1 task with the label “explore” waits. No constellation that is on takes it.")
+
+    def test_other_agents_keep_the_lines(self):
+        """The page shows at once what `lines.reorder` of the runner makes of the same order."""
+        page, github = self.signed(GitHub(me__app={**self.team(), "crew": Making.CREW}))
+        order = ["planner", "scribe", "reviewer", "builder", "scientist", "tester"]
+        shown = page.js(f"import('/js/logic.js').then(l => {{ const c = l.relined({json.dumps(github.states['me/app']['constellations'][0])}, {json.dumps(order)}); return [c.first, ...c.lines.map(x => x.agents)]; }})")
+        first, branches = lines.reorder(["planner"], [{"agents": ["builder", "reviewer"]}, {"agents": ["scientist", "reviewer-2"]}], order)
+        self.assertEqual(shown, [first, *(line["agents"] for line in branches)])
+
+
 class Making(Case):
     CREW = [{"id": "builder", "can": "code", "does": "Build."}, {"id": "reviewer", "can": "review", "does": "Decide."}, {"id": "planner", "can": "plan", "does": "Plan."}]
 
@@ -1915,7 +1970,8 @@ class Looks(Case):
     SCREENS = {
         "sign": ("/", None, ""), "now": ("/?demo#now", None, ""), "stars": ("/?demo#stars", None, ""), "work": ("/?demo#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "agent": ("/?demo#stars", None, "document.querySelectorAll('.map g[role]')[1].dispatchEvent(new MouseEvent('click', {bubbles: true}))"),
-        "restless": ("/?demo=quiet#stars", "Nightly-Dev restless", ""), "edit": ("/?demo#stars", "Edit", ""), "several-edit": ("/?demo=several#stars/edit", None, ""), "long-edit": ("/?demo=long#stars/edit", None, ""), "change": ("/?demo#stars/edit", "Change Weekly-Upkeep", ""), "remove": ("/?demo#stars/edit", "Remove Weekly-Upkeep", ""), "make": ("/?demo#stars/new", None, "setTimeout(() => [...document.querySelectorAll('.make .pick button')].slice(0, 3).forEach(b => b.click()))"), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
+        "line": ("/?demo#stars", None, "document.querySelector('.map g[aria-label^=Line]').dispatchEvent(new MouseEvent('click', {bubbles: true}))"), "change-lines": ("/?demo#stars/edit", "Change Dream-Team", ""),
+        "restless": ("/?demo=quiet#stars", "Dream-Team restless", ""), "edit": ("/?demo#stars", "Edit", ""), "several-edit": ("/?demo=several#stars/edit", None, ""), "long-edit": ("/?demo=long#stars/edit", None, ""), "change": ("/?demo#stars/edit", "Change Code-Gardeners", ""), "remove": ("/?demo#stars/edit", "Remove Code-Gardeners", ""), "make": ("/?demo#stars/new", None, "setTimeout(() => [...document.querySelectorAll('.make .pick button')].slice(0, 3).forEach(b => b.click()))"), "milestone": ("/?demo#work/2", None, ""), "order": ("/?demo#work", "Change order", ""), "wish": ("/?demo#work/new", None, ""),
         "yes": ("/?demo#now", "Question 2 of 4", ""), "choice": ("/?demo#now", "Question 3 of 4", ""), "text": ("/?demo#now", "Question 4 of 4", ""), "chosen": ("/?demo#now", "Question 2 of 4", "setTimeout(() => [...document.querySelectorAll('.pick button')][0].click())"), "merging": ("/?demo#now", "OK", ""), "held": ("/?demo#now", "Pause", ""),
         "report-closed": ("/?demo#report", None, ""), "report": ("/?demo#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"), "report-lost": ("/?demo=lost#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"),
         "report-ask": ("/?demo#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true); document.querySelectorAll('.res')[1].querySelector('button').click()"), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"),
@@ -2002,7 +2058,7 @@ class Looks(Case):
             page.key("Tab", 9)
             seen.append(page.js("(document.activeElement.getAttribute('aria-label') || (document.activeElement.querySelector('strong') ?? document.activeElement).textContent).trim()"))
             self.assertTrue(page.js("(s => s.outlineStyle !== 'none' || !!document.activeElement.closest('g'))(getComputedStyle(document.activeElement))"), seen[-1])
-        for name in ("Pause", "Nightly-Dev, at work", "Now", "Work", "OK", "Not now", "Question 1 of 4"):
+        for name in ("Pause", "Dream-Team, at work", "Now", "Work", "OK", "Not now", "Question 1 of 4"):
             self.assertIn(name, seen)
         page.press("Question 2 of 4")
         page.says("May the app")

@@ -162,6 +162,10 @@ body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
 .pan select,.pan input{width:100%}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
 .pulse{transform-box:fill-box;transform-origin:center;animation:pulse 1.8s ease-out infinite}
+.task button{flex:none;padding-inline:12px}.stars>.run{margin-bottom:16px}
+/* The light goes from the one that chooses into the line that has the task. */
+.comet{fill:none;stroke:#fff3dc;stroke-width:6;stroke-linecap:round;stroke-dasharray:.01 200;animation:comet 3.2s ease-in-out infinite}
+@keyframes comet{0%{stroke-dashoffset:0;opacity:0}12%{opacity:1}80%{opacity:1}95%,to{stroke-dashoffset:-100;opacity:0}}
 @keyframes pulse{from{transform:scale(1);opacity:.7}to{transform:scale(2.3);opacity:0}}
 .think{width:120px;height:80px}
 
@@ -246,4 +250,4 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 #toast div{background:#f4f6ff;color:#11163a;border-radius:14px;padding:8px 8px 8px 16px;min-height:60px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 30px #0006}
 #toast span{flex:1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #toast button{background:transparent;color:var(--blue);border:0;flex:none}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.pulse{opacity:.3}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.pulse{opacity:.3}.comet{display:none}}

@@ -2,10 +2,10 @@
 import {h} from './dom.js';
 import {cap, cut, place, schedule, proper} from './logic.js';
 
-const BLUE = '#5eb0ff', AMBER = '#ffb84d', WHITE = '#f4f6ff', PALE = '#cdd4f3', GREY = '#8d97cc';
-const path = p => 'M' + p.map(q => q.join(' ')).join('L');
-const key = go => e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
-const text = (x, y, size, fill, s, bold) => h('text', {x, y, 'text-anchor': 'middle', fill, 'font-size': size, 'font-weight': bold && 600}, s);
+export const BLUE = '#5eb0ff', AMBER = '#ffb84d', WHITE = '#f4f6ff', PALE = '#cdd4f3', GREY = '#8d97cc';
+export const path = p => 'M' + p.map(q => q.join(' ')).join('L');
+export const key = go => e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+export const text = (x, y, size, fill, s, bold, anchor = 'middle') => h('text', {x, y, 'text-anchor': anchor, fill, 'font-size': size, 'font-weight': bold && 600}, s);
 
 export const mark = () => h('svg', {viewBox: '0 0 120 120', 'aria-hidden': 'true'},
   h('defs', null, [['u', 92, 12, BLUE], ['v', 28, 108, AMBER]].map(([id, x2, y2, c]) =>
@@ -39,7 +39,12 @@ export const endless = () => h('svg', {class: 'endless', viewBox: '0 0 28 16', '
 // The columns hold two, one, two, one constellations, and so on to the right. The first one stands in the middle of the first three columns.
 const PLACES = [[1, 84, 1.25], [0, 44, .9], [2, 44, .9], [0, 152, .9], [2, 152, .9]];
 const spot = i => PLACES[i] ?? [3 + 2 * Math.floor((i - 5) / 3) + ((i - 5) % 3 ? 1 : 0), ...[[84, 1.25], [44, .9], [152, .9]][(i - 5) % 3]];
-function shape(n, i) {
+function shape(n, i, c) {
+  // The fork on the left, and the agents of each line in a row of its own.
+  if (c.lines.length) return c.agents.map(a => {
+    const row = c.lines.findIndex(l => l.agents.includes(a.id)), l = c.lines[row], k = c.first.indexOf(a.id);
+    return k >= 0 || !l ? [-36 + 14 * k, c.lines.length > 1 ? -7 : 0] : [38 - 44 * (l.agents.length - 1 - l.agents.indexOf(a.id)) / Math.max(1, l.agents.length - 1), c.lines.length > 1 ? -23 + 32 * row / (c.lines.length - 1) : 8];
+  });
   if (n <= 1) return [[0, 0]];
   if (n === 2) return i % 2 ? [[-22, 6], [22, -8]] : [[-22, -8], [22, 8]];
   if (n === 3) return [[-34, 8], [0, -16], [34, 10]];
@@ -55,10 +60,10 @@ export function trace(list, W, go) {
     Array.from({length: Math.round(H * wide / W / 6.6)}, (_, i) => h('circle', {cx: (i * 73.7 + 19) % wide, cy: (i * 47.3 + 11) % (H - 4), r: i % 4 ? .8 : 1.4, fill: WHITE, opacity: .35})),
     list.map((c, i) => {
       const [col, cy, k] = spot(i), cx = left + step * col, live = !!c.running, lit = live || (c.on && !c.by_hand), hue = live ? AMBER : lit ? BLUE : GREY;
-      const at = shape(c.agents.length, i).map(([x, y]) => [cx + x * k, cy + y * k]), when = schedule(c.schedule);
+      const at = shape(c.agents.length, i, c).map(([x, y]) => [cx + x * k, cy + y * k]), when = schedule(c.schedule);
       const word = live ? 'at work' : c.by_hand ? 'by hand' : !c.on ? 'off' : when ? when.time + place(c.timezone) : 'on';
       return h('g', {key: c.key, tabindex: 0, role: 'link', 'aria-label': `${proper(c.id)}, ${word}`, onclick: () => go(c.key), onkeydown: key(() => go(c.key))},
-        h('path', {d: path(at), fill: 'none', stroke: hue, 'stroke-width': 2, 'stroke-dasharray': lit ? null : '2 5', opacity: lit ? null : .7}),
+        h('path', {d: c.lines.length ? c.lines.map(l => path([...c.first, ...l.agents].map(id => at[c.agents.findIndex(a => a.id === id)]).filter(Boolean))).join('') : path(at), fill: 'none', stroke: hue, 'stroke-width': 2, 'stroke-dasharray': lit ? null : '2 5', opacity: lit ? null : .7}),
         at.map(([x, y]) => [live && h('circle', {class: 'pulse', cx: x, cy: y, r: 9, fill: hue}), live && h('circle', {cx: x, cy: y, r: 15, fill: hue, 'fill-opacity': .25}), h('circle', {cx: x, cy: y, r: live ? 7 : 5, fill: hue})]),
         text(cx, cy + 36 * k, live ? 16 : 14, WHITE, cut(proper(c.id), i ? 15 : 18), 1), text(cx, cy + 36 * k + 17, 13, live ? hue : PALE, cut(word, 18)),
         h('rect', {class: 'box', x: cx - 52, y: cy - 30, width: 104, height: 92, rx: 12, fill: 'transparent'}));
@@ -67,6 +72,19 @@ export function trace(list, W, go) {
 
 // One constellation: its agents in their order, three in a row, and the loop between those that work in rounds.
 const YS = [74, 44, 70, 40], DUST = [[14, 16], [92, 14], [204, 22], [300, 30], [22, 112], [132, 116], [246, 104], [308, 96]];
+export const dust = (W, H) => Array.from({length: Math.ceil(H / 118)}, (_, r) => DUST.filter(d => d[1] + r * 118 < H).map(([x, y], i) => h('circle', {cx: x / 320 * W, cy: y + r * 118, r: i % 3 ? 1 : 1.6, fill: WHITE, opacity: .4})));
+// One agent. `side`: where its name stands. The one that chooses a line, the `fork`, has a star of its own shape.
+const GLINT = 'M0-17Q2.6-2.6 17 0 2.6 2.6 0 17-2.6 2.6-17 0-2.6-2.6 0-17z';
+export function agent(c, a, [x, y], {lit, label, chosen, pick, side = 'below', room = 13, fork}) {
+  const live = c.running?.agent === a.id, on = chosen === a.id, what = label(a), go = () => pick(a.id), fill = live ? AMBER : lit ? WHITE : GREY, r = (live ? 17 : 13) + (fork ? 7 : 0);
+  const pale = c.running || c.on || c.by_hand ? PALE : '#eef0fb', [tx, ty, anchor] = {below: [x, y + 31, 'middle'], above: [x, y - r - 21, 'middle'], right: [x + 26, y - 2, 'start']}[side];
+  return h('g', {key: a.id, tabindex: 0, role: 'button', 'aria-expanded': String(on), 'aria-label': `${cap(a.id)}: ${what}${live ? ', at work' : ''}`, onclick: go, onkeydown: key(go)},
+    live && h('circle', {class: 'pulse', cx: x, cy: y, r: 13, fill: AMBER}),
+    h('circle', {class: 'halo', cx: x, cy: y, r, fill: live ? AMBER : BLUE, 'fill-opacity': live ? .35 : lit ? .22 : .08, stroke: on ? WHITE : null, 'stroke-width': on ? 1.5 : null}),
+    fork ? h('path', {d: GLINT, transform: `translate(${x} ${y})`, fill}) : h('circle', {cx: x, cy: y, r: 6, fill}),
+    text(tx, ty, 14, WHITE, cut(cap(a.id), room), 1, anchor), text(tx, ty + 16, 13, pale, cut(what, room + 3), 0, anchor),
+    h('rect', side === 'right' ? {x: x - 22, y: y - 26, width: 138, height: 52, fill: 'transparent'} : {x: x - 46, y: side === 'above' ? ty - 14 : y - 22, width: 92, height: 74, fill: 'transparent'}));
+}
 export function map(c, ci, width, label, chosen, pick) {
   const n = c.agents.length, rows = Math.max(1, Math.ceil(n / 3)), W = Math.min(900, Math.max(320, width - 24)), mid = W / 2;
   const at = c.agents.map((_, i) => {
@@ -76,16 +94,8 @@ export function map(c, ci, width, label, chosen, pick) {
   const lit = !!c.running || (c.on && !c.by_hand), ends = c.loop.map(id => c.agents.findIndex(a => a.id === id)).filter(i => i >= 0);
   const [p, q] = [at[Math.min(...ends)], at[Math.max(...ends)]];
   return h('svg', {viewBox: `-12 -4 ${W + 24} ${18 + 118 * rows}`, role: 'group', 'aria-label': `Agents of ${proper(c.id)}`},
-    Array.from({length: rows}, (_, r) => DUST.map(([x, y], i) => h('circle', {cx: x / 320 * W, cy: y + r * 118, r: i % 3 ? 1 : 1.6, fill: WHITE, opacity: .4}))),
+    dust(W, 118 * rows),
     at.length > 1 && h('path', {d: path(at), fill: 'none', stroke: BLUE, 'stroke-width': 1.5, 'stroke-dasharray': lit ? null : '2 6'}),
     ends.length > 1 && h('path', {d: `M${q[0]} ${q[1] - 12}C${q[0] - 20} ${q[1] - 52} ${p[0] + 20} ${p[1] - 52} ${p[0]} ${p[1] - 14}`, fill: 'none', stroke: AMBER, 'stroke-width': 1.5, 'stroke-dasharray': '4 4'}),
-    c.agents.map((a, i) => {
-      const [x, y] = at[i], live = c.running?.agent === a.id, on = chosen === a.id, what = label(a), go = () => pick(a.id);
-      return h('g', {key: a.id, tabindex: 0, role: 'button', 'aria-expanded': String(on), 'aria-label': `${cap(a.id)}: ${what}${live ? ', at work' : ''}`, onclick: go, onkeydown: key(go)},
-        live && h('circle', {class: 'pulse', cx: x, cy: y, r: 13, fill: AMBER}),
-        h('circle', {class: 'halo', cx: x, cy: y, r: live ? 17 : 13, fill: live ? AMBER : BLUE, 'fill-opacity': live ? .35 : lit ? .22 : .08, stroke: on ? WHITE : null, 'stroke-width': on ? 1.5 : null}),
-        h('circle', {cx: x, cy: y, r: 6, fill: live ? AMBER : lit ? WHITE : GREY}),
-        text(x, y + 31, 14, WHITE, cut(cap(a.id), 13), 1), text(x, y + 47, 13, lit || c.by_hand ? PALE : '#eef0fb', cut(what, 16)),
-        h('rect', {x: x - 46, y: y - 22, width: 92, height: 74, fill: 'transparent'}));
-    }));
+    c.agents.map((a, i) => agent(c, a, at[i], {lit, label, chosen, pick})));
 }

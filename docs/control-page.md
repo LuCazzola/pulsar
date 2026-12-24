@@ -92,6 +92,9 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You answer a question | A tap selects, and "Confirm" sends at once. The answer names the question as you saw it. When that changed since, the computer refuses it, and you read it again. |
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
 | You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
+| A constellation has lines | Its map shows the agent that chooses, and one way for each line with the tasks that wait there. The line at work is bright. A line without a task runs no session, and says "Nothing to do". |
+| You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
+| A task has a label that nobody takes | The page says how many wait. They stay in the queue until a constellation with that line is on. |
 | You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
 | You tap "Stop after this session" | The run ends when the present session is done. |
 | An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |

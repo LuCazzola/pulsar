@@ -1,5 +1,7 @@
 // The example: an invented project, with a computer that answers. It speaks with nobody.
 // `?demo=` can also be: several (two computers), quiet, new, trouble (with the jobs), paused, old, silent, failing, two, long, lost (the pictures do not load).
+import {relined} from './logic.js';
+
 const ago = min => new Date(Date.now() - min * 6e4).toISOString();
 const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const at = 'https://github.com/example/tidepool/';
@@ -34,24 +36,27 @@ function project() {
       {id: 'issue-21', kind: 'text', title: 'What did your friends say about the colours?', options: [], best: null, url: at + 'issues/21', asked: ago(300), head: '', media: null,
         context: ['The agent made the water darker, so that the curve is easy to read in the sun. You wanted to show it to three friends.', 'Their words decide if the dark water stays. Until then, the change is not in the app.']}],
     constellations: [
-      c('nightly-dev', 'Turns milestones into merged changes.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'})],
-        {loop: ['builder', 'reviewer'], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
-      c('midday-triage', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
-      c('weekly-upkeep', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
-      c('hotfix', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],
+      c('dream-team', 'Builds what is clear, and answers what is open.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'}), agent('scientist', {max_minutes: 120, max_tasks: 1}), agent('reviewer-2', {harness: 'ember', model: 'e2', effort: 'deep'})],
+        {first: ['planner'], lines: [{id: 'build', mark: '', agents: ['builder', 'reviewer']}, {id: 'research', mark: 'explore', agents: ['scientist', 'reviewer-2']}], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
+      c('task-radar', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
+      c('code-gardeners', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
+      c('bug-squad', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],
     crew: [{id: 'planner', can: 'plan', does: 'Turn milestones into tasks.'}, {id: 'builder', can: 'code', does: 'Implement one issue per pull request.'}, {id: 'reviewer', can: 'review', does: 'Decide whether a pull request merges.'},
+      {id: 'scientist', can: 'research', does: 'Answer one open question with experiments.'}, {id: 'reviewer-2', can: 'challenge', does: 'Try to break the result of the scientist.'},
       {id: 'gardener', can: 'code', does: 'Keep the repository healthy.'}], removed: [],
     milestones: [
       {number: 2, short: 'Tides without a connection', title: '', plain: 'The tables of the week are on the phone, also at sea.', done_when: ['The app opens in flight mode.', 'The tables renew when the phone is online.', 'Old tables say how old they are.'], done: 22, total: 26, due: day(14), url: at + 'milestone/2'},
       {number: 3, short: 'A map of the coast', title: '', plain: 'You tap a harbour, and you see its tide.', done_when: ['Forty harbours are on the map.', 'A tap shows the curve of today.'], done: 5, total: 12, due: day(40), url: at + 'milestone/3'},
       {number: 4, short: 'Warn me', title: '', plain: 'The phone tells you before the water is high.', done_when: ['You choose the height.', 'The warning comes one hour before.'], done: 0, total: 0, due: day(75), url: at + 'milestone/4'}],
-    tasks: [{number: 27, title: 'Draw the tide curve on the map', state: 'in-progress', url: at + 'issues/27'}, {number: 29, title: 'Names of the harbours', state: 'blocked', url: at + 'issues/29'}],
+    tasks: [{number: 27, title: 'Draw the tide curve on the map', state: 'in-progress', url: at + 'issues/27'}, {number: 29, title: 'Names of the harbours', state: 'blocked', url: at + 'issues/29'},
+      {number: 32, title: 'Show the wind beside the tide', state: 'ready-for-agent', url: at + 'issues/32'}, {number: 34, title: 'A darker map at night', state: 'ready-for-agent', url: at + 'issues/34'},
+      {number: 33, title: 'Does the wind make the forecast better?', state: 'ready-for-agent', url: at + 'issues/33', mark: 'explore'}],
     merged: [{number: 30, title: 'The table opens with today', when: ago(70), url: at + 'pull/30'}, {number: 28, title: 'Heights in feet, too', when: ago(130), url: at + 'pull/28'}],
-    runs: [{constellation: 'nightly-dev', started: ago(200), ended: null, outcome: 'running', line: 'Two changes merged, one task in progress.', cost_usd: 12.4, sessions: [
+    runs: [{constellation: 'dream-team', started: ago(200), ended: null, outcome: 'running', line: 'Two changes merged, one task in progress.', cost_usd: 12.4, sessions: [
       {agent: 'planner', line: 'Queued five tasks. One question for you.', cost_usd: 2.1}, {agent: 'builder', line: 'Opened two pull requests.', cost_usd: 7.9}, {agent: 'reviewer', line: 'Approved both.', cost_usd: 2.4}]},
-      {constellation: 'nightly-dev', started: ago(1500), ended: ago(1490), outcome: 'blocked', line: 'The login had ended.', cost_usd: 0, sessions: []}],
+      {constellation: 'dream-team', started: ago(1500), ended: ago(1490), outcome: 'blocked', line: 'The login had ended.', cost_usd: 0, sessions: []}],
     report: [
-      {constellation: 'nightly-dev', line: 'Three changes merged. One task waits for you.', items: [
+      {constellation: 'dream-team', line: 'Three changes merged. One task waits for you.', items: [
         item('r1', 'The first screen shows the tide now', 'A curve took the place of the long table.', 'merged', 30, {kind: 'compare', alt: 'The first screen of the app', before: 'b'.repeat(64) + '.webp', after: 'a'.repeat(64) + '.webp'}),
         item('r2', 'The harbour view moves with the water', 'Boats and pier follow the height of the day.', 'in-review', 27, {kind: 'video', alt: 'The harbour view during one day: the water rises and falls', file: 'c'.repeat(64) + '.mp4'}),
         item('r3', 'The gauge and the forecast differ', 'West wind lifts the water. The forecast does not know it.', 'waits', 18, {kind: 'chart', alt: 'Largest difference between gauge and forecast on five days', chart: {type: 'bar', unit: 'cm', x: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], series: [{name: '', main: true, values: [4, 3, 5, 12, 40]}]}},
@@ -83,9 +88,10 @@ function apply(s, b) {
       return 'It is at work.';
     case 'constellation-add': s.constellations.push({id: b.constellation, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule, timezone: '', next: '', rounds: 1, loop: [], running: null,
       agents: b.agents.map(id => ({id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}))}); return 'It is there.';
-    case 'constellation-agents': c.agents = b.agents.map(id => c.agents.find(a => a.id === id) ?? {id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}); return 'It has its new agents.';
+    case 'constellation-agents': Object.assign(c, relined({first: [], lines: [], ...c}, b.agents)); c.agents = b.agents.map(id => c.agents.find(a => a.id === id) ?? {id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}); return 'It has its new agents.';
     case 'constellation-remove': s.constellations = s.constellations.filter(x => x !== c); if (!c.own) { s.removed.push(c.id); GONE[c.id] = c; } return 'It is removed.';
     case 'constellation-back': s.removed = s.removed.filter(x => x !== b.constellation); s.constellations.push(GONE[b.constellation]); return 'It is back.';
+    case 'task-line': s.tasks.find(x => x.number === b.number).mark = b.mark; return `#${b.number} is on the other line now.`;
     case 'stop': c.running.stops = 'session'; return 'It stops after this session.';
     case 'stop-round': c.running.stops = 'round'; return 'It ends after this round.';
     case 'stop-undo': c.running.stops = ''; return 'It goes on.';

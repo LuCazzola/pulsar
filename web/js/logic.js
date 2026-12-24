@@ -62,7 +62,7 @@ export function read(raw, repo) {
     constellations: rows(raw.constellations, c => {
       const r = c.running;
       return {id: str(c.id), own: c.own === true, changed: c.changed === true, does: str(c.does), on: c.on === true, by_hand: c.by_hand === true, schedule: str(c.schedule), timezone: str(c.timezone),
-        next: str(c.next), loop: strs(c.loop),
+        next: str(c.next), loop: strs(c.loop), first: strs(c.first), lines: rows(c.lines, l => ({id: str(l.id, 40), mark: str(l.mark, 40), agents: strs(l.agents)})).filter(l => l.id && l.agents.length),
         agents: rows(c.agents, a => ({id: str(a.id), harness: str(a.harness), model: str(a.model), effort: str(a.effort), method: str(a.method),
           methods: strs(a.methods), max_minutes: num(a.max_minutes), max_tasks: num(a.max_tasks)})),
         running: some(r) ? {agent: str(r.agent), since: str(r.since), does: str(r.does), url: at(r.url), restless_until: str(r.restless_until),
@@ -71,7 +71,7 @@ export function read(raw, repo) {
     crew: rows(raw.crew, a => ({id: str(a.id), can: str(a.can), does: str(a.does)})).filter(a => a.id), removed: strs(raw.removed),
     milestones: rows(raw.milestones, m => ({number: num(m.number), short: str(m.short) || str(m.title), title: str(m.title), plain: str(m.plain),
       done_when: strs(m.done_when), done: num(m.done), total: num(m.total), due: str(m.due, 10), rank: num(m.rank), url: at(m.url)})),
-    tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90)})),
+    tasks: rows(raw.tasks, t => ({number: num(t.number), title: str(t.title), state: str(t.state), url: at(t.url), by: str(t.by, 90), mark: str(t.mark, 40)})),
     merged: rows(raw.merged, t => ({number: num(t.number), title: str(t.title), when: str(t.when), url: at(t.url)})),
     runs: rows(raw.runs, r => ({constellation: str(r.constellation), started: str(r.started), ended: str(r.ended), outcome: str(r.outcome), line: str(r.line),
       cost: num(r.cost_usd), sessions: rows(r.sessions, s => ({agent: str(s.agent), line: str(s.line), cost: num(s.cost_usd)}))})),
@@ -158,6 +158,14 @@ export function settle(state, waiting, now = Date.now()) {
   return {left, over};
 }
 
+// The agents of a constellation in a new order, each on its line. One that is new goes where the agent before it is: `reorder` in the runner's lines.py does the same.
+export function relined(c, ids) {
+  const parts = [c.first, ...c.lines.map(l => l.agents)], out = parts.map(() => []);
+  let now = 0;
+  for (const id of ids) { const i = parts.findIndex(p => p.includes(id)); if (i >= 0) now = i; out[now].push(id); }
+  return {first: out[0], lines: c.lines.map((l, i) => ({...l, agents: out[i + 1]})).filter(l => l.agents.length)};
+}
+
 const STOPS = {stop: 'session', 'stop-round': 'round', 'stop-undo': ''};
 const star = id => ({id, harness: '', model: '', effort: '', method: '', methods: [], max_minutes: 0, max_tasks: 0});  // an agent that the computer has to add first
 // The state as it will be: each request that is on its way already shows its effect.
@@ -187,12 +195,13 @@ export function ahead(state, waiting) {
     if (b.do === 'restless' && c) { c.soon = `Restless until ${moment(b.until)}`; c.rest = true; }
     if (Object.hasOwn(STOPS, b.do) && c?.running && c.running.stops !== 'now') Object.assign(c.running, {stops: STOPS[b.do], asked: true});
     if (b.do === 'constellation-add' && !c) s.constellations.push({id: b.constellation, at: p.at, key: `${p.at} ${b.constellation}`, computer: here?.name, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule,
-      timezone: '', next: '', loop: [], running: null, soon: 'Your computer makes it now',
+      timezone: '', next: '', loop: [], first: [], lines: [], running: null, soon: 'Your computer makes it now',
       agents: b.agents.map(star)});
     if (b.do === 'constellation-agents' && c && !b.agents.length) c.soon = 'Gets the project’s own agents';
-    if (b.do === 'constellation-agents' && c && b.agents.length) c.agents = b.agents.map(id => c.agents.find(a => a.id === id) ?? star(id));
+    if (b.do === 'constellation-agents' && c && b.agents.length) Object.assign(c, relined(c, b.agents), {agents: b.agents.map(id => c.agents.find(a => a.id === id) ?? star(id))});
     if (b.do === 'constellation-remove') { s.constellations = s.constellations.filter(x => x !== c); if (here && c && !c.own) here.removed.push(c.id); }
     if (b.do === 'constellation-back' && here) here.removed = here.removed.filter(x => x !== b.constellation);
+    if (b.do === 'task-line') s.tasks.filter(x => x.number === b.number).forEach(x => { x.mark = b.mark; });
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
     if (b.do === 'ask-about') s.report.flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
