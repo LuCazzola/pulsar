@@ -63,7 +63,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 In another program these are commands of `pulsar`, and no person types a hook. `start_of` in `src/program.rs` knows how each program starts them.
 
-| Script | Cases |
+| Command | Cases |
 |---|---|
 | `compare` | `repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named`, `repository::compare_writes_through_no_link`. None for `--clean`: it does the work of `setup clean` in the checkout itself |
 | `hook runner-age` | `repository::the_age_hook_names_an_old_runner_where_pulsar_is_used`, `repository::a_hook_with_broken_input_is_silent` |
