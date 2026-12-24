@@ -1,9 +1,11 @@
-//! The suite touches nothing of the person who runs it: no home folder, no login, no setting.
+//! The suite touches nothing of the person who runs it: no home folder, no login, no setting. And a case reads nothing that
+//! a stand-in has written only in part.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use contract::world;
+use serde_json::json;
 
 /// It stands in every file and every variable of the person around the suite.
 const MARK: &str = "belongs-to-the-person";
@@ -99,4 +101,22 @@ fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     found
+}
+
+/// A case looks at a session while it still works. It finds what the coding agent noted before or after a call, and never a
+/// file that is half written.
+#[test]
+fn a_session_can_be_looked_at_while_it_works() {
+    let world = world!();
+    let call = json!({"tool": "Read", "input": {"file_path": "/dev/null"}, "inside": true});
+    world.plays("reporter", json!([{ "calls": vec![call; 400] }]));
+    let mut session = world.command(&world.path("bin/claude"));
+    let mut session = session.args(["-p", "work"]).env("PULSAR_AGENT", "reporter").stdout(Stdio::null()).spawn().expect("it starts");
+    let mut looks = 0;
+    while session.try_wait().expect("it can be waited for").is_none() {
+        looks += world.sessions().len();
+    }
+    assert!(looks > 9, "it ended before anybody looked: {looks}");
+    let seen = world.sessions();
+    assert_eq!((seen.len(), seen[0]["calls"].as_array().map(Vec::len)), (1, Some(400)));
 }
