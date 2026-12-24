@@ -1133,6 +1133,14 @@ class Reporting(Case):
         self.unfold(page)
         return page, github
 
+    def starts(self, page, seconds=10):
+        """Wait until the video plays. When it does not, the failure says what the video itself knows."""
+        try:
+            page.wait("(v => v.currentTime > 0 && !v.paused)(document.querySelector('video'))", seconds)
+        except AssertionError as error:
+            known = page.js("(v => v && {readyState: v.readyState, networkState: v.networkState, paused: v.paused, error: v.error && `${v.error.code} ${v.error.message}`})(document.querySelector('video'))")
+            raise AssertionError(f"{error}\nThe video: {json.dumps(known)}") from None
+
     def test_each_task_has_a_title_and_a_sentence(self):
         page, _ = self.reported(item(), item("r2", state="waits", number=0))
         for words in ("Last 24 hours", "One change merged.", "Title r1", "It works.", "It works. #5", "Waits for you"):
@@ -1149,7 +1157,7 @@ class Reporting(Case):
         self.assertEqual((seen(".res > summary"), seen(".res article")), (2, 0))
         page.says("Merged, with a video")
         page.mouse("document.querySelector('.res > summary')")
-        page.wait("document.querySelector('video').currentTime > 0")
+        self.starts(page)
         self.assertEqual(seen(".res article"), 1)
         github.change()
         page.js("dispatchEvent(new Event('resize'))")
@@ -1162,7 +1170,7 @@ class Reporting(Case):
 
     def test_a_video_plays_muted_and_in_its_place(self):
         page, _ = self.reported(item(media=self.CLIP))
-        page.wait("(v => v.currentTime > 0 && !v.paused)(document.querySelector('video'))")
+        self.starts(page)
         self.assertEqual(page.js("(v => [v.muted, v.loop, v.playsInline, v.controls, v.src.slice(0, 5), v.getAttribute('aria-label')])(document.querySelector('video'))"), [True, True, True, True, "blob:", "A clip"])
 
     def test_a_video_does_not_start_with_reduced_motion(self):
@@ -1170,6 +1178,12 @@ class Reporting(Case):
         page.wait("document.querySelector('.med').dataset.state === 'here'")
         page.js("new Promise(done => setTimeout(done, 5000))")
         self.assertEqual(page.js("(v => [v.paused, v.currentTime])(document.querySelector('video'))"), [True, 0])
+
+    def test_a_video_that_does_not_start_says_what_it_knows(self):
+        page, _ = self.reported(item(media=self.CLIP), still=True)
+        page.wait("document.querySelector('.med').dataset.state === 'here'")
+        with self.assertRaisesRegex(AssertionError, r'The video: {"readyState": [2-4], "networkState": [12], "paused": true, "error": null}'):
+            self.starts(page, seconds=1)
 
     def test_a_file_loads_when_it_comes_into_view_and_is_free_after(self):
         page, github = self.reported(item(), *[item(f"x{i}", text="Long. " * 60) for i in range(12)], item("last", media={"kind": "image", "alt": "A picture", "file": IMAGE}))
@@ -1236,7 +1250,7 @@ class Reporting(Case):
 
     def test_a_question_keeps_the_moment_of_the_video(self):
         page, github = self.reported(item(media=self.CLIP))
-        page.wait("document.querySelector('video').currentTime > 0")
+        self.starts(page)
         page.js("new Promise(done => { const v = document.querySelector('video'); v.pause(); v.onseeked = done; v.currentTime = 1.5; })")
         page.press("Ask about it: Title r1")
         page.wait("document.activeElement.placeholder === 'What about this moment, at 1.5 s?'")
