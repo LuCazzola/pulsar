@@ -26,9 +26,12 @@ from pulsar_core import (  # noqa: E402
 )
 from pulsar_core.bridge import page  # noqa: E402
 
+
 class Push(Desk):
     def test_a_claim_then_the_work(self):
         git(self.work, "switch", "-q", "-c", MINE, f"origin/{MAIN}")
+        self.done("push", "--dry-run")
+        self.assertEqual(self.at(MINE), "")
         self.assertIn(MINE, self.done("push"), "a claim has no commit of its own")
         self.assertEqual(self.at(MINE), self.at(MAIN))
         sha = self.commit()
@@ -324,10 +327,6 @@ class Push(Desk):
         name = self.leave(do="push", branch=MINE, sha=sha, was="", new=False, force=False, dry=False)
         later = self.desk.Desk(self.work, self.served.routine, {})
         self.assertIn(name, later.seen)
-
-    def test_a_dry_run_changes_nothing(self):
-        self.done("push", "--dry-run", "agents/pulsar/builder/login")
-        self.assertEqual(self.at("agents/pulsar/builder/login"), "")
 
     def test_only_an_agent_session_asks(self):
         said = subprocess.run([sys.executable, str(RUNNER), "push", "x"], cwd=self.work, capture_output=True, text=True, env=self.env)

@@ -12,7 +12,6 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - The card shows the end that is planned, with "Undo". Until the run has ended, "Undo" or the Restless switch lets it go on to its old end time. When it is too late, the page says so.
 - In a terminal: `pulsar stop <constellation>`, with `--round` or `--undo`. `pulsar status` shows what runs and the planned end.
 - Page and computer can have different versions. An older computer gets only the stop after the session, and its card has no "Undo". An older page shows each planned end as "Stops after this session".
-
 - `pulsar install` starts the new runner once before it uses it. When that one does not start, the old one stays, and the command says why.
 
 **Fixed**

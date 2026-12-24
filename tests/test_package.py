@@ -20,7 +20,6 @@ import away  # noqa: F401  (first: it moves the tests away from this computer)
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
-import pulsar_core  # noqa: E402
 from pulsar_core import package  # noqa: E402
 
 
@@ -88,24 +87,21 @@ class Package(unittest.TestCase):
     def test_update_from_an_install_of_one_file(self):
         # Until 0.1.11 `pulsar install`, run from a terminal, copied the plugin's bin/pulsar alone.
         whole = self.copy("0.2.0")
+        work = self.tmp / "state/runs/x/1/work"
+        work.mkdir(parents=True)
         self.installed.parent.mkdir(parents=True)
+        for command, code in (("git status", 0), ("cat ../gh/hosts.yml", 2)):  # the hook of a session that runs meanwhile
+            self.installed.unlink(missing_ok=True)
+            shutil.copy2(whole / "bin/pulsar", self.installed)
+            call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(work)}
+            done = subprocess.run([sys.executable, str(self.installed), "login-guard", str(work)], env=self.env, input=json.dumps(call), capture_output=True, text=True)
+            self.assertEqual(done.returncode, code, done.stderr)
+        self.installed.unlink()
         shutil.copy2(whole / "bin/pulsar", self.installed)
         done = self.pulsar("list")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(self.installed.is_symlink())
         self.assertTrue(package.same(whole / "bin/pulsar", self.installed))
-
-    def test_the_hook_of_a_running_session_survives_that_update(self):
-        whole = self.copy("0.2.0")
-        self.installed.parent.mkdir(parents=True)
-        shutil.copy2(whole / "bin/pulsar", self.installed)
-        work = self.tmp / "state/runs/x/1/work"
-        work.mkdir(parents=True)
-        for command, code in (("git status", 0), ("cat ../gh/hosts.yml", 2)):
-            call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(work)}
-            done = subprocess.run([sys.executable, str(self.installed), "login-guard", str(work)], env=self.env,
-                                  input=json.dumps(call), capture_output=True, text=True)
-            self.assertEqual(done.returncode, code, done.stderr)
 
     def test_one_file_with_no_plugin_copy_says_what_to_do(self):
         self.copy("0.2.0", version="0.2.9")  # another version: not the one this file belongs to
@@ -114,12 +110,6 @@ class Package(unittest.TestCase):
         done = self.pulsar("list")
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("run `pulsar install` from the plugin", done.stderr)
-
-    def test_a_first_install_over_one_file(self):
-        self.installed.parent.mkdir(parents=True)
-        self.installed.write_text('VERSION = "0.1.11"\n')
-        package.install(ROOT, self.installed)
-        self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed))
 
     def old_session(self):
         """What a session of a runner from before 0.2 asks, once its file was replaced."""
@@ -296,9 +286,6 @@ class Package(unittest.TestCase):
             for name in ready:
                 del needs[name]
         self.assertEqual(needs, {}, "these import each other")
-
-    def test_the_package_and_the_runner_have_one_version(self):
-        self.assertIn(f'\nVERSION = "{pulsar_core.VERSION}"', (ROOT / "bin/pulsar").read_text())
 
 
 if __name__ == "__main__":

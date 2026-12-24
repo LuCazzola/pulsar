@@ -56,11 +56,9 @@ def asked_text(**ask):
         {"kind": "yes-no", "title": "May I add a package?", "context": CONTEXT, "options": EFFECTS}, **ask)))
 
 
-
 def reply_block(text):
     from pulsar_core.bridge.about import block
     return block("reply", {"text": text})
-
 
 
 class Bridge(Installed):
@@ -190,7 +188,6 @@ class Bridge(Installed):
         return said
 
 
-
 class Interview(Bridge):
     def setUp(self):
         super().setUp()
@@ -225,7 +222,6 @@ class Interview(Bridge):
         return self.settle()
 
 
-
 class NoPage(Bridge):
     def page_(self, *args, **env):
         return subprocess.run([sys.executable, str(RUNNER), "page", "--repo", "demo", *args], cwd=self.checkout, env=dict(self.env, **env), capture_output=True, text=True,
@@ -236,7 +232,6 @@ class NoPage(Bridge):
         shutil.rmtree(self.fake / "state.git")
         (self.fake / "state.json").unlink()
         self.statebox.setup_file().unlink()
-
 
 
 class Sessions(Bridge):

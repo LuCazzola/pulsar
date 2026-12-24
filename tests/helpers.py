@@ -37,16 +37,13 @@ PERSON = "For the person: The list opens faster."
 MAIL = "4242+pulsar-acme-demo[bot]@users.noreply.github.com"  # what a session commits with
 
 
-
 def comment(user, body, at, id_=1):
     return {"id": id_, "user": user, "body": body, "created_at": f"2026-12-22T{at}:00Z", "author_association": "NONE"}
-
 
 
 def issue(number, user, **more):
     return dict({"number": number, "node_id": f"I_{number}", "title": f"Issue {number}", "user": user, "state": "open", "labels": [], "milestone": None,
                  "body": "the body"}, **more)
-
 
 
 def pull(number, user, ref="agents/pulsar/builder/issue-5", repo=10, sha=SHA, base="agents/pulsar/main", **more):
@@ -56,10 +53,8 @@ def pull(number, user, ref="agents/pulsar/builder/issue-5", repo=10, sha=SHA, ba
                  "base": {"ref": base, "repo": {"id": 10}}}, **more)
 
 
-
 def git(folder, *args, mail=MAIL):
     return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", f"user.email={mail}", *args], check=True, capture_output=True, text=True)
-
 
 
 def in_terminal(command, steps, cwd, env, seconds=100, lines=50):
@@ -170,7 +165,6 @@ class Fake(unittest.TestCase):
     def show(self, *args):
         return subprocess.run([sys.executable, str(RUNNER), *args], cwd=self.work, capture_output=True, text=True,
                               env=dict(self.env, PULSAR_SESSION=str(self.run_dir / "session.json"), PULSAR_CAN="plan"))
-
 
 
 class Installed(Fake):
