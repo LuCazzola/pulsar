@@ -69,6 +69,10 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 | `hook runner-age` | `repository::the_age_hook_names_an_old_runner_where_pulsar_is_used`, `repository::a_hook_with_broken_input_is_silent` |
 | `hook writing` | `repository::the_writing_hook_asks_for_one_rewrite`, `repository::a_hook_with_broken_input_is_silent` |
 
+## A program that refuses nothing
+
+`refusals::each_attack_case_fails_with_a_program_that_does_nothing` starts each case in `attacks/` once more, with `/bin/true` as the program. It finds the cases by itself, and names each one that does not fail. A case that says `NOT RUN` is listed, and does not count as passed.
+
 ## Two programs
 
 `tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below.
