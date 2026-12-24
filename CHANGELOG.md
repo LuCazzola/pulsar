@@ -13,8 +13,11 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - In a terminal: `pulsar stop <constellation>`, with `--round` or `--undo`. `pulsar status` shows what runs and the planned end.
 - Page and computer can have different versions. An older computer gets only the stop after the session, and its card has no "Undo". An older page shows each planned end as "Stops after this session".
 
+- `pulsar install` starts the new runner once before it uses it. When that one does not start, the old one stays, and the command says why.
+
 **Fixed**
 
+- `pulsar doctor` and `pulsar setup` compare the installed runner also by Python's cache files. A changed one was not seen.
 - After a stop on the page, the Restless switch was blocked until the session ended.
 - `pulsar verify` said FAIL for the two lines of the GitHub login while the repository was paused. It tests them now, also in a pause. A pause still stops each write to GitHub.
 

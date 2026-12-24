@@ -5,15 +5,20 @@
 `<state>/bin/pulsar` gets the old runner or the new one, and never a mix. The versions are inside
 `<state>/bin/` because that is the folder a running session's sandbox already lets it read."""
 import hashlib
+import importlib.util
+import marshal
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 # What `pulsar setup` installs in a repository, and the control page: with them, the installed copy
 # needs no plugin and no coding agent.
 BESIDE = ("scripts", "templates", "templates.lock.json", "web")
+START_SECONDS = 60  # a slow computer needs less, a runner that hangs does not hold the install for ever
 KEEP = 3  # versions that stay on the disk: a process that just started may still read an older one
 
 
@@ -25,18 +30,39 @@ def root_of(runner):
 def files(root):
     """The files of the runner under `root`, by their relative paths."""
     root = Path(root)
-    beside = [p for name in BESIDE for p in ([root / name] if (root / name).is_file() else (root / name).rglob("*"))
-              if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"]
-    return ["bin/pulsar"] + sorted(str(p.relative_to(root)) for p in [*(root / "pulsar_core").rglob("*.py"), *beside])
+    found = [p for name in ("pulsar_core", *BESIDE) for p in ([root / name] if (root / name).is_file() else (root / name).rglob("*"))]
+    return ["bin/pulsar"] + sorted(str(p.relative_to(root)) for p in found if p.is_file() and "__pycache__" not in p.parts)
+
+
+def cache_differs(source):
+    """Whether Python would run other code than `source` holds, out of a `__pycache__`. The caches stay, because
+    a guard starts twice as fast with them. One that this Python passes over counts for nothing."""
+    text = source.read_bytes()
+    for level, name in enumerate(("", 1, 2)):  # as Python names them: plain, -O and -OO
+        cache = Path(importlib.util.cache_from_source(source, optimization=name))
+        if not cache.is_file():
+            continue
+        data, about = cache.read_bytes(), source.stat()
+        stamp = (int(about.st_mtime) & 0xFFFFFFFF).to_bytes(4, "little") + (about.st_size & 0xFFFFFFFF).to_bytes(4, "little")
+        if data[:4] != importlib.util.MAGIC_NUMBER or data[4:8] == bytes(4) and data[8:16] != stamp:
+            continue
+        try:
+            if marshal.loads(data[16:]) != compile(text, str(source), "exec", dont_inherit=True, optimize=level):
+                return True
+        except (ValueError, EOFError, TypeError, SyntaxError):
+            return True
+    return False
 
 
 def digest(root):
-    """A hash of every file of the runner, "" when it cannot be read."""
+    """A hash of every file of the runner, and of each cache with other code than its file. "" when it cannot be read."""
     whole = hashlib.sha256()
     try:
         for name in files(root):
             data = (Path(root) / name).read_bytes()
             whole.update(f"{name}\0{len(data)}\0".encode() + data)
+            if name.endswith(".py") and cache_differs(Path(root) / name):
+                whole.update(b"a changed cache")
     except OSError:
         return ""
     return whole.hexdigest()
@@ -46,6 +72,18 @@ def same(runner, other):
     """Whether two runners are equal in every file."""
     mine = digest(root_of(runner))
     return bool(mine) and mine == digest(root_of(other))
+
+
+def starts(place):
+    """Try a copy before anything uses it: an OSError says why it does not start."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PULSAR_SESSION", "PULSAR_STARTED_AGAIN")}  # with these it starts as another one
+    try:
+        done = subprocess.run([sys.executable, "-I", str(place / "bin/pulsar"), "--help"], env=env, capture_output=True, text=True, timeout=START_SECONDS)
+        fault = done.returncode and ((done.stderr.strip().splitlines() or [""])[-1] or f"it ends with {done.returncode}")
+    except subprocess.TimeoutExpired:
+        fault = f"no answer after {START_SECONDS} seconds"
+    if fault:
+        raise OSError(f"the new runner does not start, so what was there stays: {fault}")
 
 
 def install(root, installed, before=None):
@@ -85,6 +123,7 @@ def install(root, installed, before=None):
                     raise
         finally:
             shutil.rmtree(part, ignore_errors=True)
+    starts(place)
     before = before or (installed if installed.is_file() and not installed.is_symlink() else None)
     if before:
         shutil.copyfile(before, place / "bin/before-0.2")
