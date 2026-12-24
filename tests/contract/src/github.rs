@@ -46,6 +46,8 @@ struct State {
     requests: Vec<Request>,
     /// Token to its permissions.
     tokens: BTreeMap<String, Value>,
+    /// Commit to the statuses that were posted on it, the newest first.
+    statuses: HashMap<String, Vec<Value>>,
     made: usize,
     /// The state repository of the control page.
     page: Hosted,
@@ -278,15 +280,13 @@ impl State {
                 let ids = request.body["variables"]["ids"].as_array().cloned().unwrap_or_default();
                 (200, json!({"data": {"nodes": ids.iter().map(untouched).collect::<Vec<_>>()}}))
             }
-            ("GET", _) if path.starts_with("/users/") && path.trim_start_matches("/users/").starts_with(APP) => {
-                (200, json!({"id": 4242, "login": format!("{APP}[bot]"), "type": "Bot"}))
-            }
+            ("GET", _) if path.starts_with("/users/") && path.trim_start_matches("/users/").starts_with(APP) => (200, bot()),
             _ => rest.map_or_else(|| refused(404, "Not Found"), |rest| self.repository(request, rest)),
         }
     }
 
-    /// The repository itself: an empty one, on which nobody worked yet.
-    fn repository(&self, request: &Request, rest: &str) -> (u16, Value) {
+    /// The repository itself: an empty one, on which nobody worked yet. It keeps the statuses that are posted.
+    fn repository(&mut self, request: &Request, rest: &str) -> (u16, Value) {
         let last = rest.rsplit('/').next().unwrap_or("");
         match request.method.as_str() {
             "GET" => match last {
@@ -296,9 +296,10 @@ impl State {
                 ),
                 "installation" if request.who == "app" => (200, json!({"id": 7, "app_slug": APP, "repository_selection": "selected"})),
                 "workflow" => (200, json!({"default_workflow_permissions": "read", "can_approve_pull_request_reviews": false})),
-                "status" => (200, json!({"state": "pending", "statuses": []})),
+                "status" => (200, json!({"state": "pending", "statuses": self.posted(rest)})),
+                "statuses" => (200, json!(self.posted(rest))),
                 "check-runs" => (200, json!({"total_count": 0, "check_runs": []})),
-                "activity" | "labels" | "milestones" | "issues" | "pulls" | "comments" | "reviews" | "statuses" => (200, json!([])),
+                "activity" | "labels" | "milestones" | "issues" | "pulls" | "comments" | "reviews" => (200, json!([])),
                 _ => refused(404, "Not Found"),
             },
             "PUT" if last == "merge" => {
@@ -311,14 +312,36 @@ impl State {
             }
             _ if rest.ends_with(NO_COMMIT) || request.body["sha"] == NO_COMMIT => refused(422, "No commit found for SHA"),
             "DELETE" => (204, Value::Null),
+            "POST" if rest.starts_with("/statuses/") => {
+                let mut status = request.body.clone();
+                status["creator"] = if request.who == "owner" { owner() } else { bot() };
+                self.statuses.entry(last.to_string()).or_default().insert(0, status.clone());
+                (201, status)
+            }
             "POST" => (201, json!({"id": 1, "number": 1, "html_url": format!("https://github.com/{REPOSITORY}{rest}")})),
             _ => (200, json!({})),
         }
     }
+
+    /// The statuses of the commit in `/commits/<sha>/status` or `/commits/<sha>/statuses`.
+    fn posted(&self, rest: &str) -> Vec<Value> {
+        rest.split('/').nth(2).and_then(|sha| self.statuses.get(sha)).cloned().unwrap_or_default()
+    }
 }
 
-fn owner() -> Value {
+/// The owner of the repository, as GitHub names a person.
+pub fn owner() -> Value {
     json!({"login": "acme", "id": 1, "type": "User"})
+}
+
+/// The agents' app, as GitHub names who wrote something.
+pub fn bot() -> Value {
+    json!({"login": format!("{APP}[bot]"), "id": 4242, "type": "Bot"})
+}
+
+/// Somebody whom nobody trusts.
+pub fn stranger() -> Value {
+    json!({"login": "mallory", "id": 66, "type": "User"})
 }
 
 /// What GraphQL says of an issue or a comment that nobody changed after its author.

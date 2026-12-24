@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use serde_json::{Value, json};
 
-use crate::github::{APP, OWNER, REPOSITORY, Request};
+use crate::github::{OWNER, REPOSITORY, Request, bot, owner};
 use crate::{Ran, World, json_file, program};
 
 pub const STATE_REPOSITORY: &str = "acme/pulsar-state";
@@ -122,10 +122,6 @@ pub fn person(login: &str, id: u32) -> Value {
     json!({"login": login, "id": id, "type": "User"})
 }
 
-pub fn acme() -> Value {
-    person("acme", 1)
-}
-
 /// Seconds since 1970 as GitHub writes a time.
 pub fn time(at: i64) -> String {
     let (days, rest) = (at.div_euclid(86400), at.rem_euclid(86400));
@@ -197,13 +193,13 @@ impl World {
     /// pull request of the builder for #4, and one that brings the agents' work into the default branch.
     pub fn with_work(&self) {
         let serve = |path: &str, body: Value| self.github.answer(&format!("GET /repos/{REPOSITORY}{path}"), 200, body);
-        let five = issue(5, acme(), "A new file type", &["ready-for-human"]);
+        let five = issue(5, owner(), "A new file type", &["ready-for-human"]);
         let seven = issue(7, bot(), "A shorter list", &["ready-for-agent"]);
         serve("/issues/5", five.clone());
         serve("/issues/5/labels", five["labels"].clone());
         serve("/issues/7", seven.clone());
         serve("/issues/7/labels", seven["labels"].clone());
-        let four = issue(4, acme(), "A short list", &["in-review"]);
+        let four = issue(4, owner(), "A short list", &["in-review"]);
         serve("/issues/4", four.clone());
         serve("/issues", json!([five, seven, four]));
         serve("/issues/5/comments", comments(&[(bot(), QUESTION)]));
@@ -220,7 +216,7 @@ impl World {
         let merged = json!({"state": "closed", "merged_at": hours(-1.0), "title": "feat: the list is short", "body": "Fixes #4: x\n\nFor the person: The list opens in one second.",
                             "merge_commit_sha": "1".repeat(40)});
         let merged = pull(30, bot(), "agents/pulsar/builder/issue-4", "agents/pulsar/main", merged);
-        let work = pull(20, acme(), "agents/pulsar/main", "main", json!({}));
+        let work = pull(20, owner(), "agents/pulsar/main", "main", json!({}));
         for one in [&merged, &work] {
             serve(&format!("/pulls/{}", one["number"]), one.clone());
         }
@@ -361,7 +357,7 @@ impl<'world> Page<'world> {
 
     /// The owner sends a request from the page.
     pub fn asks(&self, kind: &str, keys: Value) -> String {
-        self.send(&acme(), &self.request(kind, keys))
+        self.send(&owner(), &self.request(kind, keys))
     }
 
     /// What the page shows of a request: whether it was done, and the sentence about it.
@@ -502,11 +498,6 @@ pub fn at_terminal(world: &World, args: &[&str], steps: &[(&str, &str)]) -> Ran 
 }
 
 // --- GitHub's texts -----------------------------------------------------------
-
-/// The agents' app, as GitHub names who wrote something.
-pub fn bot() -> Value {
-    json!({"login": format!("{APP}[bot]"), "id": 4242, "type": "Bot"})
-}
 
 /// An issue that `user` opened.
 pub fn issue(number: u64, user: Value, title: &str, labels: &[&str]) -> Value {

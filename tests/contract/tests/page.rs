@@ -3,9 +3,8 @@
 #![recursion_limit = "256"] // the contract of `state.json` is one large `json!`
 use std::path::Path;
 
-use contract::page::{
-    Page, Phone, STATE_REPOSITORY, acme, at_terminal, bot, comments, files_with, hours, is_owners, misfits, noted, written,
-};
+use contract::github::{bot, owner};
+use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
 use contract::{World, world};
 use serde_json::{Value, json};
 
@@ -195,7 +194,7 @@ fn the_state_goes_to_a_private_repository_of_its_own_only() {
         assert_eq!((page.publish().code, page.files()), (Some(1), vec![]), "{other}");
     }
     about(private);
-    page.push(&acme(), &[("README.md".into(), "# My notes\n".into()), ("notes.txt".into(), "mine".into())]);
+    page.push(&owner(), &[("README.md".into(), "# My notes\n".into()), ("notes.txt".into(), "mine".into())]);
     let before = page.git(&["rev-parse", "main"], "");
     assert_eq!(page.publish().code, Some(1), "somebody's own files were replaced");
     assert_eq!(page.git(&["rev-parse", "main"], ""), before);
@@ -463,7 +462,7 @@ fn a_question_goes_to_the_page_and_its_answer_comes_back() {
     );
 
     // With its answer the question is gone, and a second answer has nothing to go to.
-    talk(&[(bot(), &question), (acme(), &body)]);
+    talk(&[(bot(), &question), (owner(), &body)]);
     assert_eq!(page.publish().code, Some(0));
     assert!(page.question("issue-5").is_none());
     page.refuses("answer", answer);
@@ -489,14 +488,14 @@ fn the_report_has_each_task_and_a_question_about_one_gets_its_reply() {
     calls_nobody(question.split("<!--").next().expect("the words"));
 
     let talk = |all: &[(Value, &str)]| world.github.answer("GET /repos/acme/demo/issues/30/comments", 200, comments(all));
-    talk(&[(acme(), &question)]);
+    talk(&[(owner(), &question)]);
     let reply = |number: u32, words: &str| bash(&format!("pulsar reply {number} --text '{words}'"));
     world.plays("planner", json!([{"calls": [reply(5, "Nobody asked here."), reply(30, "It is fast now.")]}]));
     let ran = page.pulsar(&["run", "demo-planner"]);
     assert_eq!(passed(world, "planner"), [false, true], "{ran:?} {:#?}", world.sessions().last());
     let (who, answer) = commented(world, 30).expect("the reply");
     assert_eq!(who, "session");
-    talk(&[(acme(), &question), (bot(), &answer)]);
+    talk(&[(owner(), &question), (bot(), &answer)]);
     assert_eq!(page.publish().code, Some(0));
     let state = state_with(&page, &["state.report[].items[].say"]);
     let said = &entry(&entry(&state["report"], "constellation", "nightly")["items"], "id", "pull-30")["say"];

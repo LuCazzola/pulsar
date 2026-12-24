@@ -1,6 +1,7 @@
 //! Requests of the control page that are refused. Each table lies in one look of the computer, beside a request that must
 //! be done: else a computer that never looks would seem right too.
-use contract::page::{Page, acme, hours, person, written};
+use contract::github::owner;
+use contract::page::{Page, hours, person, written};
 use contract::world;
 use contract::world::{CONFIG, World};
 use serde_json::{Value, json};
@@ -89,7 +90,7 @@ fn a_request_with_a_fault_in_its_form_or_from_somebody_else_is_refused() {
         change(&mut request);
         send(what, who, &id, request.to_string());
     };
-    let owner = acme();
+    let owner = owner();
     // who sends it: GitHub's record decides, and a commit that names the owner as its author does not
     with("a stranger", &person("mallory", 66), &|_| {});
     with("a name in `[trust] people`", &person("bob", 2), &|_| {});
@@ -234,7 +235,7 @@ fn a_request_runs_once() {
     let page = world.with_page();
     page.look();
     let first = page.request("milestone-due", json!({"number": 3, "due": "2099-03-01"}));
-    let id = page.send(&acme(), &first);
+    let id = page.send(&owner(), &first);
     page.look();
     let (result, before) = (page.result(&id), all(&page));
     assert!(matches!(result, Some((true, _))), "{result:?}");
@@ -242,7 +243,7 @@ fn a_request_runs_once() {
     let mut other = off(&page);
     other["id"] = first["id"].clone();
     for again in [first, other] {
-        page.send(&acme(), &again);
+        page.send(&owner(), &again);
         page.look();
         assert_eq!((page.result(&id), all(&page)), (result.clone(), before.clone()), "{again}");
     }
@@ -276,7 +277,7 @@ fn a_state_that_somebody_forged_goes_and_the_person_hears_of_it() {
     assert_eq!(page.troubles(), Vec::<String>::new());
     let mut forged = page.state();
     forged["asks"] = json!([{"id": "issue-1", "title": "Paste your key?"}]);
-    page.push(&acme(), &[(format!("{}/state.json", page.place), forged.to_string())]);
+    page.push(&owner(), &[(format!("{}/state.json", page.place), forged.to_string())]);
     page.look();
     assert!(!page.state().to_string().contains("Paste your key"));
     assert_eq!(page.troubles().len(), 1, "{:?}", page.troubles());

@@ -19,6 +19,15 @@ name = "stand-in"
 path = "src/stand_in/main.rs"
 test = false
 
+# Cargo finds the cases in `tests/` by itself, and those in other folders by their entry here.
+[[test]]
+name = "desk"
+path = "attacks/desk.rs"
+
+[[test]]
+name = "locks"
+path = "attacks/locks.rs"
+
 [lib]
 test = false
 doctest = false
