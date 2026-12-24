@@ -50,9 +50,11 @@ fn each_line_names_a_case_that_is_there_or_says_why_not() {
     for (name, covered) in rows(TABLE, |_| true) {
         assert!(case.is_match(&covered) || task.is_match(&covered) || covered.starts_with("None: "), "{name}: {covered}");
         for found in case.captures_iter(&covered) {
-            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(format!("{}.rs", &found[1]));
-            let text = std::fs::read_to_string(&file).unwrap_or_default();
-            assert!(text.contains(&format!("fn {}()", &found[2])), "{name}: there is no case {}", &found[0]);
+            let there = ["tests", "attacks", "found"].iter().any(|folder| {
+                let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder).join(format!("{}.rs", &found[1]));
+                std::fs::read_to_string(file).unwrap_or_default().contains(&format!("fn {}()", &found[2]))
+            });
+            assert!(there, "{name}: there is no case {}", &found[0]);
         }
     }
 }

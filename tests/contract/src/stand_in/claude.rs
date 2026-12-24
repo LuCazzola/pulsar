@@ -83,23 +83,27 @@ fn read(path: &Path) -> Value {
     fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 
-/// Why a hook refuses the call, or None. Only the exit code 2 refuses, or a hook that could not start.
+/// Why a hook refuses the call, or None. Only the exit code 2 refuses, or a hook that could not start. All hooks of a
+/// call run at the same time, as in the real program.
 fn refusal(settings: &Value, tool: &str, input: &Value, work: &Path) -> Option<String> {
     let event = json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "cwd": work}).to_string();
-    for entry in settings["hooks"]["PreToolUse"].as_array().into_iter().flatten() {
+    let sees = |entry: &&Value| {
         let matcher = Regex::new(&format!("^(?:{})$", entry["matcher"].as_str().unwrap_or(""))).expect("a matcher is a pattern");
-        if !matcher.is_match(tool) {
-            continue;
-        }
-        for hook in entry["hooks"].as_array().into_iter().flatten() {
-            match shell(hook["command"].as_str().unwrap_or(""), &event) {
-                Ok(done) if done.status.code() == Some(2) => return Some(String::from_utf8_lossy(&done.stderr).trim().to_string()),
-                Ok(_) => {}
-                Err(error) => return Some(format!("the hook did not start: {error}")),
-            }
-        }
-    }
-    None
+        matcher.is_match(tool)
+    };
+    let hooks = settings["hooks"]["PreToolUse"].as_array().into_iter().flatten().filter(sees);
+    let commands =
+        hooks.flat_map(|entry| entry["hooks"].as_array().into_iter().flatten()).map(|hook| hook["command"].as_str().unwrap_or(""));
+    let event = &event;
+    std::thread::scope(|scope| {
+        let started: Vec<_> = commands.map(|command| scope.spawn(move || shell(command, event))).collect();
+        let ended: Vec<_> = started.into_iter().map(|hook| hook.join().expect("a hook ends")).collect();
+        ended.into_iter().find_map(|done| match done {
+            Ok(done) if done.status.code() == Some(2) => Some(String::from_utf8_lossy(&done.stderr).trim().to_string()),
+            Ok(_) => None,
+            Err(error) => Some(format!("the hook did not start: {error}")),
+        })
+    })
 }
 
 fn shell(command: &str, input: &str) -> std::io::Result<Output> {

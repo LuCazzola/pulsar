@@ -42,6 +42,8 @@ free_gb = 0
 timezone = "Europe/Rome"
 "#;
 
+/// What `pulsar setup` leaves when all its gates pass.
+const SET_UP: &str = r#"{"ready": "2026-12-24"}"#;
 /// The longest that one start of the program may take.
 const LIMIT: Duration = Duration::from_secs(50);
 /// Where the real programs are. A case never uses the PATH of the person.
@@ -134,7 +136,7 @@ impl World {
         );
         world.write("config/demo.app.env", &format!("CLIENT_ID={}\n", github::CLIENT_ID));
         world.write("config/demo.app.pem", &github::key().0);
-        world.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#); // what `pulsar setup` leaves when all its gates pass
+        world.write("state/setup/demo.json", SET_UP);
         world.repository(config);
         world
     }
@@ -289,11 +291,28 @@ impl World {
 
     /// Start the program under test in the checkout, with nobody at a terminal, and wait for its end.
     pub fn pulsar(&self, args: &[&str]) -> Ran {
+        self.start(&program::under_test(), args, &[])
+    }
+
+    /// The same on another computer of the person: its state is its own, and GitHub, the team and the app are the same.
+    /// Its first command is `sync`.
+    pub fn pulsar_on(&self, computer: &str, args: &[&str]) -> Ran {
+        let state = self.path(&format!("state-{computer}"));
+        if !state.is_dir() {
+            self.write(&format!("state-{computer}/setup/demo.json"), SET_UP);
+            fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).expect("a private folder");
+        }
+        let units = self.path(&format!("units-{computer}"));
+        self.start(&program::under_test(), args, &[("PULSAR_HOME", &state), ("PULSAR_UNIT_DIR", &units)])
+    }
+
+    fn start(&self, program: &Path, args: &[&str], env: &[(&str, &Path)]) -> Ran {
         let (out, err) = (tempfile::tempfile().expect("a file"), tempfile::tempfile().expect("a file"));
         let give = |file: &File| Stdio::from(file.try_clone().expect("the same file"));
         let mut child = self
-            .command(&program::under_test())
+            .command(program)
             .args(args)
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(give(&out))
             .stderr(give(&err))
