@@ -36,7 +36,8 @@ pulsar_core/                the rest of the runner, one subject for each module,
 web/                        the control page: plain modules, no build
 skills/                     what a person or the model invokes
 templates/                  the files that go into a target repository
-scripts/setup.py            `pulsar setup`: facts, plan, apply, and the gates
+scripts/setup.py            `pulsar setup`: its commands, and the walk through the gates
+scripts/setup_parts/        its subjects: facts, answers, plan, protection, the files, and the gates of each place
 scripts/compare.py          installed files against the templates, for an update
 install.sh                  the one command that installs all
 hooks/                      the plugin's own hooks
@@ -85,6 +86,8 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - Take a function through its module (`repositories.base_clone`), not by its bare name. Then a test replaces it at one place, for all.
 - What the environment sets is in `common.py`. Read it as `common.STATE`, never by its bare name.
 - A new command gets its parser and one line of the dispatch in `bin/pulsar`, and its work in a module.
+
+- Before you write a helper, look in `common.py`, `files.py` and `repositories.py`. One thing has one place. `templates/pulsar/hooks/guard.py` alone repeats a few lines of the runner, because it runs in a repository without it.
 
 **Safety**
 

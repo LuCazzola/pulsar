@@ -95,10 +95,6 @@ class Systemd(Timer):
         if done.returncode != 0:
             raise ConnectorError(f"systemd did not start {name}: {done.stderr.strip()}")
 
-    def running(self, name):
-        done = self._systemctl("show", f"pulsar-{name}.service", "-p", "ActiveState", "--value", check=False)
-        return bool(done) and done.stdout.strip() in ("active", "activating", "deactivating")
-
     def outlives_login(self):
         if not self.live:
             return True

@@ -281,10 +281,6 @@ class Timer:
         """Start `command` now, so that it outlives this process and its terminal."""
         raise NotImplementedError
 
-    def running(self, name):
-        """Whether the job or the detached run `name` runs now."""
-        raise NotImplementedError
-
     def outlives_login(self):
         """Whether timers run while the person is logged out."""
         return True

@@ -55,4 +55,4 @@ A second coding agent runs constellations today. These parts still need work for
 | The plugin's own hooks | `hooks/hooks.json` | No question before `pulsar setup apply` in a session, no note about an old runner. |
 | The repository's guard, in the format of Claude Code's hooks | `templates/pulsar/hooks/guard.py` | It holds the roles, so an agent of another kind needs a way to call it. `repository_guard` must check that it is there. |
 | The settings that load that guard | `templates/claude/settings.json` | As above. |
-| `pulsar setup` | `scripts/setup.py` writes those files and asks for the default agent's login | Set the repository up with Claude Code, then `pulsar set <constellation>.<agent>.harness`. |
+| `pulsar setup` | `scripts/setup.py`, with its `setup_parts/`, writes those files and asks for the default agent's login | Set the repository up with Claude Code, then `pulsar set <constellation>.<agent>.harness`. |

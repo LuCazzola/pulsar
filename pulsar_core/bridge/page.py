@@ -1,7 +1,6 @@
 """The control page's loop on this computer (`pulsar page-look`, by a timer each minute), and its
 setup (`pulsar page`)."""
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -15,7 +14,7 @@ from .. import (
 )
 from . import folder, inbox, load, save, show, signin, site, state, statebox, talks, trouble, utc
 from ..connectors import ConnectorError
-from .plain import plain_text, why_of
+from .plain import plain_text
 from .statebox import BoxError, Moved, StateBox, agents_reach, ask_github, damaged, page_on, page_setup, setup_file
 
 ALIVE_SECONDS = 8 * 60       # state.json is written again after this time, changed or not: the page shows the last sign of life
@@ -36,18 +35,6 @@ def its_own_end(error):
     """The system stops this process with a number, `die` ends a step with a text: only a text is a fault."""
     if isinstance(error, SystemExit) and not isinstance(error.code, str):
         raise error
-
-
-def lock_of(name, wait):
-    path = common.STATE / "locks" / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(path, "w")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-    except BlockingIOError:
-        handle.close()
-        return None
-    return handle
 
 
 def url_of(repo):
@@ -81,15 +68,11 @@ def blob_of(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def digest(data):
-    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-
-
 def runs_mark(repo):
     """Changes when a session starts or ends, so GitHub's part is read again after each one. Also after an update:
     what an older pulsar kept has another form."""
     marks = [f"{r['id']}:{(history.run_dirs(r['id']) or [''])[-1]}:{(history.last_meta(r['id']) or {}).get('ended')}" for r in routines.all_routines(repo)]
-    return digest([common.VERSION, *marks])
+    return common.digest([common.VERSION, *marks])
 
 
 def answered_there(repo, known):
@@ -119,7 +102,7 @@ def github_part(repo, url, again=False):
         except FAULTS as error:
             its_own_end(error)
             save(note, dict(known, failed=time.time()))
-            trouble.note(repo, "github", f"This computer cannot read {full_of(url)}, so the tasks and questions here can be old. {why_of(error)}")
+            trouble.note(repo, "github", f"This computer cannot read {full_of(url)}, so the tasks and questions here can be old. {common.first_line(error)}")
     found = load(path, state.EMPTY)  # a question that 0.3.16 read has no `head`, so no answer could name it: it waits for the next read
     if not isinstance(found.get("asks"), list) or not all(isinstance(ask, dict) for ask in found["asks"]):
         found = state.EMPTY
@@ -136,7 +119,7 @@ def planner_soon(repo):
     planner = routines.planner_of(repo)
     if not planner.get("id") or spend.over(repo):
         return False
-    held = lock_of(f"{planner['id']}.lock", wait=False)
+    held = common.lock_of(f"{planner['id']}.lock", wait=False)
     if held is None:
         return False
     held.close()
@@ -196,7 +179,7 @@ class Look:
             yield
         except FAULTS as error:
             its_own_end(error)
-            trouble.note(repo, key, f"{what}: {why_of(error)}")
+            trouble.note(repo, key, f"{what}: {common.first_line(error)}")
         else:
             trouble.note(repo, key)
 
@@ -298,10 +281,10 @@ class Look:
                     its_own_end(error)
                     if bare:
                         raise
-                    trouble.note(repo, "build", f"A part of this page is missing: {why_of(error)}")
+                    trouble.note(repo, "build", f"A part of this page is missing: {common.first_line(error)}")
             if github is known:
                 trouble.note(repo, "build")
-            mark = digest(data)
+            mark = common.digest(data)
             if due or marks.get(repo) != mark:
                 built[place], marks[repo] = data, mark
                 media[place] = {f"{place}/media/{name}": show.store(repo) / name for name in show.named_in(data)}
@@ -353,7 +336,7 @@ class Look:
 
 def write_state(repo):
     """Write the state now, for the end of a run. Returns one line, and never raises."""
-    held = lock_of("page.lock", wait=False)
+    held = common.lock_of("page.lock", wait=False)
     if held is None:
         return "the page's loop writes it"
     try:
@@ -371,7 +354,7 @@ def cmd_look(_args):
         common.die(f"the control page: {setup_file()} cannot be read. Set up the page again with `pulsar page`")
     if not page_setup().get("repos"):
         return
-    held = lock_of("page.lock", wait=False)
+    held = common.lock_of("page.lock", wait=False)
     if held is None:
         return
     began, look = common.INSTALLED.resolve(), Look(StateBox(page_setup()["state_repo"]))
@@ -383,10 +366,10 @@ def cmd_look(_args):
             trouble.outage_file().unlink(missing_ok=True)
         except FAULTS as error:  # GitHub does not answer, most often
             its_own_end(error)
-            trouble.outage(why_of(error))
+            trouble.outage(common.first_line(error))
             if not talking():
-                common.die(f"the control page: {why_of(error)}")
-            print(f"the control page: {why_of(error)}. It tries again, because an interview runs", file=sys.stderr, flush=True)
+                common.die(f"the control page: {common.first_line(error)}")
+            print(f"the control page: {common.first_line(error)}. It tries again, because an interview runs", file=sys.stderr, flush=True)
             near = True  # its session runs in this process: an end here would end it too
         if not near or common.INSTALLED.resolve() != began and not talking():
             return
@@ -432,14 +415,14 @@ def take_off(repo, now):
         try:
             release(StateBox(now["state_repo"]), place_of(url_of(repo)))
         except FAULTS as error:
-            print(f"note  this computer is still in the state on GitHub: {why_of(error)}. The page leaves it out after 30 days")
+            print(f"note  this computer is still in the state on GitHub: {common.first_line(error)}. The page leaves it out after 30 days")
     print(f"{repo}: the control page gets no more state and sends no more requests. "
           f"{now.get('state_repo') or 'No state repository'} stays on GitHub: delete it there if you want")
 
 
 def release(box, place):
     """Take this computer's own folder out of the state repository."""
-    held = lock_of("page.lock", wait=True)
+    held = common.lock_of("page.lock", wait=True)
     try:
         for _ in range(6):
             head = box.fetch()
@@ -476,7 +459,7 @@ def cmd_page(args):
         if args.address is None:
             own_site(args, repositories.base_clone(repo, url))
     except (*FAULTS[:-1], github_app.AppError) as error:
-        step(False, "the control page", why_of(error))
+        step(False, "the control page", common.first_line(error))
     say_once_what_is_double(repo)
     address = page_setup().get("address") or site.SHARED
     print(f"\nThe page: {address}")
@@ -486,7 +469,7 @@ def cmd_page(args):
     try:
         ends = signin.sign_in(full, address, page_setup().get("sign_in_ends", ""))
     except BoxError as error:
-        step(False, "the sign-in", why_of(error))
+        step(False, "the sign-in", common.first_line(error))
     write_setup({**page_setup(), "sign_in_ends": ends})
 
 
@@ -535,7 +518,7 @@ def connect(args, repo, url, now):
     step(True, "the name of this computer on the page", name_it(args.name, box, box.files(box.fetch())))
     repos = sorted({*(now.get("repos", []) if now.get("state_repo", full) == full else []), repo})
     write_setup({**now, "state_repo": full, "repos": repos})
-    held = lock_of("page.lock", wait=True)
+    held = common.lock_of("page.lock", wait=True)
     try:
         Look(box).once(force=True)
     finally:
@@ -576,7 +559,7 @@ def renew_site():
             said = site.problem(now["site"])
     except FAULTS as error:
         its_own_end(error)
-        said = f"The page at {now.get('address')} was not brought up to date: {why_of(error)}"
+        said = f"The page at {now.get('address')} was not brought up to date: {common.first_line(error)}"
     for repo in now.get("repos", []):
         trouble.note(repo, "site", said)
 
@@ -599,7 +582,7 @@ def check_page():
     try:
         odd, other = site.changed(address, now.get("site") or (site.SHARED_BY if address == site.SHARED else ""))
     except Exception as error:  # noqa: BLE001 - no line, or a line that breaks: the look itself goes on
-        print(f"the page at {address} was not compared: {why_of(error)}", file=sys.stderr)
+        print(f"the page at {address} was not compared: {common.first_line(error)}", file=sys.stderr)
         return
     said = (f"The page at {address} is not the one of pulsar {common.VERSION}: {signin.names(odd)} differ{'s' * (len(odd) == 1)}. Do not sign in there. "
             + ("If you did not change it, delete the page's tokens on GitHub: " + signin.TOKENS)) if odd and known.get("seen") else ""
@@ -630,7 +613,7 @@ def doctor_lines(repo, url):
         out.append((good, "your login may control pulsar in this repository", "" if good else f"the page's requests are refused. Name {login} in `[trust] control` of .skills/pulsar/config.toml"))
     except FAULTS as error:
         its_own_end(error)
-        out.append((None, "your login may control pulsar in this repository", f"not known: {why_of(error)}"))
+        out.append((None, "your login may control pulsar in this repository", f"not known: {common.first_line(error)}"))
     box = StateBox(full)
     try:
         box.private()

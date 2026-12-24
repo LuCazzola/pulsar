@@ -6,7 +6,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
-- The runner is in parts that a person can read. `bin/pulsar` had 5,800 lines and has 260. Each subject has its own module in `pulsar_core/`. Commands, files, timers and state stay as they were.
+- The runner is in parts that a person can read. `bin/pulsar` had 5,800 lines and has 260, and the setup program had 1,600 and has 180. Each subject has its own module. What stood in two places stands in one. Commands, files, timers and state stay as they were.
 - The guard of a session starts faster.
 
 **Fixed**

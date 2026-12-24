@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import common, files, records, repositories, trust
 from . import folder, load, save
-from .plain import one_line, plain_text, sentence_faults, why_of
+from .plain import one_line, plain_text, sentence_faults
 
 FILE_MB, FILES_MOST, DAYS = 8, 20, 7
 FILE_BYTES = FILE_MB * 1_000_000
@@ -263,7 +263,7 @@ def cmd_show(args):
     except Fault as why:
         common.die(f"nothing is shown: {why}")
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        common.die(f"nothing is shown: {why_of(error)}")
+        common.die(f"nothing is shown: {common.first_line(error)}")
     print(f"it goes on the page with #{args.task} after this session. The page shows the last one of each task")
 
 

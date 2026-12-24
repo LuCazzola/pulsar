@@ -3,7 +3,6 @@
 A person's pause is an empty file. When the runner itself stops a repository because a guarantee is broken, the
 reason is in it, and only a person at a terminal ends such a pause: who has the page's token cannot."""
 import contextlib
-import fcntl
 
 from . import common, files, routines
 
@@ -27,10 +26,7 @@ def why(repo):
 @contextlib.contextmanager
 def alone(repo):
     """One change at a time: a resume must not take away a pause that comes at the same moment."""
-    path = common.STATE / "locks" / f"{repo}.pause.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with common.lock_of(f"{repo}.pause.lock", wait=True):
         yield
 
 

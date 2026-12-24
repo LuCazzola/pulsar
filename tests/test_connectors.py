@@ -836,7 +836,7 @@ class Agnostic(unittest.TestCase):
 
     def test_the_setup_knows_only_the_files_that_it_installs(self):
         files = re.compile(r"CLAUDE\.md|CLAUDE\.section\.md|\.?claude/settings\.json|CLAUDE_PROJECT_DIR|\"tool_(name|input)\"|systemctl reload apparmor")
-        self.assertEqual(self.found(ROOT / "scripts/setup.py", files), [])
+        self.assertEqual([line for path in [ROOT / "scripts/setup.py", *(ROOT / "scripts/setup_parts").glob("*.py")] for line in self.found(path, files)], [])
 
     def test_the_words_are_found(self):
         for line in ('subprocess.run(["claude", "-p"])', 'env["ANTHROPIC_API_KEY"]', 'run("systemctl")', 'event["tool_name"]'):

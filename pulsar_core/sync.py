@@ -1,13 +1,15 @@
 """`pulsar sync`: the routines and timers here, as the default branch and this machine's settings say."""
 import contextlib
 import io
-import json
 import re
 import sys
 import tomllib
 from pathlib import Path
 
-from . import accounts, common, connectors, consent, github_app, local_settings, places, repositories, reviews, routines
+from . import (
+    accounts, common, connectors, consent, files, github_app, installing, local_settings, places, repositories,
+    reviews, routines,
+)
 from .connectors import ConnectorError
 
 
@@ -17,10 +19,7 @@ def setup_unfinished(repo):
     A repository that has its timers here goes on as it was."""
     if any(r.get("constellation") for r in routines.all_routines(repo)):
         return False
-    try:
-        return not json.loads((common.STATE / "setup" / f"{repo}.json").read_text()).get("ready")
-    except (OSError, ValueError):
-        return True
+    return not files.load(installing.setup_file(repo), {}).get("ready")
 
 
 def sync_quietly(repo_name, url):

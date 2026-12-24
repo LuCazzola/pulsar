@@ -25,11 +25,6 @@ def one_line(value, most, least=1):
     return isinstance(value, str) and least <= len(value.strip()) and len(value) <= most and not re.search(r"[\x00-\x1f\x7f]", value)
 
 
-def why_of(error):
-    """The first line of what went wrong, for a person."""
-    return (str(error).removeprefix("pulsar: ").strip().splitlines() or [type(error).__name__])[0]
-
-
 UNSEEN = "\u200b"  # a space of no width: a person sees no difference, and GitHub and its bots find no name and no command
 
 

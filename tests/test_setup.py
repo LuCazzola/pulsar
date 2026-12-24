@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Tests `pulsar setup` from facts to the last gate: a throwaway repository, home and GitHub, and
 stand-ins for claude, gh, bwrap, systemctl and loginctl. Nothing of the real computer is written."""
-import importlib.util
 import json
 import os
 import pty
@@ -576,10 +575,8 @@ class SetupTest(unittest.TestCase):
 
     def test_a_lock_that_is_not_known_is_no_lock(self):
         """The gate of the protection by itself: the gate before it asks GitHub nearly the same."""
-        spec = importlib.util.spec_from_file_location("pulsar_setup", ROOT / "scripts/setup.py")
-        setup = importlib.util.module_from_spec(spec)
-        sys.path.insert(0, str(ROOT))
-        spec.loader.exec_module(setup)
+        sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
+        from setup_parts import protection as setup
         def none(_s):
             raise setup.NoPlan("GitHub gives no branch protection", "you")
         here = types.SimpleNamespace(repo="demo", url="https://github.com/acme/demo.git")

@@ -117,7 +117,7 @@ def project_words(folder, commit, agent):
     skills = []
     for path in named(agent.skill_files)[:PROJECT_FILES]:
         meta = repositories.parse_agent(consent.show(folder, commit, path) or "")[0]
-        skills.append(consent.clean(f"- {(meta.get('name') or path.split('/')[-2])[:60]} (`{path}`): {cut(meta.get('description') or 'no description', SKILL_CHARS)}"))
+        skills.append(common.plain_line(f"- {(meta.get('name') or path.split('/')[-2])[:60]} (`{path}`): {cut(meta.get('description') or 'no description', SKILL_CHARS)}"))
     return words + ("\n\nThe project has these skills. When one fits your work, read its file and follow it:\n" + "\n".join(skills) if skills else "")
 
 

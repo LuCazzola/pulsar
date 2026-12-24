@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import common, records, repositories, states, trust
 from . import about, show
-from .plain import cut, one_line, plain_text, quiet, why_of
+from .plain import cut, one_line, plain_text, quiet
 
 KINDS = ("yes-no", "choice", "text")
 YES_NO = ("Yes", "No")
@@ -253,11 +253,11 @@ def cmd_ask(args):
         if not now or any(now.get(key) != ask[key] for key in ask):  # the same question again only moves the issue
             repositories.gh(here, f"{path}/comments", "POST", {"body": records.record_text(session, "", "", "", ask_text(ask, policy["owner"]["login"]), dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        common.die(f"could not ask on #{args.number}: {why_of(error)}")
+        common.die(f"could not ask on #{args.number}: {common.first_line(error)}")
     try:
         to_human(here, args.number)
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        common.die(f"the question is on #{args.number}, but its state did not change: {why_of(error)}. Run the same command again")
+        common.die(f"the question is on #{args.number}, but its state did not change: {common.first_line(error)}. Run the same command again")
     print(f"asked on #{args.number}. It waits for the human: take other work")
 
 

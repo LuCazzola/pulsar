@@ -216,6 +216,14 @@ def config_of(base):
     return tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
 
 
+def config_at(base):
+    """The same, and {} also when it is not valid."""
+    try:
+        return config_of(base)
+    except ValueError:
+        return {}
+
+
 def names_at(base, folder, ending):
     """The files in a folder of .skills/pulsar/ on the default branch, as paths."""
     listed = common.sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{default_branch(base)}", f".skills/pulsar/{folder}/", cwd=base).splitlines()

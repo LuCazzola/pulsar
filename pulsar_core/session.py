@@ -1,7 +1,6 @@
 """One session of a coding agent, from the fresh clone to its record."""
 import contextlib
 import datetime as dt
-import fcntl
 import json
 import os
 import shutil
@@ -57,12 +56,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     rid = routine["id"]
     if pause.on(routine["repo"]) and not even_paused:
         return {"id": rid, "outcome": "paused"}
-    lock_path = common.STATE / "locks" / f"{rid}.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(lock_path, "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    lock = common.lock_of(f"{rid}.lock", wait=False)
+    if lock is None:
         return {"id": rid, "outcome": "busy"}
 
     started = dt.datetime.now()

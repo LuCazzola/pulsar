@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import common, records, repositories, trust
 from . import folder, load, save
-from .plain import plain_text, quiet, why_of
+from .plain import plain_text, quiet
 
 QUESTION, REPLY = (re.compile(rf"<!-- pulsar-{name} (\{{[^\n]*\}}) -->") for name in ("about", "reply"))
 REPLY_WORDS, REPLY_CHARS, SAID_MOST, DAYS = 60, 600, 10, 7
@@ -97,5 +97,5 @@ def cmd_reply(args):
         session = json.loads(Path(os.environ["PULSAR_SESSION"]).read_text())
         repositories.gh(here, path, "POST", {"body": records.record_text(session, "", "", "", f"{text}\n\n{block('reply', {'text': text})}", dt.datetime.now())})
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        common.die(f"could not reply on #{args.number}: {why_of(error)}")
+        common.die(f"could not reply on #{args.number}: {common.first_line(error)}")
     print(f"replied on #{args.number}")

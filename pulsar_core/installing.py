@@ -57,6 +57,11 @@ def cmd_install(_args):
               f"echo 'export PATH=\"{link.parent}:$PATH\"' >> {rc} && . {rc}")
 
 
+def setup_file(repo):
+    """What `pulsar setup` remembers of a repository on this computer: the accepted plan, `ready`, the proof of `verify`."""
+    return common.STATE / "setup" / f"{repo}.json"
+
+
 def cmd_setup(argv):
     """`pulsar setup` is scripts/setup.py, beside the templates it installs. A plugin copy that is
     newer than the installed runner takes over, so a setup never installs old files."""

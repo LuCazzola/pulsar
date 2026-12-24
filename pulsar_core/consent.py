@@ -48,7 +48,7 @@ def refuse_links(listed):
     would read the link and not what it leads to, and what it leads to could change without a yes."""
     for mode, path in listed:
         if mode in ("120000", "160000") and (OWN.startswith(f"{path}/") or path.startswith(OWN)):
-            raise Unknown(f"`{clean(path)}` is {'a link' if mode == '120000' else 'another repository'}, and what stands there decides what runs on "
+            raise Unknown(f"`{common.plain_line(path)}` is {'a link' if mode == '120000' else 'another repository'}, and what stands there decides what runs on "
                           "this computer. Put the files themselves there")
 
 
@@ -309,12 +309,7 @@ def shown(repo, base):
             lines += ["", *git(base, "diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U1", before["commit"], head, "--", *dict.fromkeys(paths)).stdout.splitlines()]
         elif paths:
             lines += texts(base, head, list(dict.fromkeys(paths)))
-    return head, now, [clean(line) for line in lines]
-
-
-def clean(line):
-    """One line of a text that somebody else wrote, for a terminal: no sign in it moves the cursor or hides a line."""
-    return "".join(c if c.isprintable() or c == "\t" else "?" for c in line)
+    return head, now, [common.plain_line(line) for line in lines]
 
 
 def shipped(path, text, version):

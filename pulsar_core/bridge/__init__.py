@@ -5,6 +5,7 @@ import datetime as dt
 import json
 
 from .. import common, files
+from ..files import load  # noqa: F401  (for the modules here)
 
 
 class core:  # noqa: N801
@@ -17,15 +18,6 @@ def folder(repo):
     path = common.STATE / "page" / repo
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def load(path, default):
-    """What `save` wrote, or `default`: also when the file holds another kind of thing."""
-    try:
-        found = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return default
-    return found if default is None or isinstance(found, type(default)) else default
 
 
 def save(path, data):

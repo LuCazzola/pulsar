@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .. import files
 from .base import GUARANTEES, Agent, ConnectorError, Result, Session, State, TimedOut
 
 BACKGROUND_CUT = "Background tasks still running"  # its line in stderr when it stops them
@@ -55,14 +56,6 @@ def run_group(command, limit=None, **more):
             with contextlib.suppress(subprocess.TimeoutExpired):
                 if program.poll() is None:
                     program.wait(wait)
-
-
-def read_json(path):
-    try:
-        found = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return {}
-    return found if isinstance(found, dict) else {}
 
 
 class ClaudeCode(Agent):
@@ -131,7 +124,7 @@ class ClaudeCode(Agent):
     def billing_problem(self, account):
         """(what, fix) when the account's settings send sessions to a paid key, else None. It reads names, no value."""
         file = Path(account) / "settings.json"
-        given = read_json(file)
+        given = files.load(Path(file), {})
         env = given.get("env")
         named = ["apiKeyHelper"] if given.get("apiKeyHelper") else [k for k in (env if isinstance(env, dict) else {}) if PAID.fullmatch(k)]
         return (f"`{named[0]}` in {file} sends sessions to API billing, not to your plan", f"Take `{named[0]}` out of that file") if named else None
@@ -139,7 +132,7 @@ class ClaudeCode(Agent):
     def open_sandbox(self, account):
         """(what, fix) when the account's settings open the sandbox of every session, else None."""
         file = Path(account) / "settings.json"
-        given = read_json(file).get("sandbox")
+        given = files.load(Path(file), {}).get("sandbox")
         given = given if isinstance(given, dict) else {}
         network = given.get("network") if isinstance(given.get("network"), dict) else {}
         for name, on in (("excludedCommands", given.get("excludedCommands")), ("network.allowAllUnixSockets", network.get("allowAllUnixSockets"))):
@@ -159,7 +152,7 @@ class ClaudeCode(Agent):
         return ((probe.stderr.strip() or probe.stdout.strip()).splitlines() or ["no answer"])[-1][:200]
 
     def models(self, account):
-        given = read_json(Path(account) / "settings.json")
+        given = files.load(Path(account) / "settings.json", {})
 
         def named(id_, key):
             family = id_.removeprefix("claude-").split("-")[0]
@@ -418,7 +411,7 @@ class ClaudeCode(Agent):
     def plugin_copies(self):
         """Those of pulsar's own marketplace. Anybody can give a marketplace that name, so its recorded address counts."""
         plugins = self.session_account() / "plugins"
-        market = read_json(plugins / "known_marketplaces.json").get("lucazzola")
+        market = files.load(plugins / "known_marketplaces.json", {}).get("lucazzola")
         source = market.get("source") if isinstance(market, dict) else None
         address = " ".join(str(source.get(key, "")) for key in ("repo", "url")) if isinstance(source, dict) else ""
         if address.strip() and not re.fullmatch(r"((https://|ssh://git@|git@)github\.com[/:])?LuCazzola/skills(\.git)?/?", address.strip(), re.I):

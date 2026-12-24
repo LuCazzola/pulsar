@@ -1,7 +1,6 @@
 """state.json: what the control page shows, from GitHub and from this computer, with no model."""
 import re
 import time
-import tomllib
 from pathlib import Path
 
 from .. import (
@@ -15,13 +14,6 @@ from .plain import LINE_CHARS, cut, line_of, words_of
 MERGED_SHOWN, RUNS_SHOWN, TASKS_SHOWN = 20, 20, 100
 OUTCOMES = {"success": "ok", "error": "failed", "timeout": "failed", "cut": "failed", "setup-failed": "failed", "preflight-failed": "failed",
             "blocked": "blocked", "budget": "blocked", "paused": "blocked"}
-
-
-def config_at(base):
-    try:
-        return tomllib.loads(repositories.read_at_default(base, ".skills/pulsar/config.toml") or "")
-    except ValueError:
-        return {}
 
 
 def labels_at(base):
@@ -70,7 +62,7 @@ def merge_ask(base, listed, declined, policy):
     if pull.get("mergeable") is False or declined.get(str(pull["number"])) == sha:
         return None
     review, checks = reviews.review_of(base, sha, policy)
-    if checks in ("failure", "pending") or checks == "none" and config_at(base).get("ci", {}).get("runs_checks"):
+    if checks in ("failure", "pending") or checks == "none" and repositories.config_at(base).get("ci", {}).get("runs_checks"):
         return None  # with `runs_checks`, a commit without a check is one that GitHub did not come to yet
     inside = {commit["sha"] for commit in trust.gh_all(base, f"{path}/commits")}
     closed = repositories.gh(base, f"repos/{{owner}}/{{repo}}/pulls?state=closed&base={pull['head']['ref']}&sort=updated&direction=desc&per_page=100") or []
@@ -168,7 +160,7 @@ def read_github(repo, url):
             item["say"] = sorted(item["say"] + [dict(s, when=iso(s["when"]) or "") for s in about.said(comments, policy)], key=lambda s: s["when"])
             item["when"] = max([item["when"], *[s["when"] for s in item["say"]]], key=report.moment)
     return {"asks": asks, "milestones": open_milestones, "tasks": tasks[:TASKS_SHOWN], "merged": merged, "methods": methods, "work": work,
-            "timezone": config_at(base).get("schedule", {}).get("timezone", "")}
+            "timezone": repositories.config_at(base).get("schedule", {}).get("timezone", "")}
 
 
 def next_iso(routine):

@@ -1,7 +1,7 @@
 // The page's life: signing in, the password, reading the state, holding and sending requests, and drawing.
 import {h, show} from './dom.js';
 import {connect, counts} from './github.js';
-import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, morning, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
+import {ahead, cut, date, HOLD, IDLE, join, MERGE, moment, named, proper, pull, read, reply, request, schedule, settle, slot, sum, timer} from './logic.js';
 import {tend} from './media.js';
 import {space} from './sky.js';
 import * as vault from './vault.js';

@@ -4,31 +4,25 @@
 Any error is silent: a hook must never stop a session."""
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
-PLUGIN_RUNNER = Path(__file__).resolve().parents[1] / "bin" / "pulsar"
-INSTALLED = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar") / "bin" / "pulsar"
-
-
-def version_of(path):
-    found = re.search(r'^VERSION = "([^"]+)"', path.read_text(), re.M)
-    return found.group(1) if found else "0"
-
-
-def key(version):
-    return [int(n) for n in re.findall(r"\d+", version)]
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
     if os.environ.get("PULSAR_CAN"):  # an agent session: its runner is the one that started it
         return
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or ".")
-    if not (project / ".skills/pulsar/config.toml").is_file() or not INSTALLED.is_file():
+    if not (project / ".skills/pulsar/config.toml").is_file():
         return
-    mine, theirs = version_of(PLUGIN_RUNNER), version_of(INSTALLED)
-    if key(theirs) < key(mine):
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT))
+    from pulsar_core import common, installing
+    if not common.INSTALLED.is_file():
+        return
+    mine, theirs = common.VERSION, installing.file_version(common.INSTALLED) or "0"
+    if common.version_key(theirs) < common.version_key(mine):
         print(json.dumps({"systemMessage": f"pulsar: the timers run the runner {theirs}, and the plugin is {mine}. "
                                            "Run /pulsar:init to update this repository and the runner."}))
 

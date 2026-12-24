@@ -38,7 +38,7 @@ PLUGIN = Path(__file__).resolve().parents[1]
 TEMPLATES = PLUGIN / "templates"
 LOCK = PLUGIN / "templates.lock.json"
 sys.path.insert(0, str(PLUGIN))
-from pulsar_core import files  # noqa: E402
+from pulsar_core import common, files  # noqa: E402
 
 # ---- what this plugin installs, and where ---------------------------------------------
 MARKER = ".skills/pulsar/config.toml"           # holds `version = "<plugin version>"`
@@ -111,18 +111,14 @@ def load_lock():
     return json.loads(LOCK.read_text()) if LOCK.exists() else {}
 
 
-def version_key(version):
-    return [int(n) for n in re.findall(r"\d+", version)]
-
-
 def since(lock, installed):
     """The releases before the recorded one, and the recorded one and later. With no version
     recorded, every release is in the second list."""
-    versions = sorted(lock, key=version_key)
+    versions = sorted(lock, key=common.version_key)
     # The numbers restarted once. A release from before is under `0.0.0-<its number>`. A number
     # used on both sides counts from the earlier one: more releases compared, none missed.
     start = next((v for v in (f"0.0.0-{installed}", installed) if v in lock), None)
-    later = [v for v in versions if not start or version_key(v) >= version_key(start)]
+    later = [v for v in versions if not start or common.version_key(v) >= common.version_key(start)]
     return [lock[v] for v in versions if v not in later], [lock[v] for v in later]
 
 
@@ -298,7 +294,7 @@ def main():
             sys.exit(f"compare: {version} is released (tag {tag}), and its hashes must stay those of the release. "
                      "Raise the version in plugin.json first, then record")
         lock[version] = now
-        LOCK.write_text(json.dumps(dict(sorted(lock.items(), key=lambda kv: version_key(kv[0]))), indent=1) + "\n")
+        LOCK.write_text(json.dumps(dict(sorted(lock.items(), key=lambda kv: common.version_key(kv[0]))), indent=1) + "\n")
         return
     if not (repo / MARKER).exists():
         sys.exit(f"compare: {MARKER} not found in {repo}: nothing is installed here")

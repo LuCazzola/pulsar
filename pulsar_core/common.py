@@ -3,6 +3,9 @@
 Name a value of this module as `common.STATE`, and do not import the name itself: a test starts with another
 environment, and reads this module again."""
 import contextlib
+import fcntl
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -100,6 +103,25 @@ def path_matches(path, pattern):
     if pattern.endswith("/") and "/" not in pattern[:-1]:
         return pattern[:-1].casefold() in path.casefold().split("/")
     return from_top(path, pattern)
+
+
+def digest(value):
+    """A hash of a value that JSON can hold."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def lock_of(name, wait):
+    """A lock of this computer, held until it is closed or this process ends. None when another process has it and
+    `wait` is off."""
+    path = STATE / "locks" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        handle.close()
+        return None
+    return handle
 
 
 PERSONS_UMASK = []  # for what `pulsar setup` writes in the person's own checkout

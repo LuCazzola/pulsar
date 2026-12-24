@@ -11,10 +11,15 @@ def approval(number, base):
     return f"The reviewer approved #{number} into {base}"[:140]
 
 
+def last_review(every, sha):
+    """The newest review status of a commit, or None. Only this list says who posted it."""
+    return next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == states.REVIEW), None)
+
+
 def reviewed(every, sha, policy, number, base):
     """Whether the reviewer, which is the agents' app, approved this commit for this pull request and this base.
     The newest status counts, and only this list says who posted it."""
-    last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == states.REVIEW), None)
+    last = last_review(every, sha)
     return bool(last) and last.get("state") == "success" and trust.standing(last.get("creator"), policy) == "agents" \
         and (last.get("description") == approval(number, base)
              or last.get("description") == "The reviewer approved it" and str(last.get("created_at") or "9") < "2027")  # from before 0.3.17
@@ -22,7 +27,7 @@ def reviewed(every, sha, policy, number, base):
 
 def owner_approved(every, sha, policy):
     """Whether the newest review status of a commit is the owner's own. Everybody who can push can post one."""
-    last = next((s for s in every(f"/commits/{sha}/statuses") if s.get("context") == states.REVIEW), None)
+    last = last_review(every, sha)
     return bool(last) and last.get("state") == "success" and trust.standing(last.get("creator"), policy) == "owner"
 
 

@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from . import (
-    accounts, common, connectors, consent, desk, github_app, history, installing, locks, package, places,
+    accounts, common, connectors, consent, desk, files, github_app, history, installing, locks, package, places,
     repositories, reviews, rights, routines, states, sync, trust,
 )
 from .bridge import page
@@ -33,10 +33,7 @@ def verified_line(repo, config, azimuth):
     date = config.get("sandbox", {}).get("verified")
     if not date:
         return False, "finish /pulsar:init"
-    try:
-        proof = json.loads((common.STATE / "setup" / f"{repo}.json").read_text()).get("proof") or {}
-    except (OSError, ValueError, AttributeError):
-        proof = {}
+    proof = files.load(installing.setup_file(repo), {}).get("proof") or {}
     if not proof:
         return None, f"{date}, by the repository's word. This computer ran no test of it: `pulsar verify` does"
     if proof.get("of") != proof_of(config, azimuth):

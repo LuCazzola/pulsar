@@ -1,6 +1,7 @@
-"""Writing a file where others can write too. A repository can hold a link under any name, and a write through
+"""Files: JSON that may be damaged, and writing where others can write too. A repository can hold a link under any name, and a write through
 it would land wherever the link leads: in a git hook, or in the home folder."""
 import contextlib
+import json
 import os
 import shutil
 import stat
@@ -76,3 +77,12 @@ def new_folder(path):
         else:
             path.unlink()
     path.mkdir()
+
+
+def load(path, default):
+    """The JSON in a file, or `default`: also when the file holds another kind of thing."""
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+    return found if default is None or isinstance(found, type(default)) else default

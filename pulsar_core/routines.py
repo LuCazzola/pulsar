@@ -1,6 +1,5 @@
 """The routines on this computer: a named, scheduled prompt for one repository. Their files, their timers, the
 name of a repository here, and the agents of a constellation."""
-import fcntl
 import json
 import os
 import subprocess
@@ -204,14 +203,7 @@ def members(routine):
 def pass_lock(rid, wait=False):
     """One constellation runs in one place at a time. Returns the held lock, or None when a
     pass of it is running and `wait` is off. The lock ends with this process."""
-    path = common.STATE / "locks" / f"{rid}.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(path, "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-    except BlockingIOError:
-        return None
-    return lock
+    return common.lock_of(f"{rid}.lock", wait)
 
 
 def next_start(routine):
