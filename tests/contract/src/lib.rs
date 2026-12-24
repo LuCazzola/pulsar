@@ -7,9 +7,11 @@ pub mod github;
 pub mod guards;
 pub mod program;
 pub mod session;
+pub mod stage;
 pub mod world;
 
 pub use github::GitHub;
+pub use stage::Stage;
 pub use world::{Ran, World, json_file};
 
 /// A [`World`] for one case: `world!()`, or `world!(config)` with another `.skills/pulsar/config.toml`.
