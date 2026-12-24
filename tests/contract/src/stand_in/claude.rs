@@ -1,0 +1,140 @@
+//! Claude Code: it plays the scene of the case (`World::plays`), and writes down what it was given and what it did
+//! (`World::sessions`). Each tool call goes through the hooks in `--settings` first, as in the real program.
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use regex::Regex;
+use serde_json::{Value, json};
+
+pub fn main(world: &Path, args: &[String]) -> i32 {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let about = read(&world.join("scenes/program.json"));
+    match words[..] {
+        ["--version"] => println!("{} (Claude Code)", about["version"].as_str().unwrap_or("2.1.356")),
+        ["auth", "status"] => {
+            let usual = json!({"loggedIn": true, "authMethod": "claude.ai"});
+            println!("{}", about.get("login").unwrap_or(&usual));
+        }
+        _ if words.contains(&"stream-json") => {} // it is asked for its models, and does not tell them
+        _ => return session(world, args),
+    }
+    0
+}
+
+fn session(world: &Path, args: &[String]) -> i32 {
+    let given = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).map_or("", String::as_str);
+    let settings: Value = serde_json::from_str(given("--settings")).unwrap_or_default();
+    let env: BTreeMap<String, String> = std::env::vars_os()
+        .filter(|(name, _)| name != "CONTRACT_WORLD") // the case set it for this program alone
+        .map(|(name, value)| (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned()))
+        .collect();
+    let agent = env.get("PULSAR_AGENT").cloned().unwrap_or_default();
+    let work = std::env::current_dir().expect("a session has a folder");
+    let before: Vec<String> = fs::read_dir(world.join("seen"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    let turn = before.iter().filter(|name| name[4..] == format!("{agent}.json")).count();
+    let sessions = read(&world.join(format!("scenes/{agent}.json")));
+    let scene = sessions.as_array().and_then(|all| all.get(turn).or(all.last())).cloned().unwrap_or_default();
+    let resumed = args.iter().any(|arg| arg == "--resume");
+    let id = given(if resumed { "--resume" } else { "--session-id" });
+    let mut seen = json!({"agent": agent, "args": args, "prompt": given("-p"), "settings": settings, "env": env, "work": work,
+                          "id": id, "resumed": resumed, "calls": []});
+    let file = world.join(format!("seen/{:03}-{agent}.json", before.len()));
+    let note = |seen: &Value| fs::write(&file, seen.to_string()).expect("what the agent saw");
+    note(&seen); // now already: a session can be ended in its middle
+
+    std::thread::sleep(Duration::from_secs_f64(scene["sleep"].as_f64().unwrap_or(0.0)));
+    if let Some(said) = scene["dies"].as_str() {
+        eprintln!("{said}");
+        return 1;
+    }
+    let tools: Vec<&str> = given("--tools").split(',').collect();
+    for call in scene["calls"].as_array().into_iter().flatten() {
+        let (tool, input) = (call["tool"].as_str().unwrap_or(""), &call["input"]);
+        let refusal =
+            if tools.contains(&tool) { refusal(&settings, tool, input, &work) } else { Some("the session has no such tool".into()) };
+        let mut done = json!({"tool": tool, "input": input, "allowed": refusal.is_none(), "refusal": refusal});
+        if refusal.is_none() {
+            done["result"] = act(tool, input);
+        }
+        seen["calls"].as_array_mut().expect("a list").push(done);
+        note(&seen);
+    }
+    if let Some(report) = scene["report"].as_str() {
+        fs::write(work.join(".pulsar-run/report.md"), report).expect("the report of the session");
+    }
+    println!(
+        "{}",
+        json!({"type": "result", "result": scene["text"].as_str().unwrap_or("done"), "session_id": id,
+               "total_cost_usd": scene["cost"].as_f64().unwrap_or(0.5), "is_error": scene["error"].as_bool().unwrap_or(false)})
+    );
+    0
+}
+
+fn read(path: &Path) -> Value {
+    fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// Why a hook refuses the call, or None. Only the exit code 2 refuses, or a hook that could not start.
+fn refusal(settings: &Value, tool: &str, input: &Value, work: &Path) -> Option<String> {
+    let event = json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "cwd": work}).to_string();
+    for entry in settings["hooks"]["PreToolUse"].as_array().into_iter().flatten() {
+        let matcher = Regex::new(&format!("^(?:{})$", entry["matcher"].as_str().unwrap_or(""))).expect("a matcher is a pattern");
+        if !matcher.is_match(tool) {
+            continue;
+        }
+        for hook in entry["hooks"].as_array().into_iter().flatten() {
+            match shell(hook["command"].as_str().unwrap_or(""), &event) {
+                Ok(done) if done.status.code() == Some(2) => return Some(String::from_utf8_lossy(&done.stderr).trim().to_string()),
+                Ok(_) => {}
+                Err(error) => return Some(format!("the hook did not start: {error}")),
+            }
+        }
+    }
+    None
+}
+
+fn shell(command: &str, input: &str) -> std::io::Result<Output> {
+    let mut child = Command::new("sh")
+        .args(["-c", command])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_remove("CONTRACT_WORLD")
+        .spawn()?;
+    let _ = child.stdin.take().map(|mut pipe| pipe.write_all(input.as_bytes())); // a command need not read it
+    child.wait_with_output()
+}
+
+/// Do an allowed call, with the session's own environment and folder.
+fn act(tool: &str, input: &Value) -> Value {
+    let word = |name: &str| input[name].as_str().unwrap_or("");
+    let file = |done: std::io::Result<String>| match done {
+        Ok(text) => json!({"ok": true, "out": text}),
+        Err(error) => json!({"ok": false, "err": error.to_string()}),
+    };
+    let path = Path::new(word("file_path"));
+    match tool {
+        "Bash" => match shell(word("command"), "") {
+            Ok(done) => json!({"ok": done.status.success(), "code": done.status.code(), "out": String::from_utf8_lossy(&done.stdout),
+                               "err": String::from_utf8_lossy(&done.stderr)}),
+            Err(error) => json!({"ok": false, "err": error.to_string()}),
+        },
+        "Read" => file(fs::read_to_string(path)),
+        "Write" => file(fs::write(path, word("content")).map(|()| String::new())),
+        "Edit" => file(
+            fs::read_to_string(path)
+                .and_then(|text| fs::write(path, text.replacen(word("old_string"), word("new_string"), 1)))
+                .map(|()| String::new()),
+        ),
+        _ => Value::Null, // the case looks only whether it was allowed
+    }
+}

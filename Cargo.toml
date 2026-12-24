@@ -1,0 +1,7 @@
+# The Rust side of pulsar. Now it holds only the outside test suite, which tests any program that `PULSAR_BIN` names.
+[workspace]
+members = ["tests/contract"]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

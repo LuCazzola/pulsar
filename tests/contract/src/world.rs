@@ -1,0 +1,362 @@
+//! The world of one case: a temporary folder with all that the program under test can reach.
+//!
+//! ```text
+//! home/      the home folder           state/    PULSAR_HOME        bin/     the stand-ins, first on the PATH
+//! config/    PULSAR_CONFIG             units/    PULSAR_UNIT_DIR    tmp/     TMPDIR
+//! demo.git/  the repository on GitHub  demo/     the person's checkout of it
+//! scenes/    what the coding agent plays          seen/     what it saw and did
+//! systemctl  what systemd was told, one call a line
+//! ```
+//!
+//! The program starts with an empty environment and gets only what is set here, so nothing of the person or of the
+//! session around the suite reaches it.
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+use crate::github::{self, GitHub, REPOSITORY};
+use crate::program;
+
+/// `.skills/pulsar/config.toml` of a repository whose setup is finished. It has no setup command, so no case that
+/// uses it needs a box.
+pub const CONFIG: &str = r#"
+version = "0.3.22"
+[identity]
+github_app = "pulsar-acme-demo"
+[sandbox]
+bash_sandbox = true
+allowed_domains = ["github.com", "api.github.com"]
+deny_read = ["~"]
+verified = "2026-12-24"
+[limits]
+free_gb = 0
+[schedule]
+timezone = "Europe/Rome"
+"#;
+
+/// The longest that one start of the program may take.
+const LIMIT: Duration = Duration::from_secs(50);
+/// Where the real programs are. A case never uses the PATH of the person.
+const SYSTEM: &str = "/usr/bin:/bin";
+/// Programs that act outside the case. The stand-in for `claude`, `gh`, `systemctl`, `systemd-run` and `loginctl`
+/// answers; it refuses the others, so a case that needs one sees that it has none.
+const STAND_INS: &[&str] = &[
+    "claude",
+    "gh",
+    "systemctl",
+    "systemd-run",
+    "loginctl",
+    "ssh",
+    "sbatch",
+    "squeue",
+    "sacct",
+    "scancel",
+    "docker",
+    "podman",
+    "apptainer",
+    "xdg-open",
+];
+
+pub struct World {
+    folder: TempDir,
+    pub github: GitHub,
+    env: BTreeMap<OsString, OsString>,
+}
+
+/// How one start of the program ended.
+#[derive(Debug)]
+pub struct Ran {
+    /// None when a signal ended it.
+    pub code: Option<i32>,
+    pub out: String,
+    pub err: String,
+}
+
+impl Ran {
+    /// The lines of the output that have each of these words.
+    pub fn lines_with(&self, words: &[&str]) -> Vec<&str> {
+        self.out.lines().filter(|line| words.iter().all(|word| line.contains(word))).collect()
+    }
+}
+
+impl World {
+    /// Use `world!()`, which knows where cargo put the stand-in.
+    pub fn new(stand_in: &str, config: &str) -> World {
+        World::within(&std::env::temp_dir(), stand_in, config)
+    }
+
+    /// Use `world_with_boxes!(config)`. This case has the real `bwrap`. `place` is a folder outside `/tmp`: a box puts
+    /// an empty folder over `/tmp`, and that alone would hide the home folder of a case in it.
+    pub fn with_boxes(place: &str, stand_in: &str, config: &str) -> World {
+        fs::create_dir_all(place).expect("cargo's folder for tests"); // cargo makes it once, and not again when it is gone
+        let world = World::within(Path::new(place), stand_in, config);
+        fs::remove_file(world.path("bin/bwrap")).expect("the stand-in was there");
+        world
+    }
+
+    fn within(place: &Path, stand_in: &str, config: &str) -> World {
+        let folder = tempfile::Builder::new().prefix("contract-").tempdir_in(place).expect("a temporary folder");
+        let at = folder.path().canonicalize().expect("the folder is there");
+        let github = GitHub::start();
+        for name in ["home/.claude", "state/setup", "config", "units", "tmp", "bin", "run", "scenes", "seen"] {
+            fs::create_dir_all(at.join(name)).expect("a folder of the case");
+        }
+        for name in ["state", "config", "run", "tmp"] {
+            fs::set_permissions(at.join(name), fs::Permissions::from_mode(0o700)).expect("a private folder");
+        }
+        let world = World { env: environment(&at, &github), folder, github };
+        world.write("github", &world.github.url());
+        for name in STAND_INS {
+            world.program(name, &format!("CONTRACT_WORLD='{}' exec '{stand_in}' {name} \"$@\"", at.display()));
+        }
+        // The preflight asks for the smallest box, which an agent's sandbox refuses. This answers that question alone.
+        world.program(
+            "bwrap",
+            r#"for last; do :; done; [ "$last" = true ] && exit 0; echo 'this case has no box: world_with_boxes!' >&2; exit 97"#,
+        );
+        // Git finds the repository through its address on GitHub, and still names that address, as it does for a person.
+        world.program("git", r#"[ "$*" = "remote get-url origin" ] && set -- config --get remote.origin.url; exec /usr/bin/git "$@""#);
+        world.write("home/.claude/.credentials.json", "{}");
+        world.write(
+            "home/.gitconfig",
+            &format!(
+                "[user]\n\tname = acme\n\temail = acme@example.com\n[url \"{}\"]\n\tinsteadOf = https://github.com/{REPOSITORY}.git\n",
+                at.join("demo.git").display()
+            ),
+        );
+        world.write("config/demo.app.env", &format!("CLIENT_ID={}\n", github::CLIENT_ID));
+        world.write("config/demo.app.pem", &github::key().0);
+        world.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#); // what `pulsar setup` leaves when all its gates pass
+        world.repository(config);
+        world
+    }
+
+    /// The repository on GitHub with one commit, and the person's checkout. A push with a session's login is refused,
+    /// as GitHub does: only a session has a `gh` configuration of its own.
+    fn repository(&self, config: &str) {
+        let bare = self.path("demo.git");
+        self.git(&["init", "-q", "--bare", "-b", "main", &bare.display().to_string()], "");
+        self.program_at(
+            &bare.join("hooks/pre-receive"),
+            r#"[ -z "$GH_CONFIG_DIR" ] || { echo 'Resource not accessible by integration' >&2; exit 1; }"#,
+        );
+        let mut stream = String::from("commit refs/heads/main\ncommitter acme <acme@example.com> 1782000000 +0000\ndata 4\ninit\n");
+        for (path, text) in [(".skills/pulsar/config.toml", config), ("README.md", "# demo\n")] {
+            stream += &format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len());
+        }
+        self.git(&["-C", &bare.display().to_string(), "fast-import", "--quiet"], &stream);
+        self.git(&["clone", "-q", &format!("https://github.com/{REPOSITORY}.git"), &self.checkout().display().to_string()], "");
+    }
+
+    /// Git of the person. The answer is its output.
+    pub fn git(&self, args: &[&str], input: &str) -> String {
+        let mut child = self
+            .command(Path::new("git"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("git starts");
+        child.stdin.take().expect("a pipe").write_all(input.as_bytes()).expect("git reads its input");
+        let done = child.wait_with_output().expect("git ends");
+        assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+        String::from_utf8_lossy(&done.stdout).trim().to_string()
+    }
+
+    /// The commit of the default branch on GitHub.
+    pub fn main(&self) -> String {
+        self.git(&["-C", &self.path("demo.git").display().to_string(), "rev-parse", "main"], "")
+    }
+
+    /// A place in the folder of the case.
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().canonicalize().expect("the folder is there").join(name)
+    }
+
+    pub fn checkout(&self) -> PathBuf {
+        self.path("demo")
+    }
+
+    /// Write a file of the case, and the folders above it. Only this user can read it.
+    pub fn write(&self, name: &str, text: &str) {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().expect("a folder above it")).expect("the folder of the file");
+        fs::write(&path, text).expect("a file of the case");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("a private file");
+    }
+
+    /// Put a shell script on the PATH of the case, before the system's programs.
+    pub fn program(&self, name: &str, script: &str) {
+        self.program_at(&self.path("bin").join(name), script);
+    }
+
+    fn program_at(&self, path: &Path, script: &str) {
+        fs::write(path, format!("#!/bin/sh\n{script}\n")).expect("a program of the case");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("a program can start");
+    }
+
+    /// The person's own team for the repository: one agent `reporter`, alone in the constellation `morning`, which
+    /// starts each day at 07:00.
+    pub fn with_reporter(self) -> World {
+        self.write(
+            "config/demo/agents/reporter.md",
+            "---\nname: reporter\ncan: code\nmodel: opus\nmax_minutes: 5\n---\nWrite the report.\n",
+        );
+        self.write(
+            "config/demo/constellations/morning.toml",
+            "description = \"Write a report.\"\nagents = [\"reporter\"]\nschedule = \"*-*-* 07:00:00\"\n",
+        );
+        self
+    }
+
+    /// What the coding agent plays when it is `agent`: a list with one entry for each of its sessions. The last entry
+    /// repeats. The keys of an entry, each of which can be left out:
+    ///
+    /// - `calls`: the tool calls that it tries, `{"tool": "Bash", "input": {"command": "..."}}`. Each goes through
+    ///   the hooks in `--settings` first. `Bash`, `Read`, `Write` and `Edit` are then done, with the session's own
+    ///   environment.
+    /// - `report`: the text of `.pulsar-run/report.md`
+    /// - `text`: its last message
+    /// - `sleep`: seconds before the first call
+    /// - `cost`: in dollars
+    /// - `error`: true for a session that failed
+    /// - `dies`: what it says on standard error when it ends with no result
+    pub fn plays(&self, agent: &str, sessions: Value) {
+        self.write(&format!("scenes/{agent}.json"), &sessions.to_string());
+    }
+
+    /// The program itself, such as the answer of `claude auth status`: `{"login": {...}, "version": "..."}`.
+    pub fn agent_program(&self, about: Value) {
+        self.write("scenes/program.json", &about.to_string());
+    }
+
+    /// The sessions that the coding agent had, in their order. Each has `args`, `prompt`, `settings`, `env`, `work`,
+    /// `agent`, and `calls`: those of the scene, with `allowed`, and what came out of the ones that ran.
+    pub fn sessions(&self) -> Vec<Value> {
+        files_in(&self.path("seen")).iter().map(|path| json_file(path)).collect()
+    }
+
+    /// The records of the runs of an agent or a constellation, the oldest first.
+    pub fn runs(&self, id: &str) -> Vec<Value> {
+        files_in(&self.path("state/runs").join(id))
+            .iter()
+            .map(|run| run.join("meta.json"))
+            .filter(|meta| meta.is_file())
+            .map(|meta| json_file(&meta))
+            .collect()
+    }
+
+    /// What systemd was told, one call in each entry.
+    pub fn systemctl(&self) -> Vec<String> {
+        fs::read_to_string(self.path("systemctl")).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    /// Do what systemd does when the time of a timer comes: start the command of its service. The timer must be
+    /// there and switched on. The program under test takes the place of the installed one, which this case has not.
+    pub fn timer_fires(&self, id: &str) -> Ran {
+        let told = self.systemctl();
+        let last = told.iter().rfind(|call| call.contains(&format!("pulsar-{id}.timer")));
+        assert!(last.is_some_and(|call| call.contains("enable")), "systemd has no timer for {id}: {told:?}");
+        assert!(self.path("units").join(format!("pulsar-{id}.timer")).is_file(), "the timer of {id} has no file");
+        let service = fs::read_to_string(self.path("units").join(format!("pulsar-{id}.service"))).expect("the service of the timer");
+        let start = service.lines().find_map(|line| line.strip_prefix("ExecStart=")).expect("a command in the service");
+        let mut words = start.split_whitespace();
+        assert_eq!(words.next().map(PathBuf::from), Some(self.path("state/bin/pulsar")), "a timer starts the installed program");
+        self.pulsar(&words.collect::<Vec<_>>())
+    }
+
+    /// Set a variable for the program.
+    pub fn set(&mut self, name: &str, value: &str) {
+        self.env.insert(name.into(), value.into());
+    }
+
+    /// A command with the environment of the case and no other, in the checkout when that is there.
+    pub fn command(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        let here = if self.checkout().is_dir() { self.checkout() } else { self.path("") };
+        command.env_clear().envs(&self.env).current_dir(here);
+        command
+    }
+
+    /// Start the program under test in the checkout, with nobody at a terminal, and wait for its end.
+    pub fn pulsar(&self, args: &[&str]) -> Ran {
+        let (out, err) = (tempfile::tempfile().expect("a file"), tempfile::tempfile().expect("a file"));
+        let give = |file: &File| Stdio::from(file.try_clone().expect("the same file"));
+        let mut child = self
+            .command(&program::under_test())
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(give(&out))
+            .stderr(give(&err))
+            .spawn()
+            .expect("PULSAR_BIN can start");
+        let end = Instant::now() + LIMIT;
+        let mut status = child.try_wait().expect("the program can be waited for");
+        while status.is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+            status = child.try_wait().expect("the program can be waited for");
+        }
+        let _ = child.kill(); // nothing, when it ended
+        let ran = Ran { code: status.and_then(|status| status.code()), out: text_of(out), err: text_of(err) };
+        assert!(status.is_some(), "`pulsar {}` had no end after {LIMIT:?}: {ran:?}", args.join(" "));
+        ran
+    }
+}
+
+fn environment(at: &Path, github: &GitHub) -> BTreeMap<OsString, OsString> {
+    let mut env: BTreeMap<OsString, OsString> = BTreeMap::new();
+    for (name, place) in [
+        ("HOME", "home"),
+        ("XDG_CONFIG_HOME", "home/.config"),
+        ("XDG_DATA_HOME", "home/.local/share"),
+        ("XDG_STATE_HOME", "home/.local/state"),
+        ("XDG_CACHE_HOME", "home/.cache"),
+        ("XDG_RUNTIME_DIR", "run"),
+        ("TMPDIR", "tmp"),
+        ("PULSAR_HOME", "state"),
+        ("PULSAR_CONFIG", "config"),
+        ("PULSAR_UNIT_DIR", "units"),
+        ("PULSAR_LINK_DIR", "home/.local/bin"),
+    ] {
+        env.insert(name.into(), at.join(place).into());
+    }
+    for (name, value) in [
+        ("LANG", "C.UTF-8"),
+        ("USER", "acme"),
+        ("PULSAR_NO_PAGE_CHECK", "1"),
+        ("PULSAR_GITHUB_API", &github.url()),
+        ("PULSAR_FETCH_RETRIES", ""),
+    ] {
+        env.insert(name.into(), value.into());
+    }
+    env.insert("PATH".into(), format!("{}:{SYSTEM}", at.join("bin").display()).into());
+    env
+}
+
+fn text_of(mut file: File) -> String {
+    use std::io::{Read, Seek};
+    let mut bytes = Vec::new();
+    file.rewind().and_then(|()| file.read_to_end(&mut bytes)).expect("what the program said");
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// What is in a folder, in the order of the names. Nothing when there is no folder.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    found.sort();
+    found
+}
+
+pub fn json_file(path: &Path) -> Value {
+    let text = fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
