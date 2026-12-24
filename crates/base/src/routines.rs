@@ -151,6 +151,17 @@ pub fn address_in(folder: &Path) -> Option<String> {
     Some(programs::git(folder, &["remote", "get-url", "origin"]).text()).filter(|url| !url.is_empty())
 }
 
+/// The address of a repository that this computer knows by this name: that of the present folder, else that of its routines.
+pub fn address_of(computer: &Computer, repo: &str) -> Result<String> {
+    if let Some(here) = address_in(Path::new("."))
+        && short_name(computer, &here)? == repo
+    {
+        return Ok(here);
+    }
+    let known = of(computer, repo).first().map(|routine| routine.text("url").to_string());
+    known.ok_or_else(|| Fault::new(format!("this computer does not know '{repo}': run this in the folder of the repository")))
+}
+
 /// The repository that a command is for: the one that is named, else that of the present folder.
 pub fn named_or_here(computer: &Computer, named: &str) -> Result<String> {
     if !named.is_empty() {
@@ -235,7 +246,7 @@ pub fn save(computer: &Computer, routine: &Routine) -> Result<()> {
     let text = serde_json::to_string_pretty(&routine.0).map_err(|error| Fault::new(error.to_string()))?;
     files::write_whole(&path_of(computer, id), &format!("{text}\n"))?;
     let mut env = vec![("PATH".to_string(), unit_path(computer))];
-    env.extend(claude_code::account_env(computer, routine.repo())?);
+    env.extend(claude_code::account_env(computer, &claude_code::account(computer, routine.repo())?));
     computer.timer.install(id, &computer.installed(), &["run", id], &env, routine.text("schedule"), routine.enabled())
 }
 

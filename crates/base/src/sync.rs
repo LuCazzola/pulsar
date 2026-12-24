@@ -47,7 +47,7 @@ pub fn in_checkout(computer: &Computer, checkout: &Path) -> Result<()> {
 
 /// Whether the first timers of a repository would start before `pulsar setup` measured every gate on this computer: the date in
 /// config.toml comes with the files, and anybody can write it. A repository that has its timers here goes on as it was.
-fn setup_unfinished(computer: &Computer, repo: &str) -> bool {
+pub fn setup_unfinished(computer: &Computer, repo: &str) -> bool {
     let ready = tables::says(files::note(&computer.state.join("setup").join(format!("{repo}.json"))).get("ready"));
     !ready && !routines::of(computer, repo).iter().any(|routine| routine.constellation().is_some())
 }

@@ -5,14 +5,20 @@
 use std::process::Command;
 
 /// The test programs, and the cases in them.
-const PROGRAMS: &[&str] = &["commands", "stops", "two_programs"];
+const PROGRAMS: &[&str] = &["commands", "setup", "stops", "two_programs"];
 const CASES: &[&str] = &[
     "list_shows_each_routine_with_its_time_and_its_last_result",
     "logs_show_the_last_runs_and_their_reports",
     "pause_holds_one_repository_until_resume",
     "status_shows_the_settings_that_the_agents_run_with",
     "sync_makes_the_timers_that_the_team_asks_for",
+    "available_names_the_agents_and_the_timers",
+    "a_merge_before_the_yes_is_not_accepted_with_it",
+    "a_session_changes_no_setting_of_this_computer",
+    "accept_takes_a_yes_at_a_terminal_only",
     "agent_names_the_fault_in_a_wrong_file",
+    "settings_of_this_computer_hold_from_the_next_session",
+    "settings_that_somebody_else_merged_start_nothing",
     "a_command_finds_a_constellation_under_its_other_name",
     "a_file_with_a_wrong_form_is_named",
     "both_programs_know_the_old_names_of_the_constellations",

@@ -11,6 +11,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::lines::{self, Line};
+use crate::repository::Clone;
 use crate::routines::agent_in;
 use crate::text::{pattern, slug};
 use crate::{Computer, Fault, Result, Table, fail, files, local, names, tables};
@@ -34,6 +35,37 @@ const OWN: &[(&str, &str, &str)] = own! {
     "constellations": "bug-squad.toml" "code-gardeners.toml" "dev-squad.toml" "dream-team.toml" "research-lab.toml" "task-radar.toml";
     "methods": "elephant-goldfish.md" "lion.md";
 };
+
+/// What each session reads of pulsar. A person can have another form of the first three for one project.
+const PROTOCOL: [(&str, &str); 3] = [
+    ("PROTOCOL.md", include_str!("../../../templates/pulsar/PROTOCOL.md")),
+    ("RECORD.md", include_str!("../../../templates/pulsar/RECORD.md")),
+    ("WRITING.md", include_str!("../../../templates/pulsar/WRITING.md")),
+];
+const RULES: (&str, &str) = ("RULES.md", include_str!("../../../templates/pulsar/RULES.md"));
+/// The most signs of a project's words for one agent.
+const NOTES_MOST: usize = 20_000;
+
+/// The name and the text of each file that tells a session how pulsar works.
+pub fn protocol(computer: &Computer, repo: &str) -> Result<Vec<(&'static str, String)>> {
+    let own = local::own_folder(computer, repo);
+    let mut out = vec![(RULES.0, RULES.1.to_string())];
+    for (name, usual) in PROTOCOL {
+        out.push((name, files::text(&own.join(name))?.unwrap_or_else(|| usual.into())));
+    }
+    Ok(out)
+}
+
+/// What a project adds for one agent: its words in this commit. Until it has some, those that this computer took over from
+/// the agent's file of before 0.3.19.
+pub fn notes_for(computer: &Computer, clone: &Clone, agent: &str, commit: &str) -> Result<String> {
+    let name = format!("{}.md", slug(agent));
+    let text = match clone.show(commit, &format!(".skills/pulsar/notes/{name}")) {
+        Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        None => files::text(&local::own_folder(computer, &clone.repo).join("notes").join(name))?.unwrap_or_default(),
+    };
+    Ok(text.trim().chars().take(NOTES_MOST).collect())
+}
 
 /// A file of the team: how a message names it, and its text.
 pub struct Source {

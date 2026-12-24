@@ -164,6 +164,26 @@ fn accept_takes_a_yes_at_a_terminal_only() {
     assert_eq!(hosts(&world.sessions()[0]), ["github.com", "api.github.com", "example.org"]);
 }
 
+/// Somebody merges once more while the person reads. The yes is for what is on the screen.
+#[test]
+fn a_merge_before_the_yes_is_not_accepted_with_it() {
+    let world = squad(CONFIG);
+    let hub = world.path("demo.git").display().to_string();
+    let first = world.merge(BOB, &[(SETTINGS, &one_more_host())]);
+    let second = world.merge(BOB, &[(SETTINGS, &format!("{}[environment]\nsetup = \"true\"\n", one_more_host()))]);
+    world.git(&["-C", &hub, "update-ref", "refs/heads/main", &first], "");
+    // Git of the case does the second merge right after the program looked at GitHub: `ls-remote` comes after the fetch.
+    let git = std::fs::read_to_string(world.path("bin/git")).expect("git of the case");
+    let merge = format!("case \"$*\" in *ls-remote*) /usr/bin/git -C '{hub}' update-ref refs/heads/main {second};; esac");
+    world.program("git", &format!("{merge}\n{}", git.trim_start_matches("#!/bin/sh\n")));
+    let yes = world.at_terminal(&["accept"], "y\n");
+    assert_eq!(world.main(), second, "the merge came in the middle");
+    let before = yes.out.split("[Y/n]").next().unwrap_or_default();
+    assert!(before.contains("example.org") && !before.contains("environment.setup:"), "what the person saw: {yes:?}");
+    assert_eq!(json_file(&world.path("state/setup/demo.accepted.json"))["commit"], json!(first), "{yes:?}");
+    starts_nothing(&world, "nobody accepted the second merge");
+}
+
 #[test]
 fn settings_that_the_owner_merged_are_taken_and_told() {
     let world = squad(CONFIG);
