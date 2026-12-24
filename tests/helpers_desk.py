@@ -15,7 +15,6 @@ URL = "https://github.com/acme/demo.git"
 BODY = f"Fixes #5: the list\n\n{PERSON}\n\nNo effect claimed: a rename."
 
 
-
 class Desk(Installed):
     def setUp(self):
         super().setUp()
@@ -103,7 +102,6 @@ class Desk(Installed):
 
     def everywhere(self):
         return subprocess.run(["git", "ls-remote", URL], capture_output=True, text=True, env=self.env).stdout
-
 
 
 class Review(Desk):

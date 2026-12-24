@@ -199,15 +199,12 @@ class Token(Steady):
         due = common.RENEW_SECONDS
         self.assertEqual(self.renewed([0, 15, 28800, 28815]), [28800], "eight hours of sleep between two looks")
         self.assertEqual(self.renewed([0, 15, due - 1]), [], "not before it is due")
+        self.assertEqual(self.renewed([0, due, due + 15, due + 30], [False, True]), [due, due + 15], "one that GitHub did not give is asked for again soon")
 
     def test_the_wait_is_short_so_that_the_clock_is_seen(self):
         waited = []
         github_app.renew_when_due(SimpleNamespace(wait=lambda s: waited.append(s) or True), None)
         self.assertLessEqual(waited[0], 60)
-
-    def test_a_token_that_github_did_not_give_is_asked_for_again_soon(self):
-        due = common.RENEW_SECONDS
-        self.assertEqual(self.renewed([0, due, due + 15, due + 30], [False, True]), [due, due + 15])
 
 
 class Loop(Steady):

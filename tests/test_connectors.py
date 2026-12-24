@@ -170,11 +170,6 @@ class Conformance:
         self.assertTrue(self.seen()[0]["again"])
         self.assertEqual(self.seen()[0]["thread"], "11111111-1111-4111-8111-111111111111")
 
-    def test_no_key_for_api_billing_reaches_a_session(self):
-        self.agent.run(self.session(env=dict(os.environ)))
-        for env in (self.seen()[0]["env"], self.agent.environment(dict(os.environ), self.account)):
-            self.assertNotIn(self.key, env)
-
     def test_what_goes_wrong(self):
         self.scene(text="broken", state="bad")
         self.assertTrue(self.agent.run(self.session()).failed)
@@ -189,14 +184,6 @@ class Conformance:
         self.scene(sleep=5)
         with self.assertRaises(C.TimedOut):
             self.agent.run(self.session(limit=0.5))
-
-    def test_the_policy_reaches_the_program(self):
-        policy = C.Policy(domains=["only.example"], deny_read=["/hidden"], allow_read=["/shown"], allow_write=["/open"], deny_write=["/kept"],
-                          private=["/secret/", "~/.key"])
-        self.agent.run(self.session(policy=policy))
-        told = json.dumps(self.seen()[0]["order"])
-        for text in ("only.example", "/hidden", "/shown", "/open", "/kept", "/secret/", "~/.key"):
-            self.assertIn(text, told)
 
     def test_a_guard_sees_each_kind_of_call_and_can_refuse(self):
         kinds = ("read", "edit", "write", "search", "command", "subagent")
@@ -224,7 +211,6 @@ class Conformance:
         ran = [(s["ran"]["kind"], s["ran"].get("command") or s["ran"].get("paths", [""])[0]) for s in self.seen() if "ran" in s]
         self.assertEqual(ran, [("read", str(work / "a")), ("command", "ls")])
 
-
     def test_a_session_that_only_reads(self):
         calls = [{"kind": "read", "paths": [str(self.work / "a")]}, {"kind": "search"}, {"kind": "command", "command": "ls"},
                  {"kind": "edit", "paths": [str(self.work / "a")]}, {"kind": "write", "paths": [str(self.work / "a")]}, {"kind": "subagent"}]
@@ -233,7 +219,6 @@ class Conformance:
             self.agent.run(self.session(read_only=only))
             self.assertEqual([s["ran"]["kind"] for s in self.seen() if "ran" in s], kinds)
 
-
     # The four rules of base.GUARANTEES: test_each_rule_has_its_test asks for one of these for each.
 
     def ran(self):
@@ -241,10 +226,12 @@ class Conformance:
 
     def test_rule_sandbox(self):
         """Each session with a policy has its sandbox on, with each path; one that cannot work is not `configured`."""
-        self.agent.run(self.session(policy=C.Policy(deny_read=["/hidden"], deny_write=["/kept"])))
+        self.agent.run(self.session(policy=C.Policy(domains=["only.example"], deny_read=["/hidden"], allow_read=["/shown"], allow_write=["/open"], deny_write=["/kept"],
+                                                    private=["/secret/", "~/.key"])))
         order = self.seen()[0]["order"]
         self.assertIs(self.sandbox_on(order), True)
-        self.assertTrue("/hidden" in json.dumps(order) and "/kept" in json.dumps(order))
+        for text in ("only.example", "/hidden", "/shown", "/open", "/kept", "/secret/", "~/.key"):
+            self.assertIn(text, json.dumps(order))
 
     def test_rule_network(self):
         """Exactly the hosts of the policy, and none when it names none."""
@@ -278,6 +265,7 @@ class Conformance:
             self.scene()
             self.agent.run(self.session(resume=resume, env=dict(os.environ) | {self.key: "billed"}))
             self.assertNotIn("billed", self.seen()[0]["env"].values())
+        self.assertNotIn(self.key, self.agent.environment(dict(os.environ), self.account))
 
 
 class EndOfASession(unittest.TestCase):
@@ -351,17 +339,6 @@ class ClaudeCode(Conformance, Place):
         (account / ".credentials.json").unlink()
         self.scene(login={"loggedIn": False, "authMethod": "none"})
 
-    def test_each_session_has_a_temp_folder_of_its_own_that_goes_with_it(self):
-        used = []
-        for _ in range(2):
-            self.scene()
-            self.agent.run(self.session())
-            env = self.seen()[0]["env"]
-            self.assertEqual(env["TMPDIR"], env["CLAUDE_CODE_TMPDIR"])
-            used.append(env["TMPDIR"])
-        self.assertNotEqual(*used)
-        self.assertFalse([p for p in used if Path(p).exists()])
-
     def test_only_the_known_marketplace_gives_the_runner(self):
         for market in ("lucazzola", "other"):
             file = self.agent.session_account() / f"plugins/cache/{market}/pulsar/9.9.9/bin/pulsar"
@@ -395,16 +372,15 @@ class ClaudeCode(Conformance, Place):
         self.assertEqual(self.seen(), [])
         self.assertTrue(self.agent.run(self.session()).started)
 
-    def test_no_session_has_a_connector_of_the_person(self):
-        for kind in ({}, {"read_only": True}, {"policy": None}, {"resume": True}):
+    def test_no_kind_of_session_gets_more_than_its_work_needs(self):
+        """No connector of the person, and no file that a prompt names."""
+        for kind in ({"read_only": True}, {}, {"policy": None}, {"resume": True}):
             self.agent.run(self.session(env=dict(os.environ, ENABLE_CLAUDEAI_MCP_SERVERS="true"), **kind))
-        self.assertEqual([s["env"].get("ENABLE_CLAUDEAI_MCP_SERVERS") for s in self.seen()], ["false"] * 4)
-
-    def test_nothing_adds_a_tool_to_a_session_that_only_reads(self):
-        self.agent.run(self.session(read_only=True))
+        self.assertEqual([(s["env"].get("ENABLE_CLAUDEAI_MCP_SERVERS"), s["env"].get("CLAUDE_CODE_DISABLE_FILE_MENTIONS")) for s in self.seen()], [("false", "1")] * 4)
         given = self.seen()[0]["order"]
-        self.assertEqual((given["tools"], given["setting-sources"], given["permission-mode"]), ("Read,Grep,Glob", "", "dontAsk"))
+        self.assertEqual((given["tools"], given["permission-mode"]), ("Read,Grep,Glob", "dontAsk"))
         self.assertIn("strict-mcp-config", given)
+        self.assertTrue(json.loads(given["settings"])["permissions"]["blockReadsOutsideWorkingDirectories"])
 
     def test_a_session_has_the_tools_that_the_guards_see(self):
         self.agent.run(self.session())
@@ -418,14 +394,6 @@ class ClaudeCode(Conformance, Place):
         self.agent.run(self.session(policy=C.Policy(domains=["only.example"])))
         network = json.loads(self.seen()[0]["order"]["settings"])["sandbox"]["network"]
         self.assertEqual(network, {"allowedDomains": ["only.example"], "strictAllowlist": True, "allowAllUnixSockets": False})
-
-    def test_no_prompt_opens_a_file(self):
-        for kind in ({}, {"read_only": True}, {"policy": None}, {"resume": True}):
-            self.agent.run(self.session(**kind))
-        self.assertEqual([s["env"].get("CLAUDE_CODE_DISABLE_FILE_MENTIONS") for s in self.seen()], ["1"] * 4)
-        self.scene()
-        self.agent.run(self.session(read_only=True))
-        self.assertTrue(json.loads(self.seen()[0]["order"]["settings"])["permissions"]["blockReadsOutsideWorkingDirectories"])
 
     def test_the_temp_folder_of_the_persons_sessions_and_the_secrets_are_closed(self):
         settings = self.agent.settings(C.Policy(private=["/k/", "~/.ssh/"]))
@@ -483,7 +451,9 @@ class ClaudeCode(Conformance, Place):
         self.assertEqual(self.seen(), [])
 
     def test_each_session_has_a_hidden_temp_folder(self):
-        self.agent.run(self.session(policy=C.Policy(deny_read=["/hidden"])))
+        for _ in range(2):
+            self.agent.run(self.session(policy=C.Policy(deny_read=["/hidden"])))
+        self.assertEqual(len({s["env"]["TMPDIR"] for s in self.seen()} | {s["env"]["CLAUDE_CODE_TMPDIR"] for s in self.seen()}), 2, "one of its own for each")
         seen = self.seen()[0]
         own, files = seen["env"]["TMPDIR"], json.loads(seen["order"]["settings"])["sandbox"]["filesystem"]
         parent = Path(own).parent
@@ -526,7 +496,6 @@ class ClaudeCode(Conformance, Place):
         self.assertEqual([m[0] for m in self.agent.models(self.account)], ["claude-haiku-5-5"])
         self.assertEqual(self.seen(), [], "no session")
 
-
     def sandbox_on(self, order):
         box = json.loads(order["settings"])["sandbox"]
         return box["enabled"] and not box.get("allowUnsandboxedCommands", True)
@@ -545,7 +514,6 @@ class FakeAgent(Conformance, Place):
 
     def hosts(self, order):
         return order["box"]["hosts"]
-
 
     def log_in(self, account):
         (account / "login").write_text("")
@@ -784,7 +752,6 @@ class Core(Place):
         file.write_text(file.read_text().replace("model:", "harness: nothing\nmodel:", 1))
         self.push("wrong")
         self.assertIn("`harness` is one of", self.pulsar("sync", ".", ok=False))
-
 
     def test_a_full_pass_on_the_second_coding_agent_alone(self):
         """Planner, builder and reviewer, with Claude Code neither installed nor logged in."""

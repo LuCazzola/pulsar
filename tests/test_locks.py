@@ -156,6 +156,8 @@ class Session(Two):
             self.assertEqual(self.take(), "")
         self.no("#5 is taken by another computer", "push")
         self.assertEqual(self.at(D.MINE), "")
+        note = self.run_dir / "guard.json"
+        self.assertEqual(json.loads(note.read_text()).get("tasks", []) if note.exists() else [], [], "a refused task does not count")
         with self.on():
             held = self.locks.Locks(BUILDER)
             held.still({"issue-5": ""})
@@ -164,13 +166,6 @@ class Session(Two):
         self.assertEqual(self.refs(), ["issue-5"])
         self.served.locks.free()
         self.assertEqual(self.refs(), [])
-
-    def test_a_refused_task_does_not_count(self):
-        with self.on():
-            self.take()
-        self.commit()
-        self.no("is taken", "push")
-        self.assertEqual(json.loads((self.run_dir / "guard.json").read_text()).get("tasks", []) if (self.run_dir / "guard.json").exists() else [], [])
 
     def test_a_line_that_was_cut(self):
         """No sign goes out: the lock stays the session's own until somebody takes it over, and then nothing goes to GitHub."""

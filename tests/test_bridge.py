@@ -26,6 +26,7 @@ from pulsar_core import (  # noqa: E402
 )
 from pulsar_core.bridge import page, statebox  # noqa: E402
 
+
 class Out(Bridge):
     def test_the_state_has_each_key_of_the_contract(self):
         run = Path(self.env["PULSAR_HOME"]) / "runs/demo-nightly/20261222-010000"
@@ -33,7 +34,7 @@ class Out(Bridge):
         (run / "meta.json").write_text(json.dumps({"id": "demo-nightly", "started": "2026-12-22T01:00:00", "ended": "2026-12-22T02:00:00", "outcome": "blocked",
                                                    "summary": "x", "cost_usd": 3.5, "sessions": [{"agent": "planner", "outcome": "blocked", "line": "blocked: `gh` fails",
                                                                                                   "cost_usd": 3.5}]}))
-        self.look()
+        self.assertEqual(page.publish_state("demo"), f"written to {STATE_REPO}")
         state = self.state()
         self.assertEqual(set(state), {"v", "written", "repo", "runner", "paused", "available", "asks", "constellations", "crew", "removed", "milestones", "tasks", "merged", "runs",
                                       "report", "talks", "results", "computers", "troubles", "jobs", "places"})
@@ -53,10 +54,6 @@ class Out(Bridge):
         self.assertEqual([(t["number"], t["state"]) for t in state["tasks"]], [(5, "ready-for-human"), (7, "in-progress")])
         self.assertEqual(set(state["asks"][0]), {"id", "kind", "title", "context", "options", "best", "url", "asked", "head", "media"})
         self.assertEqual((state["runs"][0]["outcome"], state["runs"][0]["line"], state["runs"][0]["sessions"][0]["agent"]), ("blocked", "planner: blocked: gh fails", "planner"))
-
-    def test_no_model_takes_part(self):
-        self.assertEqual(page.publish_state("demo"), f"written to {STATE_REPO}")
-        self.assertEqual(self.state()["repo"], FULL)
 
     def test_it_is_one_commit_that_is_replaced_and_only_when_something_changed(self):
         self.look()

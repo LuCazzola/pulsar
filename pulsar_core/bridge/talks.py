@@ -115,7 +115,7 @@ PARTS = (("in_scope", "In scope"), ("out_of_scope", "Out of scope"), ("decisions
 
 
 def shown(repo):
-    """The interviews as state.json carries them. A page from before 0.3.19 takes each entry for one."""
+    """The interviews as state.json carries them. A page from before 0.3.18 takes each entry for one."""
     out = []
     for t in every(repo):
         if t.get("kind"):

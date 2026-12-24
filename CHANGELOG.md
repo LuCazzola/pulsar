@@ -2,7 +2,14 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## Unreleased: 0.3.19
+## 0.3.18 (2026-12-24)
+
+Long jobs on other computers and in containers, and a runner in parts that a person can read.
+
+**Do this after the update**
+
+1. Run `pulsar install` on each computer. With a control page, its files must be new too.
+2. Do you want long jobs? Read `docs/jobs.md`, then run `pulsar place add`. Without that, no job can start.
 
 **Added**
 
@@ -16,27 +23,14 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
-- The page has a footer: whose sign-in it is, "Lock" and "Forget this device", then the links. It stands at the bottom of short pages too.
-
-**Fixed**
-
-- `pulsar page` did not start with Python 3.11, because of one line in the sign-in.
-- On a narrow phone, the title "Milestones" broke in the middle of the word.
-
-**Not tried for real:** SSH and Slurm ran against stand-ins. Podman and Apptainer were never run.
-
-## Unreleased: 0.3.18
-
-**Changed**
-
 - The runner is in parts that a person can read. `bin/pulsar` had 5,800 lines and has 260, and the setup program had 1,600 and has 180. Each subject has its own module. What stood in two places stands in one. Commands, files, timers and state stay as they were.
 - The guard of a session starts faster.
 - "Restless" and "Stop after this session" are two things on the page. Restless off: the agents of this round finish, then no new round starts. Stop: the run ends after the present session, and Restless goes off with it.
 - The card shows the end that is planned, with "Undo". Until the run has ended, "Undo" or the Restless switch lets it go on to its old end time. When it is too late, the page says so.
 - In a terminal: `pulsar stop <constellation>`, with `--round` or `--undo`. `pulsar status` shows what runs and the planned end.
 - Page and computer can have different versions. An older computer gets only the stop after the session, and its card has no "Undo". An older page shows each planned end as "Stops after this session".
-
 - `pulsar install` starts the new runner once before it uses it. When that one does not start, the old one stays, and the command says why.
+- The page has a footer: whose sign-in it is, "Lock" and "Forget this device", then the links. It stands at the bottom of short pages too.
 
 **Fixed**
 
@@ -44,6 +38,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - Pulsar took each pull request of the agents for one that somebody who is not trusted had changed. The reviewer did not see its title and text, and the page refused an answer to it. Pulsar counts only the changes of the title and the text now.
 - After a stop on the page, the Restless switch was blocked until the session ended.
 - `pulsar verify` said FAIL for the two lines of the GitHub login while the repository was paused. It tests them now, also in a pause. A pause still stops each write to GitHub.
+- `pulsar page` did not start with Python 3.11, because of one line in the sign-in.
+- On a narrow phone, the title "Milestones" broke in the middle of the word.
+
+**Not tried for real:** SSH and Slurm ran against stand-ins. Podman and Apptainer were never run.
 
 ## 0.3.17 (2026-12-24)
 
