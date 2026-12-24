@@ -52,8 +52,10 @@ fn session(world: &Path, args: &[String]) -> i32 {
     let id = given(if resumed { "--resume" } else { "--session-id" });
     let mut seen = json!({"agent": agent, "args": args, "prompt": given("-p"), "settings": settings, "env": env, "work": work,
                           "id": id, "resumed": resumed, "at": now(), "calls": []});
-    let file = world.join(format!("seen/{:03}-{agent}.json", before.len()));
-    let note = |seen: &Value| fs::write(&file, seen.to_string()).expect("what the agent saw");
+    let name = format!("{:03}-{agent}.json", before.len());
+    let (part, file) = (world.join(format!("part-{name}")), world.join("seen").join(&name));
+    // In one step: a case reads it while the session goes on, and must not find half of it.
+    let note = |seen: &Value| fs::write(&part, seen.to_string()).and_then(|()| fs::rename(&part, &file)).expect("what the agent saw");
     note(&seen); // now already: a session can be ended in its middle
 
     from_repository(args, &work);
