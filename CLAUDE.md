@@ -9,14 +9,30 @@ Pulsar is a Claude Code plugin that makes a repository advance on its own. It is
 ## Layout
 
 ```
-bin/pulsar, pulsar_core/    the runner: one program, standard library only
+bin/pulsar                  the start of the runner: safe start-up, the parser, the dispatch
+pulsar_core/                the rest of the runner, one subject for each module, standard library only
+  common.py                 places on this computer, what the environment sets, small helpers
+  repositories.py           the cache clone, the default branch, `session_git`, `plain_file`
+  github_app.py, newapp.py  the agents' app: its tokens; how it is made
+  rights.py, trust.py       what a session may write; who is trusted
+  routines.py, sync.py      the routines and timers here; how they follow the default branch
+  settings.py, local_settings.py, constellations.py   what this machine alone changes
+  consent.py, accept.py, places.py   what a computer accepted; what the sandbox may open
+  accounts.py, workcopy.py, setupbox.py   an agent's environment, its working copy, its setup
+  session.py, passes.py     one session; the agents of a constellation in their order
+  preflight.py, pause.py, spend.py, disk.py   what holds work back
+  session_guard.py, shell.py, login_guard.py  the runner's hooks in a session; reading a command
+  asking.py, desk.py, remote.py   a session asks; the runner answers, with a token for one request
+  reviews.py, merging.py    what an approval is worth; the way of approved work
+  locks.py, watch.py        several computers; who changed the default branch
+  reading.py, records.py, states.py   what a session reads and writes; labels and names
+  milestones.py, milestone_texts.py   the owner's milestones; whether a session changed one
+  history.py, status.py, offers.py    what ran; what the person sees
+  doctor.py, verify.py      an install against what is expected; the checks in a real session
+  installing.py, package.py, files.py   copies of the runner; writes that follow no link
+  terminal.py, paint.py     the person at the terminal; how lines look
   connectors/               one file for each coding agent and each system
   bridge/                   the computer's side of the control page
-  desk.py, locks.py         what a session may not do itself; several computers
-  consent.py, places.py     what a computer accepted; what the sandbox may open
-  pause.py, spend.py        what holds paid work back
-  watch.py                  whether the agents' app changed the default branch
-  files.py                  writes that follow no link
 web/                        the control page: plain modules, no build
 skills/                     what a person or the model invokes
 templates/                  the files that go into a target repository
@@ -46,6 +62,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 | `test_bridge.py`, `test_report.py`, `test_steady.py` | state, requests, questions, talks; `pulsar show` and the report; no silent stop |
 | `test_page.py`, `test_signin.py`, `test_page_to_computer.py` | the page in Chrome (`--shots <folder>` writes pictures); the sign-in; page and computer together |
 
+- `tests/away.py` (`away.sh` for a shell suite) is the first import of each suite. It moves home, state, keys, units and `systemctl` to a temporary folder. `test_package.py` checks that no suite forgets it.
 - `tests/fake_github.py` stands in for GitHub's API.
 - `python3 scripts/compare.py --record` after any change to `templates/`, or `test_compare.py` fails.
 - `claude plugin validate .` validates the plugin. `claude --plugin-dir .` loads it.
@@ -61,6 +78,13 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - A rule about a role or a file goes into `templates/pulsar/hooks/guard.py`, with a test in `test_guard.sh`. A rule that needs GitHub's answer or a memory of the session goes into `session-guard`, with a test in `test_trust.py`.
 - A rule of WRITING.md that can be counted goes into `writing_faults()`.
 - A step of the setup is a gate in `GATES`. It measures the real state, and never notes that it was done. What an install needs also gets a line in `preflight` and in `pulsar doctor`.
+
+**The runner's modules**
+
+- A module has one subject, and its first line names it. Imports go in one direction: `test_package.py` finds a cycle. No module takes something from `bin/pulsar`.
+- Take a function through its module (`repositories.base_clone`), not by its bare name. Then a test replaces it at one place, for all.
+- What the environment sets is in `common.py`. Read it as `common.STATE`, never by its bare name.
+- A new command gets its parser and one line of the dispatch in `bin/pulsar`, and its work in a module.
 
 **Safety**
 

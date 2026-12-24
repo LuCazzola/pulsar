@@ -217,7 +217,7 @@ For one repository of several, delete only the files and timers with its name, a
 
 ## Status
 
-Version 0.3.17. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
+Version 0.3.18. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
 of what came since 0.2 has passed its tests only, against a stand-in for GitHub. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes, [docs/design.md](docs/design.md) holds the reasons, and
 [CLAUDE.md](CLAUDE.md) says how to develop pulsar.

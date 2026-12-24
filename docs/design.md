@@ -17,7 +17,7 @@ A repository advances on its own. The human writes milestones and rules, answers
 
 ## Two layers
 
-**The runner** (`bin/pulsar` with `pulsar_core/`) knows routines: a prompt, a repository, a schedule, a history. **The templates and skills** add the project's autonomy: protocol, roles, rules.
+**The runner** (`bin/pulsar` starts it, `pulsar_core/` is it) knows routines: a prompt, a repository, a schedule, a history. **The templates and skills** add the project's autonomy: protocol, roles, rules.
 
 Alternatives were checked and set aside. Cloud scheduled tasks run on Anthropic's machines. Their self-hosted runner is for Team and Enterprise. Desktop tasks need the app open. `/loop` needs an open session.
 
@@ -111,7 +111,7 @@ One GitHub App for each repository, made by the owner with `pulsar app`. Without
 - **Fallback.** None: a run that cannot act as the app does not start.
 - **The runner's own work** stays on the owner's login: sync, the collection branch, its pull request, the page.
 
-**The desk** (`pulsar_core/desk.py`) does what a session's token may not. GitHub's free plan protects no private branch, and a check of a command's text is no lock. So `pulsar push`, `pull`, `verdict`, `merge`, `drop` and `runs --log` leave a request in the working copy. The runner checks it outside the sandbox, and acts with a token for that one request.
+**The desk** (`pulsar_core/desk.py`, and `asking.py` for the session's side) does what a session's token may not. GitHub's free plan protects no private branch, and a check of a command's text is no lock. So `pulsar push`, `pull`, `verdict`, `merge`, `drop` and `runs --log` leave a request in the working copy. The runner checks it outside the sandbox, and acts with a token for that one request.
 
 - Commits come as a git bundle, opened in an empty repository of the runner's own, with git's object check on.
 - A push is checked for role, branch name, commit, claim and protected files. The branch must be as the session last saw it.

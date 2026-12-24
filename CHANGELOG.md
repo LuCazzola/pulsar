@@ -2,6 +2,17 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
+## Unreleased: 0.3.18
+
+**Changed**
+
+- The runner is in parts that a person can read. `bin/pulsar` had 5,800 lines and has 260. Each subject has its own module in `pulsar_core/`. Commands, files, timers and state stay as they were.
+- The guard of a session starts faster.
+
+**Fixed**
+
+- `pulsar verify` said FAIL for the two lines of the GitHub login while the repository was paused. It tests them now, also in a pause. A pause still stops each write to GitHub.
+
 ## 0.3.17 (2026-12-24)
 
 A security release. The whole plugin was audited, and most problems found are fixed. `docs/safety.md` says what holds the agents, and what does not.
