@@ -206,7 +206,13 @@ class Interview(Bridge):
     def says(self, *what):
         (self.claude / "says.json").write_text(json.dumps(what))
 
+    def talks_now(self):
+        """The status of each talk, for the message of a failure."""
+        return "; ".join(f"{t['id']} is {t['status']}" + (f" ({t['why']})" if t["why"] else "") for t in self.state()["talks"]) or "there is no talk"
+
     def heard(self):
+        if not (self.claude / "log").exists():
+            self.fail(f"the coding agent never started: {self.talks_now()}")
         return [json.loads(line) for line in (self.claude / "log").read_text().splitlines()]
 
     def settle(self):
@@ -216,6 +222,8 @@ class Interview(Bridge):
             if not any(t["status"] == "thinking" for t in self.state()["talks"]):
                 break
             time.sleep(0.05)
+        else:
+            self.fail(f"a talk still works after 200 looks: {self.talks_now()}")
         return next((t for t in self.state()["talks"] if t["id"] == self.talk), None)
 
     def begin(self, *what, wish="Save the list", about="new"):
