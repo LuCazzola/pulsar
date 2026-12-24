@@ -1,0 +1,27 @@
+//! GitHub: the tokens of the agents' app, and what a session and a person read and write there.
+//!
+//! - [`app`] makes a token for one session, over [`api`]. Only the runner uses it.
+//! - Each command of a session or a person asks through [`gh`], with the login of whoever typed it.
+//! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
+//! - [`trust`] and [`writers`] say whose a text is. No other module decides that.
+pub mod api;
+pub mod app;
+pub mod ask;
+pub mod blocks;
+pub mod data;
+pub mod gh;
+pub mod labels;
+pub mod milestones;
+pub mod notebook;
+pub mod reading;
+pub mod records;
+pub mod reviews;
+pub mod session;
+pub mod trust;
+pub mod unblock;
+pub mod writers;
+pub mod writing;
+
+pub use gh::Gh;
+pub use session::Session;
+pub use trust::Policy;

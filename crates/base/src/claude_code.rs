@@ -10,6 +10,8 @@ use crate::{Computer, Result, files};
 /// As in `harness = "<id>"` of an agent's file. One with no `harness` runs with this one.
 pub const ID: &str = "claude-code";
 pub const NAME: &str = "Claude Code";
+/// How a work branch begins that it names by itself.
+pub const BRANCHES: &str = "claude/";
 /// Lowest first.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A model to go on with when the present one belongs to another coding agent.

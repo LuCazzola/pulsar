@@ -1,4 +1,5 @@
 //! The program `pulsar`: its commands. What they do is in the crates below, and what they show is in `show.rs`.
+mod on_github;
 mod show;
 
 use std::io::{IsTerminal, Write};
@@ -72,6 +73,8 @@ enum Command {
         #[command(subcommand)]
         action: Constellation,
     },
+    #[command(flatten)]
+    OnGithub(on_github::Command),
 }
 
 #[derive(Subcommand)]
@@ -160,6 +163,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             computer.tell("the agent's file is complete");
         }
         Command::Constellation { action } => constellation(computer, &action)?,
+        Command::OnGithub(command) => on_github::run(computer, command)?,
     }
     Ok(ExitCode::SUCCESS)
 }

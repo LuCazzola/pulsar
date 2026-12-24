@@ -48,11 +48,20 @@ pub fn one_spaced(text: &str) -> String {
 /// The first line with words, without the signs of Markdown, in `most` characters.
 pub fn line_of(text: &str, most: usize) -> String {
     static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern(r"^([-*#]+|\d+[.)]) +"));
-    static LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"!?\[([^\]\n]*)\]\([^)\n]*\)"));
     let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
-    let line = one_spaced(&without_marks(&LINK.replace_all(&HEAD.replace(first, ""), "$1")));
+    cut(&plain_text(&HEAD.replace(first, "")), most)
+}
+
+/// One line without the signs of Markdown.
+pub fn plain_text(text: &str) -> String {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"!?\[([^\]\n]*)\]\([^)\n]*\)"));
+    one_spaced(&without_marks(&LINK.replace_all(text, "$1")))
+}
+
+/// The whole words that fit in `most` characters.
+pub fn cut(line: &str, most: usize) -> String {
     if line.chars().count() <= most {
-        return line;
+        return line.to_string();
     }
     let start: String = line.chars().take(most).collect();
     let whole = start.rsplit_once(' ').map_or(start.as_str(), |(words, _)| words);

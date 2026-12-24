@@ -5,7 +5,7 @@
 use std::process::Command;
 
 /// The test programs, and the cases in them.
-const PROGRAMS: &[&str] = &["commands", "stops", "two_programs"];
+const PROGRAMS: &[&str] = &["commands", "stops", "two_programs", "trust", "desk", "page"];
 const CASES: &[&str] = &[
     "list_shows_each_routine_with_its_time_and_its_last_result",
     "logs_show_the_last_runs_and_their_reports",
@@ -18,6 +18,17 @@ const CASES: &[&str] = &[
     "both_programs_know_the_old_names_of_the_constellations",
     "each_program_reads_what_the_other_wrote",
     "sync_refuses_settings_that_somebody_else_merged",
+    "a_forks_pull_request_is_not_touched",
+    "a_strangers_words_are_not_shown",
+    "an_organization_is_no_person",
+    "a_question_is_answered_after_its_plan_and_one_challenge",
+    "a_record_calls_nobody_and_is_a_sessions",
+    "an_issue_is_released_on_a_trusted_word_only",
+    "an_owners_approval_is_for_the_commit_that_they_name",
+    "runs_show_no_title_and_nothing_of_a_fork",
+    "waiting_names_what_only_a_person_can_move",
+    "a_milestone_is_written_from_a_whole_file_only",
+    "a_question_goes_to_the_page_and_its_answer_comes_back",
 ];
 
 #[test]

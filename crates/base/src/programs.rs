@@ -1,5 +1,5 @@
 //! The other programs that pulsar starts: git, gh and the tools of systemd.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -38,11 +38,17 @@ pub fn command(program: &str, args: &[&str], folder: Option<&Path>) -> Command {
 }
 
 /// Start it with no input, and wait for its end, `seconds` at most.
-pub fn end_of(mut command: Command, seconds: Option<u64>) -> Said {
+pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
+    end_with(command, None, seconds)
+}
+
+/// The same for a program that reads this text on its standard input.
+pub fn end_with(mut command: Command, input: Option<String>, seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
     }
-    let mut child = match command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let mut child = match command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
     };
@@ -52,6 +58,9 @@ pub fn end_of(mut command: Command, seconds: Option<u64>) -> Said {
             let _ = from.map(|mut from| from.read_to_end(&mut bytes)); // what came before a fault is kept
             bytes
         })
+    }
+    if let Some((mut to, text)) = child.stdin.take().zip(input) {
+        std::thread::spawn(move || to.write_all(text.as_bytes())); // a program that does not read it says why at its end
     }
     let (out, err) = (reader(child.stdout.take()), reader(child.stderr.take()));
     let status = match seconds {
@@ -106,6 +115,8 @@ mod tests {
         assert!(!said.ok && said.err.contains("no end") && begin.elapsed() < Duration::from_secs(10), "{said:?}");
         let said = end_of(command("sh", &["-c", "echo out; echo err >&2; exit 3"], None), Some(30));
         assert_eq!((said.ok, said.text().as_str(), said.err.as_str()), (false, "out", "err"));
+        let long = "words ".repeat(100_000);
+        assert_eq!(end_with(command("cat", &[], None), Some(long.clone()), Some(30)).out, long.as_bytes());
         assert!(!end_of(command("no-such-program", &[], None), None).ok);
     }
 }
