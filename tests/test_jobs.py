@@ -388,7 +388,18 @@ class TheWay(Jobs):
         job = self.run_(self.job("sleep 30"), until=("running",))
         there.stop(job, place.read("gpu-1"))
         shutil.rmtree(FAR / "home/zofia/jobs" / job["id"])
-        self.assertEqual(self.run_(job)["state"], "lost")
+        watcher.look()
+        self.assertEqual(store.load(job["id"])["state"], "running", "a start or an end can take a moment")
+        with mock.patch.object(watcher, "GONE_HOURS", 0):
+            self.assertEqual(self.run_(job)["state"], "lost")
+
+    def test_a_stop_that_came_too_early_is_sent_again(self):
+        self.place()
+        job = self.run_(self.job("sleep 60"), until=("running",))
+        store.stop(job, "enough")
+        with mock.patch.object(there, "stop"):  # it arrives before there is a process to end
+            watcher.look()
+        self.assertEqual(self.run_(job)["state"], "stopped")
 
     def test_stop_and_the_limits_of_a_place(self):
         self.place(limits={"jobs": 1, "disk_gb": 0.001})

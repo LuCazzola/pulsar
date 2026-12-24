@@ -18,8 +18,8 @@ TIMER = "jobs"
 # `test`: the digest of the place that this job tests.
 BLANK = {"repo": "", "url": "", "project": "", "issue": 0, "agent": "", "sha": "", "labels": {}, "was": "", "test": "", "waited_for": False,
          "wanted": "any", "gpus": 0, "gpu_gb": 0, "cpus": 0, "memory_gb": 0, "image": "", "data": [], "form": "",
-         "state": "queued", "note": "waits to be sent", "place": "", "folder": "", "number": "", "gpu": [], "begun": False, "stop_sent": False, "stuck": False,
-         "gone": 0, "unseen": "", "started": "", "ended": "", "ran": 0.0, "tail": "", "progress": None, "files": 0, "missing": [], "told": True, "tries": 0}
+         "state": "queued", "note": "waits to be sent", "place": "", "folder": "", "number": "", "gpu": [], "begun": False, "stuck": False,
+         "gone": "", "unseen": "", "started": "", "ended": "", "ran": 0.0, "tail": "", "progress": None, "files": 0, "missing": [], "told": True, "tries": 0}
 
 
 def folder(job_id=""):

@@ -14,11 +14,11 @@ from .. import common, files, github_app, pause, remote
 from ..bridge import trouble
 from . import choose, issue, place as places, reach, results, store, there, trial
 
-FAULT = "this computer had a fault with it. The person finds the words in `journalctl --user -u pulsar-jobs`"
+FAULT = "this computer had a fault with it. The person finds the words in the system's log of the timer `pulsar-jobs`"
 LATE_SECONDS = 300  # after its time, the watcher ends a job that its place did not end
 LOST_HOURS = 72  # without a sign of a place, or of a job at a place that answers
 SILENT_HOURS = 1  # without a new line in the log: a sign that it may be stuck
-GONE_LOOKS = 5  # a job that its place does not know in so many looks
+GONE_HOURS = 0.1  # a job that its place does not know for so long: a start or an end can take a moment
 QUEUE_DAYS = 7
 TRIES = 60
 TAIL_SIGNS = 8000  # of the log, in the job's record
@@ -205,7 +205,7 @@ def step(job, place, word):
         if why or bar:  # it may run there or not: the place ends it, or notes that it never starts
             store.stop(job, why or f"{place.name} {bar}")
             there.stop(job, place)
-            job.update(state="running", stop_sent=True, note="is being stopped")
+            job.update(state="running", note="is being stopped")
             return None
         if not job["begun"]:
             there.send(job, place)
@@ -217,19 +217,22 @@ def step(job, place, word):
     found = there.state(job, place, word)
     job["number"] = found["number"] or job["number"]
     if found["is"] in ("none", "gone"):
-        job["gone"] += 1
-        return end(job, "lost", "its place does not know it any more, such as after a new start of the computer") if job["gone"] >= GONE_LOOKS else None
+        job["gone"] = job["gone"] or store.now()
+        if why := store.stopping(job):
+            there.stop(job, place)
+        if store.hours_since(job["gone"]) < GONE_HOURS:
+            return None
+        return end(job, "stopped", why) if why else end(job, "lost", "its place does not know it any more, such as after a new start of the computer")
     if found["is"] == "ended":
         return bring_back(job, place, found)
     if store.ran_hours(job) * 3600 > there.allowed_seconds(job, place) + LATE_SECONDS and not store.stopping(job):
         store.stop(job, EXITS[124])  # its place did not end it at its time
-    if (why := store.stopping(job)) and not job["stop_sent"]:
+    if why := store.stopping(job):  # at each look: the first one can come before the job has begun to run
         there.stop(job, place)
-        job["stop_sent"] = True
     limit = place.limit("disk_gb")
     if limit and found["kb"] > limit * 1e6 and not why:
         store.stop(job, f"it used more than {limit:g} GB of the disk")
-    job.update(gone=0, tail=found["log"][-TAIL_SIGNS:], progress=progress(job, found["log"]) or job["progress"])
+    job.update(gone="", tail=found["log"][-TAIL_SIGNS:], progress=progress(job, found["log"]) or job["progress"])
     if found["is"] == "waits":
         job.update(state="queued", note="waits in the queue of the place")
         return None
