@@ -186,7 +186,7 @@ class Out(Bridge):
         self.look()
         state = self.state()
         self.assertEqual(set(state), {"v", "written", "repo", "runner", "paused", "available", "asks", "constellations", "crew", "removed", "milestones", "tasks", "merged", "runs",
-                                      "report", "talks", "results", "computers", "troubles"})
+                                      "report", "talks", "results", "computers", "troubles", "jobs", "places"})
         self.assertEqual([(set(c), c["serves"], c["seen"]) for c in state["computers"]], [({"id", "name", "serves", "seen"}, True, state["written"])])
         self.assertEqual((state["v"], state["repo"], state["paused"], state["runner"]), (1, FULL, False, common.VERSION))
         self.assertRegex(state["written"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
