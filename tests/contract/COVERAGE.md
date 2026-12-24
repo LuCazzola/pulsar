@@ -29,7 +29,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
-| `accept` | `stops::accept_takes_a_yes_at_a_terminal_only` |
+| `accept` | `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::a_merge_before_the_yes_is_not_accepted_with_it`, `stops::another_default_branch_is_taken_with_a_yes_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
 | `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person` |
 | `issues` | `trust::a_strangers_words_are_not_shown` |
@@ -59,6 +59,10 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
 | `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
 
+## A program that refuses nothing
+
+`refusals::each_attack_case_fails_with_a_program_that_does_nothing` starts each case in `attacks/` once more, with `/bin/true` as the program. It finds the cases by itself, and names each one that does not fail. A case that says `NOT RUN` is listed, and does not count as passed.
+
 ## Two programs
 
 `tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below.
@@ -72,12 +76,15 @@ What its commands leave out, until the crate that they need is there:
 - `set <agent>.harness` does not ask whether the coding agent is ready.
 - `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
 - `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
+- `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
 
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
+
+Known difference: an account whose `settings.json` cannot be read is ready in Python's `available`. The Rust program names the file, and starts no session with that account.
 
 Known difference: Python takes a name of a constellation from before 0.3.19, such as `dev-cycle`, for the new one. For the Rust program it is an unknown name like any other:
 

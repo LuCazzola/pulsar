@@ -1,4 +1,6 @@
 //! The program `pulsar`: its commands. What they do is in the crates below, and what they show is in `show.rs`.
+mod accept;
+mod agents;
 mod guards;
 mod show;
 
@@ -63,6 +65,32 @@ enum Command {
         /// Answer with one JSON object, for another program
         #[arg(long)]
         json: bool,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Look at the settings that somebody changed in the repository, and let this computer use them
+    Accept {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// The account of a repository's sessions
+    Account {
+        /// Its configuration folder
+        folder: Option<PathBuf>,
+        #[arg(long, default_value = "")]
+        repo: String,
+        /// The coding agent, when it is not the usual one
+        #[arg(long, default_value = "")]
+        harness: String,
+    },
+    /// The coding agents and timers that are installed and configured on this computer
+    Available {
+        /// For another program: what the control page reads
+        #[arg(long)]
+        json: bool,
+        /// With --json: also what is installed, its version, and what was not checked
+        #[arg(long)]
+        details: bool,
         #[arg(long, default_value = "")]
         repo: String,
     },
@@ -163,6 +191,13 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             }
             set::set(computer, &change)?;
         }
+        Command::Accept { repo } => accept::accept(computer, &repo)?,
+        Command::Account { folder, repo, harness } => {
+            if !agents::account(computer, folder.as_deref(), &repo, &harness)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?,
         Command::Agent { file } => {
             let problems = constellations::agent_problems(&file)?;
             if !problems.is_empty() {

@@ -10,6 +10,7 @@ mod github;
 mod isolation;
 mod page;
 mod passes;
+mod refusals;
 mod runs;
 mod setup;
 mod stops;

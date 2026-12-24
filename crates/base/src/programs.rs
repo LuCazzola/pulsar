@@ -1,6 +1,8 @@
 //! The other programs that pulsar starts: git, gh and the tools of systemd.
+use std::ffi::OsStr;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -37,28 +39,30 @@ pub fn command(program: &str, args: &[&str], folder: Option<&Path>) -> Command {
     command
 }
 
+/// Where a program is on this PATH.
+pub fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
+    let starts = |file: &PathBuf| file.metadata().is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0);
+    std::env::split_paths(path).filter(|folder| folder.is_absolute()).map(|folder| folder.join(program)).find(starts)
+}
+
 /// Start it with no input, and wait for its end, `seconds` at most.
 pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
-    end_after(command, &[], seconds)
+    answer_to(command, "", seconds)
 }
 
 /// The same with an input.
-pub fn end_after(mut command: Command, input: &[u8], seconds: Option<u64>) -> Said {
+pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
     }
-    let mut child = match command
-        .stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+    let stdin = if input.is_empty() { Stdio::null() } else { Stdio::piped() };
+    let mut child = match command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
     };
     if let Some(mut to) = child.stdin.take() {
-        let input = input.to_vec();
-        std::thread::spawn(move || to.write_all(&input)); // a program that ends early reads no more of it, and says why
+        let input = input.to_string();
+        std::thread::spawn(move || to.write_all(input.as_bytes())); // a program that ends early reads no more of it, and says why
     }
     fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
@@ -120,7 +124,7 @@ mod tests {
         assert!(!said.ok && said.err.contains("no end") && begin.elapsed() < Duration::from_secs(10), "{said:?}");
         let said = end_of(command("sh", &["-c", "echo out; echo err >&2; exit 3"], None), Some(30));
         assert_eq!((said.ok, said.text().as_str(), said.err.as_str()), (false, "out", "err"));
-        assert_eq!(end_after(command("cat", &[], None), b"in", Some(30)).text(), "in");
+        assert_eq!(answer_to(command("cat", &[], None), "in", Some(30)).text(), "in");
         assert!(!end_of(command("no-such-program", &[], None), None).ok);
     }
 }

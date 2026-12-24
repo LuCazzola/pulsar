@@ -23,6 +23,17 @@ const MOST_PAGES: usize = 10;
 const KEY: &str = "settings";
 const TOLD: (&str, i64) = ("settings-taken", 3);
 
+/// The most lines of `config.toml` that a person is shown, when it cannot be read as settings.
+const TEXT_LINES: usize = 400;
+
+/// What a yes accepts: these settings of this commit, and nothing that is merged after the person saw them.
+pub struct Shown {
+    commit: String,
+    settings: Table,
+    /// One line for each setting that is not accepted yet.
+    pub lines: Vec<String>,
+}
+
 struct Accepted {
     commit: String,
     settings: Table,
@@ -34,12 +45,7 @@ fn kept_file(computer: &Computer, repo: &str) -> PathBuf {
 
 /// Name to value of each such setting in a commit. A file that cannot be read counts by its text.
 fn binding(clone: &Clone, commit: &str) -> Result<Table> {
-    let short: String = commit.chars().take(10).collect();
-    let listed = clone.git(&["ls-tree", "-r", "-z", commit]);
-    if !listed.ok {
-        return fail(format!("commit {short} is not on this computer"));
-    }
-    refuse_links(&String::from_utf8_lossy(&listed.out))?;
+    refuse_links(&clone.listed(commit)?)?;
     let bytes = clone.show(commit, CONFIG).unwrap_or_default();
     let Some(whole) = std::str::from_utf8(&bytes).ok().and_then(|text| tables::parse(text).ok()) else {
         // Python hashes the text with its line ends as `\n`.
@@ -65,11 +71,11 @@ fn binding(clone: &Clone, commit: &str) -> Result<Table> {
 
 /// No link, and no other repository, at a place that decides what runs here, inside one, or above one: a person would read
 /// the link and not what it leads to, and what it leads to could change without a yes.
-fn refuse_links(listed: &str) -> Result<()> {
-    for (about, path) in listed.split('\0').filter_map(|line| line.split_once('\t')) {
-        let what = match about.split(' ').next() {
-            Some("120000") => "a link",
-            Some("160000") => "another repository",
+fn refuse_links(listed: &[(String, String)]) -> Result<()> {
+    for (mode, path) in listed {
+        let what = match mode.as_str() {
+            "120000" => "a link",
+            "160000" => "another repository",
             _ => continue,
         };
         if path.starts_with(OWN) || OWN.starts_with(&format!("{path}/")) {
@@ -159,6 +165,59 @@ fn differs(old: &Table, new: &Table) -> Vec<String> {
     names.into_iter().map(line).collect()
 }
 
+/// The newest commit of the default branch.
+fn head_of(clone: &Clone) -> Result<String> {
+    let main = clone.git(&["rev-parse", "--verify", "-q", &format!("{}^{{commit}}", clone.main())]);
+    if main.ok { Ok(main.text()) } else { fail("git cannot read the default branch") }
+}
+
+/// All that binds in a commit, for a person who accepted nothing of it yet: each setting, or the text of the file.
+fn everything(clone: &Clone, commit: &str, settings: &Table) -> Vec<String> {
+    if !settings.contains_key(CONFIG) {
+        return settings.iter().map(|(name, value)| format!("{name}: {}", shown(value))).collect();
+    }
+    let bytes = clone.show(commit, CONFIG).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let more = text.lines().count().saturating_sub(TEXT_LINES);
+    let mut out = vec![format!("{CONFIG}:")];
+    out.extend(text.lines().take(TEXT_LINES).map(|line| format!("    {line}")));
+    if more > 0 {
+        out.push(format!("    ... and {more} more lines: git show {}:{CONFIG}", commit.chars().take(10).collect::<String>()));
+    }
+    out
+}
+
+impl Shown {
+    /// What a yes would accept now.
+    pub fn of(computer: &Computer, clone: &Clone) -> Result<Shown> {
+        let commit = head_of(clone)?;
+        let settings = binding(clone, &commit)?;
+        // An acceptance that cannot be read counts as none: the person sees everything.
+        let lines = match accepted(computer, clone).ok().flatten() {
+            None => everything(clone, &commit, &settings),
+            Some(before) => {
+                let mut lines = differs(&before.settings, &settings);
+                if !lines.is_empty() && settings.contains_key(CONFIG) {
+                    lines.push(String::new());
+                    lines.extend(everything(clone, &commit, &settings));
+                }
+                lines
+            }
+        };
+        Ok(Shown { commit, settings, lines: lines.iter().map(|line| plain_line(line)).collect() })
+    }
+
+    /// The commit, as a person reads it.
+    pub fn commit(&self) -> &str {
+        self.commit.get(..10).unwrap_or(&self.commit)
+    }
+
+    /// The person said yes to it.
+    pub fn accept(self, computer: &Computer, clone: &Clone) -> Result<()> {
+        keep(computer, &clone.repo, &self.commit, &self.settings)
+    }
+}
+
 /// Who else changed these settings between two commits of the default branch, None when only the account of this computer's own
 /// `gh` login did. It follows GitHub's record of pushes and merges back from `head`. A fault when it cannot be told.
 fn not_mine(clone: &Clone, old: &str, head: &str) -> Result<Option<String>> {
@@ -219,11 +278,7 @@ pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
             "the settings that decide what runs here could not be compared: {fault}. Nothing starts. Try again, or run in a terminal: pulsar accept"
         ))
     };
-    let main = clone.git(&["rev-parse", "--verify", "-q", &format!("{}^{{commit}}", clone.main())]);
-    if !main.ok {
-        return Err(unknown(Fault::new("git cannot read the default branch")));
-    }
-    let head = main.text();
+    let head = head_of(clone).map_err(unknown)?;
     let now = binding(clone, &head).map_err(unknown)?;
     let Some(before) = accepted(computer, clone).map_err(unknown)? else {
         if !lived_here(computer, repo) {

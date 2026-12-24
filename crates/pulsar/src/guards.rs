@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use base::programs::{ASK, command, end_after};
+use base::programs::{ASK, answer_to, command};
 use base::{claude_code, computer, github};
 use guard::note::{Note, beside};
 use guard::paths::Places;
@@ -75,21 +75,21 @@ struct Gh {
 }
 
 impl Gh {
-    fn ask(&self, args: &[&str], input: &[u8], what: &str) -> Result<Value, String> {
+    fn ask(&self, args: &[&str], input: &str, what: &str) -> Result<Value, String> {
         let mut gh = command("gh", args, Some(&self.folder));
         gh.env("GH_REPO", &self.repository);
-        github::read(end_after(gh, input, Some(ASK)), what).map_err(|fault| fault.to_string())
+        github::read(answer_to(gh, input, Some(ASK)), what).map_err(|fault| fault.to_string())
     }
 }
 
 impl GitHub for Gh {
     fn get(&self, path: &str) -> Result<Value, String> {
-        self.ask(&["api", "-X", "GET", path], &[], path)
+        self.ask(&["api", "-X", "GET", path], "", path)
     }
 
     fn about(&self, query: &str, ids: &[&str]) -> Result<Value, String> {
         let input = json!({"query": query, "variables": {"ids": ids}}).to_string();
-        self.ask(&["api", "-X", "POST", "graphql", "--input", "-"], input.as_bytes(), "a question about who wrote")
+        self.ask(&["api", "-X", "POST", "graphql", "--input", "-"], &input, "a question about who wrote")
     }
 }
 
