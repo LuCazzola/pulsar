@@ -1,0 +1,85 @@
+// An invented GitHub with one small state repository, and the sign-in as the computer makes it.
+import {createHmac, pbkdf2} from 'node:crypto';
+import {promisify} from 'node:util';
+
+export const TOKEN = `github_pat_${'x1'.repeat(20)}`, CODE = 'ABCD2345EFGH';
+const API = 'https://api.github.com', HOME = '/repos/me/pulsar-state';
+
+// What follows the # in the QR code. `seal` in pulsar_core/bridge/signin.py says how, and `unwrap` in web/js/vault.js opens it.
+export async function seal(text, code = CODE, salt = Buffer.from('0123456789abcdef')) {
+  const keys = await promisify(pbkdf2)(code, salt, 1e6, 64, 'sha256'), mac = (key, data) => createHmac('sha256', key).update(data).digest();
+  const data = Buffer.from(text).map((byte, i) => byte ^ mac(keys.subarray(0, 32), Buffer.from([0, 0, 0, i >> 5]))[i % 32]), body = Buffer.concat([salt, data]);
+  return Buffer.concat([body, mac(keys.subarray(32), body).subarray(0, 16)]).toString('base64url');
+}
+
+export const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
+
+export const question = {id: 'issue-12', kind: 'yes-no', title: 'May we?', context: ['We tried it.'], media: null, options: [{text: 'Yes', effect: 'It goes on.'}, {text: 'No', effect: 'It stops.'}], best: 0,
+  url: 'https://github.com/me/app/issues/12', asked: stamp(), head: 'a'.repeat(40)};
+const agent = {id: 'builder', harness: 'h1', model: 'm1', effort: 'high', method: 'lion', methods: ['lion', 'duo'], max_minutes: 120, max_tasks: 3};
+
+// A small state.json, with each field of the contract.
+export const state = more => ({
+  v: 1, written: stamp(), repo: 'me/app', runner: '0.3.22', paused: false,
+  available: {agents: [{id: 'h1', name: 'Harness One', ready: true, why_not: '', models: [{id: 'm1', name: 'Model One'}, {id: 'm2', name: 'Model Two'}], efforts: ['high', 'low']}], accounts: [{id: 'a1', name: 'personal'}]},
+  asks: [question],
+  constellations: [{id: 'nightly', does: 'Builds.', on: true, by_hand: false, schedule: '*-*-* 22:30:00', timezone: '', next: '', rounds: 3, loop: ['builder', 'reviewer'], agents: [agent, {...agent, id: 'reviewer', methods: ['lion']}], running: null}],
+  milestones: [{number: 7, short: 'Fast', title: '', plain: 'It is fast.', done_when: ['It is.'], done: 1, total: 2, due: '2027-02-21', url: 'https://github.com/me/app/milestone/7'}],
+  tasks: [], merged: [], runs: [], talks: [], report: [], results: [], ...more,
+});
+
+// A state with something in each list, so that each screen has all its parts.
+export function full() {
+  const say = [{who: 'agent', text: 'a', when: 'a'}], url = 'a', option = {text: 'a', effect: 'a'};
+  const chart = {kind: 'chart', alt: 'a', chart: {type: 'line', unit: 'a', x: ['a', 'a'], series: [{name: 'a', values: [1, 2], main: true}]}};
+  const result = {id: 'r1', title: 'a', text: 'a', state: 'a', number: 5, url, media: chart, say}, task = {number: 1, title: 'a', state: 'a', when: 'a', url};
+  const small = state(), running = {agent: 'a', since: 'a', does: 'a', url, restless_until: 'a', stops: 'a'};
+  return {...small,
+    constellations: [{...small.constellations[0], running}],
+    asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart})),
+    tasks: [task], merged: [task],
+    runs: [{constellation: 'a', started: 'a', ended: 'a', outcome: 'a', line: 'a', cost_usd: 1, sessions: [{agent: 'a', line: 'a', cost_usd: 1}]}],
+    talks: ['asking', 'draft', 'failed', 'thinking'].map(status => ({id: 'a', about: 'a', wish: 'a', status, count: 1, why: 'a', ask: {kind: 'choice', title: 'a', options: [option], best: 0}, draft: {short: 'a', plain: 'a', done_when: ['a'], due: 'a', tasks: 1}})),
+    report: [{constellation: 'nightly', line: 'a', items: [result, {...result, id: 'r2', media: {kind: 'image', alt: 'a', file: 'a'}}]}],
+    results: [true, false].map(ok => ({id: 'a', ok, text: 'a', when: 'a', do: 'a', by: 'a'})),
+    jobs: ['running', 'failed'].map(now => ({id: 'j0000000a', name: 'a', issue: 5, place: 'a', state: now, note: 'a', gpus: 1, progress: [4, 10], asked: 'a', started: 'a', ended: 'a', hours: 4, most: 6, files: 0, stopping: false, say, thinking: false, why: 'a'})),
+    places: [{name: 'a', kind: 'ssh', about: 'a', jobs: 0, jobs_most: 1, gpus: [], away: 'a', needs_login: false, ready: true}],
+  };
+}
+
+// The part of GitHub's API that the page may use. Anything else is noted in `wrong`.
+export class GitHub {
+  requests = []; wrong = []; edition = 0;
+  constructor(first = state()) { this.state = first; }
+
+  change(more) { Object.assign(this.state, {written: stamp()}, more); this.edition++; }
+  // The computer says what became of the last request.
+  result(ok, text, more) { this.change({results: [{id: this.requests.at(-1).id, ok, text}], ...more}); }
+
+  answer({method, url, headers, postData}) {
+    if (!url.startsWith(`${API}/`)) return null;
+    const path = url.slice(API.length), heads = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
+    const say = (status, body = {}, more) => ({status, body: JSON.stringify(body), headers: {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'ETag', ...more}});
+    if (method === 'OPTIONS') return say(200, {}, {'Access-Control-Allow-Headers': 'authorization, content-type, if-none-match, x-github-api-version', 'Access-Control-Allow-Methods': 'GET, PUT'});
+    if (method === 'GET' && path.startsWith('/repos/LuCazzola/pulsar')) return say(404);  // pulsar's own public numbers, asked without a token
+    if (heads.authorization !== `Bearer ${TOKEN}`) return say(401);
+    if (method === 'GET') switch (path) {
+      case '/user': return say(200, {login: 'me'});
+      case '/user/repos?visibility=private&per_page=100': return say(200, [{full_name: 'me/pulsar-state', private: true}]);
+      case `${HOME}/git/trees/main?recursive=1`: return say(200, {tree: [{path: 'me/app/state.json'}]});
+      case `${HOME}/contents/me/app/state.json?ref=main`: {
+        const etag = `"${this.edition}"`;
+        return heads['if-none-match'] === etag ? {...say(304, {}, {ETag: etag}), body: ''} : say(200, this.state, {ETag: etag});
+      }
+    }
+    const [, name] = method === 'PUT' && /^\/repos\/me\/pulsar-state\/contents\/me\/app\/requests\/([0-9a-f-]{36})\.json$/.exec(path) || [];
+    if (name) {
+      const sent = JSON.parse(postData), body = JSON.parse(Buffer.from(sent.content, 'base64'));
+      if (sent.branch !== 'main' || 'sha' in sent || body.id !== name) this.wrong.push(sent);
+      this.requests.push(body);
+      return say(201);
+    }
+    this.wrong.push(`${method} ${path}`);
+    return say(404);
+  }
+}

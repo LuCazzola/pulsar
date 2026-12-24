@@ -5,6 +5,8 @@ Run: python3 tests/test_page_to_computer.py (it needs web/ and Chrome or Chromiu
 import base64
 import datetime as dt
 import json
+import re
+import subprocess
 import time
 import unittest
 import urllib.error
@@ -15,7 +17,7 @@ import away  # noqa: F401  (first: it moves the tests away from this computer)
 from helpers import BOT, OWNER, R, ROOT, SHA, comment, issue, pull
 from helpers_bridge import ASK, CONTEXT, DRAFT, EFFECTS, Interview, MERGE, asked_text, reply_block
 
-from pulsar_core.bridge import signin  # noqa: E402
+from pulsar_core.bridge import inbox, signin  # noqa: E402
 from pulsar_core.jobs import store  # noqa: E402
 
 try:
@@ -219,6 +221,21 @@ class PageToComputer(Interview):
         page.press("Create")
         self.answered(page, 'The milestone "Export works" is created.')
         self.assertEqual(json.loads(self.calls(f"POST {R}/milestones")[0].split(" ", 2)[2])["title"], "Export works")
+
+
+class PageAlone(unittest.TestCase):
+    """The page's own suite in JavaScript, tests/page/. It stays when Python goes, so nothing in it reads Python."""
+
+    def test_the_browser_suite_passes_and_knows_the_requests_of_the_runner(self):
+        for name, keys in json.loads((ROOT / "tests/page/requests.json").read_text()).items():
+            self.assertEqual(keys, sorted(inbox.SHAPES[name]), name)
+        start = time.monotonic()
+        done = subprocess.run(["node", "--test", "tests/page/"], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        said = f"{done.stdout[-6000:]}{done.stderr[-2000:]}\n{time.monotonic() - start:.1f} s"
+        self.assertEqual(done.returncode, 0, said)
+        count = {word: int(n) for word, n in re.findall(r"^\W*(pass|fail|skipped|todo) (\d+)$", done.stdout, re.M)}
+        self.assertGreaterEqual(count["pass"], 13, said)
+        self.assertEqual((count["fail"], count["skipped"], count["todo"]), (0, 0, 0), said)
 
 
 if __name__ == "__main__":
