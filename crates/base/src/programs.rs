@@ -1,6 +1,8 @@
 //! The other programs that pulsar starts: git, gh and the tools of systemd.
+use std::ffi::OsStr;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -37,17 +39,23 @@ pub fn command(program: &str, args: &[&str], folder: Option<&Path>) -> Command {
     command
 }
 
-/// Start it with no input, and wait for its end, `seconds` at most.
-pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
-    end_with(command, None, seconds)
+/// Where a program is on this PATH.
+pub fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
+    let starts = |file: &PathBuf| file.metadata().is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0);
+    std::env::split_paths(path).filter(|folder| folder.is_absolute()).map(|folder| folder.join(program)).find(starts)
 }
 
-/// The same for a program that reads this text on its standard input.
-pub fn end_with(mut command: Command, input: Option<String>, seconds: Option<u64>) -> Said {
+/// Start it with no input, and wait for its end, `seconds` at most.
+pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
+    answer_to(command, "", seconds)
+}
+
+/// The same with `input` on its standard input.
+pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
     }
-    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let stdin = if input.is_empty() { Stdio::null() } else { Stdio::piped() };
     let mut child = match command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
@@ -59,7 +67,8 @@ pub fn end_with(mut command: Command, input: Option<String>, seconds: Option<u64
             bytes
         })
     }
-    if let Some((mut to, text)) = child.stdin.take().zip(input) {
+    if let Some(mut to) = child.stdin.take() {
+        let text = input.to_owned(); // a pipe holds little, so a long text needs a thread of its own
         std::thread::spawn(move || to.write_all(text.as_bytes())); // a program that does not read it says why at its end
     }
     let (out, err) = (reader(child.stdout.take()), reader(child.stderr.take()));
@@ -116,7 +125,7 @@ mod tests {
         let said = end_of(command("sh", &["-c", "echo out; echo err >&2; exit 3"], None), Some(30));
         assert_eq!((said.ok, said.text().as_str(), said.err.as_str()), (false, "out", "err"));
         let long = "words ".repeat(100_000);
-        assert_eq!(end_with(command("cat", &[], None), Some(long.clone()), Some(30)).out, long.as_bytes());
+        assert_eq!(answer_to(command("cat", &[], None), &long, Some(30)).out, long.as_bytes());
         assert!(!end_of(command("no-such-program", &[], None), None).ok);
     }
 }

@@ -16,7 +16,10 @@ pub fn repository() -> &'static Path {
 /// program makes the timers, and Python runs the session. Each step of the move adds its own, and the last one deletes this table.
 const IN_RUST: &[&str] = &[
     "--version",
+    "accept",
+    "account",
     "agent",
+    "available",
     "constellation",
     "list",
     "logs",

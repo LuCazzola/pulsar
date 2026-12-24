@@ -74,6 +74,25 @@ impl Clone {
         format!("refs/remotes/origin/{}", self.default)
     }
 
+    /// Work with this default branch from now on.
+    pub fn take_default(&mut self, now: String) -> Result<()> {
+        must(self.git(&["remote", "set-head", "origin", &now]), "git remote set-head origin")?;
+        self.default = now;
+        Ok(())
+    }
+
+    /// The mode and the path of each file, link and repository in a commit.
+    pub fn listed(&self, commit: &str) -> Result<Vec<(String, String)>> {
+        let said = self.git(&["ls-tree", "-r", "-z", commit]);
+        if !said.ok {
+            return fail(format!("commit {} is not on this computer", commit.chars().take(10).collect::<String>()));
+        }
+        let text = String::from_utf8_lossy(&said.out);
+        let line =
+            |line: &str| line.split_once('\t').and_then(|(about, path)| Some((about.split(' ').next()?.to_string(), path.to_string())));
+        Ok(text.split('\0').filter_map(line).collect())
+    }
+
     /// The bytes of a file in a commit, None when it is not there.
     pub fn show(&self, commit: &str, path: &str) -> Option<Vec<u8>> {
         Some(self.git(&["show", &format!("{commit}:{path}")])).filter(|said| said.ok).map(|said| said.out)

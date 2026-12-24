@@ -167,18 +167,18 @@ const READ_ONLY: &[&str] = &[
     "~/micromamba",
     "~/go/bin",
 ];
-/// The package caches, which hold repositories. No session gets the person's own.
-const CACHES: &[&str] = &[
-    "~/.cache/uv",
-    "~/.cache/pip",
-    "~/.cache/pypoetry",
-    "~/.npm",
-    "~/.cache/pnpm",
-    "~/.local/share/pnpm/store",
-    "~/.cache/yarn",
-    "~/go/pkg/mod",
-    "~/.cache/go-build",
-    "~/.cargo",
+/// The package caches, which hold repositories, by the variable that moves each. No session gets the person's own.
+const CACHES: &[(&str, &str)] = &[
+    ("UV_CACHE_DIR", "~/.cache/uv"),
+    ("PIP_CACHE_DIR", "~/.cache/pip"),
+    ("POETRY_CACHE_DIR", "~/.cache/pypoetry"),
+    ("npm_config_cache", "~/.npm"),
+    ("npm_config_cache_dir", "~/.cache/pnpm"),
+    ("npm_config_store_dir", "~/.local/share/pnpm/store"),
+    ("YARN_CACHE_FOLDER", "~/.cache/yarn"),
+    ("GOMODCACHE", "~/go/pkg/mod"),
+    ("GOCACHE", "~/.cache/go-build"),
+    ("CARGO_HOME", "~/.cargo"),
 ];
 /// How far a folder is searched for a git repository: a data folder can be large.
 const DEPTH: usize = 4;
@@ -314,7 +314,7 @@ impl Check<'_> {
                 "opens a git repository: what is written there runs with your next git command. Open the one folder in it that holds the data".into(),
             );
         }
-        if CACHES.iter().any(|cache| self.within(path, Path::new(cache))) {
+        if CACHES.iter().any(|(_, cache)| self.within(path, Path::new(cache))) {
             return None;
         }
         let found = repository_below(&full)?;
@@ -323,6 +323,26 @@ impl Check<'_> {
             found.display()
         ))
     }
+}
+
+/// Why a session may not read this path, or with `write` not write it. None when it may.
+pub fn problem(computer: &Computer, path: &str, write: bool) -> Option<String> {
+    Check(computer).problem(&path.into(), write)
+}
+
+/// Every place of a login or a key. The setup command does not see them, also inside a folder that the settings open.
+pub fn keys(computer: &Computer) -> Vec<PathBuf> {
+    let named = KEYS.iter().chain(KEY_FILES).chain(&["~/.local/share/uv/credentials"]).map(|path| computer.full(path));
+    let jobs = folders_of_jobs(computer).into_iter().map(|path| computer.full(&path));
+    let own = [computer.config.clone(), computer.state.clone()];
+    named.chain(jobs).chain(own).chain(claude_code::private_folders(computer)).collect()
+}
+
+/// The variables that keep every package cache in `folder`.
+pub fn caches_in(folder: &Path) -> Vec<(&'static str, String)> {
+    let mut out: Vec<_> = CACHES.iter().map(|(name, _)| (*name, folder.join(name).display().to_string())).collect();
+    out.extend([("POETRY_VIRTUALENVS_IN_PROJECT", "true".into()), ("GOFLAGS", "-modcacherw".into())]);
+    out
 }
 
 /// One line for each place in `[sandbox]` that no session may get.

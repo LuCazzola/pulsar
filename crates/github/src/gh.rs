@@ -1,7 +1,7 @@
 //! GitHub through the `gh` of whoever typed the command: a session has its own login there, and a person theirs.
 use std::path::PathBuf;
 
-use base::programs::{ASK, command, end_with};
+use base::programs::{ASK, answer_to, command};
 use base::{Fault, Result, fail, github};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ impl Gh {
 
     fn send(&self, method: &str, path: &str, body: &Value) -> Result<Value> {
         let gh = command("gh", &["api", "-X", method, path, "--input", "-"], Some(&self.folder));
-        let said = end_with(gh, Some(body.to_string()), Some(ASK));
+        let said = answer_to(gh, &body.to_string(), Some(ASK));
         if !said.ok {
             return fail(if said.err.is_empty() { said.text() } else { said.err });
         }

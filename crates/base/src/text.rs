@@ -58,12 +58,12 @@ pub fn plain_text(text: &str) -> String {
     one_spaced(&without_marks(&LINK.replace_all(text, "$1")))
 }
 
-/// The whole words that fit in `most` characters.
-pub fn cut(line: &str, most: usize) -> String {
-    if line.chars().count() <= most {
-        return line.to_string();
+/// A text in `most` characters, up to a whole word.
+pub fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.into();
     }
-    let start: String = line.chars().take(most).collect();
+    let start: String = text.chars().take(most).collect();
     let whole = start.rsplit_once(' ').map_or(start.as_str(), |(words, _)| words);
     format!("{}...", whole.trim_end_matches([' ', ',', ';', ':', '-']))
 }

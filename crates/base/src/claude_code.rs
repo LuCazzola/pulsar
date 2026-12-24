@@ -12,6 +12,8 @@ pub const ID: &str = "claude-code";
 pub const NAME: &str = "Claude Code";
 /// How a work branch begins that it names by itself.
 pub const BRANCHES: &str = "claude/";
+/// The variable that names its configuration folder.
+pub const ACCOUNT: &str = "CLAUDE_CONFIG_DIR";
 /// Lowest first.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A model to go on with when the present one belongs to another coding agent.
@@ -24,33 +26,42 @@ pub fn knows_model(model: &str) -> bool {
 }
 
 /// Its configuration folder, which is also the login. Claude Code's own default is not named to it: that would move a file.
-fn default_account(computer: &Computer) -> PathBuf {
+pub fn default_account(computer: &Computer) -> PathBuf {
     computer.home.join(".claude")
 }
 
 /// The account of the terminal or the session that runs this command.
 fn session_account(computer: &Computer) -> PathBuf {
-    crate::computer::variable("CLAUDE_CONFIG_DIR").map_or_else(|| default_account(computer), |folder| computer.full(&folder))
+    crate::computer::variable(ACCOUNT).map_or_else(|| default_account(computer), |folder| computer.full(&folder))
+}
+
+fn note_of_account(computer: &Computer, repo: &str) -> PathBuf {
+    computer.state.join("accounts").join(repo)
 }
 
 /// The account that a repository's sessions use: set with `pulsar account`, else the default.
 pub fn account(computer: &Computer, repo: &str) -> Result<PathBuf> {
-    let chosen = files::text(&computer.state.join("accounts").join(repo))?;
+    let chosen = files::text(&note_of_account(computer, repo))?;
     Ok(match chosen.as_deref().map(str::trim) {
         None | Some("" | "default") => default_account(computer),
         Some(folder) => folder.into(),
     })
 }
 
-fn same(one: &Path, other: &Path) -> bool {
+/// From now on the sessions of a repository use this one.
+pub fn set_account(computer: &Computer, repo: &str, folder: &Path) -> Result<()> {
+    let folder = if same(folder, &default_account(computer)) { "default".to_string() } else { folder.display().to_string() };
+    files::write_whole(&note_of_account(computer, repo), &format!("{folder}\n"))
+}
+
+/// Whether two names lead to one folder.
+pub fn same(one: &Path, other: &Path) -> bool {
     one == other || one.canonicalize().is_ok_and(|one| other.canonicalize().is_ok_and(|other| one == other))
 }
 
-/// The variables that make a process use the account of a repository.
-pub fn account_env(computer: &Computer, repo: &str) -> Result<Vec<(String, String)>> {
-    let folder = account(computer, repo)?;
-    let named = !same(&folder, &default_account(computer));
-    Ok(named.then(|| ("CLAUDE_CONFIG_DIR".to_string(), folder.display().to_string())).into_iter().collect())
+/// The variable that makes a process use this account. The default one needs none.
+pub fn account_env(computer: &Computer, folder: &Path) -> Option<(String, String)> {
+    (!same(folder, &default_account(computer))).then(|| (ACCOUNT.to_string(), folder.display().to_string()))
 }
 
 /// A line when this terminal uses another account than the repository's runs.
