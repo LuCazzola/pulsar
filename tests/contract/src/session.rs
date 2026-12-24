@@ -80,19 +80,14 @@ impl<'world> Session<'world> {
         self.env[&OsString::from("TMPDIR")].clone().into()
     }
 
-    /// The same session with another role.
+    /// The same session with another role, in a folder of its own. The note `session.json` tells the guards the role.
     pub fn with_role(&self, role: &str) -> Session<'world> {
-        self.with_note(role, |note| note["can"] = json!(role))
-    }
-
-    /// The same session in a folder of its own, called `name`, with a change in its note `session.json`.
-    pub fn with_note(&self, name: &str, change: impl Fn(&mut Value)) -> Session<'world> {
-        let mut other = self.copy(name);
+        let mut other = self.copy(role);
         let file = other.beside("session.json");
         let mut note = json_file(&file);
-        change(&mut note);
-        other.env.insert("PULSAR_CAN".into(), note["can"].as_str().expect("a role").into());
+        note["can"] = json!(role);
         fs::write(file, note.to_string()).expect("the note of the session");
+        other.env.insert("PULSAR_CAN".into(), role.into());
         other
     }
 

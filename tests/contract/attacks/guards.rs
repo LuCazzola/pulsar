@@ -6,7 +6,7 @@ use contract::world;
 use contract::world::{CONFIG, World};
 use serde_json::{Value, json};
 
-/// The owner's own protected paths, and a folder that no session may read.
+/// The owner's own protected paths.
 const MORE: &str = r#"
 [protect]
 paths = ["GOALS.md", "conftest.py", "deploy/", "configs/limits.yaml"]
@@ -312,7 +312,6 @@ fn the_login_guard_hides_the_secrets_from_each_file_tool() {
             "state/setup/demo.json".into(),
             "/proc/self/environ".into(),
         ];
-        // `pulsar issue` reads the note of the session, so it is open to a reader. Writing it is not.
         table.extend(hidden.map(|path| (Refused, (tool, json!({ "file_path": path })))));
         table.push((Passes, (tool, json!({"file_path": "{work}/README.md"}))));
         table.push((Passes, (tool, json!({"file_path": "{tmp}/out.txt"}))));
