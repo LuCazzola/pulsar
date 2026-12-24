@@ -10,7 +10,18 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - `pulsar place add` connects a place, in your terminal. Nothing changes before you do that. Only your own files name a place, its images, its data and its limits. No repository can.
 - Each job runs in a closed box: `bwrap`, Docker, Podman or Apptainer. It has no network, no home folder and no login. A place takes no job before a test showed what its box holds back. `docs/safety.md` says what a box does not hold.
 - The issue of a public repository gets the state, the time and the job's id only. Agents, issues and the page read a nickname. The names of the computer, the user, the account and the folders are taken out of each text.
-- `state.json` has `jobs` and `places`. The page does not show them yet.
+- The page shows the jobs and the places of all your computers, under "Work". Without a place and a job, nothing is new there.
+- "Stop" at a job asks once, then ends it. It needs no agent, and works in a pause.
+- "Ask about it" at a job: an agent reads its log and answers on the page. It can end the job only when your own message asks for that.
+
+**Changed**
+
+- The page has a footer: whose sign-in it is, "Lock" and "Forget this device", then the links. It stands at the bottom of short pages too.
+
+**Fixed**
+
+- `pulsar page` did not start with Python 3.11, because of one line in the sign-in.
+- On a narrow phone, the title "Milestones" broke in the middle of the word.
 
 **Not tried for real:** SSH and Slurm ran against stand-ins. Podman and Apptainer were never run.
 

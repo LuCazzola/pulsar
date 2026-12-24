@@ -96,6 +96,10 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 | You tap "Stop after this session" | The run ends when the present session is done. |
 | An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |
 | There is no connection | The request waits, and goes out by itself when the connection is back. A switch shows what is true, and what it waits for. |
+| A job runs or waits | One line on the first screen leads to "Jobs" under "Work". There is each job of all your computers: its state, progress, time, estimate and limit, and what is wrong. Jobs that ended stay for 7 days. |
+| You stop a job | The page asks once, then the request goes out. No agent takes part, and it works in a pause too. |
+| You ask about a job | An agent reads its record and the end of its log, and answers in a few sentences. This uses your plan, so it does not work in a pause or over the budget. When your message clearly tells it to stop the job, Pulsar stops it. |
+| You connected a place | "Jobs" shows its nickname, and whether it is free, busy or needs a login. Without a place and a job, the page shows nothing of this. |
 | You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
 | A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
 | The computer is off | The request waits on GitHub for 24 hours, and runs when the computer is back. After 3 minutes the page says that nobody answered. |

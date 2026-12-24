@@ -105,6 +105,8 @@ result_gb = 2                   # what comes back from one job. No line: 2
 | `pulsar job list`, `show`, `log`, `result` | The jobs of this computer; one of them |
 | `pulsar job stop <id>`, `stop --all` | Ends a job, or all of them |
 
+The [control page](control-page.md) shows the jobs and the places of all your computers, under "Work". There you can stop a job, or ask an agent how it goes. The page reads nicknames only.
+
 `pulsar pause` starts no new job. It ends none: it says how many go on.
 
 ## What an agent can and cannot do there

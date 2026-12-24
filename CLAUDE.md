@@ -56,6 +56,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 | `test_trust.py` | who is trusted, whose a pull request is, the session guard |
 | `test_desk.py` | what the runner does on GitHub for a session, with attacks |
 | `test_jobs.py`, `test_jobs_asked.py` | a hostile job in real boxes, a cut line, a fake `ssh` and Slurm; what a session may ask for. Docker's part needs the image that the skip names |
+| `test_jobs_page.py` | a job on the page: Stop, a question to an agent, and a log that asks for a stop |
 | `test_stops.py` | the pause and the budget |
 | `test_files.py` | writes that follow no link |
 | `test_locks.py` | several computers: a race, a dead one, a cut line, a wrong clock |
