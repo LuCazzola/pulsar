@@ -108,7 +108,14 @@ const hostileText = (t, at) => everywhere(t, at, async (page, name) => {
   assert.equal(await page.js(`document.querySelectorAll('#page img, #page script, #page iframe, #page [onerror], #page [onload]').length`), 0, `markup became an element on ${name}`);
   assert.ok((await page.js('document.body.textContent')).includes('<img src=x'), `the text is not shown on ${name}`);
 });
+// Reading the state leaves out most addresses already. So what draws a link gets them directly too, beside a good one.
+const DRAWN = `Promise.all([import('/js/dom.js'), import('/js/parts.js')]).then(([{h, show}, {link}]) => {
+  const at = document.createElement('div');
+  show(at, ${JSON.stringify([...LINKS, 'https://github.com/me/app/pull/5'])}.flatMap(url => [h('a', {href: url}, 'x'), link(url, 'x')]));
+  return [...at.querySelectorAll('a[href]')].map(a => a.href);
+})`;
 const hostileLinks = (t, at) => everywhere(t, at, async (page, name) => {
+  assert.deepEqual(await page.js(DRAWN), Array(2).fill('https://github.com/me/app/pull/5'), 'a link leads away from GitHub when it is drawn');
   const away = await page.js(`[...document.links].map(a => a.href).filter(u => !u.startsWith('https://github.com/') && !u.startsWith(location.origin + '/'))`);
   assert.deepEqual(away, [], `a link leads away from GitHub on ${name}`);
 });

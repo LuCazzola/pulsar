@@ -231,7 +231,8 @@ class PageAlone(unittest.TestCase):
             self.assertEqual(keys, sorted(inbox.SHAPES[name]), name)
         start = time.monotonic()
         done = subprocess.run(["node", "--test", "tests/page/"], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
-        said = f"{done.stdout[-6000:]}{done.stderr[-2000:]}\n{time.monotonic() - start:.1f} s"
+        broken = re.findall(r"^ *not ok .*?^ *\.\.\.$", done.stdout, re.M | re.S)  # each case that failed, whole
+        said = "\n".join([*broken, done.stdout[-250:], done.stderr[-2000:], f"{time.monotonic() - start:.1f} s"])
         self.assertEqual(done.returncode, 0, said)
         count = {word: int(n) for word, n in re.findall(r"^\W*(pass|fail|skipped|todo) (\d+)$", done.stdout, re.M)}
         self.assertGreaterEqual(count["pass"], 13, said)
