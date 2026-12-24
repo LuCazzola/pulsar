@@ -469,7 +469,7 @@ impl Session<'_> {
                  \"...\"` writes it. Then write the report"
             ));
         }
-        let (faults, tries) = (writing::faults(text), self.memory.writing.entry("report".into()).or_default());
+        let (faults, tries) = (writing::count(text).faults, self.memory.writing.entry("report".into()).or_default());
         if faults.is_empty() || *tries >= 2 {
             return Ok(());
         }

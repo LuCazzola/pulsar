@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
+use base::Computer;
 use base::computer::{in_session_of_an_agent, variable};
 use base::programs::end_of;
 use base::text::{json, pattern};
-use base::{Computer, writing};
 use clap::Subcommand;
+use guard::writing;
 use regex::Regex;
 use serde_json::{Value, json};
 

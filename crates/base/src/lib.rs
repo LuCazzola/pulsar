@@ -27,7 +27,6 @@ pub mod team;
 pub mod teamfile;
 pub mod text;
 pub mod trouble;
-pub mod writing;
 
 pub use computer::Computer;
 pub use fault::{Fault, Result, fail};
