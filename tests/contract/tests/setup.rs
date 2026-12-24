@@ -7,7 +7,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use contract::kept::stored;
-use contract::world::{ACME, CONFIG};
+use contract::world::{ACME, CONFIG, write_program};
 use contract::{Ran, World, program, world};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -258,7 +258,7 @@ fn copy_of_program(world: &World, to: &str, version: &str) {
     let line = Regex::new(r#"(?m)^VERSION = "[^"]+""#).expect("a pattern");
     for name in ["bin/pulsar", "pulsar_core/__init__.py"] {
         let text = fs::read_to_string(to.join(name)).expect("a file with the version");
-        fs::write(to.join(name), line.replace(&text, format!("VERSION = \"{version}\"")).as_bytes()).expect("the new version");
+        write_program(&to.join(name), &line.replace(&text, format!("VERSION = \"{version}\"")));
     }
 }
 
