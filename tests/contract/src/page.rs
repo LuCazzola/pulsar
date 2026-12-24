@@ -27,7 +27,7 @@ const README: &str = "# State of pulsar\n";
 
 // --- GitHub's part ------------------------------------------------------------
 
-/// The state repository on GitHub, and the token that the person makes for a phone.
+/// The state repository on GitHub, and the tokens that the person makes for a phone.
 #[derive(Default)]
 pub struct Hosted {
     /// The bare repository. Without one, GitHub knows no state repository until somebody makes it.
@@ -40,7 +40,7 @@ pub struct Hosted {
     pub silent: Vec<&'static str>,
     /// Whether the agents' app is installed on the state repository too.
     pub open_to_the_app: bool,
-    pub phone: Option<Phone>,
+    pub phones: Vec<Phone>,
 }
 
 /// A fine-grained token of the person. It reads and writes the contents of the state repository.
@@ -59,7 +59,7 @@ impl Hosted {
         let (method, path) = (request.method.as_str(), request.path.as_str());
         let no = |status: u16| Some((status, json!({"message": "Not here"})));
         if request.who == "phone" {
-            return Some(self.phone_asks(method, path));
+            return Some(self.phone_asks(request));
         }
         if self.silent.iter().any(|name| path.starts_with(&format!("/repos/{name}"))) {
             return no(502);
@@ -84,8 +84,9 @@ impl Hosted {
         }
     }
 
-    fn phone_asks(&self, method: &str, path: &str) -> (u16, Value) {
-        let phone = self.phone.as_ref().expect("the token was known");
+    fn phone_asks(&self, request: &Request) -> (u16, Value) {
+        let (method, path) = (request.method.as_str(), request.path.as_str());
+        let phone = self.phones.iter().find(|phone| phone.token == request.token).expect("the token was known");
         let home = format!("/repos/{STATE_REPOSITORY}");
         match (method, path.strip_prefix(&home)) {
             _ if phone.more.iter().any(|open| open == path) => (if method == "GET" { 200 } else { 422 }, json!([])),
@@ -199,7 +200,9 @@ impl World {
         serve("/issues/5/labels", five["labels"].clone());
         serve("/issues/7", seven.clone());
         serve("/issues/7/labels", seven["labels"].clone());
-        serve("/issues", json!([five, seven, issue(4, acme(), "A short list", &["in-review"])]));
+        let four = issue(4, acme(), "A short list", &["in-review"]);
+        serve("/issues/4", four.clone());
+        serve("/issues", json!([five, seven, four]));
         serve("/issues/5/comments", comments(&[(bot(), QUESTION)]));
         let milestone = |number: u64, title: &str| {
             json!({"number": number, "id": number, "title": title, "state": "open", "open_issues": 1, "closed_issues": 2, "due_on": "2099-02-01T12:00:00Z",

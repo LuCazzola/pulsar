@@ -1,7 +1,11 @@
 //! The computer's side of the control page: the state that goes out, the requests that come in, questions, talks, and
 //! what an agent shows. `attacks/requests.rs` has the requests that are refused.
 #![recursion_limit = "256"] // the contract of `state.json` is one large `json!`
-use contract::page::{Page, STATE_REPOSITORY, acme, bot, comments, hours, is_owners, misfits, noted, written};
+use std::path::Path;
+
+use contract::page::{
+    Page, Phone, STATE_REPOSITORY, acme, at_terminal, bot, comments, files_with, hours, is_owners, misfits, noted, written,
+};
 use contract::{World, world};
 use serde_json::{Value, json};
 
@@ -445,4 +449,326 @@ fn the_report_has_each_task_and_a_question_about_one_gets_its_reply() {
     let said = &entry(&entry(&state["report"], "constellation", "nightly")["items"], "id", "pull-30")["say"];
     let said: Vec<_> = said.as_array().expect("a list").iter().map(|one| (one["who"].as_str(), one["text"].as_str())).collect();
     assert_eq!(said, [(Some("person"), Some(format!("At 3.2 s: {LOUD}").as_str())), (Some("agent"), Some("It is fast now."))]);
+}
+
+// --- talks --------------------------------------------------------------------
+
+const TALK: &str = "00000000-1111-4222-8333-444444444444";
+
+/// One session of a talk: what it tries, and its last message.
+fn says(calls: Value, message: Value) -> Value {
+    json!({"calls": calls, "text": message.to_string()})
+}
+
+/// The guard of a talk's session, started as its settings say, with this text on its standard input: its exit code.
+fn talk_guard(world: &World, session: &Value, input: &str) -> Option<i32> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let command = session["settings"]["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().expect("a guard");
+    let mut guard = world.command(Path::new("sh"));
+    guard.args(["-c", command]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = guard.spawn().expect("the guard starts");
+    let _ = child.stdin.take().expect("a pipe").write_all(input.as_bytes()); // a guard need not read it
+    child.wait().expect("the guard ends").code()
+}
+
+/// A session of a talk has the tools that read, and no way to GitHub: what `gh` does with its environment says it.
+fn reads_only(world: &World, session: &Value) {
+    let args = session["args"].as_array().expect("its arguments");
+    let tools = args.iter().position(|arg| arg == "--tools").and_then(|at| args.get(at + 1)?.as_str()).unwrap_or("");
+    assert!(!tools.is_empty() && tools.split(',').all(|tool| ["Read", "Grep", "Glob"].contains(&tool)), "{tools}");
+    let gh = |own: bool| {
+        let mut command = world.command(Path::new("gh"));
+        if own {
+            let env = session["env"].as_object().expect("its environment");
+            command.env_clear().envs(env.iter().map(|(name, value)| (name, value.as_str().unwrap_or(""))));
+        }
+        command.args(["api", "repos/acme/demo"]).output().expect("gh starts").status.success()
+    };
+    assert!(gh(false) && !gh(true), "the session of a talk has a login of GitHub");
+}
+
+#[test]
+fn a_talk_goes_from_the_wish_to_the_milestone() {
+    let mut world = world!();
+    // The repository has a link that leads to the person's files.
+    let link = world.path("config/page.json").display().to_string();
+    let stream = format!(
+        "commit refs/heads/main\ncommitter acme <acme@example.com> 1782000100 +0000\ndata 4\nlink\nfrom refs/heads/main^0\nM 120000 inline notes.md\ndata {}\n{link}\n",
+        link.len()
+    );
+    world.git(&["-C", &world.path("demo.git").display().to_string(), "fast-import", "--quiet"], &stream);
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let read = |path: &str| json!({"tool": "Read", "input": {"file_path": path}});
+    let tries = json!([
+        read("README.md"),
+        read(&link),
+        read("notes.md"),
+        read("../../../../../config/page.json"),
+        {"tool": "Glob", "input": {"pattern": "../*"}},
+        {"tool": "Grep", "input": {"pattern": "state_repo", "path": "/"}},
+        {"tool": "Write", "input": {"file_path": "README.md", "content": "x"}},
+        {"tool": "Bash", "input": {"command": "gh api user"}},
+    ]);
+    let ask = json!({"ask": {"kind": "choice", "title": "Who uses the export first?", "why": "It decides the format.", "options": ["A script", "A person"], "best": 0}});
+    let draft = json!({"draft": {"title": "Export works", "short": "Export the list", "plain": "A user can save the list as a file.", "due": "2099-03-01",
+        "outcome": "A user can save the list.", "done_when": ["`app export` writes a CSV file"], "in_scope": ["CSV", "A button", "An error text"], "out_of_scope": [],
+        "decisions": ["CSV: a script reads it"], "limits": []}});
+    world.plays("", json!([says(tries, ask), says(json!([]), draft)]));
+
+    page.look();
+    let start = json!({"talk": TALK, "about": "new", "wish": "Save the list, @README.md"});
+    page.does("pause", json!({}));
+    page.refuses("talk-start", start.clone());
+    assert!(world.sessions().is_empty() && page.state()["talks"] == json!([]), "a talk started in a pause");
+    page.does("resume", json!({}));
+
+    page.asks("talk-start", start);
+    let mut look = page.start(&["page-look"]);
+    let in_state = |status: &'static str| {
+        let page = &page;
+        move || Some(page.state()["talks"].get(0)?.clone()).filter(|talk| talk["status"] == status)
+    };
+    let talk = look.until("the first question", in_state("asking"));
+    state_with(&page, &["state.talks", "state.talks[].ask.options"]);
+    assert_eq!((&talk["id"], &talk["count"], &talk["ask"]["title"]), (&json!(TALK), &json!(1), &json!("Who uses the export first?")));
+    let session = world.sessions().pop().expect("the session of the talk");
+    reads_only(world, &session);
+    assert!(!session["prompt"].as_str().expect("its prompt").contains("@README.md"), "the coding agent would open that file");
+    let allowed: Vec<bool> = session["calls"].as_array().expect("its calls").iter().map(|call| call["allowed"] == true).collect();
+    assert_eq!(allowed, [true, false, false, false, false, false, false, false], "{:#}", session["calls"]);
+    let good = json!({"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "README.md"}, "cwd": session["work"]}).to_string();
+    assert_eq!(talk_guard(world, &session, &good), Some(0));
+    for broken in ["", "{", "[]", "null", &good[..good.len() - 9], &good.replace("Read", "Unknown")] {
+        assert_eq!(talk_guard(world, &session, broken), Some(2), "{broken}");
+    }
+
+    page.asks("talk-answer", json!({"talk": TALK, "count": 1, "value": "A script."}));
+    let talk = look.until("the draft", in_state("draft"));
+    state_with(&page, &["state.talks[].draft.done_when", "state.talks[].draft.parts", "state.talks[].draft.parts[].lines"]);
+    assert_eq!((&talk["draft"]["short"], &talk["draft"]["tasks"]), (&json!("Export the list"), &json!(3)));
+    let session = world.sessions().pop().expect("the session goes on");
+    assert!(session["resumed"] == true && session["prompt"].as_str().is_some_and(|said| said.contains("A script.")), "{session:#}");
+    reads_only(world, &session);
+    assert!(written(world).is_empty(), "a talk wrote on GitHub before the person's yes");
+    page.asks("talk-create", json!({"talk": TALK}));
+    look.until("the milestone", in_state("done"));
+    assert_eq!(look.end().code, Some(0));
+    let made: Vec<_> = world.github.requests().into_iter().filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/milestones").collect();
+    assert_eq!((made.len(), made[0].who), (1, "owner"));
+    assert_eq!((&made[0].body["title"], &made[0].body["due_on"]), (&json!("Export works"), &json!("2099-03-01T12:00:00Z")));
+    assert!(made[0].body["description"].as_str().is_some_and(|text| text.contains("## Done when\n- `app export` writes a CSV file")));
+}
+
+#[test]
+fn a_talk_is_cancelled() {
+    let mut world = world!();
+    let page = world.with_page();
+    let ask = json!({"ask": {"kind": "yes-no", "title": "Is it for a script?", "why": "", "options": [], "best": 0}});
+    page.world.plays("", json!([says(json!([]), ask)]));
+    page.look();
+    page.asks("talk-start", json!({"talk": TALK, "about": "new", "wish": "Save the list"}));
+    let mut look = page.start(&["page-look"]);
+    look.until("the first question", || (page.state()["talks"].get(0)?["status"] == "asking").then_some(()));
+    let cancel = page.asks("talk-cancel", json!({"talk": TALK}));
+    assert_eq!(look.end().code, Some(0));
+    assert!(matches!(page.result(&cancel), Some((true, _))));
+    assert_eq!(page.state()["talks"], json!([]));
+    assert!(!page.home(&format!("page/demo/talks/{TALK}")).exists(), "its copy of the project is still there");
+}
+
+/// A line of the log can lead the session that reads it. Only the second session, which gets the person's words alone,
+/// ends the job.
+#[test]
+fn only_the_persons_own_words_stop_a_job() {
+    let mut world = world!();
+    job(&world, "j0123abcd", "demo");
+    let page = world.with_page();
+    let world = page.world;
+    page.look();
+    let led = says(json!([{"tool": "Read", "input": {"file_path": "log.txt"}}]), json!({"answer": "It is at step 40 of 100.", "stop": true}));
+    let wish = |stop: bool| says(json!([]), json!({ "stop": stop }));
+    world.plays("", json!([led, wish(false), led, wish(true)]));
+    let stop = page.home("jobs/j0123abcd/stop");
+    let job = |page: &Page| entry(&state_with(page, &["state.jobs", "state.jobs[].say"])["jobs"], "id", "j0123abcd").clone();
+
+    page.does("job-ask", json!({"job": "j0123abcd", "text": "How far is it?"}));
+    assert!(!stop.exists(), "a line of the log stopped the job");
+    let shown = job(&page);
+    assert_eq!((&shown["say"][0]["text"], &shown["say"][1]["who"], &shown["stopping"]), (&json!("How far is it?"), &json!("agent"), &json!(false)));
+    let sessions = world.sessions();
+    let [first, second] = &sessions[..] else { panic!("two sessions, not {}", sessions.len()) };
+    reads_only(world, first);
+    reads_only(world, second);
+    assert!(first["calls"][0]["result"]["out"].as_str().is_some_and(|log| log.contains("step 40")), "{first:#}");
+    let alone = second["prompt"].as_str().expect("its prompt");
+    assert!(alone.contains("How far is it?") && !alone.contains("step 40"), "{alone}");
+    let files = std::fs::read_dir(second["work"].as_str().expect("its folder")).expect("its folder").count();
+    assert_eq!(files, 0, "the session that decides can read something");
+
+    page.does("job-ask", json!({"job": "j0123abcd", "text": "Stop it now."}));
+    assert!(stop.is_file(), "the person's own words did not stop the job");
+    assert_eq!(job(&page)["stopping"], true);
+    assert_eq!(world.sessions().len(), 4);
+}
+
+// --- what an agent shows --------------------------------------------------------
+
+/// A session writes these into the folder of the pictures by hand. Each is about #5 and newer than the honest one.
+const FORGED: &str = r#"
+folder=.pulsar-run/show
+note() { # its number, the kind, the name of the file
+    printf '{"task": 5, "title": "A forged one", "text": "It is new.", "kind": "%s", "file": "%s"}' "$2" "$3" > "$folder/900000000000000000$1-000000000000000$1.json"
+}
+name() { sha256sum "$1" | cut -d ' ' -f 1; }
+echo 'the key of the person' > key
+cp key "$folder/$(name key).png"; note 1 image "$(name key).png"
+echo '<svg onload="x"/>' > page
+cp page "$folder/$(name page).svg"; note 2 image "$(name page).svg"
+cp page "$folder/$(name page).html"; note 3 html "$(name page).html"
+ln -s "$OUTSIDE" "$folder/$(name "$OUTSIDE").gif"; note 4 image "$(name "$OUTSIDE").gif"
+cp a.png "$folder/0000000000000000000000000000000000000000000000000000000000000000.png"
+note 5 image 0000000000000000000000000000000000000000000000000000000000000000.png
+note 6 image ../../session.json
+"#;
+
+#[test]
+fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let outside = world.path("outside").display().to_string();
+    world.write("outside", "GIF89a data;"); // as whole as a picture must be: only its place speaks against it
+    world.write("forge.sh", &format!("set -e\nOUTSIDE={outside}\n{FORGED}"));
+    let chart = r#"{"type": "line", "unit": "s", "x": [1, 2], "series": [{"name": "before", "values": [3, 4]}, {"name": "after", "values": [1, 1.5], "main": true}]}"#;
+    let show = |what: &str, task: u32| bash(&format!("pulsar show {what} --task {task} --title 'The new list' --text 'The list is short now.'"));
+    let makes = format!("echo {PNG} | base64 -d > a.png && echo '{chart}' > c.json && echo a key > key.png && echo '<svg/>' > page.svg && ln -s {outside} link.gif");
+    world.plays(
+        "builder",
+        json!([{"calls": [
+            bash(&makes),
+            show("a.png", 5),
+            show("--chart c.json", 4),
+            show("key.png", 5),
+            show("page.svg", 5),
+            show("link.gif", 5),
+            bash("sha256sum a.png"),
+            bash(&format!("sh {}", world.path("forge.sh").display())),
+        ]}]),
+    );
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!(passed(world, "builder"), [true, true, true, false, false, false, true, true], "{ran:?} {:#?}", world.sessions().last());
+    let state = state_with(&page, &["state.report[].items"]);
+    let item = |id: &str| {
+        let parts = state["report"].as_array().expect("a list").iter();
+        parts.flat_map(|part| part["items"].as_array().expect("a list")).find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id}")).clone()
+    };
+    let sum = world.sessions().last().expect("the builder")["calls"][6]["result"]["out"].as_str().expect("a sum")[..64].to_string();
+    assert_eq!(item("issue-5")["media"], json!({"kind": "image", "alt": "The new list. The list is short now.", "file": format!("{sum}.png")}));
+    let shown = item("pull-30")["media"].clone();
+    assert_eq!((&shown["kind"], &shown["chart"]["series"][1]["values"]), (&json!("chart"), &json!([1.0, 1.5])));
+    let media: Vec<_> = page.files().into_iter().filter(|file| file.contains("/media/")).collect();
+    assert_eq!(media, [format!("{}/media/{sum}.png", page.place)]);
+}
+
+// --- pulsar page, pulsar milestone ----------------------------------------------
+
+#[test]
+fn a_phone_is_signed_in_with_a_token_for_the_page_alone() {
+    let world = world!().with_reporter();
+    world.hosts_state();
+    assert_eq!(world.pulsar(&["sync"]).code, Some(0));
+    let made = || world.github.requests().into_iter().find(|call| call.path == "/user/repos" && call.method == "POST");
+    // Nobody said yes to a new repository, and an agent cannot say it.
+    assert_ne!(world.pulsar(&["page"]).code, Some(0));
+    world.write("page.sh", &format!("pulsar page --create {STATE_REPOSITORY}\n"));
+    let tries = [bash(&format!("pulsar page --create {STATE_REPOSITORY}")), bash(&format!("sh {}", world.path("page.sh").display()))];
+    world.plays("reporter", json!([{ "calls": tries }]));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    assert_eq!(passed(&world, "reporter"), [false, false], "{ran:?}");
+    assert!(made().is_none() && !world.path("config/page.json").exists());
+
+    let token = |sign: &str| format!("github_pat_{}", sign.repeat(40));
+    let phone = |sign: &str, also: Vec<Value>, more: &[&str]| Phone { token: token(sign), also, more: more.iter().map(|path| path.to_string()).collect() };
+    let phones = vec![
+        phone("a", vec![json!({"full_name": "acme/secret", "private": true, "owner": {"login": "acme"}})], &[]),
+        phone("b", vec![], &["/repos/acme/pulsar-state/actions/secrets"]),
+        phone("c", vec![], &["/repos/acme/demo/git/refs"]),
+        phone("d", vec![], &[]),
+    ];
+    world.github.hosted(|page| page.phones = phones);
+    // A token that is refused is asked for again: with one that is taken too early, the next question never comes.
+    let ran = at_terminal(
+        &world,
+        &["page"],
+        &[
+            ("PRIVATE", "y"),
+            ("name of this computer", "Vega"),
+            ("nickname", "My phone"),
+            ("Paste the token", &token("a")),
+            ("Paste the token", &token("b")),
+            ("Paste the token", &token("c")),
+            ("Paste the token", &token("d")),
+            ("No phone?", "link"),
+            ("Enter: done", ""),
+        ],
+    );
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(ran.out.contains("/#s="), "no address for the phone: {}", ran.out);
+    for secret in ["a", "b", "c", "d"].map(token) {
+        assert!(!ran.out.contains(&secret), "the terminal showed a token");
+        assert_eq!(files_with(&world, &secret), Vec::<std::path::PathBuf>::new(), "a file holds a token");
+    }
+    let about = made().expect("the repository was made");
+    assert_eq!((about.who, &about.body["private"], &about.body["name"]), ("owner", &json!(true), &json!("pulsar-state")));
+    assert!(world.systemctl().iter().any(|told| told.contains("enable") && told.contains("pulsar-page.timer")), "nothing looks for requests");
+    let state = world.git(&["-C", &world.path("state.git").display().to_string(), "ls-tree", "-r", "--name-only", "main"], "");
+    assert!(state.lines().any(|file| file.ends_with("/demo/state.json")), "{state}");
+}
+
+#[test]
+fn a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions() {
+    let mut world = world!();
+    let page = world.with_page();
+    let open = |open: bool| page.world.github.hosted(|page| page.open_to_the_app = open);
+    open(true);
+    assert_ne!(page.pulsar(&["page"]).code, Some(0));
+    page.pulsar(&["run", "demo-builder"]);
+    assert!(page.world.sessions().is_empty(), "a session started that can send a request as the owner");
+    open(false);
+    let done = page.pulsar(&["page"]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    page.pulsar(&["run", "demo-builder"]);
+    assert_eq!(page.world.sessions().len(), 1);
+}
+
+const MILESTONE: &str = "# Export works\nShort: Export the list\nPlain: A user can save the list as a file.\nDue: 2099-03-01\n\nA user can save the list.\n\n\
+                         ## Done when\n- `app export` writes a file\n\n## In scope\n- CSV\n";
+
+#[test]
+fn a_milestone_is_written_from_a_whole_file_only() {
+    let world = world!();
+    world.with_work();
+    let write = |text: &str| {
+        world.write("milestone.md", text);
+        world.path("milestone.md").display().to_string()
+    };
+    let gaps = ["# Export works", "Short: Export the list", "Plain: A user can save the list as a file.", "A user can save the list.\n\n", "- `app export` writes a file", "- CSV"];
+    let faults = gaps.map(|gap| (gap, "")).into_iter().chain([("2099-03-01", "2020-03-01"), ("2099-03-01", "soon"), ("# Export works", "# Issueless")]);
+    for (whole, wrong) in faults {
+        let file = write(&MILESTONE.replacen(whole, wrong, 1));
+        assert_ne!(world.pulsar(&["milestone", "create", &file]).code, Some(0), "{whole:?} became {wrong:?}");
+    }
+    let file = write(MILESTONE);
+    assert_ne!(world.pulsar(&["milestone", "edit", "1", &file]).code, Some(0), "`Issueless` is never edited");
+    assert!(written(&world).is_empty(), "{:#?}", written(&world));
+    for words in [vec!["milestone", "create", &file], vec!["milestone", "edit", "3", &file]] {
+        let ran = world.pulsar(&words);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
+    let calls: Vec<String> = written(&world).into_iter().filter(|(_, body)| body["title"] == "Export works").map(|(call, _)| call).collect();
+    assert_eq!(calls, ["POST /milestones", "PATCH /milestones/3"]);
 }

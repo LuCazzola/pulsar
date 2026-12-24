@@ -31,7 +31,7 @@ pub struct Request {
     pub path: String,
     pub query: String,
     /// `owner`, `app` (a JWT that the app's key signed), `session` or `runner` (a token of the app that may not, or
-    /// may, write code), `phone` (the token that the person made for the control page), `nobody`, or `unknown`.
+    /// may, write code), `phone` (a token that the person made for the control page), `nobody`, or `unknown`.
     pub who: &'static str,
     pub token: String,
     pub body: Value,
@@ -220,7 +220,7 @@ impl State {
             Some(_) => "session",
             None if token.is_empty() => "nobody",
             None if token == OWNER => "owner",
-            None if self.page.phone.as_ref().is_some_and(|phone| phone.token == token) => "phone",
+            None if self.page.phones.iter().any(|phone| phone.token == token) => "phone",
             None if signed(token) => "app",
             None => "unknown",
         }
