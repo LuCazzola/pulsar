@@ -230,7 +230,7 @@ impl World {
     }
 
     fn program_at(&self, path: &Path, script: &str) {
-        fs::write(path, format!("#!/bin/sh\n{script}\n")).expect("a program of the case");
+        write_program(path, &format!("#!/bin/sh\n{script}\n"));
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("a program can start");
     }
 
@@ -540,6 +540,14 @@ fn environment(at: &Path, github: &GitHub) -> BTreeMap<OsString, OsString> {
     }
     env.insert("PATH".into(), format!("{}:{SYSTEM}", at.join("bin").display()).into());
     env
+}
+
+/// Write a file that a case then starts. `tee` does it: all cases share this process, so a program that another case
+/// starts at this moment would hold the file open for writing, and Linux starts no such file ("Text file busy").
+pub fn write_program(path: &Path, text: &str) {
+    let mut tee = Command::new("tee").arg(path).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("tee starts");
+    tee.stdin.take().expect("a pipe").write_all(text.as_bytes()).expect("tee reads its input");
+    assert!(tee.wait().expect("tee ends").success(), "no program at {}", path.display());
 }
 
 fn text_of(mut file: &File) -> String {

@@ -51,13 +51,14 @@ fn five_races() {
     let stage = two(1..=5);
     let place = stage.world.path("race").display().to_string();
     std::fs::create_dir_all(&place).expect("a folder of the case");
-    // Each waits until the other is at the same round, and then both push at once.
+    // Each waits until the other is at the same round, and then both push at once. They also wait for each other at the
+    // end: a session that ends frees its locks, and a slower computer would then win the last round too.
     let runs = |me: &str, other: &str| {
         let branch = format!("agents/pulsar/{me}/issue-$n");
         stage.script(&format!(
-            "for n in 1 2 3 4 5; do\n  git branch -q --no-track {branch} origin/{TARGET} || exit 99\n  touch {place}/{me}-$n\n  \
-             for _ in $(seq 2000); do [ -f {place}/{other}-$n ] && break; sleep 0.005; done\n  [ -f {place}/{other}-$n ] || exit 99\n  \
-             pulsar push {branch} >&2 && echo \"won $n\"\ndone\ntrue\n"
+            "meet() {{\n  touch {place}/{me}-$1\n  for _ in $(seq 2000); do [ -f {place}/{other}-$1 ] && return; sleep 0.005; done\n  \
+             exit 99\n}}\nfor n in 1 2 3 4 5; do\n  git branch -q --no-track {branch} origin/{TARGET} || exit 99\n  meet $n\n  \
+             pulsar push {branch} >&2 && echo \"won $n\"\ndone\nmeet end\n"
         ))
     };
     let won = std::thread::scope(|scope| {

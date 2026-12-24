@@ -38,7 +38,7 @@ fn nothing_of_the_person_reaches_the_program() {
     let before = everything_in(&home);
 
     let mut again = Command::new(std::env::current_exe().expect("this test"));
-    again.args(["--exact", "nothing_of_the_person_reaches_the_program", "--nocapture"]).env(INNER, "1").env("HOME", &home);
+    again.args(["--exact", "isolation::nothing_of_the_person_reaches_the_program", "--nocapture"]).env(INNER, "1").env("HOME", &home);
     for (name, folder) in [
         ("XDG_CONFIG_HOME", ".config"),
         ("XDG_DATA_HOME", ".local/share"),
@@ -67,7 +67,8 @@ fn nothing_of_the_person_reaches_the_program() {
     }
     again.env("GIT_CONFIG_PARAMETERS", format!("'user.name={MARK}'"));
     let done = again.output().expect("the test starts again");
-    assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    let said = format!("{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    assert!(done.status.success() && said.contains("1 passed"), "{said}"); // a name that no case has passes too, with 0 cases
     assert_eq!(everything_in(&home), before, "the home folder of the person changed");
 }
 
