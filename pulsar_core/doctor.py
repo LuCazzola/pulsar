@@ -14,6 +14,7 @@ from . import (
     repositories, reviews, rights, routines, states, sync, trust,
 )
 from .bridge import page
+from .jobs import place as job_places
 
 
 def who_pushes(collaborators):
@@ -125,6 +126,8 @@ def cmd_doctor(args):
         say("workflow" in scopes, "the gh login can push a workflow file",
             "" if "workflow" in scopes else "GitHub refuses a push of .github/workflows/ without the scope `workflow`: "
             "run `gh auth refresh -h github.com -s workflow` in a terminal")
+    for name, why in job_places.every()[1].items():
+        say(False, f"the place {name}", why)
     older = repositories.newer_files(repositories.base_clone(repo, url))
     say(not older, "runner is as new as the repository's files", older)
     timer = connectors.timer()

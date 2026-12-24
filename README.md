@@ -125,6 +125,8 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar approve <pr>` | Your own approval, with no review |
 | `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |
 | `pulsar page` | Connects this computer with the [control page](docs/control-page.md) |
+| `pulsar place add <nickname>` | Lets agents run [long jobs](docs/jobs.md) here, on another computer or on a Slurm cluster |
+| `pulsar job list`, `pulsar job stop <id>` | The jobs of this computer; ends one |
 | `pulsar doctor` | Checks the install, and says how to repair it |
 
 ## The files you own

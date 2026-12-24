@@ -31,6 +31,7 @@ pulsar_core/                the rest of the runner, one subject for each module,
   doctor.py, verify.py      an install against what is expected; the checks in a real session
   installing.py, package.py, files.py   copies of the runner; writes that follow no link
   terminal.py, paint.py     the person at the terminal; how lines look
+  jobs/                     long jobs at places: here, over SSH, on Slurm (docs/jobs.md)
   connectors/               one file for each coding agent and each system
   bridge/                   the computer's side of the control page
 web/                        the control page: plain modules, no build
@@ -53,6 +54,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 | `test_runner.sh` | the runner, with a stub `claude`. `2>/dev/null \| grep -v "^ok"` shows the failures |
 | `test_trust.py` | who is trusted, whose a pull request is, the session guard |
 | `test_desk.py` | what the runner does on GitHub for a session, with attacks |
+| `test_jobs.py`, `test_jobs_asked.py` | a hostile job in real boxes, a cut line, a fake `ssh` and Slurm; what a session may ask for. Docker's part needs the image that the skip names |
 | `test_stops.py` | the pause and the budget |
 | `test_files.py` | writes that follow no link |
 | `test_locks.py` | several computers: a race, a dead one, a cut line, a wrong clock |
@@ -105,6 +107,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - Nothing may slow a person's own session: no question, no approval, no confirmation.
 - Nobody runs `sync` by hand, and nothing polls for it. Never add a step that a person must remember.
 - No stop is silent: `refuse_start` for a run, `trouble.note` for the page's loop.
+- A place of a job and its limits come from the person's own files only. An option of `ssh`, `sbatch` or a box is never a value of an agent. A new kind of box goes through `hostile()` in `test_jobs.py`.
 - What two computers must not do twice takes a lock in `locks.py`. Never compare the clocks of two computers.
 - The planner's size rule keeps a task at one behaviour with its tests, because each task costs two sessions.
 

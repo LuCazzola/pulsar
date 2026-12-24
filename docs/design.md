@@ -148,6 +148,19 @@ Only strangers wait. Nothing asks a trusted person for an extra step.
 - **Settings of one computer.** `~/.config/pulsar/<repo>.toml` holds what a person tunes often, so that trying a model needs no pull request. `AGENT_KEYS` and `CONSTELLATION_KEYS` list what is allowed there, so a new safety rule is never open by accident. An agent in one constellation wins over the agent, which wins over the repository. A change of an agent reaches a run at its next session.
 - **The writing check.** `writing_faults()` counts what WRITING.md can count. It sends an agent's text back twice at most: style never stops work. The plugin's `Stop` hook asks for one rewrite of a skill's answer.
 
+## Jobs at places
+
+[jobs.md](jobs.md) is the person's chapter. The code is `pulsar_core/jobs/`, and its first lines name the parts.
+
+- **A person's file, and no setting of the repository.** A merge can change a repository. So a place, an image and a limit come only from `~/.config/pulsar/places/`.
+- **One program for each kind of place** (`far.py`). It is text for `sh`, sent on standard input. So nothing is installed there, and nothing of an agent meets a shell outside the box. Its answer follows a random mark, because a login shell can talk first.
+- **No job starts twice.** `started` is a folder at the place, and `mkdir` makes it once. The record says `begun` before the start is asked for. After that, no other place gets the job, also when no answer came.
+- **The place itself holds the time**, with `timeout`. This computer can be off.
+- **The watcher** is a timer that exists only while a job needs it. One pass each minute, one lock, no tokens. A cluster gets one question for all jobs.
+- **No session waits.** An issue is `blocked` by its job, and goes back to its state at the end. The next session of the schedule takes it. No extra session is started, so a job costs nothing by itself.
+- **The test is a job.** So it proves the whole way: the code goes there, the box holds, the results come back.
+- **Results** lie beside the working copy as hard links, where the session can read and not write.
+
 ## Several computers and people
 
 A lock is a reference on the project, `refs/pulsar/locks/issue-<n>`, `pull-<n>` or `plan-round`. It points at an empty commit that names its holder.
@@ -216,6 +229,8 @@ Without azimuth, pulsar uses `[checks]` and plain labels of the same names. Wher
 - **Codex CLI as a second agent** (read, not tried, 2026-12-22). It has a sandbox, a list of hosts and a login on a plan. But its documentation calls its hooks "a useful guardrail, not a complete enforcement boundary". A failed hook can let the call go on. It tells no cost.
 
 ## Not tried for real
+
+Jobs over SSH and on Slurm ran against stand-ins for `ssh` and the scheduler. The boxes `bwrap` and Docker are real in the tests. Podman and Apptainer were never run.
 
 These ran against a stand-in for GitHub only:
 

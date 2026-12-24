@@ -93,7 +93,7 @@ def cmd_test(args):
     if args.image_name and args.image_name not in images:
         common.die(f"no image `{args.image_name}` in the file: {', '.join(images) or 'none'}")
     job = trial.begin(place, args.gpus, args.image_name or (images or [""])[0])
-    print(f"the test {job['id']} is on its way. On a cluster it waits in the queue: Ctrl-C leaves it to the timer, and `pulsar place list` shows the result")
+    print(f"the test {job['id']} is on its way" + (". It waits in the queue of the cluster: Ctrl-C leaves it to the timer, and `pulsar place list` shows the result" if place.kind == "slurm" else ""))
     while (now := store.load(job["id"]))["state"] in store.ACTIVE:
         if now["note"] != job["note"]:
             print(f"  {now['state']}: {now['note']}")

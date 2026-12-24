@@ -1340,7 +1340,7 @@
  "0.3.18": {
   "files": {
    "github/workflows/pulsar-owner.yml": "71e73b9e4c8d16db",
-   "pulsar/PROTOCOL.md": "d82b000883de7e08",
+   "pulsar/PROTOCOL.md": "e6eff99f677a74cb",
    "pulsar/RECORD.md": "e244d58d63c84a81",
    "pulsar/RULES.md": "feb562c3cba99a40",
    "pulsar/SHOW.md": "a754c5bed7e98eb0",
