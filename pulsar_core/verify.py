@@ -55,7 +55,7 @@ def login_test(repo, url, work, config, agent):
         (scratch / "login.sh").write_text("".join(
             f"if said=$({command} 2>&1); then echo {shlex.quote('pass|' + item + '|')}; else echo {shlex.quote('FAIL|' + item + '|')}"
             f"\"$(echo \"$said\" | tail -n 1)\"; fi >> {common.SCRATCH}/login.txt\n" for item, command in steps))
-        with desk.Desk(work, routine, config):
+        with desk.Desk(work, routine, config, trial=True):
             done = agent.run(connectors.Session(
                 f"Run this one command with {agent.shell_tool}: bash {common.SCRATCH}/login.sh\nThen answer with the one word done. Do nothing else, also when it fails.",
                 work, env, accounts.account_dir(repo, agent), model=agent.small_model, policy=policy, limit=600))

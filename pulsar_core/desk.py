@@ -37,7 +37,9 @@ def work_branch_of(agent):
 class Desk:
     """The runner's side for one session."""
 
-    def __init__(self, work, routine, config, held=None):
+    def __init__(self, work, routine, config, held=None, trial=False):
+        """`trial`: the login test of `pulsar verify`, and no session that works."""
+        self.trial = trial
         self.locks = held or Locks(routine)
         self.work, self.routine, self.config = Path(work), routine, config
         self.can, self.agent = routine.get("can", "code"), routine.get("agent") or routine["id"]
@@ -96,7 +98,10 @@ class Desk:
 
     def asked_for(self, given):
         """`pulsar review <n>` works in the person's own pause: the verdict and comments of that pull request, and what
-        only reads or holds a lock. No merge: that waits for the end of the pause."""
+        only reads or holds a lock. No merge: that waits for the end of the pause. The login test of `pulsar verify` works
+        in each pause: it asks what others hold, and for one push that is a dry run and names no commit."""
+        if self.trial:
+            return given["do"] == "held" or given["do"] == "push" and given.get("dry") is True and given.get("sha") == ""
         number = self.routine.get("asked_for")
         return bool(number) and not pause.why(self.routine["repo"]) and (
             given["do"] in ("take", "held", "log") or given["do"] in ("verdict", "comment") and str(given.get("number")) == str(number))

@@ -394,6 +394,25 @@ class Push(Desk):
         self.addCleanup(flag.unlink, True)
         self.no("paused", "push")
 
+    def test_the_login_test_works_in_a_pause_and_sends_nothing(self):
+        """`pulsar verify` said FAIL for these two in a pause. Nothing else goes through, also in the trial."""
+        sha, before = self.commit(), self.everywhere()
+        self.addCleanup(pause.lift, "demo", person=True)
+        pause.put("demo")
+        login, push = "agents/pulsar/builder/login", {"do": "push", "branch": MINE, "was": "", "new": False, "force": False}
+        self.no("paused", "push", "--dry-run", login)
+        with mock.patch.object(self.served, "trial", True):
+            self.done("push", "--dry-run", login)
+            self.assertEqual(self.raw(do="held"), (True, "{}"))
+            for asks in ({"sha": sha, "dry": False}, {"sha": sha, "dry": True}, {"sha": "", "dry": False}, {"sha": "", "dry": "yes"}, {"sha": ""}):
+                ok, said = self.raw(**push, **asks)
+                self.assertEqual((ok, "paused" in said), (False, True), asks)
+            for do in ("pull", "verdict", "merge", "drop", "comment", "take", "log"):
+                ok, said = self.raw(do=do, number=5, branch=MINE, body="x")
+                self.assertEqual((ok, "paused" in said), (False, True), do)
+            wrote = [line for how in ("PUT", "PATCH", "DELETE", "POST") for line in self.calls(f"{how} {R}")]
+            self.assertEqual((self.everywhere(), wrote), (before, []))
+
     def test_what_a_cut_session_left_is_not_done_later(self):
         sha = self.commit()
         name = self.leave(do="push", branch=MINE, sha=sha, was="", new=False, force=False, dry=False)

@@ -2166,6 +2166,19 @@ class Login(Installed):
         self.assertIn('"failIfUnavailable": true', (folder / "args").read_text())
         self.assertEqual(list((Path(self.env["PULSAR_HOME"]) / "verify").iterdir()), [], "the login is gone afterwards")
 
+    def test_a_pause_does_not_spoil_the_test(self):
+        """Two lines said FAIL in a pause: the push, and `pulsar pulls`, which asks what others hold."""
+        self.serve({f"{R}/pulls": []})
+        gh = f'case "$*" in *git/refs*) echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1;; esac; exec {self.tmp / "bin/gh"} "$@"'
+        before = self.verify(self.RUNS, gh=gh)[0].stdout
+        self.addCleanup(pause.lift, "demo", person=True)
+        pause.put("demo")
+        done = self.verify(self.RUNS, gh=gh)[0]
+        self.assertIn("pass  in a session, the runner pushes a work branch (a dry run)", done.stdout)
+        self.assertIn("pass  in a session, `pulsar` runs and tells who wrote what", done.stdout)
+        self.assertEqual(done.stdout, before)
+        self.assertEqual([line for how in ("PUT", "PATCH", f"POST {R}", f"DELETE {R}") for line in self.calls(how)], [])
+
     def test_a_login_that_the_sandbox_hides_fails(self):
         done, _ = self.verify(self.RUNS, gh="echo 'To get started with GitHub CLI, please run: gh auth login' >&2; exit 4")
         self.assertIn("FAIL  in a session, `gh` reads the repository: To get started with GitHub CLI", done.stdout)
