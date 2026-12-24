@@ -17,7 +17,10 @@ pub fn repository() -> &'static Path {
 /// One with two words is a part of a command, whose other parts are still Python's.
 const IN_RUST: &[&str] = &[
     "--version",
+    "accept",
+    "account",
     "agent",
+    "available",
     "compare",
     "constellation",
     "hook",

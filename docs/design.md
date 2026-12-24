@@ -60,6 +60,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
+| `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
@@ -70,6 +71,10 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A `Team` in a file passed each check.** `teamfile.rs` in `base` makes one only from data that it checked, for `save` and for `take`. So no computer writes a team that another one refuses.
 - **A person's own JSON keeps its order.** `ordered.rs` reads it so, and a clean-up of `.claude/settings.json` moves none of its lines.
 - **A hook of the plugin never fails.** `pulsar hook` runs before all that can end with a fault. What it cannot read makes it silent.
+- **`session` gets what a session may reach as data.** A `Policy` has the paths, the hosts and the command line of each guard. So the crate needs no line of the guards, and it does not decide who may do what.
+- **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
+- **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
+- **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
 - **`trust.rs` in `base` is only a guest.** It has what `status` asks, and moves to the crate of the guards. That crate alone decides then who is trusted.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.

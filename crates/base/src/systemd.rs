@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::programs::{Said, command, end_of};
-use crate::{Fault, Result, fail, files};
+use crate::{Fault, Result, State, fail, files};
 
 /// A command that takes too much memory dies alone. Without the first, systemd ends the whole run with it.
 const MEMORY: [&str; 2] = ["OOMPolicy=continue", "MemoryMax=80%"];
@@ -27,6 +27,28 @@ impl Systemd {
             return Said { ok: true, ..Said::default() };
         }
         end_of(command("systemctl", &[&["--user"], args].concat(), None), None)
+    }
+
+    /// What is here of systemd. The timers must also run while the person is logged out.
+    pub fn state(&self) -> State {
+        if !self.live {
+            return State { installed: true, ..State::default() };
+        }
+        let said = end_of(command("systemctl", &["--version"], None), None);
+        if !said.ok {
+            return State::default().lacks("systemd is not on this computer", "Pulsar has no other timer yet");
+        }
+        let version = said.text().split_whitespace().nth(1).unwrap_or("").to_string();
+        let here = State { installed: true, version, ..State::default() };
+        if !self.tell(&["show-environment"]).ok {
+            return here.lacks("systemd does not answer for your user", "Log in to this computer once, not through `su`");
+        }
+        let lingers =
+            end_of(command("loginctl", &["show-user", &rustix::process::getuid().to_string(), "-p", "Linger", "--value"], None), None);
+        if lingers.text() != "yes" {
+            return here.lacks("timers stop when you log out", "Run: loginctl enable-linger");
+        }
+        here
     }
 
     fn must(&self, args: &[&str]) -> Result<()> {

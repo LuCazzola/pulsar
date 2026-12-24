@@ -29,7 +29,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
-| `accept` | `stops::accept_takes_a_yes_at_a_terminal_only` |
+| `accept` | `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::a_merge_before_the_yes_is_not_accepted_with_it`, `stops::another_default_branch_is_taken_with_a_yes_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
 | `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person` |
 | `issues` | `trust::a_strangers_words_are_not_shown` |
@@ -85,6 +85,7 @@ What its commands leave out, until the crate that they need is there:
 - `pause` does not say how many jobs go on, and no line has color.
 - `set <agent>.harness` does not ask whether the coding agent is ready.
 - `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
+- `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
 
@@ -93,6 +94,8 @@ Known difference: Python's `team save` writes a file that `team take` refuses, w
 Known difference: `setup clean` of the Rust program stops where the agents of this computer still come from the repository. Python brings them over first, and that way over is not ported.
 
 `compare` of the Rust program has no `--record`. That option is for the makers of pulsar: a test in `crates/repository` fails when `templates.lock.json` lacks a template of today.
+
+Known difference: an account whose `settings.json` cannot be read is ready in Python's `available`. The Rust program names the file, and starts no session with that account.
 
 Known difference: Python takes a name of a constellation from before 0.3.19, such as `dev-cycle`, for the new one. For the Rust program it is an unknown name like any other:
 

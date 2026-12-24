@@ -7,6 +7,8 @@ use clap::Args;
 use repository::cleanup::{self, Cleanup, SINCE};
 use repository::compare::{Installed, State, VERSION};
 
+use crate::terminal::says_yes;
+
 #[derive(Args)]
 pub struct Compare {
     #[arg(default_value = ".")]
@@ -86,7 +88,7 @@ pub fn clean(computer: &Computer, folder: &Path) -> Result<()> {
     if !crate::at_terminal() {
         return fail("nothing was pushed: a person says yes to this. Run `pulsar setup clean` in a terminal");
     }
-    if !crate::terminal::says_yes("Push it, and open the pull request?") {
+    if !says_yes("Push it, and open the pull request?") {
         return fail("nothing was pushed");
     }
     let address = cleanup.open()?;

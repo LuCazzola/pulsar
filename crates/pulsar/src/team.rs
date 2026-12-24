@@ -4,6 +4,8 @@ use std::path::Path;
 use base::teamfile::Team;
 use base::{Computer, Result, fail, routines};
 
+use crate::terminal::says_yes;
+
 pub fn save(computer: &Computer, file: &str, repo: &str) -> Result<()> {
     refuse_a_session()?;
     let team = Team::here(computer, &routines::named_or_here(computer, repo)?)?;
@@ -37,7 +39,7 @@ pub fn take(computer: &Computer, file: &str) -> Result<()> {
             named.join(", ")
         ));
     }
-    if !crate::terminal::says_yes("Use this team, in all your projects?") {
+    if !says_yes("Use this team, in all your projects?") {
         return fail("nothing changed");
     }
     team.take(computer, &off)?.iter().for_each(|line| computer.tell(line));

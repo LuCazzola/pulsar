@@ -1,6 +1,8 @@
 //! The other programs that pulsar starts: git, gh and the tools of systemd.
-use std::io::Read;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -37,15 +39,28 @@ pub fn command(program: &str, args: &[&str], folder: Option<&Path>) -> Command {
     command
 }
 
+/// Where a program is on this PATH.
+pub fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
+    let starts = |file: &PathBuf| file.metadata().is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0);
+    std::env::split_paths(path).filter(|folder| folder.is_absolute()).map(|folder| folder.join(program)).find(starts)
+}
+
 /// Start it with no input, and wait for its end, `seconds` at most.
-pub fn end_of(mut command: Command, seconds: Option<u64>) -> Said {
+pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
+    answer_to(command, "", seconds)
+}
+
+/// The same with `input`, which is short: a pipe holds all of it.
+pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
     }
-    let mut child = match command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let stdin = if input.is_empty() { Stdio::null() } else { Stdio::piped() };
+    let mut child = match command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
     };
+    let _ = child.stdin.take().map(|mut pipe| pipe.write_all(input.as_bytes())); // it can end without reading
     fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
