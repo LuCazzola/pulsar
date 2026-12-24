@@ -22,8 +22,6 @@ use crate::{Ran, World, json_file, program};
 pub const STATE_REPOSITORY: &str = "acme/pulsar-state";
 /// The longest that a case waits for something.
 const LIMIT: Duration = Duration::from_secs(40);
-/// How the program marks the state repository as its own.
-const README: &str = "# State of pulsar\n";
 
 // --- GitHub's part ------------------------------------------------------------
 
@@ -177,12 +175,17 @@ impl World {
     /// The person's team: `nightly` with two agents, `split` with two lines, and two that a request can take away.
     fn team(&self) {
         for (name, can, more) in [("planner", "plan", ""), ("builder", "code", "method: lion\n"), ("runner", "code", "")] {
-            let text = format!("---\nname: {name}\ncan: {can}\nmodel: opus\neffort: high\n{more}max_minutes: 5\nmax_tasks: 2\n---\nYou work as {name}.\n");
+            let text = format!(
+                "---\nname: {name}\ncan: {can}\nmodel: opus\neffort: high\n{more}max_minutes: 5\nmax_tasks: 2\n---\nYou work as {name}.\n"
+            );
             self.write(&format!("config/demo/agents/{name}.md"), &text);
         }
         for (name, text) in [
             ("nightly", "agents = [\"planner\", \"builder\"]\nloop = [\"builder\"]\nmax_rounds = 1\nschedule = \"*-*-* 01:00:00\"\n"),
-            ("split", "first = [\"planner\"]\n[branches.main]\nagents = [\"builder\"]\n[branches.fast]\nmark = \"quick\"\nagents = [\"runner\"]\n"),
+            (
+                "split",
+                "first = [\"planner\"]\n[branches.main]\nagents = [\"builder\"]\n[branches.fast]\nmark = \"quick\"\nagents = [\"runner\"]\n",
+            ),
             ("spare", "agents = [\"builder\"]\nschedule = \"*-*-* 02:00:00\"\n"),
             ("gone", "agents = [\"builder\"]\nschedule = \"*-*-* 03:00:00\"\n"),
         ] {
@@ -312,9 +315,9 @@ impl<'world> Page<'world> {
 
     /// `who` pushes one commit with these files. GitHub notes who it was.
     pub fn push(&self, who: &Value, files: &[(String, String)]) {
-        let head = "commit refs/heads/main\nmark :1\nauthor acme <acme@example.com> now\ncommitter acme <acme@example.com> now\ndata 1\nx\n";
-        let changes: String =
-            files.iter().map(|(path, text)| format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len())).collect();
+        let head =
+            "commit refs/heads/main\nmark :1\nauthor acme <acme@example.com> now\ncommitter acme <acme@example.com> now\ndata 1\nx\n";
+        let changes: String = files.iter().map(|(path, text)| format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len())).collect();
         // The computer can replace the branch at the same moment. Git then takes nothing, and the page tries again.
         let sha = (0..50).find_map(|_| {
             let from = if self.world.path("state.git/refs/heads/main").is_file() { "from refs/heads/main^0\n" } else { "" };
@@ -327,7 +330,10 @@ impl<'world> Page<'world> {
         });
         let sha = sha.expect("the push arrives");
         self.world.github.hosted(|page| {
-            page.pushes.insert(0, json!({"ref": "refs/heads/main", "after": sha, "activity_type": "push", "timestamp": time(now()), "actor": who}));
+            page.pushes.insert(
+                0,
+                json!({"ref": "refs/heads/main", "after": sha, "activity_type": "push", "timestamp": time(now()), "actor": who}),
+            );
         });
     }
 
@@ -392,11 +398,6 @@ impl<'world> Page<'world> {
         let all = state["troubles"].as_array().expect("the troubles");
         all.iter().map(|trouble| trouble["text"].as_str().unwrap_or("").to_string()).collect()
     }
-}
-
-/// Whether the text begins as the README of a state repository does.
-pub fn is_readme(text: &str) -> bool {
-    text.starts_with(README.trim_end())
 }
 
 // --- programs that a case talks with ------------------------------------------
@@ -599,7 +600,9 @@ pub fn misfits(value: &Value, shape: &Value, path: &str, seen: &mut Vec<String>)
                 }
             }
             let known = |name: &str| keys.contains_key(name) || keys.contains_key(&format!("{name}?"));
-            wrong.extend(given.keys().filter(|name| !known(name)).map(|name| format!("{path} has a key {name} that the contract does not know")));
+            wrong.extend(
+                given.keys().filter(|name| !known(name)).map(|name| format!("{path} has a key {name} that the contract does not know")),
+            );
             wrong
         }
         other => panic!("no shape: {other}"),
@@ -614,7 +617,8 @@ pub fn files_with(world: &World, word: &str) -> Vec<PathBuf> {
             let (path, Ok(kind)) = (entry.path(), entry.file_type()) else { continue };
             if kind.is_dir() {
                 folders.push(path);
-            } else if kind.is_file() && std::fs::read(&path).is_ok_and(|data| data.windows(word.len()).any(|part| part == word.as_bytes())) {
+            } else if kind.is_file() && std::fs::read(&path).is_ok_and(|data| data.windows(word.len()).any(|part| part == word.as_bytes()))
+            {
                 found.push(path);
             }
         }

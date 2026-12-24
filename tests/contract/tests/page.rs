@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 /// The keys of `state.json` and their types, as `web/` reads them. `contract::page::misfits` says how to read this.
 fn contract() -> Value {
     let said = json!([{"who": "text", "text": "text", "when": "time"}]);
-    let chart = json!({"type": "text", "unit": "text", "x": ["text"], "series": [{"name": "text", "values": ["number"], "main?": "yes or no"}]});
+    let chart =
+        json!({"type": "text", "unit": "text", "x": ["text"], "series": [{"name": "text", "values": ["number"], "main?": "yes or no"}]});
     let medium = json!({"any of": [
         "null",
         {"kind": "text", "alt": "text", "file": "text"},
@@ -113,7 +114,8 @@ fn the_state_has_the_keys_of_the_contract() {
     job(&world, "j0123abcd", "demo");
     let page = world.with_page();
     let world = page.world;
-    let shows = format!("echo {PNG} | base64 -d > a.png && pulsar show a.png --task 5 --title 'The new list' --text 'The list is short now.'");
+    let shows =
+        format!("echo {PNG} | base64 -d > a.png && pulsar show a.png --task 5 --title 'The new list' --text 'The list is short now.'");
     world.plays("builder", json!([{"calls": [bash(&shows)], "report": "Built it."}]));
     let ran = page.pulsar(&["run", "demo-nightly"]);
     assert_eq!((ran.code, passed(world, "builder")), (Some(0), vec![true]), "{ran:?} {:#?}", world.sessions().last());
@@ -121,17 +123,41 @@ fn the_state_has_the_keys_of_the_contract() {
     let state = state_with(
         &page,
         &[
-            "state.computers", "state.available.agents", "state.available.agents[].models", "state.available.agents[].efforts", "state.asks", "state.asks[].context",
-            "state.asks[].options", "state.constellations", "state.constellations[].agents", "state.constellations[].agents[].methods", "state.constellations[].loop",
-            "state.constellations[].first", "state.constellations[].lines", "state.constellations[].lines[].agents", "state.crew", "state.milestones",
-            "state.milestones[].done_when", "state.tasks", "state.merged", "state.runs", "state.runs[].sessions", "state.report", "state.report[].items", "state.results",
-            "state.jobs", "state.places",
+            "state.computers",
+            "state.available.agents",
+            "state.available.agents[].models",
+            "state.available.agents[].efforts",
+            "state.asks",
+            "state.asks[].context",
+            "state.asks[].options",
+            "state.constellations",
+            "state.constellations[].agents",
+            "state.constellations[].agents[].methods",
+            "state.constellations[].loop",
+            "state.constellations[].first",
+            "state.constellations[].lines",
+            "state.constellations[].lines[].agents",
+            "state.crew",
+            "state.milestones",
+            "state.milestones[].done_when",
+            "state.tasks",
+            "state.merged",
+            "state.runs",
+            "state.runs[].sessions",
+            "state.report",
+            "state.report[].items",
+            "state.results",
+            "state.jobs",
+            "state.places",
         ],
     );
     assert_eq!((&state["v"], &state["repo"], &state["paused"]), (&json!(1), &json!("acme/demo"), &json!(false)));
     assert_eq!(state["computers"][0]["seen"], state["written"]);
     let nightly = entry(&state["constellations"], "id", "nightly");
-    assert_eq!((&nightly["schedule"], &nightly["timezone"], &nightly["running"]), (&json!("*-*-* 01:00:00"), &json!("Europe/Rome"), &Value::Null));
+    assert_eq!(
+        (&nightly["schedule"], &nightly["timezone"], &nightly["running"]),
+        (&json!("*-*-* 01:00:00"), &json!("Europe/Rome"), &Value::Null)
+    );
     assert_eq!(entry(&state["runs"], "constellation", "nightly")["outcome"], "ok");
     assert_eq!(entry(&state["merged"], "number", 30)["title"], "feat: the list is short");
     assert_eq!(entry(&state["asks"], "id", "issue-5")["title"], "May I add a package?");
@@ -268,15 +294,39 @@ fn each_request_of_the_owner_is_done() {
     let head = |id: &str| page.question(id).expect("the question")["head"].clone();
     let table = [
         ("resume", json!({}), Systemd(&["systemd-run", "pulsar run demo-nightly"])), // it is paused again at the end: only this run tells
-        ("answer", json!({"ask": "issue-5", "value": "Yes, add it.", "head": head("issue-5")}), GitHub("POST /issues/5/comments", "Answer: Yes, add it.")),
+        (
+            "answer",
+            json!({"ask": "issue-5", "value": "Yes, add it.", "head": head("issue-5")}),
+            GitHub("POST /issues/5/comments", "Answer: Yes, add it."),
+        ),
         ("answer", json!({"ask": "merge-20", "value": "no", "head": head("merge-20")}), File("state/page/demo/declined.json", "\"20\"")),
         ("ask-about", json!({"item": "pull-30", "text": "Is it fast?", "at": 3.2}), GitHub("POST /issues/30/comments", "Is it fast?")),
-        ("set", json!({"constellation": "nightly", "agent": null, "key": "schedule", "value": "*-*-* 04:30:00"}), File("units/pulsar-demo-nightly.timer", "04:30:00")),
-        ("set", json!({"constellation": "nightly", "agent": "builder", "key": "max_minutes", "value": 45}), File("config/demo.toml", "max_minutes = 45")),
+        (
+            "set",
+            json!({"constellation": "nightly", "agent": null, "key": "schedule", "value": "*-*-* 04:30:00"}),
+            File("units/pulsar-demo-nightly.timer", "04:30:00"),
+        ),
+        (
+            "set",
+            json!({"constellation": "nightly", "agent": "builder", "key": "max_minutes", "value": 45}),
+            File("config/demo.toml", "max_minutes = 45"),
+        ),
         ("run-once", json!({"constellation": "nightly"}), Systemd(&["systemd-run", "pulsar run demo-nightly"])),
-        ("restless", json!({"constellation": "nightly", "until": hours(8.0), "prefer": 3}), Systemd(&["systemd-run", "pulsar restless nightly", "--prefer=Export the list"])),
-        ("constellation-add", json!({"constellation": "mine", "does": "", "agents": ["builder"], "schedule": "*-*-* 05:00:00"}), File("units/pulsar-demo-mine.timer", "05:00:00")),
-        ("constellation-agents", json!({"constellation": "nightly", "agents": ["builder", "planner"]}), File("config/demo.toml", r#"order = ["builder", "planner"]"#)),
+        (
+            "restless",
+            json!({"constellation": "nightly", "until": hours(8.0), "prefer": 3}),
+            Systemd(&["systemd-run", "pulsar restless nightly", "--prefer=Export the list"]),
+        ),
+        (
+            "constellation-add",
+            json!({"constellation": "mine", "does": "", "agents": ["builder"], "schedule": "*-*-* 05:00:00"}),
+            File("units/pulsar-demo-mine.timer", "05:00:00"),
+        ),
+        (
+            "constellation-agents",
+            json!({"constellation": "nightly", "agents": ["builder", "planner"]}),
+            File("config/demo.toml", r#"order = ["builder", "planner"]"#),
+        ),
         ("constellation-remove", json!({"constellation": "spare"}), NoFile("units/pulsar-demo-spare.timer")),
         ("constellation-back", json!({"constellation": "gone"}), File("units/pulsar-demo-gone.timer", "03:00:00")),
         ("task-line", json!({"number": 7, "mark": "quick"}), GitHub("POST /issues/7/labels", "quick")),
@@ -407,7 +457,10 @@ fn a_question_goes_to_the_page_and_its_answer_comes_back() {
     assert_eq!(who, "owner");
     assert!(body.starts_with("Answer: "), "{body}");
     calls_nobody(&body);
-    assert!(world.systemctl().iter().any(|told| told.contains("systemd-run") && told.contains("run demo-planner")), "no planner takes the answer");
+    assert!(
+        world.systemctl().iter().any(|told| told.contains("systemd-run") && told.contains("run demo-planner")),
+        "no planner takes the answer"
+    );
 
     // With its answer the question is gone, and a second answer has nothing to go to.
     talk(&[(bot(), &question), (acme(), &body)]);
@@ -539,7 +592,9 @@ fn a_talk_goes_from_the_wish_to_the_milestone() {
     assert!(!session["prompt"].as_str().expect("its prompt").contains("@README.md"), "the coding agent would open that file");
     let allowed: Vec<bool> = session["calls"].as_array().expect("its calls").iter().map(|call| call["allowed"] == true).collect();
     assert_eq!(allowed, [true, false, false, false, false, false, false, false], "{:#}", session["calls"]);
-    let good = json!({"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "README.md"}, "cwd": session["work"]}).to_string();
+    let good =
+        json!({"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "README.md"}, "cwd": session["work"]})
+            .to_string();
     assert_eq!(talk_guard(world, &session, &good), Some(0));
     for broken in ["", "{", "[]", "null", &good[..good.len() - 9], &good.replace("Read", "Unknown")] {
         assert_eq!(talk_guard(world, &session, broken), Some(2), "{broken}");
@@ -556,7 +611,8 @@ fn a_talk_goes_from_the_wish_to_the_milestone() {
     page.asks("talk-create", json!({"talk": TALK}));
     look.until("the milestone", in_state("done"));
     assert_eq!(look.end().code, Some(0));
-    let made: Vec<_> = world.github.requests().into_iter().filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/milestones").collect();
+    let made: Vec<_> =
+        world.github.requests().into_iter().filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/milestones").collect();
     assert_eq!((made.len(), made[0].who), (1, "owner"));
     assert_eq!((&made[0].body["title"], &made[0].body["due_on"]), (&json!("Export works"), &json!("2099-03-01T12:00:00Z")));
     assert!(made[0].body["description"].as_str().is_some_and(|text| text.contains("## Done when\n- `app export` writes a CSV file")));
@@ -588,7 +644,8 @@ fn only_the_persons_own_words_stop_a_job() {
     let page = world.with_page();
     let world = page.world;
     page.look();
-    let led = says(json!([{"tool": "Read", "input": {"file_path": "log.txt"}}]), json!({"answer": "It is at step 40 of 100.", "stop": true}));
+    let led =
+        says(json!([{"tool": "Read", "input": {"file_path": "log.txt"}}]), json!({"answer": "It is at step 40 of 100.", "stop": true}));
     let wish = |stop: bool| says(json!([]), json!({ "stop": stop }));
     world.plays("", json!([led, wish(false), led, wish(true)]));
     let stop = page.home("jobs/j0123abcd/stop");
@@ -597,7 +654,10 @@ fn only_the_persons_own_words_stop_a_job() {
     page.does("job-ask", json!({"job": "j0123abcd", "text": "How far is it?"}));
     assert!(!stop.exists(), "a line of the log stopped the job");
     let shown = job(&page);
-    assert_eq!((&shown["say"][0]["text"], &shown["say"][1]["who"], &shown["stopping"]), (&json!("How far is it?"), &json!("agent"), &json!(false)));
+    assert_eq!(
+        (&shown["say"][0]["text"], &shown["say"][1]["who"], &shown["stopping"]),
+        (&json!("How far is it?"), &json!("agent"), &json!(false))
+    );
     let sessions = world.sessions();
     let [first, second] = &sessions[..] else { panic!("two sessions, not {}", sessions.len()) };
     reads_only(world, first);
@@ -644,8 +704,11 @@ fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
     world.write("outside", "GIF89a data;"); // as whole as a picture must be: only its place speaks against it
     world.write("forge.sh", &format!("set -e\nOUTSIDE={outside}\n{FORGED}"));
     let chart = r#"{"type": "line", "unit": "s", "x": [1, 2], "series": [{"name": "before", "values": [3, 4]}, {"name": "after", "values": [1, 1.5], "main": true}]}"#;
-    let show = |what: &str, task: u32| bash(&format!("pulsar show {what} --task {task} --title 'The new list' --text 'The list is short now.'"));
-    let makes = format!("echo {PNG} | base64 -d > a.png && echo '{chart}' > c.json && echo a key > key.png && echo '<svg/>' > page.svg && ln -s {outside} link.gif");
+    let show =
+        |what: &str, task: u32| bash(&format!("pulsar show {what} --task {task} --title 'The new list' --text 'The list is short now.'"));
+    let makes = format!(
+        "echo {PNG} | base64 -d > a.png && echo '{chart}' > c.json && echo a key > key.png && echo '<svg/>' > page.svg && ln -s {outside} link.gif"
+    );
     world.plays(
         "builder",
         json!([{"calls": [
@@ -664,10 +727,17 @@ fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
     let state = state_with(&page, &["state.report[].items"]);
     let item = |id: &str| {
         let parts = state["report"].as_array().expect("a list").iter();
-        parts.flat_map(|part| part["items"].as_array().expect("a list")).find(|item| item["id"] == id).unwrap_or_else(|| panic!("no {id}")).clone()
+        parts
+            .flat_map(|part| part["items"].as_array().expect("a list"))
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("no {id}"))
+            .clone()
     };
     let sum = world.sessions().last().expect("the builder")["calls"][6]["result"]["out"].as_str().expect("a sum")[..64].to_string();
-    assert_eq!(item("issue-5")["media"], json!({"kind": "image", "alt": "The new list. The list is short now.", "file": format!("{sum}.png")}));
+    assert_eq!(
+        item("issue-5")["media"],
+        json!({"kind": "image", "alt": "The new list. The list is short now.", "file": format!("{sum}.png")})
+    );
     let shown = item("pull-30")["media"].clone();
     assert_eq!((&shown["kind"], &shown["chart"]["series"][1]["values"]), (&json!("chart"), &json!([1.0, 1.5])));
     let media: Vec<_> = page.files().into_iter().filter(|file| file.contains("/media/")).collect();
@@ -692,7 +762,11 @@ fn a_phone_is_signed_in_with_a_token_for_the_page_alone() {
     assert!(made().is_none() && !world.path("config/page.json").exists());
 
     let token = |sign: &str| format!("github_pat_{}", sign.repeat(40));
-    let phone = |sign: &str, also: Vec<Value>, more: &[&str]| Phone { token: token(sign), also, more: more.iter().map(|path| path.to_string()).collect() };
+    let phone = |sign: &str, also: Vec<Value>, more: &[&str]| Phone {
+        token: token(sign),
+        also,
+        more: more.iter().map(|path| path.to_string()).collect(),
+    };
     let phones = vec![
         phone("a", vec![json!({"full_name": "acme/secret", "private": true, "owner": {"login": "acme"}})], &[]),
         phone("b", vec![], &["/repos/acme/pulsar-state/actions/secrets"]),
@@ -724,7 +798,10 @@ fn a_phone_is_signed_in_with_a_token_for_the_page_alone() {
     }
     let about = made().expect("the repository was made");
     assert_eq!((about.who, &about.body["private"], &about.body["name"]), ("owner", &json!(true), &json!("pulsar-state")));
-    assert!(world.systemctl().iter().any(|told| told.contains("enable") && told.contains("pulsar-page.timer")), "nothing looks for requests");
+    assert!(
+        world.systemctl().iter().any(|told| told.contains("enable") && told.contains("pulsar-page.timer")),
+        "nothing looks for requests"
+    );
     let state = world.git(&["-C", &world.path("state.git").display().to_string(), "ls-tree", "-r", "--name-only", "main"], "");
     assert!(state.lines().any(|file| file.ends_with("/demo/state.json")), "{state}");
 }
@@ -756,8 +833,19 @@ fn a_milestone_is_written_from_a_whole_file_only() {
         world.write("milestone.md", text);
         world.path("milestone.md").display().to_string()
     };
-    let gaps = ["# Export works", "Short: Export the list", "Plain: A user can save the list as a file.", "A user can save the list.\n\n", "- `app export` writes a file", "- CSV"];
-    let faults = gaps.map(|gap| (gap, "")).into_iter().chain([("2099-03-01", "2020-03-01"), ("2099-03-01", "soon"), ("# Export works", "# Issueless")]);
+    let gaps = [
+        "# Export works",
+        "Short: Export the list",
+        "Plain: A user can save the list as a file.",
+        "A user can save the list.\n\n",
+        "- `app export` writes a file",
+        "- CSV",
+    ];
+    let faults = gaps.map(|gap| (gap, "")).into_iter().chain([
+        ("2099-03-01", "2020-03-01"),
+        ("2099-03-01", "soon"),
+        ("# Export works", "# Issueless"),
+    ]);
     for (whole, wrong) in faults {
         let file = write(&MILESTONE.replacen(whole, wrong, 1));
         assert_ne!(world.pulsar(&["milestone", "create", &file]).code, Some(0), "{whole:?} became {wrong:?}");
@@ -769,6 +857,7 @@ fn a_milestone_is_written_from_a_whole_file_only() {
         let ran = world.pulsar(&words);
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
-    let calls: Vec<String> = written(&world).into_iter().filter(|(_, body)| body["title"] == "Export works").map(|(call, _)| call).collect();
+    let calls: Vec<String> =
+        written(&world).into_iter().filter(|(_, body)| body["title"] == "Export works").map(|(call, _)| call).collect();
     assert_eq!(calls, ["POST /milestones", "PATCH /milestones/3"]);
 }

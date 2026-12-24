@@ -17,7 +17,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends is in #13 |
 | `verify` | #15 |
-| `publish` | #17 |
+| `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state` |
 | `account` | #14 |
 | `available` | #15 |
 | `app` | #15 |
@@ -42,16 +42,16 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `runs` | #13 |
 | `merge` | #13 |
 | `drop` | #13 |
-| `ask` | #17 |
-| `show` | #17 |
-| `reply` | #17 |
+| `ask` | `page::a_question_goes_to_the_page_and_its_answer_comes_back` |
+| `show` | `page::a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not` |
+| `reply` | `page::the_report_has_each_task_and_a_question_about_one_gets_its_reply` |
 | `stop` | #14 |
-| `page` | #17 |
-| `page-look` | #17 |
-| `talk-guard` | #17 |
+| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`. None for `--site` and for the comparison with the live page: both speak with a public site, and `tests/test_steady.py` covers them until step 4 |
+| `page-look` | `page::each_request_of_the_owner_is_done`, `page::a_run_is_stopped_from_the_page_and_the_stop_is_taken_back`, `page::two_computers_write_and_answer_only_their_own`, `requests::a_request_with_a_fault_in_its_form_or_from_somebody_else_is_refused`, `requests::a_value_outside_its_limits_is_refused`, `requests::a_request_runs_once`, `requests::a_request_waits_until_github_names_its_sender`, `requests::a_state_that_somebody_forged_goes_and_the_person_hears_of_it` |
+| `talk-guard` | `page::a_talk_goes_from_the_wish_to_the_milestone`, `page::only_the_persons_own_words_stop_a_job` |
 | `unblock` | #13 |
 | `record` | #13 |
-| `milestone` | #17 |
+| `milestone` | `page::a_milestone_is_written_from_a_whole_file_only`, `page::a_talk_goes_from_the_wish_to_the_milestone` |
 | `places` | #15 |
 | `job` | #15 |
 | `job-look` | #15 |
@@ -89,5 +89,5 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | The test | #15 |
 | What comes back | #15 |
 | Names | #15 |
-| Your own words | #17 |
+| Your own words | `page::only_the_persons_own_words_stop_a_job` |
 | Time | #15 |

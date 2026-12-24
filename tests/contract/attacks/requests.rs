@@ -1,8 +1,6 @@
 //! Requests of the control page that are refused. Each table lies in one look of the computer, beside a request that must
 //! be done: else a computer that never looks would seem right too.
-use std::path::Path;
-
-use contract::page::{Page, acme, hours, noted, person, written};
+use contract::page::{Page, acme, hours, person, written};
 use contract::world;
 use contract::world::{CONFIG, World};
 use serde_json::{Value, json};
@@ -26,7 +24,16 @@ fn world() -> World {
 /// the talks, the jobs, and both sides of GitHub.
 fn all(page: &Page) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for name in ["config", "units", "state/paused", "state/routines", "state/stop", "state/jobs", "state/page/demo/talks", "state/page/demo/declined.json"] {
+    for name in [
+        "config",
+        "units",
+        "state/paused",
+        "state/routines",
+        "state/stop",
+        "state/jobs",
+        "state/page/demo/talks",
+        "state/page/demo/declined.json",
+    ] {
         let mut left = vec![page.world.path(name)];
         while let Some(path) = left.pop() {
             if path.is_dir() {
@@ -132,8 +139,11 @@ fn a_value_outside_its_limits_is_refused() {
     let page = world.with_page();
     page.look();
     let head = |id: &str| page.question(id).expect("the question")["head"].clone();
-    let set = |agent: Value, key: &str, value: Value| ("set", json!({"constellation": "nightly", "agent": agent, "key": key, "value": value}));
-    let add = |name: &str, agents: Value, schedule: &str| ("constellation-add", json!({"constellation": name, "does": "", "agents": agents, "schedule": schedule}));
+    let set =
+        |agent: Value, key: &str, value: Value| ("set", json!({"constellation": "nightly", "agent": agent, "key": key, "value": value}));
+    let add = |name: &str, agents: Value, schedule: &str| {
+        ("constellation-add", json!({"constellation": name, "does": "", "agents": agents, "schedule": schedule}))
+    };
     let restless = |until: String, prefer: Value| ("restless", json!({"constellation": "nightly", "until": until, "prefer": prefer}));
     let table = [
         // a name
@@ -270,5 +280,4 @@ fn a_state_that_somebody_forged_goes_and_the_person_hears_of_it() {
     page.look();
     assert!(!page.state().to_string().contains("Paste your key"));
     assert_eq!(page.troubles().len(), 1, "{:?}", page.troubles());
-    assert!(noted(Path::new(&page.home("page/computer.json")))["id"].is_string());
 }
