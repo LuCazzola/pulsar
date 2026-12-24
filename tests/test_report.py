@@ -4,8 +4,8 @@ question about it. Run: python3 tests/test_report.py"""
 import datetime as dt
 import json
 import os
-import struct
 import shutil
+import struct
 import subprocess
 import sys
 import unittest
@@ -15,10 +15,8 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_bridge as T  # noqa: E402
-from test_bridge import MILESTONE  # noqa: E402
-from test_trust import BOT, MALLORY, OWNER, R, ROOT, RUNNER, comment, issue, pull  # noqa: E402
+from helpers import BOT, Installed, MALLORY, OWNER, R, ROOT, RUNNER, comment, issue, pull
+from helpers_bridge import Bridge, CONTEXT, INSIDE, MERGE, MILESTONE, asked_text
 from pulsar_core import (  # noqa: E402
     connectors, login_guard, milestone_texts, milestones, pause, reading, routines, session, sync, workcopy,
 )
@@ -44,7 +42,7 @@ CHART = {"type": "line", "unit": "cm", "x": [1, 2.5, "three"], "series": [{"name
 NOW = lambda hours=0: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).isoformat(timespec="seconds").replace("+00:00", "Z")  # noqa: E731
 
 
-class Shown(T.Bridge):
+class Shown(Bridge):
     def setUp(self):
         super().setUp()
         from pulsar_core.bridge import about, report, show
@@ -382,7 +380,7 @@ class Report(Shown):
         self.shows("a.png", a_png=png())
         self.shows("b.png", b_png=png(1), task=7)
         done = subprocess.run([sys.executable, str(RUNNER), "ask", "5", "--text", "Is this list short enough?", "--yes-no", "It goes in.", "I make it shorter.", "--context", "-"],
-                              cwd=self.work, capture_output=True, text=True, input="\n\n".join(T.CONTEXT),
+                              cwd=self.work, capture_output=True, text=True, input="\n\n".join(CONTEXT),
                               env=dict(self.env, PULSAR_SESSION=str(self.run_dir / "session.json"), PULSAR_CAN="code"))
         self.assertEqual(done.returncode, 0, done.stderr)
         body = json.loads(self.calls(f"POST {R}/issues/5/comments")[0].split(" ", 2)[2])["body"]
@@ -400,9 +398,9 @@ class Report(Shown):
         self.assertIsNone(self.state()["asks"][0]["media"])
 
     def test_the_merge_question_uses_the_same_line(self):
-        inside = dict(T.Merge.INSIDE)
+        inside = dict(INSIDE)
         inside[f"{R}/pulls"] = [dict(p, body="For the person: You can save the list.") if p["number"] == 8 else p for p in inside[f"{R}/pulls"]]
-        self.world(collection=T.Merge.PULL, **inside)
+        self.world(collection=MERGE, **inside)
         self.look()
         self.assertEqual(self.state()["asks"][-1]["context"][1], "New: You can save the list. A clear error for a bad file.")
 
@@ -452,7 +450,7 @@ class About(Shown):
         self.assertEqual(self.calls(f"POST {R}/issues") + self.started, [])
 
     def test_a_question_about_a_task_is_no_answer_to_its_question(self):
-        question, policy = comment(BOT, T.question(), "01:00"), {"owner": OWNER, "people": [], "app": BOT["login"]}
+        question, policy = comment(BOT, asked_text(), "01:00"), {"owner": OWNER, "people": [], "app": BOT["login"]}
         about = comment(OWNER, self.about_.question_text("Why?", None, "acme"), "02:00")
         reply = comment(BOT, "**planner** · x · y\n\nSo.\n\n" + self.about_.block("reply", {"text": "So."}), "03:00")
         for comments in ([question, about], [question, about, reply]):
@@ -463,7 +461,7 @@ class About(Shown):
         night = [comment(BOT, "**planner** · x · y\n\n- **Done:** looked\n- **Blocked by:** the owner: the files", f"0{n}:00") for n in (4, 5)]
         self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), night, policy)["kind"], "text", "nobody answered yet")
         self.assertIsNone(self.ask_.waiting_ask(issue(5, OWNER), [question, yes, *night], policy))
-        again = comment(BOT, T.question(), "06:00")
+        again = comment(BOT, asked_text(), "06:00")
         self.assertEqual(self.ask_.waiting_ask(issue(5, OWNER), [question, yes, *night, again], policy)["asked"], again["created_at"])
         self.world([question, about])
         said = reading.issue_text(self.checkout, 5, policy)
@@ -476,10 +474,10 @@ class About(Shown):
 
     def test_the_planner_does_not_forget_it(self):
         def write(text="Merged #4."):
-            return T.Installed.ask(self, "", tool_name="Write", tool_input={"file_path": str(self.work / ".pulsar-run/report.md"), "content": text})
+            return Installed.ask(self, "", tool_name="Write", tool_input={"file_path": str(self.work / ".pulsar-run/report.md"), "content": text})
         self.session(can="plan", questions=[30, 31])
         self.assertIn("asked something about #30, #31", write())
-        self.assertEqual(T.Installed.ask(self, 'pulsar reply 30 --text "Yes."'), "")
+        self.assertEqual(Installed.ask(self, 'pulsar reply 30 --text "Yes."'), "")
         self.assertIn("asked something about #31,", write())
         self.assertEqual(write(), "", "twice at most: it never stops the work")
         self.session(can="plan", questions=[30])

@@ -221,11 +221,14 @@ class Handler(BaseHTTPRequestHandler):
                                  else (409, {"message": "Head branch was modified. Review and try the merge again."})))
         if known and self.command == "DELETE" and "/git/refs/heads/" in plain:
             return self.answer(200, {})
-        if path == "/graphql" and "RENAMED_TITLE_EVENT" in str(data):  # {issue: {"text": user, "title": user}}, for each that was changed
+        if path == "/graphql" and "RENAMED_TITLE_EVENT" in str(data):  # {issue: {"text": user, "title": user, "titles": how many}}, for each that was changed
             def one(i):
                 hands = known.get("writers", {}).get(i, {})
-                return {"id": i, "lastEditedAt": "x" if "text" in hands else None, "editor": hands.get("text"), "userContentEdits": hands.get("edits"),
-                        "timelineItems": {"nodes": [{"actor": hands["title"]}] if "title" in hands else []}}
+                titles, n = [{"actor": hands["title"]}] if "title" in hands else [], hands.get("titles", int("title" in hands))
+                # GitHub counts all items of a pull request in `totalCount`, whatever `itemTypes` asks for. Of an issue it counts those asked for.
+                counts = {"totalCount": n + 8 * i.startswith("P_"), "filteredCount": n}
+                return {"id": i, "lastEditedAt": "x" if "text" in hands else None, "editor": hands.get("text"), "userContentEdits": hands.get("edits", {"totalCount": 0, "nodes": []}),
+                        "timelineItems": {"nodes": titles, **{k: v for k, v in counts.items() if re.search(rf"timelineItems[^{{]*\{{[^{{]*\b{k}\b", data["query"])}}}
             return self.answer(200, {"data": {"nodes": [one(i) for i in data["variables"]["ids"]]}})
         if path == "/graphql" and "editors" in known:  # {comment: login}, for each comment that was changed
             return self.answer(200, {"data": {"nodes": [{"id": i, "lastEditedAt": "x", "editor": {"login": known["editors"][i]}} for i in data["variables"]["ids"] if i in known["editors"]]}})

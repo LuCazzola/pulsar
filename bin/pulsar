@@ -16,7 +16,7 @@ Commands:
   pause|resume <repo>     stop or allow every run for a repository
   page                    set up the control page for the repository of this folder: a private state repository
   publish [repo]          write the state for the control page now
-  stop <constellation>    end a run after its present session
+  stop <constellation>    end a run after its present session, or with --round after its present round; --undo takes it back
   available [--json]      what is installed and configured on this computer: coding agents, their models, timers
   account [folder]        show or set the account (its configuration folder) of a repository's sessions
   app [repo]              give the agents a GitHub identity of their own: two buttons on GitHub
@@ -111,7 +111,8 @@ os.environ.pop("PULSAR_STARTED_AGAIN", None)
 
 from pulsar_core import (  # noqa: E402
     accept, asking, common, constellations, doctor, history, installing, login_guard, merging, milestones, newapp,
-    offers, paint, passes, reading, records, routines, session_guard, settings, status, sync, terminal, verify,
+    offers, paint, passes, reading, records, routines, session_guard, settings, status, stopping, sync,
+    terminal, verify,
 )
 from pulsar_core.bridge import about, ask, page, show, talks  # noqa: E402
 from pulsar_core.connectors import ConnectorError  # noqa: E402
@@ -225,7 +226,10 @@ def main():
     p = sub.add_parser("reply", help="reply to a person's question about the report (for an agent session)")
     p.add_argument("number", type=int); p.add_argument("--text", required=True, help=f"{about.REPLY_WORDS} words at most"); p.set_defaults(fn=about.cmd_reply)
     p = sub.add_parser("stop", help="end a run after its present session"); p.add_argument("constellation")
-    p.add_argument("--repo", default=""); p.set_defaults(fn=history.cmd_stop)
+    how = p.add_mutually_exclusive_group()
+    how.add_argument("--round", dest="after", action="store_const", const="round", default="session", help="let the agents of this round finish first; a restless run then starts no new one")
+    how.add_argument("--undo", action="store_true", help="the run goes on, as long as it has not ended")
+    p.add_argument("--repo", default=""); p.set_defaults(fn=stopping.cmd_stop)
     p = sub.add_parser("page", help="set up the control page for the repository of this folder")
     p.add_argument("--create", default="", metavar="OWNER/NAME", help="your yes to make the private state repository, by its exact name")
     p.add_argument("--site", default="", metavar="ORG", help="also put the page at an address of your own: GitHub Pages of this organization, which holds nothing else")

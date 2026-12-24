@@ -7,7 +7,7 @@ import time
 
 from . import (
     common, desk, history, merging, milestones, package, pause, preflight, repositories, routines, session, spend,
-    sync, trust, watch,
+    stopping, sync, trust, watch,
 )
 from .bridge import page
 
@@ -21,12 +21,12 @@ def session_tag(constellation, started, info, round_):
     return f"{constellation} {started:%Y-%m-%d %H:%M}, {run}, round {round_}"
 
 
-def wait_turn(step, routine, info, deadline, label):
+def wait_turn(step, routine, info, deadline, label, border):
     """An agent runs in one place at a time: wait while another constellation runs it. A stop, a pause
     and the deadline end the wait, and what follows sees them."""
     told = False
     while (free := routines.pass_lock(step["id"])) is None:
-        if history.stop_file(routine["id"]).exists() or pause.on(routine["repo"]) or deadline and dt.datetime.now() >= deadline:
+        if stopping.ends(routine["id"], border) or pause.on(routine["repo"]) or deadline and dt.datetime.now() >= deadline:
             return
         if not told:
             history.set_active(routine["id"], **info, agent=step["agent"], agent_since=dt.datetime.now().isoformat(timespec="seconds"), waits=True)
@@ -53,12 +53,13 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
     rounds = 1
     while steps:
         found_work = False
-        for step in steps:
-            wait_turn(step, routine, info, deadline, label)
+        for border, step in zip(["round"] + ["session"] * len(steps), steps):
+            wait_turn(step, routine, info, deadline, label, border)
             if deadline and dt.datetime.now() >= deadline:
                 break
-            if history.stop_file(routine["id"]).exists():
+            if stopping.ends(routine["id"], border):
                 lines.append("stopped by the person")
+                found_work = False
                 break
             stop = spend.over(routine["repo"], routine["id"], started)
             if stop:
@@ -97,7 +98,7 @@ def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
             elif not first_line.lower().startswith("nothing to do"):
                 worked = found_work = True
         rounds += 1
-        again = found_work and not failed and not OVER_BUDGET and not history.stop_file(routine["id"]).exists() and rounds <= routine.get("max_rounds", 1)
+        again = found_work and not failed and not OVER_BUDGET and rounds <= routine.get("max_rounds", 1)
         steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
     broken, unknown = watch.look(routine)
     if unknown:
@@ -147,7 +148,8 @@ def cmd_run(args):
         if held is None:  # a restless run, or an earlier pass that still runs, has it
             print(f"{args.id}: skipped, this constellation is already running")
             return
-        history.ends_with(args.id)
+        stopping.fresh_start(args.id)
+        stopping.over_with(args.id)
         problems = preflight.preflight(routine)
         if problems:
             preflight.refuse_start(routine, problems)
@@ -165,7 +167,7 @@ def cmd_run(args):
                 worked, failed, paused = run_pass(routine, extra_prompt=milestones.preference(routine.get("prefer")),
                                                   label=f"run {number} of {total} " if total > 1 else "",
                                                   info={"mode": "start", "run": number, "of": total})
-            if failed or paused or not worked or OVER_BUDGET or history.stop_file(args.id).exists():
+            if failed or paused or not worked or OVER_BUDGET or stopping.ends(args.id, "round"):
                 break
         print(f"{args.id}: {'error' if failed else 'success'}")
         sys.exit(1 if failed else 0)
@@ -196,7 +198,9 @@ def cmd_restless(args):
     if held is None:
         print("a pass of this constellation is running: the restless run starts when it ends", flush=True)
         held = routines.pass_lock(routine["id"], wait=True)
-    history.ends_with(routine["id"])
+    if not args.until:  # the updated runner goes on with the same run, and with what the person wished for it
+        stopping.fresh_start(routine["id"])
+    stopping.over_with(routine["id"])
     deadline = dt.datetime.fromisoformat(args.until) if args.until else dt.datetime.now() + dt.timedelta(hours=args.hours)
     extra = f"Goal of this run: {args.goal}. Prefer tasks that serve it." if args.goal else ""
     # `--prefer` names milestones for this run alone; without it the constellation's own list holds.
@@ -234,7 +238,7 @@ def cmd_restless(args):
         if paused:
             print("restless stopped: repository is paused")
             return
-        if history.stop_file(routine["id"]).exists():
+        if stopping.ends(routine["id"], "round"):
             print("restless stopped: by the person")
             return
         if OVER_BUDGET:
@@ -249,7 +253,7 @@ def cmd_restless(args):
                 break
             print(f"pass {cycle} had only failures: waiting {wait // 60} min before the next", flush=True)
             again = time.monotonic() + wait
-            while time.monotonic() < again and not history.stop_file(routine["id"]).exists():
+            while time.monotonic() < again and not stopping.ends(routine["id"], "round"):
                 time.sleep(max(0, min(5, again - time.monotonic())))
         elif LAST_BLOCKED:
             print("restless stopped: " + "; ".join(LAST_BLOCKED))

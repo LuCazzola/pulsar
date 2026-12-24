@@ -27,7 +27,7 @@ from pulsar_core import common, connectors, github_app, installing, terminal
 from pulsar_core.bridge import page
 
 PLUGIN = Path(__file__).resolve().parents[1]
-sys.path.append(str(PLUGIN / "scripts"))  # last: nothing there takes the place of a module of Python
+sys.path.insert(sys.path.index(str(PLUGIN)) + 1, str(PLUGIN / "scripts"))  # before all that is not pulsar's: no other module takes these names
 from setup_parts import computer, last_gates, on_github, plan, protection, repo_files  # noqa: E402
 from setup_parts.project import Setup  # noqa: E402
 from setup_parts.steps import Stop, my_login, offer, run, the_agent  # noqa: E402

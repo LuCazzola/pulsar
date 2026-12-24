@@ -2,18 +2,13 @@
 """Tests how `pulsar page` signs a phone in: which tokens it takes, what it shows, and that it keeps nothing.
 Run: python3 tests/test_signin.py"""
 import base64
-import codecs
 import datetime as dt
 import hashlib
 import hmac
 import http.server
 import io
 import json
-import os
-import pty
 import re
-import select
-import subprocess
 import sys
 import tempfile
 import threading
@@ -26,9 +21,8 @@ from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_bridge as T  # noqa: E402
-sys.path.insert(0, str(T.ROOT))
+from helpers import RUNNER, in_terminal
+from helpers_bridge import NoPage, STATE_REPO
 from pulsar_core import common, terminal  # noqa: E402
 from pulsar_core.bridge import qr, signin, site  # noqa: E402
 from pulsar_core.bridge.statebox import BoxError  # noqa: E402
@@ -322,7 +316,7 @@ class Tokens(unittest.TestCase):
             signin.hidden("x")
 
 
-class Terminal(T.Setup):
+class Terminal(NoPage):
     """The whole of `pulsar page` in a real terminal, against tests/fake_github.py."""
 
     def setUp(self):
@@ -332,40 +326,12 @@ class Terminal(T.Setup):
         self.env = {**self.env, "HOME": home.name}
 
     def talk(self, *steps, lines=50):
-        """Runs `pulsar page`, waits for each text and writes the answer. Returns all that the terminal showed."""
-        me, other = pty.openpty()
-        import fcntl
-        import struct
-        import termios
-        fcntl.ioctl(other, termios.TIOCSWINSZ, struct.pack("HHHH", lines, 100, 0, 0))
+        """`pulsar page` in a terminal: (code, all that it showed)."""
         env = {k: v for k, v in self.env.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "CLAUDECODE", "PULSAR_CAN", "COLUMNS", "LINES")}
-        run = subprocess.Popen([sys.executable, str(T.RUNNER), "page", "--repo", "demo"], cwd=self.checkout, env=dict(env, TERM="xterm-256color"),
-                               stdin=other, stdout=other, stderr=other, start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
-        os.close(other)
-        said, at, end, text = "", 0, time.time() + 90, codecs.getincrementaldecoder("utf-8")()
-        todo = list(steps)
-        while time.time() < end:
-            if todo and todo[0][0] in said[at:]:
-                at = len(said)
-                os.write(me, todo.pop(0)[1].encode() + b"\n")
-            if select.select([me], [], [], 0.1)[0]:
-                try:
-                    piece = text.decode(os.read(me, 65536))
-                except OSError:
-                    break
-                said += piece
-            elif run.poll() is not None:
-                break
-        else:
-            run.kill()
-            self.fail(f"it waits for {todo[:1]}: {said[-1500:]}")
-        run.wait()
-        os.close(me)
-        self.assertEqual(todo, [], said[-1500:])
-        return said.replace("\r\n", "\n"), run.returncode
+        return in_terminal([sys.executable, str(RUNNER), "page", "--repo", "demo"], steps, self.checkout, dict(env, TERM="xterm-256color"), lines=lines)
 
     def test_from_nothing_to_the_code_and_nothing_stays(self):
-        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("No phone? Type here", "link"), ("Send it to nobody", ""))
+        code, said = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("No phone? Type here", "link"), ("Send it to nobody", ""))
         self.assertEqual(code, 0, said)
         shown, _, after = said.partition("\x1b[?1049l")
         before, _, screen = shown.partition("\x1b[?1049h")
@@ -383,28 +349,25 @@ class Terminal(T.Setup):
             for file in (p for p in Path(folder).rglob("*") if p.is_file() and not p.is_symlink()):
                 self.assertNotIn(TOKEN.encode(), file.read_bytes(), file)
         ends = json.loads(self.statebox.setup_file().read_text())["sign_in_ends"]
-        said, code = self.talk((f"good until {ends}", "n"))
+        code, said = self.talk((f"good until {ends}", "n"))
         self.assertEqual(code, 0, said)
         self.assertNotIn("A nickname", said)
 
     def test_a_small_window_shows_no_half_code(self):
-        said, _ = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("Send it to nobody", ""), lines=20)
+        _, said = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", TOKEN), ("Then press Enter", "link"), ("Send it to nobody", ""), lines=20)
         self.assertNotIn("▀", said)
 
     def test_later_is_possible(self):
-        said, code = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", ""))
+        code, said = self.talk(("Create the PRIVATE", "y"), ("The name of this computer", ""), ("A nickname", "My phone"), ("Paste the token", ""))
         self.assertEqual(code, 0)
         self.assertIn("Go on at any time with: pulsar page", said)
 
     def test_without_a_terminal_no_token_is_asked_for(self):
-        done = self.page_("--create", T.STATE_REPO)
+        done = self.page_("--create", STATE_REPO)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(site.SHARED, done.stdout)
         self.assertNotIn("Paste", done.stdout)
 
 
-# Only the tests above: those of the class it builds on run in their own file.
-for name in [n for n in dir(T.Setup) if n.startswith("test_")]:
-    setattr(Terminal, name, None)
 if __name__ == "__main__":
     unittest.main()

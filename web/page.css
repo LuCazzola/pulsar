@@ -129,6 +129,7 @@ body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
 .map svg g[role]:focus-visible .halo{stroke:var(--amber);stroke-width:3}
 #trace g:focus-visible .box{stroke:var(--amber);stroke-width:2}
 .when{font-size:15px}
+.when .txt{margin-left:4px;padding:8px}
 .live{color:var(--brown);font-weight:600}
 .job{background:#fff4e0;border-radius:12px;padding:10px 14px;margin-bottom:10px}.job b{color:var(--brown)}
 .low>.act{margin-top:14px}

@@ -8,15 +8,12 @@ import sys
 import time
 import unittest
 import uuid
-from pathlib import Path
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_bridge as T  # noqa: E402
-import test_locks as L  # noqa: E402
-from test_desk import URL  # noqa: E402
-from test_trust import BOT, RUNNER, comment  # noqa: E402
+from helpers import BOT, ROOT, RUNNER, SHA, comment
+from helpers_bridge import STATE_REPO, Sessions, asked_text
+from helpers_desk import URL
 from pulsar_core import common, history, passes, pause, routines, sync  # noqa: E402
 
 STARTED = {"id": "demo-builder", "started": "2026-12-20T01:10:00", "outcome": "success", "resumed": False, "ended": "2026-12-20T01:40:00", "exit_code": 0,
@@ -26,22 +23,22 @@ PASS = {"id": "demo-nightly", "started": "2026-12-20T01:00:00", "ended": "2026-1
         "cost_usd": 1.5, "run": {"mode": "timer", "n": 1, "of": 1}}
 
 
-class Before(L.Sessions):
+class Before(Sessions):
     def setUp(self):
         super().setUp()
         home, old, now = common.STATE, str(uuid.uuid4()), time.time()
-        shutil.copyfile(L.B.ROOT / "templates/pulsar/hooks/guard.py", self.checkout / ".skills/pulsar/hooks/guard.py")
+        shutil.copyfile(ROOT / "templates/pulsar/hooks/guard.py", self.checkout / ".skills/pulsar/hooks/guard.py")
         self.files({})
         shutil.rmtree(home / "spent", ignore_errors=True)
         for kept in (home / "setup").glob("*.accepted.json"):
             kept.unlink()
         self.old = old
-        state = self.statebox.StateBox(T.STATE_REPO).folder.name
+        state = self.statebox.StateBox(STATE_REPO).folder.name
         trouble = {"report": {"text": "A report failed", "since": "2026-12-20T02:00:00"}}
         whole = {
             "page/demo/results.json": [{"id": old, "ok": True, "text": "Paused."}, {"id": str(uuid.uuid4()), "ok": False, "text": "No such agent."}],
             "page/demo/seen.json": {old: {"at": now - 60, "done": True}, str(uuid.uuid4()): {"at": now - 90, "done": False}},
-            "page/demo/declined.json": {"8": T.SHA}, "page/demo/planner.json": {"since": now - 9000}, "page/demo/trouble.json": trouble,
+            "page/demo/declined.json": {"8": SHA}, "page/demo/planner.json": {"since": now - 9000}, "page/demo/trouble.json": trouble,
             "page/demo/github.json": {"asks": [], "milestones": [], "tasks": [], "merged": [], "methods": {}, "work": {}, "timezone": "Europe/Rome"},
             "page/demo/github.note": {"at": now - 9000, "runs": ""}, "page/demo/media/index.json": {"a" * 16 + ".png": {"at": now - 9000, "task": 7, "asked": False, "by": "demo-builder"}},
             f"page/{state}/look.json": {"head": "", "again": 0, "written": now - 9000, "marks": {}, "delete": [], "etag": "", "waits_since": now - 9000, "more": False},
@@ -67,7 +64,7 @@ class Before(L.Sessions):
         self.assertEqual([t["text"] for t in self.state()["troubles"] if "request" in t["text"].lower()], [])
 
     def test_the_page_takes_each_request(self):
-        self.world([comment(BOT, T.question(), "01:00")])
+        self.world([comment(BOT, asked_text(), "01:00")])
         self.look_()
         self.assertEqual({r["id"] for r in self.state()["results"]} & {self.old}, {self.old})
         self.assertTrue(self.does("pause")[0])

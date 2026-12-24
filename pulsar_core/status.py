@@ -2,7 +2,7 @@
 import json
 import tomllib
 
-from . import common, history, local_settings, pause, repositories, reviews, routines, settings, terminal, trust
+from . import common, history, local_settings, pause, repositories, reviews, routines, settings, stopping, terminal, trust
 from .bridge import inbox, load, page
 from .jobs import commands as jobs
 
@@ -90,6 +90,9 @@ def cmd_status(args):
             agent = routines.in_constellation(step, routine["constellation"])
             print(f"  {agent['agent'] + (':' + agent['method'] if agent.get('method') else ''):24} {agent.get('model') or 'default model'}, effort {agent.get('effort') or 'default'}, "
                   f"{agent.get('max_minutes')} min, {agent.get('max_tasks')} task(s)")
+        if active := history.active_now(routine):
+            plan = stopping.words(routine["id"], active)
+            print(f"  at work: {active.get('agent') or 'it starts'}" + (f". {routine['constellation']} {plan}" if plan else ""))
     changed = [f"  {s['setting']}: {json.dumps(s['value'], ensure_ascii=False)} (the repository: "
                f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in settings.settings_list(repo) if s["from"] != "repository"]
     if changed:

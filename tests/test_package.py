@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Tests that the runner is installed and updated as one thing: python3 tests/test_package.py"""
 import ast
+import importlib.util
 import json
 import os
+import py_compile
 import re
 import shutil
 import subprocess
@@ -11,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import away  # noqa: F401  (first: it moves the tests away from this computer)
 
@@ -203,6 +206,50 @@ class Package(unittest.TestCase):
         self.assertFalse(package.same(ROOT / "bin/pulsar", self.installed))
         self.assertTrue(package.install(ROOT, self.installed))
         self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed))
+
+    def test_a_cache_with_other_code_than_its_file_counts_as_a_change(self):
+        """Python runs the cache and not the file, so a guard could be another one than the file that is compared."""
+        package.install(ROOT, self.installed)
+        self.pulsar("list")
+        root = package.root_of(self.installed)
+        source, twice = root / "pulsar_core/login_guard.py", self.tmp / "other.py"
+        cache = Path(importlib.util.cache_from_source(source))
+        self.assertTrue(cache.is_file(), "the runner starts from caches")
+        self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed), "its own caches are no change")
+        twice.write_text(source.read_text() + "\nraise SystemExit(0)\n")
+        for mode, stands in (("UNCHECKED_HASH", True), ("TIMESTAMP", False)):  # Python passes over one with another time
+            py_compile.compile(twice, cache, invalidation_mode=py_compile.PycInvalidationMode[mode])
+            self.assertEqual(package.same(ROOT / "bin/pulsar", self.installed), not stands, mode)
+        cache.write_bytes(cache.read_bytes()[:8] + int(source.stat().st_mtime).to_bytes(4, "little") + source.stat().st_size.to_bytes(4, "little") + cache.read_bytes()[16:])
+        self.assertEqual(self.pulsar("login-guard", "x", runner=self.installed).returncode, 0, "the changed one runs")
+        self.assertTrue(package.install(ROOT, self.installed))
+        self.assertTrue(package.same(ROOT / "bin/pulsar", self.installed))
+
+    def test_a_runner_that_does_not_start_is_not_installed(self):
+        package.install(ROOT, self.installed)
+        before = os.readlink(self.installed)
+        for name, line, why in (("bad", "import not_there", "No module named 'not_there'"), ("slow", "import time; time.sleep(9)", "no answer")):
+            copy = self.copy(name)
+            with open(copy / "pulsar_core/common.py", "a") as file:
+                file.write(f"\n{line}\n")
+            with mock.patch.object(package, "START_SECONDS", 1), self.assertRaisesRegex(OSError, f"what was there stays: .*{why}"):
+                package.install(copy, self.installed)
+            self.assertEqual(os.readlink(self.installed), before)
+
+    def test_the_setup_takes_its_own_modules(self):
+        """An installed package, or a file in the folder of the project, can have the same name."""
+        for name in ("setup_parts", "compare"):
+            (self.tmp / f"{name}.py").write_text("raise SystemExit('a stranger ran')")
+        done = self.pulsar("setup", "--help", runner=ROOT / "bin/pulsar", PYTHONPATH=str(self.tmp))
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_git_ignores_no_file_of_the_plugin(self):
+        """An ignored module works here, and is missing in what everybody else gets."""
+        git = lambda *words: subprocess.run(["git", "-C", str(ROOT), *words], capture_output=True, text=True)  # noqa: E731
+        if git("rev-parse", "--git-dir").returncode:
+            self.skipTest("no git repository")
+        ignored = git("ls-files", "--others", "--ignored", "--exclude-standard").stdout.splitlines()
+        self.assertEqual([f for f in ignored if not re.search(r"cache(__)?/", f)], [])
 
     def test_only_the_last_versions_stay(self):
         for n in range(6):

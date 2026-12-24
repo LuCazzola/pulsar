@@ -33,7 +33,7 @@ function project() {
         context: ['The agent made the water darker, so that the curve is easy to read in the sun. You wanted to show it to three friends.', 'Their words decide if the dark water stays. Until then, the change is not in the app.']}],
     constellations: [
       c('nightly-dev', 'Turns milestones into merged changes.', '*-*-* 22:30:00', [agent('planner', {max_minutes: 45, max_tasks: 8}), builder(), agent('reviewer', {model: 'small'})],
-        {loop: ['builder', 'reviewer'], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stopping: false}}),
+        {loop: ['builder', 'reviewer'], rounds: 3, running: {agent: 'builder', since: ago(24), does: 'Draws the tide curve on the map.', url: at + 'issues/27', restless_until: new Date(Date.now() + 40 * 36e5).toISOString(), stops: ''}}),
       c('midday-triage', 'Reads your answers and queues the next tasks.', 'Mon..Fri *-*-* 13:00:00', [agent('planner')], {on: false}),
       c('weekly-upkeep', 'Keeps the repository healthy.', 'Sun *-*-* 05:00:00', [agent('gardener', {max_minutes: 90}), agent('reviewer')]),
       c('hotfix', 'Builds and reviews now, without planning.', '', [builder(), agent('reviewer')], {on: false, by_hand: true, loop: ['builder', 'reviewer']})],
@@ -74,14 +74,16 @@ function apply(s, b) {
       return 'Saved.';
     }
     case 'run-once': case 'restless':
-      c.running = {agent: c.agents[0].id, since: ago(0), does: 'Looks for the next task.', url: '', restless_until: b.until ?? null, stopping: false};
+      c.running = {agent: c.agents[0].id, since: ago(0), does: 'Looks for the next task.', url: '', restless_until: b.until ?? null, stops: ''};
       return 'It is at work.';
     case 'constellation-add': s.constellations.push({id: b.constellation, own: true, does: b.does, on: true, by_hand: !b.schedule, schedule: b.schedule, timezone: '', next: '', rounds: 1, loop: [], running: null,
       agents: b.agents.map(id => ({id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}))}); return 'It is there.';
     case 'constellation-agents': c.agents = b.agents.map(id => c.agents.find(a => a.id === id) ?? {id, harness: 'spark', model: 'large', effort: 'high', method: '', methods: [], max_minutes: 60, max_tasks: 3}); return 'It has its new agents.';
     case 'constellation-remove': s.constellations = s.constellations.filter(x => x !== c); if (!c.own) { s.removed.push(c.id); GONE[c.id] = c; } return 'It is removed.';
     case 'constellation-back': s.removed = s.removed.filter(x => x !== b.constellation); s.constellations.push(GONE[b.constellation]); return 'It is back.';
-    case 'stop': c.running.stopping = true; return 'It stops after this session.';
+    case 'stop': c.running.stops = 'session'; return 'It stops after this session.';
+    case 'stop-round': c.running.stops = 'round'; return 'It ends after this round.';
+    case 'stop-undo': c.running.stops = ''; return 'It goes on.';
     case 'rank': b.order.forEach((g, i) => g.forEach(n => { s.milestones.find(m => m.number === n).rank = i + 1; })); s.milestones.sort((x, y) => x.rank - y.rank); return 'The ranking is saved.';
     case 'milestone-close': s.milestones = s.milestones.filter(m => m.number !== b.number); return 'The milestone is closed.';
     case 'milestone-due': s.milestones.find(m => m.number === b.number).due = b.due; return 'The date is changed.';

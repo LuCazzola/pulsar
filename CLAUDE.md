@@ -28,6 +28,7 @@ pulsar_core/                the rest of the runner, one subject for each module,
   reading.py, records.py, states.py   what a session reads and writes; labels and names
   milestones.py, milestone_texts.py   the owner's milestones; whether a session changed one
   history.py, status.py, offers.py    what ran; what the person sees
+  stopping.py               the planned end of a run, its undo, and the moment when the run takes it
   doctor.py, verify.py      an install against what is expected; the checks in a real session
   installing.py, package.py, files.py   copies of the runner; writes that follow no link
   terminal.py, paint.py     the person at the terminal; how lines look
@@ -67,6 +68,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 
 - `tests/away.py` (`away.sh` for a shell suite) is the first import of each suite. It moves home, state, keys, units and `systemctl` to a temporary folder. `test_package.py` checks that no suite forgets it.
 - `tests/fake_github.py` stands in for GitHub's API.
+- What more than one suite uses is in `tests/helpers.py` (a working copy, a terminal), `helpers_desk.py`, `helpers_bridge.py` and `helpers_setup.py`. These have no tests, and no suite imports another suite.
 - `python3 scripts/compare.py --record` after any change to `templates/`, or `test_compare.py` fails.
 - `claude plugin validate .` validates the plugin. `claude --plugin-dir .` loads it.
 - `PULSAR_HOME`, `PULSAR_CONFIG`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` keep `bin/pulsar` away from the real state and timers. `PULSAR_NO_PAGE_CHECK=1` keeps it away from the live page.
