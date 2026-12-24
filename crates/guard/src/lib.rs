@@ -1,0 +1,92 @@
+//! The guards of an agent's session: what a tool call may do, and who is trusted.
+//!
+//! The program starts one of the three before a tool call. [`role`] knows the files and the acts that no session may touch,
+//! [`login`] hides what no file tool may read, and [`session`] holds what needs GitHub's answer or a memory of the session.
+//! They decide from what they are given: the call, the note that the runner keeps beside the working copy, and GitHub's
+//! answers, which the program fetches. What a guard cannot read, it refuses.
+//!
+//! They read the text of a command, so they stop slips and requests that somebody hid in a text. They stop no disguised
+//! command: the token of the session, the sandbox and the runner do.
+pub mod call;
+pub mod claude_code;
+pub mod login;
+pub mod note;
+pub mod notebook;
+pub mod paths;
+pub mod role;
+mod running;
+pub mod session;
+mod shell;
+pub mod trust;
+pub mod writing;
+
+use std::fmt;
+
+use regex::Regex;
+use serde_json::Value;
+
+/// Why a call does not run: one text for the agent, which says how to do it right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused(String);
+
+pub type Result<T = (), E = Refused> = std::result::Result<T, E>;
+
+impl Refused {
+    pub fn new(why: impl Into<String>) -> Refused {
+        Refused(why.into())
+    }
+
+    /// The guard could not find out, so the answer is no.
+    pub fn unchecked(what: impl fmt::Display) -> Refused {
+        let what: String = what.to_string().trim().lines().next().unwrap_or("no reason given").chars().take(200).collect();
+        Refused(format!("this call could not be checked, so it does not run: {what}. Try it once more"))
+    }
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        to.write_str(&self.0)
+    }
+}
+
+fn refuse<T>(why: impl Into<String>) -> Result<T> {
+    Err(Refused::new(why))
+}
+
+/// GitHub's answers, which the program fetches. This crate has no way to ask by itself.
+pub trait GitHub {
+    /// The answer to a `GET`. In `path`, `{owner}/{repo}` is the repository of the session.
+    fn get(&self, path: &str) -> Result<Value, String>;
+    /// The answer to a question in GraphQL about these nodes: the variable `ids` of the query.
+    fn about(&self, query: &str, ids: &[&str]) -> Result<Value, String>;
+}
+
+/// Every page of a list.
+fn each_page(github: &dyn GitHub, path: &str) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for page in 1.. {
+        let Value::Array(found) = github.get(&format!("{path}?per_page=100&page={page}")).map_err(Refused::unchecked)? else {
+            return Err(Refused::unchecked("GitHub's answer is no list"));
+        };
+        let last = found.len() < 100;
+        out.extend(found);
+        if last {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// A pattern of this program. Each one is used in a test, so a wrong one does not reach a session.
+fn compiled(text: &str) -> Regex {
+    Regex::new(text).expect("a pattern of the program")
+}
+
+/// A pattern that is compiled when it is first asked: most calls need few of them, and each costs time.
+macro_rules! pattern {
+    ($text:expr) => {{
+        static PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| $crate::compiled($text));
+        &*PATTERN
+    }};
+}
+use pattern;

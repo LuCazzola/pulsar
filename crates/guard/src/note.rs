@@ -1,0 +1,94 @@
+//! The note that the runner keeps about a session beside its working copy, where the session cannot write.
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::{Refused, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Plan,
+    Code,
+    Review,
+    Research,
+    Challenge,
+}
+
+impl Role {
+    /// Whether its branches go to GitHub, and so whether its tasks are counted.
+    pub fn writes(self) -> bool {
+        matches!(self, Role::Code | Role::Research)
+    }
+}
+
+/// What binds every session has to be there. Of the rest, what is not there gives a session nothing more.
+#[derive(Debug, Deserialize)]
+pub struct Note {
+    pub can: Role,
+    /// `owner/name` on GitHub.
+    pub repository: String,
+    /// `[protect] paths`: the files that only the human changes, on top of pulsar's own.
+    pub protect: Vec<String>,
+    /// `login`, or `login:id`, of each person that `[trust]` names.
+    #[serde(default)]
+    pub people: Vec<String>,
+    #[serde(default)]
+    pub control: Vec<String>,
+    /// The login that the agents act as.
+    #[serde(default)]
+    pub app: String,
+    /// The account of this computer's own `gh` login, 0 when GitHub did not say.
+    #[serde(default)]
+    pub me: u64,
+    /// The label of each work state that has another name here.
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub azimuth: bool,
+    #[serde(default)]
+    pub max_tasks: Option<usize>,
+    #[serde(default)]
+    pub max_tries: Option<usize>,
+    #[serde(default)]
+    pub effort: String,
+    /// The issues about which the human asked something.
+    #[serde(default)]
+    pub questions: Vec<u64>,
+    /// The label of the tasks that the session takes, "" for those with none, and every such label.
+    #[serde(default)]
+    pub mark: Option<String>,
+    #[serde(default)]
+    pub marks: Vec<String>,
+    /// `[limits]`, in GB.
+    #[serde(default)]
+    pub free_gb: f64,
+    #[serde(default)]
+    pub run_gb: f64,
+}
+
+pub const WORK_STATES: [&str; 6] = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"];
+
+impl Note {
+    /// Of the session in this working copy. Without it a guard knows nothing, and lets nothing pass.
+    pub fn of(work: &Path) -> Result<Note> {
+        let path = beside(work, "session.json");
+        let text = std::fs::read_to_string(&path).map_err(|error| Refused::unchecked(format!("{}: {error}", path.display())))?;
+        let note: Note = serde_json::from_str(&text).map_err(|error| Refused::unchecked(format!("{}: {error}", path.display())))?;
+        if note.repository.split('/').filter(|part| !part.is_empty()).count() != 2 {
+            return Err(Refused::unchecked(format!("{} names no repository of GitHub", path.display())));
+        }
+        Ok(note)
+    }
+
+    /// The labels of these states, and the names of the states themselves.
+    pub fn labels_of<'a>(&'a self, states: &[&'a str]) -> BTreeSet<&'a str> {
+        states.iter().flat_map(|state| [*state, self.labels.get(*state).map_or(*state, String::as_str)]).collect()
+    }
+}
+
+/// A file of the runner beside the working copy.
+pub fn beside(work: &Path, name: &str) -> PathBuf {
+    work.parent().unwrap_or(work).join(name)
+}

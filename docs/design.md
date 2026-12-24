@@ -59,6 +59,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | Crate | For | May import |
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
+| `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
@@ -67,11 +68,13 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A fault is a text for the person.** Each function that can fail gives a `Fault`, and the program ends with it. A file with a wrong form gives one that names the file.
 - **The team is built in.** `templates/pulsar/` is compiled into the program, so an install is one file. A test compares the list with the folder.
 - **A routine keeps the keys that it does not know.** The two programs take turns, and neither drops what the other wrote.
+- **`guard` alone decides who is trusted and what a role may do.** `status` asks it too. It decides from the facts that it is given.
+- **`guard` can reach no network.** From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
+- **Every fault of a guard refuses the call.** The coding agent runs a call after every exit code but 2. So broken input, an unknown tool and a panic each end with 2.
 - **`session` gets what a session may reach as data.** A `Policy` has the paths, the hosts and the command line of each guard. So the crate needs no line of the guards, and it does not decide who may do what.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
-- **`trust.rs` in `base` is only a guest.** It has what `status` asks, and moves to the crate of the guards. That crate alone decides then who is trusted.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
 

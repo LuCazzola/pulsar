@@ -1,6 +1,7 @@
 //! The program `pulsar`: its commands. What they do is in the crates below, and what they show is in `show.rs`.
 mod accept;
 mod agents;
+mod guards;
 mod show;
 
 use std::io::{IsTerminal, Write};
@@ -100,6 +101,12 @@ enum Command {
         #[command(subcommand)]
         action: Constellation,
     },
+    /// Checks each tool call of a session against its role; the coding agent runs it
+    RoleGuard { work: PathBuf },
+    /// Keeps a session's tools off its GitHub login; the coding agent runs it
+    LoginGuard { work: PathBuf },
+    /// Checks each command of a session; the coding agent runs it
+    SessionGuard { work: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -140,8 +147,13 @@ enum Constellation {
 }
 
 fn main() -> ExitCode {
-    let args = Args::parse();
-    match Computer::here().and_then(|computer| run(&computer, args.command)) {
+    let command = match Args::parse().command {
+        Command::RoleGuard { work } => return guards::answer(guards::Which::Role, &work),
+        Command::LoginGuard { work } => return guards::answer(guards::Which::Login, &work),
+        Command::SessionGuard { work } => return guards::answer(guards::Which::Session, &work),
+        command => command,
+    };
+    match Computer::here().and_then(|computer| run(&computer, command)) {
         Ok(code) => code,
         Err(fault) => {
             let _ = writeln!(std::io::stderr(), "pulsar: {fault}");
@@ -195,6 +207,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             computer.tell("the agent's file is complete");
         }
         Command::Constellation { action } => constellation(computer, &action)?,
+        Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => unreachable!("main answers for a guard"),
     }
     Ok(ExitCode::SUCCESS)
 }

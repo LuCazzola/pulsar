@@ -14,8 +14,24 @@ pub fn repository() -> &'static Path {
 
 /// The commands that the Rust program has. Each other one still goes to `bin/pulsar`, so that a case can use both: the Rust
 /// program makes the timers, and Python runs the session. Each step of the move adds its own, and the last one deletes this table.
-const IN_RUST: &[&str] =
-    &["--version", "accept", "account", "agent", "available", "constellation", "list", "logs", "pause", "resume", "set", "status", "sync"];
+const IN_RUST: &[&str] = &[
+    "--version",
+    "accept",
+    "account",
+    "agent",
+    "available",
+    "constellation",
+    "list",
+    "login-guard",
+    "logs",
+    "pause",
+    "resume",
+    "role-guard",
+    "session-guard",
+    "set",
+    "status",
+    "sync",
+];
 
 /// The program that `PULSAR_BIN` names, else `bin/pulsar` of this repository. Cargo starts a test in the folder of its
 /// package, so a relative path counts from the top of the repository.
