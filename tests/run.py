@@ -14,7 +14,11 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SLOW = ("test_runner.sh", "test_page.py", "test_bridge.py", "test_setup.py")  # these start first
+# About how long one part takes, in seconds, measured on 2026-12-24. The longest start first, and each share gets about
+# as much. A wrong number costs time and never a test.
+SECONDS = {"test_runner.sh": 77, "test_page.py:Looks": 60, "test_setup.py": 33, "test_bridge.py": 11, "test_page.py": 9, "test_lines.py:Lines": 23, "test_connectors.py:FakeAgent": 22,
+           "test_jobs_asked.py": 20, "test_page_to_computer.py": 20, "test_install.py": 15, "test_jobs_page.py": 10, "test_update_from_before.py": 9, "test_stops.py": 8, "test_steady.py": 7}
+OTHERS = 5
 SIZE = 6  # tests in a part, for a class with more than twice as many
 LIMIT = 600  # seconds for one part
 # What an agent's sandbox cannot run: a browser, a box in a box, `curl` to a server here, a run in a run. `--boxed`
@@ -47,6 +51,19 @@ def parts(suite, boxed=False):
     return found or ([] if classes else [(suite.name, ())])
 
 
+def cost(part):
+    suite, names = part
+    return SECONDS.get(f"{suite}:{names[0].partition('.')[0]}" if names else suite, SECONDS.get(suite, OTHERS))
+
+
+def split(todo, shares):
+    """The parts in `shares` lists, each part in one of them: the longest first, always to the list with the least."""
+    lists = [[] for _ in range(shares)]
+    for part in sorted(todo, key=cost, reverse=True):
+        min(lists, key=lambda one: sum(map(cost, one))).append(part)
+    return lists
+
+
 def run(part):
     suite, names = part
     start = time.monotonic()
@@ -70,9 +87,8 @@ def main():
     suites = [HERE / Path(s).name for s in args.suites] or sorted([*HERE.glob("test_*.py"), *HERE.glob("test_*.sh")])
     if missing := [s.name for s in suites if not s.is_file()]:
         sys.exit(f"no such suite: {', '.join(missing)}")
-    todo = [part for suite in sorted(suites, key=lambda s: s.name not in SLOW) for part in parts(suite, args.boxed)]
     share, shares = map(int, args.share.split("/"))
-    todo = todo[share - 1::shares]
+    todo = split([part for suite in suites for part in parts(suite, args.boxed)], shares)[share - 1]
     start, tests, failed, skipped = time.monotonic(), 0, 0, []
     with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
         for (suite, names), code, said, took in pool.map(run, todo):
