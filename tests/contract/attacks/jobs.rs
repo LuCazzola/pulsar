@@ -272,6 +272,7 @@ fn a_place_is_reached_in_one_fixed_way_and_its_box_is_locked() {
 }
 
 /// The issue of a job is `blocked` while the job runs. In a private repository it then gets the end of the log.
+/// The job waits for the file `is-blocked`: an end before the issue is `blocked` would leave the runner nothing to undo.
 #[test]
 fn the_issue_of_a_job_gets_its_end_and_no_private_word() {
     let world = far();
@@ -288,10 +289,13 @@ fn the_issue_of_a_job_gets_its_end_and_no_private_word() {
     issue("in-progress");
     world.write("names", "zofia at login7.example-centre.org has secretword\n");
     let names = world.path("names").display().to_string();
-    let command = format!("PULSAR job start --issue 5 --name train --hours 0.1 --image small -- sh -c 'echo zebra; pwd; cat {names}'");
+    let blocked = world.path("is-blocked").display().to_string();
+    let script = format!("echo zebra; pwd; cat {names}; until [ -e {blocked} ]; do sleep 0.1; done");
+    let command = format!("PULSAR job start --issue 5 --name train --hours 0.1 --image small -- sh -c '{script}'");
     let calls = session(&world, &[&command]);
     assert_eq!(calls[0]["result"]["ok"], true, "{calls:#?}");
     issue("blocked");
+    world.write("is-blocked", "");
     world.wait_for("the end of the job", || {
         assert_eq!(world.pulsar(&["job-look"]).code, Some(0));
         let job = only_job(&world).0;
