@@ -208,6 +208,8 @@ impl Sync<'_> {
             if table.removed() {
                 if there.is_some_and(|routine| routine.constellation().is_some()) {
                     wanted.remove(&id);
+                } else if table.order().is_none() {
+                    self.nobody_has("constellation", name);
                 }
                 continue;
             }
@@ -254,18 +256,21 @@ impl Sync<'_> {
         Ok(())
     }
 
+    /// Say that this computer's file names an agent or a constellation that is not here.
+    fn nobody_has(&self, kind: &str, name: &str) {
+        let file = local::path(self.computer, &self.clone.repo);
+        self.computer.tell(format!("note: {} sets the {kind} '{name}', and there is none of that name", file.display()));
+    }
+
     /// Put this computer's settings over those of the team, and keep the team's value of each in `local`. What an agent has in
     /// one constellation only is put on at each session.
     fn apply_local(&self, wanted: &mut Wanted, given: Local) -> Result<()> {
         let file = local::path(self.computer, &self.clone.repo);
-        let none = |kind: &str, name: &str| {
-            self.computer.tell(format!("note: {} sets the {kind} '{name}', and there is none of that name", file.display()))
-        };
         for (name, table) in given.agents {
             local::check_method(&table, &self.methods)?;
             match wanted.get_mut(&self.id(&name)).filter(|routine| routine.agent().is_some()) {
                 Some(routine) => put_over(routine, table),
-                None => none("agent", &name),
+                None => self.nobody_has("agent", &name),
             }
         }
         for (name, own) in given.constellations {
@@ -275,7 +280,7 @@ impl Sync<'_> {
             }
             own.agents.values().try_for_each(|agent| local::check_method(agent, &self.methods))?;
             let Some(routine) = wanted.get_mut(&id).filter(|routine| routine.constellation().is_some()) else {
-                none("constellation", &name);
+                self.nobody_has("constellation", &name);
                 continue;
             };
             let members: Vec<String> = routine.names("agents").iter().map(|member| slug(agent_in(member))).collect();

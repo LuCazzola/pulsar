@@ -112,7 +112,7 @@ A constellation is the unit that is scheduled and shared: agents in a fixed orde
   - `pulsar issues` leaves out the tasks of another line, and the session guard refuses to claim one. A task whose mark no constellation takes stays in the queue, and `pulsar status` and the page count it.
   - Work is a task in `ready-for-agent`, `changes-requested` or `in-progress`, and one that is `in-review` with a mark. For the line without a mark it is also a pull request that waits, or a red target branch. A session that was cut goes on. When GitHub gives no answer, the line starts.
   - The code says "line", because a branch is also a thing of git.
-- **Old names** (`names.py`). Before 0.3.19 these were `nightly-dev` or `dev-cycle`, `weekly-upkeep`, `midday-triage` and `hotfix`. An old name finds the new constellation, on the page, in a command and in `<repo>.toml`. A team that runs under an old name keeps it, with its history.
+- **Old names** (`names.py`), in the Python program only: the Rust program knows none of them. Before 0.3.19 these were `nightly-dev` or `dev-cycle`, `weekly-upkeep`, `midday-triage` and `hotfix`. An old name finds the new constellation, on the page, in a command and in `<repo>.toml`. A team that runs under an old name keeps it, with its history.
 
 - **Order.** Agents of one constellation never run in parallel. Two constellations can. An agent runs in one place at a time, so a second constellation waits for its turn. A restless run holds its constellation to the end, and the timer's passes are skipped meanwhile.
 - **Loop.** `loop` runs agents again while one of them finds work, up to `max_rounds`. So the builder answers a review in the same pass. A failed session ends the loop.
