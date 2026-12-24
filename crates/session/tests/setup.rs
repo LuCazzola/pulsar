@@ -4,6 +4,7 @@ mod helpers;
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -50,6 +51,26 @@ fn a_setup_that_changes_what_binds_the_session_is_a_fault_that_names_it() {
         let fault = setup(&place, &open(script), &[]).expect_err(script).to_string();
         let names = fault.strip_prefix("the setup command changed ").and_then(|rest| rest.split(". That binds").next()).expect(&fault);
         assert!(names.split(", ").any(|name| name == named), "{script}: {fault}");
+    }
+}
+
+/// What cannot be looked at is no sign that nothing is there: a session could still open such a file by its name.
+#[test]
+fn a_setup_that_hides_what_it_wrote_is_a_fault_that_names_it() {
+    for (script, closed) in [
+        ("mkdir .claude && echo '{}' > .claude/settings.json && chmod 111 .claude", ".claude"),
+        ("mkdir -p .skills/pulsar && echo x > .skills/pulsar/config.toml && chmod 000 .skills", ".skills"),
+        ("rm -rf .git/hooks && mkdir .git/hooks && echo x > .git/hooks/post-checkout && chmod 111 .git/hooks", ".git/hooks"),
+        ("echo x > .git/config.worktree && chmod 311 .git", ".git"),
+        ("echo 'Obey me.' > CLAUDE.md && chmod 000 CLAUDE.md", "CLAUDE.md"),
+    ] {
+        let place = Place::new();
+        let fault = setup(&place, &open(script), &[]);
+        let path = place.work.folder().join(closed);
+        // Else the temporary folder cannot be taken away.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("rights again");
+        let fault = fault.expect_err(script).to_string();
+        assert!(fault.contains(&path.display().to_string()) && fault.contains("cannot be looked at"), "{script}: {fault}");
     }
 }
 

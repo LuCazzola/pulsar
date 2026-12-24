@@ -56,14 +56,14 @@ impl Setup<'_> {
             return Ok(());
         }
         let names = held::names(work, self.protected)?;
-        let before = Held::now(work, &names);
+        let before = Held::now(work, &names)?;
         let log = File::create(self.log).map_err(|error| Fault::at(self.log, error))?;
         let boxed = environment.get("setup_sandbox") != Some(&Value::Bool(false));
         let mut command = self.command(computer, work, env, setup, boxed.then_some(&names))?;
         let same = log.try_clone().map_err(|error| Fault::at(self.log, error))?;
         let status = command.stdin(Stdio::null()).stdout(log).stderr(same).status();
         let status = status.map_err(|error| Fault::new(format!("the setup command did not start: {error}")))?;
-        let after = Held::now(work, &names);
+        let after = Held::now(work, &names)?;
         let changed = before.changed(&after);
         let hint = if setup.split(|c: char| !c.is_alphanumeric() && c != '-').any(|word| HOOKING.contains(&word)) {
             ". Submodules, git LFS and the hooks of `pre-commit` or `husky` change git's own folder, which a setup may not do: leave that step out"

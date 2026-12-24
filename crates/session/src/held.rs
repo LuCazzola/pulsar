@@ -1,11 +1,12 @@
 //! What binds a session in its working copy, so that a setup command may not change it: the protected files, the instructions
 //! that git has, and all in git's own folder that names a program.
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
+use std::fmt::Display;
+use std::fs::{self, Metadata};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use base::{Result, fail};
+use base::{Fault, Result, fail};
 use ring::digest::{Context, SHA256};
 
 use crate::WorkingCopy;
@@ -80,13 +81,15 @@ pub fn names(work: &WorkingCopy, protected: &[String]) -> Result<Vec<String>> {
 pub struct Held(BTreeMap<String, String>);
 
 impl Held {
-    pub fn now(work: &WorkingCopy, names: &[String]) -> Held {
+    /// A path that cannot be looked at is a fault: what stands there would bind the session, and nobody would see it.
+    pub fn now(work: &WorkingCopy, names: &[String]) -> Result<Held> {
         let mut found = BTreeMap::new();
         let git = work.folder().join(".git");
-        if fs::symlink_metadata(&git).is_ok_and(|about| about.is_dir()) {
-            let there = fs::read_dir(&git).into_iter().flatten().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned());
-            for name in there.filter(|name| !GIT_WORK.contains(&name.as_str())) {
-                look(work, Path::new(&format!(".git/{name}")), &mut found);
+        if about(work, Path::new(".git"))?.is_some_and(|about| about.is_dir()) {
+            for path in inside(work, Path::new(".git"))? {
+                if !GIT_WORK.iter().any(|name| path.ends_with(name)) {
+                    look(work, &path, &mut found)?;
+                }
             }
             found.insert("the commit".into(), work.git(&["rev-parse", "HEAD"]).text());
         } else {
@@ -98,10 +101,10 @@ impl Held {
             let mut above: Vec<&Path> = name.ancestors().skip(1).filter(|at| !at.as_os_str().is_empty()).collect();
             above.reverse();
             let link = above.into_iter().find(|at| work.folder().join(at).is_symlink());
-            look(work, link.unwrap_or(name), &mut found);
+            look(work, link.unwrap_or(name), &mut found)?;
         }
         found.retain(|name, _| !GIT_FREE.contains(&name.as_str()));
-        Held(found)
+        Ok(Held(found))
     }
 
     /// The paths where the two are not the same.
@@ -119,24 +122,48 @@ fn kind(path: &Path) -> String {
     fs::read_link(path).map_or_else(|_| "no plain file".into(), |to| format!("link to {}", to.display()))
 }
 
-fn look(work: &WorkingCopy, name: &Path, found: &mut BTreeMap<String, String>) {
-    let full = work.folder().join(name);
-    let Ok(about) = fs::symlink_metadata(&full) else { return };
+fn unseen(work: &WorkingCopy, name: &Path, error: impl Display) -> Fault {
+    Fault::at(&work.folder().join(name), format!("cannot be looked at ({error}), so nobody knows what binds the session, and none starts"))
+}
+
+/// What stands at a path. Only "not found" means that nothing does.
+fn about(work: &WorkingCopy, name: &Path) -> Result<Option<Metadata>> {
+    match fs::symlink_metadata(work.folder().join(name)) {
+        Ok(about) => Ok(Some(about)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(unseen(work, name, error)),
+    }
+}
+
+/// The paths in a folder, in order.
+fn inside(work: &WorkingCopy, folder: &Path) -> Result<Vec<PathBuf>> {
+    let entries = fs::read_dir(work.folder().join(folder)).and_then(Iterator::collect::<io::Result<Vec<_>>>);
+    let entries = entries.map_err(|error| unseen(work, folder, error))?;
+    let mut paths: Vec<PathBuf> = entries.iter().map(|entry| folder.join(entry.file_name())).collect();
+    paths.sort();
+    Ok(paths)
+}
+
+fn look(work: &WorkingCopy, name: &Path, found: &mut BTreeMap<String, String>) -> Result<()> {
+    let Some(about) = about(work, name)? else { return Ok(()) };
     let mark = if about.is_dir() {
-        let mut inside: Vec<PathBuf> =
-            fs::read_dir(&full).into_iter().flatten().flatten().map(|entry| name.join(entry.file_name())).collect();
-        inside.retain(|path| !path.ends_with("__pycache__")); // a check that runs from there makes them
-        inside.sort();
-        return inside.iter().for_each(|path| look(work, path, found));
+        for path in inside(work, name)? {
+            // A check that runs from there makes this one.
+            if !path.ends_with("__pycache__") {
+                look(work, &path, found)?;
+            }
+        }
+        return Ok(());
     } else if about.is_file() {
         if about.len() == 0 {
-            return; // a sandbox can leave an empty file for one that is not there
+            return Ok(()); // a sandbox can leave an empty file for one that is not there
         }
-        hash(work, name).unwrap_or_else(|error| format!("cannot be read: {error}"))
+        hash(work, name).map_err(|error| unseen(work, name, error))?
     } else {
-        kind(&full)
+        kind(&work.folder().join(name))
     };
     found.insert(name.to_string_lossy().into_owned(), mark);
+    Ok(())
 }
 
 fn hash(work: &WorkingCopy, name: &Path) -> io::Result<String> {
