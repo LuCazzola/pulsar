@@ -88,6 +88,8 @@ fn without_a_yes_nothing_changes() {
     let no = world.at_terminal(&["setup"], "n\n");
     assert!(no.out.contains("make test"), "the plan was not shown: {}", no.out);
     let alone = world.pulsar(&["setup", "apply", "--plan", &number]);
+    let script = [world.piped(&["setup"], "y\n"), world.piped(&["setup", "apply", "--plan", &plan(&world)], "y\n")];
+    assert!(script.iter().all(|ran| ran.code.is_some_and(|code| code != 0)), "a script said yes: {script:?}");
     let nobody = [no, alone, world.pulsar(&["setup", "apply"]), world.pulsar(&["setup"])];
     assert!(nobody.iter().all(|ran| ran.code.is_some_and(|code| code != 0)), "{nobody:?}");
     world.set("PULSAR_CAN", "code");
@@ -374,7 +376,8 @@ fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_acc
     let setup =
         format!("{CONFIG}[checks]\ntest = \"make test\"\n[environment]\nsetup = \"touch {}\"\nsetup_sandbox = false\n", ran.display());
     world.write("demo/.skills/pulsar/config.toml", &setup);
-    for refused in [world.pulsar(&["verify", "."]), world.at_terminal(&["verify", "."], "n\n")] {
+    let verify = ["verify", "."];
+    for refused in [world.pulsar(&verify), world.piped(&verify, "y\n"), world.at_terminal(&verify, "n\n")] {
         assert_ne!(refused.code, Some(0), "{refused:?}");
     }
     assert!(!ran.exists() && world.sessions().len() == before, "settings that nobody accepted ran");
@@ -397,7 +400,8 @@ fn a_team_moves_to_a_colleague_as_data_with_a_yes() {
     let there = colleague.path("team.json").display().to_string();
     colleague.write("team.json", &team.to_string());
     let before = files_below(&colleague.path("config"));
-    let nobody = [colleague.pulsar(&["team", "take", &there]), colleague.at_terminal(&["team", "take", &there], "n\n")];
+    let take = ["team", "take", &there];
+    let nobody = [colleague.pulsar(&take), colleague.piped(&take, "y\n"), colleague.at_terminal(&take, "n\n")];
     assert!(nobody.iter().all(|ran| ran.code.is_some_and(|code| code != 0)), "{nobody:?}");
     assert_eq!(files_below(&colleague.path("config")), before, "a team came without a yes");
 

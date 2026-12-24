@@ -350,22 +350,31 @@ impl World {
             fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).expect("a private folder");
         }
         let units = self.path(&format!("units-{computer}"));
-        self.start_with(args, &[("PULSAR_HOME", &state), ("PULSAR_UNIT_DIR", &units)]).end()
+        self.start_with(args, &[("PULSAR_HOME", &state), ("PULSAR_UNIT_DIR", &units)], Stdio::null()).end()
     }
 
     /// Start the program as [`World::pulsar`] does, and do not wait.
     pub fn start(&self, args: &[&str]) -> Running {
-        self.start_with(args, &[])
+        self.start_with(args, &[], Stdio::null())
     }
 
-    fn start_with(&self, args: &[&str], env: &[(&str, &Path)]) -> Running {
+    /// Start the program as a script does that pipes `typed` into it, and wait for its end. Nobody is at a terminal, so
+    /// a yes that comes this way is nobody's.
+    pub fn piped(&self, args: &[&str], typed: &str) -> Ran {
+        let (theirs, mut ours) = std::io::pipe().expect("a pipe");
+        ours.write_all(typed.as_bytes()).expect("the script writes");
+        drop(ours);
+        self.start_with(args, &[], theirs.into()).end()
+    }
+
+    fn start_with(&self, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
         let (out, err) = (tempfile::tempfile().expect("a file"), tempfile::tempfile().expect("a file"));
         let give = |file: &File| Stdio::from(file.try_clone().expect("the same file"));
         let child = self
             .command(&program::under_test())
             .args(args)
             .envs(env.iter().copied())
-            .stdin(Stdio::null())
+            .stdin(input)
             .stdout(give(&out))
             .stderr(give(&err))
             .spawn()
