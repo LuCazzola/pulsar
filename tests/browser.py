@@ -169,6 +169,16 @@ class Page:
     def says(self, words, seconds=10):
         return self.wait(f"document.body.innerText.includes({json.dumps(words)})", seconds)
 
+    def says_after(self, minutes, words):
+        """The clock moves on until the page says it. More than once, because the page can note its start after the first move."""
+        for _ in range(5):
+            self.js(f"window.skip += {minutes * 60e3}")
+            try:
+                return self.says(words, 3)
+            except AssertionError:
+                pass
+        return self.says(words)
+
     def press(self, words):
         """A click with the mouse on the button or link with this text or name. It fails when something lies over it."""
         self.wait(f"!!({FIND})({json.dumps(words)})")

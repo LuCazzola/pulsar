@@ -50,7 +50,7 @@ hooks/                      the plugin's own hooks
 
 ## Commands
 
-Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
+`python3 tests/run.py` runs all suites in parallel, and `--boxed` only what an agent's sandbox can run. GitHub runs all on each pull request (`.github/workflows/tests.yml`). Each suite is also one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 
 | Suite | Proves |
 |---|---|
