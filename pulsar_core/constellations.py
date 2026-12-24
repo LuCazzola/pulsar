@@ -99,7 +99,7 @@ def setting_problems(name, meta, methods):
     for key in local_settings.AGENT_KEYS:
         value = meta.get(key)
         if value:
-            out.append(local_settings.local_problem(local_settings.AGENT_KEYS, key, int(value) if key.startswith("max_") and value.isdigit() else value))
+            out.append(local_settings.local_problem(local_settings.AGENT_KEYS, key, local_settings.typed(key, value)))
     if meta.get("method") and meta["method"] not in methods:
         out.append(f"there is no method '{meta['method']}', only {', '.join(sorted(methods)) or 'none'}")
     return [line for line in out if line]

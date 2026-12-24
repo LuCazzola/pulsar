@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests `pulsar setup` from facts to the last gate: a throwaway repository, home and GitHub, and
 stand-ins for claude, gh, bwrap, systemctl and loginctl. Nothing of the real computer is written."""
+import hashlib
 import json
 import os
 import re
@@ -604,13 +605,23 @@ class Setup(SetupCase):
             self.put(f".skills/pulsar/{name}", text)
         self.put(".claude/settings.json", json.dumps({"permissions": {"allow": ["Bash(ls:*)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [guard]}, {"matcher": "Edit", "hooks": [guard, mine]}]}}))
         self.commit("as before 0.3.19")
-        notes = self.home / "secrets/demo/notes"
+        notes, taken = self.home / "secrets/demo/notes", {}
         notes.mkdir(parents=True)
-        for name in ("planner", "builder"):  # what this computer took out of the old agent files
-            (notes / f"{name}.md").write_text(f"The store comes first for the {name}.\n")
+        for name in ("planner", "builder", "reviewer", "gardener"):
+            text = f"The store comes first for the {name}.\n"
+            (notes / f"{name}.md").write_text(text)
+            taken[f"notes/{name}.md"] = hashlib.sha256(text.encode()).hexdigest()[:16]
+        del taken["notes/reviewer.md"]  # the person wrote this one, and changed the next
+        (notes / "gardener.md").write_text("My own words.\n")
+        (self.home / "state/setup/demo.team.json").write_text(json.dumps({"taken": "", "notes": taken}))  # what the way over took from the repository
         head = self.git("rev-parse", "HEAD")
-        done = self.setup_("clean")
-        self.assertIn("https://github.com/acme/demo/pull/", done.stdout, done.stderr)
+        clean = lambda answer: in_terminal([sys.executable, str(PULSAR), "setup", "clean"], [("[Y/n]", answer)], self.repo, {k: v for k, v in self.env.items() if k != "CLAUDECODE"})  # noqa: E731
+        self.assertIn("in a terminal", self.setup_("clean").stderr)
+        self.assertIn("nothing was pushed", clean("n")[1])
+        self.assertEqual(self.git("ls-remote", "origin", "pulsar-clean"), "")
+        said = clean("y")[1]
+        self.assertIn("https://github.com/acme/demo/pull/", said)
+        self.assertIn("- add .skills/pulsar/notes/planner.md", said)
         self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (head, ""))
         there = self.git("ls-tree", "-r", "--name-only", "pulsar-clean", cwd=self.bare).split()
         self.assertEqual({n for n in there if n.startswith(".skills/")}, {f".skills/pulsar/{n}" for n in ("config.toml", "RULES.md", "notes/planner.md", "notes/builder.md")})
@@ -620,7 +631,7 @@ class Setup(SetupCase):
         rules = read(".skills/pulsar/RULES.md")
         self.assertTrue("An old rule of ours." in rules and "No new dependency." in rules, rules)
         body = self.github["pulls"][-1]["body"]
-        self.assertIn("Merge this when everybody who runs pulsar here has version ", body)
+        self.assertIn("Merge this when everybody who runs pulsar here has version 0.3.19 or later", body)
         self.git("fetch", "-q", "origin", "pulsar-clean")
         self.to_main("FETCH_HEAD", kind="pr_merge")
         self.assertIn("nothing is left", self.setup_("clean").stdout)

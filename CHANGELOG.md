@@ -29,21 +29,23 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Do this after the update**
 
-1. Update the plugin and run `pulsar install` on each computer. The team goes over by itself at the next start: the same agents, times, models, limits and texts. One line says so.
-2. When everybody who runs pulsar in a repository has this version, run `pulsar setup clean` there. It opens a pull request that takes pulsar's old files out. Until its merge they stay, and only older versions read them.
+1. Update the plugin and run `pulsar install` on each computer. The team goes over by itself at the next start: the same agents, times, models and limits. One line says so.
+2. Run `pulsar accept` in a terminal on each computer when that line names texts. You had changed a text of pulsar in the repository, or had an agent or a method of your own there, and nobody was ever asked about those. It shows each text and asks. Until your yes pulsar's own text runs, and an agent that has only its own text does not start.
+3. When everybody who runs pulsar in a repository has this version, run `pulsar setup clean` there. It opens a pull request that takes pulsar's old files out. Until its merge they stay, and only older versions read them. It shows what goes out and asks you, so run it in a terminal.
+4. A computer with an older version does not protect `notes/` and `STANDARDS.md`: its agents can change them in a pull request. So write these files when every computer has 0.3.19, or name them in `[protect] paths` before.
 
 **Changed**
 
 - Who works on your computer is your own choice, like a shell configuration. The agents, constellations, methods, the guard and the texts come from the program. Your own are in `~/.config/pulsar/agents/`, `constellations/` and `methods/`, or in `~/.config/pulsar/<repo>/` for one project. A repository's are never used, so nobody changes your agents with a merge.
-- `pulsar accept` asks only about the settings that a project shares: setup, checks, sandbox, trust, protected files, merge and review rules, limits.
+- `pulsar accept` asks only about the settings that a project shares: setup, checks, sandbox, trust, protected files, merge and review rules, limits, and now the time zone, because it moves each start.
 - The setup writes three files in a repository, and no hook in `.claude/settings.json`.
 - The times of the constellations and longer sessions for slow checks go into your own file, not into the repository.
 
 **Added**
 
-- `notes/<agent>.md` in a repository: what a project adds for one agent. It is text and changes no right. What your project had written into an agent's file becomes such a note: the setup's pull request offers it, and your own copy is used until the merge.
+- `notes/<agent>.md` in a repository: what a project adds for one agent. It is text and changes no right. What your project had written into an agent's file becomes such a note after your yes: the pull request of `pulsar setup clean` offers it, and your own copy is used until the merge.
 - `STANDARDS.md` in a repository, optional: what good is here, in 10 lines at most. The planner and the reviewer judge with it. Only a person changes it.
-- `pulsar team save <file>` and `pulsar team take <file>`: your agents, teams and methods for a colleague. Taking one shows all of it and asks you. It comes from a file only, never from an address.
+- `pulsar team save <file>` and `pulsar team take <file>`: your agents, teams and methods for a colleague. Taking one shows all of it and asks you. One that has a time on your computer is taken switched off. It comes from a file only, never from an address.
 - `pulsar setup clean`.
 
 - A constellation can have lines: after the planner, only the line with a ready task runs. `[branches]` in its file says which. A label on the issue says which line takes it, and you can change that on the page: tap a line in the map, and it shows its tasks. A constellation without them works as before.

@@ -7,13 +7,13 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | Lock | It stops |
 |---|---|
 | The agents' GitHub App | Any write of code by a session. Each session gets a token for this repo and its role, which ends with the session. It reads code, and writes issues and comments. GitHub refuses the rest. |
-| The two roles of research | `research` pushes its own work branches, and can open no pull request. `challenge` gets a token that writes nothing on GitHub: its points go out through the runner, once for each question. |
+| The two roles of research | `research` pushes its own work branches, and can open no pull request. `challenge` gets a token that writes nothing on GitHub. The runner posts its points, once for each question, and only when the agent typed that command itself. |
 | The runner | A push outside the agent's own work branches, a push with a protected file, a merge of a commit that the reviewer did not approve, a decision that the reviewer did not type itself, and every merge into your default branch. |
 | A fresh clone for each run | Agents that touch your own checkout. |
 | The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
 | The setup sandbox | What `[environment] setup` installs: it writes in the working copy and its cache only, and sees no key and no login. It has the whole network. |
 | No settings from the repository | A session loads no hook, variable, MCP server or permission that lies in the repository. The runner brings pulsar's own guard to a place where the session cannot write. Without it no session starts. |
-| Your own team | A merge that changes who works on your computer. The agents, their models, rights and texts, the constellations and the methods come from the program and from `~/.config/pulsar`. A repository's are never read. A session can neither read nor write that folder. |
+| Your own team | A merge that changes who works on your computer. The agents, their models, rights and texts, the constellations and the methods come from the program and from `~/.config/pulsar`. A repository's are read once, when a computer goes over from a version before 0.3.19: the settings that it had accepted, and no text without your yes. A session can neither read nor write that folder. |
 | A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A subagent works in the same copy, never in a cloud session. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
@@ -86,7 +86,7 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 
 Whoever can merge into your default branch changes what runs on your computer. `[environment] setup` runs before the sessions, and with `setup_sandbox = false` it has your whole computer.
 
-- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, and the limits.
+- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, the limits, and the time zone of the start times.
 - None of these may be a link: you would read the link, and not what it leads to. The setup, `pulsar verify` and each start refuse it.
 - When they change, it asks GitHub who pushed or merged. If it was the account of this computer's own `gh` login, it takes the change and tells you in one line.
 - In each other case nothing starts. The run history and the page say why. `pulsar accept` shows the difference and asks you, in a terminal only.
@@ -96,8 +96,8 @@ Whoever can merge into your default branch changes what runs on your computer. `
 - The owner's workflow posts `pulsar/review` for the owner alone. In an organization it does so for `[trust] control`. Everybody else's pull request waits for `pulsar approve`, or for the reviewer with `[review] scope = "all"`. It posts none for a pull request into another branch than the default one.
 - That holds the agents, not a teammate. A person who can push can post the status too, or run `pulsar approve`. Only a second approval that GitHub asks for holds a person.
 - While your computer accepted nothing of a repository yet, `pulsar setup` shows all that lies there and decides what runs here.
-- A project can add words for one agent, in `notes/<agent>.md`. They change no right, model or limit, and only a person changes them. They are text that an agent reads: read them in a review as you read `CLAUDE.md`.
-- A team file from a colleague is data. `pulsar team take` shows each agent, what it may do, and its whole text. Read the text: it tells an agent on your computer what to do, inside its role and the sandbox.
+- A project can add words for one agent, in `notes/<agent>.md`. They change no right, model or limit. No agent can change them, but everybody who can merge can, with no question on your computer. They are text that an agent reads: read them in a review as you read `CLAUDE.md`.
+- A team file from a colleague is data. `pulsar team take` shows each agent, what it may do, every setting and every text. A constellation that has a time here already is switched off when you take it. Read the texts: it tells an agent on your computer what to do, inside its role and the sandbox.
 - With two or more people who can push, let GitHub ask for one approval, and drop it at a new commit. `pulsar setup` offers that, and `pulsar doctor` tells you when it is missing.
 
 This does not cover the files that your setup command starts, such as a `Makefile` or a package's install script. A person who can merge can change those with no new question. Put them in `[protect] paths` against the agents, and let a second person approve against a teammate.
@@ -131,6 +131,7 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - **Filters of a submodule.** A filter that a session sets in a submodule can run at `git add`. It runs inside that session's sandbox only.
 - **Instructions that a session writes for itself.** A new instruction file can guide the rest of that one session. The runner does not push it, and a cut session that wrote one is not resumed.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
+- **The rules of an open question are guidance.** The plan before the numbers, the count of failed tries and the one look of `reviewer-2` stop mistakes. They are no lock against an agent that wants around them. It can write comments with a script, or call a failed try a good one. What holds is the token: such an agent still puts no code on GitHub outside its own branch.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
@@ -156,7 +157,7 @@ GitHub names you as the sender, so the runner cannot tell the thief from you. Th
 - Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents, change models and times. A pause that the runner made itself stays.
 - Stop jobs, and ask about them. The answers can tell what the log holds, some sentences at a time. No request starts a job, or names a place or a command.
 - Send more than 1000 valid requests, and so push the oldest ones out of your computer's own list. Files that are no request push nothing out.
-- Remove a constellation from a computer, or make one from the agents that the repository has. A new agent, or what an agent may do, needs a pull request.
+- Remove a constellation from a computer, or make one from the agents that this computer has. No request makes an agent, or changes what one may do or reads: that is a file on your computer.
 
 The token opens no other repository, so the thief cannot fetch or change code with it. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
 

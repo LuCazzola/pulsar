@@ -58,7 +58,7 @@ class Desk(Installed):
 
     def typed(self, *args):
         """The model types the command: the session guard sees it first, as in a session."""
-        if args[0] in ("verdict", "merge"):
+        if args[0] in ("verdict", "merge", "challenge"):
             self.assertEqual(self.ask(f"pulsar {' '.join(args)}"), "")
 
     def done(self, *args, **more):

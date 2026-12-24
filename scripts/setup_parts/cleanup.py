@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 import compare
-from pulsar_core import common, crossing, files, routines, team
+from pulsar_core import common, crossing, files, routines, team, terminal
 
 from .steps import last_line, run
 
@@ -59,16 +59,11 @@ def leftovers(root):
     return old_files(root) + changed
 
 
-def notes_of(repo):
-    """Name -> text of the words that this computer took out of the project's old agent files."""
-    return {path.name: path.read_text() for path in sorted((team.own_folder(repo) / "notes").glob("*.md"))} if repo else {}
-
-
 def clean(root):
     """Clean one checkout. Returns a line for each thing that it did."""
     url = run("git", "config", "--get", "remote.origin.url", cwd=root).stdout.strip()
     repo, out = routines.repo_slug(url) if url else "", []
-    for name, text in notes_of(repo).items():
+    for name, text in (crossing.notes_taken(repo) if repo else {}).items():  # never a note that the person wrote: it is private
         path = root / team.NOTES / name
         if not path.exists():
             compare.put(root, path, text)
@@ -124,10 +119,17 @@ def pull_request(s):
             compare.stamp(copy)
             git("add", "-A")
             git("commit", "-q", "-m", TITLE)
+            print(f"This goes to GitHub, on the branch `{BRANCH}`:\n\n" + "\n".join(f"- {common.plain_line(line)}" for line in lines) + "\n")
+            if waits := [name for name in crossing.left(s.repo)["waits"] if name.startswith("notes/")]:
+                print(f"Not in it, because you did not say yes to the text yet (`pulsar accept`): {', '.join(waits)}\n")
+            if not terminal.at_terminal():
+                common.die("nothing was pushed: a person says yes to this. Run `pulsar setup clean` in a terminal")
+            if not terminal.says_yes("Push it, and open the pull request?"):
+                common.die("nothing was pushed")
             git("push", "-q", "--force", s.url, f"HEAD:refs/heads/{BRANCH}")
         finally:
             s.git("worktree", "remove", "--force", str(copy), cwd=base)
     there = next(iter(s.api(f"pulls?state=open&head={s.owner}:{BRANCH}&base={s.default()}") or []), None)
-    body = BODY.format(version=common.VERSION, lines="\n".join(f"- {line}" for line in lines))
+    body = BODY.format(version=crossing.SINCE, lines="\n".join(f"- {line}" for line in lines))
     pull = there or s.api("pulls", "POST", {"title": TITLE, "head": BRANCH, "base": s.default(), "body": body})
     return pull.get("html_url") or f"#{pull['number']}"

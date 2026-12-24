@@ -81,7 +81,7 @@ def verify_unaccepted(repo, work, plan=""):
         common.sh("git", "add", "--all", cwd=work)
         commit = common.sh("git", "-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost", "commit-tree", common.sh("git", "write-tree", cwd=work), "-m", "verify", cwd=work)
         common.sh("git", "reset", "--quiet", cwd=work)
-        now, before = consent.binding(work, commit), consent.kept(repo)
+        now, before = consent.binding(work, commit), consent.accepted(repo, work)
         lines = consent.differs(before["settings"], now) if before else consent.everything(work, commit, now)
     except consent.Unknown as error:
         common.die(f"nothing ran: {error}")

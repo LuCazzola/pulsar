@@ -5,6 +5,7 @@ to them in `pulsar setup`. So each computer keeps what was accepted, and nothing
 with one exception: GitHub's own record says that the account of this computer's `gh` login pushed or
 merged each change of them since. That is the person's yes, and a line tells what changed. Agents,
 constellations and the guard are not among them: a repository's are never used (`team.py`)."""
+import contextlib
 import hashlib
 import json
 import subprocess
@@ -15,6 +16,7 @@ from .bridge import load, trouble
 from .bridge.plain import line_of
 
 SECTIONS = ("environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review")
+ZONE = "schedule.timezone"  # it moves each start
 OWN = ".skills/pulsar/"
 CONFIG = ".skills/pulsar/config.toml"
 NOTE_DAYS = 3  # how long the page shows what this computer took
@@ -68,6 +70,8 @@ def binding(folder, ref):
             table = whole.get(section, {})
             out.update({f"{section}.{key}": value for key, value in (table if isinstance(table, dict) else {"": table}).items()})
         out.pop("sandbox.verified", None)  # a date, and it proves nothing here
+        if zone := whole.get("schedule", {}).get("timezone"):
+            out[ZONE] = zone
         return json.loads(json.dumps(out, default=str))  # TOML has dates, and JSON has none
     except (ValueError, TypeError):
         return {CONFIG: mark(text)}
@@ -75,7 +79,7 @@ def binding(folder, ref):
 
 def shared(settings):
     """Those of the settings that still bind. An acceptance from before 0.3.19 also names agents, constellations and the guard."""
-    return {name: value for name, value in settings.items() if name == CONFIG or name.partition(".")[0] in SECTIONS}
+    return {name: value for name, value in settings.items() if name in (CONFIG, ZONE) or name.partition(".")[0] in SECTIONS}
 
 
 def config(folder, ref):
@@ -139,7 +143,9 @@ def keep(repo, commit, settings):
         before = {}
     old = {name: value for name, value in before.get("settings", {}).items() if name not in shared({name: value})}
     agents_at = {"agents_at": before.get("agents_at") or before["commit"]} if old else {}
-    files.write_whole(kept_file(repo), json.dumps({"commit": commit, "settings": {**old, **settings}, **agents_at}, indent=1) + "\n")
+    # The time zone stands beside the settings: that older runner would take a new line among them for a change.
+    zone, settings = settings.get(ZONE, ""), {name: value for name, value in {**old, **settings}.items() if name != ZONE}
+    files.write_whole(kept_file(repo), json.dumps({"commit": commit, "settings": settings, "timezone": zone, **agents_at}, indent=1) + "\n")
     trouble.note(repo, KEY)
 
 
@@ -151,6 +157,19 @@ def kept(repo):
     if not isinstance(found, dict) or not isinstance(found.get("settings"), dict) or not isinstance(found.get("commit"), str):
         raise Unknown(f"{kept_file(repo)} cannot be read")
     return found
+
+
+def accepted(repo, folder):
+    """`kept`, with its time zone. An acceptance from before 0.3.19 names none: it is the one of that commit, so there is no
+    question about it."""
+    before = kept(repo)
+    if before:
+        zone = before.get("timezone")
+        if zone is None:
+            with contextlib.suppress(Unknown):
+                zone = binding(folder, before["commit"]).get(ZONE)
+        before["settings"].update({ZONE: zone} if zone else {})
+    return before
 
 
 def not_mine(base, old, head):
@@ -191,7 +210,7 @@ def check(repo, base):
     """"" when the settings on the default branch are accepted on this computer, else why nothing may start."""
     try:
         head = head_of(base)
-        now, before = binding(base, head), kept(repo)
+        now, before = binding(base, head), accepted(repo, base)
         if before is None:
             if not lived_here(repo):
                 return "the repository's settings are not accepted on this computer yet. Run in a terminal: pulsar accept"
@@ -244,7 +263,7 @@ def shown(repo, base):
     head = head_of(base)
     now = binding(base, head)
     try:
-        before = kept(repo)
+        before = accepted(repo, base)
     except Unknown:
         before = None
     lines = everything(base, head, now) if before is None else differs(before["settings"], now)

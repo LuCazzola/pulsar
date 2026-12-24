@@ -77,6 +77,10 @@ def refuse_mention(text):
         common.die(mention(text))
 
 
+KINDS = ("Experiment", "Try", "Points against the result", "Answer")  # of the entries in the notebook of a question (`notebook.py`)
+ENTRY = re.compile(rf"^### ({'|'.join(KINDS)})\b(.*)$", re.M)
+
+
 def cmd_record(args):
     """Post a session's comment. The agent, the session and the time are the runner's."""
     note_file = os.environ.get("PULSAR_SESSION")
@@ -88,6 +92,8 @@ def cmd_record(args):
     if not args.done and not text.strip():
         common.die("say what changed with --done \"...\", or give a text with --text <file>")
     refuse_mention(f"{args.done} {args.left} {args.blocked_by} {text}")
+    if ENTRY.search("\n".join((args.done, args.left, args.blocked_by, text))):
+        common.die("this has the heading of an entry in the notebook: `pulsar notebook <n>` writes those. Give yours another heading")
     body = record_text(json.loads(Path(note_file).read_text()), args.done, args.left, args.blocked_by, text, dt.datetime.now())
     try:
         asking.comment(Path.cwd(), args.number, body)

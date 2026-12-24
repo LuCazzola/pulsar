@@ -67,7 +67,7 @@ A person's team is the person's, like a shell configuration. Before 0.3.19 it la
 - `briefing.py` writes what a session reads beside its working copy, anew each time. The project's note comes last, under words that say what it cannot change.
 - `STANDARDS.md` says what good is here, in 10 lines at most. The planner judges a result with it, and the reviewer a pull request. An agent asks for a new line and never writes one.
 - `teamfile.py` puts a team in one file for a colleague. The file is data: known keys, pulsar's own roles, no path, no command. Taking one shows all of it, and asks a person at a terminal.
-- **The way over** (`crossing.py`) runs once for each repository, at the first start of 0.3.19. It reads the commit that this computer accepted. Pulsar's own text stays the program's, and the project's part of it becomes a note. Another text is copied whole. Without that commit nothing starts: the program's team would run in place of the person's.
+- **The way over** (`crossing.py`) runs once for each repository, at the first start of 0.3.19. It reads the commit that this computer accepted. The settings go over at once, because this computer had accepted them. Pulsar's own text stays the program's. What the project added to it, and each text that pulsar did not write, waits for a yes in `pulsar accept`: before 0.3.19 nobody was asked about texts. An agent that has only such a text stays in its constellation, and does not start. Without that commit nothing starts: the program's team would run in place of the person's.
 - `templates.lock.json` holds the hashes of what earlier versions wrote. Only the way over and `pulsar setup clean` read them, and the update of the workflow and of the section in `CLAUDE.md`.
 
 ## Constellations
@@ -108,6 +108,7 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 - **The scientist** keeps the question and the decisions, as the elephant of elephant-goldfish. Its helpers are subagents on a cheaper model. Each gets one order, and returns numbers and doubts.
 - **The notebook is the issue** (`notebook.py`). `pulsar notebook` writes an entry: a plan, a try, or the answer that closes the question. The next session knows the question from there alone.
 - **The rule comes before the number.** A plan says which number means yes and which means no. The session guard starts no helper without a plan in the notebook. A changed rule is a new experiment.
+- These rules are guidance against mistakes, not a lock against a hostile agent. The session guard refuses the plain commands that go around them, and a script gets past it ([safety.md](safety.md)).
 - **`reviewer-2`** tries to break a result, once for each question. The guard lets no result go to it without a try, and no question twice. `pulsar challenge` takes a point only with a number or a run in it. The author answers each point, and rejected ones stay in the notebook.
 - **A yes needs that look.** A no and a "not known" do not.
 - **Failed tries.** After `max_tries` of them, 3 by default, no helper starts until the person said something. The scientist asks, because it knows what it tried.
@@ -183,7 +184,7 @@ Only strangers wait. Nothing asks a trusted person for an extra step.
 - A pull request is an agent's when its head is in this repository and the app opened it. The branch name proves nothing.
 - The status belongs to a commit, not to a base. So the base is checked at the creation, at the status and at the merge.
 
-**Two guards.** `guard.py` holds roles and protected files. The `session-guard` holds what needs GitHub's answer or a memory of the session. Both come from the program and fail closed. `max_tasks` is counted for `code` sessions only: a reviewer's work is done before a hook could refuse it.
+**Two guards.** `guard.py` holds roles and protected files. The `session-guard` holds what needs GitHub's answer or a memory of the session. Both come from the program and fail closed. `max_tasks` is counted for `code` and `research` sessions: a reviewer's work is done before a hook could refuse it.
 
 ## The computer
 

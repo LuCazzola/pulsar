@@ -28,6 +28,11 @@ def local_file(repo):
     return common.SECRETS / f"{repo}.toml"
 
 
+def own_folder(repo):
+    """What the person has for this project alone. A repository with the name of a folder that is for all projects gets another one."""
+    return common.SECRETS / (f"{repo}.project" if repo in ("agents", "constellations", "methods") else repo)
+
+
 def local_settings(repo):
     """{"agents": {name: {key: value}}, "constellations": {name: {key: value, "agents": {...}}}} of
     this machine's file. A key it may not hold, or a wrong value, stops here: a setting that is
@@ -57,7 +62,7 @@ def local_settings(repo):
     out = {kind: tables(kind, given.get(kind, {})) for kind in ("agents", "constellations")}
     for name in [n for n in out["constellations"] if n in names.NEW]:  # the old name of one that has only the new one here
         old = out["constellations"][name]
-        if "order" not in old and not any((folder / "constellations" / f"{name}.toml").is_file() for folder in (common.SECRETS, common.SECRETS / repo)):
+        if "order" not in old and not any((folder / "constellations" / f"{name}.toml").is_file() for folder in (common.SECRETS, own_folder(repo))):
             out["constellations"][names.NEW[name]] = {**old, **out["constellations"].get(names.NEW[name], {})}
             del out["constellations"][name]
     for name, table in out["agents"].items():
@@ -94,6 +99,11 @@ def change_local(repo, table, key, value):
     before = path.read_text() if path.is_file() else ""
     files.write_whole(path, edit_toml(before or "# Settings of pulsar for this machine only. `pulsar set` writes them; by hand is fine too.\n", table, key, value))
     return before
+
+
+def typed(key, text):
+    """A setting out of an agent's file as this file has it: a limit is a number."""
+    return int(text) if key.startswith("max_") and text.isdecimal() else text
 
 
 def local_problem(keys, key, value):

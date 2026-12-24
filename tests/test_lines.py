@@ -122,23 +122,28 @@ class Lines(Sessions):
                          (["planner", "gardener"], [("build", "", ["builder"]), ("research", "explore", ["seeker"])]))
 
     def test_a_wrong_table_stops_with_its_reason(self):
+        self.files({".skills/azimuth/azimuth.toml": '[labels]\nblocked = "waiting"\n'})
         for text, why in ((SQUAD.replace('mark = "explore"\n', ""), "same mark, or none"), (SQUAD.replace('"explore"', '"in-review"'), "a label of its own"),
                           (SQUAD.replace("[branches.build]", 'agents = ["builder"]\n[branches.build]'), "`agents` and `loop` go away"),
-                          (SQUAD.replace('["seeker"]', '["nobody"]'), "no agent 'nobody'"), ('agents = ["builder"]\nfirst = ["planner"]\n', "`first` needs")):
+                          (SQUAD.replace('["seeker"]', '["nobody"]'), "no agent 'nobody'"), (SQUAD.replace('["seeker"]', '["seeker:none"]'), "no method 'none'"),
+                          (SQUAD.replace('"explore"', '"waiting"'), "a label of its own"), ('agents = ["builder"]\nfirst = ["planner"]\n', "`first` needs")):
             with self.subTest(why):
                 self.own("constellations/squad.toml", text)
                 self.assertIn(why, sync.sync_quietly("demo", URL))
 
     def test_a_person_moves_a_task_to_another_line(self):
         self.world(**{f"{R}/issues": [task(7, "ready-for-agent", "bug"), task(8, "in-progress")], f"{R}/issues/7": task(7, "ready-for-agent", "bug"),
-                      f"{R}/issues/8": task(8, "in-progress"), f"PATCH {R}/issues/7": {}, f"{R}/labels": [{"name": "explore"}]})
+                      f"{R}/issues/8": task(8, "in-progress"), f"POST {R}/issues/7/labels": {}, f"DELETE {R}/issues/7/labels/explore": {}, f"{R}/labels": [{"name": "explore"}]})
         self.look()
         state = self.state()
         self.assertEqual([(t["number"], t["mark"]) for t in state["tasks"]], [(7, ""), (8, "")])
         squad = next(c for c in state["constellations"] if c["id"] == "squad")
         self.assertEqual((squad["first"], squad["lines"][1]), (["planner"], {"id": "research", "mark": "explore", "agents": ["seeker"]}))
         self.done("task-line", number=7, mark="explore")
-        self.assertIn('["ready-for-agent", "bug", "explore"]', self.calls(f"PATCH {R}/issues/7")[0].replace("'", '"'))
+        self.serve({f"{R}/issues/7": task(7, "ready-for-agent", "explore")})
+        self.done("task-line", number=7, mark="")
+        self.assertEqual((self.calls("PATCH"), len(self.calls(f"POST {R}/issues/7/labels")), len(self.calls(f"DELETE {R}/issues/7/labels/explore"))), ([], 1, 1),
+                         "never the whole list: somebody can add a label at this moment")
         self.refused("An agent works on #8 now", "task-line", number=8, mark="explore")
         self.refused("No constellation here takes tasks with the label secret", "task-line", number=7, mark="secret")
 

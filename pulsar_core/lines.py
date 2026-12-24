@@ -22,8 +22,8 @@ def everyone(first, lines):
     return list(dict.fromkeys([*first, *(agent for line in lines for agent in line["agents"])]))
 
 
-def problem(spec):
-    """What is wrong with the lines of a constellation's table, or ""."""
+def problem(spec, taken=()):
+    """What is wrong with the lines of a constellation's table, or "". `taken`: the labels that the repository uses for a state."""
     table = spec.get("branches")
     if table is None:
         return "`first` needs `[branches.<name>]`" if "first" in spec else ""
@@ -35,7 +35,7 @@ def problem(spec):
         if set(line) - {"mark", "agents"} or not isinstance(line.get("agents"), list) or not line["agents"]:
             return f"[branches.{name}] holds `agents`, and a `mark` for all lines but one"
         mark = line.get("mark", "")
-        if not isinstance(mark, str) or mark and (not NAME.fullmatch(mark) or mark in {*states.WORK_STATES, *states.AZIMUTH_DEFAULTS.values(), "ci"}):
+        if not isinstance(mark, str) or mark and (not NAME.fullmatch(mark) or mark in {*states.WORK_STATES, *states.AZIMUTH_DEFAULTS.values(), *taken, "ci"}):
             return f"[branches.{name}]: `mark` is a label of its own, with small letters, digits and `-`"
     marks = [line.get("mark", "") for line in table.values()]
     return "two lines have the same mark, or none: each task belongs to one line" if len(set(marks)) < len(marks) else ""
@@ -105,7 +105,12 @@ def move(repo, base, number, mark):
     if issue.get("state") != "open" or "pull_request" in issue or not {labels[s] for s in QUEUED} & set(names):
         raise ValueError(f"an agent works on #{number} now, or it is no open task: it stays on its line")
     make_marks(base, {mark})
-    repositories.gh(base, f"repos/{{owner}}/{{repo}}/issues/{number}", "PATCH", {"labels": [n for n in names if n not in known] + ([mark] if mark else [])})
+    # One label at a time: a list of all of them would take away one that somebody adds now. The new mark comes first, so
+    # that the task is never without one.
+    if mark and mark not in names:
+        repositories.gh(base, f"repos/{{owner}}/{{repo}}/issues/{number}/labels", "POST", {"labels": [mark]})
+    for old in set(names) & set(known) - {mark}:
+        repositories.gh(base, f"repos/{{owner}}/{{repo}}/issues/{number}/labels/{old}", "DELETE")
 
 
 # --- which line runs ----------------------------------------------------

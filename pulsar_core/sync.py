@@ -73,12 +73,14 @@ def sync_repo(repo_name, url):
     def zoned(schedule):
         return schedule if not schedule or not timezone or re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule) else f"{schedule} {timezone}"
     wanted = {}
-    for name, (meta, body) in team.agents(repo_name).items():
+    methods = [*team.files_of(repo_name, "methods"), *crossing.waiting(repo_name, "methods")]
+    for name, (meta, body) in {**crossing.agents_waiting(repo_name), **team.agents(repo_name)}.items():
+        meta = {**team.DEFAULTS, **meta}
         agent = meta.get("name") or name
         schedule = zoned(meta.get("schedule", ""))
         if schedule:
             local_settings.check_schedule(schedule)
-        can = meta.get("can", "code")
+        can = meta["can"]
         if can not in github_app.ROLES:
             common.die(f"{name}: `can` must be one of {', '.join(github_app.ROLES)}, not '{can}'")
         if meta.get("harness", connectors.DEFAULT_AGENT) not in connectors.AGENTS:
@@ -93,19 +95,20 @@ def sync_repo(repo_name, url):
             "schedule": schedule,
             "model": meta.get("model", ""),
             "effort": meta.get("effort", ""),
-            "max_minutes": int(meta.get("max_minutes", 120)),
-            "max_tasks": int(meta.get("max_tasks", 1)),
+            "max_minutes": int(meta["max_minutes"]),
+            "max_tasks": int(meta["max_tasks"]),
             **({"harness": meta["harness"]} if meta.get("harness") else {}),
             **({"max_tries": int(meta["max_tries"])} if meta.get("max_tries") else {}),
             # What the agent is for, in its own first sentence: shown to the human, never run.
             "about": re.split(r"(?<=[.!?])\s", " ".join(body.split()), maxsplit=1)[0][:200],
         }
     # A constellation: agents that run one after another, in order, on one schedule.
+    taken = lines.labels_at(base).values()
     for name, spec in team.constellations(repo_name).items():
         rid = f"{repo_name}-{name}"
         if rid in wanted:
             common.die(f"{name}: an agent already has the name '{name}'")
-        problem = team.constellation_problem(spec, {r["agent"] for r in wanted.values() if "agent" in r})
+        problem = team.constellation_problem(spec, {r["agent"] for r in wanted.values() if "agent" in r}, methods, taken)
         if problem:
             common.die(f"{name}: {problem}")
         first, branches = lines.of(spec)
@@ -162,7 +165,7 @@ def sync_repo(repo_name, url):
         # An `off` from before 0.3 (`pulsar disable`) holds until `pulsar set <x>.enabled on`. A value from
         # this machine's file ends with its line.
         routine["enabled"] = old.get("enabled", True) if old and "enabled" not in old.get("local", {}) else True
-    local_settings.apply_local(repo_name, wanted, zoned, list(team.files_of(repo_name, "methods")))
+    local_settings.apply_local(repo_name, wanted, zoned, methods)
     for rid, routine in wanted.items():
         old = existing.get(rid)
         if not old and routines.routine_path(rid).exists() and routines.load_routine(rid).get("repo") != repo_name:

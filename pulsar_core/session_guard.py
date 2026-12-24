@@ -1,6 +1,6 @@
 """The guard of a session.
 
-A hook the runner passes to each agent session, beside the repository's own guard. It holds what needs GitHub's
+A hook the runner passes to each agent session, beside the guard of the roles (`hooks/guard.py`), which is the program's too. It holds what needs GitHub's
 answer or a memory of the session. It reads the text of a command, so it stops slips and injected requests in
 plain sight, not a disguised command."""
 import contextlib
@@ -39,6 +39,8 @@ HOW_TO_RUNS = ("a run of the CI shows titles and output that anybody can write. 
 HOW_TO_UNBLOCK = "`pulsar unblock` puts the blocked issues back into the queue. It believes a comment of the agents or of a trusted person only, and the script believes everybody's"
 HOW_TO_STAY = ("an agent session reads its own repository only: another one, and a page of github.com, can hold anybody's text. "
                "Read this one with `git`, `pulsar issue <n>` and `pulsar pulls`")
+HOW_TO_NOTE = ("the notebook of a question has commands: `pulsar notebook <n>` writes a plan, a try or the answer, which closes it, and `pulsar record <n>` any other "
+               "comment. Move it with `-f labels[]=<state>` written out, never from a file")
 HOW_TO_BRING_IN = "bring the target branch in here: `git fetch origin`, `git merge origin/<target>`, then `pulsar push`"
 EVIDENCE = re.compile(r"#+ *before and after|no effect claimed", re.I)
 HOW_FOR_THE_PERSON = ("add the line `For the person: <what changes for them>`. The person reads it in the report and when they merge, and did not follow the work. "
@@ -256,22 +258,22 @@ class Guard:
                               "or put the commands in a script")
 
     def decision(self, commands):
-        """Note a verdict or a merge that the model types, for the desk to take once. A program that the
+        """Note a verdict, a merge or the points on a result that the model types, for the desk to take once. A program that the
         reviewer runs can ask the desk too, and must never decide on its own pull request: so the decision
         stands alone in its command, with its number, and any later command ends one that was not used."""
         self.memory.pop("decision", None)
         found = [(words, i) for words in commands for i, w in enumerate(words[:-1])
-                 if w.split("/")[-1] == "pulsar" and words[i + 1] in ("verdict", "merge")]
+                 if w.split("/")[-1] == "pulsar" and words[i + 1] in ("verdict", "merge", "challenge")]
         if not found:
             return
         beside = [words[0] for words in commands if words is not found[0][0] and words[0] not in BESIDE_A_DECISION]
         if len(found) > 1 or found[0][1] or beside:
-            raise Refused(f"a verdict or a merge is a command of its own{f', and `{beside[0][:60]}` stands beside it' if beside else ''}: nothing else goes in it "
+            raise Refused(f"`pulsar {found[0][0][found[0][1] + 1]}` is a command of its own{f', and `{beside[0][:60]}` stands beside it' if beside else ''}: nothing else goes in it "
                           f"but {', '.join(f'`{b}`' for b in BESIDE_A_DECISION)}. Run the checks first, read what they say, then decide in the next command")
         words = found[0][0]
         number = next((w for w in words[2:] if re.fullmatch(r"#?[0-9]{1,9}", w)), "")
         if not number:
-            raise Refused(f"write the pull request's number in the command itself: `pulsar {words[1]} <n>`")
+            raise Refused(f"write the {'issue' if words[1] == 'challenge' else 'pull request'}'s number in the command itself: `pulsar {words[1]} <n>`")
         self.memory["decision"] = {"act": words[1], "number": int(number.lstrip("#")), "approve": "--approve" in words, "at": time.time()}
 
     def room(self, commands):
@@ -425,6 +427,8 @@ class Guard:
             self.by_script(given_labels)
         if one := re.match(r"issues/([^/?]+)", tail):
             self.trusted_issue(one.group(1), "writing on an issue")
+            if self.session.get("can") == "research" and ("/comments" in tail or given or "state" in dict(fields) or any(k.startswith("labels") and v[:1] in "@$" for k, v in fields)):
+                raise Refused(HOW_TO_NOTE)
         issue = re.match(r"issues/([^/?]+)(/labels)?(\?|$)", tail)
         if issue and method != "DELETE":
             queued = any(label in value for label in self.queue_labels() for _, value in fields) \
@@ -486,8 +490,8 @@ class Guard:
                     raise Refused("comments can be anybody's text. Read them with `pulsar issue <n>`, which checks each author with GitHub")
                 for name in (shell.gh_named(view) or [""]) if noun == "issue" and "--help" not in view else []:
                     self.trusted_issue(name.rstrip("/").split("/")[-1], "reading an issue")
-        if self.session.get("can") == "research" and shell.gh_words(words, "issue", "close") is not None:
-            raise Refused("a question closes with its answer: `pulsar notebook <n> --answer yes|no|unknown --text <file>`")
+        if self.session.get("can") == "research" and any(shell.gh_words(words, "issue", verb) is not None for verb in ("comment", "close", "reopen")):
+            raise Refused(HOW_TO_NOTE)
         for verb in ("comment", "close", "reopen", "edit"):
             rest = shell.gh_words(words, "issue", verb)
             if rest is not None and "--help" not in rest:

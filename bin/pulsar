@@ -57,7 +57,7 @@ import signal
 import sys
 from pathlib import Path
 
-VERSION = "0.3.18"  # the plugin's version; tests/test_compare.py keeps the two equal
+VERSION = "0.3.19"  # the plugin's version; tests/test_compare.py keeps the two equal
 ISOLATED = ["-I"] if sys.flags.isolated else []  # a guard stays one after a new start: no variable of a session names code to load
 ROOT = Path(__file__).resolve().parents[1]  # holds this version alone: an update makes another folder
 INSTALLED = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar") / "bin" / "pulsar"  # as in pulsar_core/common.py, which is not here yet
@@ -211,7 +211,8 @@ def main():
     q.add_argument("--plan", metavar="FILE", help=f"an experiment, before its numbers are known. Headings: {', '.join(notebook.PARTS)}")
     q.add_argument("--try", dest="tried", metavar="FILE", help="what you did, the numbers, the commit, and what it means")
     q.add_argument("--answer", choices=("yes", "no", "unknown"), help="with --text: closes the question")
-    p.add_argument("--failed", action="store_true", help="this try did not work"); p.add_argument("--text", default="", metavar="FILE"); p.set_defaults(fn=notebook.cmd_notebook)
+    p.add_argument("--failed", action="store_true", help="this try did not work")
+    p.add_argument("--worked", action="store_true", help="this try did what the plan wants"); p.add_argument("--text", default="", metavar="FILE"); p.set_defaults(fn=notebook.cmd_notebook)
     p = sub.add_parser("challenge", help="write what speaks against a result, once for each question (for a challenge session)")
     p.add_argument("number", type=int); p.add_argument("--text", required=True, metavar="FILE", help="each point with a number or a run"); p.set_defaults(fn=asking.cmd_challenge)
     p = sub.add_parser("runs", help="the runs of the CI, and what failed in one (for an agent session)")

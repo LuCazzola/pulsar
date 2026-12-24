@@ -23,7 +23,8 @@ import away  # noqa: F401  (first: it moves the tests away from this computer)
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
-from pulsar_core import common, connectors, consent, repositories  # noqa: E402
+from pulsar_core import common, connectors, consent, crossing, repositories, sync  # noqa: E402
+from pulsar_core.bridge import trouble  # noqa: E402
 
 RUNNER = ROOT / "bin/pulsar"
 APP = "pulsar-acme-demo[bot]"
@@ -212,6 +213,13 @@ class Installed(Fake):
         base = repositories.base_clone("demo", "https://github.com/acme/demo.git")
         head = consent.head_of(base)
         consent.keep("demo", head, consent.binding(base, head))
+
+    def texts(self):
+        """The person's yes to each text of an older repository (tests/test_teams.py asks it for real)."""
+        for name in crossing.left("demo")["waits"]:
+            crossing.take("demo", name)
+        trouble.note("demo", crossing.WAITS)
+        self.assertEqual(sync.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
 
     def config(self, text, branch=""):
         if branch:

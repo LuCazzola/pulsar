@@ -63,8 +63,9 @@ class Notebook(Question):
         self.no("the plan lacks No when", "notebook", "5", "--plan", self.file(PLAN.partition("## No when")[0]))
         self.no("write the experiment into the notebook first", "notebook", "5", "--try", self.file("0.9 at abcdef1"))
         self.book("plan")
-        self.no("names its commit", "notebook", "5", "--try", self.file("It gave 0.9."))
+        self.no("names its commit", "notebook", "5", "--try", self.file("It gave 0.9."), "--worked")
         self.assertIn("2 more can fail", self.done("notebook", "5", "--try", self.file("0.4 at abcdef1"), "--failed"))
+        self.no("say how the try went", "notebook", "5", "--try", self.file("0.4 at abcdef1"))
         self.done("notebook", "5", "--plan", self.file(PLAN))
         sent = self.calls(f"POST {R}/issues/5/comments")
         self.assertIn("### Try: failed", sent[0])
@@ -73,10 +74,20 @@ class Notebook(Question):
     def test_a_yes_had_its_look_and_a_question_closes_with_its_answer(self):
         self.book("plan", "try")
         self.no("nobody tried to break this result", "notebook", "5", "--answer", "yes", "--text", self.file("Yes."))
-        self.refuses("a question closes with its answer", "gh issue close 5")
         self.book("plan", "try", "points")
         self.done("notebook", "5", "--answer", "yes", "--text", self.file("Yes."))
         self.assertIn("closed", self.calls(f"PATCH {R}/issues/5")[0])
+
+    def test_the_notebook_is_written_with_its_commands_alone(self):
+        self.book("plan", "try")
+        (self.work / "in.json").write_text('{"labels": ["in-review"]}')
+        issue5 = "repos/acme/demo/issues/5"
+        for raw in ("gh issue close 5", "gh issue reopen 5", "gh issue comment 5 --body x", f"gh api {issue5}/comments -f body=x", f"gh api -X PATCH {issue5} -f state=closed",
+                    f"gh api -X PATCH {issue5} --input in.json", f"gh api {issue5}/labels --input in.json", f"gh api {issue5}/labels -F labels[]=@in.json"):
+            with self.subTest(raw):
+                self.refuses("the notebook of a question has commands", raw)
+        self.no("heading of an entry", "record", "5", "--text", self.file("### Points against the result\n\n- 0.9"))
+        self.assertEqual(self.ask("gh api repos/acme/demo/issues -f title=x -f body=x"), "", "a new issue is no entry")
 
     def test_a_result_goes_to_its_look_once_and_with_a_try(self):
         for move in ("gh issue edit 5 --add-label in-review", "gh api -X PATCH repos/acme/demo/issues/5 -f labels[]=in-review", "python3 .skills/azimuth/tools/set_state.py 5 in-review"):
@@ -110,6 +121,8 @@ class Challenge(Question):
         self.done("challenge", "5", "--text", self.file("- With seed 2 it gives 0.61"))
         self.assertIn("### Points against the result", self.calls(f"POST {R}/issues/5/comments")[0])
         self.assertIn("changes-requested", self.calls(f"PATCH {R}/issues/5")[0])
+        self.book("plan", "try", state="in-review")
+        self.assertIn("nobody typed this decision", self.raw(typed=False, do="challenge", number=5, body="- With seed 2 it gives 0.61")[1], "a program of the result can ask too")
         self.book("plan", "try", "points", state="in-review")
         self.no("has its points already", "challenge", "5", "--text", self.file("- 0.61"))
         self.book("plan", "try")

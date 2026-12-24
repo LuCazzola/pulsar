@@ -1724,6 +1724,7 @@ class Status(Installed):
         self.agents()
         self.config(self.CONFIG + "[sandbox]\nverified = true\n")
         sync.sync_repo("demo", "https://github.com/acme/demo.git")
+        self.texts()
 
     def test_a_setting_that_waits_in_a_pull_request_is_shown_as_not_in_use(self):
         git(self.checkout, "switch", "-q", "-c", "faster")

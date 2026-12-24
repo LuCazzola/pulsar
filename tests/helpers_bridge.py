@@ -87,6 +87,7 @@ class Bridge(Installed):
         (home / "setup").mkdir(parents=True, exist_ok=True)
         (home / "setup/demo.json").write_text('{"ready": "2026-12-22"}')
         self.assertEqual(sync.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
+        self.texts()
         trouble.note("demo", crossing.KEY)  # the words about the way over: tests/test_crossing.py
         self.world()
         subprocess.run(["git", "init", "-q", "--bare", str(self.fake / "state.git")], check=True)

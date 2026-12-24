@@ -7,9 +7,10 @@ only adds words for an agent, `.skills/pulsar/notes/<agent>.md`: text, and no se
 import tomllib
 from pathlib import Path
 
-from . import common, consent, lines, names, repositories
+from . import common, consent, lines, local_settings, names, repositories
 
 ENDS = {"agents": ".md", "constellations": ".toml", "methods": ".md"}
+DEFAULTS = {"can": "code", "max_minutes": "120", "max_tasks": "1"}  # of an agent whose file does not say it
 NOTES = f"{consent.OWN}notes/"
 NOTES_MOST = 20_000  # signs of a project's words for one agent
 
@@ -23,15 +24,10 @@ def guard_file():
     return program() / "hooks/guard.py"
 
 
-def own_folder(repo):
-    """What the person has for this project alone."""
-    return common.SECRETS / repo
-
-
 def files_of(repo, kind):
     """Name -> file of each agent, constellation or method. A name counts as pulsar writes it."""
     found = {}
-    for folder in (program(), common.SECRETS, own_folder(repo)):
+    for folder in (program(), common.SECRETS, local_settings.own_folder(repo)):
         here = {}
         for path in sorted((folder / kind).glob(f"*{ENDS[kind]}")):
             if (other := here.setdefault(common.slug(path.stem), path)) != path:
@@ -44,7 +40,7 @@ def files_of(repo, kind):
 
 def text_file(repo, name):
     """PROTOCOL.md, RECORD.md or WRITING.md. A person who changed one keeps it for that project."""
-    mine = own_folder(repo) / name
+    mine = local_settings.own_folder(repo) / name
     return mine if mine.is_file() else program() / name
 
 
@@ -64,15 +60,18 @@ def constellations(repo):
     return out
 
 
-def constellation_problem(spec, known):
-    """What is wrong with the table of a constellation, or "". `known`: the names of the agents there are."""
-    if wrong := lines.problem(spec):
+def constellation_problem(spec, known, methods, taken=()):
+    """What is wrong with the table of a constellation, or "". `known`: the names of the agents there are. `taken`: labels
+    of the repository that are no mark."""
+    if wrong := lines.problem(spec, taken):
         return wrong
     members, known = lines.everyone(*lines.of(spec)), {common.slug(name) for name in known}
     if not members or not all(isinstance(m, str) for m in members):
         return "`agents` is empty"
     if unknown := [m.split(":")[0] for m in members if common.slug(m.split(":")[0]) not in known]:
         return f"there is no agent '{unknown[0]}'"
+    if unknown := [m for m in members if ":" in m and m.split(":")[1] not in methods]:
+        return f"there is no method '{unknown[0].split(':')[1]}' for `{unknown[0]}`, only {', '.join(sorted(methods)) or 'none'}"
     # A loop: agents of this constellation that run again, round after round, while one of them
     # still finds work. It is what lets a builder answer its reviewer in the same pass.
     loop, plain = spec.get("loop", []), [m.split(":")[0] for m in members]
@@ -87,7 +86,7 @@ def notes_for(repo, agent, base, commit):
     """What this project adds for one agent: the repository's words at the accepted commit. Until the repository
     has them, those that this computer took over from its old agent file (`crossing.py`)."""
     text = consent.show(base, commit, f"{NOTES}{common.slug(agent)}.md")
-    mine = own_folder(repo) / "notes" / f"{common.slug(agent)}.md"
+    mine = local_settings.own_folder(repo) / "notes" / f"{common.slug(agent)}.md"
     if text is None and mine.is_file():
         text = mine.read_text()
     return (text or "").strip()[:NOTES_MOST]

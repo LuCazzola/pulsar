@@ -388,6 +388,7 @@ class Desk:
 
     def challenge(self, given, name, base, hands):
         """What an agent found against a result, once for each question, and the way back to the one who answers it."""
+        self.decided("challenge", given)
         number, text = given["number"], str(given["body"]).strip()
         if type(number) is not int or not text:
             raise remote.No("name the issue by its number, and say what you did to break its result")
@@ -403,7 +404,7 @@ class Desk:
         if notebook.was_challenged(notebook.entries(hands.every(f"/issues/{number}/comments"), policy)):
             raise remote.No(f"#{number} has its points already, and they are written once for each question")
         self.locks.take(f"issue-{number}", hands)
-        hands.api(f"/issues/{number}/comments", "POST", {"body": records.record_text(note, "", "", "", f"### {notebook.KINDS[2]}\n\n{text}", dt.datetime.now())})
+        hands.api(f"/issues/{number}/comments", "POST", {"body": records.record_text(note, "", "", "", f"### {records.KINDS[2]}\n\n{text}", dt.datetime.now())})
         states.move_issue(hands, note.get("labels", {}), number, "changes-requested")
         return f"your points are on #{number}, and its author answers them"
 

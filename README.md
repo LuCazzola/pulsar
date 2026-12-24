@@ -201,6 +201,7 @@ before the first night, or a smaller model.
 
 Update the plugin (`claude plugin update pulsar@lucazzola`), then run `/pulsar:init` in the repo. It shows
 what changed, and replaces only what you accept. Your team goes on as it was. After an update from before 0.3.19,
+`pulsar accept` asks you about each text that your project had changed, and
 `pulsar setup clean` opens a pull request that takes pulsar's old files out of the repo. Then run `pulsar install` on each other computer: one
 with an older runner stops at its next start, and says so.
 
@@ -227,7 +228,7 @@ For one repository of several, delete only the files and timers with its name, a
 
 ## Status
 
-Version 0.3.18. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
+Version 0.3.19. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
 of what came since 0.2 has passed its tests only, against a stand-in for GitHub. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes, [docs/design.md](docs/design.md) holds the reasons, and
 [CLAUDE.md](CLAUDE.md) says how to develop pulsar.

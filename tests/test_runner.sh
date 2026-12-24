@@ -72,6 +72,8 @@ ok "sync creates the builder"       'echo "$out" | grep -q "create .*demo-builde
 ok "sync creates the constellation" 'echo "$out" | grep -q "create .*demo-nightly-dev "'
 ok "without the agents' app no session starts, and the refusal names the command" 'echo "$out" | grep -q "warning: the agents have no GitHub App on this computer.*pulsar app" && $R run demo-builder 2>&1 | grep -q "demo-builder: preflight-failed" && [ ! -e "$TMP/args" ] && $R logs demo-builder | grep -q "not on this computer, and no agent runs without it: run .pulsar app"'
 has_app demo
+ok "an agent whose text nobody accepted does not start" '$R run demo-reporter 2>&1 | grep -q "preflight-failed" && [ ! -e "$TMP/args" ] && $R logs demo-reporter | grep -q "nobody here said yes to it"'
+echo y | env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT script -qec "$R accept" /dev/null > /dev/null 2>&1; ls -d "$PULSAR_HOME"/runs/demo-reporter/* | xargs rm -r
 ok "an agent has no timer of its own" '[ ! -e "$PULSAR_UNIT_DIR/pulsar-demo-builder.timer" ]'
 ok "timer has schedule and zone"    'grep -q "OnCalendar=\*-\*-\* 01:00:00 Europe/Rome" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'
 ok "timer catches up missed runs"   'grep -q "Persistent=true" "$PULSAR_UNIT_DIR/pulsar-demo-nightly-dev.timer"'

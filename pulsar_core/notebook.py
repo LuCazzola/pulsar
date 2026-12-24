@@ -11,9 +11,7 @@ from pathlib import Path
 from . import asking, common, records, repositories, trust
 
 PARTS = ("Question", "Known", "Experiment", "Compared with", "Yes when", "No when")  # of a plan
-KINDS = ("Experiment", "Try", "Points against the result", "Answer")
 MAX_TRIES = 3  # failed ones, before a person is asked. `max_tries` of an agent sets another number
-ENTRY = re.compile(rf"^### ({'|'.join(KINDS)})\b(.*)$", re.M)
 HOW = ("write the experiment into the notebook first: `pulsar notebook <n> --plan <file>`. The file has the headings "
        f"{', '.join(PARTS)}. A rule that changes after the numbers are known is a new experiment")
 
@@ -23,7 +21,7 @@ def entries(comments, policy):
     somebody who may answer here: the tries before it do not count any more."""
     out = []
     for one in comments:
-        found = ENTRY.search(one.get("body") or "")
+        found = records.ENTRY.search(one.get("body") or "")
         if trust.standing(one.get("user"), policy) == "agents":
             out += [(found[1], found[2].strip(" :"))] if found else []
         elif trust.may(one.get("user"), policy, "answer") and not trust.is_record(one, policy):
@@ -45,7 +43,7 @@ def why_no_work(book, most):
 
 
 def was_challenged(book):
-    return any(kind == KINDS[2] for kind, _ in book)
+    return any(kind == records.KINDS[2] for kind, _ in book)
 
 
 def points_faults(text):
@@ -80,11 +78,13 @@ def cmd_notebook(args):
                 common.die(f"the plan lacks {', '.join(missing)}: {HOW}")
             if failed(book) >= most:
                 common.die(why_no_work(book, most))
-            post(args.number, note, f"Experiment {1 + sum(kind == KINDS[0] for kind, _ in book)}", text)
+            post(args.number, note, f"Experiment {1 + sum(kind == records.KINDS[0] for kind, _ in book)}", text)
             print("the experiment is in the notebook: now the first helper can start")
         elif args.tried:
-            if not any(kind == KINDS[0] for kind, _ in book):
+            if not any(kind == records.KINDS[0] for kind, _ in book):
                 common.die(HOW)
+            if args.failed == args.worked:
+                common.die("say how the try went: `--failed` or `--worked`. The failed ones count")
             if not re.search(r"\b[0-9a-f]{7,40}\b", text):
                 common.die("a try names its commit, so that somebody can repeat it. It says what you did, the numbers, the commit, and what it means")
             post(args.number, note, "Try: failed" if args.failed else "Try", text)

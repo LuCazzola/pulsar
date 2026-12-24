@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pulsar_core import common, connectors, github_app, installing, terminal
+from pulsar_core import common, connectors, crossing, github_app, installing, terminal
 from pulsar_core.bridge import page
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -157,7 +157,7 @@ def main(argv):
         return finish(walk(s, change=False))
     if args.step == "clean":
         address = cleanup.pull_request(s)
-        print(f"read this pull request, and merge it when everybody here has pulsar {common.VERSION} or later: {address}" if address else "nothing is left of an older pulsar")
+        print(f"read this pull request, and merge it when everybody here has pulsar {crossing.SINCE} or later: {address}" if address else "nothing is left of an older pulsar")
         return 0
     s.folder.mkdir(parents=True, exist_ok=True)
     with open(s.folder / f"{s.repo}.lock", "w") as lock:

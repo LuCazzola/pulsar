@@ -16,7 +16,7 @@ from helpers import Installed, git
 from helpers_bridge import Sessions
 from helpers_desk import URL
 from pulsar_core import (  # noqa: E402
-    common, consent, crossing, local_settings, places, repositories, routines, sync, team, teamfile, terminal,
+    accept, common, consent, crossing, local_settings, places, repositories, routines, sync, team, teamfile, terminal,
 )
 
 OWN = ".skills/pulsar/"
@@ -64,9 +64,32 @@ class Old(Installed):
     def runs(self, *keys):
         return {r["id"].removeprefix("demo-"): tuple(r.get(k) for k in keys) for r in routines.all_routines("demo")}
 
+    def accepts(self, *no):
+        """`pulsar accept`, with a yes to each question that has none of these words. Returns what it showed and asked."""
+        said, asked = io.StringIO(), []
+        with mock.patch.object(terminal, "at_terminal", lambda: True), contextlib.redirect_stdout(said), \
+                mock.patch.object(terminal, "says_yes", lambda question: asked.append(question) or not any(word in question for word in no)):
+            accept.cmd_accept(argparse.Namespace(repo="demo"))
+        return said.getvalue(), asked
+
+    def test_a_text_that_nobody_accepted_waits_for_a_yes(self):
+        """The old yes was for the settings. A text that somebody merged later or before is no order until the person read it."""
+        self.assertIn("builder.md", self.sync())
+        self.assertEqual([p.name for p in self.own.rglob("*.md")], [])
+        self.assertNotIn("my own way", team.agents("demo")["builder"][1])
+        why = lambda agent, method="": crossing.held({"id": agent, "agent": agent, "method": method, "repo": "demo"})  # noqa: E731
+        self.assertIn("nobody here said yes", why("reporter"), "it has no text of pulsar")
+        self.assertIn("nobody here said yes", why("builder", "bear"))
+        self.assertEqual(why("builder", "lion"), "")
+        said, asked = self.accepts("PROTOCOL")
+        self.assertEqual(len(asked), 6)
+        self.assertIn("  | Our own protocol.", said)
+        self.assertEqual((why("reporter"), (self.own / "PROTOCOL.md").exists(), [*crossing.left("demo")["waits"]]), ("", False, ["PROTOCOL.md"]))
+
     def test_the_same_team_goes_on(self):
         first = self.sync()
         self.assertIn("Your team for demo is in ", first)
+        self.accepts()
         self.assertEqual({k: v for k, v in self.runs("schedule", "agents").items() if v[1]}, {"night": ("*-*-* 01:00:00", ["planner", "builder"]), "morning": ("*-*-* 07:00:00", ["reporter"])},
                          "those that the program brings wait until the person wants them")
         agents = self.runs("model", "max_minutes", "can")
@@ -78,6 +101,13 @@ class Old(Installed):
         self.assertEqual({p.name for p in (self.own / "methods").iterdir()}, {"bear.md"})
         self.assertEqual(team.text_file("demo", "PROTOCOL.md").read_text(), "Our own protocol.\n")
         self.assertNotIn("Your team for demo", self.sync(), "told once")
+
+    def test_a_wrong_limit_of_an_old_agent_stops_nothing(self):
+        self.merge({"agents/planner.md": OLD["agents/planner.md"].replace("max_minutes: 45", "max_minutes: soon")})
+        kept = json.loads(consent.kept_file("demo").read_text())
+        consent.kept_file("demo").write_text(json.dumps(dict(kept, commit=git(self.checkout, "rev-parse", "HEAD").stdout.strip())))
+        self.sync()
+        self.assertEqual(self.runs("model", "max_tasks")["planner"], ("fable", 8))
 
     def test_it_takes_what_was_accepted_and_nothing_later(self):
         accepted = consent.kept_file("demo").read_text()
@@ -107,6 +137,30 @@ class Old(Installed):
         consent.kept_file("demo").unlink()
         (Path(self.env["PULSAR_HOME"]) / "setup/demo.json").unlink()
         self.assertIsNone(crossing.accepted_commit("demo", self.base))
+
+
+class Names(Installed):
+    def test_a_repository_with_the_name_of_a_shared_folder(self):
+        """Its folder would be the agents of all projects."""
+        self.assertFalse((common.SECRETS / "agents").is_relative_to(local_settings.own_folder("agents")))
+
+    def test_a_new_time_zone_needs_a_yes_and_an_old_one_no_question(self):
+        zone = '[schedule]\ntimezone = "{}"\n'
+        self.config(self.CONFIG + zone.format("Europe/Rome"))
+        self.accept()
+        self.assertNotIn(consent.ZONE, json.loads(consent.kept_file("demo").read_text())["settings"], "a runner of before 0.3.19 would stop on it")
+        self.assertEqual(consent.check("demo", self.base), "")
+        kept = consent.kept_file("demo").read_text()
+        self.config(self.CONFIG + zone.format("Asia/Tokyo"))
+        consent.kept_file("demo").write_text(kept)
+        self.assertIn('schedule.timezone: "Europe/Rome" -> "Asia/Tokyo"', consent.check("demo", self.base))
+        before = json.loads(kept)
+        del before["timezone"]  # as an older version wrote it
+        consent.kept_file("demo").write_text(json.dumps(before))
+        self.assertIn('schedule.timezone: "Europe/Rome" -> "Asia/Tokyo"', consent.check("demo", self.base))
+        self.config(self.CONFIG + zone.format("Europe/Rome") + "# more\n")
+        consent.kept_file("demo").write_text(json.dumps(before))
+        self.assertEqual(consent.check("demo", self.base), "")
 
 
 class Notes(Sessions):
@@ -196,8 +250,8 @@ class Shared(Installed):
 
     def good(self):
         text = "You test.\n\nTake one module.\x1b[8A"
-        return {"pulsar_team": 1, "agents": {"tester": {"can": "code", "model": "opus", "effort": "high", "max_minutes": "60", "max_tasks": "2", "method": "bear", "text": text}},
-                "methods": {"bear": "Slowly.\n"}, "constellations": {"tests": {"agents": ["tester", "reviewer"], "loop": ["tester", "reviewer"], "usual_schedule": "*-*-* 04:00:00"}}}
+        return {"pulsar_team": 1, "agents": {"tester": {"can": "code", "model": "opus", "effort": "high", "max_minutes": "60", "max_tasks": "2", "method": "bear", "max_tries": "4", "harness": "claude-code", "text": text}},
+                "methods": {"bear": "Slowly.\n"}, "constellations": {"tests": {"agents": ["tester", "reviewer"], "loop": ["tester", "reviewer"], "max_rounds": 5, "runs": 9, "usual_schedule": "*-*-* 04:00:00"}}}
 
     def take(self, given, says=True, there=True):
         self.file.write_text(given if isinstance(given, str) else json.dumps(given))
@@ -211,6 +265,10 @@ class Shared(Installed):
 
     def test_a_team_goes_from_one_person_to_another(self):
         said = self.take(self.good())
+        for part in (self.good()["agents"]["tester"], self.good()["constellations"]["tests"]):
+            for key, value in part.items():
+                if key != "text":
+                    self.assertIn(f"  {key}: {', '.join(value) if isinstance(value, list) else value}\n", said, "every setting is shown")
         self.assertIn("Agent tester: it writes code on branches of its own, and merges nothing.", said)
         self.assertIn("| Take one module.?[8A", said, "all of it is shown, and nothing hides")
         here = {r["id"]: r for r in routines.all_routines("demo")}
@@ -221,7 +279,9 @@ class Shared(Installed):
         saved = json.loads(self.file.read_text())
         self.assertEqual((saved["agents"].keys(), saved["agents"]["tester"]["model"], saved["methods"]), ({"tester"}, "haiku", {"bear": "Slowly.\n"}))
         self.assertEqual(saved["constellations"], {"tests": dict(self.good()["constellations"]["tests"], usual_schedule="*-*-* 05:00:00")})
-        self.assertIn("tester", self.take(saved), "what is saved can be taken")
+        self.assertIn("The taken one is switched off there", self.take(saved), "what is saved can be taken")
+        tests = routines.load_routine("demo-tests")
+        self.assertEqual((tests["schedule"], tests["enabled"]), ("*-*-* 05:00:00", False), "a time that is here starts nothing that came from somebody else")
 
     def test_only_a_person_at_a_terminal_takes_one(self):
         for more, word in (({"there": False}, "in a terminal"), ({"says": False}, "nothing changed")):
