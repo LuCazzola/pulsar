@@ -1,33 +1,14 @@
 // Each screen, as a function of the state. `act` holds what the person can do.
-import {h, safe} from './dom.js';
+import {h} from './dom.js';
 import {chart} from './chart.js';
+import * as jobs from './jobs.js';
+import {acts, back, bar, dim, empty, field, head, link, live, number, on, out, press, select, talked, written} from './parts.js';
 import {there} from './vault.js';
 import {endless, icon, map, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
 import {ago, ahead, arranged, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, same, schedule, second, short, SOON, timer, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
-const out = {target: '_blank', rel: 'noopener noreferrer'};
-const link = (url, text, more) => safe(url) && h('a', {href: url, ...out, ...more}, text);
-const number = x => link(x.url, `#${x.number}`) || `#${x.number}`;
-const head = text => h('h2', {tabindex: -1}, text);
-const dim = (...kids) => h('p', {class: 'dim'}, kids);
-const live = text => h('span', {class: 'live'}, text);
-const acts = (...kids) => h('div', {class: 'act'}, kids);
-const press = (text, onclick, cls, more) => h('button', {type: 'button', class: cls, onclick, ...more}, text);
-
-function select(list, now, change, more) {
-  if (now && !list.some(x => x[0] === now)) list = [...list, [now, now]];
-  return h('select', {value: now, onchange: e => change(e.target.value), ...more}, list.map(([id, name]) => h('option', {key: id, value: id}, name)));
-}
-// A screen or a part of it with nothing to show, and why.
-const empty = (title, why) => h('div', {class: 'one', key: 'none'}, head(title), why && dim(why));
-
-// What a person writes stays under its `id` until it is sent.
-const field = (app, id, label, rows, more) => h('textarea', {id: 'answer', rows, maxlength: 4000, 'aria-label': label, placeholder: label, value: app.ui.text[id] ?? '',
-  oninput: e => { app.ui.text[id] = e.target.value; app.act.redo(); }, ...more});
-const written = (text, send) => { if (text?.trim()) send(text.trim()); else document.getElementById('answer')?.focus(); };
-
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
 const stop = c => c.asked ? c.asked === 'pause' : c.paused, stops = view => view.computers.every(stop);
 
@@ -134,7 +115,7 @@ function card(app, a, id, send, more) {
     more);
 }
 
-export const now = (app, view, act) => [question(app, view, act), onTheWay(app, view, act)];
+export const now = (app, view, act) => [question(app, view, act), onTheWay(app, view, act), jobs.glance(view)];
 function question(app, view, act) {
   const list = needs(view), {ui} = app;
   if (!list.length) return wrong(app, view) ? empty('No question waits for you.') : empty('You are done.', view.paused ? 'The agents wait for you to resume.' : 'The agents go on alone.');
@@ -266,9 +247,6 @@ function panel(agents, act, c, a, kit) {
     h('small', null, 'For this constellation only, from the next session.'));
 }
 
-// Which computer, when there are several.
-const on = (view, x) => view.computers.length > 1 && x.computer ? ` on ${x.computer}` : '';
-
 // --- Report: what each constellation did in the last day.
 const ENDS = {merged: 'Merged', 'in-review': 'In review', waits: 'Waits for you', 'in-progress': 'In progress', stopped: 'Stopped'};
 export function report(app, view, act) {
@@ -288,22 +266,18 @@ function result(app, act, i) {
     h('summary', null, h('b', null, i.title), h('small', {class: i.state === 'waits' && 'live'}, [word(ENDS, i.state) ?? cap(i.state), word(SHOWS, i.media?.kind) && `with a ${SHOWS[i.media.kind]}`, i.say.at(-1)?.who === 'agent' && 'your question has an answer'].filter(Boolean).join(', '))),
     h('article', null, h('p', null, i.text, i.number > 0 && [' ', number(i)]),
     media(i.media),
-    i.say.length > 0 && h('div', {class: 'say'}, i.say.map(s => h('p', {class: s.who === 'person' ? 'me' : 'it'}, s.text)), i.say.at(-1).who === 'person' && h('small', null, 'The agent answers at its next session.')),
+    talked(i.say, 'The agent answers at its next session.'),
     open ? [field(app, id, 'Your question', 2, open.at != null && {placeholder: `What about this moment, at ${second(open.at)}?`}),
       acts(press('Send', () => written(ui.text[id], v => act.about(i, v, id)), 'go'), press('Cancel', () => { ui.about = null; act.redo(); }))]
       : h('div', null, press('Ask about it', e => act.wonder(i, e.target), 'txt', {'aria-label': `Ask about it: ${i.title}`}))));
 }
 
 // --- Work: the milestones first, the rest folded under them.
-const bar = m => h('span', {class: 'bar'}, h('i', {'width%': m.total ? Math.min(100, m.done / m.total * 100) : 0}));
 const far = m => !m.total ? 'Not started' : m.done === m.total ? `All ${m.total} tasks done` : `${m.done} of ${m.total} tasks done`;
-// Before the title of each screen that lies inside another one. `to` is an address, or what the tap does.
-const back = (to, text) => { const more = {class: 'to', key: 'to', 'aria-label': `Back to ${text}`}, arrow = h('svg', {viewBox: '0 0 12 20', 'aria-hidden': 'true'}, h('path', {d: 'M10 2L2 10l8 8'}));
-  return typeof to === 'string' ? h('a', {href: `#${to}`, ...more}, arrow) : h('button', {type: 'button', onclick: to, ...more}, arrow); };
-
 export function work(app, view, act) {
   const [what, id] = app.route.rest, m = view.milestones.find(x => String(x.number) === what);
   if (what === 'talk') { const t = view.talks.find(x => x.id === id); if (t) return talk(app, act, t); }
+  if (what === 'jobs' && jobs.some(view)) return jobs.jobs(app, view, act);
   if (what === 'new' || (m && id === 'change')) return wish(app, act, m);
   if (m) return milestone(view, act, m);
   const {order, sure} = app.ui, many = view.milestones.length > 1, now = ranks(view.milestones), groups = order ? arranged(view.milestones, order) : now;
@@ -318,17 +292,18 @@ export function work(app, view, act) {
       h(order ? 'div' : 'button', {type: !order && 'button', class: 'open', onclick: order ? null : () => act.go(`work/${x.number}`)}, h('b', null, x.short), !order && x.plain && h('span', null, x.plain), h('small', null, far(x), date(x.due) && `, due ${date(x.due)}`)),
       order && h('div', {class: 'move'}, [[-1, 'higher', 'M4 10l5-5 5 5'], [1, 'lower', 'M4 6l5 5 5-5']].map(([by, word, d]) =>
         h('button', {type: 'button', 'aria-label': `${x.short}: ${word}`, disabled: group.length < 2 && !all[n + by], onclick: () => act.move(moved(groups, x, by))}, h('svg', {viewBox: '0 0 18 16', 'aria-hidden': 'true'}, h('path', {d}))))),
-      bar(x)))),
+      bar(x.done, x.total)))),
     order && h('div', {class: 'save', key: 'save'}, sure ? [h('b', null, 'Use this order from now on?'), acts(press('Yes, use it', () => act.rank(numbers), 'hot'), press('Not yet', () => act.sure(false)))]
       : acts(press('Save the order', () => act.sure(true), 'go', {disabled: same}), press('Cancel', act.stay))),
     !view.milestones.length && h('p', {class: 'dim', key: 'no'}, 'No milestones yet. Make one with the planner.'),
+    !order && jobs.entry(view, act),
     lists(app, view)];
 }
 
 function milestone(view, act, m) {
   const open = view.talks.find(t => t.about === String(m.number) && t.status !== 'done');
   return h('div', {class: 'mile', key: `m${m.number}`}, h('div', {class: 'hd'}, back('work', 'Milestones'), head(m.short)), h('p', null, m.plain),
-    h('div', {class: 'far'}, bar(m), h('small', null, far(m))),
+    h('div', {class: 'far'}, bar(m.done, m.total), h('small', null, far(m))),
     m.done_when.length > 0 && [h('h3', null, 'Done when'), h('ul', null, m.done_when.map(x => h('li', null, x)))],
     h('label', {class: 'due'}, 'Due', h('input', {type: 'date', value: m.due, onchange: e => { if (goodDate(e.target.value)) act.due(m, e.target.value); }})),
     acts(press(open ? 'Go on with the planner' : 'Change with the planner', () => act.go(open ? `work/talk/${open.id}` : `work/${m.number}/change`)), link(m.url, 'Open on GitHub', {class: 'btn'}), press('Close it', () => act.close(m), 'halt')),
@@ -343,7 +318,7 @@ const fold = (name, items, none) => h('details', {key: name}, h('summary', null,
 const DID = {pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
-  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result'};
+  'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job'};
 const mine = (app, r) => app.sent.some(x => x.id === r.id && same(r, x.sum));
 const last = (app, view) => view.results.filter(r => r.when).sort((a, b) => a.when < b.when ? 1 : -1).slice(0, 30).map(r => line(Object.hasOwn(DID, r.what) ? DID[r.what] : 'A request that was not read',
   [moment(r.when) + on(view, r), !r.ok && 'Refused', r.text].filter(Boolean).join('. '), mine(app, r) ? 'This device' : `Not this device${r.by && r.by !== app.client.me ? `: ${r.by}` : ''}`, mine(app, r) ? 'tag' : 'tag w'));
@@ -395,7 +370,7 @@ const bad = app => app.said && h('p', {class: 'bad', role: 'alert'}, app.said);
 // The names in `autocomplete` let the device's password manager make, keep and fill the password.
 const secret = (name, label, kind) => h('input', {name, type: 'password', maxlength: 200, autocomplete: kind, spellcheck: 'false', autocapitalize: 'off', 'aria-label': label, placeholder: label});
 const form = (send, ...kids) => h('form', {onsubmit: e => { e.preventDefault(); send(e.target.elements); }}, kids);
-const forgets = (app, act) => press(app.sure ? 'Tap again to forget the sign-in' : 'Forget this device', act.leave, 'txt');
+const forgets = (app, act) => press(app.sure ? 'Tap again to forget' : 'Forget this device', act.leave, 'txt');
 
 const reasons = () => h('details', {key: 'safe'}, h('summary', null, 'Safety and privacy'), h('ul', null, [
   'This page is empty. Your project is in your own private repository on GitHub, and a stranger who opens this page sees nothing.',
@@ -467,8 +442,14 @@ export const wait = (app, act) => {
     : [h('p', null, HELP[kind] ?? 'The page tries again on its own.'), kind !== 'framed' && acts(press('Try again', act.retry, 'go'))]);
 };
 
-export const foot = (app, act) => app.demo ? h('p', {class: 'dim foot', key: 'foot'}, 'An example with an invented project. ', h('a', {href: '?'}, 'Leave it'))
-  : app.client && h('p', {class: 'dim foot', key: 'foot'}, `Signed in as ${app.client.me}. `, app.key ? [press('Lock', act.lock, 'txt'), '. ', forgets(app, act)] : press('Sign out', act.leave, 'txt'), '. ', h('a', {href: TOKENS, ...out}, 'Your tokens'), '. ', link(`https://github.com/${SOURCE}`, 'Pulsar on GitHub'));
+// The end of each screen: whose sign-in this is and how to end it, then the ways out of the page.
+export function foot(app, act) {
+  if (!app.demo && !app.client) return null;
+  return h('footer', {class: 'foot', key: 'foot'}, h('div', {class: 'in'},
+    h('div', null, h('p', null, app.demo ? 'An example with an invented project' : ['Signed in as ', h('b', null, app.client.me)]),
+      h('div', null, app.demo ? h('a', {href: '?'}, 'Leave it') : app.key ? [press('Lock', act.lock, 'txt'), forgets(app, act)] : press('Sign out', act.leave, 'txt'))),
+    h('div', null, !app.demo && h('a', {href: TOKENS, ...out}, 'Your tokens'), link(`https://github.com/${SOURCE}`, 'Pulsar on GitHub'))));
+}
 
 // --- The one line at the bottom: what was just done, while it can be taken back. After that, the page itself shows it.
 export function toast(app, act) {

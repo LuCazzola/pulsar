@@ -16,7 +16,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
   looked: 0, trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
-const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null});
+const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
 const app = {
   ...nobody(), phase: 'load', said: '', demo: params.has('demo'), width: 320, route: {tab: 'now', rest: []}, ui: {...closed(), text: {}},
   // Pages of one origin share the browser's storage. These addresses often hold other pages too, so nothing is kept there.
@@ -50,8 +50,8 @@ function paint() {
   show(root, !view && space(), view ? views.sky(app, view, act) : views.welcome(app), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
     h('main', {class: 'in'}, view && views.stopped(view), view && views.ending(app), view && views.notes(app, act), views.newcomers(app, act),
-      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act),
-      views.foot(app, act)));
+      view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act)),
+    views.foot(app, act));
   const {client, parts} = app;
   tend(root, name => parts.reduce((found, p) => found.catch(() => client.media(p.at, name)), Promise.reject(new Error('no place'))));
   if (focus) { document.querySelector(focus === 'h2' ? 'main h2' : focus)?.focus({preventScroll: focus === 'h2'}); focus = ''; }
@@ -60,7 +60,7 @@ function paint() {
 // --- Reading. Often while something is open, seldom otherwise, never while the page is hidden.
 let clock = 0, turn = 0, fails = 0;
 function next(ms) { clearTimeout(clock); if (!document.hidden && app.client) clock = setTimeout(poll, ms); }
-const open = () => app.state?.asks.some(merging) || app.waiting.some(p => p.phase === 'sending' || p.phase === 'sent') || app.state?.talks.some(t => ['thinking', 'asking', 'draft'].includes(t.status));
+const open = () => app.state?.asks.some(merging) || app.waiting.some(p => p.phase === 'sending' || p.phase === 'sent') || app.state?.jobs.some(j => j.thinking) || app.state?.talks.some(t => ['thinking', 'asking', 'draft'].includes(t.status));
 
 async function poll() {
   const mine = ++turn, {client} = app;
@@ -362,6 +362,8 @@ const act = app.act = {
     const about = app.ui.about; app.ui.about = null; delete app.ui.text[id];
     ask('ask-about', {item: item.id, text, at: about.at}, `Your question: ${cut(text, 60)}`, {at: item.at, back: () => { app.ui.about = about; app.ui.text[id] = text; }});
   },
+  stopJob(j) { app.ui.job = null; ask('job-stop', {job: j.id}, `Stop ${cut(j.name, 60)}`, {at: j.at, now: true}); draw('h2'); },
+  askJob(j, text, id) { app.ui.job = null; delete app.ui.text[id]; ask('job-ask', {job: j.id, text}, `Your question: ${cut(text, 60)}`, {at: j.at, quiet: true}); draw('h2'); },
   start(about, wish, id) {
     const talk = crypto.randomUUID();
     ask('talk-start', {talk, about, wish}, `Interview: ${wish}`, {quiet: true});

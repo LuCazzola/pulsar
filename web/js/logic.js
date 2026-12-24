@@ -44,6 +44,8 @@ export const address = (url, repo) => { const m = /^https:\/\/github\.com\/([\w.
 // The word for a key from the data, and nothing for a key that is not in the table.
 export const word = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
 
+const said = v => rows(v, s => ({who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}));
+
 // `repo`: the project that the file stands under.
 export function read(raw, repo) {
   raw = obj(raw);
@@ -81,7 +83,11 @@ export function read(raw, repo) {
     }).filter(t => t.id),
     report: rows(raw.report, p => ({constellation: str(p.constellation), line: str(p.line),
       items: rows(p.items, i => ({id: str(i.id), title: str(i.title), text: str(i.text), state: str(i.state), number: num(i.number), url: at(i.url), media: media(i.media),
-        say: rows(i.say, s => ({who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}))})).filter(i => i.id)})),
+        say: said(i.say)})).filter(i => i.id)})),
+    jobs: rows(raw.jobs, j => ({id: str(j.id), name: str(j.name, 100) || 'A job', issue: num(j.issue), place: str(j.place, 40), state: str(j.state, 20), note: str(j.note, 600), asked: str(j.asked), started: str(j.started), ended: str(j.ended),
+      hours: num(j.hours), most: num(j.most), files: num(j.files), progress: Array.isArray(j.progress) && num(j.progress[1]) > 0 ? [num(j.progress[0]), j.progress[1]] : null, stopping: j.stopping === true,
+      say: said(j.say), thinking: j.thinking === true, why: str(j.why, 400)})).filter(j => j.id),
+    places: rows(raw.places, p => ({id: str(p.name, 40), name: str(p.name, 40), about: str(p.about, 300), jobs: num(p.jobs), most: num(p.jobs_most), gpus: rows(p.gpus, g => g.taken === true), ready: p.ready === true, away: str(p.away), login: p.needs_login === true})).filter(p => p.id),
     results: rows(raw.results, r => ({id: str(r.id), ok: r.ok === true, text: str(r.text), when: str(r.when), what: str(r.do), by: str(r.by, 60), sum: str(r.sum, 64)})),
   };
 }
@@ -97,7 +103,7 @@ export function join(parts, now = Date.now()) {
   const asks = newest.filter((p, i) => !i || !isOld(p.state.written, now)).flatMap(p => p.state.asks.map(a => ({...a, at: p.at, computer: p.state.computer})))
     .filter(a => { const id = JSON.stringify([a.id, a.head, a.title, a.why, a.context, a.options.map(o => o.text)]); return !put.has(id) && put.add(id); });
   return {...top, asks, at: newest[0].at, computers: all.map(p => ({at: p.at, name: p.state.computer || 'A computer', written: p.state.written, runner: p.state.runner, paused: p.state.paused, agents: p.state.agents, crew: p.state.crew, removed: p.state.removed})),
-    paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'),
+    paused: all.every(p => p.state.paused), constellations: many('constellations'), troubles: many('troubles'), talks: many('talks'), results: many('results'), jobs: many('jobs'), places: many('places'),
     runs: many('runs').sort((a, b) => a.started < b.started ? 1 : -1),
     report: many('report').map(r => ({...r, items: r.items.filter(i => !seen.has(i.id) && seen.add(i.id)).map(i => ({...i, at: r.at}))}))};
 }
@@ -126,7 +132,7 @@ export const reply = (a, value, runner) => ({ask: a.id, value, ...(since(runner,
 
 // Two requests about the same thing have one slot: the later one takes the place of one that still waits.
 const ABOUT = {resume: 'pause', 'stop-round': 'stop', 'stop-undo': 'stop'};
-export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk].join(' ');
+export const slot = b => [word(ABOUT, b.do) ?? b.do, b.do === 'ask-about' ? b.id : '', b.constellation, b.agent, b.key, b.ask, b.number, b.talk, b.job].join(' ');
 
 const answered = (state, p) => {
   const b = p.body, t = state.talks.find(x => x.id === b.talk);
@@ -158,7 +164,7 @@ const star = id => ({id, harness: '', model: '', effort: '', method: '', methods
 export function ahead(state, waiting) {
   const s = structuredClone(state);
   for (const p of waiting) {
-    const b = p.body, c = s.constellations.find(x => x.id === b.constellation && x.at === p.at), here = s.computers.find(x => x.at === p.at), t = s.talks.find(x => x.id === b.talk);
+    const b = p.body, c = s.constellations.find(x => x.id === b.constellation && x.at === p.at), here = s.computers.find(x => x.at === p.at), t = s.talks.find(x => x.id === b.talk), j = s.jobs.find(x => x.id === b.job && x.at === p.at);
     if (p.phase === 'failed') continue;
     if ((b.do === 'pause' || b.do === 'resume') && here && !['unsent', 'silent'].includes(p.phase)) here.asked = b.do;  // `paused` stays what the computer says
     if (b.do === 'answer') s.asks = s.asks.filter(a => a.id !== b.ask);
@@ -190,6 +196,8 @@ export function ahead(state, waiting) {
     if (b.do === 'talk-start' && !t) s.talks.push({id: b.talk, at: p.at, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''});
     if (b.do === 'talk-answer' && t && t.count === b.count) t.status = 'thinking';
     if (b.do === 'ask-about') s.report.flatMap(r => r.items).filter(i => i.id === b.item).forEach(i => i.say.push({who: 'person', text: moments(b.at) + b.text, when: b.made}));
+    if (b.do === 'job-stop' && j) j.asked_stop = true;
+    if (b.do === 'job-ask' && j) { j.thinking = true; j.say.push({who: 'person', text: b.text, when: b.made}); }
     if (b.do === 'talk-create' && t) t.status = 'saving';
     if (b.do === 'talk-cancel') s.talks = s.talks.filter(x => x.id !== b.talk);
   }
@@ -254,6 +262,10 @@ export function ago(iso, now = Date.now()) {
   return min < 1 ? 'just now' : min < 60 ? say(min, 'minute') : min < 2880 ? say(Math.floor(min / 60), 'hour') : say(Math.floor(min / 1440), 'day');
 }
 export const isOld = (iso, now = Date.now()) => !(now - Date.parse(iso) <= OLD) || Date.parse(iso) > now + SKEW;
+
+// Hours of a job, in words: how long it runs or ran, by the clock of the page.
+export const span = hours => { const min = Math.max(1, Math.round(hours * 60)); return min < 60 ? `${min}\u00a0min` : `${hours < 10 ? Math.round(hours * 10) / 10 : Math.round(hours)}\u00a0h`; };
+export const spent = (job, now) => Math.max(0, ((job.ended ? Date.parse(job.ended) : now) - Date.parse(job.started)) / 36e5) || 0;
 
 // Where the schedule's clock is, when it is not the clock of the person who reads.
 export function place(zone, here = Intl.DateTimeFormat().resolvedOptions().timeZone) {

@@ -16,6 +16,7 @@ from helpers import BOT, OWNER, R, ROOT, SHA, comment, issue, pull
 from helpers_bridge import ASK, CONTEXT, DRAFT, EFFECTS, Interview, MERGE, asked_text, reply_block
 
 from pulsar_core.bridge import signin  # noqa: E402
+from pulsar_core.jobs import store  # noqa: E402
 
 try:
     import browser
@@ -121,6 +122,28 @@ class PageToComputer(Interview):
         page.press("Nightly timer")
         self.answered(page, "nightly is off.")
         self.assertFalse(self.state()["constellations"][0]["on"])
+
+    def test_a_question_about_a_job_and_its_stop(self):
+        job = store.new(lambda path: path.write_bytes(b""), name="train base", run=["true"], results="out", hours=4, repo="demo", state="running", note="", started=store.now(), tail="step 4")
+        self.addCleanup(store.drop, job)
+        store.save(job)
+        self.look(force=True)
+        page = self.signed()
+        page.press("See it")
+        self.says({"answer": "It is at step 4.", "stop": False})
+        page.press("Ask about train base")
+        page.type("textarea", "How far is it?")
+        page.press("Send")
+        self.answered(page, "The agent reads the log")
+        for thread in list(self.talks.RUNNING.values()):
+            thread.join()
+        self.look()
+        page.says("It is at step 4.")
+        page.press("Stop train base")
+        page.press("Yes, stop it")
+        self.answered(page, "is being stopped")
+        page.says("Is being stopped.")
+        self.assertTrue(store.stopping(job))
 
     def test_a_report_with_each_medium_and_a_question_about_a_moment(self):
         from pulsar_core.bridge import show

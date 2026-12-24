@@ -56,6 +56,15 @@ def report(*items):
     return [{"constellation": "nightly", "line": "One change merged.", "items": list(items)}]
 
 
+def job(name="Train", **more):
+    return {"id": "j0000000a", "name": name, "issue": 5, "place": "attic", "state": "running", "note": "", "gpus": 1, "progress": [4, 10], "asked": stamp(100), "started": stamp(90), "ended": "", "hours": 4, "most": 6,
+            "files": 0, "stopping": False, "say": [], "thinking": False, "why": "", **more}
+
+
+def spot(name="attic", **more):
+    return {"name": name, "kind": "ssh", "about": "One GPU.", "jobs": 0, "jobs_most": 1, "gpus": [], "away": "", "needs_login": False, "ready": True, **more}
+
+
 class GitHub:
     """The part of api.github.com that the page may use. Anything else is noted in `wrong`."""
 
@@ -138,7 +147,7 @@ class GitHub:
 
 # The requests of the contract: the keys of each, and nothing else.
 KEYS = {"pause": "", "resume": "", "answer": "ask value head", "set": "constellation agent key value", "run-once": "constellation", "restless": "constellation until prefer",
-        "stop": "constellation", "stop-round": "constellation", "stop-undo": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at"}
+        "stop": "constellation", "stop-round": "constellation", "stop-undo": "constellation", "constellation-add": "constellation does agents schedule", "constellation-agents": "constellation agents", "constellation-remove": "constellation", "constellation-back": "constellation", "rank": "order", "milestone-close": "number", "milestone-due": "number due", "talk-start": "talk about wish", "talk-answer": "talk count value", "talk-create": "talk", "talk-cancel": "talk", "ask-about": "item text at", "job-stop": "job", "job-ask": "job text"}
 
 
 @functools.cache
@@ -358,7 +367,7 @@ class Signing(Case):
         github.token, github.login = TOKEN, "me"
         page.press("Keep the old one")
         self.unlock(page)
-        page.says("Signed in as me.")
+        page.says("Signed in as me")
 
     def test_the_button_shows_the_stars_and_forks_and_works_without_them(self):
         page = self.open(github=GitHub())
@@ -530,12 +539,12 @@ class Signing(Case):
         self.nowhere(page)
         page.press("Forget this device")
         self.assertIn("pulsar.box", page.js(KEPT))
-        page.press("Tap again to forget the sign-in")
+        page.press("Tap again to forget")
         page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         page, _ = self.signed()
         page.press("Forget this device")
-        page.press("Tap again to forget the sign-in")
+        page.press("Tap again to forget")
         page.says("Scan the code to sign in")
         self.assertEqual(page.js(KEPT), "")
         self.assertNotIn("May we?", page.js("document.documentElement.outerHTML"))
@@ -1650,6 +1659,81 @@ class Ranking(Case):
         self.assertEqual((self.shown(page), github.requests), ("1A,2B,3C", []))
 
 
+class Jobs(Case):
+    def at(self, *jobs, places=(), **more):
+        page, github = self.signed(GitHub(me__app=state(jobs=list(jobs), places=list(places), **more)))
+        self.tab(page, "work/jobs")
+        return page, github
+
+    def test_nothing_new_without_a_job_and_a_place(self):
+        for more in ({}, {"jobs": [], "places": []}, {"jobs": "x", "places": [None]}):  # the first one: a computer from before
+            page, _ = self.signed(GitHub(me__app=state(**more)))
+            for tab in ("now", "work", "work/jobs"):
+                self.tab(page, tab)
+                self.assertNotRegex(page.text(), r"\b[Jj]obs?\b")
+            self.assertEqual(page.errors, [])
+
+    def test_the_way_from_the_first_screen(self):
+        page, _ = self.at(job(), job(id="j0000000b", state="queued", place="", note="attic is full"))
+        self.tab(page, "now")
+        page.says("1 job runs, 1 waits.")
+        page.press("See it")
+        page.says("Waits: attic is full.")
+
+    def test_what_is_said_of_a_job_and_a_place(self):
+        """One line for each state that a person must tell from the others."""
+        for given, words in ((dict(), "Runs for 1.5 h. The estimate is 4 h."), (dict(hours=1), "The estimate was 1 h."), (dict(progress=[4, 0]), "Pulsar ends it after 6 h."), (dict(note="no new line in its log for 2 hours"), "No new line"),
+                             (dict(stopping=True, note="is being stopped"), "Is being stopped."), (dict(state="sending", note="the code goes there"), "On its way there: the code goes there."), (dict(state="new-word"), "New-word,")):
+            page, _ = self.at(job(**{"ended": "" if given.get("state") != "new-word" else stamp(3), **given}))
+            with self.subTest(words):
+                self.assertIn(words, page.text().replace("\u00a0", " "))
+        rows = {"free": spot("a"), "busy": spot("b", jobs=1), "taken": spot("c", gpus=[{"name": "x", "gb": 1, "taken": True}]), "login": spot("d", needs_login=True, away=stamp(9)), "new": spot("e", ready=False), "room": spot("f", jobs=1, jobs_most=0)}
+        page, _ = self.at(places=rows.values())
+        self.assertEqual(page.js("[...document.querySelectorAll('.spots .tag')].map(e => e.textContent)"), ["Free", "Busy", "Busy", "Needs a login", "Not tested yet", "Room for more: 1 job there"])
+        self.assertIn("pulsar place login d", page.text())
+
+    def test_stop_asks_first_and_names_the_job(self):
+        page, github = self.at(job(), job("Other", id="j0000000b"))
+        page.press("Stop Other")
+        page.press("No")
+        page.press("Stop Other")
+        self.assertEqual(github.requests, [])
+        page.press("Yes, stop it")
+        self.assertEqual(self.sent(page, github), {"do": "job-stop", "job": "j0000000b"})
+        page.says("Stops when your computer has your request.")
+        page.press("Stop Train")
+        page.press("Yes, stop it")
+        self.assertEqual(self.sent(page, github, 2)["job"], "j0000000a")
+        github.result(ok=False, text="Pulsar does not know this request.")  # a computer that is older than the page
+        page.says("Pulsar does not know this request.")
+        self.assertTrue(page.js("[...document.querySelectorAll('.run button')].some(b => b.getAttribute('aria-label') === 'Stop Train')"), "it can be tried again")
+
+    def test_a_question_and_its_answer(self):
+        page, github = self.at(job())
+        page.press("Ask about Train")
+        page.type("textarea", "How far is it?")
+        page.press("Send")
+        self.assertEqual(self.sent(page, github), {"do": "job-ask", "job": "j0000000a", "text": "How far is it?"})
+        page.says("The agent reads the log of the job.")
+        said = [{"who": "person", "text": "How far is it?", "when": stamp()}, {"who": "agent", "text": "It is at 40 percent.", "when": stamp()}]
+        github.result(jobs=[job(say=said)])
+        page.says("It is at 40 percent.")
+        self.assertEqual(page.js("document.querySelectorAll('.say p').length"), 2, "the question stands there once")
+
+
+class Foot(Case):
+    def test_it_stands_at_the_bottom_with_room_for_a_finger(self):
+        for path, github in (("/?demo=quiet#now", None), ("/", GitHub(me__app=state(asks=[])))):
+            for width in (360, 1200):
+                page = self.open(path, github, width=width)
+                if github:
+                    self.enter(page)
+                page.wait("!!document.querySelector('nav') && !!document.querySelector('.foot')")
+                self.assertGreaterEqual(page.js("Math.round(document.querySelector('.foot').getBoundingClientRect().bottom + scrollY)"), 900, "also under a short page")
+                self.assertEqual(page.js("[...document.querySelectorAll('.foot :is(a, button)')].filter(e => e.getBoundingClientRect().height < 44).length"), 0)
+                self.assertEqual(page.js("document.querySelector('.foot').getBoundingClientRect().width"), page.js("document.documentElement.clientWidth"), "the line goes from side to side")
+
+
 class Talking(Case):
     def talk(self, **more):
         return {"id": "", "about": "new", "wish": "Search", "status": "asking", "count": 1, "ask": None, "draft": None, "why": "", **more}
@@ -1754,9 +1838,11 @@ class Safety(Case):
         full["runs"] = [{"constellation": "a", "started": "a", "ended": "a", "outcome": "a", "line": "a", "cost_usd": 1, "sessions": [{"agent": "a", "line": "a", "cost_usd": 1}]}]
         full["talks"] = [{"id": "a", "about": "a", "wish": "a", "status": s, "count": 1, "why": "a", "ask": {"kind": "choice", "title": "a", "options": [{"text": "a", "effect": "a"}], "best": 0}, "draft": {"short": "a", "plain": "a", "done_when": ["a"], "due": "a", "tasks": 1}} for s in ("asking", "draft", "failed", "thinking")]
         full["results"] = [{"id": "a", "ok": True, "text": "a", "when": "a", "do": "a", "by": "a"}, {"id": "b", "ok": False, "text": "a", "when": "a", "do": "constructor", "by": "a"}]
+        full["jobs"] = [job(name="a", note="a", place="a", why="a", state=s, say=[{"who": "agent", "text": "a", "when": "a"}]) for s in ("running", "failed", "a")]
+        full["places"] = [spot(name="a", about="a", away="a")]
         for text in EVIL:
             page, github = self.signed(GitHub(me__app={**self.poison(full, text), "v": 1}))
-            for tab in ("now", "stars", "report", "work", "work/7"):
+            for tab in ("now", "stars", "report", "work", "work/7", "work/jobs"):
                 self.tab(page, tab)
                 page.js("document.querySelectorAll('details').forEach(d => d.open = true); document.querySelectorAll('.map g[role], .dots button').forEach(e => e.dispatchEvent(new MouseEvent('click', {bubbles: true})))")
                 page.js("new Promise(done => setTimeout(done, 1000))")
@@ -1817,7 +1903,7 @@ NAMELESS = """[...document.querySelectorAll('button, a, input, select, textarea,
 # Each control that is in view gets the click at its middle, itself or through a part of it. The bar at the bottom may cover some while the page scrolls.
 COVERED = """[...document.querySelectorAll('a, button, input, select, textarea, summary')].filter(e => {
   const r = e.getClientRects()[0], x = r && r.left + r.width / 2, y = r && r.top + r.height / 2;
-  if (!r || !r.width || !e.checkVisibility() || y < 0 || y >= innerHeight || x < 0 || x >= innerWidth || e.disabled) return false;
+  if (!r || !r.width || !e.checkVisibility() || y < 0 || y >= innerHeight - 1 || x < 0 || x >= innerWidth || e.disabled) return false;
   const hit = document.elementFromPoint(x, y);
   return !hit || !e.contains(hit) && !hit.closest('nav, #toast, .save');
 }).map(e => e.outerHTML.slice(0, 90))"""
@@ -1835,6 +1921,8 @@ class Looks(Case):
         "report-ask": ("/?demo#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true); document.querySelectorAll('.res')[1].querySelector('button').click()"), "empty-report": ("/?demo=new#report", None, ""), "long-report": ("/?demo=long#report", None, "document.querySelectorAll('.report details').forEach(d => d.open = true)"),
         "quiet": ("/?demo=quiet#now", None, ""), "empty-stars": ("/?demo=new#stars", None, ""), "empty-work": ("/?demo=new#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
         "several": ("/?demo=several#stars", None, ""), "several-work": ("/?demo=several#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
+        "jobs": ("/?demo#work/jobs", None, "document.querySelectorAll('details').forEach(d => d.open = true)"), "jobs-trouble": ("/?demo=trouble#work/jobs", None, "document.querySelectorAll('details').forEach(d => d.open = true)"),
+        "jobs-long": ("/?demo=long#work/jobs", None, "document.querySelectorAll('details').forEach(d => d.open = true)"), "jobs-stop": ("/?demo#work/jobs", "Stop Learn the wind from ten years of tides", ""), "jobs-several": ("/?demo=several#work/jobs", None, ""),
         "paused": ("/?demo=paused#now", None, ""), "old": ("/?demo=old#now", None, ""), "two": ("/?demo=two#work", None, ""),
         "long-now": ("/?demo=long#now", "Question 3 of 4", ""), "long-stars": ("/?demo=long#stars", None, ""), "long-work": ("/?demo=long#work", None, "document.querySelectorAll('details').forEach(d => d.open = true)"), "long-milestone": ("/?demo=long#work/2", None, ""),
     }
@@ -1842,7 +1930,7 @@ class Looks(Case):
     def inspect(self, page, name, width):
         wide = page.js("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         self.assertLessEqual(wide[0], wide[1], f"{name} scrolls sideways at {width}")
-        out = page.js("[...document.querySelectorAll('main *, header *, nav *')].filter(e => !e.closest('svg') && !e.matches('.beam[aria-hidden]') && e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1)).map(e => e.outerHTML.slice(0, 80))")
+        out = page.js("[...document.querySelectorAll('main *, header *, nav *, footer *')].filter(e => !e.closest('svg') && !e.matches('.beam[aria-hidden]') && e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1)).map(e => e.outerHTML.slice(0, 80))")
         self.assertEqual(out, [], f"{name} at {width}")
         self.assertEqual(page.js(NAMELESS), [], name)
         self.assertEqual(page.js(COVERED), [], f"{name} at {width}: something lies over it and takes the clicks")

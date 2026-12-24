@@ -22,6 +22,10 @@ textarea{width:100%;padding:12px;font-weight:400;resize:vertical}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 [tabindex="-1"]:focus-visible{outline:none}
 .in{max-width:978px;margin:auto;padding-inline:clamp(16px,5vw,24px)}
+/* The footer stands at the bottom, also of a short page. */
+#page{display:flex;flex-direction:column;min-height:100vh;min-height:100svh}
+main{flex:1 0 auto;width:100%;padding-bottom:40px}
+#page:not(:has(.space)) main{margin-block:0}
 @media(min-width:900px){:root{--col:930px;--ask:760px}}
 
 .sky{background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24);color:#f4f6ff;--dim:#cdd4f3;--blue:#86c4ff}
@@ -48,8 +52,10 @@ nav a{flex:1 1 auto;white-space:nowrap;text-align:center;padding:14px 4px;text-d
 nav a:focus-visible{outline-offset:-3px}
 nav a[aria-current]{color:var(--ink);border-color:var(--blue)}
 @media(max-width:480px){nav .in{padding-inline:6px}nav a{font-size:15px;padding-inline:2px}}
-main{padding-bottom:110px}
-.foot{margin-top:36px}
+.foot{border-top:1px solid #11163a2e;color:var(--dim);font-size:15px}
+.foot .in{padding-block:8px max(20px,env(safe-area-inset-bottom))}
+.foot .in div{display:flex;flex-wrap:wrap;align-items:center;gap:0 24px}.foot p{padding-block:11px}.foot p+div{margin-left:auto}
+.foot :is(a,.txt){display:inline-flex;align-items:center;min-height:44px;font-size:15px}
 
 .act{display:flex;flex-wrap:wrap;gap:8px}
 .txt{border:0;background:none;color:var(--blue);padding:0;font-weight:500;text-decoration:underline}
@@ -99,6 +105,8 @@ section.proc,.proc summary{padding:14px 18px}
 .say{display:grid;gap:8px}
 .say p{padding:10px 14px;border-radius:14px;max-width:85%;background:var(--soft);justify-self:start}
 .say .me{background:var(--blue);color:#fff;justify-self:end}
+.way a{display:inline-block;padding:10px 0}
+.run{padding:16px 18px;display:grid;gap:10px}.run .bar{margin:0 0 4px}.run h3+p{margin-top:-4px}.proc .ask{display:grid;gap:10px}.spots{padding:2px 18px}.spots .row:first-child{border-top:0}
 .links{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center;justify-content:center}
 .links a{padding:10px 0}
 
@@ -167,7 +175,7 @@ body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
 .rank .open{display:grid;gap:6px;text-align:left;border:0;padding:0;background:none;font-weight:400}
 .rank .nr{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#ffb84d44;color:var(--brown);font-size:16px}
 .rank .bar{grid-column:1/-1}
-.hd{gap:10px}.hd h2{flex:1}
+.hd{gap:10px}.hd h2{flex:1}@media(max-width:380px){.hd button{padding-inline:12px}}
 .save{position:sticky;bottom:12px;z-index:2;display:grid;gap:10px;margin:0 0 16px;padding:14px 18px;border-radius:20px;background:var(--bg);box-shadow:0 8px 30px #11163a33}
 .move{display:grid;gap:4px}.move button{width:44px;padding:0;border:0;background:var(--soft);color:var(--blue)}
 .move button:disabled{background:none;color:#aab2d6}
@@ -198,7 +206,6 @@ summary+.row{border-top:0!important}
 
 /* Before the project: the whole page is the sky, the pulsar turns in it, and one white card is what to do. */
 body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixed}
-#page:has(.space){display:flex;flex-direction:column}
 #page:has(.sign) main,.sign{display:contents}
 #page:has(.sign) :is(.hello,.below){flex:1 1 0}
 .sign .card,.below{width:calc(100% - 32px);max-width:560px;margin:0 auto}
@@ -206,7 +213,7 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .sign .end{margin-top:auto;padding-block:8px 14px}
 @media(max-height:820px){#page:has(.sign) .hello .dim{display:none}}
-#page:has(.space){position:relative;isolation:isolate;overflow:clip;min-height:100vh;min-height:100svh;color:#f4f6ff;--dim:#cdd4f3;--blue:#86c4ff}
+#page:has(.space){position:relative;isolation:isolate;overflow:clip;color:#f4f6ff;--dim:#cdd4f3;--blue:#86c4ff}
 .space{position:absolute;inset:0;z-index:-1;overflow:clip;pointer-events:none}
 .space svg{position:absolute;inset:0;width:100%;height:100%;fill:#f4f6ff;opacity:.35}
 .beam{pointer-events:none;position:absolute;left:50%;top:50%;z-index:-1;width:1800px;height:1800px;margin:-900px;border-radius:50%;background:conic-gradient(from 25deg,#5eb0ff00,#5eb0ff40 14deg,#5eb0ff00 28deg 180deg,#ffb84d38 194deg,#ffb84d00 208deg);-webkit-mask:radial-gradient(#000,transparent 70%);mask:radial-gradient(#000,transparent 70%);animation:turn 30s linear infinite}
@@ -226,7 +233,8 @@ body:has(.space){background:#0b0e24 linear-gradient(170deg,#1b2250,#0b0e24) fixe
 .sign code{color:var(--ink);font:600 .95em ui-monospace,Menlo,Consolas,monospace;background:var(--soft);border-radius:6px;padding:2px 7px;white-space:nowrap}
 .sign form{display:grid;gap:10px}
 .sign :is(input,.go){width:100%;min-height:52px}
-.sign .after,.sign summary,.space~main .foot{text-align:center}
+.sign .after,.sign summary{text-align:center}
+.space~.foot{position:relative;border-color:#ffffff38}
 .sign .src{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid #7a84c9;border-radius:12px;font:600 15px/1.4 var(--text);color:#f4f6ff;text-decoration:none;white-space:nowrap;transition:background-color .2s}
 .src:hover{background:#ffffff1f}.src svg{width:20px;height:20px;fill:currentColor;flex:none}
 .src .num{display:inline-flex;align-items:center;gap:4px;color:#cdd4f3;font-variant-numeric:tabular-nums}.src .num svg{width:15px;height:15px;color:var(--amber)}
