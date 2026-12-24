@@ -2,6 +2,8 @@
 //!
 //! One reader serves all guards. What has a form that it does not know is [`Unsure`], and then a guard takes the whole text as
 //! something that may run.
+use std::collections::BTreeSet;
+
 use crate::pattern;
 
 /// How deep quotes and brackets may lie in each other, and commands in commands.
@@ -92,8 +94,7 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             b'\'' | b'"' | b'`' => at = quoted_end(text, at, depth + 1)?,
             b'$' if text.get(at + 1) == Some(&b'{') => at = brace_end(text, at + 1, false, depth + 1)?,
             b'#' if starts => at += line_long(&text[at..]),
-            // The `)` after a pattern closes nothing.
-            b'c' if starts && text[at..].starts_with(b"case") && text[at..].windows(4).any(|word| word == b"esac") => return Err(Unsure),
+            b'c' if starts && text[at..].starts_with(b"case") => return Err(Unsure), // the `)` after its pattern closes nothing
             b'<' if text[at..].starts_with(b"<<<") => at += 3,
             b'<' if text[at..].starts_with(b"<<") => {
                 let (name, tabs, plain, end) = heredoc(text, at).ok_or(Unsure)?;
@@ -354,6 +355,9 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
             }
             b'$' if next == Some(&b'(') => {
                 let end = paren_end(bytes, at + 1, 0)?;
+                if !to.waiting.is_empty() && bytes[at..end].contains(&b'\n') {
+                    return Err(Unsure); // the line of a here-document ends in here
+                }
                 inner.push(substituted(text, at, end).into());
                 to.add("$()");
                 at = end;
@@ -498,16 +502,16 @@ pub fn joined(text: &str) -> String {
 
 /// A text that cannot be read, split plainly rather than passed unread: once with a space for each quote, and once [`joined`].
 fn split(text: &str, out: &mut Vec<Part>) {
-    let mut found: Vec<Vec<String>> = Vec::new();
+    let mut found = BTreeSet::new();
     for text in [text.replace(['\'', '"', '`'], " "), joined(text)] {
         for line in text.split([';', '&', '|', '(', ')', '\n']) {
             let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
             if !words.is_empty() && !found.contains(&words) {
-                found.push(words);
+                found.insert(words.clone());
+                out.push(Part { words, ..Part::default() });
             }
         }
     }
-    out.extend(found.into_iter().map(|words| Part { words, ..Part::default() }));
 }
 
 #[cfg(test)]
@@ -589,6 +593,8 @@ mod tests {
             "[[ a =~ (b #c) ]]; ",
             "[[ a =~ b|(c #d) ]]; ",
             "cat <<E\nE\\\n\n",
+            "cat <<E; echo $(\n((a[(( ) 1 ))]=1))\n",
+            "echo \"$(case\tx in x) echo \"z #\";; esac)\"; ",
             "cat <\\\n<E\n'\nE\n",
             "echo $\\\n{x:-a #b}; ",
         ] {
