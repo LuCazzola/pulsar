@@ -1,6 +1,6 @@
 # pulsar configuration for this repository
 
-version = "0.3.21"   # the plugin version that set up or last updated this repository
+version = "0.3.22"  # the plugin version that set up or last updated this repository
 
 [checks]
 whitespace = "git show --check --format= HEAD"
