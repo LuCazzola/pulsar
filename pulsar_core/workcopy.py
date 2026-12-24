@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import common, connectors, consent, disk, files, places, repositories, setupbox, states, trust
+from . import common, connectors, consent, disk, files, places, repositories, setupbox, states, team, trust
 from .bridge.plain import cut
 
 
@@ -91,16 +91,13 @@ def strings(values):
     return [v for v in values if isinstance(v, str) and v] if isinstance(values, list) else []
 
 
-GUARD_COPY = "repository-guard.py"  # beside the working copy, where no session writes
+GUARD_COPY = "guard.py"  # beside the working copy, where no session writes
 
 
-def bring_guard(work, folder, commit):
-    """Put the repository's guard beside the working copy, with the text of the commit that this computer accepted.
-    The session starts that one: nothing of its own files runs outside the sandbox."""
-    text = consent.show(folder, commit, consent.GUARD)
-    if text is None:
-        raise RuntimeError(f"the repository has no {consent.GUARD}: `/pulsar:init` puts it back")
-    files.write_whole(work.parent / GUARD_COPY, text.encode(errors="surrogateescape"))
+def bring_guard(work):
+    """Put pulsar's guard beside the working copy: the session starts this one. Nothing of the repository's files runs
+    outside the sandbox, and no session starts without it."""
+    files.write_whole(work.parent / GUARD_COPY, team.guard_file().read_bytes())
 
 
 def project_words(folder, commit, agent):
@@ -124,27 +121,18 @@ def project_words(folder, commit, agent):
 PROJECT_FILES, SKILL_CHARS = 40, 300  # named in a prompt; signs of one description
 
 
-def guard_lists(guard, config):
-    """The patterns of every file that only a person changes: the lists in the text of the guard
-    (pulsar's own files, the siblings') and `[protect] paths`."""
-    try:
-        tree = ast.parse(guard)
-    except (SyntaxError, ValueError):
-        tree = ast.Module([], [])
-    paths = []
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and [getattr(t, "id", "") for t in node.targets] in (["PROTECTED"], ["SIBLINGS"]):
-            try:
-                paths += [p for p in ast.literal_eval(node.value) if isinstance(p, str)]
-            except ValueError:
-                pass
-    return paths + [p for p in config.get("protect", {}).get("paths", []) if isinstance(p, str) and p]
+def guard_lists(config):
+    """The patterns of every file that only a person changes: the lists in pulsar's own guard, which starts alone and
+    shares no module (pulsar's files, the siblings'), and `[protect] paths`."""
+    lists = {node.targets[0].id: ast.literal_eval(node.value) for node in ast.parse(team.guard_file().read_text()).body
+             if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("PROTECTED", "SIBLINGS")}
+    return [*lists["PROTECTED"], *lists["SIBLINGS"], *(p for p in config.get("protect", {}).get("paths", []) if isinstance(p, str) and p)]
 
 
 def guarded_names(work, config):
     """Those that name one path, as paths from the top of the working copy. A file name alone stays out: git
     could not check out a commit with another one, and the desk refuses its change at any depth."""
-    patterns = dict.fromkeys(guard_lists((work.parent / GUARD_COPY).read_text(), config))
+    patterns = dict.fromkeys(guard_lists(config))
     return list(dict.fromkeys(p.rstrip("/") for p in patterns if "/" in p and not p.startswith(("/", "~")) and ".." not in p))
 
 

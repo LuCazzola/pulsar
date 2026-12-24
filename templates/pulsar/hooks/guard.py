@@ -49,14 +49,17 @@ import sys
 import tempfile
 
 PROTECTED = (
+    ".skills/pulsar/config.toml",
     ".skills/pulsar/RULES.md",
+    ".skills/pulsar/STANDARDS.md",
+    ".skills/pulsar/notes/",
+    # From before 0.3.19. A computer with an older pulsar still takes its agents and its guard from them.
     ".skills/pulsar/PROTOCOL.md",
     ".skills/pulsar/WRITING.md",
     ".skills/pulsar/hooks/",
     ".skills/pulsar/agents/",
     ".skills/pulsar/constellations/",
     ".skills/pulsar/methods/",
-    ".skills/pulsar/config.toml",
     ".claude/settings.json",
     ".github/workflows/pulsar-owner.yml",
 )

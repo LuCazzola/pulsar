@@ -119,5 +119,5 @@ free_gb = 5
 run_gb = 0
 
 [schedule]
-# Schedules in agent files are systemd calendar expressions in this time zone.
+# The schedules of constellations are systemd calendar expressions in this time zone.
 timezone = ""

@@ -194,7 +194,8 @@ class Installed(Fake):
         self.addCleanup(lambda: os.environ.pop("GIT_CONFIG_GLOBAL") if before is None else os.environ.update(GIT_CONFIG_GLOBAL=before))
         git(self.checkout, "remote", "add", "origin", "https://github.com/acme/demo.git")
         self.base = Path(self.env["PULSAR_HOME"]) / "repos/demo/base"
-        subprocess.run(["rm", "-rf", str(self.base)], check=True)
+        # Each test starts as a computer of before 0.3.19: its first look takes the team over from the repository.
+        subprocess.run(["rm", "-rf", str(self.base), str(config / "demo"), str(config / "demo.toml"), str(self.base.parents[2] / "setup/demo.team.json")], check=True)
         self.setup_done("demo")
         (self.checkout / ".skills/pulsar/hooks").mkdir(parents=True)
         shutil.copyfile(ROOT / "templates/pulsar/hooks/guard.py", self.checkout / ".skills/pulsar/hooks/guard.py")

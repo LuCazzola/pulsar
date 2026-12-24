@@ -22,7 +22,7 @@ def unvouched(base, target, head):
     if forks.returncode or listed.returncode or any(d.returncode for d in diffs):
         return "this computer does not have its last commit yet"
     config = repositories.config_of(base)
-    rules = workcopy.guard_lists(repositories.read_at_default(base, ".skills/pulsar/hooks/guard.py") or "", config)
+    rules = workcopy.guard_lists(config)
     here, *since = [set(filter(None, d.stdout.split("\0"))) for d in diffs]
     touched = sorted(f for f in here & set.union(*since) if any(common.path_matches(f, r) for r in rules))
     if touched:

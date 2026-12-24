@@ -1,6 +1,6 @@
 ---
 name: agent
-description: Define a new kind of pulsar agent for this repository, or change one, by a short interview.
+description: Define a new kind of pulsar agent for this person, or change one, by a short interview.
 argument-hint: "[what the agent should do]"
 disable-model-invocation: true
 ---
@@ -9,11 +9,13 @@ What you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING
 
 Request: $ARGUMENTS
 
-An **agent** is one file, `.skills/pulsar/agents/<name>.md`: a job, a role and a limit. It runs only as a member of a constellation.
+An **agent** is one file: a job, a role and a limit. It runs only as a member of a constellation. It is the person's own, in `~/.config/pulsar/agents/<name>.md` for all their projects, or in `~/.config/pulsar/<repo>/agents/` for this one. No file in a repository makes an agent.
+
+When the wish is only a fact or a habit of this project for an agent that is there, it needs no new agent: it goes into `.skills/pulsar/notes/<agent>.md`, through a pull request, and holds for everybody here.
 
 ## 1. Look
 
-Read the agents in `.skills/pulsar/agents/` and `.skills/pulsar/PROTOCOL.md`. When one of them does the job already, say so, and offer to change that one.
+Read the agents in both folders, and pulsar's own in `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/`, with its `PROTOCOL.md`. When one of them does the job already, say so, and offer to change that one.
 
 ## 2. Interview
 
@@ -46,12 +48,10 @@ You <the job, in one sentence of 20 words at most>.
 - `can` is the narrowest role that does the job. The sandbox and the guard enforce it, so the text does not repeat it.
 - The first sentence is what the control page shows of the agent.
 - The rules that all agents share are in `PROTOCOL.md`. Leave them there.
-- Optional: `method`, the name of a file in `.skills/pulsar/methods/`, and `harness`, another coding agent.
+- Optional: `method`, the name of a method: a file in a `methods/` folder beside `agents/`, or one of pulsar's own, and `harness`, another coding agent.
 
 Run `~/.local/share/pulsar/bin/pulsar agent <file>`, and repair what it names. Show the user the file, and wait for a yes.
 
 ## 4. Finish
 
-Add the agent to its constellation's `agents` in the same change, when it goes into one of the repository. Commit on a branch and open a pull request. When it is merged, use the `sync` skill: the agent is then also in the list under "New" on the control page.
-
-When an edit is refused, `pulsar set questions` is on: tell the user to turn it off with `pulsar set questions off`, and stop.
+Put the file in its folder, and use the `sync` skill: the agent is then in the list under "New" on the control page. Add it to a constellation with `pulsar constellation add` or `agents`. A colleague gets it with `pulsar team save <file>`.

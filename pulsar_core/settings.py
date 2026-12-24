@@ -10,7 +10,7 @@ from .connectors import ConnectorError
 
 
 def settings_list(repo):
-    """Every setting that `pulsar set` can change: its value now, the repository's, and where the
+    """Every setting that `pulsar set` can change: its value now, the usual one of its file (`repository`), and where the
     value is from ("repository", "agent" or "constellation", the last two on this machine)."""
     routines_here, out = routines.all_routines(repo), []
     given = local_settings.local_settings(repo)
@@ -35,32 +35,6 @@ def settings_list(repo):
                 if line not in out:
                     out.append(line)
     return out
-
-
-def edit_toml(text, table, key, value):
-    """`text` with `key` of `[table]` set to `value`, or taken out for None. Other lines stay."""
-    lines, start = text.splitlines(), None
-    for i, line in enumerate(lines):
-        if re.fullmatch(rf"\s*\[{re.escape(table)}\]\s*(#.*)?", line):
-            start = i
-    new = [] if value is None else [f"{key} = {json.dumps(value, ensure_ascii=False)}"]
-    if start is None:
-        return "\n".join(lines + ([""] if lines and lines[-1].strip() else []) + [f"[{table}]"] + new) + "\n" if new else text
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-    at = next((i for i in range(start + 1, end) if re.match(rf"\s*{re.escape(key)}\s*=", lines[i])), None)
-    if at is None:
-        lines[start + 1:start + 1] = new
-    else:
-        lines[at:at + 1] = new
-    return "\n".join(lines) + "\n"
-
-
-def change_local(repo, table, key, value):
-    """Change one line of this machine's file. Returns the text it had."""
-    path = local_settings.local_file(repo)
-    before = path.read_text() if path.is_file() else ""
-    files.write_whole(path, edit_toml(before or "# Settings of pulsar for this machine only. `pulsar set` writes them; by hand is fine too.\n", table, key, value))
-    return before
 
 
 def cmd_set(args):
@@ -88,9 +62,9 @@ def set_local(args):
         common.die(f"no routines for '{repo}'")
     if not args.setting:
         found = settings_list(repo)
-        changed = [f"{s['setting']} = {json.dumps(s['value'], ensure_ascii=False)}  (the repository: "
+        changed = [f"{s['setting']} = {json.dumps(s['value'], ensure_ascii=False)}  (else: "
                    f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in found if s["from"] != "repository"]
-        print("\n".join(changed) if changed else f"nothing is set on this machine; {repo} runs with the repository's settings")
+        print("\n".join(changed) if changed else f"nothing is set on this machine; {repo} runs with your team as it is")
         return {"repo": repo, "settings": found}
     name, *middle, key = args.setting.split(".")
     routine = routines_here.get(f"{repo}-{common.slug(name)}")
@@ -105,7 +79,7 @@ def set_local(args):
                 f". It runs {', '.join(m.split(':')[0] for m in routine['agents'])}"))
         table, keys = f"{table}.agents.{common.slug(middle[0])}", local_settings.AGENT_KEYS
     if (args.value is None) != args.unset:
-        common.die("give a value, or --unset for the repository's own")
+        common.die("give a value, or --unset for the usual one")
     value = args.value
     if value is not None:
         if key == "prefer":
@@ -119,9 +93,9 @@ def set_local(args):
         common.die(problem)
     held = routines.pass_lock(f"{repo}.settings", wait=True)  # one change at a time
     also = offers.harness_choice(repo, routines_here, common.slug(name), [common.slug(m) for m in middle], key, value) if keys is local_settings.AGENT_KEYS else {}
-    before = change_local(repo, table, key, value)
+    before = local_settings.change_local(repo, table, key, value)
     for other, new in also.items():
-        change_local(repo, table, other, new)
+        local_settings.change_local(repo, table, other, new)
     try:
         sync.sync_repo(repo, routine["url"])
     except (SystemExit, ConnectorError) as stop:
@@ -140,9 +114,9 @@ def set_local(args):
         line = next(s for s in settings_list(repo) if s["setting"] == setting)
     holds = "from the next session" if keys is local_settings.AGENT_KEYS else "from the next start" if key in ("schedule", "enabled", "runs") else "from the next pass"
     print(f"{setting} is {json.dumps(line['value'], ensure_ascii=False)}, "
-          + ("the repository's value" if line["from"] == "repository" else "on this machine only") + f". It holds {holds}")
+          + ("the usual value" if line["from"] == "repository" else "on this machine only") + f". It holds {holds}")
     for other, new in also.items():
-        print(f"its {other} is now {json.dumps(new) if new else 'the repository' + chr(39) + 's'}: {line['value']} does not have the one it had")
+        print(f"its {other} is now {json.dumps(new) if new else 'the usual one'}: {line['value']} does not have the one it had")
     return {"repo": repo, **line, **({"also": also} if also else {})}
 
 

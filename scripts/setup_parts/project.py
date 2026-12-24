@@ -4,7 +4,7 @@ import tomllib
 from functools import cached_property
 from pathlib import Path
 
-from pulsar_core import common, consent, doctor, files, installing, repositories, routines, states
+from pulsar_core import common, consent, crossing, doctor, files, installing, local_settings, repositories, routines, states, team
 
 from .steps import NoPlan, Stop, last_line, run
 
@@ -81,9 +81,27 @@ class Setup:
         return bool(self.merged_config().get("sandbox", {}).get("verified"))
 
     def constellations(self):
-        """Name -> schedule of each constellation on the default branch, the repository's own too."""
-        names = repositories.names_at(self.fetch(), "constellations", ".toml")
-        return {Path(n).stem: tomllib.loads(repositories.read_at_default(self.base, n)).get("schedule", "") for n in names}
+        """Name -> schedule of each constellation that runs here: this computer's own, or the usual one before the first
+        setup. The teams are the person's, so the repository says nothing of them."""
+        if not self.empty:
+            crossing.once(self.repo, self.fetch())
+        given = local_settings.local_settings(self.repo)["constellations"]
+        new = not given and not any(r.get("constellation") for r in routines.all_routines(self.repo))
+        return {name: given.get(name, {}).get("schedule", spec.get("schedule", spec.get("usual_schedule", "") if new else ""))
+                for name, spec in team.constellations(self.repo).items() if not given.get(name, {}).get("removed")}
+
+    def set_team(self, schedules, limits):
+        """Write what the person said yes to in the file of this computer: when each constellation starts, and longer
+        sessions for slow checks. A limit that is there already stays."""
+        now, here = self.constellations(), local_settings.local_settings(self.repo)
+        first = not here["constellations"]
+        for name, schedule in schedules.items():
+            if first or now.get(name) != schedule:
+                local_settings.change_local(self.repo, f"constellations.{name}", "schedule", schedule)
+        for agent, values in limits.items():
+            for key, value in values.items():
+                if key not in here["agents"].get(agent, {}):
+                    local_settings.change_local(self.repo, f"agents.{agent}", key, value)
 
     def on_branch(self, path):
         """A file as committed on `pulsar-init`, or None."""
@@ -181,6 +199,3 @@ class Setup:
 
     def labels(self):
         return ["ci"] + ([] if self.azimuth else list(states.WORK_STATES))
-
-    def managed(self):
-        return [*self.templates(), *self.SHARED]

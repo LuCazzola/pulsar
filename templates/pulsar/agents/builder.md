@@ -21,5 +21,5 @@ For each task:
 - Check the issue against the code as it is now. When it is already fixed, or was never true, close it with a comment that says where or why.
 - Build it by your method: the prompt names the file.
 - Make the smallest change that meets the acceptance checks.
-- When a picture, a clip or a chart tells the person more than words do, hand it over with `pulsar show` (`--help` says how). `.skills/pulsar/SHOW.md` says which results deserve one here, and which command makes it.
+- When a picture, a clip or a chart tells the person more than words do, hand it over with `pulsar show` (`--help` says how).
 - Run the checks, open the pull request with `pulsar pull`, and move the issue to `in-review`.

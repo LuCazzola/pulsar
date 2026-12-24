@@ -218,16 +218,7 @@ class Agent:
         """End this guard's process so that the call does not run and the model reads `reason`."""
         raise NotImplementedError
 
-    def repository_guard(self, read):
-        """What is wrong with the guard hook that the repository carries, "" when it covers every
-        tool. `read(path)` gives a file of the default branch, or None."""
-        return ""
-
     # smaller things, with an answer for a coding agent that does not have them
-
-    def guard_note(self, read):
-        """What the person should know of a guard that works and has a newer form, or ""."""
-        return ""
 
     def sandbox_problem(self):
         """Why its sandbox cannot work on this computer, or ""."""

@@ -1,1379 +1,180 @@
 {
- "0.0.0-0.0.1": {
-  "files": {
-   "pulsar/PROTOCOL.md": "bba20dd2d58f4cd3",
-   "pulsar/RECORD.md": "f862e706de219f73",
-   "pulsar/RULES.md": "42c350ed04b70165",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "9eb8da4f9c001f7c",
-   "pulsar/agents/gardener.md": "785afe2e05638c4c",
-   "pulsar/agents/planner.md": "e93c401f7ac36948",
-   "pulsar/agents/reporter.md": "b1a06b2af2d53f0c",
-   "pulsar/agents/reviewer.md": "cebcb2ab7ec5138a",
-   "pulsar/config.toml": "0befe55dc9c7be3d",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "62c7e04bd4f9d054",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "64090322bd4a91a0",
-   "pulsar/methods/elephant-goldfish.md": "17b4bad8fa46ee11",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "d0cc928833f06af3",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "4aafe9d7c17ff74d",
-    "9": "d73becf9cc40149d",
-    "10": "12ac56ce09e83154"
-   }
-  }
+ "files": {
+  "CLAUDE.section.md": [
+   "2463a1683357dae1",
+   "a89c515a83560659"
+  ],
+  "PROTOCOL.md": [
+   "59d7362f6bd949dd",
+   "72a80121abb7e2ae",
+   "74e3268bc44d7cf9",
+   "813ecdfc5523f152",
+   "95195473de11e7d5",
+   "af20bb93b2f16de2",
+   "bba20dd2d58f4cd3",
+   "c497b636ed836052",
+   "cd011fd08eefc300",
+   "cf722459dfd758c3",
+   "cff64cbab4423498",
+   "d82b000883de7e08",
+   "e6eff99f677a74cb"
+  ],
+  "RECORD.md": [
+   "2f51176a050c02a5",
+   "33259b8020dc6ca1",
+   "3603b4d8dd702f24",
+   "e244d58d63c84a81",
+   "ec13e5f5a8514bbe",
+   "f862e706de219f73"
+  ],
+  "SHOW.md": [
+   "a754c5bed7e98eb0"
+  ],
+  "WRITING.md": [
+   "2645b6e8ea866096",
+   "3ca186f6bad0802f",
+   "d6fd61d8cc393555",
+   "e6b75a1adb1df46f"
+  ],
+  "github/workflows/pulsar-owner.yml": [
+   "49a4b345f7c93673",
+   "4e5f1f3d12a6a486",
+   "71e73b9e4c8d16db",
+   "e9c6943781d77fd2"
+  ],
+  "hooks/guard.py": [
+   "0583bbbc583d8c98",
+   "37e3bb44bf72a7ac",
+   "3f3d6397699a74c9",
+   "4a7cec64b9f6ff0f",
+   "5f668ef26d2e1f6b",
+   "64090322bd4a91a0",
+   "6b661748ed18b3c9",
+   "a9a5230e4e9e1a16",
+   "af1ee09b5f45e903",
+   "b860c72d70a776f5",
+   "c1f17dd7d80d6fdf",
+   "c656dc61af95002a",
+   "e50069d1ce7e37a9"
+  ],
+  "methods/elephant-goldfish.md": [
+   "17b4bad8fa46ee11",
+   "27cbecc93461e547",
+   "3e42617fecd66c8a",
+   "3ecff2fe309d4e7e",
+   "ba9eedebf328a9c1",
+   "f15d386c0a503e43",
+   "fc2d11a250120900"
+  ],
+  "methods/lion.md": [
+   "132e78723fe6e63a",
+   "4eb0b8159a716a3b",
+   "c0c84e27c16150b7"
+  ]
  },
- "0.0.0-0.1.0": {
-  "files": {
-   "pulsar/PROTOCOL.md": "af20bb93b2f16de2",
-   "pulsar/RECORD.md": "2f51176a050c02a5",
-   "pulsar/RULES.md": "ce7fcbdbba520fa9",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "5a78e0b215b0610a",
-   "pulsar/agents/gardener.md": "38924c6ce6b6250c",
-   "pulsar/agents/planner.md": "dd5d5d75731c0af5",
-   "pulsar/agents/reporter.md": "3c105ae9a6873326",
-   "pulsar/agents/reviewer.md": "4d93035c275b9ecb",
-   "pulsar/config.toml": "5aa8165b5d96bec9",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "6618edeb01f67854",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "37e3bb44bf72a7ac",
-   "pulsar/methods/elephant-goldfish.md": "3e42617fecd66c8a",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "d0cc928833f06af3",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "4aafe9d7c17ff74d",
-    "9": "d73becf9cc40149d",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
+ "rows": {
+  "1": [
+   "35041838ee1026a6",
+   "92c90a1f8c9b42ac",
+   "d3ab25f13b8243ce"
+  ],
+  "2": [
+   "51befcddf732df9d",
+   "98bf431bed3e1272",
+   "a8ca1238acc3fb4a",
+   "d0cc928833f06af3"
+  ],
+  "3": [
+   "07e804765c9d5ec5",
+   "f53b5109e8586ce9"
+  ],
+  "4": [
+   "002405ebb84fe542",
+   "2788173d90bb6a6c",
+   "9af5107ff3506e43",
+   "a8b4f11709792774"
+  ],
+  "5": [
+   "1640d356162212ea",
+   "3b27d0668fe60a12",
+   "b7e25630bf6ba00e",
+   "f32c4844717faab5"
+  ],
+  "6": [
+   "492dfad64b4c7c56",
+   "65ff85928d87547d"
+  ],
+  "7": [
+   "bc03d9c2339228af",
+   "f9c1e30db2c20d98"
+  ],
+  "8": [
+   "1094862b2c9d49a4",
+   "2cc521d2838811a6",
+   "382a222ae154d7ff",
+   "4aafe9d7c17ff74d",
+   "6c5ecc01eb7a7e8f",
+   "d686e329eb6300d7"
+  ],
+  "9": [
+   "2515a9e5c8deabf7",
+   "866a876c2f8ea468",
+   "d73becf9cc40149d",
+   "f44a1fb990199dad"
+  ],
+  "10": [
+   "12ac56ce09e83154",
+   "4e18e1391968e52a"
+  ],
+  "11": [
+   "40eaefce6e3ffc11",
+   "6e93cd419631f784",
+   "fae0b938297beff3"
+  ],
+  "12": [
+   "16c5d6d9c25e5a9c",
+   "27bc1219585d10ae",
+   "36a7ba9396c85236",
+   "df83b130263b06cf"
+  ]
  },
- "0.1.0": {
-  "files": {
-   "pulsar/PROTOCOL.md": "cf722459dfd758c3",
-   "pulsar/RECORD.md": "2f51176a050c02a5",
-   "pulsar/RULES.md": "6128e2644cf37945",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "5a78e0b215b0610a",
-   "pulsar/agents/gardener.md": "78d51fcdfcc87177",
-   "pulsar/agents/planner.md": "3f1cef10cf860c61",
-   "pulsar/agents/reporter.md": "3c105ae9a6873326",
-   "pulsar/agents/reviewer.md": "161844ef755d1c52",
-   "pulsar/config.toml": "bdacf8ff01598652",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "6618edeb01f67854",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "37e3bb44bf72a7ac",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "d0cc928833f06af3",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "4aafe9d7c17ff74d",
-    "9": "d73becf9cc40149d",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.1": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "e9c6943781d77fd2",
-   "pulsar/PROTOCOL.md": "95195473de11e7d5",
-   "pulsar/RECORD.md": "2f51176a050c02a5",
-   "pulsar/RULES.md": "73a0d87a0a2c0a51",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "0b0cca591f48ebf0",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "c7440c3be4ce57dd",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "a846f2c86685eb3c",
-   "pulsar/config.toml": "8050cfbe31ba6b8a",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "c656dc61af95002a",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "4aafe9d7c17ff74d",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.2": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "4e5f1f3d12a6a486",
-   "pulsar/PROTOCOL.md": "813ecdfc5523f152",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "b16b3339705b78ed",
-   "pulsar/config.toml": "fc2e5c71d890a2c5",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "3f3d6397699a74c9",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.3": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "4e5f1f3d12a6a486",
-   "pulsar/PROTOCOL.md": "813ecdfc5523f152",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "b16b3339705b78ed",
-   "pulsar/config.toml": "063feae2bbaacde5",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "b860c72d70a776f5",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.4": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "4e5f1f3d12a6a486",
-   "pulsar/PROTOCOL.md": "813ecdfc5523f152",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "b16b3339705b78ed",
-   "pulsar/config.toml": "e7a791d087143035",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "b860c72d70a776f5",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.5": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "4e5f1f3d12a6a486",
-   "pulsar/PROTOCOL.md": "813ecdfc5523f152",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "b16b3339705b78ed",
-   "pulsar/config.toml": "11440d51b5be0e96",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "b860c72d70a776f5",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.6": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "4e5f1f3d12a6a486",
-   "pulsar/PROTOCOL.md": "813ecdfc5523f152",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "b16b3339705b78ed",
-   "pulsar/config.toml": "27050be060290dc5",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "b860c72d70a776f5",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.7": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "72a80121abb7e2ae",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "added9b5d5d8c9aa",
-   "pulsar/config.toml": "4b0fa8b4c8107de4",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "a9a5230e4e9e1a16",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.8": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "72a80121abb7e2ae",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "added9b5d5d8c9aa",
-   "pulsar/config.toml": "6312c4d81ca972bc",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "a9a5230e4e9e1a16",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.9": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "72a80121abb7e2ae",
-   "pulsar/RECORD.md": "33259b8020dc6ca1",
-   "pulsar/RULES.md": "5157c2d637b3aab7",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "a3d7a5a7a69b615d",
-   "pulsar/agents/gardener.md": "3623612ff9140112",
-   "pulsar/agents/planner.md": "ba16536bab0de109",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "added9b5d5d8c9aa",
-   "pulsar/config.toml": "c17ee20821b1c334",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "a9a5230e4e9e1a16",
-   "pulsar/methods/elephant-goldfish.md": "3ecff2fe309d4e7e",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "1094862b2c9d49a4",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
- },
- "0.1.10": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "c497b636ed836052",
-   "pulsar/RECORD.md": "3603b4d8dd702f24",
-   "pulsar/RULES.md": "d688b093084bb37c",
-   "pulsar/WRITING.md": "3ca186f6bad0802f",
-   "pulsar/agents/builder.md": "3dd49053b91dfbfd",
-   "pulsar/agents/gardener.md": "2dbab503d345b313",
-   "pulsar/agents/planner.md": "7142e0e98bcc6695",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "e005d88543105821",
-   "pulsar/config.toml": "06656f4bbe0cc66e",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "a9a5230e4e9e1a16",
-   "pulsar/methods/elephant-goldfish.md": "27cbecc93461e547",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "382a222ae154d7ff",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "16c5d6d9c25e5a9c"
-   }
-  }
- },
- "0.1.11": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "c497b636ed836052",
-   "pulsar/RECORD.md": "3603b4d8dd702f24",
-   "pulsar/RULES.md": "d688b093084bb37c",
-   "pulsar/WRITING.md": "3ca186f6bad0802f",
-   "pulsar/agents/builder.md": "3dd49053b91dfbfd",
-   "pulsar/agents/gardener.md": "2dbab503d345b313",
-   "pulsar/agents/planner.md": "7142e0e98bcc6695",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "e005d88543105821",
-   "pulsar/config.toml": "9730d202e972b282",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "a9a5230e4e9e1a16",
-   "pulsar/methods/elephant-goldfish.md": "27cbecc93461e547",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "382a222ae154d7ff",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "16c5d6d9c25e5a9c"
-   }
-  }
- },
- "0.1.12": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "c497b636ed836052",
-   "pulsar/RECORD.md": "3603b4d8dd702f24",
-   "pulsar/RULES.md": "d688b093084bb37c",
-   "pulsar/WRITING.md": "3ca186f6bad0802f",
-   "pulsar/agents/builder.md": "3dd49053b91dfbfd",
-   "pulsar/agents/gardener.md": "2dbab503d345b313",
-   "pulsar/agents/planner.md": "7142e0e98bcc6695",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "e005d88543105821",
-   "pulsar/config.toml": "d4e7e046b5a55008",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "4100bd51ba0123e8",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "6b661748ed18b3c9",
-   "pulsar/methods/elephant-goldfish.md": "27cbecc93461e547",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "98bf431bed3e1272",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "382a222ae154d7ff",
-    "9": "f44a1fb990199dad",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "16c5d6d9c25e5a9c"
-   }
-  }
- },
- "0.2.0": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "cd011fd08eefc300",
-   "pulsar/RECORD.md": "ec13e5f5a8514bbe",
-   "pulsar/RULES.md": "1b570c89087df9c7",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "e6b75a1adb1df46f",
-   "pulsar/agents/builder.md": "220b8d7d54e94446",
-   "pulsar/agents/gardener.md": "a3722ee16332667f",
-   "pulsar/agents/planner.md": "c4b588efb88f0299",
-   "pulsar/agents/reporter.md": "7edf7bbd6e17042a",
-   "pulsar/agents/reviewer.md": "13d35f055b5b3260",
-   "pulsar/config.toml": "fee88c7e97731334",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "5f668ef26d2e1f6b",
-   "pulsar/methods/elephant-goldfish.md": "27cbecc93461e547",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "92c90a1f8c9b42ac",
-    "2": "51befcddf732df9d",
-    "3": "07e804765c9d5ec5",
-    "4": "2788173d90bb6a6c",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "6c5ecc01eb7a7e8f",
-    "9": "2515a9e5c8deabf7",
-    "10": "4e18e1391968e52a",
-    "11": "40eaefce6e3ffc11",
-    "12": "36a7ba9396c85236"
-   }
-  }
- },
- "0.3.0": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "74e3268bc44d7cf9",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "2ab749c0aaee3393",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "19a2ab5454c11c78",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "f167dd0649081f0f",
-   "pulsar/config.toml": "b49572f489935dbc",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "af1ee09b5f45e903",
-   "pulsar/methods/elephant-goldfish.md": "fc2d11a250120900",
-   "pulsar/methods/lion.md": "4eb0b8159a716a3b",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "a8b4f11709792774",
-    "5": "1640d356162212ea",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.1": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "74e3268bc44d7cf9",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "2ab749c0aaee3393",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "19a2ab5454c11c78",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "f167dd0649081f0f",
-   "pulsar/config.toml": "0c7329bea509be4c",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "af1ee09b5f45e903",
-   "pulsar/methods/elephant-goldfish.md": "fc2d11a250120900",
-   "pulsar/methods/lion.md": "4eb0b8159a716a3b",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "a8b4f11709792774",
-    "5": "1640d356162212ea",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.2": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "74e3268bc44d7cf9",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "4d7a30563d05bc59",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "19a2ab5454c11c78",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "f167dd0649081f0f",
-   "pulsar/config.toml": "d8d7289733488320",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "4a7cec64b9f6ff0f",
-   "pulsar/methods/elephant-goldfish.md": "fc2d11a250120900",
-   "pulsar/methods/lion.md": "4eb0b8159a716a3b",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "1640d356162212ea",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.3": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "74e3268bc44d7cf9",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "4d7a30563d05bc59",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "19a2ab5454c11c78",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "f167dd0649081f0f",
-   "pulsar/config.toml": "9e5a1edb3e95b328",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "4a7cec64b9f6ff0f",
-   "pulsar/methods/elephant-goldfish.md": "fc2d11a250120900",
-   "pulsar/methods/lion.md": "4eb0b8159a716a3b",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "1640d356162212ea",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.4": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "74e3268bc44d7cf9",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "b812a3c70ab1585a",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "19a2ab5454c11c78",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "f167dd0649081f0f",
-   "pulsar/config.toml": "61c4daff85494bba",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "e50069d1ce7e37a9",
-   "pulsar/methods/elephant-goldfish.md": "fc2d11a250120900",
-   "pulsar/methods/lion.md": "4eb0b8159a716a3b",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "f32c4844717faab5",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.5": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "74e3268bc44d7cf9",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "b812a3c70ab1585a",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "c66ac27d4ba52ac5",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "e50069d1ce7e37a9",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "f32c4844717faab5",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.6": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "74e3268bc44d7cf9",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "b812a3c70ab1585a",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "560d86c0cedaba31",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "e50069d1ce7e37a9",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "f32c4844717faab5",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.7": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "cff64cbab4423498",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "b812a3c70ab1585a",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "5dc9593931136b37",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "e50069d1ce7e37a9",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "f32c4844717faab5",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.8": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "cff64cbab4423498",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "b812a3c70ab1585a",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "27e9336403a3290c",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "63d663af8c437a6d",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "e50069d1ce7e37a9",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "f32c4844717faab5",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.9": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "0fd40f87fff44a20",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.10": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "d3f691fbe6a54e84",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.11": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "20af703d0431096d",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.12": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "ee1a84818067456f",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.13": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "c28f600ca02ebe44",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.14": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "a1c83e69c42c1fc1",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.15": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "5bbec3356840dde3",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.16": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "49a4b345f7c93673",
-   "pulsar/PROTOCOL.md": "59d7362f6bd949dd",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "268c8883c7b28b95",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "645f8660e3cda9f6",
-   "pulsar/agents/reviewer.md": "1eb9faa8e4a156f1",
-   "pulsar/config.toml": "51042f896eb550be",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "0583bbbc583d8c98",
-   "pulsar/methods/elephant-goldfish.md": "ba9eedebf328a9c1",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "2cc521d2838811a6",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.17": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "71e73b9e4c8d16db",
-   "pulsar/PROTOCOL.md": "d82b000883de7e08",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "feb562c3cba99a40",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "43cc807483451da7",
-   "pulsar/agents/reviewer.md": "ad54b9c37d885861",
-   "pulsar/config.toml": "4979da986118dacb",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "c1f17dd7d80d6fdf",
-   "pulsar/methods/elephant-goldfish.md": "f15d386c0a503e43",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "d686e329eb6300d7",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
- },
- "0.3.18": {
-  "files": {
-   "github/workflows/pulsar-owner.yml": "71e73b9e4c8d16db",
-   "pulsar/PROTOCOL.md": "e6eff99f677a74cb",
-   "pulsar/RECORD.md": "e244d58d63c84a81",
-   "pulsar/RULES.md": "feb562c3cba99a40",
-   "pulsar/SHOW.md": "a754c5bed7e98eb0",
-   "pulsar/WRITING.md": "2645b6e8ea866096",
-   "pulsar/agents/builder.md": "67b1fe7a1ece90f8",
-   "pulsar/agents/gardener.md": "df413416ccc64366",
-   "pulsar/agents/planner.md": "43cc807483451da7",
-   "pulsar/agents/reviewer.md": "ad54b9c37d885861",
-   "pulsar/config.toml": "fdcdabc44e1b9869",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/nightly-dev.toml": "638e11b6844656fe",
-   "pulsar/constellations/weekly-upkeep.toml": "523058223afd2a5f",
-   "pulsar/hooks/guard.py": "c1f17dd7d80d6fdf",
-   "pulsar/methods/elephant-goldfish.md": "f15d386c0a503e43",
-   "pulsar/methods/lion.md": "c0c84e27c16150b7",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "35041838ee1026a6",
-    "2": "a8ca1238acc3fb4a",
-    "3": "07e804765c9d5ec5",
-    "4": "002405ebb84fe542",
-    "5": "b7e25630bf6ba00e",
-    "6": "492dfad64b4c7c56",
-    "7": "bc03d9c2339228af",
-    "8": "d686e329eb6300d7",
-    "9": "866a876c2f8ea468",
-    "10": "4e18e1391968e52a",
-    "11": "fae0b938297beff3",
-    "12": "27bc1219585d10ae"
-   }
-  }
+ "agents": {
+  "builder": [
+   "55e6e670546082c0",
+   "aeb4c0c617bd647b",
+   "b3f5c1ec8f4a51f4",
+   "b4ff037a4e3d05d9",
+   "bed3cb83d494c339",
+   "c4296d4c7c21c262",
+   "dfb47c8fcbd72a56"
+  ],
+  "gardener": [
+   "66606195037f68cd",
+   "be66143721189c69",
+   "ce3aac7bffb711e9",
+   "ea544976c3ae47fe",
+   "ee09b2c10d35a217"
+  ],
+  "planner": [
+   "1818507e402eb19b",
+   "182a4ffdfcaa9ec7",
+   "3cd4c70e552867f4",
+   "7f681b8cca1e6f9b",
+   "81cacafe3a5aebe9",
+   "b261934a01251a73",
+   "d4aa80034d0df1e0",
+   "e58009180bcbca12"
+  ],
+  "reviewer": [
+   "18d735383bbf54b8",
+   "21b397af7662aa5d",
+   "2e7b5403e967b843",
+   "3789c14696a4684e",
+   "3e9a279de85ec4a8",
+   "5ec44d04b12b0386",
+   "bdf10bae30b1d9c2",
+   "e5e0ca4ec0017e55",
+   "f187bca7c9a40b2a"
+  ]
  }
 }

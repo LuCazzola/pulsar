@@ -11,11 +11,12 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | A fresh clone for each run | Agents that touch your own checkout. |
 | The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
 | The setup sandbox | What `[environment] setup` installs: it writes in the working copy and its cache only, and sees no key and no login. It has the whole network. |
-| No settings from the repository | A session loads no hook, variable, MCP server or permission that lies in the repository. The runner brings pulsar's guard itself, from the commit that you accepted, to a place where the session cannot write. |
+| No settings from the repository | A session loads no hook, variable, MCP server or permission that lies in the repository. The runner brings pulsar's own guard to a place where the session cannot write. Without it no session starts. |
+| Your own team | A merge that changes who works on your computer. The agents, their models, rights and texts, the constellations and the methods come from the program and from `~/.config/pulsar`. A repository's are never read. A session can neither read nor write that folder. |
 | A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A subagent works in the same copy, never in a cloud session. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets and `[sandbox] deny_read`, for the coding agent's own file tools, which run outside the Bash sandbox. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
-| Your yes on each computer | A changed setup command, sandbox, guard, role, app or list of trusted people that somebody else merged. Nothing starts there until you run `pulsar accept`. The same holds for the budget, the limits, the merge and review rules, and each constellation: its agents, times and rounds. A run that goes on already keeps the rules that you accepted. |
+| Your yes on each computer | A changed setup command, sandbox, app or list of trusted people that somebody else merged. Nothing starts there until you run `pulsar accept`. The same holds for the budget, the limits, and the merge and review rules. A run that goes on already keeps the rules that you accepted. |
 | Branch protection, where GitHub has it | Everything that would reach your branch without a pull request and the status `pulsar/review`. |
 
 - A private repo on GitHub's free plan has no branch protection. The first two locks hold it. `pulsar doctor` says for each branch which lock holds it.
@@ -84,7 +85,7 @@ Anyone can open an issue, comment, or send a pull request from a fork on a publi
 
 Whoever can merge into your default branch changes what runs on your computer. `[environment] setup` runs before the sessions, and with `setup_sandbox = false` it has your whole computer.
 
-- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, what each agent may do, and the guard.
+- Your computer keeps the settings that you accepted: `environment`, `checks`, `sandbox`, `trust`, `identity`, `protect`, and the limits.
 - None of these may be a link: you would read the link, and not what it leads to. The setup, `pulsar verify` and each start refuse it.
 - When they change, it asks GitHub who pushed or merged. If it was the account of this computer's own `gh` login, it takes the change and tells you in one line.
 - In each other case nothing starts. The run history and the page say why. `pulsar accept` shows the difference and asks you, in a terminal only.
@@ -93,7 +94,9 @@ Whoever can merge into your default branch changes what runs on your computer. `
 - The settings may open no folder with keys, tools or start-up files. Then nothing starts, also after your yes.
 - The owner's workflow posts `pulsar/review` for the owner alone. In an organization it does so for `[trust] control`. Everybody else's pull request waits for `pulsar approve`, or for the reviewer with `[review] scope = "all"`. It posts none for a pull request into another branch than the default one.
 - That holds the agents, not a teammate. A person who can push can post the status too, or run `pulsar approve`. Only a second approval that GitHub asks for holds a person.
-- While your computer accepted nothing of a repository yet, `pulsar setup` shows all that lies there and decides what runs here: settings, agents, constellations. A guard that is not pulsar's own stops the setup. Pulsar never runs the repository's guard to test it.
+- While your computer accepted nothing of a repository yet, `pulsar setup` shows all that lies there and decides what runs here.
+- A project can add words for one agent, in `notes/<agent>.md`. They change no right, model or limit, and only a person changes them. They are text that an agent reads: read them in a review as you read `CLAUDE.md`.
+- A team file from a colleague is data. `pulsar team take` shows each agent, what it may do, and its whole text. Read the text: it tells an agent on your computer what to do, inside its role and the sandbox.
 - With two or more people who can push, let GitHub ask for one approval, and drop it at a new commit. `pulsar setup` offers that, and `pulsar doctor` tells you when it is missing.
 
 This does not cover the files that your setup command starts, such as a `Makefile` or a package's install script. A person who can merge can change those with no new question. Put them in `[protect] paths` against the agents, and let a second person approve against a teammate.

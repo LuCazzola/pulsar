@@ -2,7 +2,7 @@
 
 You are the **elephant**: you keep the context of the whole task, and write no code. **Goldfish** are subagents with no memory. Each starts fresh, does one job, and gets only its task below and the brief: no summary of your thinking, no hint of what you expect. So it cannot inherit your wrong assumption.
 
-If this session cannot start subagents, say so in your record and use `.skills/pulsar/methods/lion.md`.
+If this session cannot start subagents, say so in your record and use `{pulsar}/methods/lion.md`.
 
 ## The model of each goldfish
 
@@ -40,7 +40,7 @@ Then `pulsar record <issue> --text .pulsar-run/brief-<issue>.md`. A later sessio
 
 ## 3. Builder goldfish
 
-Its whole task: "Implement `.pulsar-run/brief-<issue>.md` exactly. Write each test first and watch it fail. Follow `.skills/pulsar/RULES.md` and `.skills/azimuth/RULES.md` when it exists. Run the checks. Commit nothing. Report what you changed, each command you ran and its result, and anything in the brief you could not do as written."
+Its whole task: "Implement `.pulsar-run/brief-<issue>.md` exactly. Write each test first and watch it fail. Follow `{pulsar}/RULES.md`, `.skills/pulsar/RULES.md`, and `.skills/azimuth/RULES.md` when it exists. Run the checks. Commit nothing. Report what you changed, each command you ran and its result, and anything in the brief you could not do as written."
 
 Parts of a brief that touch different files may go to several goldfish, one after another.
 

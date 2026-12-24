@@ -1,7 +1,7 @@
 """`pulsar accept`: the person looks at settings that somebody else merged, and lets this computer use them."""
 import os
 
-from . import common, consent, repositories, routines, sync, terminal, watch
+from . import common, consent, crossing, repositories, routines, sync, terminal, watch
 
 
 def cmd_accept(args):
@@ -19,6 +19,7 @@ def cmd_accept(args):
             common.die("nothing was accepted, and nothing starts here")
         common.sh("git", "remote", "set-head", "origin", now, cwd=base)
         watch.note_of(repo).unlink(missing_ok=True)  # its record of the other branch says nothing about this one
+    crossing.once(repo, base, give_up=True)
     try:
         commit, settings, lines = consent.shown(repo, base)
         if not lines:

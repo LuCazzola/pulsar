@@ -15,7 +15,9 @@ pulsar_core/                the rest of the runner, one subject for each module,
   repositories.py           the cache clone, the default branch, `session_git`, `plain_file`
   github_app.py, newapp.py  the agents' app: its tokens; how it is made
   rights.py, trust.py       what a session may write; who is trusted
-  routines.py, sync.py      the routines and timers here; how they follow the default branch
+  routines.py, sync.py      the routines and timers here; how they follow the team and the settings
+  team.py, teamfile.py, briefing.py   whose agents, constellations and texts count; a team in a file; what a session reads
+  crossing.py               once: the team out of a repository from before 0.3.19
   settings.py, local_settings.py, constellations.py   what this machine alone changes
   consent.py, accept.py, places.py   what a computer accepted; what the sandbox may open
   accounts.py, workcopy.py, setupbox.py   an agent's environment, its working copy, its setup
@@ -37,7 +39,8 @@ pulsar_core/                the rest of the runner, one subject for each module,
   bridge/                   the computer's side of the control page
 web/                        the control page: plain modules, no build
 skills/                     what a person or the model invokes
-templates/                  the files that go into a target repository
+templates/pulsar/           the program's own guard, texts, agents, constellations and methods. `config.toml` starts a repository's
+templates/ (the rest)       the files that go into a target repository
 scripts/setup.py            `pulsar setup`: its commands, and the walk through the gates
 scripts/setup_parts/        its subjects: facts, answers, plan, protection, the files, and the gates of each place
 scripts/compare.py          installed files against the templates, for an update
@@ -51,7 +54,8 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 
 | Suite | Proves |
 |---|---|
-| `test_guard.sh`, `test_guard_text.py` | the repository's guard, and that it reads only commands that run |
+| `test_teams.py` | who works here and with which text; the way over; notes; a team in a file |
+| `test_guard.sh`, `test_guard_text.py` | the guard, and that it reads only commands that run |
 | `test_runner.sh` | the runner, with a stub `claude`. `2>/dev/null \| grep -v "^ok"` shows the failures |
 | `test_trust.py` | who is trusted, whose a pull request is, the session guard |
 | `test_desk.py` | what the runner does on GitHub for a session, with attacks |
@@ -70,7 +74,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - `tests/away.py` (`away.sh` for a shell suite) is the first import of each suite. It moves home, state, keys, units and `systemctl` to a temporary folder. `test_package.py` checks that no suite forgets it.
 - `tests/fake_github.py` stands in for GitHub's API.
 - What more than one suite uses is in `tests/helpers.py` (a working copy, a terminal), `helpers_desk.py`, `helpers_bridge.py` and `helpers_setup.py`. These have no tests, and no suite imports another suite.
-- `python3 scripts/compare.py --record` after any change to `templates/`, or `test_compare.py` fails.
+- `python3 scripts/compare.py --record` after a change of the owner's workflow or of `CLAUDE.section.md`, or `test_compare.py` fails.
 - `claude plugin validate .` validates the plugin. `claude --plugin-dir .` loads it.
 - `PULSAR_HOME`, `PULSAR_CONFIG`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` keep `bin/pulsar` away from the real state and timers. `PULSAR_NO_PAGE_CHECK=1` keeps it away from the live page.
 
@@ -78,7 +82,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 
 **Where a thing goes**
 
-- What a run needs goes into `templates/`, because a run sees a fresh clone only. A skill exists only for what a person invokes, or to force a behaviour of the model.
+- What a session reads of pulsar is in `templates/pulsar/`, and names another text as `{pulsar}/<file>`. Nothing that runs, and no right, model, time or limit, is read from a repository. A skill exists only for what a person invokes, or to force a behaviour of the model.
 - All that is particular to one coding agent or system goes into its connector. A connector that lacks a guarantee does not start: add no weaker mode.
 - Work states, check commands and development rules are azimuth's. Define none here.
 - A rule about a role or a file goes into `templates/pulsar/hooks/guard.py`, with a test in `test_guard.sh`. A rule that needs GitHub's answer or a memory of the session goes into `session-guard`, with a test in `test_trust.py`.
@@ -92,7 +96,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - What the environment sets is in `common.py`. Read it as `common.STATE`, never by its bare name.
 - A new command gets its parser and one line of the dispatch in `bin/pulsar`, and its work in a module.
 
-- Before you write a helper, look in `common.py`, `files.py` and `repositories.py`. One thing has one place. `templates/pulsar/hooks/guard.py` alone repeats a few lines of the runner, because it runs in a repository without it.
+- Before you write a helper, look in `common.py`, `files.py` and `repositories.py`. One thing has one place. `templates/pulsar/hooks/guard.py` alone repeats a few lines of the runner, because it starts alone, as a file.
 
 **Safety**
 
@@ -119,7 +123,7 @@ Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 - `state.json` and the requests are one contract: change the page and the runner together.
 - The interview in `talks.py` and in `skills/milestone/SKILL.md` is the same text. A test compares them.
 - Name the runner to a hook or a session as `ME`, never as `__file__`.
-- A template that moves needs an entry in `templates.lock.json`. Update the model's full id in the agent files when a newer Opus ships.
+- Update the model's full id in the agent files when a newer Opus ships.
 - Text a person reads follows `templates/pulsar/WRITING.md`.
 
 **The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.

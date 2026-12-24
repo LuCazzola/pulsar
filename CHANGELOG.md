@@ -25,6 +25,31 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Not tried for real:** SSH and Slurm ran against stand-ins. Podman and Apptainer were never run.
 
+### Your team is yours
+
+**Do this after the update**
+
+1. Update the plugin and run `pulsar install` on each computer. The team goes over by itself at the next start: the same agents, times, models, limits and texts. One line says so.
+2. When everybody who runs pulsar in a repository has this version, run `pulsar setup clean` there. It opens a pull request that takes pulsar's old files out. Until its merge they stay, and only older versions read them.
+
+**Changed**
+
+- Who works on your computer is your own choice, like a shell configuration. The agents, constellations, methods, the guard and the texts come from the program. Your own are in `~/.config/pulsar/agents/`, `constellations/` and `methods/`, or in `~/.config/pulsar/<repo>/` for one project. A repository's are never used, so nobody changes your agents with a merge.
+- `pulsar accept` asks only about the settings that a project shares: setup, checks, sandbox, trust, protected files, merge and review rules, limits.
+- The setup writes three files in a repository, and no hook in `.claude/settings.json`.
+- The times of the constellations and longer sessions for slow checks go into your own file, not into the repository.
+
+**Added**
+
+- `notes/<agent>.md` in a repository: what a project adds for one agent. It is text and changes no right. What your project had written into an agent's file becomes such a note: the setup's pull request offers it, and your own copy is used until the merge.
+- `STANDARDS.md` in a repository, optional: what good is here, in 10 lines at most. The planner and the reviewer judge with it. Only a person changes it.
+- `pulsar team save <file>` and `pulsar team take <file>`: your agents, teams and methods for a colleague. Taking one shows all of it and asks you. It comes from a file only, never from an address.
+- `pulsar setup clean`.
+
+**Gone**
+
+- Comparing and accepting the repository's copies of pulsar's texts, and `SHOW.md`: write in `notes/builder.md` what deserves a picture.
+
 ## Unreleased: 0.3.18
 
 **Changed**

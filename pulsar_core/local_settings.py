@@ -1,10 +1,10 @@
-"""What `~/.config/pulsar/<repo>.toml` may change, for this machine alone, and how it is put over the
-repository's own agents and constellations. settings.py and constellations.py write that file."""
+"""What `~/.config/pulsar/<repo>.toml` may change for one project on this computer, how it is put over the
+agents and constellations of the team, and how a line of it is written."""
 import json
 import re
 import tomllib
 
-from . import common, connectors
+from . import common, connectors, files
 
 
 def check_schedule(schedule):
@@ -13,14 +13,14 @@ def check_schedule(schedule):
         common.die(problem)
 
 
-# What `~/.config/pulsar/<repo>.toml` may change, for this machine alone. Everything else, and every
-# rule that keeps the agents safe (review, protected paths, sandbox, trusted people, what a role may
-# do), is the repository's: it changes through a pull request that people can see.
+# What the file may change. Every rule that keeps the agents safe (review, protected paths, sandbox, trusted
+# people) is the repository's: it changes through a pull request that people can see. What an agent is and may
+# do stands in its own file (`team.py`).
 # [agents.<name>] holds everywhere; [constellations.<name>.agents.<name>] in that constellation only, and wins.
 AGENT_KEYS = ("harness", "model", "effort", "method", "max_minutes", "max_tasks")
 CONSTELLATION_KEYS = ("schedule", "enabled", "max_rounds", "runs", "prefer")
 # What `pulsar constellation` writes there, never `pulsar set`: `order`, the agents of a constellation that
-# this machine alone has or runs with other agents than the repository, and `removed`, for one of the repository that this machine leaves out.
+# this machine alone has or runs with other agents than its file says, and `removed`, for one that this project leaves out.
 MADE_KEYS = ("order", "description", "removed")
 
 
@@ -53,7 +53,7 @@ def local_settings(repo):
     for kind in given:
         if kind not in ("agents", "constellations"):
             common.die(f"{path}: `{kind}` cannot be set on one machine. It holds [agents.<name>] and [constellations.<name>] only; "
-                "any other setting is the repository's, in .skills/pulsar/")
+                "any other setting is the repository's, in .skills/pulsar/config.toml")
     out = {kind: tables(kind, given.get(kind, {})) for kind in ("agents", "constellations")}
     for name, table in out["agents"].items():
         check(f"agents.{name}", AGENT_KEYS, table)
@@ -65,9 +65,35 @@ def local_settings(repo):
     return out
 
 
+def edit_toml(text, table, key, value):
+    """`text` with `key` of `[table]` set to `value`, or taken out for None. Other lines stay."""
+    lines, start = text.splitlines(), None
+    for i, line in enumerate(lines):
+        if re.fullmatch(rf"\s*\[{re.escape(table)}\]\s*(#.*)?", line):
+            start = i
+    new = [] if value is None else [f"{key} = {json.dumps(value, ensure_ascii=False)}"]
+    if start is None:
+        return "\n".join(lines + ([""] if lines and lines[-1].strip() else []) + [f"[{table}]"] + new) + "\n" if new else text
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    at = next((i for i in range(start + 1, end) if re.match(rf"\s*{re.escape(key)}\s*=", lines[i])), None)
+    if at is None:
+        lines[start + 1:start + 1] = new
+    else:
+        lines[at:at + 1] = new
+    return "\n".join(lines) + "\n"
+
+
+def change_local(repo, table, key, value):
+    """Change one line of this machine's file. Returns the text it had."""
+    path = local_file(repo)
+    before = path.read_text() if path.is_file() else ""
+    files.write_whole(path, edit_toml(before or "# Settings of pulsar for this machine only. `pulsar set` writes them; by hand is fine too.\n", table, key, value))
+    return before
+
+
 def local_problem(keys, key, value):
     if key not in keys:
-        return f"`{key}` cannot be set on one machine, only {', '.join(keys)}; change the file in .skills/pulsar/ instead"
+        return f"`{key}` cannot be set on one machine, only {', '.join(keys)}"
     if key in ("max_minutes", "max_tasks", "max_rounds", "runs"):
         good, what = type(value) is int and value >= 1, "a whole number, 1 or more"
     elif key in ("enabled", "removed"):
@@ -82,7 +108,7 @@ def local_problem(keys, key, value):
     elif key == "harness":
         good, what = value in connectors.AGENTS, "one of " + ", ".join(connectors.AGENTS)
     elif key == "method":
-        good, what = isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][\w-]*", value), "the name of a file in .skills/pulsar/methods/, without `.md`"
+        good, what = isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][\w-]*", value), "the name of a method, such as lion"
     elif key == "model":
         good, what = isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][\w.:/\[\]-]*", value), "a model's name, such as opus"
     else:
@@ -91,7 +117,7 @@ def local_problem(keys, key, value):
 
 
 def apply_local(repo, wanted, zoned, methods):
-    """Put this machine's settings over the repository's, and keep the repository's value of each
+    """Put this machine's settings over those of the files, and keep the files' value of each
     in `local`. What an agent has in one constellation only is put on at each session (`in_constellation`)."""
     given, prefix = local_settings(repo), f"{repo}-"
 
@@ -99,12 +125,12 @@ def apply_local(repo, wanted, zoned, methods):
         routine = wanted.get(prefix + name)
         if routine is not None and kind in routine:
             return routine
-        print(f"note: {local_file(repo)} sets the {kind} '{name}', and the repository has none of that name")
+        print(f"note: {local_file(repo)} sets the {kind} '{name}', and there is none of that name")
         return None
 
     def check_method(table):
         if table.get("method", methods[0] if methods else "") not in methods and "method" in table:
-            common.die(f"there is no method '{table['method']}' in .skills/pulsar/methods/, only {', '.join(methods) or 'none'}")
+            common.die(f"there is no method '{table['method']}', only {', '.join(methods) or 'none'}")
     for name, table in given["agents"].items():
         check_method(table)
         put_over(known(name, "agent"), table)

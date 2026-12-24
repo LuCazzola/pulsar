@@ -18,31 +18,28 @@ def cmd_list(_args):
         print(f"{state} {rid:30} {routine.get('schedule') or '(manual)':32} last: {last_text}")
 
 
+SHARED = [f".skills/pulsar/{name}" for name in ("config.toml", "RULES.md", "STANDARDS.md", "notes")]  # what of a repository binds agents
+
+
 def settings_in(path, text):
-    """The settings of one file under .skills/pulsar/ as {name: value}; the prose of an agent
-    file, and any other file, is the one entry "text"."""
+    """The settings of one file under .skills/pulsar/ as {name: value}; a file of words is the one entry "text"."""
     if text is None:
         return {}
-    if path.endswith(".toml"):
-        flat = {}
+    flat = {}
 
-        def walk(table, prefix):
-            for key, value in table.items():
-                walk(value, f"{prefix}{key}.") if isinstance(value, dict) else flat.update({prefix + key: value})
-        try:
-            walk(tomllib.loads(text), "")
-        except tomllib.TOMLDecodeError:
-            return {"text": text}
-        return flat
-    if "/agents/" in path:
-        meta, body = repositories.parse_agent(text)
-        return dict(meta, text=body)
-    return {"text": text}
+    def walk(table, prefix):
+        for key, value in table.items():
+            walk(value, f"{prefix}{key}.") if isinstance(value, dict) else flat.update({prefix + key: value})
+    try:
+        walk(tomllib.loads(text) if path.endswith(".toml") else {"text": text}, "")
+    except tomllib.TOMLDecodeError:
+        return {"text": text}
+    return flat
 
 
 def waiting_settings(base, pulls, policy):
-    """[(pull, [line])] for the open pull requests of trusted people that change a setting of
-    the agents: what each changes against its own start, where the default branch differs still."""
+    """[(pull, [line])] for the open pull requests of trusted people that change a setting that
+    everybody's agents share: what each changes against its own start, where the default branch differs still."""
     main, out = f"refs/remotes/origin/{repositories.default_branch(base)}", []
 
     def at(ref, path):
@@ -56,7 +53,7 @@ def waiting_settings(base, pulls, policy):
         if not start:
             continue
         lines = []
-        for path in repositories.git_try(base, "diff", "--name-only", start, head, "--", ".skills/pulsar/").stdout.splitlines():
+        for path in repositories.git_try(base, "diff", "--name-only", start, head, "--", *SHARED).stdout.splitlines():
             before, after, live = at(start, path), at(head, path), at(main, path)
             short = path.removeprefix(".skills/pulsar/")
             for key in sorted(before.keys() | after.keys()):
@@ -78,7 +75,7 @@ def cmd_status(args):
     if not routines_here:
         common.die(f"no routines for '{repo}'")
     base = repositories.base_clone(repo, routines_here[0]["url"])
-    print(f"{repo}: {'paused' if pause.on(repo) else 'not paused'}. The settings in use, from `{repositories.default_branch(base)}`:")
+    print(f"{repo}: {'paused' if pause.on(repo) else 'not paused'}. Your team, with the settings of `{repositories.default_branch(base)}`:")
     for routine in routines_here:
         if not routine.get("constellation"):
             continue
@@ -93,7 +90,7 @@ def cmd_status(args):
         if active := history.active_now(routine):
             plan = stopping.words(routine["id"], active)
             print(f"  at work: {active.get('agent') or 'it starts'}" + (f". {routine['constellation']} {plan}" if plan else ""))
-    changed = [f"  {s['setting']}: {json.dumps(s['value'], ensure_ascii=False)} (the repository: "
+    changed = [f"  {s['setting']}: {json.dumps(s['value'], ensure_ascii=False)} (else: "
                f"{json.dumps(s['repository'], ensure_ascii=False)})" for s in settings.settings_list(repo) if s["from"] != "repository"]
     if changed:
         print(f"\nset on this machine only, in {local_settings.local_file(repo)}:\n" + "\n".join(changed))

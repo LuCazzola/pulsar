@@ -7,8 +7,8 @@ import time
 
 import compare
 from pulsar_core import (
-    common, consent, files, github_app, installing, package, paint, repositories, states, terminal,
-    workcopy,
+    common, consent, crossing, files, github_app, installing, package, paint, repositories, states, team,
+    terminal, workcopy,
 )
 from pulsar_core.bridge.plain import line_of
 
@@ -29,9 +29,6 @@ def make(s, given):
     if not about.get("default_branch"):
         common.die("GitHub gives no default branch for this repository")
     s.refuse_old()
-    if not s.empty and (foreign := consent.foreign_guard(s.repo, s.fetch())):
-        common.die(f"{foreign}.\nThis computer did not accept this repository yet, so nothing goes on, and nothing of it ran. Look at who wrote that, "
-              "take it out of the default branch, then run `pulsar setup` again")
     answers, sources = propose(s, about)
     account = answers["account"]
     if s.record.get("answers"):
@@ -76,9 +73,8 @@ def notes_of(s, a, sources, about):
         f"Open issues and pull requests: {issues}. The planner puts your issues with no milestone in {states.BUCKET}. "
         "It closes an issue that the code has overtaken, with its evidence." if issues else "",
         f"The sandbox hides {', '.join(hidden)}: the setup will tell you what to run." if hidden else "",
-        "The guard of the repository, .skills/pulsar/hooks/guard.py, is not the one that pulsar ships: "
-        f"{consent.guard_changed(repositories.read_at_default(s.base, '.skills/pulsar/hooks/guard.py'), str(s.merged_config().get('version', '0')))}."
-        if s.installed() and consent.guard_changed(repositories.read_at_default(s.base, ".skills/pulsar/hooks/guard.py"), str(s.merged_config().get("version", "0"))) else ""]))
+        "The repository still has agents or a guard of an older pulsar. They are not used here. `pulsar setup clean` opens a pull request that takes them out."
+        if s.installed() and crossing.left_at(s.base) else ""]))
 
 
 def persons_part(s):
@@ -136,9 +132,8 @@ def plan_text(s, number, a, sources, notes, protect, runner, settings, unaccepte
         for line in unaccepted:
             say(f"    {line}")
         say("")
-    roles = [common.plain_line(f"{name[6:-5]} {value}") for name, value in settings.items() if name.startswith("agent ") and name.endswith(": can")]
-    if roles:
-        say(f"- agents of the repository, and what each may do: {', '.join(roles)}")
+    roles = [common.plain_line(f"{name} {meta.get('can')}") for name, (meta, _) in team.agents(s.repo).items()]
+    say(f"- your agents, and what each may do: {', '.join(roles)}")
     say("- your own pull requests: " + ("no review; a small workflow passes them" if a["review"]["scope"] == "agents"
                                         else "the reviewer decides them too; a pause stops them"))
     starts = [f"{n} {s}" for n, s in a["schedules"].items() if s]
@@ -155,8 +150,8 @@ def plan_text(s, number, a, sources, notes, protect, runner, settings, unaccepte
     say("\nNothing changes in the repository: it has pulsar already" if s.installed()
         else f"\nIn the repository, on the new branch `{BRANCH}`")
     if not s.installed():
-        say(f"- add .skills/pulsar/ and {', '.join(compare.SINGLE.values())}")
-        say("- add a section to CLAUDE.md and two hooks to .claude/settings.json; everything else in them stays")
+        say(f"- add {', '.join(compare.FILES.values())}")
+        say("- add a section to CLAUDE.md; everything else in it stays")
     say("\nOn GitHub")
     if s.empty:
         say(f"- push: the first commit of `{branch}`, with no file in it")

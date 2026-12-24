@@ -670,6 +670,12 @@ class Core(Place):
         self.sh("git", "push", "-q", "origin", "HEAD:main", cwd=self.repo)
         (self.dir / "state/setup/demo.accepted.json").unlink(missing_ok=True)  # the person's own push, of which this GitHub has no record
 
+    def mine(self, name):
+        """The person's own file of an agent."""
+        file = self.dir / f"config/agents/{name}.md"
+        file.parent.mkdir(exist_ok=True)
+        return Path(shutil.copy2(ROOT / f"templates/pulsar/agents/{name}.md", file))
+
     def pulsar(self, *args, ok=True, **env):
         done = subprocess.run([sys.executable, str(RUNNER / "bin/pulsar"), *args], cwd=self.repo, env=dict(os.environ) | env, capture_output=True, text=True)
         if ok is not None:
@@ -755,17 +761,15 @@ class Core(Place):
         self.assertIn(str(self.dir / "state"), hide)
 
     def test_an_agent_that_does_not_hold_every_rule_never_starts(self):
-        file = self.repo / ".skills/pulsar/agents/builder.md"
+        file, config = self.mine("builder"), self.repo / ".skills/pulsar/config.toml"
         whole = file.read_text()
+        config.write_text(re.sub(r"(?m)^\[budget\]$", "[budget]\ndaily_usd = 9", config.read_text()))
+        self.push("a budget")
         for harness, why in (("lame", "Lame Agent does not hold what pulsar needs: guards"), ("mute", "`[budget]` cannot hold")):
             file.write_text(re.sub(r"model: .*\neffort: .*", f"harness: {harness}\nmodel: huge\neffort: hard", whole, count=1))
-            config = self.repo / ".skills/pulsar/config.toml"
-            config.write_text(re.sub(r"(?m)^\[budget\]$", "[budget]\ndaily_usd = 9", config.read_text().replace("\ndaily_usd = 9", "")))
-            self.push(harness)
             self.assertIn(why, self.pulsar("run", "demo-nightly-dev", ok=False))
         self.assertEqual(self.seen(), [])
         file.write_text(re.sub(r"model: .*\neffort: .*", "harness: lame\nmodel: huge\neffort: hard", whole, count=1))
-        self.push("lame again")
         self.pulsar("run", "demo-builder", ok=False)  # by hand there is no preflight: the session's own start refuses
         self.assertEqual(self.seen(), [])
         self.assertIn("does not hold what pulsar needs", self.pulsar("logs", "demo-builder"))
@@ -779,10 +783,9 @@ class Core(Place):
         [first] = [s for s in self.seen() if "program" in s]
         self.assertEqual((first["program"], first["again"]), ("fakeagent", False))
 
-    def test_an_unknown_harness_in_the_repository_stops_the_sync(self):
-        file = self.repo / ".skills/pulsar/agents/builder.md"
+    def test_an_unknown_harness_in_an_agents_file_stops_the_sync(self):
+        file = self.mine("builder")
         file.write_text(file.read_text().replace("model:", "harness: nothing\nmodel:", 1))
-        self.push("wrong")
         self.assertIn("`harness` is one of", self.pulsar("sync", ".", ok=False))
 
 
@@ -793,9 +796,8 @@ class Core(Place):
         shutil.copytree(BIN, bare)
         (bare / "claude").unlink()
         for name in ("planner", "builder", "reviewer"):
-            file = self.repo / f".skills/pulsar/agents/{name}.md"
+            file = self.mine(name)
             file.write_text(re.sub(r"model: .*\neffort: .*", "harness: fake\nmodel: huge\neffort: hard", file.read_text(), count=1))
-        self.push("the second coding agent")
         self.scene(text="did the thing", report="A task is done.\n")
         env = {"PATH": f"{bare}:{Path(sys.executable).parent}:/usr/bin:/bin", "PULSAR_PREFLIGHT": "off"}
         said = self.pulsar("run", "demo-nightly-dev", ok=None, **env)

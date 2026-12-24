@@ -63,7 +63,7 @@ def propose(s, about):
         "ci": {"runs_checks": False},
         "second_person": s.pushers() > 1,
         "timezone": facts.time_zone(),
-        "schedules": facts.constellations(),
+        "schedules": s.constellations(),
         "account": account,
     }
     return answers, sources

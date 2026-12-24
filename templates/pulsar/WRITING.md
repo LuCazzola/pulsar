@@ -1,6 +1,6 @@
 # Writing for the human
 
-This binds every text a person reads: the report, a question, a pull request, a milestone, an issue, and what a pulsar skill says. The person reads it once, in the morning, and did not see your session. Text between agents follows `.skills/pulsar/RECORD.md`.
+This binds every text a person reads: the report, a question, a pull request, a milestone, an issue, and what a pulsar skill says. The person reads it once, in the morning, and did not see your session. Text between agents follows `RECORD.md`.
 
 The style is Simplified Technical English (ASD-STE100), with one exception: **a simple sentence must not cost a fact.**
 

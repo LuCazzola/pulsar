@@ -5,12 +5,12 @@ import re
 import sys
 from pathlib import Path
 
-from . import common, files, github_app, history, local_settings, repositories, routines, settings, sync
+from . import common, files, github_app, history, local_settings, repositories, routines, sync, team
 from .connectors import ConnectorError
 
 
 def constellations_removed(repo):
-    """The repository's constellations that this machine leaves out."""
+    """The constellations that this project leaves out here."""
     return sorted(name for name, table in local_settings.local_settings(repo)["constellations"].items() if table.get("removed"))
 
 
@@ -28,7 +28,7 @@ def without_table(text, table):
 
 def change_constellations(repo, action, name, agents=(), description="", schedule=""):
     """Add, change, remove or bring back a constellation on this machine only: no commit, and no other computer changes.
-    It can only put the repository's agents in an order. What an agent may do stays in the repository."""
+    It can only put the agents that are here in an order. What an agent may do stands in its own file."""
     if os.environ.get("PULSAR_CAN"):
         common.die("constellations are the owner's; an agent session changes none")
     if action == "add" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
@@ -48,11 +48,11 @@ def change_constellations(repo, action, name, agents=(), description="", schedul
         if action in ("add", "agents"):
             unknown = [a for a in agents if "agent" not in routines_here.get(f"{repo}-{common.slug(a)}", {})]
             if unknown:
-                common.die(f"there is no agent '{unknown[0]}' in this repository")
+                common.die(f"there is no agent '{unknown[0]}' here")
             if action == "agents" and not there.get("constellation"):
                 common.die(f"there is no constellation '{name}' here")
             if not agents and not there.get("changed"):
-                common.die(f"'{name}' has the repository's own agents" if there and not there.get("own") else "name one agent or more")
+                common.die(f"'{name}' has its usual agents" if there and not there.get("own") else "name one agent or more")
             changes = {"order": list(agents), **({"description": description, "schedule": schedule} if action == "add" else {})}
             if not agents:
                 changes = {"order": None}
@@ -71,13 +71,13 @@ def change_constellations(repo, action, name, agents=(), description="", schedul
             changes = {"removed": None}
         if changes:
             for key, value in reversed(changes.items()):
-                settings.change_local(repo, table, key, value)
+                local_settings.change_local(repo, table, key, value)
         else:
             files.write_whole(path, without_table(before, table))
         try:
             sync.sync_repo(repo, next(iter(routines_here.values()))["url"])
             if routines.routine_path(rid).exists() == (action == "remove"):
-                common.die("the repository changed meanwhile: look again")
+                common.die("something changed meanwhile: look again")
         except (SystemExit, ConnectorError) as stop:
             files.write_whole(path, before) if before else path.unlink(missing_ok=True)
             common.die(f"nothing changed: {str(getattr(stop, 'code', stop)).removeprefix('pulsar: ')}")
@@ -85,19 +85,13 @@ def change_constellations(repo, action, name, agents=(), description="", schedul
         held.close()
 
 
-def agent_problems(path):
-    """What is wrong with an agent's file, before it is merged: after that, it would stop every timer."""
-    path = Path(path)
-    meta, body = repositories.parse_agent(path.read_text())
-    root, body = path.resolve().parent.parent, " ".join(body.split())
-    first, whole = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0], ("name", "can", "model", "effort", "max_minutes", "max_tasks")
-    methods = [p.stem for p in (root / "methods").glob("*.md")]
+def setting_problems(name, meta, methods):
+    """What is wrong with the settings of an agent `name`."""
+    whole = ("name", "can", "model", "effort", "max_minutes", "max_tasks")
     out = [f"`{key}` is missing" for key in whole if not meta.get(key)]
     out += [f"`{key}` is no setting of an agent" for key in meta if key not in whole + ("harness", "method", "schedule")]
-    if meta.get("name") and (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", meta["name"]) or meta["name"] != path.stem):
-        out.append(f"`name` has small letters, digits and `-`, and is the name of the file: {path.stem}")
-    if (root / "constellations" / f"{path.stem}.toml").exists():
-        out.append(f"a constellation has the name '{path.stem}' already")
+    if meta.get("name") and (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", meta["name"]) or meta["name"] != name):
+        out.append(f"`name` has small letters, digits and `-`, and is the name of the file: {name}")
     if meta.get("can") and meta["can"] not in github_app.ROLES:
         out.append(f"`can` is one of {', '.join(github_app.ROLES)}, not '{meta['can']}'")
     for key in local_settings.AGENT_KEYS:
@@ -106,11 +100,23 @@ def agent_problems(path):
             out.append(local_settings.local_problem(local_settings.AGENT_KEYS, key, int(value) if key.startswith("max_") and value.isdigit() else value))
     if meta.get("method") and meta["method"] not in methods:
         out.append(f"there is no method '{meta['method']}', only {', '.join(sorted(methods)) or 'none'}")
+    return [line for line in out if line]
+
+
+def agent_problems(path):
+    """What is wrong with an agent's file, before it is used: it would stop every timer."""
+    path = Path(path)
+    meta, body = repositories.parse_agent(path.read_text())
+    root, body = path.resolve().parent.parent, " ".join(body.split())
+    first = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0]
+    out = setting_problems(path.stem, meta, {p.stem for folder in (root, team.program()) for p in (folder / "methods").glob("*.md")})
+    if (root / "constellations" / f"{path.stem}.toml").exists():
+        out.append(f"a constellation has the name '{path.stem}' already")
     if not first.startswith("You ") or len(first.split()) > 20:
         out.append("its text starts with its job: \"You …\", one sentence of 20 words at most")
     if len(body.split()) < 40:
         out.append("its text also says what it takes first, what one task is, and when a task is done")
-    return [line for line in out if line]
+    return out
 
 
 def cmd_agent(args):
@@ -124,4 +130,4 @@ def cmd_agent(args):
 def cmd_constellation(args):
     change_constellations(args.repo or routines.repo_here(), args.action, args.name, getattr(args, "agents", ()), getattr(args, "description", ""), getattr(args, "schedule", ""))
     print({"add": f"{args.name} is there, on this machine only", "remove": f"{args.name} is removed on this machine",
-           "agents": f"{args.name} runs {', '.join(getattr(args, 'agents', ())) or 'the agents of the repository'}, from its next pass", "back": f"{args.name} is back"}[args.action])
+           "agents": f"{args.name} runs {', '.join(getattr(args, 'agents', ())) or 'its usual agents'}, from its next pass", "back": f"{args.name} is back"}[args.action])

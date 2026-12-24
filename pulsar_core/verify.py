@@ -93,7 +93,7 @@ def verify_unaccepted(repo, work, plan=""):
     print("the settings of this checkout are not the ones that you accepted on this computer:\n" + "\n".join(f"  {common.plain_line(line)}" for line in lines), flush=True)
     if not terminal.at_terminal():
         common.die("nothing ran: these settings decide what runs on this computer, so say yes to them yourself. Run in a terminal: pulsar verify")
-    if not terminal.says_yes("Run its setup command, its checks and its guard here?"):
+    if not terminal.says_yes("Run its setup command and its checks here?"):
         common.die("nothing ran")
     return commit
 
@@ -135,7 +135,7 @@ def cmd_verify(args):
         written = common.sh("git", "config", "--get", "remote.origin.url", cwd=checkout, check=False)
         commit = verify_unaccepted(repo, work, args.plan)
         config, agent = consent.config(work, commit), routines.agents_of(repo)[0]
-        workcopy.bring_guard(work, work, commit)
+        workcopy.bring_guard(work)
         if args.login:
             sys.exit(1 if show_login_test(repo, written, work, config) else 0)
         commands = workcopy.check_commands(work, config)

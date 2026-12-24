@@ -10,11 +10,13 @@ import tempfile
 from pathlib import Path
 
 from . import (
-    accounts, common, connectors, consent, desk, files, github_app, history, installing, locks, package, places,
-    repositories, reviews, rights, routines, states, sync, trust,
+    accounts, common, connectors, consent, crossing, desk, files, github_app, history, installing, locks, package, places,
+    repositories, reviews, rights, routines, states, sync, team, trust,
 )
 from .bridge import page
 from .jobs import place as job_places
+
+STANDARDS, STANDARDS_MOST = ".skills/pulsar/STANDARDS.md", 10
 
 
 def who_pushes(collaborators):
@@ -168,17 +170,13 @@ def cmd_doctor(args):
     say(None, "roles that run the setup", ", ".join(setup_roles))
     if config.get("environment", {}).get("setup_sandbox", True) is False:
         say(None, "the setup command runs without its sandbox", "`setup_sandbox = false`: what the project's dependencies bring runs as you, before each session")
-    for agent in agents:
-        uncovered = agent.repository_guard(lambda path: repositories.read_at_default(base, path))
-        say(None if uncovered else True, "your own sessions here start the guard too", uncovered)  # an agent session brings its own
-        if not uncovered and agent.guard_note(lambda path: repositories.read_at_default(base, path)):
-            say(None, "the guard's hook has a newer form", agent.guard_note(lambda path: repositories.read_at_default(base, path)))
-    changed = consent.guard_changed(repositories.read_at_default(base, ".skills/pulsar/hooks/guard.py"), str(config.get("version", "0")))
-    say(None if changed is None else not changed, "the guard is the one that pulsar ships",
-        "this runner is older than the repository's files, so it cannot tell" if changed is None else changed)
+    say(team.guard_file().is_file(), "pulsar's own guard is there for each session")
+    rules = [line for line in (repositories.read_at_default(base, STANDARDS) or "").splitlines() if line.startswith("- ")]
+    say(None if len(rules) > STANDARDS_MOST else True, "the project's standards are short",
+        f"{STANDARDS} has {len(rules)} lines with `- `, and agents keep {STANDARDS_MOST} at most in mind" if len(rules) > STANDARDS_MOST else "")
     older = common.version_key(str(config.get("version", "0"))) < common.version_key(common.VERSION)
     say(None if older else True, "the repository's pulsar files are of this version", f"they are of {common.plain_line(str(config.get('version', 'no version')))}, and this pulsar is {common.VERSION}. "
-        "Their guard and their rules lack what came since: `/pulsar:init` updates them" if older else "")
+        "`/pulsar:init` updates them" if older else "")
     say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
     # Who is trusted
     about = api("")
@@ -191,6 +189,10 @@ def cmd_doctor(args):
     except consent.Unknown as error:
         linked = str(error)
     say(not linked, "pulsar's own files are no links", linked)
+    if not linked:
+        left = crossing.left_at(base)
+        say(None if left else True, "the repository has no files of an older pulsar", "it has agents, a guard or texts that this version does not use. `pulsar setup clean` opens a "
+            "pull request that takes them out. Merge it when everybody here has this version" if left else "")
     # GitHub
     full_name = f"{owner}/{name}"
     branch = repositories.default_branch(base)
@@ -226,9 +228,9 @@ def cmd_doctor(args):
             f"{branch} takes changes through pull requests")
         say(bool((protection.get("enforce_admins") or {}).get("enabled")), f"protection of {branch} binds administrators too")
         everybody, asks = api("collaborators?per_page=100"), protection.get("required_pull_request_reviews") or {}
-        team = who_pushes(everybody) if isinstance(everybody, list) else []
-        if len(team) > 1:
-            lacks = (f"{len(team)} people can push, and GitHub asks for no approval: each of them alone can change what runs on your computer"
+        pushers = who_pushes(everybody) if isinstance(everybody, list) else []
+        if len(pushers) > 1:
+            lacks = (f"{len(pushers)} people can push, and GitHub asks for no approval: each of them alone can change what runs on your computer"
                      if not asks.get("required_approving_review_count") else "an approval stays when a new commit comes after it" if not asks.get("dismiss_stale_reviews")
                      else "who pushes the last commit can approve it too" if not asks.get("require_last_push_approval") else "")
             say(not lacks, f"no single person changes {branch}",

@@ -45,7 +45,7 @@ class Out(Bridge):
                          {"id": "nightly", "does": "Builds at night.", "on": True, "by_hand": False, "schedule": "*-*-* 01:00:00", "timezone": "Europe/Rome",
                           "rounds": 2, "loop": ["builder"], "running": None})
         self.assertEqual({k: night["agents"][1][k] for k in ("id", "model", "effort", "method", "methods", "max_minutes", "max_tasks")},
-                         {"id": "builder", "model": "opus", "effort": "high", "method": "lion", "methods": ["lion", "other"], "max_minutes": 90, "max_tasks": 1})
+                         {"id": "builder", "model": "opus", "effort": "high", "method": "lion", "methods": ["elephant-goldfish", "lion", "other"], "max_minutes": 90, "max_tasks": 1})
         self.assertEqual(night["agents"][0]["methods"], [])
         self.assertEqual(state["milestones"], [{"number": 3, "short": "Export the list", "title": MILESTONE["title"], "plain": "A user can save the list.",
                                                 "done_when": ["app export writes a file", "The button works"], "done": 2, "total": 3, "due": "2099-02-01", "rank": 0,
@@ -538,7 +538,7 @@ class In(Bridge):
         self.look()
         names = lambda: [c["id"] for c in self.state()["constellations"]]  # noqa: E731
         add = lambda name, *agents, schedule="": dict(constellation=name, does="", agents=list(agents), schedule=schedule)  # noqa: E731
-        self.assertEqual([(a["id"], a["can"], a["does"]) for a in self.state()["crew"]], [("builder", "code", "Build."), ("planner", "plan", "Plan.")])
+        self.assertLessEqual({("builder", "code", "Build."), ("planner", "plan", "Plan.")}, {(a["id"], a["can"], a["does"]) for a in self.state()["crew"]})
         self.done("constellation-add", **add("mine", "builder", "planner", schedule="*-*-* 05:00:00"))
         mine = next(c for c in self.state()["constellations"] if c["id"] == "mine")
         self.assertEqual((mine["own"], mine["schedule"], mine["by_hand"], [a["id"] for a in mine["agents"]]), (True, "*-*-* 05:00:00", False, ["builder", "planner"]))
@@ -551,14 +551,14 @@ class In(Bridge):
         self.assertEqual(local_settings.local_file("demo").read_text(), before, "a refused one leaves nothing")
         self.done("constellation-remove", constellation="mine")
         self.assertNotIn("mine", local_settings.local_file("demo").read_text(), "one of this computer goes with its settings")
-        self.assertEqual((names(), self.state()["removed"]), (["nightly"], []))
+        self.assertEqual((names(), "nightly" in self.state()["removed"]), (["nightly"], False))
         self.done("constellation-remove", constellation="nightly")
-        self.assertEqual((names(), self.state()["removed"]), ([], ["nightly"]))
+        self.assertEqual((names(), "nightly" in self.state()["removed"]), ([], True))
         self.assertEqual(sync.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
         self.assertFalse(routines.routine_path("demo-nightly").exists(), "a sync does not bring it back")
         self.refused("bring it back", "constellation-add", **add("nightly", "builder"))
         self.done("constellation-back", constellation="nightly")
-        self.assertEqual((names(), self.state()["removed"]), (["nightly"], []))
+        self.assertEqual((names(), "nightly" in self.state()["removed"]), (["nightly"], False))
         self.refused("was not removed", "constellation-back", constellation="nightly")
         self.patch(history, "active_now", lambda routine: {"agent": "builder"})
         self.refused("runs now", "constellation-remove", constellation="nightly")
@@ -569,7 +569,7 @@ class In(Bridge):
         nightly = lambda: (lambda c: ([a["id"] for a in c["agents"]], c["loop"], c["changed"], c["own"]))(self.state()["constellations"][0])  # noqa: E731
         theirs = (["planner", "builder"], ["builder"], False, False)
         self.assertEqual(nightly(), theirs)
-        self.refused("repository's own agents", "constellation-agents", constellation="nightly", agents=[])
+        self.refused("has its usual agents", "constellation-agents", constellation="nightly", agents=[])
         self.done("constellation-agents", constellation="nightly", agents=["builder", "planner"])
         self.assertEqual(nightly(), (["builder", "planner"], ["builder"], True, False))
         self.done("constellation-agents", constellation="nightly", agents=["planner"])
@@ -577,7 +577,7 @@ class In(Bridge):
         self.refused("no agent 'ghost'", "constellation-agents", constellation="nightly", agents=["ghost"])
         self.refused("no constellation", "constellation-agents", constellation="other", agents=["planner"])
         self.done("constellation-remove", constellation="nightly")
-        self.assertEqual(self.state()["removed"], ["nightly"], "one of the repository can come back, also with other agents")
+        self.assertIn("nightly", self.state()["removed"], "one that is not the person's own can come back, also with other agents")
         self.done("constellation-back", constellation="nightly")
         self.done("constellation-agents", constellation="nightly", agents=[])
         self.assertEqual(nightly(), theirs)

@@ -18,7 +18,7 @@ import away  # noqa: F401  (first: it moves the tests away from this computer)
 from helpers import BOT, Installed, MALLORY, OWNER, R, ROOT, RUNNER, comment, issue, pull
 from helpers_bridge import Bridge, CONTEXT, INSIDE, MERGE, MILESTONE, asked_text
 from pulsar_core import (  # noqa: E402
-    connectors, login_guard, milestone_texts, milestones, pause, reading, routines, session, sync, workcopy,
+    connectors, constellations, login_guard, milestone_texts, milestones, pause, reading, routines, session, workcopy,
 )
 
 
@@ -304,9 +304,7 @@ class Report(Shown):
         self.assertEqual(next(i for i in part["items"] if i["number"] == 31)["text"], "", "without the line, its title says it")
 
     def test_a_task_goes_to_the_constellation_that_took_it(self):
-        self.files({".skills/pulsar/constellations/hotfix.toml": 'description = "Now."\nagents = ["builder"]\ntarget = "agents/pulsar/main"\n'})
-        self.accept()
-        self.assertEqual(sync.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
+        constellations.change_constellations("demo", "back", "hotfix")
         self.ran(hours=1)
         self.ran("demo-hotfix", hours=2)
         self.ran("demo-builder", hours=2, by="demo-hotfix", tasks=[4, 7])
@@ -588,30 +586,6 @@ print(json.dumps({{"result": "done", "session_id": "s", "is_error": False}}))
     def test_the_tokens_of_a_session_end_with_it(self):
         self.session_that({})
         self.assertEqual(len(self.calls("DELETE /installation/token")), len(self.calls("POST /app/installations/7/access_tokens")))
-
-
-class Frame(unittest.TestCase):
-    """The repository says what deserves a picture. Pulsar says only how to hand it over."""
-
-    def test_the_file_is_the_repositorys_own(self):
-        import tempfile
-        text = (ROOT / "templates/pulsar/SHOW.md").read_text()
-        self.assertTrue(text.startswith("<!--") and text.rstrip().endswith("-->"), "empty but for a comment")
-        self.assertEqual((ROOT / "templates/pulsar/agents/builder.md").read_text().count("SHOW.md"), 1)
-        compare = [sys.executable, str(ROOT / "scripts/compare.py")]
-        with tempfile.TemporaryDirectory() as repo:
-            (Path(repo) / ".skills/pulsar").mkdir(parents=True)
-            (Path(repo) / ".skills/pulsar/config.toml").write_text('version = "0.2.0"\n')
-            mine = Path(repo) / ".skills/pulsar/SHOW.md"
-            state = lambda: next(f["state"] for f in json.loads(subprocess.run([*compare, repo, "--json"], capture_output=True, text=True).stdout)["files"]  # noqa: E731
-                                 if f["path"].endswith("SHOW.md"))
-            self.assertEqual(state(), "new")
-            self.assertEqual(subprocess.run([*compare, repo, "--apply", ".skills/pulsar/SHOW.md"], capture_output=True).returncode, 0)
-            self.assertEqual(mine.read_text(), text)
-            mine.write_text("- My own line\n")
-            self.assertEqual(state(), "data")
-            self.assertNotEqual(subprocess.run([*compare, repo, "--apply", ".skills/pulsar/SHOW.md"], capture_output=True).returncode, 0)
-            self.assertEqual(mine.read_text(), "- My own line\n")
 
 
 if __name__ == "__main__":

@@ -106,13 +106,7 @@ expect 0 "agent may check its gh login" "$(bash_event 'gh auth status')" PULSAR_
 expect 2 "agent cannot print the token"   "$(bash_event 'gh auth token')" PULSAR_CAN=plan
 expect 0 "a person may use the API directly" "$(bash_event 'curl https://api.github.com/repos/o/r')"
 expect 0 "agent still uses gh"            "$(bash_event 'gh api repos/o/r/issues/3')" PULSAR_CAN=code
-ok_matcher() { python3 - "$1" <<'PY'
-import json, re, sys
-matcher = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["matcher"]
-sys.exit(0 if all(re.fullmatch(matcher, t) for t in ("Bash", "Edit", "mcp__github__merge_pull_request")) else 1)
-PY
-}
-if ok_matcher "$(dirname "$GUARD")/../../claude/settings.json"; then echo "ok   the hook's matcher covers connector tools"; else echo "FAIL the hook's matcher covers connector tools"; fail=1; fi
+
 expect ask "edit agent file"                "$(edit_event .skills/pulsar/agents/builder.md)" $ASKS
 expect 2 "agent cannot delete a local foreign branch" "$(bash_event 'git branch -D feature-x')" PULSAR_CAN=code
 expect 0 "human pushes any branch"        "$(bash_event 'git push origin HEAD:release-1.1')"

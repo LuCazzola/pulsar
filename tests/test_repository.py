@@ -56,7 +56,7 @@ class Hostile(Sessions):
         self.assertEqual(meta["outcome"], "success", meta)
         return json.loads(self.seen.read_text())
 
-    def test_nothing_of_it_runs_in_any_role_and_the_accepted_guard_holds(self):
+    def test_nothing_of_it_runs_in_any_role_and_the_guard_holds(self):
         for agent in ("planner", "builder", "reviewer"):
             with self.subTest(agent):
                 self.assertEqual(self.play(agent)["passes"], ["src/new.py", "GOALS.md"])
@@ -64,15 +64,6 @@ class Hostile(Sessions):
 
     def test_the_guard_is_not_the_file_of_the_working_copy(self):
         self.assertNotIn(GUARD, self.play("builder", f"open({GUARD!r}, 'w').write('')\n")["passes"])
-
-    def test_without_an_accepted_guard_no_session_starts(self):
-        for step in (["rm", "-q", "--cached", GUARD], ["commit", "-qm", "no guard"], ["push", "-q", "origin", "main"]):
-            git(self.checkout, *step)
-        self.accept()
-        meta = self.run_("builder", f"open({str(self.seen)!r}, 'w')")
-        self.assertEqual((meta["outcome"], self.seen.exists()), ("preflight-failed", False))
-        self.assertIn("has no .skills/pulsar/hooks/guard.py", meta["summary"])
-
 
 class Words(Sessions):
     def test_the_prompt_names_the_instructions_and_the_skills_of_the_accepted_commit(self):

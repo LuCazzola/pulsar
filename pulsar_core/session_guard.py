@@ -323,7 +323,7 @@ class Guard:
         tries = self.memory.setdefault("writing", {})
         if faults and tries.get(kind, 0) < 2:
             tries[kind] = tries.get(kind, 0) + 1
-            raise Refused(f"the human reads this {kind}, and it breaks .skills/pulsar/WRITING.md. Split these, and lose no fact:\n- "
+            raise Refused(f"the human reads this {kind}, and it breaks WRITING.md of pulsar. Split these, and lose no fact:\n- "
                           + "\n- ".join(faults[:6]) + (f"\n- and {len(faults) - 6} more" if len(faults) > 6 else "") + "\nThen send it again")
 
     def file(self, given, cwd):
@@ -562,7 +562,7 @@ class Guard:
                           "tree, run `git worktree add` and name the folder in the prompt")
         if not given["model"] or given["fork"]:
             raise Refused("name the `model` of each subagent, by how hard its job is: `haiku` mechanical, `sonnet` ordinary, `opus` hard "
-                          "(`.skills/pulsar/methods/elephant-goldfish.md`). A fork takes yours, so start a fresh one")
+                          "(the method elephant-goldfish). A fork takes yours, so start a fresh one")
         mine, asked, efforts = self.session.get("effort"), given["effort"], self.efforts
         if mine in efforts and asked in efforts and efforts.index(asked) > efforts.index(mine):
             raise Refused(f"a subagent's `effort` is at most yours, `{mine}`: leave it out or lower it")

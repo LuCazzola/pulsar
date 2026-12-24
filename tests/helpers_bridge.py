@@ -16,8 +16,8 @@ import away  # noqa: F401  (first: it moves the tests away from this computer)
 
 from helpers import BOT, MALLORY, OWNER, R, RUNNER, SHA, Installed, git, issue, pull
 from helpers_desk import MAIN, URL
-from pulsar_core import connectors, locks, offers, routines, session, sync
-from pulsar_core.bridge import page, statebox
+from pulsar_core import connectors, crossing, locks, offers, routines, session, sync
+from pulsar_core.bridge import page, statebox, trouble
 
 FULL, STATE_REPO = "acme/demo", "acme/pulsar-state"
 CLAUDE = """#!/usr/bin/env python3
@@ -87,6 +87,7 @@ class Bridge(Installed):
         (home / "setup").mkdir(parents=True, exist_ok=True)
         (home / "setup/demo.json").write_text('{"ready": "2026-12-22"}')
         self.assertEqual(sync.sync_quietly("demo", "https://github.com/acme/demo.git"), "")
+        trouble.note("demo", crossing.KEY)  # the words about the way over: tests/test_crossing.py
         self.world()
         subprocess.run(["git", "init", "-q", "--bare", str(self.fake / "state.git")], check=True)
         self.about(True)

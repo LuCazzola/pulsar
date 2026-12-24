@@ -1,7 +1,6 @@
 """Pulsar's files in the repository, on the branch of the setup. What a person wrote stays."""
 import json
 import os
-import re
 import stat
 import subprocess
 import sys
@@ -9,13 +8,13 @@ import tomllib
 from contextlib import contextmanager
 
 import compare
-from pulsar_core import common, consent, files, github_app, settings
+from pulsar_core import common, consent, files, github_app, local_settings, team
 
 from . import answers
 from .project import BRANCH, CONFIG
-from .steps import Stop, last_line, the_agent
+from .steps import Stop, last_line
 
-SHARED = ("CLAUDE.md", ".claude/settings.json")  # of the repository, with a part that is pulsar's
+SHARED = ("CLAUDE.md",)  # of the repository, with a part that is pulsar's
 
 
 @contextmanager
@@ -30,36 +29,17 @@ def persons_files():
 
 def templates(s):
     """Installed path -> template."""
-    return {path: template for template, path in compare.template_files().items()}
+    return {path: template for template, path in compare.FILES.items()}
 
 
 def shared(s, path, text):
     """The file the repository shares with others, with pulsar's part added; `text` is None when
     there is no such file. Everything that was in it stays."""
-    if path == "CLAUDE.md":
-        section = (compare.TEMPLATES / "CLAUDE.section.md").read_text()
-        if text and compare.block_of(text, "## pulsar"):
-            return text
-        return section if not (text or "").strip() else text.rstrip("\n") + "\n\n" + section
-    template = json.loads((compare.TEMPLATES / "claude/settings.json").read_text())
-    try:
-        have = json.loads(text) if (text or "").strip() else {}
-        present = compare.hooks_of(json.dumps(have))
-    except (ValueError, AttributeError, TypeError) as error:
-        raise Stop(f"{path} cannot be read as {the_agent().name} settings: {error}. Correct it; it is not changed", "you") from None
-    now = {compare.old_hook(h["command"]): h["command"] for entries in template["hooks"].values() for entry in entries for h in entry["hooks"]}
-    renewed = False
-    for hook in (h for entries in have.get("hooks", {}).values() for entry in entries for h in entry.get("hooks", [])):
-        if hook.get("command") and hook["command"] in now:  # the guard's hook of an earlier version
-            hook["command"], renewed = now[hook["command"]], True
-    present = compare.hooks_of(json.dumps(have))
-    missing = [(event, entry) for event, entries in template["hooks"].items() for entry in entries
-               if any((event, entry.get("matcher", ""), h["command"]) not in present for h in entry["hooks"])]
-    if not missing and not renewed:
+    template, _, heading = compare.SECTION
+    section = (compare.TEMPLATES / template).read_text()
+    if text and compare.block_of(text, heading):
         return text
-    for event, entry in missing:
-        have.setdefault("hooks", {}).setdefault(event, []).append(entry)
-    return json.dumps(have, indent=2, ensure_ascii=False) + "\n"
+    return section if not (text or "").strip() else text.rstrip("\n") + "\n\n" + section
 
 
 def managed(s):
@@ -82,7 +62,7 @@ def config_gaps(s, have):
 
 def set_toml(text, section, key, value):
     """`text` with `key` of `[section]` set; None takes it out."""
-    out = settings.edit_toml(text, section, key, value)
+    out = local_settings.edit_toml(text, section, key, value)
     try:
         good = tomllib.loads(out).get(section, {}).get(key) == value
     except ValueError:
@@ -90,16 +70,6 @@ def set_toml(text, section, key, value):
     if not good:
         raise Stop(f"`{key}` under `[{section}]` cannot be set by program. Write by hand: {key} = {json.dumps(value)}", "you")
     return out
-
-
-def set_schedule(text, schedule):
-    line = f"schedule = {json.dumps(schedule)}" if schedule else ""
-    out, there = re.subn(r"(?m)^schedule *=.*$", lambda _: line, text)
-    return out if there else f"{text.rstrip()}\n{line}\n"
-
-
-def set_front(text, key, value):
-    return re.sub(rf"(?m)^{key}:.*$", f"{key}: {value}", text, count=1)
 
 
 def gate_branch(s):
@@ -110,7 +80,7 @@ def gate_branch(s):
             return f"`{BRANCH}` is committed"
         raise Stop(f"the checkout is on `{s.branch() or 'no branch'}`, not on `{BRANCH}`")
     # Only pulsar's files may be changed here: the commit must hold nothing of the person's.
-    managed = {*compare.template_files().values(), *SHARED}
+    managed = {*compare.FILES.values(), *SHARED}
     changed = [f[3:].strip('"') for f in s.git("status", "--porcelain", "-uall").stdout.splitlines()]
     others = [f for f in changed if f not in managed]
     if others:
@@ -140,16 +110,12 @@ def do_branch(s):
 
 
 def guard_works(s):
-    """The guard's own test: it must refuse an agent's edit of the rules, exit 2. The plugin's file is what runs, never
-    the repository's: that one must be equal."""
+    """The guard's own test: it must refuse an agent's edit of the rules, exit 2."""
     if s.installed() or s.branch() != BRANCH:
         return True
-    mine = compare.TEMPLATES / "pulsar/hooks/guard.py"
-    if s.read(".skills/pulsar/hooks/guard.py") != mine.read_text():
-        return False
     event = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": ".skills/pulsar/RULES.md"}})
     env = {k: v for k, v in os.environ.items() if k != "PULSAR_HUMAN"} | {"CLAUDE_PROJECT_DIR": str(s.root), "PULSAR_CAN": "code"}
-    return subprocess.run([sys.executable, "-I", str(mine)], input=event, env=env, cwd=s.root,
+    return subprocess.run([sys.executable, "-I", str(team.guard_file())], input=event, env=env, cwd=s.root,
                           capture_output=True, text=True).returncode == 2
 
 
@@ -164,12 +130,7 @@ def file_changes(s):
     for (section, key), value in reversed(config_gaps(s, s.config() or tomllib.loads(config)).items()):  # a new line goes to the top of its section
         config = set_toml(config, section, key, value)
     set_to(CONFIG, config)
-    for name, schedule in s.record["answers"]["schedules"].items():
-        path = f".skills/pulsar/constellations/{name}.toml"
-        text = out.get(path) or s.read(path)
-        if text and tomllib.loads(text).get("schedule", "") != schedule:
-            set_to(path, set_schedule(text, schedule))
-    for path in SHARED:  # last: from the settings on, the guard is on
+    for path in SHARED:
         set_to(path, shared(s, path, s.read(path)))
     return out
 
@@ -181,7 +142,7 @@ def gate_files(s):
     if changes:
         raise Stop(f"{len(changes)} files are not as the plan says, such as {changes[0]}")
     if not guard_works(s):
-        raise Stop("the guard does not refuse an agent's edit of the rules, or .skills/pulsar/hooks/guard.py is not the plugin's")
+        raise Stop("pulsar's guard does not refuse an agent's edit of the rules, or it is not there")
     return f"{len(templates(s))} files, and the guard refuses an agent's edit"
 
 

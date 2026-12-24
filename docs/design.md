@@ -12,12 +12,12 @@ A repository advances on its own. The human writes milestones and rules, answers
 
 - State lives on GitHub and in git. Sessions are disposable, and start with no memory.
 - Agents coordinate through issues, labels, branches and pull requests, never through messages. A session has no tool that sends one.
-- Every run uses a fresh clone that was never trusted. So all that a run needs is committed in the target repository.
+- Every run uses a fresh clone that was never trusted. So what a project tells its agents is committed in the target repository. Who works there comes from the person's computer.
 - Every loop has a brake: time, tasks, a budget, a stuck procedure, a pause.
 
 ## Two layers
 
-**The runner** (`bin/pulsar` starts it, `pulsar_core/` is it) knows routines: a prompt, a repository, a schedule, a history. **The templates and skills** add the project's autonomy: protocol, roles, rules.
+**The runner** (`bin/pulsar` starts it, `pulsar_core/` is it) knows routines: a prompt, a repository, a schedule, a history. **The team and the skills** add the project's autonomy: protocol, agents, rules.
 
 Alternatives were checked and set aside. Cloud scheduled tasks run on Anthropic's machines. Their self-hosted runner is for Team and Enterprise. Desktop tasks need the app open. `/loop` needs an open session.
 
@@ -25,7 +25,7 @@ Alternatives were checked and set aside. Cloud scheduled tasks run on Anthropic'
 
 The last three versions stay. A session keeps the version that it started with. A restless run takes the new one at its next pass.
 
-**Sync runs on a change, not on a clock.** Every run and every pass syncs first. A `SessionStart` hook syncs when the human opens the repository, and the `sync` skill after a merge. It reads merged work only, so an agent cannot change its own schedule. Not covered: a change merged on GitHub reaches the timers only at the next run or session.
+**Sync runs on a change, not on a clock.** Every run and every pass syncs first. The `sync` skill does it after a merge. It reads the person's own files and the accepted settings, so an agent cannot change its own schedule. Not covered: a changed file of the person reaches the timers only at the next run, or with `pulsar sync`.
 
 **One session, in order:**
 
@@ -40,8 +40,8 @@ The last three versions stay. A session keeps the version that it started with. 
 **The settings that bind a computer** (`pulsar_core/consent.py`) are read from the default branch, where everybody who can merge writes. So each computer keeps what its person accepted, in `setup/<repo>.accepted.json`. `sync_repo` and `do_run` compare. The page's routines, timers and sessions stay as they were until the answer is yes.
 
 - GitHub's activity list is followed back from the last commit to the accepted one, by the account's id. A gap, a fault or another account means no.
-- The yes to a plan counts for the settings in it, and for all that lies in the repository already: `consent.shown` puts it into the plan, whatever the repository says of itself. `foreign_guard` stops a setup before that.
-- **A session takes no settings from the repository** (`--setting-sources`). So nothing there needs a judge: no hook, variable or MCP server of the project starts. `bring_guard` puts the guard of the accepted commit beside the working copy, and `project_words` names the project's instructions and skills in the prompt, because the coding agent then loads neither. An earlier form read each hook line and let some pass. Each audit found another way around it.
+- The yes to a plan counts for the settings in it, and for all that lies in the repository already: `consent.shown` puts it into the plan, whatever the repository says of itself. 
+- **A session takes no settings from the repository** (`--setting-sources`). So nothing there needs a judge: no hook, variable or MCP server of the project starts. `bring_guard` puts the program's own guard beside the working copy, and `project_words` names the project's instructions and skills in the prompt, because the coding agent then loads neither. An earlier form read each hook line and let some pass. Each audit found another way around it.
 - `consent.refuse_links` is the one rule about links at pulsar's own files. After the setup's merge, the gate `settings` compares the merge with what the setup wrote.
 - An install from before 0.3.17 takes the settings that it finds, once.
 - `pulsar_core/places.py` is the one check of what `[sandbox]` may open. Setup, sync, the session's policy and doctor use it.
@@ -51,6 +51,24 @@ The last three versions stay. A session keeps the version that it started with. 
 **What holds everything back** is in three small modules. `pause.py` has the one pause flag, with the runner's reason when it set the flag. `spend.py` has a ledger of each paid session, written before it starts, so a killed one is not free. `watch.py` compares GitHub's push record with its own note. It sets the pause first and writes the note after, so a crash between the two tells it again.
 
 **No stop is silent.** A run that does not start, breaks, or ends with the computer is recorded. The page shows it with its reason. When GitHub itself is out of reach, `pulsar doctor` tells it.
+
+## Whose each file is
+
+A person's team is the person's, like a shell configuration. Before 0.3.19 it lay in the repository, so a merge could change who ran on another person's computer.
+
+| Whose | Where | What |
+|---|---|---|
+| The program's | the runner's package | the guard, the protocol, the agents, the constellations, the methods |
+| The person's, for all projects | `~/.config/pulsar/agents/`, `constellations/`, `methods/` | their own, or another text for one of the program's |
+| The person's, for one project | `~/.config/pulsar/<repo>/` with the same folders, and `<repo>.toml` | the same, and model, effort, limits, times and order |
+| The project's | `.skills/pulsar/` in the repository | `config.toml`, `RULES.md`, `STANDARDS.md`, `notes/<agent>.md` |
+
+- `pulsar_core/team.py` reads them. The nearest file wins, by its name. No repository has a place in that list.
+- `briefing.py` writes what a session reads beside its working copy, anew each time. The project's note comes last, under words that say what it cannot change.
+- `STANDARDS.md` says what good is here, in 10 lines at most. The planner judges a result with it, and the reviewer a pull request. An agent asks for a new line and never writes one.
+- `teamfile.py` puts a team in one file for a colleague. The file is data: known keys, pulsar's own roles, no path, no command. Taking one shows all of it, and asks a person at a terminal.
+- **The way over** (`crossing.py`) runs once for each repository, at the first start of 0.3.19. It reads the commit that this computer accepted. Pulsar's own text stays the program's, and the project's part of it becomes a note. Another text is copied whole. Without that commit nothing starts: the program's team would run in place of the person's.
+- `templates.lock.json` holds the hashes of what earlier versions wrote. Only the way over and `pulsar setup clean` read them, and the update of the workflow and of the section in `CLAUDE.md`.
 
 ## Constellations
 
@@ -140,7 +158,7 @@ Only strangers wait. Nothing asks a trusted person for an extra step.
 - A pull request is an agent's when its head is in this repository and the app opened it. The branch name proves nothing.
 - The status belongs to a commit, not to a base. So the base is checked at the creation, at the status and at the merge.
 
-**Two guards.** The repository's `guard.py` holds roles and protected files. The runner's `session-guard` holds what needs GitHub's answer or a memory of the session. It is in the runner, so the repository cannot change it, and older templates have it too. Both fail closed. `max_tasks` is counted for `code` sessions only: a reviewer's work is done before a hook could refuse it.
+**Two guards.** `guard.py` holds roles and protected files. The `session-guard` holds what needs GitHub's answer or a memory of the session. Both come from the program and fail closed. `max_tasks` is counted for `code` sessions only: a reviewer's work is done before a hook could refuse it.
 
 ## The computer
 
@@ -184,7 +202,7 @@ A program does all that must not go wrong. The skill is the conversation around 
 - **Protection comes after the merge** of the setup's pull request, or it would block that one.
 - **One yes.** The yes is for one whole plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. A yes runs the command with a word that only this question has, so a "no" leaves nothing to use. The program makes the text again and compares it with what was shown. The plan's number also holds the digest of the runner. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
 
-An update is still a text in `/pulsar:init`, with `scripts/compare.py`. `pulsar upgrade` is not built.
+An update of the repository's files is still a text in `/pulsar:init`, with `scripts/compare.py`. `pulsar setup clean` opens the pull request that takes out what the repository had before 0.3.19.
 
 ## The control page
 
@@ -214,7 +232,7 @@ An update is still a text in `/pulsar:init`, with `scripts/compare.py`. `pulsar 
 - Its answer can ask for a stop, and that alone does nothing. A second session gets the person's words and nothing else, and says whether they ask for a stop. A list of words such as "stop" would not do: "should I stop it?" has the word too, and people write in many languages.
 - The second session runs only when the first one asks for a stop, so a usual question costs one.
 
-**A picture** (`pulsar show`) is checked in the session, and again by the runner after it. A session can write anything into that folder. The runner follows no link, walks the file's structure to the last byte, and names it by its hash. Limits: 8 MB each, 20 for a session, 7 days, 300 MB for a repository. `SHOW.md` is the repository's own: no update replaces it.
+**A picture** (`pulsar show`) is checked in the session, and again by the runner after it. A session can write anything into that folder. The runner follows no link, walks the file's structure to the last byte, and names it by its hash. Limits: 8 MB each, 20 for a session, 7 days, 300 MB for a repository.
 
 ## The sibling plugins
 

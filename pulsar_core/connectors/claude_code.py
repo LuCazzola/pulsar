@@ -34,9 +34,6 @@ AGENT_KEYS = {"description", "prompt", "subagent_type", "model", "effort", "run_
 OLDEST = (2, 1, 314)  # the first with all that the settings below rely on
 TEMP = Path(tempfile.gettempdir()) / f"pulsar-{os.getuid()}"  # one hidden folder with the temp folder of each session
 GUARD_SECONDS = float(os.environ.get("PULSAR_GUARD_SECONDS") or 120)  # a guard waits for GitHub at times
-GUARD_COMMAND = ('python3 -I "$CLAUDE_PROJECT_DIR/.skills/pulsar/hooks/guard.py"; said=$?; '
-                 '[ $said -eq 0 ] || [ -z "$PULSAR_CAN" ] || exit 2; exit $said')  # as in templates/claude/settings.json
-OLD_GUARD_COMMAND = GUARD_COMMAND.replace("python3 -I ", "python3 ")  # before 0.3.17: Python then takes a module beside the guard too
 INSTALL = "Install it: https://code.claude.com/docs/en/setup"
 
 
@@ -377,27 +374,6 @@ class ClaudeCode(Agent):
     def refuse(self, reason):
         print(reason, file=sys.stderr)
         sys.exit(2)  # any other code lets the call run
-
-    def repository_guard(self, read):
-        """The whole command must be the template's: `true # guard.py` names the guard and runs nothing."""
-        try:
-            for name in (".claude/settings.local.json", ".claude/settings.json"):  # the last one has the hook
-                settings = json.loads(read(name) or "{}")
-                if settings.get("disableAllHooks"):
-                    return f"`disableAllHooks` in {name} turns the guard off: take it out"
-            matchers = [entry.get("matcher", "") for entry in settings.get("hooks", {}).get("PreToolUse", []) for hook in entry["hooks"]
-                        if hook["command"] in (GUARD_COMMAND, OLD_GUARD_COMMAND) and hook["type"] == "command" and not hook.keys() - {"type", "command"}]
-            covers = any(all(re.fullmatch(m, tool) for tool in ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "mcp__x__y")) for m in matchers)
-        except (ValueError, KeyError, TypeError, AttributeError, re.error):
-            covers = False
-        return "" if covers else ("no PreToolUse hook in .claude/settings.json runs the guard as pulsar's template does, for "
-                                  "`Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*`: `/pulsar:init` puts it back")
-
-    def guard_note(self, read):
-        if json.dumps(OLD_GUARD_COMMAND) not in (read(".claude/settings.json") or ""):
-            return ""
-        return ("the hook in .claude/settings.json is the one from before 0.3.17. It works. The new one starts the guard with `python3 -I`, "
-                "so no file beside it can stand in for a part of Python: `/pulsar:init` updates it")
 
     # --- the program and its folders ---
 

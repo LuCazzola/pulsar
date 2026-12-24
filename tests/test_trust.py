@@ -22,9 +22,9 @@ from helpers import (  # noqa: E402
     ALICE, APP, BOT, MALLORY, OTHER, OWNER, PERSON, R, ROOT, RUNNER, SHA, Fake, Installed, comment, git, issue, pull,
 )
 from pulsar_core import (  # noqa: E402
-    accept, accounts, common, connectors, consent, disk, doctor, github_app, installing, login_guard, merging,
+    accept, accounts, common, connectors, consent, disk, doctor, github_app, installing, local_settings, login_guard, merging,
     passes, pause, places, records, repositories, reviews, rights, routines, session, session_guard,
-    settings, setupbox, sync, terminal, trust, workcopy,
+    setupbox, sync, terminal, trust, workcopy,
 )
 from pulsar_core.bridge import page  # noqa: E402
 
@@ -502,21 +502,6 @@ class Outside(Fake):
         (repo / ".git/index").write_bytes(rehash(index[:at] + (ctime // 10**9).to_bytes(4, "big") + (ctime % 10**9).to_bytes(4, "big") + index[at + 8:]))
         self.assertEqual(repositories.session_git(repo, "status", "--porcelain").stdout, " M a\n")
 
-    def test_the_hook_of_the_repository_fails_closed_for_an_agent(self):
-        folder = self.run_dir / "project"
-        (folder / ".skills/pulsar/hooks").mkdir(parents=True)
-        entry = json.loads((ROOT / "templates/claude/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
-        def code(guard, can):
-            script = folder / ".skills/pulsar/hooks/guard.py"
-            script.unlink(missing_ok=True)
-            if guard is not None:
-                script.write_text(guard)
-            env = {k: v for k, v in self.env.items() if k != "PULSAR_CAN"} | ({"PULSAR_CAN": can} if can else {}) | {"CLAUDE_PROJECT_DIR": str(folder)}
-            return subprocess.run(["sh", "-c", entry["command"]], env=env, capture_output=True).returncode
-        for guard in ("raise SystemExit(1)", "1 / 0", "not python", None, "import sys; sys.exit(2)"):
-            self.assertEqual(code(guard, "code"), 2, guard)
-        self.assertEqual((code("pass", "code"), code("pass", ""), code("1 / 0", ""), code("import sys; sys.exit(2)", "")), (0, 0, 1, 2))
-
     def test_a_second_working_tree_is_read_too(self):
         tree = self.work / ".pulsar-run/before"
         git(self.work, "worktree", "add", "-q", "-b", "before", str(tree))
@@ -532,7 +517,7 @@ class Outside(Fake):
 
     # Each function that runs git by its own hand. None of them runs it in a folder a session wrote:
     # `app_session` does so before the session starts, with the configuration that the runner put there.
-    PLAIN_GIT = {"cmd_accept", "names_at", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
+    PLAIN_GIT = {"cmd_accept", "session_git", "base_clone", "default_branch", "git_try", "read_at_default", "app_session", "preflight", "do_run", "cmd_sync",
                  "sync_repo", "repo_here", "repo_url", "cmd_doctor", "login_test", "cmd_verify",
                  "cmd_available", "read_github", "prepare", "fetch", "owner_of",
                  "verify_unaccepted", "straight", "git",  # the desk's own clone and its trays
@@ -813,10 +798,9 @@ class Reach(Fake):
         for name in (".claude/hooks/x.sh", "conftest.py", ".skills/pulsar/hooks/guard.py"):
             (self.work / name).parent.mkdir(parents=True, exist_ok=True)
             (self.work / name).write_text("PROTECTED = ()\n")
-        (self.work.parent / workcopy.GUARD_COPY).write_text('PROTECTED = (".skills/pulsar/hooks/",)\n')
         policy = login_guard.session_policy({"protect": {"paths": [".claude/", "conftest.py", "deploy/"]}}, self.work, accounts.agent_of())
         kept = {str(Path(p).relative_to(self.work)) for p in policy.deny_write if Path(p).is_relative_to(self.work)}
-        self.assertLessEqual({".claude", ".skills/pulsar/hooks"}, kept, "the list is the accepted one, not that of the copy")
+        self.assertLessEqual({".claude", ".skills/pulsar/hooks"}, kept, "the list is the program's, not that of the copy")
         self.assertNotIn("conftest.py", kept, "git must be able to check out another one; the desk refuses its change")
 
     def test_no_secret_of_the_persons_terminal_goes_along(self):
@@ -1090,7 +1074,7 @@ class Resumed(Installed):
         self.copy = self.run_dir / "run/work"
         self.copy.parent.mkdir()
         git(self.run_dir, "clone", "-q", "https://github.com/acme/demo.git", str(self.copy))
-        workcopy.bring_guard(self.copy, self.checkout, "HEAD")
+        workcopy.bring_guard(self.copy)
         workcopy.note_start(self.copy, {"protect": {"paths": ["docs/rules/", "GOALS.md"]}})
 
     def why(self):
@@ -1261,7 +1245,6 @@ class Resumed(Installed):
     def test_the_setup_changes_no_instructions_that_git_has(self):
         env, log = {"PATH": os.environ["PATH"], "PULSAR_CAN": "code"}, self.run_dir / "log"
         texts = ("CLAUDE.md", "src/AGENTS.md", ".claude/rules/a.md", ".claude/skills/x/SKILL.md")
-        (self.copy.parent / workcopy.GUARD_COPY).write_text("PROTECTED = ()")  # a guard that does not name `.claude/`
         for name in texts:
             (self.copy / name).parent.mkdir(parents=True, exist_ok=True)
             (self.copy / name).write_text("mine")
@@ -1630,17 +1613,6 @@ class Settings(Installed):
         out = subprocess.run([sys.executable, str(RUNNER), "doctor", str(self.checkout)], env=self.env, capture_output=True, text=True).stdout
         return next((l for l in out.splitlines() if words in l), out)
 
-    def guard(self, text=None, command=None, **more):
-        """The guard and its hook on the default branch, as the templates have them or as given."""
-        settings = json.loads((ROOT / "templates/claude/settings.json").read_text())
-        if command:
-            settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = command
-        settings["hooks"]["PreToolUse"][0]["hooks"][0].update(more.pop("hook", {}))
-        for name, content in ((".skills/pulsar/hooks/guard.py", text or (ROOT / "templates/pulsar/hooks/guard.py").read_text()),
-                              (".claude/settings.json", json.dumps({**settings, **more}))):
-            (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.checkout / name).write_text(content)
-
     def test_no_place_with_a_key_a_program_or_a_start_up_file(self):
         home = self.run_dir / "home"
         (home / "repo/.git").mkdir(parents=True)
@@ -1675,37 +1647,13 @@ class Settings(Installed):
         self.assertFalse({"~/.bashrc", "~/.ssh"} & {*policy.allow_write, *policy.allow_read})
         self.assertRegex(self.line("no session gets a place"), r"^FAIL .*~/\.bashrc")
 
-    def test_the_guard_is_the_one_that_pulsar_ships(self):
-        good = f'version = "{common.VERSION}"\n' + self.GOOD
-        self.guard()
-        self.config(good)
-        self.assertEqual(self.line("the guard is the one"), "pass  the guard is the one that pulsar ships")
-        self.guard(text="import sys\nsys.exit(0)\n")
-        self.config(good)
-        self.assertRegex(self.line("the guard is the one"), "^FAIL .*it is not the file of pulsar")
-        self.config(good.replace(common.VERSION, "0.0.7"))
-        self.assertRegex(self.line("the guard is the one"), "^FAIL .*it is not the file of pulsar 0.0.7")
-        self.assertEqual(consent.guard_changed("x", "99.0"), None)
-
     def test_an_accepted_commit_that_is_gone_is_told(self):
-        self.guard()
         self.config(self.GOOD)
         self.accept()
         kept = Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json"
         self.assertRegex(self.line("that this computer accepted can be read"), "^pass ")
         kept.write_text(json.dumps(dict(json.loads(kept.read_text()), commit="c" * 40)))
         self.assertRegex(self.line("that this computer accepted can be read"), "^FAIL .*pulsar accept")
-
-    def test_the_guards_hook_is_the_whole_command(self):
-        agent, seen = accounts.agent_of(), "pass  your own sessions here start the guard too"
-        self.guard()
-        self.config(self.GOOD)
-        self.assertEqual(self.line("your own sessions"), seen)
-        real = json.loads((ROOT / "templates/claude/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        for more in ({"command": "true # guard.py"}, {"command": real + " || true"}, {"hook": {"async": True}}, {"hook": {"type": "prompt"}}, {"disableAllHooks": True}):
-            with self.subTest(more):
-                self.guard(**more)
-                self.assertTrue(agent.repository_guard(lambda path: (self.checkout / path).read_text() if (self.checkout / path).exists() else None))
 
     def test_a_run_uses_the_commit_that_was_accepted(self):
         """The branch moves between the check and the clone: the run stays on the commit that was checked."""
@@ -1778,7 +1726,9 @@ class Status(Installed):
 
     def test_a_setting_that_waits_in_a_pull_request_is_shown_as_not_in_use(self):
         git(self.checkout, "switch", "-q", "-c", "faster")
-        self.agents(model="opus", schedule="Tue 02:00")
+        self.agents(model="opus", schedule="Tue 02:00")  # an agent in the repository changes nothing here
+        config = self.checkout / ".skills/pulsar/config.toml"
+        config.write_text(config.read_text().replace('scope = "agents"', 'scope = "all"'))
         git(self.checkout, "commit", "-qam", "faster")
         git(self.checkout, "push", "-q", "origin", "faster")
         sha = git(self.checkout, "rev-parse", "HEAD").stdout.strip()
@@ -1792,8 +1742,8 @@ class Status(Installed):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertRegex(out.stdout, r"builder +sonnet, effort high")
         self.assertIn("not in use yet, #4 is not merged", out.stdout)
-        self.assertIn('  agents/builder.md: model "sonnet" -> "opus"\n  constellations/nightly.toml: schedule "Mon 01:00" -> "Tue 02:00"\n', out.stdout)
-        self.assertNotIn("config.toml", out.stdout)
+        self.assertIn('  config.toml: review.scope "agents" -> "all"\n', out.stdout)
+        self.assertNotIn("agents/builder.md", out.stdout)
         self.assertNotIn("#5", out.stdout, "a fork's pull request is no setting of ours")
 
     def test_a_setting_of_this_machine_goes_over_the_repositorys(self):
@@ -1801,12 +1751,12 @@ class Status(Installed):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.tool("set", "nightly.enabled", "off")
         self.tool("set", "builder.max_tasks", "1")
-        self.assertEqual(self.tool("set").stdout, 'nightly.enabled = false  (the repository: true)\nnightly.builder.model = "opus"  (the repository: "sonnet")\n'
-                         'nightly.builder.max_tasks = 1  (the repository: 3)\n')
+        self.assertEqual(self.tool("set").stdout, 'nightly.enabled = false  (else: true)\nnightly.builder.model = "opus"  (else: "sonnet")\n'
+                         'nightly.builder.max_tasks = 1  (else: 3)\n')
         now = routines.load_routine("demo-builder")
         self.assertEqual((now["model"], now["max_tasks"], now["effort"]), ("opus", 1, "high"))
         self.assertFalse(routines.load_routine("demo-nightly")["enabled"])
-        self.assertIn('nightly.builder.model: "opus" (the repository: "sonnet")', self.tool("status", "demo").stdout)
+        self.assertIn('nightly.builder.model: "opus" (else: "sonnet")', self.tool("status", "demo").stdout)
         self.tool("set", "nightly.enabled", "--unset")
         self.assertTrue(routines.load_routine("demo-nightly")["enabled"])
         self.tool("set", "builder.model", "--unset")
@@ -1829,7 +1779,7 @@ class Status(Installed):
                            (("builder.effort", "huge"), "`effort` is one of"), (("nightly.schedule", "sometimes"), "not a systemd calendar"),
                            (("builder.max_tasks", "0"), "1 or more"), (("other.model", "opus"), "is no setting"),
                            (("nightly.builder.can", "plan"), "`can` cannot be set"), (("nightly.other.model", "opus"), "does not run an agent"),
-                           (("builder.method", "lion"), "there is no method 'lion'")):
+                           (("builder.method", "bear"), "there is no method 'bear'")):
             done = self.tool("set", *args)
             self.assertNotEqual(done.returncode, 0, args)
             self.assertIn(word, done.stderr)
@@ -1843,12 +1793,11 @@ class Status(Installed):
             self.assertIn("cannot be set on one machine", str(stop.exception.code))
 
     def test_one_agent_differs_between_two_constellations(self):
-        here = self.checkout / ".skills/pulsar"
+        here = Path(self.env["PULSAR_CONFIG"]) / "demo"
         (here / "methods").mkdir()
-        (here / "methods/lion.md").write_text("x")
         (here / "methods/owl.md").write_text("x")
         (here / "constellations/weekly.toml").write_text('agents = ["builder:owl"]\ntarget = "main"\n')
-        self.config(self.CONFIG + "[sandbox]\nverified = true\n")
+        self.assertEqual(self.tool("sync", ".").returncode, 0)
         for setting, value in (("builder.model", "haiku"), ("nightly.builder.model", "opus"), ("nightly.builder.method", "lion")):
             done = self.tool("set", setting, value)
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -1883,7 +1832,7 @@ class Status(Installed):
         self.assertEqual((listed["nightly.schedule"]["value"], listed["nightly.builder.model"]["from"]), ("Tue 03:00", "repository"))
 
     def test_a_line_is_changed_and_the_others_stay(self):
-        edit = settings.edit_toml
+        edit = local_settings.edit_toml
         text = '# mine\n[agents.builder]\nmodel = "opus" # try\neffort = "low"\n\n[agents.planner]\nmodel = "haiku"\n'
         self.assertEqual(edit(text, "agents.builder", "model", "sonnet"), text.replace('"opus" # try', '"sonnet"'))
         self.assertEqual(edit(text, "agents.planner", "model", None), text.replace('model = "haiku"\n', ""))

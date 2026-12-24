@@ -224,12 +224,6 @@ def config_at(base):
         return {}
 
 
-def names_at(base, folder, ending):
-    """The files in a folder of .skills/pulsar/ on the default branch, as paths."""
-    listed = common.sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{default_branch(base)}", f".skills/pulsar/{folder}/", cwd=base).splitlines()
-    return [name for name in listed if name.endswith(ending)]
-
-
 def parse_agent(text):
     """Split an agent file into its frontmatter (flat `key: value`) and body."""
     match = re.match(r"---\n(.*?)\n---\n?(.*)", text, re.S)

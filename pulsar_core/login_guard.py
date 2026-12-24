@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import common, connectors, places, trust, workcopy
+from . import briefing, common, connectors, places, trust, workcopy
 
 
 def session_guards(work, agent):
@@ -42,7 +42,7 @@ def login_refusal(call, work):
             return f"{name} is git's own: a file tool changes nothing there. Use `git`."
         if any(target.is_relative_to(p) for p in ("/proc", "/sys", "/dev")):
             return f"{name} shows this computer's programs, not the project: use the shell, which has its own."
-        inside = target.is_relative_to(state) and not target.is_relative_to(own)
+        inside = target.is_relative_to(state) and not target.is_relative_to(own) and not (call["kind"] == "read" and target.is_relative_to(own.parent / briefing.FOLDER))
         if inside or (call["kind"] == "search" and state.is_relative_to(target)):
             return "the runner's state holds the sessions' GitHub logins: stay in your working copy."
         if any(target.is_relative_to(h) for h in hidden) and not any(target.is_relative_to(o) for o in opened) \
@@ -77,7 +77,7 @@ def session_policy(config, work, agent):
         workcopy.hold_git(work)  # the sandbox can hold a file only when it is there: without it, git cannot run
     # Inside the runner's state, the session's own working copy and login stay readable, and so do
     # the runner itself (`pulsar issue`) and the note of who is trusted.
-    own = [str(work), str(work.parent / common.LOGIN), str(work.parent / trust.SESSION_FILE), str(work.parent / "answers"), cache, str(common.ME.parent)]
+    own = [str(work), str(work.parent / common.LOGIN), str(work.parent / trust.SESSION_FILE), str(work.parent / "answers"), str(work.parent / briefing.FOLDER), cache, str(common.ME.parent)]
     if common.ME != common.INSTALLED:  # the plugin's own runner, by hand: its package is beside bin/, not in it
         own.append(str(common.ROOT / "pulsar_core"))
     hidden = list(dict.fromkeys(sandbox.get("deny_read", []) + places.hidden_paths() + logins))

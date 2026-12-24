@@ -44,7 +44,7 @@ When it stops, `pulsar setup` goes on where it was. No agent starts before every
 
 **What it changes**
 
-- **The repo:** pulsar's files in `.skills/pulsar/`, hooks in `.claude/settings.json`, and a short block in
+- **The repo:** three files in `.skills/pulsar/`, and a short block in
   `CLAUDE.md`. The workflow `.github/workflows/pulsar-owner.yml` passes your own pull requests, and those of
   the people in `[trust]`.
 - **GitHub:** the branch `agents/pulsar/main`, and labels for the work states. The milestone `Issueless`
@@ -119,6 +119,7 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 | `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
 | `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `nightly-dev.enabled off` |
 | `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
+| `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |
 | `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
 | `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
 | `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
@@ -134,19 +135,24 @@ In a terminal, in the repo's folder. `pulsar --help` lists the rest.
 ```text
 .skills/pulsar/
   config.toml        checks, sandbox, protected paths, merge policy, budget
-  constellations/    one file for each team: its agents, order, schedule, target branch
-  agents/            one file for each agent: model, effort, limits, instructions
-  methods/           how an agent does a task: lion, elephant-goldfish
-  SHOW.md            what deserves a picture here, and the command that makes it (optional)
-  RULES.md           what every agent obeys
-  PROTOCOL.md        how agents hand work to each other through issues and labels
-  WRITING.md         how they write to you
-  RECORD.md          the form of the comment that a session leaves
-  hooks/             the guard that blocks what a role may not do
+  RULES.md           this project's own rules for every agent
+  STANDARDS.md       what good is here, in 10 lines at most (optional)
+  notes/<agent>.md   what this project adds for one agent (optional)
 ```
 
-Change them like code, through a pull request. Agents cannot. The two exceptions are `SHOW.md` and
-`RECORD.md`.
+These are the project's: change them like code, through a pull request. Agents cannot.
+
+```text
+~/.config/pulsar/
+  <repo>.toml        your models, limits, times and order for one project
+  agents/            your own agents, or your own text for one of pulsar's
+  constellations/    your own teams
+  methods/           your own ways to do a task
+  <repo>/            the same three folders, for one project alone
+```
+
+These are yours: they hold on this computer, and nobody else's merge changes them. Pulsar brings its own
+agents, teams and texts with each version. A file of yours with the same name wins.
 
 `config.toml` explains each setting. Look at these first:
 
@@ -186,7 +192,7 @@ before the first night, or a smaller model.
   `pulsar list`.
 - **A run stopped early.** `pulsar logs <id>` has the details: nothing to do, the budget, the limit of
   your plan, or a block outside the repo.
-- **An agent did what you do not want.** Pause, then change the agent's file or add a rule. You can
+- **An agent did what you do not want.** Pause, then add a rule, or your own text for that agent. You can
   revert its work: everything came through a pull request.
 - **A push of `.github/workflows/` is refused.** The `gh` login lacks a scope:
   `gh auth refresh -h github.com -s workflow`.
@@ -194,7 +200,8 @@ before the first night, or a smaller model.
 ## Update
 
 Update the plugin (`claude plugin update pulsar@lucazzola`), then run `/pulsar:init` in the repo. It shows
-what changed, and replaces only what you accept. Then run `pulsar install` on each other computer: one
+what changed, and replaces only what you accept. Your team goes on as it was. After an update from before 0.3.19,
+`pulsar setup clean` opens a pull request that takes pulsar's old files out of the repo. Then run `pulsar install` on each other computer: one
 with an older runner stops at its next start, and says so.
 
 ## How to uninstall
@@ -207,8 +214,8 @@ Do this on each computer. Nothing goes by itself: the timers and the app's key s
 4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the runner, the run records,
    the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
 5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
-6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md` and
-   `.claude/settings.json`. Take the status `pulsar/review` out of the branch protection, else no pull request merges.
+6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
+   `.claude/settings.json` when an older version wrote them. Take the status `pulsar/review` out of the branch protection, else no pull request merges.
 
 For one repository of several, delete only the files and timers with its name, and take it out of the app.
 

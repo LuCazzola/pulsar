@@ -52,13 +52,9 @@ def do_verify(s):
     took = re.search(r"^the checks take .*check_minutes = (\d+)", done.stdout, re.M)
     minutes, today = int(took.group(1)) if took else 0, dt.date.today().isoformat()
     if not s.installed():
-        for agent, limits in limits_for(minutes, s.record["answers"]["ci"]["runs_checks"]).items():
-            file = s.root / f".skills/pulsar/agents/{agent}.md"
-            for key, value in limits.items():
-                repo_files.write_in(s.root, file, repo_files.set_front(file.read_text(), key, value))
         text = repo_files.set_toml((s.root / CONFIG).read_text(), "ci", "check_minutes", minutes)
         repo_files.write_in(s.root, s.root / CONFIG, repo_files.set_toml(text, "sandbox", "verified", today))
-    s.save(proof={"of": before, "on": today, "minutes": minutes})
+    s.save(proof={"of": before, "on": today, "minutes": minutes}, limits=limits_for(minutes, s.record["answers"]["ci"]["runs_checks"]))
 
 
 def limits_for(minutes, ci_runs):
@@ -121,6 +117,8 @@ def gate_timers(s):
 
 
 def do_timers(s):
+    if not s.record.get("ready"):  # a yes is new: later, what the person set since then stays
+        s.set_team(s.record["answers"]["schedules"], s.record.get("limits", {}))
     s.save(ready=dt.datetime.now().isoformat(timespec="seconds"))  # `pulsar sync` makes the first timers only after this
     problem = sync.sync_quietly(s.repo, s.url)
     if problem:

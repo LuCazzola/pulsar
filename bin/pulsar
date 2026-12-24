@@ -8,7 +8,7 @@ agent and no system itself: pulsar_core/connectors/ does.
 Commands:
   setup [step]            set up the repository of this folder: a plan, one yes, then gates that measure each step
   install                 copy the runner to a stable path for the timers, and link `pulsar` in ~/.local/bin
-  sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
+  sync [path]             make a repository's timers match your team and the settings on its default branch
   run <id>                run a routine now
   restless <constellation> run a constellation pass after pass until a deadline
   list                    show routines, their next run and last result
@@ -35,10 +35,11 @@ Commands:
   milestone create|edit   write a milestone from a file, refused while something is missing in it
   set <setting> <value>   change a setting on this machine only: `set nightly.enabled off`, `set nightly.builder.model
                           opus` (in that constellation), `set builder.model opus` (in all). --unset takes the
-                          repository's value again; no argument lists them; --json is for another program
+                          usual value again; no argument lists them; --json is for another program
   constellation add|agents|remove|back <name>
-                          a constellation on this machine only, from the agents that the repository has
-  agent <file>            what is wrong with an agent's file, before it is merged
+                          a constellation on this machine only, from the agents that are here
+  agent <file>            what is wrong with an agent's file, before it is used
+  team save|take <file>   put your agents, constellations and methods in one file for a colleague, or take theirs
   status [repo]           the settings the agents run with, and those that wait in an open pull request
   waiting [repo]          list the pull requests that wait for a review or for the owner
   accept [repo]           look at the settings that somebody else changed in the repository, and let this computer use them
@@ -112,7 +113,7 @@ os.environ.pop("PULSAR_STARTED_AGAIN", None)
 from pulsar_core import (  # noqa: E402
     accept, asking, common, constellations, doctor, history, installing, login_guard, merging, milestones, newapp,
     offers, paint, passes, reading, records, routines, session_guard, settings, status, stopping, sync,
-    terminal, verify,
+    teamfile, terminal, verify,
 )
 from pulsar_core.bridge import about, ask, page, show, talks  # noqa: E402
 from pulsar_core.connectors import ConnectorError  # noqa: E402
@@ -159,20 +160,23 @@ def main():
     p = sub.add_parser("set", help="change a setting on this machine only")
     p.add_argument("setting", nargs="?", default="", metavar="<name>.<key>",
                    help="<constellation>.<key>, <constellation>.<agent>.<key> (there only), <agent>.<key>, or questions (on, off)"); p.add_argument("value", nargs="?")
-    p.add_argument("--unset", action="store_true", help="back to the repository's value")
+    p.add_argument("--unset", action="store_true", help="back to the usual value")
     p.add_argument("--json", action="store_true", help="answer with one JSON object, for another program"); p.add_argument("--repo", default="")
     p.set_defaults(fn=settings.cmd_set)
-    p = sub.add_parser("agent", help="what is wrong with an agent's file, before it is merged"); p.add_argument("file"); p.set_defaults(fn=constellations.cmd_agent)
-    p = sub.add_parser("constellation", help="add or remove a constellation on this machine only, from the agents that the repository has")
+    p = sub.add_parser("agent", help="what is wrong with an agent's file, before it is used"); p.add_argument("file"); p.set_defaults(fn=constellations.cmd_agent)
+    p = sub.add_parser("constellation", help="add or remove a constellation on this machine only, from the agents that are here")
     actions = p.add_subparsers(dest="action", required=True)
-    for action, what in (("add", "a new one"), ("agents", "other agents, or another order; without a name, the repository's again"),
-                         ("remove", "leave one out; its history stays"), ("back", "bring back one of the repository")):
+    for action, what in (("add", "a new one"), ("agents", "other agents, or another order; without a name, the usual ones again"),
+                         ("remove", "leave one out; its history stays"), ("back", "bring back one that was removed")):
         q = actions.add_parser(action, help=what); q.add_argument("name")
         if action in ("add", "agents"):
             q.add_argument("agents", nargs="+" if action == "add" else "*", help="in the order in which they run")
         if action == "add":
             q.add_argument("--description", default=""); q.add_argument("--schedule", default="", help="a calendar expression, such as \"Mon..Fri *-*-* 22:00:00\"; without it, it starts by hand only")
         q.add_argument("--repo", default=""); q.set_defaults(fn=constellations.cmd_constellation)
+    p = sub.add_parser("team", help="put your agents, constellations and methods in one file for a colleague, or take theirs")
+    p.add_argument("action", choices=["save", "take"]); p.add_argument("file"); p.add_argument("--repo", default="", help="save: the project whose team it is")
+    p.set_defaults(fn=teamfile.cmd_team)
     p = sub.add_parser("status", help="the settings in use, and those that wait in an open pull request")
     p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=status.cmd_status)
     p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=merging.cmd_waiting)

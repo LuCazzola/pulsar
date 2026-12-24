@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import (
-    asking, common, connectors, consent, files, github_app, locks, pause, reading, records, remote, repositories,
+    asking, common, connectors, files, github_app, locks, pause, reading, records, remote, repositories,
     reviews, session_guard, states, trust, workcopy,
 )
 from .jobs import asked as jobs
@@ -167,7 +167,7 @@ class Desk:
         changed = set.union(*map(differs, fork.stdout.split()))
         for start in filter(None, [main, self.target and remote.tip(folder, self.target)]):
             changed &= differs(start)
-        rules = workcopy.guard_lists(consent.show(*consent.accepted_at(base), consent.GUARD) or "", self.config)
+        rules = workcopy.guard_lists(self.config)
         rules += [f for a in connectors.AGENTS.values() for f in a.started_files]
         return changed, sorted(f for f in changed if any(common.path_matches(f, r) for r in rules))
 

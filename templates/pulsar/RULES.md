@@ -1,13 +1,13 @@
 # Rules
 
-What an unattended agent may not do, and what enforces it. How code is developed is in `.skills/azimuth/RULES.md`, when the repository uses azimuth.
+What an unattended agent may not do, and what enforces it. The project adds its own in `.skills/pulsar/RULES.md`, and its standards in `STANDARDS.md` beside it. How code is developed is in `.skills/azimuth/RULES.md`, when the repository uses azimuth.
 
 | # | Rule | Enforced by |
 |---|---|---|
 | 1 | All changes reach the default branch through a pull request, and only the human merges it. | A session's login writes no code on GitHub. The runner pushes to work branches only. Branch protection, where GitHub has it. When the agents' app changed the default branch, everything stops |
 | 2 | A pull request merges only with a successful `pulsar/review` status on its head commit. | The runner merges only the commit that the reviewer approved. Branch protection, where GitHub has it. A workflow posts the status on the owner's own pull requests, unless `[review] scope` is `"all"` |
 | 3 | The author of a change never reviews it. | The runner takes a push from `code` sessions only, and a decision from `review` sessions only |
-| 4 | Agents leave the protected files unchanged: pulsar's own in `.skills/pulsar/` (all but `SHOW.md` and `RECORD.md`), all of `.claude/`, `.mcp.json`, the workflow `pulsar-owner.yml`, the rules, settings and tools of azimuth and parallax, and every path under `[protect]` in `.skills/pulsar/config.toml`. | `guard.py` blocks the edit; the runner pushes no branch that changes them |
+| 4 | Agents leave the protected files unchanged: pulsar's own in `.skills/pulsar/`, all of `.claude/`, `.mcp.json`, the workflow `pulsar-owner.yml`, the rules, settings and tools of azimuth and parallax, and every path under `[protect]` in `.skills/pulsar/config.toml`. | `guard.py` blocks the edit; the runner pushes no branch that changes them |
 | 5 | Milestones belong to the human, who alone makes, changes and closes them. A finished one stays open until then. | `guard.py`. The runner tells the human when one changed or closed during a session, and closes one that the agents' app made |
 | 6 | Branch protection is changed by the human only. | `guard.py` |
 | 7 | A check is never made to pass by weakening it: no deleted or loosened assertion, no removed test, no new skip, no silenced lint rule, no raised tolerance. | The reviewer compares the checks before and after, and sends the pull request back |
@@ -16,10 +16,6 @@ What an unattended agent may not do, and what enforces it. How code is developed
 | 10 | Finished work leaves no branch behind. | The runner deletes the branch at the merge, and leftovers after each run |
 | 11 | The owner merges what `[merge]` in `.skills/pulsar/config.toml` keeps for them: the branches in `owner_branches`, the paths in `owner_merges`. | The runner |
 | 12 | A pull request that claims an effect shows it before and after, on the same input. One that claims none says so. | The runner opens none with neither. The reviewer runs the "before" again |
-
-## Project rules
-
-<!-- Added by /pulsar:init from the interview. Same table format. -->
 
 ## For the human
 

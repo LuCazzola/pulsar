@@ -1,11 +1,10 @@
 """state.json: what the control page shows, from GitHub and from this computer, with no model."""
 import re
 import time
-from pathlib import Path
 
 from .. import (
     common, connectors, constellations, history, locks, merging, milestones, offers, pause, repositories, reviews,
-    routines, states, stopping, trust,
+    routines, states, stopping, team, trust,
 )
 from ..jobs import view as jobs
 from . import about, folder, iso, load, report, save, show, trouble
@@ -145,8 +144,7 @@ def read_github(repo, url):
     closed = repositories.gh(base, f"{path}/pulls?state=closed&sort=updated&direction=desc&per_page=100") or []
     merged = sorted([{"number": p["number"], "title": cut(p["title"], LINE_CHARS), "when": iso(p["merged_at"]), "url": p.get("html_url") or ""}
                      for p in closed if p.get("merged_at")], key=lambda p: p["when"], reverse=True)[:MERGED_SHOWN]
-    methods = [Path(m).stem for m in common.sh("git", "ls-tree", "--name-only", f"refs/remotes/origin/{repositories.default_branch(base)}", ".skills/pulsar/methods/",
-                                             cwd=base).splitlines() if m.endswith(".md")]
+    methods = list(team.files_of(repo, "methods"))
     asks.sort(key=lambda a: a["asked"])
     asked = about.notes(repo)
     work = report.candidates(moved, opened, closed, policy, asked)

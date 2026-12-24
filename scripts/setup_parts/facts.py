@@ -4,10 +4,8 @@ import os
 import re
 import shlex
 import shutil
-import tomllib
 from pathlib import Path
 
-import compare
 from pulsar_core import installing
 
 
@@ -134,12 +132,6 @@ def tool_in_home(tool):
 PROTECT = ("CODEOWNERS", ".github/CODEOWNERS", "pytest.ini", "tox.ini", "ruff.toml", ".ruff.toml", "mypy.ini", ".flake8",
            ".eslintrc.json", ".eslintrc.js", "eslint.config.js", "eslint.config.mjs", "jest.config.js", "vitest.config.ts",
            ".pre-commit-config.yaml", "clippy.toml", "rustfmt.toml", ".golangci.yml")
-
-
-def constellations():
-    """Name -> schedule of each shipped constellation; "" runs by hand only."""
-    return {p.stem: tomllib.loads(p.read_text()).get("schedule", "")
-            for p in sorted((compare.TEMPLATES / "pulsar/constellations").glob("*.toml"))}
 
 
 def hidden_tools(answers):

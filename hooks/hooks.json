@@ -13,6 +13,12 @@
         "hooks": [
           { "type": "command", "command": "event=$(cat); case \"$event\" in *setup*apply*--plan*) printf '%s' \"$event\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/setup_consent.py\";; esac", "timeout": 10 }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*",
+        "hooks": [
+          { "type": "command", "command": "[ -n \"$PULSAR_CAN\" ] || [ ! -e \"${PULSAR_HOME:-$HOME/.local/share/pulsar}/questions\" ] || [ ! -f \"$CLAUDE_PROJECT_DIR/.skills/pulsar/config.toml\" ] || exec python3 -I \"${CLAUDE_PLUGIN_ROOT}/templates/pulsar/hooks/guard.py\"", "timeout": 10 }
+        ]
       }
     ],
     "Stop": [

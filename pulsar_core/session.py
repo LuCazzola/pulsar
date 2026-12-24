@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 
 from . import (
-    accounts, common, connectors, consent, desk, disk, files, github_app, history, login_guard, milestone_texts,
+    accounts, briefing, common, connectors, consent, crossing, desk, disk, files, github_app, history, login_guard, milestone_texts,
     milestones, pause, places, preflight, repositories, routines, spend, watch, workcopy,
 )
 from .bridge import about, show, statebox, trouble
@@ -124,6 +124,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     agent_program = accounts.agent_of(routine)
     # This fetch can be hours after the sync of the pass, and the branch can move at any moment: the
     # setup command, the settings and the guard of this run are those of one accepted commit.
+    try:
+        crossing.once(routine["repo"], base)
+    except SystemExit as stop:
+        return finish("preflight-failed", summary=str(stop.code).removeprefix("pulsar: "))
     problem = consent.check(routine["repo"], base)
     if problem:
         return finish("preflight-failed", summary=problem)
@@ -137,9 +141,10 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         common.sh("git", "reset", "--quiet", "--hard", accepted, cwd=work)
     meta["resumed"] = bool(resume)
     try:
-        workcopy.bring_guard(work, base, accepted)
-    except RuntimeError as error:
-        return finish("preflight-failed", summary=str(error))
+        workcopy.bring_guard(work)
+        texts = briefing.bring(work, routine, base, accepted)
+    except (OSError, RuntimeError, SystemExit) as error:  # no session starts without its guard or its rules
+        return finish("preflight-failed", summary=f"pulsar's own files for a session cannot be read: {error}")
     # A folder for the session's own notes that git never sees, and the file its report goes in.
     # The last message alone is not the report: a hook that speaks last would replace it.
     scratch = work / common.SCRATCH
@@ -190,9 +195,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
     # to the constellation, the day, the run and the round, and from there to this run's logs.
     agent = routine.get("agent") or rid
     env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = f"pulsar-{agent} ({tag})"
-    prompt = routine["prompt"]
-    if routine.get("method"):
-        prompt += f" Your method is .skills/pulsar/methods/{routine['method']}.md."
+    prompt = briefing.opening(texts, agent, routine.get("method"))
     if routine.get("target"):
         prompt += f" Your target branch is {routine['target']}."
     prompt += f"\n\n{extra_prompt}" if extra_prompt else ""
@@ -206,7 +209,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         prompt += (f" First of all: the human asked something about {', '.join(f'#{n}' for n in asked)}. Read it with `pulsar issue <n>`, "
                    "look at the work it is about, and answer with `pulsar reply <n> --text \"...\"`.")
     prompt += f" Your GitHub identity is `{identity['login']}`."
-    prompt += f" This session is `{tag}`: write it in the header line of each record (`.skills/pulsar/RECORD.md`)."
+    prompt += f" This session is `{tag}`: write it in the header line of each record (`{texts}/RECORD.md`)."
     prompt += f" The command `pulsar` is {common.ME}, when the shell does not find it."
     if workcopy.check_minutes(config) > 2:
         prompt += (f" The full checks take about {workcopy.check_minutes(config):g} minutes, and a shell command may run "
@@ -218,7 +221,7 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         timeout = max(60, min(timeout, remaining + common.GRACE_MINUTES * 60))
     # The session is told when it ends, so it can stop cleanly instead of being cut off.
     ends = dt.datetime.now() + dt.timedelta(seconds=timeout - common.GRACE_MINUTES * 60)
-    prompt += f"\n\nThis session is stopped at {ends:%H:%M}; finish and record before then."
+    prompt += f"\n\nTake {routine.get('max_tasks', 1)} task(s) at most. This session is stopped at {ends:%H:%M}; finish and record before then."
     end_watch = disk.watch_size(work.parent, disk.limits_of(config)["run_gb"])
     try:
         if env["PULSAR_CAN"] == "plan":  # one planning round at a time, on all computers together
@@ -251,8 +254,8 @@ def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False, ta
         return finish("preflight-failed", summary=str(error))
     except TimedOut:
         checks = workcopy.check_minutes(config)
-        why = (f"the full checks take about {checks:g} min: give the agent more `max_minutes`, or fewer `max_tasks`, "
-               f"in .skills/pulsar/agents/{agent}.md" if checks else
+        why = (f"the full checks take about {checks:g} min: give the agent more `max_minutes`, or fewer `max_tasks`: "
+               f"`pulsar set {agent}.max_minutes <n>`" if checks else
                "when the checks are slow, `pulsar verify` measures them for `[ci] check_minutes`")
         return finish("timeout", summary=f"stopped at its limit of {routine.get('max_minutes', 120)} min; {why}")
     finally:

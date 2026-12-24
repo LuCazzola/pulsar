@@ -8,6 +8,7 @@ installs: a scheduled run never needs it.
   pulsar setup apply --plan N          do that plan, after the person's yes
   pulsar setup apply                   go on where it stopped; no new yes
   pulsar setup status                  measure every gate; changes nothing in the repository or on GitHub
+  pulsar setup clean                   open a pull request that takes files of an older pulsar out of the repository
 
 A gate is one thing that must be true. Its check measures the real state each time, so a gate
 passes because it is so, never because somebody said it. `apply` goes through the gates in
@@ -28,7 +29,7 @@ from pulsar_core.bridge import page
 
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(sys.path.index(str(PLUGIN)) + 1, str(PLUGIN / "scripts"))  # before all that is not pulsar's: no other module takes these names
-from setup_parts import computer, last_gates, on_github, plan, protection, repo_files  # noqa: E402
+from setup_parts import cleanup, computer, last_gates, on_github, plan, protection, repo_files  # noqa: E402
 from setup_parts.project import Setup  # noqa: E402
 from setup_parts.steps import Stop, my_login, offer, run, the_agent  # noqa: E402
 
@@ -129,7 +130,7 @@ def last_steps(s):
 def main(argv):
     parser = argparse.ArgumentParser(prog="pulsar setup", description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", nargs="?", default="", choices=["", "plan", "apply", "status"])
+    parser.add_argument("step", nargs="?", default="", choices=["", "plan", "apply", "status", "clean"])
     parser.add_argument("--path", default=".")
     parser.add_argument("--answers", default="", help="plan: a JSON file with what differs from the proposal")
     parser.add_argument("--plan", default="", help="apply: the number of the plan the person saw")
@@ -154,6 +155,10 @@ def main(argv):
         if not s.record.get("answers"):
             common.die("no setup was started here: run `pulsar setup plan`")
         return finish(walk(s, change=False))
+    if args.step == "clean":
+        address = cleanup.pull_request(s)
+        print(f"read this pull request, and merge it when everybody here has pulsar {common.VERSION} or later: {address}" if address else "nothing is left of an older pulsar")
+        return 0
     s.folder.mkdir(parents=True, exist_ok=True)
     with open(s.folder / f"{s.repo}.lock", "w") as lock:
         try:
