@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {delimiter, extname, join, normalize, sep} from 'node:path';
 
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json'};
-export const pause = ms => new Promise(done => setTimeout(done, ms));
+const pause = ms => new Promise(done => setTimeout(done, ms));
 
 // Serves the files of `folder` at /. Gives its address, and `close`.
 export async function serve(folder) {
@@ -138,8 +138,8 @@ export class Page {
   }
 
   // Gives the first value of `code` that is not empty.
-  async wait(code, seconds = 10) {
-    for (const end = Date.now() + seconds * 1e3; Date.now() < end; await pause(30)) {
+  async wait(code) {
+    for (const end = Date.now() + 10e3; Date.now() < end; await pause(30)) {
       try { const got = await this.js(code); if (got) return got; } catch (error) { if (!/context/i.test(error.message)) throw error; }  // a new document came in between
     }
     throw new Error(`never came: ${code}\nThe page says: ${(await this.text()).slice(0, 600)}`);

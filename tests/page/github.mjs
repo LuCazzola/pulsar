@@ -12,7 +12,7 @@ export async function seal(text, code = CODE, salt = Buffer.from('0123456789abcd
   return Buffer.concat([body, mac(keys.subarray(32), body).subarray(0, 16)]).toString('base64url');
 }
 
-export const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
+const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
 export const question = {id: 'issue-12', kind: 'yes-no', title: 'May we?', context: ['We tried it.'], media: null, options: [{text: 'Yes', effect: 'It goes on.'}, {text: 'No', effect: 'It stops.'}], best: 0,
   url: 'https://github.com/me/app/issues/12', asked: stamp(), head: 'a'.repeat(40)};
