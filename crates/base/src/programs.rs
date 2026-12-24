@@ -50,7 +50,7 @@ pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
     answer_to(command, "", seconds)
 }
 
-/// The same with `input`, which is short: a pipe holds all of it.
+/// The same with an input.
 pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
@@ -60,7 +60,10 @@ pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Sai
         Ok(child) => child,
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
     };
-    let _ = child.stdin.take().map(|mut pipe| pipe.write_all(input.as_bytes())); // it can end without reading
+    if let Some(mut to) = child.stdin.take() {
+        let input = input.to_string();
+        std::thread::spawn(move || to.write_all(input.as_bytes())); // a program that ends early reads no more of it, and says why
+    }
     fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -121,6 +124,7 @@ mod tests {
         assert!(!said.ok && said.err.contains("no end") && begin.elapsed() < Duration::from_secs(10), "{said:?}");
         let said = end_of(command("sh", &["-c", "echo out; echo err >&2; exit 3"], None), Some(30));
         assert_eq!((said.ok, said.text().as_str(), said.err.as_str()), (false, "out", "err"));
+        assert_eq!(answer_to(command("cat", &[], None), "in", Some(30)).text(), "in");
         assert!(!end_of(command("no-such-program", &[], None), None).ok);
     }
 }

@@ -27,7 +27,6 @@ pub mod team;
 pub mod teamfile;
 pub mod text;
 pub mod trouble;
-pub mod trust;
 pub mod writing;
 
 pub use computer::Computer;

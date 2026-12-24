@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{json, plain_line};
-use base::trust::Policy;
-use base::{Computer, Result, Table, github, local, pause, runs, set, tables, trouble};
+use base::{Computer, Result, Table, consent, github, local, pause, runs, set, tables, trouble};
+use guard::trust::{Account, Policy};
 use serde_json::Value;
 
 fn or<'a>(text: &'a str, otherwise: &'a str) -> &'a str {
@@ -122,13 +122,25 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
 /// What of a repository binds the agents of everybody.
 const SHARED: [&str; 4] = [".skills/pulsar/config.toml", ".skills/pulsar/RULES.md", ".skills/pulsar/STANDARDS.md", ".skills/pulsar/notes"];
 
+/// Who is trusted, from the settings that this computer accepted. When these cannot be read, they name nobody.
+fn policy(computer: &Computer, clone: &Clone) -> Result<Policy> {
+    let config = consent::accepted_config(computer, clone).unwrap_or_default();
+    let trust = tables::table(&config, "trust");
+    let people = ["people", "control"].iter().filter_map(|key| trust.get(*key)?.as_array()).flatten().filter_map(Value::as_str);
+    let app = tables::text(tables::table(&config, "identity"), "github_app");
+    let app = if app.is_empty() { String::new() } else { format!("{app}[bot]") };
+    let owner = Account::of(&github::ask(&clone.folder, "repos/{owner}/{repo}")?["owner"]);
+    let me = github::ask(&clone.folder, "user").ok().and_then(|me| me["id"].as_u64());
+    Ok(Policy::new(owner, &app, people, me))
+}
+
 /// The open pull requests of trusted people that change a setting: what each changes against its own start, where the default
 /// branch differs still.
 fn waiting(computer: &Computer, clone: &Clone) -> Result<Vec<String>> {
     let pulls = github::all(&clone.folder, "repos/{owner}/{repo}/pulls?state=open")?;
-    let policy = Policy::of(computer, clone).unwrap_or_default(); // without GitHub's answer nobody is trusted
+    let policy = policy(computer, clone).unwrap_or_default(); // without GitHub's answer nobody is trusted
     let mut out = Vec::new();
-    for pull in pulls.iter().filter(|pull| !policy.is_strangers(pull)) {
+    for pull in pulls.iter().filter(|pull| policy.strange(pull).is_none()) {
         let head = pull["head"]["sha"].as_str().unwrap_or("");
         if head.is_empty() || head.starts_with('-') {
             continue; // an option for git is no commit

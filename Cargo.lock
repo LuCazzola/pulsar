@@ -205,6 +205,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "guard"
+version = "0.4.0-dev"
+dependencies = [
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -340,11 +351,14 @@ version = "0.4.0-dev"
 dependencies = [
  "base",
  "clap",
+ "guard",
  "regex",
  "repository",
  "ring",
+ "rustix",
  "serde_json",
  "session",
+ "tempfile",
 ]
 
 [[package]]

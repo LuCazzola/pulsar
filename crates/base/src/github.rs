@@ -8,7 +8,7 @@ use crate::{Fault, Result, fail};
 
 /// The answer to one question. In `path`, `{owner}/{repo}` is the repository of the folder.
 pub fn ask(folder: &Path, path: &str) -> Result<Value> {
-    answer(end_of(command("gh", &["api", "-X", "GET", path], Some(folder)), Some(ASK)), path)
+    read(end_of(command("gh", &["api", "-X", "GET", path], Some(folder)), Some(ASK)), path)
 }
 
 /// Make something there from these fields, and give GitHub's answer.
@@ -17,10 +17,11 @@ pub fn make(folder: &Path, path: &str, fields: &[(&str, &str)]) -> Result<Value>
     for (name, value) in fields {
         gh.args(["-f", &format!("{name}={value}")]);
     }
-    answer(end_of(gh, Some(ASK)), path)
+    read(end_of(gh, Some(ASK)), path)
 }
 
-fn answer(said: Said, path: &str) -> Result<Value> {
+/// What `gh api` said, as a value.
+pub fn read(said: Said, path: &str) -> Result<Value> {
     if !said.ok {
         return fail(if said.err.is_empty() { said.text() } else { said.err });
     }

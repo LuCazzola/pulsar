@@ -1,6 +1,7 @@
 //! The program `pulsar`: its commands. What they do is in the crates below, and what they show is in `show.rs`.
 mod accept;
 mod agents;
+mod guards;
 mod hook;
 mod show;
 mod team;
@@ -122,6 +123,12 @@ enum Command {
         #[command(subcommand)]
         action: Constellation,
     },
+    /// Checks each tool call of a session against its role; the coding agent runs it
+    RoleGuard { work: PathBuf },
+    /// Keeps a session's tools off its GitHub login; the coding agent runs it
+    LoginGuard { work: PathBuf },
+    /// Checks each command of a session; the coding agent runs it
+    SessionGuard { work: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -183,12 +190,17 @@ enum Constellation {
 }
 
 fn main() -> ExitCode {
-    let args = Args::parse();
-    if let Command::Hook { hook } = &args.command {
-        hook::run(hook); // before all that can fail
-        return ExitCode::SUCCESS;
-    }
-    match Computer::here().and_then(|computer| run(&computer, args.command)) {
+    let command = match Args::parse().command {
+        Command::RoleGuard { work } => return guards::answer(guards::Which::Role, &work),
+        Command::LoginGuard { work } => return guards::answer(guards::Which::Login, &work),
+        Command::SessionGuard { work } => return guards::answer(guards::Which::Session, &work),
+        Command::Hook { hook } => {
+            hook::run(&hook); // before all that can fail
+            return ExitCode::SUCCESS;
+        }
+        command => command,
+    };
+    match Computer::here().and_then(|computer| run(&computer, command)) {
         Ok(code) => code,
         Err(fault) => {
             let _ = writeln!(std::io::stderr(), "pulsar: {fault}");
@@ -208,7 +220,6 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         computer.keep_private();
     }
     match command {
-        Command::Hook { hook } => hook::run(&hook),
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?,
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
@@ -250,6 +261,9 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             computer.tell("the agent's file is complete");
         }
         Command::Constellation { action } => constellation(computer, &action)?,
+        Command::Hook { .. } | Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => {
+            unreachable!("main answers for a guard and a hook")
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
