@@ -70,7 +70,7 @@ async function tenTries(t, at) {
   const page = await signed(t, {at}), {address} = at;
   await page.go(`${address}/`);
   await page.says('Welcome back');
-  const asked = page.asked.length;
+  const asked = () => page.asked.filter(x => !x.includes('/repos/LuCazzola/pulsar')).length, first = asked();  // but pulsar's public numbers, which need no token
   for (let n = 1; n <= 10; n++) {
     await unlock(page, `9999${String(n).padStart(4, '0')}`);
     const said = await page.wait(`document.body.innerText.match(/Ten wrong passwords|\\w+ (tries are|try is) left/)?.[0]`);
@@ -78,7 +78,7 @@ async function tenTries(t, at) {
     assert.equal(await page.js(`!!document.querySelector('nav') || document.body.textContent.includes('May we?')`), false, 'a wrong password opened the page');
     if (n === 5) await page.go(`${address}/`);  // a new load is no new start
   }
-  assert.equal(page.asked.length, asked, 'nothing goes out with a wrong password');
+  assert.equal(asked(), first, 'nothing goes out with a wrong password');
   assert.equal(await page.js(KEPT), '', 'the tenth wrong password erases the token');
   await page.go(`${address}/`);
   await page.says('Scan the code to sign in');
@@ -143,6 +143,9 @@ describe('the control page', {concurrency: 4, timeout: 120e3}, () => {
   before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), seal(`${TOKEN} 2099-01-01`)]); });
   after(async () => { site?.close(); await chrome?.close(); });
 
+  // The longest one starts first: the others then run beside it.
+  it('a wrong password opens nothing, and the tenth one erases the token', t => tenTries(t, site));
+
   it('a link from the computer signs in, and the token is nowhere in the clear', async t => {
     const page = await open(t, {path: `/#s=${sealed}`});
     await page.says('Type the 12 characters');
@@ -171,8 +174,6 @@ describe('the control page', {concurrency: 4, timeout: 120e3}, () => {
     assert.equal(await page.js(`localStorage.getItem('pulsar.tries')`), null);
     await nowhere(page);
   });
-
-  it('a wrong password opens nothing, and the tenth one erases the token', t => tenTries(t, site));
 
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
