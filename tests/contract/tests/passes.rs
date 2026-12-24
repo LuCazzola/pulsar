@@ -1,0 +1,153 @@
+//! The order of a run: its agents, its rounds, its lines, a restless run, and the ways to end one.
+use contract::{World, world};
+use serde_json::{Value, json};
+
+/// Agents that may write code, in a repository whose timers are there.
+fn team(agents: &[&str], constellations: &[(&str, &str)]) -> World {
+    let world = world!();
+    for name in agents {
+        world.agent(name, "code");
+    }
+    for (name, table) in constellations {
+        world.constellation(name, table);
+    }
+    world.sync();
+    world
+}
+
+fn did() -> Value {
+    json!({"report": "Did it."})
+}
+
+fn idle() -> Value {
+    json!({"report": "nothing to do"})
+}
+
+/// A session that lasts until the case writes the file `go`.
+fn held(world: &World, report: &str) -> Value {
+    let command = format!("until [ -e '{}' ]; do sleep 0.05; done", world.path("go").display());
+    json!({"report": report, "calls": [{"tool": "Bash", "input": {"command": command}}]})
+}
+
+#[test]
+fn agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work() {
+    let table = |rounds: u32| format!("agents = [\"zoe\", \"max\", \"ann\"]\nloop = [\"max\", \"ann\"]\nmax_rounds = {rounds}\n");
+    let world = team(&["zoe", "max", "ann"], &[("long", &table(4)), ("short", &table(2))]);
+    world.plays("zoe", json!([did()]));
+    world.plays("ann", json!([idle()]));
+    // In the first run `max` finds work twice, so the third round is the last. In the second it always finds some.
+    world.plays("max", json!([did(), did(), idle(), did()]));
+    let ran = world.pulsar(&["run", "demo-long"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(world.worked(), ["zoe", "max", "ann", "max", "ann", "max", "ann"], "{ran:?}");
+    let ran = world.pulsar(&["run", "demo-short"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(world.worked()[7..], ["zoe", "max", "ann", "max", "ann"], "{ran:?}");
+}
+
+#[test]
+fn only_a_line_with_a_ready_task_runs() {
+    let lines = "first = [\"zoe\"]\n[branches.build]\nagents = [\"max\"]\n[branches.research]\nmark = \"explore\"\nagents = [\"ann\"]\n";
+    let world = team(&["zoe", "max", "ann"], &[("squad", lines)]);
+    for name in ["zoe", "max", "ann"] {
+        world.plays(name, json!([idle()]));
+    }
+    let task = |labels: &[&str], login: &str, id: u32| {
+        let labels: Vec<Value> = labels.iter().map(|name| json!({"name": name})).collect();
+        json!({"number": 5, "title": "A task", "state": "open", "body": "", "labels": labels, "assignees": [], "assignee": null,
+               "user": {"login": login, "id": id, "type": "User"}, "html_url": "https://github.com/acme/demo/issues/5", "node_id": "I_5"})
+    };
+    let mut before = 0;
+    for (tasks, wanted) in [
+        (json!([]), &["zoe"][..]),
+        (json!([task(&["ready-for-agent"], "acme", 1)]), &["zoe", "max"]),
+        (json!([task(&["ready-for-agent", "explore"], "acme", 1)]), &["zoe", "ann"]),
+        (json!([task(&["blocked"], "acme", 1)]), &["zoe"]),
+        (json!([task(&["ready-for-agent"], "mallory", 66)]), &["zoe"]),
+    ] {
+        world.github.answer("GET /repos/acme/demo/issues", 200, tasks.clone());
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert_eq!(world.worked()[before..], *wanted, "with {tasks}: {ran:?}");
+        before += wanted.len();
+    }
+}
+
+#[test]
+fn a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle() {
+    let mut world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.set("PULSAR_BACKOFF", "2");
+    world.plays("zoe", json!([{"error": true}, did(), idle(), did()]));
+    let ran = world.pulsar(&["restless", "squad", "--hours", "1"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let at: Vec<f64> = world.sessions().iter().map(|session| session["at"].as_f64().expect("its time")).collect();
+    assert_eq!(at.len(), 3, "it goes on after a failure and after work, and ends with nothing to do: {ran:?}");
+    assert!(at[1] - at[0] >= 2.0, "it did not wait after the failure: {at:?}");
+    let outcomes: Vec<Value> = world.runs("demo-squad").iter().map(|run| run["outcome"].clone()).collect();
+    assert_eq!(outcomes, ["error", "success", "success"]);
+}
+
+#[test]
+fn a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on() {
+    let world = team(&["zoe", "max"], &[("squad", "agents = [\"zoe\", \"max\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it."), held(&world, "nothing to do")]));
+    world.plays("max", json!([idle()]));
+    assert_ne!(world.pulsar(&["stop", "squad"]).code, Some(0), "nothing runs, so there is nothing to stop");
+
+    let run = world.start(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    let stopped = world.pulsar(&["stop", "squad"]);
+    assert_eq!(stopped.code, Some(0), "{stopped:?}");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.worked()), (Some(0), vec!["zoe".to_string()]), "the present session was not the last: {ran:?}");
+    assert_eq!(world.runs("demo-zoe")[0]["outcome"], "success", "the present session came to its own end");
+
+    std::fs::remove_file(world.path("go")).expect("it was there");
+    let run = world.start(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the second session", || world.sessions().len() == 2);
+    assert_eq!(world.pulsar(&["stop", "squad"]).code, Some(0));
+    let undone = world.pulsar(&["stop", "squad", "--undo"]);
+    assert_eq!(undone.code, Some(0), "{undone:?}");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.worked().len()), (Some(0), 3), "the run did not go on after the undo: {ran:?}");
+}
+
+#[test]
+fn a_constellation_that_runs_is_not_started_twice() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let second = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!((second.code, world.sessions().len()), (Some(0), 1), "a timer that comes during a run is no fault: {second:?}");
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.sessions().len(), world.runs("demo-squad").len()), (Some(0), 1, 1), "{ran:?}");
+}
+
+/// The person asks for one review: it comes also in their own pause. A fork's code never runs here.
+#[test]
+fn review_starts_the_reviewer_on_one_pull_request_and_on_no_fork() {
+    let world = world!();
+    world.agent("critic", "review");
+    world.constellation("squad", "agents = [\"critic\"]\n");
+    let pull = |number: u32, from: u32| {
+        json!({"number": number, "title": "A change", "state": "open", "body": "", "user": {"login": "acme", "id": 1, "type": "User"},
+               "head": {"ref": "mine", "sha": "a".repeat(40), "repo": {"id": from, "full_name": "acme/demo"}},
+               "base": {"ref": "main", "repo": {"id": 10, "full_name": "acme/demo"}}, "labels": [], "node_id": "PR_1"})
+    };
+    world.github.answer("GET /repos/acme/demo/pulls/31", 200, pull(31, 10));
+    world.github.answer("GET /repos/acme/demo/pulls/32", 200, pull(32, 11));
+    world.sync();
+    assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
+    let refused = world.pulsar(&["review", "32"]);
+    assert!(refused.code != Some(0) && world.sessions().is_empty(), "{refused:?}");
+    let ran = world.pulsar(&["review", "31"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let sessions = world.sessions();
+    let [session] = &sessions[..] else { panic!("one session: {ran:?}") };
+    assert_eq!(session["env"]["PULSAR_CAN"], "review");
+    assert!(session["prompt"].as_str().is_some_and(|prompt| prompt.contains("#31")), "{}", session["prompt"]);
+}
