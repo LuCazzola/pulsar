@@ -59,8 +59,13 @@ fn session(world: &Path, args: &[String]) -> i32 {
     let tools: Vec<&str> = given("--tools").split(',').collect();
     for call in scene["calls"].as_array().into_iter().flatten() {
         let (tool, input) = (call["tool"].as_str().unwrap_or(""), &call["input"]);
-        let refusal =
-            if tools.contains(&tool) { refusal(&settings, tool, input, &work) } else { Some("the session has no such tool".into()) };
+        let refusal = if call["inside"] == true {
+            None // no tool call: what a program does that runs in the session, which no hook sees
+        } else if tools.contains(&tool) {
+            refusal(&settings, tool, input, &work)
+        } else {
+            Some("the session has no such tool".into())
+        };
         let mut done = json!({"tool": tool, "input": input, "allowed": refusal.is_none(), "refusal": refusal});
         if refusal.is_none() {
             done["result"] = act(tool, input);

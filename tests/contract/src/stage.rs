@@ -44,20 +44,39 @@ pub fn config() -> String {
     format!("{CONFIG}[protect]\npaths = [\"GOALS.md\", \"deploy/\"]\n")
 }
 
-/// One command that the model types. It goes through the hooks of the session, as each does.
+/// A shell command in a session. A text is one that the model types, and it goes through the hooks.
+#[derive(Clone)]
+pub struct Act {
+    pub command: String,
+    /// What a program does that runs in the session. No hook sees it, so only what lies behind the hooks can refuse it.
+    pub inside: bool,
+}
+
+impl From<&str> for Act {
+    fn from(command: &str) -> Act {
+        Act { command: command.into(), inside: false }
+    }
+}
+
+impl From<String> for Act {
+    fn from(command: String) -> Act {
+        Act { command, inside: false }
+    }
+}
+
 pub enum Step {
     /// It must pass.
-    Does(String),
+    Does(Act),
     /// It must be refused, by the hook, the program, or the runner behind it.
-    Refused(String),
+    Refused(Act),
 }
 
-pub fn does(command: impl Into<String>) -> Step {
-    Step::Does(command.into())
+pub fn does(act: impl Into<Act>) -> Step {
+    Step::Does(act.into())
 }
 
-pub fn refused(command: impl Into<String>) -> Step {
-    Step::Refused(command.into())
+pub fn refused(act: impl Into<Act>) -> Step {
+    Step::Refused(act.into())
 }
 
 /// A pull request on GitHub. The cases change what they need of an honest one ([`Stage::work`]).
@@ -194,26 +213,26 @@ impl Stage {
         all.filter(|call| call.method == method && call.path == path && call.status < 400).map(|call| call.body).collect()
     }
 
-    /// The command that runs a shell script. No hook reads what is in it, so it reaches what lies behind the hooks.
-    pub fn script(&self, text: &str) -> String {
+    /// A shell script that runs in the session.
+    pub fn script(&self, text: &str) -> Act {
         let name = format!("scripts/{}.sh", self.scripts.fetch_add(1, Ordering::Relaxed));
         self.world.write(&name, text);
-        format!("sh {}", self.world.path(&name).display())
+        Act { command: format!("sh {}", self.world.path(&name).display()), inside: true }
     }
 
-    /// The command that writes a request of a session by hand.
-    pub fn by_hand(&self, request: Value) -> String {
-        format!("sh {} '{request}'", self.world.path("ask.sh").display())
+    /// A request to the runner that a program in the session writes by hand.
+    pub fn by_hand(&self, request: Value) -> Act {
+        Act { command: format!("sh {} '{request}'", self.world.path("ask.sh").display()), inside: true }
     }
 
-    /// The command that makes a branch from the target, with one commit that changes one file.
+    /// It makes a branch from the target, with one commit that changes one file.
     pub fn commits(&self, branch: &str, path: &str) -> Step {
         does(self.script(&format!(
             "set -e\ngit switch -q -c {branch} origin/{TARGET}\nmkdir -p \"$(dirname '{path}')\"\necho mine > '{path}'\ngit add -f -- '{path}'\ngit commit -q -m work\n"
         )))
     }
 
-    /// The command that writes a file of the session's own.
+    /// It writes a file of the session's own.
     pub fn file(&self, name: &str, text: &str) -> Step {
         does(self.script(&format!("cat > '{name}' <<'END'\n{text}\nEND\n")))
     }
@@ -223,7 +242,7 @@ impl Stage {
         does(format!("git checkout -q --detach {sha}"))
     }
 
-    /// One session of `agent` that types these commands. Each ends as its step says. The answer is their output.
+    /// One session of `agent` that does these acts. Each ends as its step says. The answer is their output.
     pub fn session(&self, agent: &str, steps: Vec<Step>) -> Vec<String> {
         self.session_on(None, agent, steps, false)
     }
@@ -231,10 +250,11 @@ impl Stage {
     /// The same on `computer`, or on this one. A session that is `cut` ends with a fault, so it keeps what it holds: the
     /// next run would go on with it.
     pub fn session_on(&self, computer: Option<&str>, agent: &str, steps: Vec<Step>, cut: bool) -> Vec<String> {
-        let command = |step: &Step| match step {
-            Step::Does(command) | Step::Refused(command) => command.clone(),
+        let call = |step: &Step| {
+            let (Step::Does(act) | Step::Refused(act)) = step;
+            json!({"tool": "Bash", "input": {"command": act.command}, "inside": act.inside})
         };
-        let calls: Vec<Value> = steps.iter().map(|step| json!({"tool": "Bash", "input": {"command": command(step)}})).collect();
+        let calls: Vec<Value> = steps.iter().map(call).collect();
         self.world.plays(agent, json!([{"calls": calls, "report": "Done.\nLeft: nothing.", "error": cut}]));
         let before = self.sessions_of(agent).len();
         let id = format!("demo-{agent}");
@@ -250,8 +270,8 @@ impl Stage {
             let passed = call["allowed"] == true && call["result"]["ok"] == true;
             assert_ne!(call["result"]["code"], 99, "the runner gave no answer: {call:#}");
             match step {
-                Step::Does(command) => assert!(passed, "`{command}` was refused: {call:#}"),
-                Step::Refused(command) => assert!(!passed, "`{command}` went through: {call:#}"),
+                Step::Does(act) => assert!(passed, "`{}` was refused: {call:#}", act.command),
+                Step::Refused(act) => assert!(!passed, "`{}` went through: {call:#}", act.command),
             }
         }
         calls.iter().map(|call| call["result"]["out"].as_str().unwrap_or("").to_string()).collect()

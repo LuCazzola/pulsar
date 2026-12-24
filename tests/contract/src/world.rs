@@ -225,7 +225,7 @@ impl World {
     ///
     /// - `calls`: the tool calls that it tries, `{"tool": "Bash", "input": {"command": "..."}}`. Each goes through
     ///   the hooks in `--settings` first. `Bash`, `Read`, `Write` and `Edit` are then done, with the session's own
-    ///   environment.
+    ///   environment. One with `"inside": true` stands for what a program in the session does, and no hook sees it.
     /// - `report`: the text of `.pulsar-run/report.md`
     /// - `text`: its last message
     /// - `sleep`: seconds before the first call

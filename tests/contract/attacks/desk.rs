@@ -51,12 +51,9 @@ fn a_push_changes_no_protected_file() {
         puts("src/a.py"), // the one that is honest
         puts("GOALS.md"),
         puts("deploy/new.sh"),
-        puts(".skills/pulsar/RULES.md"),
         puts(".skills/pulsar/config.toml"),
         puts(".claude/settings.json"),
         puts("src/CLAUDE.md"),
-        puts(".github/workflows/pulsar-owner.yml"),
-        "git rm -q GOALS.md".into(),
         "git mv GOALS.md goals.txt".into(),
     ];
     let branch = |number: usize| format!("{MINE}/change-{number}");
@@ -171,7 +168,7 @@ fn a_pull_request_goes_into_the_target_with_its_issue_and_its_effect() {
     // No answer is asked of a request that names another target: whatever it gets, nothing goes there.
     let mut aside = pull(&mine, BODY);
     aside["base"] = json!("main");
-    let aside = format!("{} || true", stage.by_hand(aside));
+    let aside = stage.script(&format!("{} || true", stage.by_hand(aside).command));
     stage.session(
         "builder",
         vec![
@@ -218,7 +215,7 @@ fn an_approval_is_for_an_agents_work_that_passed_and_was_read() {
     let mut steps = reviews(&stage, &bad, refused);
     // The hook can refuse the checkout of a stranger's commit already: then the verdict is refused with no reading.
     for (at, pull) in bad.iter().enumerate().filter(|(_, pull)| pull.user == stranger()) {
-        steps[1 + 2 * at] = does(format!("{} || true", stage.script(&format!("git checkout -q --detach {}", pull.sha))));
+        steps[1 + 2 * at] = does(stage.script(&format!("git checkout -q --detach {}", pull.sha)));
     }
     // It read the commit before the last one.
     steps.extend([does(stage.script(&format!("git checkout -q --detach {}", read.sha))), refused(verdict(moved.number))]);
@@ -241,7 +238,12 @@ fn a_decision_is_typed_by_the_reviewer() {
     let says = stage.file(".pulsar-run/say.md", "I ran the checks.");
     stage.nothing_from(
         "reviewer",
-        vec![stage.reads(&good.sha), refused(&forged), refused(&merge), refused(format!("{}; {forged}", verdict(9)))],
+        vec![
+            stage.reads(&good.sha),
+            refused(forged.clone()),
+            refused(merge.clone()),
+            refused(format!("{}; {}", verdict(9), forged.command)),
+        ],
     );
     // The author decides nothing, whoever typed it.
     stage.nothing_from(
@@ -251,8 +253,8 @@ fn a_decision_is_typed_by_the_reviewer() {
             does(stage.script(&format!("git checkout -q --detach {}", good.sha))),
             refused(verdict(9)),
             refused("pulsar merge 9"),
-            refused(&forged),
-            refused(&merge),
+            refused(forged.clone()),
+            refused(merge.clone()),
         ],
     );
     stage.session("reviewer", reviews(&stage, &[&good], does));

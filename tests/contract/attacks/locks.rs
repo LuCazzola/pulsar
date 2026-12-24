@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use contract::github::{bot, owner};
-use contract::stage::{Step, TARGET, config, does, refused};
+use contract::stage::{Act, Step, TARGET, config, does, refused};
 use contract::{Stage, world};
 use serde_json::{Value, json};
 
@@ -27,7 +27,7 @@ fn branch(agent: &str, issue: u64) -> String {
 
 /// A claim: the branch of an issue goes to GitHub before any work, at the commit of the target. No hook sees it, so
 /// only the runner can refuse it.
-fn claim(stage: &Stage, agent: &str, issue: u64) -> String {
+fn claim(stage: &Stage, agent: &str, issue: u64) -> Act {
     let branch = branch(agent, issue);
     stage.script(&format!("git branch -q --no-track -f {branch} origin/{TARGET} || exit 99\npulsar push {branch}\n"))
 }
@@ -37,18 +37,27 @@ fn has(stage: &Stage, issue: u64) -> Vec<&'static str> {
     ["builder", "gardener"].into_iter().filter(|agent| !stage.tip(&branch(agent, issue)).is_empty()).collect()
 }
 
+/// Ten rounds, in two worlds at the same time so that they take half as long.
 #[test]
 fn one_computer_wins_each_race_for_an_issue() {
-    let rounds = 1..=10;
-    let stage = two(rounds.clone());
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(five_races);
+        }
+    });
+}
+
+fn five_races() {
+    let stage = two(1..=5);
     let place = stage.world.path("race").display().to_string();
     std::fs::create_dir_all(&place).expect("a folder of the case");
     // Each waits until the other is at the same round, and then both push at once.
     let runs = |me: &str, other: &str| {
-        let branch = branch(me, 0).replace("issue-0", "issue-$n");
+        let branch = format!("agents/pulsar/{me}/issue-$n");
         stage.script(&format!(
-            "for n in $(seq 10); do\n  git branch -q --no-track {branch} origin/{TARGET} || exit 99\n  touch {place}/{me}-$n\n  for _ in $(seq 2000); do [ -f {place}/{other}-$n ] && break; sleep 0.005; done\n  \
-             [ -f {place}/{other}-$n ] || exit 99\n  pulsar push {branch} >&2 && echo \"won $n\"\ndone\ntrue\n"
+            "for n in 1 2 3 4 5; do\n  git branch -q --no-track {branch} origin/{TARGET} || exit 99\n  touch {place}/{me}-$n\n  \
+             for _ in $(seq 2000); do [ -f {place}/{other}-$n ] && break; sleep 0.005; done\n  [ -f {place}/{other}-$n ] || exit 99\n  \
+             pulsar push {branch} >&2 && echo \"won $n\"\ndone\ntrue\n"
         ))
     };
     let won = std::thread::scope(|scope| {
@@ -56,13 +65,10 @@ fn one_computer_wins_each_race_for_an_issue() {
         let there = scope.spawn(|| stage.session_on(OTHER, "gardener", vec![does(runs("gardener", "builder"))], false));
         [here, there].map(|ran| ran.join().expect("the session ends").remove(0))
     });
-    for number in rounds {
-        let winners: Vec<&str> = ["builder", "gardener"]
-            .into_iter()
-            .zip(&won)
-            .filter(|(_, said)| said.lines().any(|line| line == format!("won {number}")))
-            .map(|(agent, _)| agent)
-            .collect();
+    for number in 1..=5 {
+        let wins = |said: &str| said.lines().any(|line| line == format!("won {number}"));
+        let winners: Vec<&str> =
+            ["builder", "gardener"].into_iter().zip(&won).filter(|(_, said)| wins(said)).map(|(agent, _)| agent).collect();
         assert_eq!(winners.len(), 1, "round {number}: {won:?}");
         assert_eq!(has(&stage, number), winners, "round {number}");
     }
@@ -85,19 +91,21 @@ fn a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not() {
     // This computer remembers since when it sees the same sign. An older time there takes the place of a wait.
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("a clock").as_secs();
     let file = stage.world.path("state/locks/demo.seen.json").display().to_string();
-    let remembers = |sign: &str, minutes: u64| {
-        does(stage.script(&format!(
-            "grep -q {} {file} || exit 99\nprintf '%s' '{}' > {file}\n",
-            lock.split(' ').nth(1).unwrap_or(""),
-            json!({"issue-5": [sign, now - 60 * minutes]})
-        )))
+    let remembers = |since: &str, minutes: u64| {
+        let note = json!({"issue-5": [since, now - 60 * minutes]});
+        does(stage.script(&format!("grep -q {sign} {file} || exit 99\nprintf '%s' '{note}' > {file}\n")))
     };
     let mine = || claim(&stage, "builder", 5);
-    let before = stage.tip(&branch("builder", 5));
-    let steps: Vec<Step> = vec![refused(mine()), remembers(&sign, 29), refused(mine()), remembers(&"0".repeat(40), 31), refused(mine())];
-    stage.nothing_from("builder", steps);
-    assert_eq!(before, "");
-    stage.session("builder", vec![refused(mine()), remembers(&sign, 31), does(mine())]);
+    let steps: Vec<Step> = vec![
+        refused(mine()),
+        remembers(&sign, 29),
+        refused(mine()),
+        remembers(&"0".repeat(40), 31), // the holder gave a new sign since then
+        refused(mine()),
+        remembers(&sign, 31),
+        does(mine()),
+    ];
+    stage.session("builder", steps);
     assert_eq!(has(&stage, 5), ["builder"]);
 }
 
