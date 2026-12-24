@@ -11,7 +11,6 @@ pub mod files;
 pub mod github;
 pub mod lines;
 pub mod local;
-pub mod names;
 pub mod pause;
 pub mod places;
 pub mod programs;
