@@ -1,12 +1,3 @@
-> [!IMPORTANT]
-> **This plugin moved.** It lives in [LuCazzola/skills](https://github.com/LuCazzola/skills/tree/main/skills/engineering/pulsar), with the other two of the set.
-> This repository gets no more updates. Install from the new one:
->
-> ```
-> /plugin marketplace add LuCazzola/skills
-> /plugin install pulsar@lucazzola
-> ```
-
 <p align="center"><img src="assets/logo.svg" alt="Pulsar logo" width="110"></p>
 
 <h1 align="center">Pulsar</h1>
@@ -17,160 +8,238 @@ at intervals so regular that it can serve as a clock.</i>
 </p>
 
 <p align="center">
-<a href="https://lucazzola.github.io/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then merges it." width="860"></a>
+<a href="https://lucazzola.github.io/skills/pulsar/"><img src="assets/site-hero.png" alt="One night of the nightly-dev constellation: the planner queues tasks, the builder opens a pull request, the reviewer sends it back once, then it merges. You decide what reaches main." width="860"></a>
 </p>
 
-Pulsar is a Claude Code plugin. Scheduled agents plan, build, review and merge on your repo, on
-your own machine and your own plan. You write the milestones and answer their questions.
+Scheduled agents plan, build, review and merge on your repo. They run on your own machine, on your
+own Claude plan. You write the milestones and answer their questions.
 
-**New here?** [The site](https://lucazzola.github.io/pulsar/) shows what it does. This page is
-the manual.
+[The site](https://lucazzola.github.io/skills/pulsar/) shows what pulsar does. This page is the
+manual.
+
+**The one hard rule: agents advance the repo on their own branch, `agents/pulsar/main`. You decide
+what reaches yours.** One pull request carries their work to your branch, and waits until you merge
+it.
 
 ## Install
 
-```text
-/plugin marketplace add LuCazzola/pulsar
-/plugin install pulsar@pulsar
+One command, in the folder of the repo:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LuCazzola/skills/main/skills/engineering/pulsar/install.sh | sh
 ```
 
-Then, in the repo the agents will work on:
+You need a GitHub account and a Claude plan: no server, no hosting. A private repo on GitHub's free
+plan works too. Your part:
 
-```text
-/pulsar:init
+1. Say yes to the plan. It shows each change before it is made. When a tool or a login is missing,
+   the program shows the command, and runs it after your yes.
+2. Press "Create", then "Install", on GitHub: the agents get an identity of their own. Through a
+   remote shell, you copy one address to your browser and one back.
+3. Merge the pull request that the setup opens. The setup waits for it, 12 hours at most, and goes
+   on by itself.
+4. Say yes to the control page, and sign in there.
+
+When it stops, `pulsar setup` goes on where it was. No agent starts before every check has passed.
+
+**What it changes**
+
+- **The repo:** three files in `.skills/pulsar/`, and a short block in
+  `CLAUDE.md`. The workflow `.github/workflows/pulsar-owner.yml` passes your own pull requests, and those of
+  the people in `[trust]`.
+- **GitHub:** the branch `agents/pulsar/main`, and labels for the work states. The milestone `Issueless`
+  takes every issue that has none. Branch protection, where your plan has it: your branch then takes
+  changes only through a pull request.
+- **Your machine:** the runner, one timer for each scheduled team, and the key of the agents' GitHub App.
+
+**In Claude Code**, the plugin adds the skills below. `/pulsar:init` does the setup as a conversation.
+
+```
+/plugin marketplace add LuCazzola/skills
+/plugin install pulsar@lucazzola
 ```
 
-`init` interviews you, then changes three places. Read this list before you say yes.
+**More repos, more computers.** Run the setup in each repo, and on each computer. They share one page.
 
-| Where | What changes |
-|---|---|
-| The repo | Everything lives in `.skills/pulsar/`. Outside it: two hooks in `.claude/settings.json` and a short block in `CLAUDE.md` |
-| GitHub | Branch protection, a label for each work state, your milestones. The default branch then takes changes only through a pull request, yours included |
-| Your machine | The runner, one systemd timer for each scheduled constellation, and a token file for each role. Only the reviewer's token can post the status that unlocks a merge |
-
-No agent is scheduled before the sandbox is verified.
+Several computers work on one repo together, and no two take the same task. Each needs its own key of
+the agents' app: `pulsar app` says how.
 
 ## A day with it
 
-1. **Say what you want.** `/pulsar:milestone` asks until nothing is left open, then writes the
-   milestone on GitHub.
-2. **Go away.** At 01:00 the planner cuts the milestone into tasks. The builder takes one, opens
-   a pull request. The reviewer runs the checks again and merges, or sends it back.
-3. **Read one page.** At 07:00 the reporter writes what merged. The page `<repo>:Pulsar` in the
-   Claude app shows it, with what waits for you at the top.
-4. **Answer.** When only you can decide, the agent asks on the issue and takes other work. Answer
-   there, on GitHub.
+1. **Say what you want.** `/pulsar:milestone` asks questions until nothing is left open. Then it
+   writes the milestone on GitHub.
+2. **Go away.** At 01:00 the planner cuts the milestone into tasks. The builder takes one and opens a
+   pull request. The reviewer runs the checks again, then merges it into `agents/pulsar/main` or sends
+   it back.
+3. **Read one page.** <https://lucazzola-pulsar.github.io>, on your phone or computer. What waits for
+   you is at the top. Below it: each result of the last 24 hours, and what stopped, with the reason.
+   No model writes it, so it costs nothing.
+4. **Answer.** When only you can decide, the agent asks one short question and takes other work.
+   Answer on the page, or on the issue.
+5. **Take the work.** Read the pull request from `agents/pulsar/main`, and merge it on GitHub.
 
-In a hurry: `/pulsar:restless nightly-dev for 8 hours` runs the team without pause.
+In a hurry? `/pulsar:restless dev-squad 8 "prefer the login milestone"` runs the team `dev-squad`
+for 8 hours without pause.
+
+## Why the page is safe
+
+- **The page is empty.** Everybody opens the same page. Your project is in your own private repository on
+  GitHub, `pulsar-state`, so a stranger sees nothing.
+- **No server.** Your browser and your computer speak with GitHub only. Nobody collects your data.
+- **A small key.** You make the token yourself on GitHub. It opens `pulsar-state` and not your code, and it
+  ends after 90 days.
+- **A code to bring it to your phone.** The QR code holds the token encrypted. It opens only with the 8
+  characters on your computer's screen.
+- **A password to keep it there.** The phone stores the token encrypted (AES-256), and the password is stored
+  nowhere. Ten wrong tries delete the token from the phone.
+- **You can end it at once.** Lost the phone? Delete the token on GitHub.
+- **A thief gets little.** Even with the token, nobody can change your code or merge into your branch.
+
+What you must trust: pulsar's author can change that page. [Host your own](docs/control-page.md#a-page-of-your-own)
+if you do not want that. [What a thief of the token can do](docs/safety.md#if-somebody-steals-the-pages-token).
+
+## What you type
+
+In Claude Code, in the repo:
+
+| Skill | Does |
+|---|---|
+| `/pulsar:milestone` | Writes a milestone with nothing left open |
+| `/pulsar:restless` | Runs one constellation without pause for some hours |
+| `/pulsar:agent` | Defines a new kind of agent, by a short interview |
+| `/pulsar:constellation` | Adds, edits or removes a constellation or a method |
+| `/pulsar:status` | Says what changed and what is blocked |
+| `/pulsar:pause` | Stops every agent of the repo, or starts them again |
+| `/pulsar:init` | Sets everything up, or updates it |
+
+In a terminal, in the repo's folder. `pulsar --help` lists the rest.
+
+| Command | Does |
+|---|---|
+| `pulsar status`, `pulsar list` | The settings in use; every constellation with its next start |
+| `pulsar set <name>.<key> <value>` | Changes a setting on this computer only, such as `builder.model opus` or `dev-squad.enabled off` |
+| `pulsar constellation add <name> <agent>…` | Makes a constellation on this computer only. `agents`, `remove` and `back` too. The page does the same |
+| `pulsar team save <file>`, `take <file>` | Puts your own agents, teams and methods in one file for a colleague; takes theirs, after you read it |
+| `pulsar run <id>`, `pulsar logs <id>` | Starts a constellation now; shows its last sessions |
+| `pulsar pause`, `pulsar resume` | Stops and restarts every agent of the repo |
+| `pulsar review <pr>` | Reviews one pull request now, also in your own pause. It then merges nothing |
+| `pulsar approve <pr>` | Your own approval, with no review |
+| `pulsar accept` | Shows settings that somebody else changed in the repo, and lets this computer use them |
+| `pulsar page` | Connects this computer with the [control page](docs/control-page.md) |
+| `pulsar place add <nickname>` | Lets agents run [long jobs](docs/jobs.md) here, on another computer or on a Slurm cluster |
+| `pulsar job list`, `pulsar job stop <id>` | The jobs of this computer; ends one |
+| `pulsar doctor` | Checks the install, and says how to repair it |
+| `pulsar update` | Brings this computer to the newest pulsar |
 
 ## The files you own
 
 ```text
 .skills/pulsar/
   config.toml        checks, sandbox, protected paths, merge policy, budget
-  constellations/    one file for each team: its agents, order, schedule, target branch
-  agents/            one file for each agent: model, effort, limits, instructions
-  methods/           how an agent works a task: lion, elephant-goldfish
-  RULES.md           what every agent obeys
-  PROTOCOL.md        how agents hand work to each other through issues and labels
-  hooks/             the guard that blocks what a role may not do
+  RULES.md           this project's own rules for every agent
+  STANDARDS.md       what good is here, in 10 lines at most (optional)
+  notes/<agent>.md   what this project adds for one agent (optional)
 ```
 
-Change them like code: on a branch, through a pull request. An agent cannot edit them.
+These are the project's: change them like code, through a pull request. Agents cannot.
 
-The settings you are most likely to touch, all in `config.toml`:
+```text
+~/.config/pulsar/
+  <repo>.toml        your models, limits, times and order for one project
+  agents/            your own agents, or your own text for one of pulsar's
+  constellations/    your own teams
+  methods/           your own ways to do a task
+  <repo>/            the same three folders, for one project alone
+```
 
-| Key | Does |
-|---|---|
-| `[checks] test` | The command that must pass before a pull request opens and before it merges |
-| `[environment] setup` | A shell command run in the fresh clone before each session |
-| `[sandbox] allowed_domains` | The only hosts a session can reach |
-| `[protect] paths` | Files only you change |
-| `[merge] owner_merges`, `owner_branches` | Paths and branches you merge yourself. By default the reviewer merges what it approves |
-| `[budget] daily_usd`, `run_usd` | Past either limit no new session starts |
-| `[notify] push` | A notification on your phone when something waits for you. Off by default |
+These are yours: they hold on this computer, and nobody else's merge changes them. Pulsar brings its own
+agents, teams and texts with each version. A file of yours with the same name wins.
 
-## Commands
+`config.toml` explains each setting. Look at these first:
 
-In Claude Code, in the repo:
+- `[checks] test`: the command that must pass before a merge.
+- `[sandbox] allowed_domains`: the only hosts that a session can reach. It has no other way to the web.
+- `[protect] paths`: files that only you change.
+- `[trust] people`: other people whose issues and answers count. `[trust] control`: those who also drive pulsar from their own page.
+- `[budget] daily_usd`, `run_usd`: past either, no new session starts, also no interview and no single agent. The short sessions of `pulsar verify` do not count.
 
-| Skill | When | Does |
-|---|---|---|
-| `pulsar:init` | Once, and again after a plugin update | Sets everything up, or updates it |
-| `pulsar:milestone` | You want something built | Writes a milestone with nothing left open |
-| `pulsar:restless` | You want it done now | Runs one constellation without pause for some hours |
-| `pulsar:constellation` | You change the team | Adds, edits or removes a constellation or an agent |
-| `pulsar:status` | You ask | Says what changed and what is blocked |
-| `pulsar:pause` | You want silence | Stops every agent of the repo, or starts them again |
+**Cost.** By default, every agent runs on Opus 5.5 at high effort. That is not cheap. Set `[budget]`
+before the first night, or a smaller model.
 
-Claude runs `pulsar:sync` by itself after a change to the team merges, so the timers match the
-repo.
+## What holds the agents
 
-In a terminal, on the machine:
+- **No session can write code on GitHub.** Its login reads code, and writes issues and comments. The
+  runner pushes and merges for it, after its checks, and never into your branch.
+- **A sandbox** hides your keys, and keeps writes in the working copy.
+- **A guard** refuses what a role may not do, and an edit of a protected file.
+- **Strangers wait.** Only the text of you, the agents and the people in `[trust]` counts as work or as an answer. The
+  limits of that are in the page below.
 
-| Command | Does |
-|---|---|
-| `pulsar list` | Every constellation on this machine, with its next start |
-| `pulsar run <id>` | Starts one now |
-| `pulsar logs <id>` | The last sessions of one |
-| `pulsar waiting` | The pull requests that only you or the reviewer can move |
-| `pulsar review <pr>` | Reviews one pull request now, even with the repo paused |
-| `pulsar pause`, `pulsar resume` | Stops and restarts every timer of a repo |
-| `pulsar doctor` | Checks the install item by item |
-| `pulsar tokens` | Prints the token file each role reads |
+[docs/safety.md](docs/safety.md) says what each one stops, and what it does not.
 
-## After a plugin update
+## How to stop it
 
-Run `/pulsar:init` again in the repo. It compares your files with the new templates, shows what
-changed, and replaces only what you accept. A file you changed is never overwritten unseen. Then
-it installs the new runner and runs `pulsar doctor`.
+- **Now:** `pulsar pause`, `/pulsar:pause`, or "Pause" on the page. A session that runs finishes, and what it wants to push waits.
+  When pulsar paused itself, it says why. `pulsar resume` in a terminal ends that.
+- **One team:** `pulsar set <constellation>.enabled off`. `pulsar stop <constellation>` ends its run after
+  the present session, and `--round` lets the agents of this round finish first. `--undo` takes that back
+  until the run has ended. The page has the same.
+- **For good:** "Remove" on the page, or `pulsar constellation remove <name>`. It holds for this computer.
+- **This computer's place on the page:** `pulsar page --off`.
 
 ## When something is wrong
 
-- **Nothing ran last night.** `pulsar doctor`, then `pulsar list`: a paused repo or an empty
-  token file is the usual cause.
-- **A run stopped early.** The page says why: nothing to do, the budget, the usage limit of your
-  plan, or a block outside the repo. `pulsar logs <id>` has the detail.
-- **An agent did something you do not want.** `/pulsar:pause`, then change the agent's file or
-  add a rule. Nothing reaches the default branch without a pull request, so it can be reverted.
+- **Nothing ran.** The page says what stopped, and why. Without the page: `pulsar doctor`, then
+  `pulsar list`.
+- **A run stopped early.** `pulsar logs <id>` has the details: nothing to do, the budget, the limit of
+  your plan, or a block outside the repo.
+- **An agent did what you do not want.** Pause, then add a rule, or your own text for that agent. You can
+  revert its work: everything came through a pull request.
+- **A push of `.github/workflows/` is refused.** The `gh` login lacks a scope:
+  `gh auth refresh -h github.com -s workflow`.
 
-## Cost
+## Update
 
-Every agent runs on Opus 5.5 at high effort by default. That is not cheap, so the planner keeps
-tasks large. Set `[budget]` before the first night, or lower the model in an agent's file.
+Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then its runner. The page names
+the computers that are behind. (Before 0.3.20: `claude plugin update pulsar@lucazzola`, then `pulsar install`.)
 
-## The set
+Then run `/pulsar:init` in the repo. It shows
+what changed, and replaces only what you accept. Your team goes on as it was. After an update from before 0.3.19,
+`pulsar accept` asks you about each text that your project had changed, and
+`pulsar setup clean` opens a pull request that takes pulsar's old files out of the repo. It also writes the version that the project needs: a
+computer with an older runner starts no session there, and says so.
 
-Pulsar is one of three plugins. Each works alone, and they use each other when a repo has them.
+## How to uninstall
 
-- [parallax](https://github.com/LuCazzola/parallax): docs that follow the code. Agents start from
-  them and keep them current.
-- [meridian](https://github.com/LuCazzola/meridian): development rules and tickets. Agents obey
-  its rules and use its work states.
+Do this on each computer. Nothing goes by itself: the timers and the app's key stay until you remove them.
 
-## Status
+1. `pulsar page --off`, then delete the page's token on [GitHub](https://github.com/settings/personal-access-tokens).
+2. The timers: `cd ~/.config/systemd/user && systemctl --user disable --now pulsar-*.timer`, then delete the files `pulsar-*` there.
+3. The agents' GitHub App: on GitHub, "Settings", "Developer settings", "GitHub Apps". Delete it there. Its key then opens nothing.
+4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the runner, the run records,
+   the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
+5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
+6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
+   `.claude/settings.json` when an older version wrote them. Take the status `pulsar/review` out of the branch protection, else no pull request merges.
 
-Version 0.1.0. One repo has run it with real timers and a real planner, builder and reviewer
-loop; 0.1.0 carries what that run found, and has not yet run a night itself. Expect faults.
-[CHANGELOG.md](CHANGELOG.md) lists the changes. [docs/design.md](docs/design.md) holds the design.
+For one repository of several, delete only the files and timers with its name, and take it out of the app.
 
 ## Requirements
 
-- Claude Code, on a personal plan
-- Linux with systemd
-- Python 3.11+, `git`, `gh`, `bubblewrap` and `socat`
+- Claude Code, on a personal plan, and Linux with systemd. [docs/connectors.md](docs/connectors.md)
+  says how to connect another agent or system.
+- Python 3.11+, `git`, `gh`, `bubblewrap`, `socat` and `openssl`. `pulsar available` shows what is missing.
 
-## Development
+## Status
 
-```bash
-bash tests/test_guard.sh
-bash tests/test_runner.sh
-python3 tests/test_state.py
-python3 tests/test_compare.py
-claude plugin validate .
-```
+Version 0.3.19. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
+of what came since 0.2 has passed its tests only, against a stand-in for GitHub. Expect faults.
+[CHANGELOG.md](CHANGELOG.md) lists the changes, [docs/design.md](docs/design.md) holds the reasons, and
+[CLAUDE.md](CLAUDE.md) says how to develop pulsar.
 
-The site is on the branch `gh-pages`, which holds nothing else. `main` holds no site file.
-`assets/site-hero.png` is a screenshot of the site's top; take it again when the site changes.
+Pulsar is one of three plugins. Each works alone, and they use each other when a repo has them.
+[Parallax](../parallax/README.md) keeps docs that follow the code. [Azimuth](../azimuth/README.md) holds
+development rules and tickets.
 
 ## License
 

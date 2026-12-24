@@ -1,0 +1,5 @@
+description = "Keep the repository healthy: stale branches, unverified tickets, the ideas table."
+agents = ["gardener", "reviewer"]
+usual_schedule = "Sun *-*-* 05:00:00"
+# Two constellations can run together, but an agent runs in one at a time: a reviewer that is still at work
+# for the team of the night ends its session, then works here.

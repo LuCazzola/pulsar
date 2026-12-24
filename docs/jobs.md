@@ -1,0 +1,136 @@
+# Long jobs, here and on other computers
+
+An agent can start a long command, such as a training run, and end its session. Pulsar sends the command to a **place**, watches it, and brings the results back. A place is this computer, another computer over SSH, or a Slurm cluster. You connect each place once. Nobody asks you for each job.
+
+Each job runs in a closed box. No agent gets a key, an address or a user name.
+
+## Connect a place
+
+Do this in a terminal. An agent session cannot. The first word is a nickname, and agents read only that. Take one that does not name the computer.
+
+**This computer**
+
+```bash
+pulsar place add desk --project owner/name --gpus 1
+```
+
+**Another computer over SSH**
+
+1. Make a user for pulsar there, without `sudo` and without your files. Give it a key of its own. This is advice, and the best lock that you can add.
+2. Write a `Host` for it in `~/.ssh/config`. Test it: `ssh my-host` must work.
+3. Connect it:
+
+```bash
+pulsar place add gpu-1 --ssh my-host --folder '~/pulsar-jobs' --project owner/name --gpus 1
+```
+
+**A Slurm cluster**
+
+1. Put an Apptainer image file on the cluster, in a folder that its compute nodes can read.
+2. Read its hash there: `sha256sum /path/torch.sif`.
+3. Connect it:
+
+```bash
+pulsar place add big --slurm --ssh my-cluster --folder /scratch/me/pulsar-jobs \
+  --account ABC_123 --partition gpu --image torch=/path/torch.sif@sha256:<hash> \
+  --project owner/name --hours 12 --gpus 1
+```
+
+`place add` writes the file, signs in, and runs a small test job. The test tries to leave the box, and prints one line for each thing that the box must hold back. A place takes no job before each line says `pass`. On a cluster the test waits in the queue: `pulsar place list` shows the result later.
+
+Quote a `~` as above, so that it means the home folder there and not the one here.
+
+**Logins that end.** Some computers give a login for some hours only, or ask for a second factor.
+
+1. Get the login the way the owner of the computer says.
+2. Run `pulsar place login gpu-1`. The program `ssh` asks its questions in your terminal. Pulsar keeps the open connection, and stores nothing that you type.
+3. When the connection ends, the page says that the place needs a login. Do the two steps again. Jobs that run there go on meanwhile.
+
+## The box
+
+| `--box` | Where | A job uses |
+|---|---|---|
+| `bwrap` | the default for this computer and for SSH | the programs of that computer. `--programs <folder>` opens one more, such as a Python installation |
+| `docker`, `podman` | this computer and SSH | an image that you named: `--image small=busybox@sha256:<digest>` |
+| `apptainer` | a cluster | an image file that you named, with its hash |
+
+- An image is pinned, so nobody can change what is in it later. `docker images --digests` shows the digest. For an image that you built, take its id: `docker image inspect --format '{{.Id}}' <name>`. Pulsar never fetches an image: run `docker pull` there first.
+- Only a container has a limit of memory and of processes. With `bwrap`, a job can fill the memory of the computer.
+- The home folder of a job is a new one in its own folder. It can write there.
+- An NVIDIA GPU works in Docker with an image that has glibc, such as one made from Debian or Ubuntu. An Alpine image has none, so `nvidia-smi` fails there.
+- `--data corpus=/data/corpus` lets jobs read that folder, as `/data/corpus`. They cannot change it.
+- A job has no network. `--network` opens it, and a job can then send away all that it reads.
+
+## The file of a place
+
+It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Change it by hand, then run `pulsar place test <nickname>`. No repository can name a place or change one. With a fault in the file, the place is not used, and `pulsar place list` says why.
+
+```toml
+kind = "ssh"                    # here, ssh, slurm
+projects = ["owner/name"]       # the repositories whose agents may use it
+about = "One GPU. Free at night."   # agents read this line
+public_log = false              # true: the end of a log goes on the issue of a public repository too
+
+[private]                       # no agent reads this
+ssh = "my-host"
+folder = "~/pulsar-jobs"
+hide = ["my-group"]             # more words to take out of each text
+
+[box]
+kind = "docker"
+network = false
+[box.images]
+torch = "registry.example/torch@sha256:<digest>"
+
+[data]
+corpus = "/data/corpus"
+
+[limits]                        # 0 or no line: no limit
+jobs = 1                        # at the same time
+hours = 24                      # for one job
+gpus = 1                        # for one job. So are cpus and memory_gb
+gpu_hours_week = 60
+disk_gb = 200                   # for one job
+result_gb = 2                   # what comes back from one job. No line: 2
+```
+
+`places/order.toml` in the same folder says which place comes first: `order = ["gpu-1", "big"]`. A table `[projects]` gives one repository an order of its own: `"owner/name" = ["big"]`. When the first place is full or away, the next one gets the job.
+
+| Command | Does |
+|---|---|
+| `pulsar place list` | Each place: ready, needs a login, or what is wrong |
+| `pulsar place test <nickname>` | Tests the box again. `--gpus <n>` and `--image <name>` choose with what |
+| `pulsar place login <nickname>` | Signs in |
+| `pulsar place remove <nickname>` | Forgets it, and closes the connection. What lies there stays |
+| `pulsar job list`, `show`, `log`, `result` | The jobs of this computer; one of them |
+| `pulsar job stop <id>`, `stop --all` | Ends a job, or all of them |
+
+The [control page](control-page.md) shows the jobs and the places of all your computers, under "Work". There you can stop a job, or ask an agent how it goes. The page reads nicknames only.
+
+`pulsar pause` starts no new job. It ends none: it says how many go on.
+
+## What an agent can and cannot do there
+
+It can:
+
+- See the nickname, your line `about`, the limits, the GPUs, and the names of the images and the data.
+- Start a command on a commit of its own work branch that is on GitHub. Only files that git tracks go there.
+- Look at the jobs of its own repository, read their logs and take their results. An agent that writes code can stop them too.
+
+It cannot:
+
+- See the address, the user, the account or a folder of the place. Pulsar takes these words out of logs, errors and results. A file that holds one and cannot be cleaned stays with you, in the folder `held` beside the results.
+- Choose the options of the box, of `ssh` or of `sbatch`.
+- Use another image, data, network or place than your file names, or go past its limits. When the agent names no memory and no number of CPUs, your limit is given. `bwrap` cannot hold these two: only a container or the cluster does.
+
+**A job ends** at 1.5 times the hours that the agent estimated, or at your limit, whichever comes first. The place ends it. When it does not, this computer ends it 5 minutes later. Its issue is `blocked` meanwhile, and goes back into the queue at the end.
+
+**The issue** gets the state, the time and the job's id. In a private repository it also gets the last lines of the log and the way to the results. In a public one everybody would read them, so the agent reads the log with `pulsar job log`. The line `public_log = true` in the file of the place puts them on the issue there too.
+
+The logs and the results lie on the computer that started the job. An agent on another computer sees the issue only.
+
+With no new line in the log for an hour, it goes back too, and the job runs on.
+
+**A place that does not answer** loses no job. After 3 days without a word the job counts as `lost`. A login that ended does not count. Pulsar never starts a job a second time by itself.
+
+What holds a job, and what does not: [safety.md](safety.md#a-job-in-its-box).

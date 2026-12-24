@@ -5,10 +5,10 @@ argument-hint: "[resume]"
 disable-model-invocation: true
 ---
 
-Everything you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`: the conclusion first, short sentences, lists, and no fact lost to brevity.
+What you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`.
 
 From the repository's folder, run `pulsar pause`, or `pulsar resume` when the argument is `resume`. Argument: $ARGUMENTS
 
-Pausing stops new runs from starting; a session already running finishes. Say so, and show `pulsar list`.
+A pause stops new runs. A session that runs already finishes: say so. Then show `pulsar list` and `pulsar waiting`.
 
-A pause also stops every merge, the user's own included: the default branch accepts a merge only with the status `pulsar/review`, and only the reviewer posts it. After a pause, run `pulsar waiting` and show what it lists. `pulsar review <pr>` runs the reviewer once on one pull request while the rest stays paused.
+The agents' pull requests wait for the reviewer during a pause. With `[review] scope = "all"` the user's own wait too. `pulsar review <pr>` reviews one while the rest stays paused. `pulsar approve <pr>` is the owner's own approval, with no review. Name it, and run it only when the user asks for it in those words.

@@ -1,0 +1,32 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/runner_age.py\"", "timeout": 5 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "event=$(cat); case \"$event\" in *setup*apply*--plan*) printf '%s' \"$event\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/setup_consent.py\";; esac", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*",
+        "hooks": [
+          { "type": "command", "command": "[ -n \"$PULSAR_CAN\" ] || [ ! -e \"${PULSAR_HOME:-$HOME/.local/share/pulsar}/questions\" ] || [ ! -f \"$CLAUDE_PROJECT_DIR/.skills/pulsar/config.toml\" ] || exec python3 -I \"${CLAUDE_PLUGIN_ROOT}/templates/pulsar/hooks/guard.py\"", "timeout": 10 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/writing.py\"", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

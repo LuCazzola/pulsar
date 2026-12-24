@@ -1,0 +1,129 @@
+# The control page
+
+`web/` is the page you open on your phone or computer. It shows what needs you, and it sends your answers. It is plain files: no build, no server, no project data in them.
+
+Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8000/?demo>. The example speaks with nobody.
+
+## Where it is
+
+**<https://lucazzola-pulsar.github.io>. Everybody uses this one page, so you host nothing.** You need a GitHub account.
+
+- What you see comes from your own private repository, `pulsar-state`, with your own token. Your browser speaks to GitHub, and to no other server.
+- Several repositories are on the same page. Run `pulsar page` in each one, then choose at the top. Each has its own constellations, questions and "Pause".
+- Several computers can work on one repository. The page shows the project once, and the agents of each computer under its name, with their own switches.
+- You choose that name at `pulsar page`; `--name` changes it. People who can read the project can read it. `--off` takes this computer off the page.
+- Who can change the page's files could read your token. For this page, that is pulsar's author. Host your own page when you do not want that.
+- Once a day, your computer compares the page that you use with the files of the pulsar that is installed. If they differ, it looks again after an hour. Then it tells you on the page, in `pulsar status` and in `pulsar doctor`.
+  - It cannot compare a page of another version. `pulsar doctor` says so. Who changes the page can give it another version, so this check does not stop everybody.
+  - It compares what your computer gets, not what your phone gets.
+  - Without a connection it says nothing, and tries again.
+
+### A page of your own
+
+The browser shares its storage between all pages of one address. So give your page an address that holds nothing else.
+
+`pulsar page --site <organization>` does it, with GitHub Pages:
+
+1. [Make a free organization](https://github.com/account/organizations/new?plan=free) for the page alone. GitHub lets only a person do this.
+2. Run the command. It makes the public repository `<organization>/<organization>.github.io` and puts the page there. It holds no project data.
+
+- It refuses your own account, and an organization with another site. `pulsar doctor` checks this again.
+- Each project shows its computers and the version of pulsar on each. When one is behind the newest release, the page names it, and the command to run there. The page itself cannot update a computer: a stolen phone could then install code. It asks GitHub for the releases without your sign-in.
+- After an update of pulsar, your page gets the files of the new version by itself. Only the installed pulsar does that. A copy of the code that you run by hand publishes nothing, unless you type `pulsar page --site`.
+
+Any other static host works too: put the folder `web/` there, then run `pulsar page --address <url>`. On a sub-path, or at a `github.io` address that pulsar did not make, that page keeps nothing. You sign in each time. `pulsar page --address ""` goes back to the shared page.
+
+## Sign in
+
+1. On your computer, run `pulsar page` in the repository. After your yes, it makes the private repository `pulsar-state`.
+2. Give the device a nickname, such as `phone`. The token is then named `pulsar-page-phone`, so you know later which one to delete.
+3. It opens GitHub's form for a token. At "Repository access", choose "Only select repositories", then `pulsar-state`. The rest is filled in.
+4. Generate the token, and paste it in the terminal. It does not show.
+5. Scan the QR code with your phone. Type the 12 characters that stand under it, and choose a password.
+
+- The computer tries the token first. It refuses one that opens another private repository, may change another repository of yours, or has more permissions. It says why.
+- It tries each public repository of your account, up to 500. With more, it refuses the token.
+- Your login must own the repository, or stand in `[trust] control` of its `config.toml`. A name in `[trust] people` answers on GitHub, and gets no page.
+- The computer does not keep the token. It keeps the day on which the token ends.
+- No phone at hand? Type `here` under the code, and the page opens on this computer. It asks for the 12 characters too.
+- The QR code and the link hold the token encrypted, because a browser keeps each address in its history. They open nothing without the 12 characters, so do not keep the two together.
+- A token lives 90 days. The page warns you 10 days before. Then run `pulsar page` again, and scan the new code.
+- When you lose the phone, or to end a sign-in everywhere, delete the token on [GitHub](https://github.com/settings/personal-access-tokens).
+- The page takes no bare token. Paste a token in the terminal only: there, the computer checks it first.
+
+**As an app.** On Android: the browser's menu, then "Add to Home screen". On an iPhone, the app has a storage of its own. Scan the code, add the page to the home screen, tap "Copy the sign-in", and paste it in the app. The copy is encrypted too.
+
+## The password
+
+- It has 12 characters or more. Four words that do not belong together are good, and your phone's password manager can keep it.
+- The page asks for it at each new load, after 15 minutes without use, and after "Lock".
+- 10 wrong tries delete the sign-in from the device. A reload does not start the count again.
+- "Forget this device" deletes it at once.
+- A PIN from before 0.3.2 still opens its sign-in. Scan a new code to choose a password.
+
+The page keeps the token encrypted: AES-256-GCM, with a key from the password by a million rounds of PBKDF2-SHA-256. The password itself is stored nowhere.
+
+What it stops: a person who picks up your phone, and a person who copies its storage. The second one can try passwords without a count, so the password must be strong.
+
+What it does not stop:
+
+- A program on the phone that reads the screen or the keys.
+- A changed page: see [Where it is](#where-it-is).
+
+## What the browser keeps
+
+The page sets no cookies and tracks nobody. It keeps three things in the browser's local storage, and only because the sign-in needs them:
+
+| Name | What it is | Until |
+|---|---|---|
+| `pulsar.box` | the sign-in, encrypted | you forget the device, or ten wrong passwords |
+| `pulsar.tries` | the count of wrong passwords | the right password |
+| `pulsar.kept` | your answers that wait, your drafts, the project you chose and the ids and hashes of your last requests, encrypted | you forget the device |
+
+"Forget this device" deletes all of them. GitHub delivers the page, so its [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) holds for what GitHub sees, such as your internet address.
+
+## A merge
+
+The page never merges. "OK" opens the pull request on GitHub, in a new tab, and you merge it there. The page goes to the next question at once. A line below it stays until your computer has seen the merge. After 10 minutes without one, the page asks again.
+
+## What it does when
+
+| | |
+|---|---|
+| You answer a question | A tap selects, and "Confirm" sends at once. The answer names the question as you saw it. When that changed since, the computer refuses it, and you read it again. |
+| You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
+| You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
+| A constellation has lines | Its map shows the agent that chooses, and one way for each line with the tasks that wait there. The line at work is bright. A line without a task runs no session, and says "Nothing to do". |
+| You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |
+| A task has a label that nobody takes | The page says how many wait. They stay in the queue until a constellation with that line is on. |
+| You switch Restless off | The agents of this round finish, then no new round starts. The run ends. |
+| You tap "Stop after this session" | The run ends when the present session is done. |
+| An end is planned | The card says which one. "Undo", or the Restless switch, lets the run go on to its old end time. When the run has ended already, the page says so. |
+| There is no connection | The request waits, and goes out by itself when the connection is back. A switch shows what is true, and what it waits for. |
+| A job runs or waits | One line on the first screen leads to "Jobs" under "Work". There is each job of all your computers: its state, progress, time, estimate and limit, and what is wrong. Jobs that ended stay for 7 days. |
+| You stop a job | The page asks once, then the request goes out. No agent takes part, and it works in a pause too. |
+| You ask about a job | An agent reads its record and the end of its log, and answers in a few sentences. This uses your plan, so it does not work in a pause or over the budget. When your message clearly tells it to stop the job, Pulsar stops it. |
+| You connected a place | "Jobs" shows its nickname, and whether it is free, busy or needs a login. Without a place and a job, the page shows nothing of this. |
+| You ask about a result | The next planner session answers, on GitHub and in the report. For a video, the question keeps the moment. |
+| A result has a picture or a video | It loads when it comes into view. Videos have no sound, and do not start alone if your device asks for less motion. |
+| The computer is off | The request waits on GitHub for 24 hours, and runs when the computer is back. After 3 minutes the page says that nobody answered. |
+| The page is open | It reads each 20 seconds, and each 5 seconds during an interview or a request. |
+| The page is hidden | It reads nothing. |
+| The state is older than 20 minutes | It says "Last seen …", and names the computer that may be off. |
+| You want to see what was asked | "Last requests" under "Work" shows each one, its time and its result. One that this device did not send is marked. |
+| Somebody else changed the state | A push of your computer that fails does not count. Your computer writes its own again within a minute, and the page says so for 3 days. |
+| Something stopped | It says what, why, and since when. The note goes when it works again. |
+
+## How it stays safe
+
+- A Content-Security-Policy lets the page load its own files and speak to `api.github.com`, and nothing else.
+- All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
+- A link from the data must lead to `https://github.com/`. The page makes the address of a merge itself.
+- A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
+- The sign-in in the QR code is encrypted with the 12 characters (60 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys. One is for an HMAC-SHA-256 stream over the token, the other signs the result. It is not AES, because Python's standard library has none.
+- The page takes the sign-in out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
+- What waits to be sent is kept encrypted too.
+- Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header `frame-ancestors`, so the check is in the page.
+- A page that opened this one can close it or send it elsewhere, but not read it. A sign-in that somebody else sends you shows whose it is, before you choose a password.
+
+What a thief of the token can do is in [safety.md](safety.md#if-somebody-steals-the-pages-token).

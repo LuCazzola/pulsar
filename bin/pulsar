@@ -1,1450 +1,323 @@
 #!/usr/bin/env python3
-"""pulsar: local routines for Claude Code.
+"""pulsar: local routines for coding agents.
 
-A routine is a named, scheduled, headless Claude Code session bound to a
-repository. systemd user timers do the scheduling; this script does one run.
+A routine is a named, scheduled session of a coding agent, with nobody at the keyboard, bound to a
+repository. The system's timer does the scheduling; this script does one run. It knows no coding
+agent and no system itself: pulsar_core/connectors/ does.
 
 Commands:
-  install                 copy this script to a stable path for systemd units
-  sync [path]             make a repository's timers match .skills/pulsar/ on its default branch
-  add                     register a routine by hand (any prompt, any repository)
+  setup [step]            set up the repository of this folder: a plan, one yes, then gates that measure each step
+  install                 copy the runner to a stable path for the timers, and link `pulsar` in ~/.local/bin
+  sync [path]             make a repository's timers match your team and the settings on its default branch
   run <id>                run a routine now
   restless <constellation> run a constellation pass after pass until a deadline
   list                    show routines, their next run and last result
   logs <id>               show the run history of a routine
-  enable|disable <id>
-  remove <id>
   pause|resume <repo>     stop or allow every run for a repository
-  publish [repo]          send the state to the page for the phone
-  tokens [repo]           show the token files the runner reads for a repository
+  page                    set up the control page for the repository of this folder: a private state repository
+  publish [repo]          write the state for the control page now
+  stop <constellation>    end a run after its present session, or with --round after its present round; --undo takes it back
+  available [--json]      what is installed and configured on this computer: coding agents, their models, timers
+  account [folder]        show or set the account (its configuration folder) of a repository's sessions
+  app [repo]              give the agents a GitHub identity of their own: two buttons on GitHub
+  issue <n>               show an issue or pull request, with the text of trusted people only
+  issues                  list the open issues that trusted people opened
+  pulls                   list the open pull requests and whose each one is
+  push [branch]           for a session: ask the runner to put its branch on GitHub. pull, verdict, merge and
+                          drop ask it for the other acts that a session's own login cannot do
+  record <n>              post a session's comment on an issue or pull request, header line included
+  notebook <n>, challenge <n>
+                          for a session: an entry in the notebook of an open question, and the points against its result
+  ask <n>                 ask a person one short question on an issue, and leave the issue to them
+  places                  for a session: where its jobs can run, and how to start one
+  job start|list|show|log|result|stop
+                          a long command in a closed box, here, on another computer or on a cluster
+  place add|test|list|login|remove <nickname>
+                          connect a computer or a cluster where agents may run jobs
+  milestone create|edit   write a milestone from a file, refused while something is missing in it
+  set <setting> <value>   change a setting on this machine only: `set nightly.enabled off`, `set nightly.builder.model
+                          opus` (in that constellation), `set builder.model opus` (in all). --unset takes the
+                          usual value again; no argument lists them; --json is for another program
+  constellation add|agents|remove|back <name>
+                          a constellation on this machine only, from the agents that are here
+  agent <file>            what is wrong with an agent's file, before it is used
+  team save|take <file>   put your agents, constellations and methods in one file for a colleague, or take theirs
+  status [repo]           the settings the agents run with, and those that wait in an open pull request
   waiting [repo]          list the pull requests that wait for a review or for the owner
+  accept [repo]           look at the settings that somebody else changed in the repository, and let this computer use them
   review <pr> [repo]      run the reviewer once on one pull request, also when paused
   doctor [path]           check an install against what this runner expects, item by item
+  verify [path]           run each check command in the sandbox of a run, in a copy of the checkout, and test
+                          the GitHub login inside a real session (--login: that test alone)
 """
 import argparse
-import hashlib
-import datetime as dt
-import fcntl
 import json
 import os
-import re
-import shutil
-import subprocess
+import signal
 import sys
-import tomllib
-import uuid
 from pathlib import Path
 
-STATE = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar")
-UNITS = Path(os.environ.get("PULSAR_UNIT_DIR") or Path.home() / ".config/systemd/user")
-USE_SYSTEMCTL = os.environ.get("PULSAR_NO_SYSTEMCTL") != "1"
-INSTALLED = STATE / "bin" / "pulsar"
-SECRETS = Path(os.environ.get("PULSAR_CONFIG") or Path.home() / ".config/pulsar")  # the token files
-KEEP_RUN_DIRS = 3
-SCRATCH = ".pulsar-run"  # in the working copy, ignored by git: a session's notes, and its report
-MAX_RESUMES = 3  # times a cut session is taken up again before the work starts fresh
-GRACE_MINUTES = 5
-# Waits after a failed session in restless mode, in seconds: a spent usage limit comes back with time.
-FETCH_RETRIES = [int(s) for s in os.environ.get("PULSAR_FETCH_RETRIES", "2,5").split(",") if s]  # waits, in seconds
-BACKOFF = [int(s) for s in os.environ.get("PULSAR_BACKOFF", "300,600,900").split(",")]
-
-
-def die(message):
-    sys.exit(f"pulsar: {message}")
-
-
-def sh(*args, cwd=None, check=True):
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
-    if check and result.returncode != 0:
-        die(f"`{' '.join(map(str, args))}` failed: {result.stderr.strip()}")
-    return result.stdout.strip()
-
-
-def systemctl(*args):
-    if USE_SYSTEMCTL:
-        sh("systemctl", "--user", *args)
-
-
-def slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-
-
-def repo_slug(url):
-    return slug(Path(url.removesuffix(".git")).name)
-
-
-# --- routines -------------------------------------------------------------
-
-def routine_path(rid):
-    return STATE / "routines" / f"{rid}.json"
-
-
-def load_routine(rid):
-    path = routine_path(rid)
-    if not path.exists():
-        die(f"no routine named '{rid}' (see `pulsar list`)")
-    return json.loads(path.read_text())
-
-
-def all_routines(repo=None):
-    routines = [json.loads(p.read_text()) for p in sorted((STATE / "routines").glob("*.json"))]
-    return [r for r in routines if repo is None or r.get("repo") == repo]
-
-
-def save_routine(routine):
-    """Write the routine file and its systemd units, then (re)start the timer."""
-    rid = routine["id"]
-    routine_path(rid).parent.mkdir(parents=True, exist_ok=True)
-    routine_path(rid).write_text(json.dumps(routine, indent=2) + "\n")
-    UNITS.mkdir(parents=True, exist_ok=True)
-    env = [f"PATH={os.environ.get('PATH', '')}"]
-    if os.environ.get("CLAUDE_CONFIG_DIR"):
-        env.append(f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']}")
-    env_lines = "\n".join(f'Environment="{e}"' for e in env)
-    (UNITS / f"pulsar-{rid}.service").write_text(
-        f"[Unit]\nDescription=pulsar routine {rid}\n\n"
-        f"[Service]\nType=oneshot\n{env_lines}\n"
-        f"ExecStart={INSTALLED} run {rid}\n"
-    )
-    timer = UNITS / f"pulsar-{rid}.timer"
-    if routine.get("schedule"):
-        timer.write_text(
-            f"[Unit]\nDescription=pulsar timer {rid}\n\n"
-            f"[Timer]\nOnCalendar={routine['schedule']}\nPersistent=true\n\n"
-            f"[Install]\nWantedBy=timers.target\n"
-        )
-        systemctl("daemon-reload")
-        systemctl("enable" if routine.get("enabled", True) else "disable", "--now", timer.name)
-    else:
-        timer.unlink(missing_ok=True)
-        systemctl("daemon-reload")
-
-
-def delete_routine(rid):
-    timer = f"pulsar-{rid}.timer"
-    if (UNITS / timer).exists() and USE_SYSTEMCTL:
-        sh("systemctl", "--user", "disable", "--now", timer, check=False)
-    for name in (timer, f"pulsar-{rid}.service"):
-        (UNITS / name).unlink(missing_ok=True)
-    routine_path(rid).unlink(missing_ok=True)
-    systemctl("daemon-reload")
-
-
-def check_schedule(schedule):
-    result = subprocess.run(
-        ["systemd-analyze", "calendar", schedule], capture_output=True, text=True
-    )
-    if result.returncode != 0:
-        die(f"'{schedule}' is not a systemd calendar expression: {result.stderr.strip()}")
-
-
-def pause_flag(repo):
-    return STATE / "paused" / repo
-
-
-# --- repositories ---------------------------------------------------------
-
-def base_clone(repo_name, url):
-    """A cache clone per repository, fetched before each use. A run, a sync and a publish can
-    reach it at the same moment, and two fetches of one clone fail on a locked ref: each takes
-    the clone's lock for its fetch, and a fetch that still fails is tried again."""
-    import time
-    base = STATE / "repos" / repo_name / "base"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    with open(base.parent / "fetch.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if not base.exists():
-            sh("git", "clone", "--quiet", url, str(base))
-            return base
-        for wait in FETCH_RETRIES:
-            result = subprocess.run(["git", "fetch", "--quiet", "--prune", "origin"], cwd=base, capture_output=True, text=True)
-            if result.returncode == 0:
-                return base
-            time.sleep(wait)
-        sh("git", "fetch", "--quiet", "--prune", "origin", cwd=base)
-    return base
-
-
-def default_branch(clone):
-    ref = sh("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=clone, check=False)
-    if not ref:  # the clone predates the remote's HEAD; ask the remote
-        sh("git", "remote", "set-head", "origin", "--auto", cwd=clone)
-        ref = sh("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=clone)
-    return ref.split("/", 1)[1]
-
-
-def read_at_default(base, path):
-    result = subprocess.run(
-        ["git", "show", f"origin/{default_branch(base)}:{path}"],
-        cwd=base, capture_output=True, text=True,
-    )
-    return result.stdout if result.returncode == 0 else None
-
-
-def parse_agent(text):
-    """Split an agent file into its frontmatter (flat `key: value`) and body."""
-    match = re.match(r"---\n(.*?)\n---\n?(.*)", text, re.S)
-    if not match:
-        return {}, text
-    meta = {}
-    for line in match.group(1).splitlines():
-        if ":" in line and not line.lstrip().startswith("#"):
-            key, value = line.split(":", 1)
-            meta[key.strip()] = value.split(" #")[0].strip().strip("\"'")
-    return meta, match.group(2)
-
-
-# --- running --------------------------------------------------------------
-
-ROLES = ("code", "review", "plan")
-
-
-def token_files(repo, role):
-    """The files a session's token comes from, in the order they are read."""
-    return [SECRETS / f"{repo}.env", SECRETS / f"{repo}.{role}.env"]
-
-
-def token_problems(repo, role=None):
-    """What is wrong with the token files of a repository, one line each; empty when a session
-    of `role` (or of every role) finds a token in a file only its owner can read."""
-    problems = []
-    for name in ROLES if role is None else (role,):
-        found = [f for f in token_files(repo, name) if f.is_file()]
-        if not found:
-            problems.append(f"no token file for {name} sessions: {token_files(repo, name)[0]} is missing, "
-                            "so they would use your full GitHub login")
-        problems += [f"{f} can be read by other users: run chmod 600 on it"
-                     for f in found if f.stat().st_mode & 0o077]
-    return list(dict.fromkeys(problems))
-
-
-def run_dirs(rid):
-    return sorted(p for p in (STATE / "runs" / rid).glob("*") if p.is_dir())
-
-
-def last_meta(rid):
-    for run in reversed(run_dirs(rid)):
-        meta_file = run / "meta.json"
-        if meta_file.exists():
-            return json.loads(meta_file.read_text())
-    return None
-
-
-def session_env(routine):
-    """The environment of an agent session: its role, its token, no connectors."""
-    env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)  # an API key would take billing off the subscription
-    env.pop("PULSAR_HUMAN", None)
-    env["PULSAR_AGENT"] = routine.get("agent", "")
-    env["PULSAR_CAN"] = routine.get("can", "code")
-    env["PULSAR_TARGET"] = routine.get("target", "")
-    # An agent session gets no claude.ai connector (mail, files, GitHub...): on a public
-    # repository anyone can write the issue text an agent reads, and a connector acts outside
-    # the repository's rules. The session that writes the page's sheet keeps its connectors.
-    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
-    # <repo>.env holds the token. <repo>.<role>.env (code, plan, review), when present, is read
-    # after it, so each role can hold a token with only the permissions that role needs.
-    for env_file in token_files(routine["repo"], env["PULSAR_CAN"]):
-        if env_file.exists():
-            for line in env_file.read_text().splitlines():
-                if "=" in line and not line.lstrip().startswith("#"):
-                    key, value = line.split("=", 1)
-                    env[key.strip()] = value.strip().strip("\"'")
-    return env
-
-
-def preflight(routine):
-    """What would make every session of this constellation fail, found before one is paid for:
-    one line per problem. Cheap checks only; the setup command runs in each session."""
-    if os.environ.get("PULSAR_PREFLIGHT") == "off":
-        return []
-    problems = []
-    base = STATE / "repos" / routine["repo"] / "base"
-    if subprocess.run(["git", "-C", str(base), "rev-parse", "HEAD"], capture_output=True).returncode != 0:
-        problems.append(f"git cannot read the clone {base}")
-    for tool in ("claude", "gh"):
-        if not shutil.which(tool):
-            problems.append(f"`{tool}` is not on the PATH of this run")
-    seen = set()
-    for step in members(routine):
-        role = step.get("can", "code")
-        if role in seen:
-            continue
-        seen.add(role)
-        missing = token_problems(routine["repo"], role)
-        problems += missing
-        if missing or not shutil.which("gh") or not base.is_dir():
-            continue
-        answer = subprocess.run(["gh", "api", "repos/{owner}/{repo}", "--silent"], cwd=base, env=session_env(step),
-                                capture_output=True, text=True)
-        if answer.returncode != 0:
-            reason = (answer.stderr.strip() or answer.stdout.strip()).splitlines()[-1:] or ["no answer"]
-            problems.append(f"gh cannot read the repository with the token of {role} sessions: {reason[0][:160]}")
-    return list(dict.fromkeys(problems))
-
-
-def refuse_start(routine, problems):
-    """Record why a constellation did not start, where the page and `pulsar logs` show it."""
-    started = dt.datetime.now()
-    record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
-    while record.exists():
-        record = record.with_name(record.name + "x")
-    record.mkdir(parents=True)
-    stamp = started.isoformat(timespec="seconds")
-    (record / "meta.json").write_text(json.dumps({
-        "id": routine["id"], "started": stamp, "ended": stamp, "outcome": "preflight-failed",
-        "summary": "\n".join(problems), "sessions": [], "cost_usd": 0}, indent=2) + "\n")
-    publish_state(routine["repo"])
-    for problem in problems:
-        print(f"not started: {problem}", file=sys.stderr)
-    try:
-        push = tomllib.loads(read_at_default(STATE / "repos" / routine["repo"] / "base",
-                                             ".skills/pulsar/config.toml") or "").get("notify", {}).get("push")
-    except (ValueError, SystemExit):
-        push = False
-    if push:
-        notify(routine["repo"], f"{routine['repo']}: {routine.get('constellation', routine['id'])} did not start: {problems[0][:150]}")
-
-
-def do_run(routine, extra_prompt="", deadline=None, by="", even_paused=False):
-    """Run one session of a routine and return its record. `by` is the constellation whose
-    run started it; a session started by hand has none."""
-    rid = routine["id"]
-    if pause_flag(routine["repo"]).exists() and not even_paused:
-        return {"id": rid, "outcome": "paused"}
-    lock_path = STATE / "locks" / f"{rid}.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(lock_path, "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return {"id": rid, "outcome": "busy"}
-
-    started = dt.datetime.now()
-    run_dir = STATE / "runs" / rid / started.strftime("%Y%m%d-%H%M%S")
-    while run_dir.exists():  # two runs within the same second
-        run_dir = run_dir.with_name(run_dir.name + "x")
-    run_dir.mkdir(parents=True)
-    meta = {"id": rid, "started": started.isoformat(timespec="seconds"), "outcome": "error"}
-    if by:
-        meta["by"] = by
-
-    # A session cut short (spent usage limit, timeout, fault) is taken up again by the next
-    # run of this routine: same working copy, same conversation. This note is its memory.
-    resume_file = STATE / "resume" / f"{rid}.json"
-    resume = json.loads(resume_file.read_text()) if resume_file.exists() else None
-    if resume and not (Path(resume["work"]).is_dir() and resume["attempts"] < MAX_RESUMES):
-        resume = None
-    session_id = resume["session_id"] if resume else str(uuid.uuid4())
-    work = Path(resume["work"]) if resume else run_dir / "work"
-
-    def finish(outcome, **extra):
-        meta.update(outcome=outcome, ended=dt.datetime.now().isoformat(timespec="seconds"), **extra)
-        if outcome in ("error", "timeout") and work.is_dir() and not extra.pop("lost", False):
-            resume_file.parent.mkdir(parents=True, exist_ok=True)
-            resume_file.write_text(json.dumps({"work": str(work), "session_id": session_id,
-                                               "attempts": (resume["attempts"] + 1 if resume else 0)}))
-        else:
-            resume_file.unlink(missing_ok=True)
-        keep = {work.parent}
-        (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-        for old in run_dirs(rid)[:-KEEP_RUN_DIRS]:  # keep records, drop old working copies
-            if old not in keep:
-                shutil.rmtree(old / "work", ignore_errors=True)
-        lock.close()
-        return meta
-
-    # A fresh working copy per run. It copies its objects from the cache clone and then stands
-    # alone (--dissociate): the sandbox hides the cache clone from the session (`deny_read`), and
-    # a working copy that still borrowed objects from it would have a git that cannot read them.
-    if not resume:
-        base = base_clone(routine["repo"], routine["url"])
-        sh("git", "clone", "--quiet", "--reference-if-able", str(base), "--dissociate", routine["url"], str(work))
-    meta["resumed"] = bool(resume)
-    # A folder for the session's own notes that git never sees, and the file its report goes in.
-    # The last message alone is not the report: a hook that speaks last would replace it.
-    scratch = work / SCRATCH
-    scratch.mkdir(exist_ok=True)
-    exclude = work / ".git/info/exclude"
-    if exclude.parent.is_dir() and f"{SCRATCH}/" not in (exclude.read_text() if exclude.exists() else ""):
-        with open(exclude, "a") as handle:
-            handle.write(f"{SCRATCH}/\n")
-    report_file = scratch / "report.md"
-    report_file.unlink(missing_ok=True)
-
-    config = {}
-    config_file = work / ".skills/pulsar/config.toml"
-    if config_file.exists():
-        config = tomllib.loads(config_file.read_text())
-
-    env = session_env(routine)
-
-    environment = config.get("environment", {})
-    setup = environment.get("setup")
-    # A session that only plans reads the code and does not need it built.
-    if setup and not resume and env["PULSAR_CAN"] in environment.get("setup_roles", ["code", "review"]):
-        result = subprocess.run(setup, shell=True, cwd=work, env=env, capture_output=True, text=True)
-        (run_dir / "setup.log").write_text(result.stdout + result.stderr)
-        if result.returncode != 0:
-            return finish("setup-failed")
-
-    sandbox = config.get("sandbox", {})
-    settings = {}
-    if sandbox.get("bash_sandbox", True):
-        settings["sandbox"] = {
-            "enabled": True,
-            "failIfUnavailable": True,
-            "allowUnsandboxedCommands": False,
-            "autoAllowBashIfSandboxed": True,
-            "network": {"allowedDomains": sandbox.get("allowed_domains", [])},
-        }
-        filesystem = {setting: sandbox[key] for key, setting in
-                      (("allow_write", "allowWrite"), ("deny_read", "denyRead"), ("allow_read", "allowRead"))
-                      if sandbox.get(key)}
-        if filesystem:
-            settings["sandbox"]["filesystem"] = filesystem
-    prompt = routine["prompt"]
-    if routine.get("method"):
-        prompt += f" Your method is .skills/pulsar/methods/{routine['method']}.md."
-    if routine.get("target"):
-        prompt += f" Your target branch is {routine['target']}."
-    prompt += f"\n\n{extra_prompt}" if extra_prompt else ""
-    if resume:
-        prompt = ("This session was cut off before it finished, and it now continues in the same working copy. "
-                  "Run `git status` and check what is already pushed, then go on from where you stopped. "
-                  "Do not start the task again.")
-    command = [
-        "claude", "-p", prompt,
-        "--permission-mode", "auto",
-        "--permission-prompts", "none",
-        "--output-format", "json",
-        "--name", f"pulsar/{rid}",
-        "--settings", json.dumps(settings),
-    ]
-    command += ["--resume", session_id] if resume else ["--session-id", session_id]
-    if routine.get("model"):
-        command += ["--model", routine["model"]]
-    if routine.get("effort"):
-        command += ["--effort", routine["effort"]]
-    timeout = (routine.get("max_minutes", 120) + GRACE_MINUTES) * 60
-    if deadline:
-        remaining = (deadline - dt.datetime.now()).total_seconds()
-        timeout = max(60, min(timeout, remaining + GRACE_MINUTES * 60))
-    # The session is told when it ends, so it can stop cleanly instead of being cut off.
-    ends = dt.datetime.now() + dt.timedelta(seconds=timeout - GRACE_MINUTES * 60)
-    command[2] = prompt + f"\n\nThis session is stopped at {ends:%H:%M}; finish and record before then."
-    with open(run_dir / "stderr.log", "w") as err:
-        try:
-            result = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=err, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return finish("timeout")
-    (run_dir / "result.json").write_text(result.stdout)
-    try:
-        out = json.loads(result.stdout)
-    except ValueError:  # no JSON result: the session never started; say why
-        reason = (run_dir / "stderr.log").read_text().strip()[:500]
-        # A resumed session that does not even start cannot be taken up again: start fresh next time.
-        return finish("error", exit_code=result.returncode, summary=reason, lost=bool(resume))
-    failed = result.returncode != 0 or out.get("is_error")
-    report = report_file.read_text().strip() if report_file.is_file() else ""
-    report = report or (out.get("result") or "").strip()
-    (run_dir / "report.md").write_text(report + "\n")
-    # A session that could not work says so in its first line (`blocked: <why>`). It is not a
-    # success: nothing was done, and the reason is something a person or another issue removes.
-    blocked = not failed and report.lower().startswith("blocked:")
-    return finish("error" if failed else "blocked" if blocked else "success", exit_code=result.returncode,
-                  session_id=out.get("session_id") or session_id, cost_usd=out.get("total_cost_usd"),
-                  summary=report[:500])
-
-
-# --- commands -------------------------------------------------------------
-
-def cmd_install(_args):
-    INSTALLED.parent.mkdir(parents=True, exist_ok=True)
-    source = Path(__file__).resolve()
-    if source != INSTALLED:
-        shutil.copy2(source, INSTALLED)
-    INSTALLED.chmod(0o755)
-    print(f"installed {INSTALLED}")
-
-
-def sync_quietly(repo_name, url):
-    """Sync with nobody watching: returns "" or the reason it could not be done."""
-    import contextlib, io
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            sync_repo(repo_name, url)
-    except SystemExit as stop:
-        return str(stop.code)
-    return ""
-
-
-def cmd_sync(args):
-    checkout = Path(args.path).resolve()
-    url = sh("git", "remote", "get-url", "origin", cwd=checkout)
-    repo_name = repo_slug(url)
-    sync_repo(repo_name, url)
-    for problem in token_problems(repo_name):
-        print(f"warning: {problem}", file=sys.stderr)
-
-
-def sync_repo(repo_name, url):
-    base = base_clone(repo_name, url)
-    config_text = read_at_default(base, ".skills/pulsar/config.toml")
-    if config_text is None:
-        die("no .skills/pulsar/config.toml on the default branch yet; sync again after it merges")
-    try:
-        config = tomllib.loads(config_text)
-    except tomllib.TOMLDecodeError as error:
-        die(f".skills/pulsar/config.toml on the default branch is not valid TOML: {error}")
-    if not config.get("sandbox", {}).get("verified"):
-        die("sandbox is not verified in .skills/pulsar/config.toml; finish /pulsar:init first")
-    timezone = config.get("schedule", {}).get("timezone", "")
-    names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
-               ".skills/pulsar/agents/", cwd=base).splitlines()
-    wanted = {}
-    for name in names:
-        if not name.endswith(".md"):
-            continue
-        meta, body = parse_agent(read_at_default(base, name))
-        agent = meta.get("name") or Path(name).stem
-        schedule = meta.get("schedule", "")
-        if schedule and timezone and not re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule):
-            schedule = f"{schedule} {timezone}"
-        if schedule:
-            check_schedule(schedule)
-        can = meta.get("can", "code")
-        if can not in ("code", "review", "plan"):
-            die(f"{name}: `can` must be code, review or plan, not '{can}'")
-        wanted[f"{repo_name}-{slug(agent)}"] = {
-            "id": f"{repo_name}-{slug(agent)}",
-            "repo": repo_name,
-            "url": url,
-            "agent": agent,
-            "can": can,
-            "prompt": f"Follow .skills/pulsar/PROTOCOL.md as agent {agent}.",
-            "method": meta.get("method", ""),
-            "schedule": schedule,
-            "model": meta.get("model", ""),
-            "effort": meta.get("effort", ""),
-            "max_minutes": int(meta.get("max_minutes", 120)),
-            "max_tasks": int(meta.get("max_tasks", 1)),
-            # What the agent is for, in its own first sentence: shown to the human, never run.
-            "about": re.split(r"(?<=[.!?])\s", " ".join(body.split()), maxsplit=1)[0][:200],
-        }
-    # A constellation: agents that run one after another, in order, on one schedule.
-    names = sh("git", "ls-tree", "--name-only", f"origin/{default_branch(base)}",
-               ".skills/pulsar/constellations/", cwd=base).splitlines()
-    for name in names:
-        if not name.endswith(".toml"):
-            continue
-        spec = tomllib.loads(read_at_default(base, name))
-        rid = f"{repo_name}-{slug(Path(name).stem)}"
-        if rid in wanted:
-            die(f"{name}: an agent already has the name '{Path(name).stem}'")
-        members = spec.get("agents", [])
-        if not members:
-            die(f"{name}: `agents` is empty")
-        for member in members:
-            if f"{repo_name}-{slug(member.split(':')[0])}" not in wanted:
-                die(f"{name}: no agent '{member.split(':')[0]}' in .skills/pulsar/agents/")
-        schedule = spec.get("schedule", "")
-        if schedule and timezone and not re.search(r"[A-Za-z]+/[A-Za-z_]+$|UTC$", schedule):
-            schedule = f"{schedule} {timezone}"
-        if schedule:
-            check_schedule(schedule)
-        # A loop: agents of this constellation that run again, round after round, while one of them
-        # still finds work. It is what lets a builder answer its reviewer in the same pass.
-        loop = spec.get("loop", [])
-        plain = [m.split(":")[0] for m in members]
-        if loop and not any(plain[i:i + len(loop)] == loop for i in range(len(plain))):
-            die(f"{name}: `loop` must name agents of `agents`, next to each other and in the same order")
-        max_rounds = int(spec.get("max_rounds", 3))
-        runs = int(spec.get("runs", 1))
-        if runs < 1:
-            die(f"{name}: `runs` must be 1 or more")
-        target = spec.get("target", "") or default_branch(base)
-        if not sh("git", "rev-parse", "--verify", "--quiet", f"origin/{target}", cwd=base, check=False):
-            die(f"{name}: target branch '{target}' does not exist on the remote")
-        if target in merge_policy(base)["owner_branches"]:
-            die(f"{name}: its target '{target}' is an owner branch (`[merge] owner_branches`), which no agent merges into; "
-                "give the constellation another target, or take the branch off the list")
-        wanted[rid] = {"id": rid, "repo": repo_name, "url": url, "constellation": Path(name).stem,
-                       "description": spec.get("description", ""), "agents": members, "loop": loop, "max_rounds": max_rounds if loop else 1,
-                       "schedule": schedule, "target": target, "runs": runs}
-    existing = {r["id"]: r for r in all_routines(repo_name) if r.get("agent") or r.get("constellation")}
-    for rid, routine in wanted.items():
-        old = existing.get(rid)
-        routine["enabled"] = old.get("enabled", True) if old else True
-        action = "unchanged" if old == routine else ("update" if old else "create")
-        if action != "unchanged":
-            save_routine(routine)
-        print(f"{action:10} {rid:30} {routine['schedule'] or '(no schedule)'}")
-    for rid in existing.keys() - wanted.keys():
-        delete_routine(rid)
-        print(f"{'remove':10} {rid}")
-
-
-def cmd_add(args):
-    if args.schedule:
-        check_schedule(args.schedule)
-    save_routine({
-        "id": slug(args.id), "repo": repo_slug(args.url), "url": args.url, "prompt": args.prompt,
-        "schedule": args.schedule or "", "model": args.model or "",
-        "max_minutes": args.max_minutes, "enabled": True,
-    })
-    print(f"added {slug(args.id)}")
-
-
-def repo_here():
-    """The repository of the current folder: pulsar is set up per repository, so that is the default."""
-    url = sh("git", "remote", "get-url", "origin", check=False)
-    if not url:
-        die("not inside a git repository with an origin; name the repository")
-    return repo_slug(url)
-
-
-def members(routine):
-    """A constellation's agents as routines, in order. `builder:lion` picks the agent's method."""
-    out = []
-    for member in routine["agents"]:
-        agent, _, method = member.partition(":")
-        step = dict(load_routine(f"{routine['repo']}-{slug(agent)}"))
-        if method:
-            step["method"] = method
-        step["target"] = routine.get("target", "")
-        out.append(step)
-    return out
-
-
-def spent_today(repo):
-    """What the repository's agent sessions cost since midnight, in dollars."""
-    today = dt.date.today().isoformat()
-    total = 0.0
-    for routine in all_routines(repo):
-        if routine.get("constellation"):
-            continue  # a run's record repeats the cost of its sessions
-        for run in run_dirs(routine["id"]):
-            if run.name[:8] != today.replace("-", ""):
-                continue
-            try:
-                total += json.loads((run / "meta.json").read_text()).get("cost_usd") or 0
-            except (OSError, ValueError):
-                pass
-    return round(total, 2)
-
-
-def budget_of(routine):
-    """`[budget]` of the repository's config on the default branch: daily_usd, run_usd."""
-    base = STATE / "repos" / routine["repo"] / "base"
-    try:
-        return tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("budget", {})
-    except (ValueError, OSError):
-        return {}
-
-
-def over_budget(routine, run_cost):
-    """The reason no further session may start, or "". Costs are what Claude Code reports for a
-    session; on a subscription they are the price the same use would have by the token."""
-    budget = budget_of(routine)
-    daily, per_run = budget.get("daily_usd"), budget.get("run_usd")
-    if per_run and run_cost >= per_run:
-        return f"this run reached its budget (${run_cost:.2f} of ${per_run:g})"
-    if daily:
-        spent = spent_today(routine["repo"])
-        if spent >= daily:
-            return f"today's budget is spent (${spent:.2f} of ${daily:g})"
-    return ""
-
-
-def active_file(rid):
-    return STATE / "active" / f"{rid}.json"
-
-
-def set_active(rid, **info):
-    """What a constellation is doing now, for the page: which run of how many, or until when."""
-    active_file(rid).parent.mkdir(parents=True, exist_ok=True)
-    active_file(rid).write_text(json.dumps(info))
-
-
-def run_pass(routine, extra_prompt="", deadline=None, label="", info=None):
-    """One pass of a constellation (on the page: one run): each agent once, in order, one after
-    the other. An agent that another constellation runs at this moment is skipped as `busy`.
-    Then the agents of its `loop` run again while one of them still finds work, up to
-    `max_rounds`. `info` says which run this is. Returns (worked, failed, paused)."""
-    started = dt.datetime.now()
-    worked = failed = False
-    OVER_BUDGET.clear()
-    blocked = []
-    lines, sessions = [], []
-    info = dict(info or {}, started=started.isoformat(timespec="seconds"))
-    set_active(routine["id"], **info)
-    steps = members(routine)
-    loop = [step for step in steps if step["agent"] in routine.get("loop", [])]
-    rounds = 1
-    while steps:
-        found_work = False
-        for step in steps:
-            if deadline and dt.datetime.now() >= deadline:
-                break
-            stop = over_budget(routine, sum(s["cost_usd"] or 0 for s in sessions))
-            if stop:
-                lines.append(f"budget: {stop}")
-                print(f"{label}budget     {stop}", flush=True)
-                OVER_BUDGET[:] = [stop]
-                found_work = False
-                break
-            meta = do_run(step, extra_prompt=extra_prompt, deadline=deadline, by=routine["id"])
-            first_line = "".join((meta.get("summary") or "").strip().splitlines()[:1])[:80]
-            lines.append(f"{step['agent']}: {meta['outcome']}" + (f" ({first_line})" if first_line else ""))
-            if meta["outcome"] not in ("paused", "busy"):
-                sessions.append({"agent": step["agent"], "outcome": meta["outcome"], "line": first_line,
-                                 "started": meta.get("started"), "ended": meta.get("ended"), "cost_usd": meta.get("cost_usd")})
-            print(f"{label}{step['agent']:10} {meta['outcome']:8} {first_line}", flush=True)
-            if meta["outcome"] == "paused":
-                active_file(routine["id"]).unlink(missing_ok=True)
-                return worked, failed, True
-            if meta["outcome"] == "busy":  # another constellation runs this agent now: not a fault
-                continue
-            if meta["outcome"] == "blocked":  # could not work: no fault to retry, no work found
-                blocked.append(f"{step['agent']}: {first_line}")
-            elif meta["outcome"] != "success":
-                failed = True
-            elif not first_line.lower().startswith("nothing to do"):
-                worked = found_work = True
-        rounds += 1
-        again = found_work and not failed and not OVER_BUDGET and rounds <= routine.get("max_rounds", 1)
-        steps = loop if again and not (deadline and dt.datetime.now() >= deadline) else []
-    record = STATE / "runs" / routine["id"] / started.strftime("%Y%m%d-%H%M%S")
-    while record.exists():
-        record = record.with_name(record.name + "x")
-    record.mkdir(parents=True)
-    (record / "meta.json").write_text(json.dumps({
-        "id": routine["id"], "started": started.isoformat(timespec="seconds"),
-        "ended": dt.datetime.now().isoformat(timespec="seconds"),
-        "outcome": "error" if failed else "budget" if OVER_BUDGET else "blocked" if blocked else "success",
-        "summary": "\n".join(lines),
-        "run": {k: v for k, v in info.items() if k != "started"}, "sessions": sessions,
-        "cost_usd": round(sum(s["cost_usd"] or 0 for s in sessions), 2)}, indent=2) + "\n")
-    if info.get("mode") != "restless":  # a restless run stays active between its passes
-        active_file(routine["id"]).unlink(missing_ok=True)
-    publish_state(routine["repo"])
-    LAST_BLOCKED[:] = blocked
-    return worked, failed, False
-
-
-OVER_BUDGET = []   # why the pass that just ended stopped for the budget, when it did
-LAST_BLOCKED = []  # the blocked sessions of the pass that just ended, as "agent: reason"
-
-
-def fresh(routine):
-    """Bring the repository's routines in step with its default branch, then return this one
-    as it is now: None when the sync removed it. A sync that fails stops the run: the files
-    on the default branch are wrong or out of reach, and an agent must not start from old ones."""
-    if not (routine.get("agent") or routine.get("constellation")):
-        return routine  # a routine added by hand has no files to follow
-    reason = sync_quietly(routine["repo"], routine["url"])
-    if reason:
-        die(f"sync failed, nothing ran: {reason.removeprefix('pulsar: ')}")
-    return load_routine(routine["id"]) if routine_path(routine["id"]).exists() else None
-
-
-def pass_lock(rid, wait=False):
-    """One constellation runs in one place at a time. Returns the held lock, or None when a
-    pass of it is running and `wait` is off. The lock ends with this process."""
-    path = STATE / "locks" / f"{rid}.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(path, "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-    except BlockingIOError:
-        return None
-    return lock
-
-
-def cmd_run(args):
-    routine = fresh(load_routine(args.id))
-    if routine is None:
-        print(f"{args.id}: removed, its file is gone from the default branch")
-        return
-    if routine.get("constellation"):
-        held = pass_lock(args.id)
-        if held is None:  # a restless run, or an earlier pass that still runs, has it
-            print(f"{args.id}: skipped, this constellation is already running")
-            return
-        problems = preflight(routine)
-        if problems:
-            refuse_start(routine, problems)
-            sys.exit(1)
-        # `runs` in the constellation's file: that many runs follow one another at each start,
-        # each with a fresh planner. A run that fails, or finds nothing to do, ends the row.
-        total, failed = routine.get("runs", 1), False
-        for number in range(1, total + 1):
-            if number > 1:
-                routine = fresh(routine)
-                if routine is None:
-                    break
-            worked, failed, paused = run_pass(routine, label=f"run {number} of {total} " if total > 1 else "",
-                                              info={"mode": "start", "run": number, "of": total})
-            if failed or paused or not worked or OVER_BUDGET:
-                break
-        print(f"{args.id}: {'error' if failed else 'success'}")
-        sys.exit(1 if failed else 0)
-    meta = do_run(routine)
-    print(f"{args.id}: {meta['outcome']}")
-    sys.exit(0 if meta["outcome"] in ("success", "paused", "blocked") else 1)
-
-
-def cmd_restless(args):
-    """Run one constellation pass after pass, with no idle time, until the deadline.
-
-    A failed session (a spent usage limit, a network fault) does not end the run: it waits,
-    longer each time, and goes on. Only the deadline, a pause, or a pass in which every
-    agent reports nothing to do ends it."""
-    import time
-    if not (args.hours or args.until):
-        die("restless needs --hours")
-    repo = args.repo or repo_here()
-    routine = load_routine(f"{repo}-{slug(args.constellation)}")
-    if not routine.get("constellation"):
-        die(f"'{args.constellation}' is not a constellation of '{repo}'")
-    problems = preflight(routine) if not args.until else []
-    if problems:
-        refuse_start(routine, problems)
-        sys.exit(1)
-    # The run holds the constellation to its end, so the timer's own pass is skipped meanwhile.
-    held = pass_lock(routine["id"])
-    if held is None:
-        print("a pass of this constellation is running: the restless run starts when it ends", flush=True)
-        held = pass_lock(routine["id"], wait=True)
-    deadline = dt.datetime.fromisoformat(args.until) if args.until else dt.datetime.now() + dt.timedelta(hours=args.hours)
-    extra = f"Goal of this run: {args.goal}. Prefer tasks that serve it." if args.goal else ""
-    cycle, failures = args.cycle, 0
-    import atexit
-    atexit.register(lambda: active_file(routine["id"]).unlink(missing_ok=True))
+VERSION = "0.3.20"  # the plugin's version; tests/test_compare.py keeps the two equal
+ISOLATED = ["-I"] if sys.flags.isolated else []  # a guard stays one after a new start: no variable of a session names code to load
+ROOT = Path(__file__).resolve().parents[1]  # holds this version alone: an update makes another folder
+INSTALLED = Path(os.environ.get("PULSAR_HOME") or Path.home() / ".local/share/pulsar") / "bin" / "pulsar"  # as in pulsar_core/common.py, which is not here yet
+
+
+def started_with():
+    """Go on as the runner that this session started with: an update in the middle of a run must not
+    change what the session was told. The hooks of a session name its folder, its commands have the note.
+    A runner before 0.2 wrote no name in it: `package.install` keeps that one file beside this one."""
+    guard = sys.argv[1:2] in (["session-guard"], ["login-guard"]) and len(sys.argv) > 2
+    note = Path(sys.argv[2]).parent / "session.json" if guard else Path(os.environ.get("PULSAR_SESSION") or os.devnull)
     me = Path(__file__).resolve()
-    code = me.read_bytes()
-    while dt.datetime.now() < deadline:
-        # A run of many hours must not keep the runner it started with: when the installed
-        # file changed (`pulsar install` after an update), go on as the new one, between passes.
-        if me.read_bytes() != code:
-            print("the runner was updated: the restless run goes on with the new one", flush=True)
-            sys.stdout.flush()
-            os.execv(sys.executable, [sys.executable, str(me), "restless", args.constellation, "--repo", repo,
-                                      "--until", deadline.isoformat(), "--goal", args.goal, "--cycle", str(cycle)])
-        cycle += 1
-        try:
-            current = fresh(routine)
-        except SystemExit as stop:  # out of reach or wrong for now: wait and try again, as for a failed pass
-            print(stop.code, flush=True)
-            current, worked, failed, paused = routine, False, True, False
-        else:
-            if current is None:
-                print("restless stopped: the constellation is gone from the default branch")
-                return
-            routine = current
-            worked, failed, paused = run_pass(routine, extra_prompt=extra, deadline=deadline, label=f"pass {cycle} ",
-                                              info={"mode": "restless", "run": cycle, "until": deadline.isoformat(timespec="seconds"),
-                                                    "goal": args.goal})
-        if paused:
-            print("restless stopped: repository is paused")
-            return
-        if OVER_BUDGET:
-            print(f"restless stopped: {OVER_BUDGET[0]}")
-            return
-        if worked:
-            failures = 0
-        elif failed:
-            wait = BACKOFF[min(failures, len(BACKOFF) - 1)]
-            failures += 1
-            if (deadline - dt.datetime.now()).total_seconds() <= wait:
-                break
-            print(f"pass {cycle} had only failures: waiting {wait // 60} min before the next", flush=True)
-            time.sleep(wait)
-        elif LAST_BLOCKED:
-            print("restless stopped: " + "; ".join(LAST_BLOCKED))
-            return
-        else:
-            print("restless stopped: every agent reports nothing to do")
-            return
-    print("restless stopped: deadline reached")
-
-
-def cmd_list(_args):
-    for routine in all_routines():
-        rid = routine["id"]
-        last = last_meta(rid)
-        last_text = f"{last['outcome']} at {last['started']}" if last else "never ran"
-        state = "on " if routine.get("enabled", True) and routine.get("schedule") else "off"
-        if pause_flag(routine["repo"]).exists():
-            state = "pau"
-        print(f"{state} {rid:30} {routine.get('schedule') or '(manual)':32} last: {last_text}")
-
-
-def cmd_logs(args):
-    load_routine(args.id)
-    for run in run_dirs(args.id)[-args.n:]:
-        meta_file = run / "meta.json"
-        if not meta_file.exists():
-            print(f"{run.name}  (running or interrupted)")
-            continue
-        meta = json.loads(meta_file.read_text())
-        print(f"{run.name}  {meta['outcome']:12} session {meta.get('session_id') or '-'}")
-        if meta.get("summary"):
-            print("    " + meta["summary"].replace("\n", "\n    "))
-    print(f"\nrun records: {STATE / 'runs' / args.id}")
-
-
-def cmd_toggle(args):
-    routine = load_routine(args.id)
-    routine["enabled"] = args.command == "enable"
-    save_routine(routine)
-    print(f"{args.id}: {args.command}d")
-
-
-def cmd_remove(args):
-    load_routine(args.id)
-    delete_routine(args.id)
-    print(f"removed {args.id}")
-
-
-def cmd_pause(args):
-    args.repo = args.repo or repo_here()
-    flag = pause_flag(args.repo)
-    if args.command == "pause":
-        flag.parent.mkdir(parents=True, exist_ok=True)
-        flag.touch()
-    else:
-        flag.unlink(missing_ok=True)
-    print(f"{args.repo}: {args.command}d")
-
-
-# --- the state of a project, for the page on the phone -------------------
-
-def gh(checkout, path, method="GET", data=None):
-    command = ["gh", "api", "-X", method, path]
-    if data is not None:
-        command += ["--input", "-"]
-    result = subprocess.run(command, cwd=checkout, capture_output=True, text=True,
-                            input=json.dumps(data) if data is not None else None)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
-    return json.loads(result.stdout) if result.stdout.strip() else None
-
-
-WORK_STATES = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"]
-
-
-# The label meridian gives a state when its `[labels]` table does not name one.
-MERIDIAN_DEFAULTS = {"ready-for-human": "needs-human"}
-
-
-def state_labels(checkout):
-    """Work state -> label string: meridian's mapping when the repository has one."""
-    config_file = Path(checkout) / ".skills/meridian/meridian.toml"
-    if not config_file.exists():
-        return {state: state for state in WORK_STATES}
-    labels = tomllib.loads(config_file.read_text()).get("labels", {})
-    return {state: labels.get(state) or MERIDIAN_DEFAULTS.get(state, state) for state in WORK_STATES}
-
-
-def latest_report(routines):
-    """The newest successful reporter session: its whole final message, for the page."""
-    newest = None
-    for routine in routines:
-        if routine.get("agent") != "reporter":
-            continue
-        for run in reversed(run_dirs(routine["id"])):
-            try:
-                meta = json.loads((run / "meta.json").read_text())
-                if (run / "report.md").is_file():
-                    text = (run / "report.md").read_text().strip()
-                else:  # a record written before the report had its own file
-                    text = (json.loads((run / "result.json").read_text()).get("result") or "").strip()
-            except (OSError, ValueError):
-                continue
-            if meta.get("outcome") == "success" and text and not text.lower().startswith("nothing to do"):
-                if newest is None or meta["started"] > newest["written"]:
-                    newest = {"written": meta["started"], "text": text}
-                break
-    return newest
-
-
-def pull_state(checkout, p):
-    pull = {"number": p["number"], "title": p["title"], "html_url": p["html_url"],
-            "branch": p["head"]["ref"], "base": (p.get("base") or {}).get("ref", ""), "draft": p.get("draft", False),
-            "labels": [label["name"] for label in p["labels"]], "review": "", "checks": ""}
-    sha = p["head"].get("sha")
-    if sha:
-        try:
-            pull["review"], pull["checks"] = review_of(checkout, sha)
-        except RuntimeError:
-            pass
-    pull["waits"] = waits_for(pull)
-    return pull
-
-
-RUNS_SHOWN = 12  # the runs of each constellation, and of the repository, that reach the page
-
-
-def next_start(routine):
-    """When the routine's timer fires next, as systemd says it; "" without a timer."""
-    if not (USE_SYSTEMCTL and routine.get("schedule") and routine.get("enabled", True)):
-        return ""
-    answer = subprocess.run(["systemctl", "--user", "show", f"pulsar-{routine['id']}.timer",
-                             "-p", "NextElapseUSecRealtime", "--value"], capture_output=True, text=True)
-    return answer.stdout.strip() if answer.returncode == 0 else ""
-
-
-def active_now(routine):
-    """What a constellation is doing at this moment (which run of how many, or a restless run
-    and its end), or None. A note left by a run that died is told by its free lock."""
-    note = active_file(routine["id"])
-    if not note.exists():
-        return None
-    lock_path = STATE / "locks" / f"{routine['id']}.lock"
     try:
-        with open(lock_path, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        note.unlink(missing_ok=True)  # nobody holds the constellation: the note is stale
-        return None
-    except BlockingIOError:
-        pass
-    except OSError:
-        return None
-    try:
-        return json.loads(note.read_text())
-    except ValueError:
-        return None
+        first = Path(json.loads(note.read_text()).get("runner") or me.with_name("before-0.2"))
+    except (OSError, ValueError, AttributeError):
+        return
+    if first != me and first.is_file():
+        os.execv(sys.executable, [sys.executable, *ISOLATED, str(first), *sys.argv[1:]])
 
 
-BUCKET = "Issueless"  # the milestone that holds every open issue no other milestone claims
-REVIEW = "pulsar/review"  # the commit status that lets a pull request merge
+def complete():
+    """The `pulsar install` of a version before 0.2 copies this file alone. The plugin's copy that it
+    took the file from has the package too: install that whole one, and start again as it."""
+    me = Path(__file__).resolve()
+    if __name__ != "__main__" or me != INSTALLED.resolve():
+        raise ImportError(f"{ROOT} has no pulsar_core/: bin/pulsar and pulsar_core/ belong together")
+    # No connector is here yet to ask, so this looks where any coding agent keeps its plugins.
+    homes = [Path(value) for key, value in os.environ.items() if key.endswith("_CONFIG_DIR") and value]
+    for home in [*homes, *sorted(p for p in Path.home().glob(".*") if (p / "plugins/cache").is_dir())]:
+        for copy in sorted(home.glob("plugins/cache/lucazzola/pulsar/*/bin/pulsar")):
+            if (copy.parents[1] / "pulsar_core/package.py").is_file() and copy.read_bytes() == me.read_bytes():
+                sys.path.insert(0, str(copy.resolve().parents[1]))
+                from pulsar_core import package
+                older = [p for p in copy.parents[2].glob("*/bin/pulsar") if not (p.parents[1] / "pulsar_core").exists()]
+                package.install(copy.resolve().parents[1], INSTALLED, max(older, key=lambda p: p.stat().st_mtime, default=None))
+                os.execv(sys.executable, [sys.executable, str(INSTALLED), *sys.argv[1:]])
+    sys.exit(f"pulsar: {me} is only a part of the runner {VERSION}: run `pulsar install` from the plugin's bin folder")
 
 
-def review_of(checkout, sha):
-    """(review, checks) of a head commit: the state of the review status ("" when nobody
-    posted one), and the CI checks as success, failure or pending."""
-    base = "repos/{owner}/{repo}"
-    status = gh(checkout, f"{base}/commits/{sha}/status") or {}
-    review = next((s.get("state", "") for s in status.get("statuses", []) if s.get("context") == REVIEW), "")
-    runs = (gh(checkout, f"{base}/commits/{sha}/check-runs") or {}).get("check_runs", [])
-    if any(run.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required") for run in runs):
-        checks = "failure"
-    else:
-        checks = "pending" if any(run.get("status") != "completed" for run in runs) else "success"
-    return review, checks
+if __name__ == "__main__":
+    started_with()
+if not (ROOT / "pulsar_core/__init__.py").is_file():
+    complete()
+sys.path.insert(0, str(ROOT))
+import pulsar_core  # noqa: E402
 
+if pulsar_core.VERSION != VERSION:
+    # An update moved the link while Python read this file. The next start gets one version whole.
+    if __name__ != "__main__" or os.environ.get("PULSAR_STARTED_AGAIN"):
+        raise ImportError(f"bin/pulsar is version {VERSION} and pulsar_core/ is {pulsar_core.VERSION}")
+    os.environ["PULSAR_STARTED_AGAIN"] = "1"
+    os.execv(sys.executable, [sys.executable, *ISOLATED, *sys.argv])
+os.environ.pop("PULSAR_STARTED_AGAIN", None)
 
-def waits_for(pull):
-    """What an open pull request waits for: "review" when only the review status is missing,
-    "owner" when it is approved and left for the owner to merge, else ""."""
-    if pull.get("draft"):
-        return ""
-    if pull.get("review") in ("", "pending") and pull.get("checks") != "failure":
-        return "review"
-    if pull.get("review") == "success" and pull.get("owner"):
-        return "owner"
-    return ""
-
-
-def project_state(checkout, repo):
-    base = "repos/{owner}/{repo}"
-    milestones = gh(checkout, f"{base}/milestones?state=all&per_page=100")
-    issues = gh(checkout, f"{base}/issues?state=open&per_page=100")
-    pulls = gh(checkout, f"{base}/pulls?state=open&per_page=100")
-    routines = all_routines(repo)
-    # A run of a constellation is one entry, with its agents' sessions inside it. A session
-    # somebody started by hand (`pulsar run <agent>`, `pulsar review`) is listed apart.
-    runs, sessions = [], []
-    for routine in routines:
-        for run in run_dirs(routine["id"])[-RUNS_SHOWN:]:
-            meta_file = run / "meta.json"
-            if not meta_file.exists():
-                continue
-            meta = json.loads(meta_file.read_text())
-            if routine.get("constellation"):
-                runs.append(meta)
-            elif not meta.get("by"):
-                sessions.append({k: meta.get(k) for k in ("id", "started", "ended", "outcome", "summary", "cost_usd")})
-    runs.sort(key=lambda m: m["started"], reverse=True)
-    sessions.sort(key=lambda m: m["started"], reverse=True)
-    budget = budget_of({"repo": repo}) if (STATE / "repos" / repo / "base").is_dir() else {}
-    return {
-        "repo": repo,
-        "paused": pause_flag(repo).exists(),
-        "labels": state_labels(checkout),
-        "milestones": [
-            dict({k: m.get(k) for k in ("number", "title", "description", "due_on", "state",
-                                        "open_issues", "closed_issues", "html_url")},
-                 bucket=(m.get("title") or "").strip().lower() == BUCKET.lower())
-            for m in milestones
-        ],
-        "issues": [
-            {"number": i["number"], "title": i["title"], "html_url": i["html_url"],
-             "labels": [label["name"] for label in i["labels"]],
-             "milestone": (i.get("milestone") or {}).get("number")}
-            for i in issues if "pull_request" not in i
-        ],
-        "pulls": owner_marks(checkout, [pull_state(checkout, p) for p in pulls]),
-        "merge": merge_policy(checkout),
-        "routines": [dict(r, last=last_meta(r["id"]), next=next_start(r), active=active_now(r)) for r in routines],
-        "runs": runs[:RUNS_SHOWN],
-        "sessions": sessions[:8],
-        "cost": {"today_usd": spent_today(repo), "daily_usd": budget.get("daily_usd"), "run_usd": budget.get("run_usd")},
-        "report": latest_report(routines),
-    }
-
-
-SHEET_CHUNK = 1500
-
-
-def to_sheet(repo, sheet, state):
-    """Column A of a Claude Sheet: a checksum, the number of pieces, then the state in pieces.
-
-    The runner cannot reach Claude Docs, so a short session copies the
-    cells. The page checks the checksum, so a wrong copy shows as an error, never as wrong data."""
-    text = json.dumps(state, separators=(",", ":"))
-    pieces, start = [], 0
-    while start < len(text):
-        end = min(len(text), start + SHEET_CHUNK)
-        # A cell may lose a space at its edge, so no piece starts or ends with one.
-        while end < len(text) and (text[end - 1].isspace() or text[end].isspace()):
-            end -= 1
-        pieces.append(text[start:end])
-        start = end
-    folder = STATE / "publish"
-    folder.mkdir(parents=True, exist_ok=True)
-    rows = folder / f"{repo}.json"
-    rows.write_text(json.dumps([[hashlib.sha256(text.encode()).hexdigest()], [str(len(pieces))]] + [["'" + p] for p in pieces]
-                               + [[None]] * 12))  # blank rows clear what a longer, older state left
-    prompt = (
-        "Write cells to a Claude Sheet with the Claude Docs connector (its tools `read` and `update`; load them with "
-        f"ToolSearch). Read no guide. 1) Read the file {rows}: it holds a JSON list of rows. 2) Call read with ref "
-        f'{{"object":"project","id":"{sheet}"}} and take the id of files[0].content as NODE and the doc\'s id as DOC. '
-        '3) Call read with ref {"object":"node","id":NODE}, container {"kind":"project","id":DOC}, engine "workbook", '
-        'payload {"kind":"readSheets"}; take `revision` and the first sheet\'s name. 4) Call update with the same ref, '
-        'container and engine, and payload {"kind":"applyEdits","base":<revision>,"edits":[{"kind":"writeCells",'
-        '"sheet":<name>,"topLeft":"A1","rows":<the list from the file, copied exactly, character for character>}]}. '
-        "Each inner list is one row with one cell: keep the rows as they are, never join two of them, and write `null` as an empty cell. Do nothing else. Reply with the one word `written`, or with the exact error.")
-    env = {key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}
-    done = subprocess.run(["claude", "-p", prompt, "--model", "opus", "--permission-mode", "auto",
-                           "--permission-prompts", "none", "--output-format", "json", "--name", f"pulsar/{repo}-state"],
-                          cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
-    try:
-        answer = str(json.loads(done.stdout).get("result", ""))
-    except ValueError:
-        answer = done.stderr.strip() or "no answer"
-    if "written" not in answer.lower():
-        raise RuntimeError(f"sheet: {answer[:200]}")
-
-
-def notify(repo, text):
-    """A push notification to the owner's phone, through the Claude app: one short session
-    that calls the PushNotification tool. Returns "" or why it was not sent; never raises."""
-    prompt = ("Send one push notification to the user with the PushNotification tool (load it with ToolSearch if it "
-              f"is not loaded). Its message is exactly this text, nothing added: {json.dumps(text)} "
-              "Do nothing else. Reply with the one word `sent`, or with the exact error.")
-    env = {key: value for key, value in os.environ.items() if key not in ("ANTHROPIC_API_KEY", "PULSAR_HUMAN")}
-    folder = STATE / "publish"
-    folder.mkdir(parents=True, exist_ok=True)
-    try:
-        done = subprocess.run(["claude", "-p", prompt, "--model", "haiku", "--permission-mode", "auto",
-                               "--permission-prompts", "none", "--output-format", "json", "--name", f"pulsar/{repo}-notice"],
-                              cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
-        answer = str(json.loads(done.stdout).get("result", ""))
-    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
-        answer = str(error) or "no answer"
-    return "" if "sent" in answer.lower() else answer[:200]
-
-
-def notices(repo, state):
-    """What newly waits for the owner since the last look: one line each. The first look only
-    records what is there, so setting this up does not send a notice for every old item."""
-    label = state["labels"].get("ready-for-human", "ready-for-human")
-    now = {f"human:{i['number']}": f"#{i['number']} needs you: {i['title'][:70]}"
-           for i in state["issues"] if label in i["labels"]}
-    now.update({f"owner:{p['number']}": f"#{p['number']} is approved and waits for your merge: {p['title'][:60]}"
-                for p in state["pulls"] if p.get("waits") == "owner"})
-    seen_file = STATE / "notify" / f"{repo}.json"
-    seen = set(json.loads(seen_file.read_text())) if seen_file.exists() else None
-    seen_file.parent.mkdir(parents=True, exist_ok=True)
-    seen_file.write_text(json.dumps(sorted(now)))
-    return [] if seen is None else [text for key, text in now.items() if key not in seen]
-
-
-def publish_state(repo):
-    """Put the project state where the page <repo>:Pulsar reads it, on a phone, outside this machine.
-
-    Off unless `[report] sheet` in the default branch's config names a Claude Sheet. With
-    `[notify] push = true` it also sends one notification for what newly waits for the owner.
-    Returns a one-line outcome and never raises: a failed publish must not fail a run."""
-    try:
-        routines = all_routines(repo)
-        if not routines:
-            return "no routines"
-        base = base_clone(repo, routines[0]["url"])
-        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
-        report, push = config.get("report", {}), config.get("notify", {}).get("push")
-        if not (report.get("sheet") or push):
-            return "off"
-        state = project_state(base, repo)
-        if push:
-            new = notices(repo, state)
-            if new:
-                notify(repo, f"{repo}: " + "; ".join(new[:4]) + (f"; and {len(new) - 4} more" if len(new) > 4 else ""))
-        if not report.get("sheet"):
-            return "off"
-        state["written"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        for routine in state["routines"]:
-            routine.pop("url", None); routine.pop("prompt", None)
-        to_sheet(repo, report["sheet"], state)
-        return "published to the sheet"
-    except Exception as error:  # noqa: BLE001 - reported, never fatal
-        return f"failed: {error}"
-
-
-def cmd_tokens(args):
-    """The names are the runner's, so the file a person creates is the file a session reads."""
-    repo = args.repo or repo_here()
-    print(f"{token_files(repo, 'code')[0]}    every role, unless a role has its own file")
-    for role in ROLES:
-        print(f"{token_files(repo, role)[1]}    {role} sessions only (optional)")
-    problems = token_problems(repo)
-    for problem in problems:
-        print(f"problem: {problem}")
-    sys.exit(1 if problems else 0)
-
-
-def cmd_waiting(args):
-    """The pull requests nothing but a person or the reviewer can move. With the repository
-    paused, the reviewer does not run: `pulsar review <pr>` reviews one all the same."""
-    repo = args.repo or repo_here()
-    routines = all_routines(repo)
-    if not routines:
-        die(f"no routines for '{repo}'")
-    base = base_clone(repo, routines[0]["url"])
-    pulls = [pull_state(base, p) for p in gh(base, "repos/{owner}/{repo}/pulls?state=open&per_page=100")]
-    pulls = owner_marks(base, pulls)
-    waiting = [p for p in pulls if p["waits"]]
-    for pull in waiting:
-        what = "the reviewer" if pull["waits"] == "review" else "you, to merge it"
-        print(f"#{pull['number']:<5} waits for {what:18} {pull['title'][:60]}  {pull['html_url']}")
-    if not waiting:
-        print("no pull request waits")
-    elif pause_flag(repo).exists() and any(p["waits"] == "review" for p in waiting):
-        print(f"{repo} is paused, so the reviewer does not run and these cannot merge: "
-              "`pulsar review <pr>` reviews one now, `pulsar resume` starts the agents again")
-
-
-def path_matches(path, pattern):
-    """As in the guard: a name with no `/` is that file at any depth; a single name ending in
-    `/` is that folder at any depth; anything else is one path, or one folder, from the top."""
-    parts = path.split("/")
-    if "/" not in pattern:
-        return parts[-1] == pattern
-    if pattern.endswith("/") and "/" not in pattern[:-1]:
-        return pattern[:-1] in parts[:-1]
-    return path == pattern or (pattern.endswith("/") and path.startswith(pattern))
-
-
-def merge_policy(base):
-    """`[merge]` of the default branch's config. By default the reviewer merges every pull
-    request it approves; these two lists name what waits for the owner instead."""
-    try:
-        merge = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "").get("merge", {})
-    except (ValueError, SystemExit):  # no config, or a clone with no default branch yet
-        merge = {}
-    return {key: [v for v in merge.get(key, []) if isinstance(v, str) and v] for key in ("owner_merges", "owner_branches")}
-
-
-def owner_marks(checkout, pulls):
-    """Mark the pull requests only the owner merges, and say what each waits for."""
-    policy = merge_policy(checkout)
-    for pull in pulls:
-        owner = pull.get("base") in policy["owner_branches"]
-        if not owner and policy["owner_merges"]:
-            try:
-                files = gh(checkout, f"repos/{{owner}}/{{repo}}/pulls/{pull['number']}/files?per_page=100") or []
-            except RuntimeError:
-                files = []
-            owner = any(path_matches(f.get("filename", ""), p) for f in files for p in policy["owner_merges"])
-        pull["owner"] = owner
-        pull["waits"] = waits_for(pull)
-    return pulls
-
-
-def cmd_review(args):
-    repo = args.repo or repo_here()
-    reviewers = [r for r in all_routines(repo) if r.get("agent") and r.get("can") == "review"]
-    if not reviewers:
-        die(f"'{repo}' has no agent that can review")
-    routine = fresh(reviewers[0])
-    if routine is None:
-        die("the reviewer is gone from the default branch")
-    meta = do_run(routine, even_paused=True,
-                  extra_prompt=f"Review pull request #{args.pr} and no other. Take no other work in this session.")
-    print(f"{routine['id']}: {meta['outcome']}" + (f"\n{meta['summary']}" if meta.get("summary") else ""))
-    publish_state(repo)
-    sys.exit(0 if meta["outcome"] == "success" else 1)
-
-
-def cmd_doctor(args):
-    """Check the install of the repository at `path` against what this runner expects. One
-    line per item: pass, FAIL (with the fix) or note. It changes nothing but the timers,
-    which it brings in step as every run does."""
-    checkout = Path(args.path).resolve()
-    url = sh("git", "remote", "get-url", "origin", cwd=checkout)
-    repo = repo_slug(url)
-    failed = []
-
-    def say(ok, item, detail=""):
-        word = "pass" if ok else "note" if ok is None else "FAIL"
-        if ok is False:
-            failed.append(item)
-        print(f"{word}  {item}" + (f": {detail}" if detail else ""))
-
-    def api(path):
-        try:
-            return gh(base, f"repos/{{owner}}/{{repo}}/{path}")
-        except (RuntimeError, ValueError, OSError) as error:
-            return {"_error": str(error).splitlines()[0][:120] if str(error) else "no answer"}
-
-    # The runner
-    say(INSTALLED.is_file(), "runner installed", str(INSTALLED) if INSTALLED.is_file() else "run `pulsar install` from the plugin")
-    if args.plugin and INSTALLED.is_file():
-        same = Path(args.plugin).read_bytes() == INSTALLED.read_bytes()
-        say(same, "runner is the plugin's", "" if same else "the installed copy differs from the plugin's (an older version, or a local "
-            "patch): `pulsar install` from the plugin replaces it, and a local patch is lost")
-    for tool in ("claude", "git", "gh", "bwrap", "socat"):
-        say(bool(shutil.which(tool)), f"`{tool}` on the PATH")
-    if USE_SYSTEMCTL:
-        linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger", "--value"],
-                                capture_output=True, text=True).stdout.strip()
-        say(linger == "yes", "timers outlive the login (linger)", "" if linger == "yes" else "run `loginctl enable-linger`")
-    # The token files
-    problems = token_problems(repo)
-    say(not problems, "token files", "; ".join(problems) if problems else f"{token_files(repo, 'code')[0]} and role files are private")
-    own = token_files(repo, "review")[1].is_file()
-    say(True if own else None, "a token for the reviewer alone",
-        "" if own else f"every role reads one token; put the one with commit statuses in {token_files(repo, 'review')[1]}")
-    # The files on the default branch
-    base = base_clone(repo, url)
-    try:
-        config = tomllib.loads(read_at_default(base, ".skills/pulsar/config.toml") or "")
-    except ValueError as error:
-        config = {}
-        say(False, "config.toml", f"not valid TOML: {error}")
-    sandbox = config.get("sandbox", {})
-    say(bool(sandbox.get("verified")), "sandbox verified", sandbox.get("verified") or "finish /pulsar:init")
-    say(sandbox.get("bash_sandbox", True), "bash sandbox on")
-    domains = sandbox.get("allowed_domains", [])
-    say("github.com" in domains and "api.github.com" in domains, "network allows GitHub", ", ".join(domains))
-    say(True if sandbox.get("deny_read") else None, "home folder hidden from sessions",
-        ", ".join(sandbox.get("deny_read", [])) or "`deny_read` is empty; set it on a public repository")
-    opened = [p for p in sandbox.get("allow_read", []) + sandbox.get("allow_write", []) if "share/pulsar" in p or "uv/tools" in p or ".local/bin" in p]
-    say(not opened, "no tool folder is opened to sessions", ", ".join(opened) + ": take these out; a working copy stands alone" if opened else "")
-    setup_roles = config.get("environment", {}).get("setup_roles", ["code", "review"])
-    say(None, "roles that run the setup", ", ".join(setup_roles))
-    try:
-        settings = json.loads(read_at_default(base, ".claude/settings.json") or "{}")
-        matchers = [entry.get("matcher", "") for entry in settings.get("hooks", {}).get("PreToolUse", [])
-                    if "guard.py" in json.dumps(entry)]
-    except ValueError:
-        matchers = []
-    covers = any(all(re.fullmatch(m, tool) for tool in ("Bash", "Edit", "Write", "mcp__x__y")) for m in matchers)
-    say(covers, "the guard sees file edits, commands and connector tools",
-        "" if covers else "the PreToolUse matcher in .claude/settings.json must be `Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*`")
-    say(True, "agent sessions start without connectors", "this runner sets it for every agent session")
-    # GitHub
-    branch = default_branch(base)
-    protection = api(f"branches/{branch}/protection")
-    if not isinstance(protection, dict) or "_error" in protection:
-        say(False, f"branch protection on {branch}", (protection or {}).get("_error", "none") if isinstance(protection, dict) else "none")
-    else:
-        checks = protection.get("required_status_checks") or {}
-        contexts = set(checks.get("contexts", [])) | {c.get("context") for c in checks.get("checks", [])}
-        say(REVIEW in contexts, f"{branch} requires the status {REVIEW}")
-        say(bool(protection.get("required_pull_request_reviews") is not None or protection.get("required_status_checks")),
-            f"{branch} takes changes through pull requests")
-        say(bool((protection.get("enforce_admins") or {}).get("enabled")), f"protection of {branch} binds administrators too")
-    labels = api("labels?per_page=100")
-    names = {label.get("name") for label in labels} if isinstance(labels, list) else set()
-    wanted = {"ci"} | (set() if (base / ".skills/meridian/meridian.toml").exists() or read_at_default(base, ".skills/meridian/meridian.toml")
-                       else set(WORK_STATES))
-    missing = sorted(wanted - names)
-    say(not missing if isinstance(labels, list) else False, "labels", "missing: " + ", ".join(missing) if missing else "")
-    milestones = api("milestones?state=open&per_page=100")
-    has_bucket = isinstance(milestones, list) and any((m.get("title") or "").lower() == BUCKET.lower() for m in milestones)
-    say(has_bucket, f"the milestone {BUCKET}", "" if has_bucket else "missing: /pulsar:init creates it")
-    policy = merge_policy(base)
-    for name in policy["owner_branches"]:
-        say(bool(sh("git", "rev-parse", "--verify", "--quiet", f"origin/{name}", cwd=base, check=False)), f"owner branch {name} exists")
-    # The constellations
-    reason = sync_quietly(repo, url)
-    say(not reason, "timers in step with the default branch", reason.removeprefix("pulsar: "))
-    for routine in all_routines(repo):
-        if routine.get("constellation"):
-            active = active_now(routine)
-            state = ("restless run" if active and active.get("mode") == "restless" else "running" if active
-                     else "on, " + routine["schedule"] if routine.get("schedule") and routine.get("enabled", True) else "off (by hand only)")
-            say(None, f"constellation {routine['constellation']}", state)
-    # The page
-    sheet = config.get("report", {}).get("sheet")
-    say(True if sheet else None, "the page's sheet", sheet or "`[report] sheet` is empty: no page")
-    if sheet:
-        rows_file = STATE / "publish" / f"{repo}.json"
-        try:
-            rows = json.loads(rows_file.read_text())
-            text = "".join(row[0][1:] for row in rows[2:] if row[0])
-            good = rows[0][0] == hashlib.sha256(text.encode()).hexdigest() and int(rows[1][0]) == len([r for r in rows[2:] if r[0]])
-            say(good, "the last state written", f"{json.loads(text).get('written', '')}, {rows[1][0]} pieces, checksum " + ("matches" if good else "does not match"))
-        except (OSError, ValueError, IndexError, TypeError):
-            say(False, "the last state written", "none yet: run `pulsar publish`")
-        say(None, "the page reads the sheet", "open the page <repo>:Pulsar once: only it can show whether its connector is allowed")
-    print(f"\n{len(failed)} failed" + (": " + ", ".join(failed) if failed else ""))
-    sys.exit(1 if failed else 0)
-
-
-def cmd_publish(args):
-    repo = args.repo or repo_here()
-    outcome = publish_state(repo)
-    print(f"{repo}: state {outcome}")
-    sys.exit(1 if outcome.startswith("failed") else 0)
+from pulsar_core import (  # noqa: E402
+    accept, asking, common, constellations, doctor, history, installing, login_guard, merging, milestones, newapp,
+    notebook, offers, paint, passes, reading, records, routines, session_guard, settings, status, stopping, sync,
+    teamfile, terminal, verify,
+)
+from pulsar_core.bridge import about, ask, page, show, talks  # noqa: E402
+from pulsar_core.connectors import ConnectorError  # noqa: E402
+from pulsar_core.jobs import commands as jobs, person as job_places, watcher  # noqa: E402
 
 
 def main():
+    common.own_folders()
+    paint.start(terminal.at_terminal())
+    if sys.argv[1:2] == ["setup"]:  # it has its own options
+        installing.cmd_setup(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="pulsar", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("install").set_defaults(fn=cmd_install)
-    p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=cmd_sync)
-    p = sub.add_parser("add")
-    p.add_argument("id"); p.add_argument("--url", required=True); p.add_argument("--prompt", required=True)
-    p.add_argument("--schedule"); p.add_argument("--model"); p.add_argument("--max-minutes", type=int, default=120)
-    p.set_defaults(fn=cmd_add)
-    p = sub.add_parser("run"); p.add_argument("id"); p.set_defaults(fn=cmd_run)
+    sub.add_parser("setup", help="set up the repository of this folder: `pulsar setup --help`")
+    sub.add_parser("install").set_defaults(fn=installing.cmd_install)
+    sub.add_parser("update", help="the newest pulsar on this computer: the plugin, then the runner").set_defaults(fn=installing.cmd_update)
+    p = sub.add_parser("sync"); p.add_argument("path", nargs="?", default="."); p.set_defaults(fn=sync.cmd_sync)
+    p = sub.add_parser("run"); p.add_argument("id"); p.set_defaults(fn=passes.cmd_run)
     p = sub.add_parser("restless")
     p.add_argument("constellation"); p.add_argument("--hours", type=float)
     p.add_argument("--repo", default=""); p.add_argument("--goal", default="")
+    p.add_argument("--prefer", action="append", default=[], metavar="MILESTONE",
+                   help="a milestone to move first in this run; repeat for more. A preference, not a rule. Or *fast, *even or *any: what to go for in place of the ranking")
     # Set by the runner itself, when it goes on as an updated copy of this file.
     p.add_argument("--until", default="", help=argparse.SUPPRESS); p.add_argument("--cycle", type=int, default=0, help=argparse.SUPPRESS)
-    p.set_defaults(fn=cmd_restless)
-    sub.add_parser("list").set_defaults(fn=cmd_list)
-    p = sub.add_parser("logs"); p.add_argument("id"); p.add_argument("-n", type=int, default=5); p.set_defaults(fn=cmd_logs)
-    for name in ("enable", "disable"):
-        p = sub.add_parser(name); p.add_argument("id"); p.set_defaults(fn=cmd_toggle)
-    p = sub.add_parser("remove"); p.add_argument("id"); p.set_defaults(fn=cmd_remove)
+    p.set_defaults(fn=passes.cmd_restless)
+    sub.add_parser("list").set_defaults(fn=status.cmd_list)
+    p = sub.add_parser("logs"); p.add_argument("id"); p.add_argument("-n", type=int, default=5); p.set_defaults(fn=history.cmd_logs)
     for name in ("pause", "resume"):
-        p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_pause)
-    p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_publish)
-    p = sub.add_parser("tokens"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_tokens)
-    p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_waiting)
+        p = sub.add_parser(name); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=status.cmd_pause)
+    p = sub.add_parser("verify"); p.add_argument("path", nargs="?", default=".")
+    p.add_argument("--login", action="store_true", help="only test the GitHub login inside a session")
+    p.add_argument("--plan", default="", help=argparse.SUPPRESS); p.set_defaults(fn=verify.cmd_verify)  # `pulsar setup` gives it
+    p = sub.add_parser("publish"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=page.cmd_publish)
+    p = sub.add_parser("account", help="the account of a repository's sessions")
+    p.add_argument("folder", nargs="?", default="", help="its configuration folder")
+    p.add_argument("--repo", default=""); p.add_argument("--harness", default="", help="the coding agent, when it is not the default one"); p.set_defaults(fn=routines.cmd_account)
+    p = sub.add_parser("available", help="the coding agents and timers that are installed and configured on this computer")
+    p.add_argument("--json", action="store_true", help="for another program: what the control page reads")
+    p.add_argument("--details", action="store_true", help="with --json: also what is installed, its version, and what was not checked")
+    p.add_argument("--repo", default=""); p.set_defaults(fn=offers.cmd_available)
+    p = sub.add_parser("app"); p.add_argument("repo", nargs="?", default="")
+    p.add_argument("--key", default="", help="a new key of the app that exists already: the .pem file from the app's page")
+    p.set_defaults(fn=newapp.cmd_app)
+    p = sub.add_parser("set", help="change a setting on this machine only")
+    p.add_argument("setting", nargs="?", default="", metavar="<name>.<key>",
+                   help="<constellation>.<key>, <constellation>.<agent>.<key> (there only), <agent>.<key>, or questions (on, off)"); p.add_argument("value", nargs="?")
+    p.add_argument("--unset", action="store_true", help="back to the usual value")
+    p.add_argument("--json", action="store_true", help="answer with one JSON object, for another program"); p.add_argument("--repo", default="")
+    p.set_defaults(fn=settings.cmd_set)
+    p = sub.add_parser("agent", help="what is wrong with an agent's file, before it is used"); p.add_argument("file"); p.set_defaults(fn=constellations.cmd_agent)
+    p = sub.add_parser("constellation", help="add or remove a constellation on this machine only, from the agents that are here")
+    actions = p.add_subparsers(dest="action", required=True)
+    for action, what in (("add", "a new one"), ("agents", "other agents, or another order; without a name, the usual ones again"),
+                         ("remove", "leave one out; its history stays"), ("back", "bring back one that was removed")):
+        q = actions.add_parser(action, help=what); q.add_argument("name")
+        if action in ("add", "agents"):
+            q.add_argument("agents", nargs="+" if action == "add" else "*", help="in the order in which they run")
+        if action == "add":
+            q.add_argument("--description", default=""); q.add_argument("--schedule", default="", help="a calendar expression, such as \"Mon..Fri *-*-* 22:00:00\"; without it, it starts by hand only")
+        q.add_argument("--repo", default=""); q.set_defaults(fn=constellations.cmd_constellation)
+    p = sub.add_parser("team", help="put your agents, constellations and methods in one file for a colleague, or take theirs")
+    p.add_argument("action", choices=["save", "take"]); p.add_argument("file"); p.add_argument("--repo", default="", help="save: the project whose team it is")
+    p.set_defaults(fn=teamfile.cmd_team)
+    p = sub.add_parser("status", help="the settings in use, and those that wait in an open pull request")
+    p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=status.cmd_status)
+    p = sub.add_parser("waiting"); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=merging.cmd_waiting)
     p = sub.add_parser("doctor"); p.add_argument("path", nargs="?", default="."); p.add_argument("--plugin", default="", help="the plugin's bin/pulsar, to compare the installed copy with")
-    p.set_defaults(fn=cmd_doctor)
-    p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=cmd_review)
+    p.set_defaults(fn=doctor.cmd_doctor)
+    p = sub.add_parser("review"); p.add_argument("pr", type=int); p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=passes.cmd_review)
+    p = sub.add_parser("accept", help="look at the settings that somebody changed in the repository, and let this computer use them")
+    p.add_argument("repo", nargs="?", default=""); p.set_defaults(fn=accept.cmd_accept)
+    p = sub.add_parser("approve"); p.add_argument("pr", type=int)
+    p.add_argument("commit", nargs="?", default="", help="the commit that you read: another one is not approved"); p.set_defaults(fn=merging.cmd_approve)
+    p = sub.add_parser("issue", help="an issue or pull request, with the text of trusted people only")
+    p.add_argument("number", type=int); p.set_defaults(fn=reading.cmd_issue)
+    p = sub.add_parser("issues", help="the open issues that trusted people opened")
+    p.add_argument("--milestone", type=int, default=0, metavar="<number>", help="of this milestone only"); p.add_argument("--closed", action="store_true", help="the closed ones")
+    p.set_defaults(fn=reading.cmd_issues)
+    sub.add_parser("pulls", help="the open pull requests, and whose each one is").set_defaults(fn=reading.cmd_pulls)
+    p = sub.add_parser("push", help="put a branch of this session on GitHub: the runner checks it and pushes it (for an agent session)")
+    p.add_argument("branch", nargs="?", default="", help="the one that is checked out, when left out"); p.add_argument("--force", action="store_true", help="after a rebase of your own branch")
+    p.add_argument("--dry-run", action="store_true", help="check everything, change nothing"); p.set_defaults(fn=asking.cmd_push)
+    p = sub.add_parser("pull", help="open the pull request of a pushed branch into the target branch, or give an open one a new text (for an agent session)")
+    p.add_argument("branch", nargs="?", default="", help="the one that is checked out, when left out")
+    p.add_argument("--title", required=True); p.add_argument("--body", required=True, metavar="FILE", help="its text"); p.set_defaults(fn=asking.cmd_pull)
+    p = sub.add_parser("verdict", help="decide a pull request: the comment, the status, and the merge or the way back (for a review session)")
+    p.add_argument("number", type=int); q = p.add_mutually_exclusive_group(required=True)
+    q.add_argument("--approve", action="store_true"); q.add_argument("--send-back", action="store_true")
+    p.add_argument("--text", required=True, metavar="FILE", help="what you checked, or the numbered list of what must change")
+    p.add_argument("--commit", default="", metavar="SHA", help="the commit you read, when it is not the one checked out here"); p.set_defaults(fn=asking.cmd_verdict)
+    p = sub.add_parser("notebook", help="write an entry in the notebook of an open question: the plan of an experiment, a try, or the answer (for a research session)")
+    p.add_argument("number", type=int); q = p.add_mutually_exclusive_group(required=True)
+    q.add_argument("--plan", metavar="FILE", help=f"an experiment, before its numbers are known. Headings: {', '.join(notebook.PARTS)}")
+    q.add_argument("--try", dest="tried", metavar="FILE", help="what you did, the numbers, the commit, and what it means")
+    q.add_argument("--answer", choices=("yes", "no", "unknown"), help="with --text: closes the question")
+    p.add_argument("--failed", action="store_true", help="this try did not work")
+    p.add_argument("--worked", action="store_true", help="this try did what the plan wants"); p.add_argument("--text", default="", metavar="FILE"); p.set_defaults(fn=notebook.cmd_notebook)
+    p = sub.add_parser("challenge", help="write what speaks against a result, once for each question (for a challenge session)")
+    p.add_argument("number", type=int); p.add_argument("--text", required=True, metavar="FILE", help="each point with a number or a run"); p.set_defaults(fn=asking.cmd_challenge)
+    p = sub.add_parser("runs", help="the runs of the CI, and what failed in one (for an agent session)")
+    p.add_argument("--branch", default="")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--log", type=int, metavar="ID", help="the end of the log of each job that failed in this run")
+    p.set_defaults(fn=reading.cmd_runs)
+    p = sub.add_parser("merge", help="merge a pull request that has the reviewer's approval (for a review session)")
+    p.add_argument("number", type=int); p.set_defaults(fn=asking.cmd_merge)
+    p = sub.add_parser("drop", help="delete a work branch that is yours, finished or empty (for an agent session)")
+    p.add_argument("branch"); p.set_defaults(fn=asking.cmd_drop)
+    p = sub.add_parser("ask", help="ask a person one short question on an issue (for an agent session)")
+    p.add_argument("number", type=int); p.add_argument("--text", required=True, metavar="QUESTION", help="one question of 20 words at most")
+    p.add_argument("--yes-no", nargs="*", metavar="EFFECT", help="what follows from a yes, and what follows from a no")
+    p.add_argument("--choice", action="append", nargs="+", metavar=("OPTION", "EFFECT"), help="an option and what follows from it; 2 to 4 of them")
+    p.add_argument("--best", type=int, metavar="N", help="the answer you recommend, counted from 1 (for --yes-no: 1 is yes)")
+    p.add_argument("--context", default="", metavar="FILE", help="40 to 120 words: what you try to do, what you found or tried, what happens until the answer; - reads stdin"); p.set_defaults(fn=ask.cmd_ask)
+    p = sub.add_parser("show", help="show a person a picture, a video or a chart with a task (for an agent session)",
+                       description="One for each task: the control page shows the last one. A question that you ask later on the same issue carries it too.")
+    p.add_argument("file", nargs="?", default="", help=f"png, jpg, webp, gif, mp4 or webm, from the working copy, {show.FILE_MB} MB at most")
+    p.add_argument("--before", default="", metavar="FILE", help="the same picture before the change")
+    p.add_argument("--chart", default="", metavar="FILE", help='numbers that the page draws: {"type": "line" or "bar", "unit": "s", "x": ["Mon", "Tue"], '
+                   '"series": [{"name": "a", "values": [1, 2], "main": true}]}')
+    p.add_argument("--title", required=True, help=f"{show.TITLE_WORDS} words at most"); p.add_argument("--text", required=True, help="one plain sentence: what the person sees in it")
+    p.add_argument("--task", type=int, required=True, metavar="N", help="the issue"); p.set_defaults(fn=show.cmd_show)
+    p = sub.add_parser("reply", help="reply to a person's question about the report (for an agent session)")
+    p.add_argument("number", type=int); p.add_argument("--text", required=True, help=f"{about.REPLY_WORDS} words at most"); p.set_defaults(fn=about.cmd_reply)
+    p = sub.add_parser("stop", help="end a run after its present session"); p.add_argument("constellation")
+    how = p.add_mutually_exclusive_group()
+    how.add_argument("--round", dest="after", action="store_const", const="round", default="session", help="let the agents of this round finish first; a restless run then starts no new one")
+    how.add_argument("--undo", action="store_true", help="the run goes on, as long as it has not ended")
+    p.add_argument("--repo", default=""); p.set_defaults(fn=stopping.cmd_stop)
+    p = sub.add_parser("page", help="set up the control page for the repository of this folder")
+    p.add_argument("--create", default="", metavar="OWNER/NAME", help="your yes to make the private state repository, by its exact name")
+    p.add_argument("--site", default="", metavar="ORG", help="also put the page at an address of your own: GitHub Pages of this organization, which holds nothing else")
+    p.add_argument("--name", default="", help="the name of this computer on the page, to tell your computers apart")
+    p.add_argument("--address", default=None, metavar="URL", help="where you host the page yourself; \"\" for the shared page")
+    p.add_argument("--off", action="store_true", help="take this repository off the page"); p.add_argument("--repo", default="")
+    p.set_defaults(fn=page.cmd_page)
+    sub.add_parser("page-look").set_defaults(fn=page.cmd_look)  # the timer's, not for a person
+    p = sub.add_parser("talk-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=talks.cmd_talk_guard)  # a hook, not for a person
+    sub.add_parser("unblock", help="put each blocked issue whose blockers are closed back into the queue").set_defaults(fn=records.cmd_unblock)
+    p = sub.add_parser("record", help="post a session's comment on an issue or pull request")
+    p.add_argument("number", type=int); p.add_argument("--done", default=""); p.add_argument("--left", default="")
+    p.add_argument("--blocked-by", default=""); p.add_argument("--text", default="", metavar="FILE", help="findings or another longer text, put first")
+    p.add_argument("--ask", default="", metavar="FILE", help=argparse.SUPPRESS)  # `pulsar ask` now
+    p.set_defaults(fn=records.cmd_record)
+    p = sub.add_parser("milestone", help="write a milestone from a file: `# title`, `Due: YYYY-MM-DD`, the description")
+    actions = p.add_subparsers(dest="action", required=True)
+    for action in ("create", "edit"):
+        q = actions.add_parser(action)
+        if action == "edit":
+            q.add_argument("number", type=int)
+        q.add_argument("file"); q.add_argument("--check", action="store_true", help="only say what is missing"); q.set_defaults(fn=milestones.cmd_milestone)
+    sub.add_parser("places", help="where this project's jobs can run, and how to start one (for an agent session)").set_defaults(fn=jobs.cmd_places)
+    actions = sub.add_parser("job", help="a long command in a closed box, at a place that the person connected").add_subparsers(dest="action", required=True)
+    q = actions.add_parser("start", help="for an agent session: `pulsar job start --issue 12 --name \"train base\" --hours 6 --gpus 1 -- python train.py`")
+    q.add_argument("--name", required=True, help="a few plain words"); q.add_argument("--issue", type=int, default=0, help="it waits for the job, and gets the result")
+    q.add_argument("--hours", type=float, default=0, help="your estimate, from a measured step. The job is stopped at 1.5 times of it")
+    q.add_argument("--gpus", type=int, default=0); q.add_argument("--gpu-gb", type=float, default=0, help="free memory that each GPU needs")
+    q.add_argument("--cpus", type=float, default=0); q.add_argument("--memory-gb", type=float, default=0)
+    q.add_argument("--image", default="", help="a name from `pulsar places`"); q.add_argument("--data", action="append", default=[], metavar="NAME", help="the job reads it in /data/<name>; repeat for more")
+    q.add_argument("--results", default="out", metavar="FOLDER", help="what the job writes there comes back; its path is in $PULSAR_OUT too")
+    q.add_argument("--progress", default="", metavar="FORM", help="a line of the log, such as `step {n}/{of}`"); q.add_argument("--place", default="any")
+    q.add_argument("--wait", action="store_true", help="wait here for a job of some minutes")
+    q.add_argument("run", nargs=argparse.REMAINDER, metavar="-- COMMAND"); q.set_defaults(fn=jobs.cmd_start)
+    actions.add_parser("list").set_defaults(fn=jobs.cmd_job)
+    for action in ("show", "log", "result", "stop"):
+        q = actions.add_parser(action); q.set_defaults(fn=jobs.cmd_job, all=False)
+        q.add_argument("id", nargs="?" if action == "stop" else None, default="")
+        if action == "stop":
+            q.add_argument("--all", action="store_true", help="for a person: each job of this computer's list")
+    sub.add_parser("job-look").set_defaults(fn=watcher.cmd_look)  # the timer's, not for a person
+    actions = sub.add_parser("place", help="for a person: connect a computer or a cluster where agents may run jobs").add_subparsers(dest="action", required=True)
+    actions.add_parser("list").set_defaults(fn=job_places.cmd_list)
+    for action, does in (("add", job_places.cmd_add), ("test", job_places.cmd_test), ("login", job_places.cmd_login), ("remove", job_places.cmd_remove)):
+        q = actions.add_parser(action); q.set_defaults(fn=does, gpus=0, image_name="")
+        q.add_argument("name", help="the nickname, the only name that agents see")
+        if action == "add":
+            q.add_argument("--project", action="append", default=[], metavar="OWNER/NAME", help="a repository whose agents may use it; repeat for more")
+            q.add_argument("--ssh", default="", metavar="HOST", help="a Host of your ~/.ssh/config; without it, the place is this computer"); q.add_argument("--slurm", action="store_true", help="that host is the login computer of a Slurm cluster")
+            q.add_argument("--folder", default="", help="there, for pulsar alone"); q.add_argument("--account", default=""); q.add_argument("--partition", default=""); q.add_argument("--qos", default="")
+            q.add_argument("--hide", action="append", default=[], metavar="WORD", help="one more word that no agent reads")
+            q.add_argument("--about", default="", help="one line for the agents, with no private name in it")
+            q.add_argument("--box", default="", choices=("", "bwrap", "docker", "podman", "apptainer")); q.add_argument("--network", action="store_true", help="let jobs reach the network")
+            q.add_argument("--image", action="append", default=[], metavar="NAME=PINNED"); q.add_argument("--data", action="append", default=[], metavar="NAME=PATH")
+            q.add_argument("--programs", action="append", default=[], metavar="PATH", help="for bwrap: a folder with programs that jobs may use")
+            q.add_argument("--jobs", type=int, default=1, help="at the same time"); q.add_argument("--hours", type=float, default=24, help="the most for one job")
+        if action in ("add", "test"):
+            q.add_argument("--gpus", type=int, help="test with so many GPUs")
+        if action == "test":
+            q.add_argument("--image", dest="image_name", help="test with this image, not the first one")
+    p = sub.add_parser("session-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=session_guard.cmd_session_guard)  # a hook, not for a person
+    p = sub.add_parser("login-guard"); p.add_argument("work"); p.add_argument("--harness", default=""); p.set_defaults(fn=login_guard.cmd_login_guard)  # a hook, not for a person
     args = parser.parse_args()
-    args.fn(args)
+    # The system stops a run with SIGTERM, a terminal with the others: as an exit, so the session ends with it and
+    # cleanup (the app's token) still runs. What the caller ignores, as `nohup` does, stays ignored.
+    for sign in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT):
+        if signal.getsignal(sign) != signal.SIG_IGN:
+            signal.signal(sign, lambda signum, _frame: sys.exit(128 + signum))
+    try:
+        args.fn(args)
+    except ConnectorError as error:
+        common.die(error)
 
 
 if __name__ == "__main__":

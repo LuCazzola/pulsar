@@ -1,57 +1,129 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+@AGENTS.md
 
-## Project
+The principles above come first. This file has the commands and the rules for a change. Read [docs/design.md](docs/design.md) before you change anything: it has the reasons.
 
-pulsar is a Claude Code plugin. Its skills set up a target repository so that scheduled Claude Code sessions ("agents") advance it toward human-written milestones. Read `docs/design.md` before changing anything: it holds the principles, the files installed in target repositories, the session protocol and the build order.
+Pulsar is a Claude Code plugin that makes a repository advance on its own. It is one of three independent plugins, with parallax (docs) and azimuth (rules and tickets). No plugin may depend on another. Everything here is written in English.
 
-## Names
+## Layout
 
-The plugin is `pulsar` (formerly `restless`; the working directory and the GitHub repository may still carry the old name). It is one of three independent plugins: parallax (documentation), meridian (development rules and tickets; its repository is `../meridian`, with the shared ownership table in `../meridian/docs/design.md`) and pulsar (autonomy). No plugin may depend on another; they meet through marker files in the target repository.
-
-## Language
-
-Everything in this repository is written in English: code, docs, skills, templates, commit messages. The maintainer may chat in Italian; the project output stays English.
-
-## Current state
-
-All planned pieces are written and unit-tested. A dry run on a copy of PoseYdon (2026-12-19) drove the constellation, method, protected-path and resume work; `docs/design.md` records it. The phone page (2026-12-19) was seen in the Claude app through the sheet route, with stand-in data. Version 0.1.0 (2026-12-20) carries the faults and requests of the first repository that ran pulsar for real; `CHANGELOG.md` lists them. Version 0.1.0 itself has not run a night: its new parts (preflight, budget, notices, `doctor`, the update path) passed their tests only. `docs/design.md` has the "Next" list.
+```
+bin/pulsar                  the start of the runner: safe start-up, the parser, the dispatch
+pulsar_core/                the rest of the runner, one subject for each module, standard library only
+  common.py                 places on this computer, what the environment sets, small helpers
+  repositories.py           the cache clone, the default branch, `session_git`, `plain_file`
+  github_app.py, newapp.py  the agents' app: its tokens; how it is made
+  rights.py, trust.py       what a session may write; who is trusted
+  routines.py, sync.py      the routines and timers here; how they follow the team and the settings
+  team.py, teamfile.py, briefing.py   whose agents, constellations and texts count; a team in a file; what a session reads
+  crossing.py               once: the team out of a repository from before 0.3.19
+  settings.py, local_settings.py, constellations.py   what this machine alone changes
+  consent.py, accept.py, places.py   what a computer accepted; what the sandbox may open
+  accounts.py, workcopy.py, setupbox.py   an agent's environment, its working copy, its setup
+  session.py, passes.py     one session; the agents of a constellation in their order
+  preflight.py, pause.py, spend.py, disk.py   what holds work back
+  session_guard.py, shell.py, login_guard.py  the runner's hooks in a session; reading a command
+  asking.py, desk.py, remote.py   a session asks; the runner answers, with a token for one request
+  reviews.py, merging.py    what an approval is worth; the way of approved work
+  locks.py, watch.py        several computers; who changed the default branch
+  reading.py, records.py, states.py   what a session reads and writes; labels and names
+  milestones.py, milestone_texts.py   the owner's milestones; whether a session changed one
+  history.py, status.py, offers.py    what ran; what the person sees
+  stopping.py               the planned end of a run, its undo, and the moment when the run takes it
+  doctor.py, verify.py      an install against what is expected; the checks in a real session
+  installing.py, package.py, files.py   copies of the runner; writes that follow no link
+  terminal.py, paint.py     the person at the terminal; how lines look
+  jobs/                     long jobs at places: here, over SSH, on Slurm (docs/jobs.md)
+  connectors/               one file for each coding agent and each system
+  bridge/                   the computer's side of the control page
+web/                        the control page: plain modules, no build
+skills/                     what a person or the model invokes
+templates/pulsar/           the program's own guard, texts, agents, constellations and methods. `config.toml` starts a repository's
+templates/ (the rest)       the files that go into a target repository
+scripts/setup.py            `pulsar setup`: its commands, and the walk through the gates
+scripts/setup_parts/        its subjects: facts, answers, plan, protection, the files, and the gates of each place
+scripts/compare.py          installed files against the templates, for an update
+install.sh                  the one command that installs all
+hooks/                      the plugin's own hooks
+```
 
 ## Commands
 
-- `bash tests/test_guard.sh` tests the guard hook against a throwaway git repository.
-- `bash tests/test_runner.sh` tests the runner with a stub `claude` and no systemctl calls.
-- `python3 tests/test_state.py` tests the project state for the phone page with a stub `gh`.
-- `bash tests/test_runner.sh 2>/dev/null | grep -v "^ok"` shows only the runner tests that fail.
-- `python3 tests/test_compare.py` tests the update path (`scripts/compare.py`).
-- `python3 scripts/compare.py --record` stores the template hashes of this version in `templates.lock.json`. Run it after any change to `templates/` and before a release; `test_compare.py` fails until you do.
-- `claude plugin validate .` validates the plugin.
-- `pulsar publish [repo]` sends the state to the phone page by hand.
-- `claude --plugin-dir .` loads the plugin locally; skills appear as `/pulsar:<skill>`.
+Each suite is one file: `python3 tests/<name>.py`, or `bash tests/<name>.sh`.
 
-Set `PULSAR_HOME`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` to exercise `bin/pulsar` without touching the real state directory or systemd.
+| Suite | Proves |
+|---|---|
+| `test_teams.py` | who works here and with which text; the way over; notes; a team in a file |
+| `test_guard.sh`, `test_guard_text.py` | the guard, and that it reads only commands that run |
+| `test_runner.sh` | the runner, with a stub `claude`. `2>/dev/null \| grep -v "^ok"` shows the failures |
+| `test_trust.py` | who is trusted, whose a pull request is, the session guard |
+| `test_desk.py` | what the runner does on GitHub for a session, with attacks |
+| `test_jobs.py`, `test_jobs_asked.py` | a hostile job in real boxes, a cut line, a fake `ssh` and Slurm; what a session may ask for. Docker's part needs the image that the skip names |
+| `test_jobs_page.py` | a job on the page: Stop, a question to an agent, and a log that asks for a stop |
+| `test_stops.py` | the pause and the budget |
+| `test_files.py` | writes that follow no link |
+| `test_locks.py` | several computers: a race, a dead one, a cut line, a wrong clock |
+| `test_state.py` | what an open pull request waits for |
+| `test_connectors.py` | the connectors, with an invented second agent, and a core that knows no agent |
+| `test_setup.py`, `test_install.py` | `pulsar setup` to the last gate; `install.sh`, the app, the wait for the merge |
+| `test_package.py`, `test_compare.py` | an install and an update of the runner; an update of the templates |
+| `test_bridge.py`, `test_report.py`, `test_steady.py` | state, requests, questions, talks; `pulsar show` and the report; no silent stop |
+| `test_page.py`, `test_signin.py`, `test_page_to_computer.py` | the page in Chrome (`--shots <folder>` writes pictures); the sign-in; page and computer together |
 
-## Architecture in short
+- `tests/away.py` (`away.sh` for a shell suite) is the first import of each suite. It moves home, state, keys, units and `systemctl` to a temporary folder. `test_package.py` checks that no suite forgets it.
+- `tests/fake_github.py` stands in for GitHub's API.
+- What more than one suite uses is in `tests/helpers.py` (a working copy, a terminal), `helpers_desk.py`, `helpers_bridge.py` and `helpers_setup.py`. These have no tests, and no suite imports another suite.
+- `python3 scripts/compare.py --record` after a change of the owner's workflow or of `CLAUDE.section.md`, or `test_compare.py` fails.
+- `claude plugin validate .` validates the plugin. `claude --plugin-dir .` loads it.
+- `PULSAR_HOME`, `PULSAR_CONFIG`, `PULSAR_UNIT_DIR` and `PULSAR_NO_SYSTEMCTL=1` keep `bin/pulsar` away from the real state and timers. `PULSAR_NO_PAGE_CHECK=1` keeps it away from the live page.
 
-- Two layers. `bin/pulsar` is a generic local-routines runner (routine = prompt + repository + schedule; one fresh clone per run; systemd user timers do the timing; no daemon). The skills and `templates/` add project autonomy on top: protocol, roles, rules, the page for the phone.
-- The runner is one Python file using only the standard library. Keep it that way.
-- The scheduled unit is the constellation (`templates/pulsar/constellations/`): agents in a fixed order, a schedule, a merge target. An agent runs only as a member of one. `pulsar restless <constellation>` runs it pass after pass. A method (`templates/pulsar/methods/`) is how an agent does one task.
-- The agents of a constellation run one after the other, never in parallel. `loop` names agents that run again while one of them finds work, up to `max_rounds`; `cmd_sync` refuses a loop that is not a run of `agents` in order.
-- Each agent file sets `model` and `effort` (templates: the full id `claude-opus-5-5`, `high`; update the id when a newer Opus ships). The one exception is the goldfish: the elephant picks its model, by the table in `methods/elephant-goldfish.md`.
-- A task costs a builder session and a reviewer session. The planner's size rule (`templates/pulsar/agents/planner.md`) keeps a task at one behaviour with its tests; keep any change to planning inside that rule.
-- The phone page is `templates/artifact/index.html`, one file with placeholders that `/pulsar:init` fills. The runner feeds it after each pass (`publish_state`) through a Claude Sheet: one route for public and private repositories. A headless session copies the cells, so the page checks a checksum. The page only shows state; agents read GitHub and the repository. Render the page and look at it before you hand over a change to it.
-- Nobody runs `sync` by hand, and nothing polls. It runs on a change: at the start of every run (`fresh`, `sync_quietly`), from the `SessionStart` hook in `templates/claude/settings.json`, and from the model-invoked `sync` skill after a merge. Keep it so; never add a step the human must remember.
-- `/pulsar:init` on an installed repository is an update: `scripts/compare.py` tells a file nobody touched from one the user changed, by the hashes in `templates.lock.json`, and init applies only what the user accepts. A template that moves or is renamed needs an entry there.
-- A constellation start passes a preflight first (`preflight`), and `pulsar doctor` checks a whole install. A new thing an install needs gets a line in both.
-- The public site is on the branch `gh-pages`, alone: `index.html` (one static file with inline styles, no build step, no dependency) and its `assets/`. GitHub Pages serves that branch from its root, and a push to it publishes. Keep `main` free of site files. `assets/site-hero.png` in the README is a screenshot of the site's top. The README is the manual, not a copy of the site: what init changes, the files, the settings, the commands, what to do when something is wrong. Render the site and look at it at phone, tablet and desktop width before you push a change to it.
-- There is no local dashboard (removed 2026-12-20). The phone page is the only screen, and it only shows.
-- In a target repository pulsar's files live in `.skills/pulsar/` (from `templates/pulsar/`), and meridian's in `.skills/meridian/`: one shared folder for the set. Parallax stays in `docs/parallax/`.
-- A skill exists only for something a person invokes when they need it, or something the model invokes to force a behaviour. Anything a run needs lives in `templates/`, never in a skill.
-- Text a person reads follows `templates/pulsar/WRITING.md` (ASD-STE100, relaxed: exact before simple): agents' output, every skill's words to the user, and the pages. No wall of text.
-- Target repositories must be self-contained: runs happen in a fresh, never-trusted clone, so anything needed at run time lives in `templates/` and gets committed to the target repository. Skills are for setup and configuration only.
-- Roles (`can: plan | code | review`) are enforced by `templates/pulsar/hooks/guard.py`, which reads `PULSAR_CAN` set by the runner. A new capability needs a guard rule and a test in `tests/test_guard.sh`, not only prose in an agent file.
-- The merge gate is the commit status `pulsar/review`, because agents share the user's GitHub identity and cannot approve their own pull requests.
-- Work states, check commands and development rules are meridian's. Templates use them when the target repository has `.skills/meridian/meridian.toml` and fall back to labels of the same names and to `[checks]` in `.skills/pulsar/config.toml`. Do not define a development rule or a new work state here.
-- Parallax (docs) is used when the target repository has `docs/parallax/parallax.toml`. Pulsar must keep working without either sibling.
-- Claude Code only, Linux with systemd, personal plan. Do not design for other coding agents or for cloud-only features.
+## Rules for a change
+
+**Where a thing goes**
+
+- What a session reads of pulsar is in `templates/pulsar/`, and names another text as `{pulsar}/<file>`. Nothing that runs, and no right, model, time or limit, is read from a repository. A skill exists only for what a person invokes, or to force a behaviour of the model.
+- All that is particular to one coding agent or system goes into its connector. A connector that lacks a guarantee does not start: add no weaker mode.
+- Work states, check commands and development rules are azimuth's. Define none here.
+- A rule about a role or a file goes into `templates/pulsar/hooks/guard.py`, with a test in `test_guard.sh`. A rule that needs GitHub's answer or a memory of the session goes into `session-guard`, with a test in `test_trust.py`.
+- A rule of WRITING.md that can be counted goes into `writing_faults()`.
+- A step of the setup is a gate in `GATES`. It measures the real state, and never notes that it was done. What an install needs also gets a line in `preflight` and in `pulsar doctor`.
+
+**The runner's modules**
+
+- A module has one subject, and its first line names it. Imports go in one direction: `test_package.py` finds a cycle. No module takes something from `bin/pulsar`.
+- Take a function through its module (`repositories.base_clone`), not by its bare name. Then a test replaces it at one place, for all.
+- What the environment sets is in `common.py`. Read it as `common.STATE`, never by its bare name.
+- A new command gets its parser and one line of the dispatch in `bin/pulsar`, and its work in a module.
+
+- Before you write a helper, look in `common.py`, `files.py` and `repositories.py`. One thing has one place. `templates/pulsar/hooks/guard.py` alone repeats a few lines of the runner, because it starts alone, as a file.
+
+**Safety**
+
+- A guard fails closed in an agent session. A hook that ends with another code than 2 lets the call pass, so each ends in `|| exit 2`.
+- Pulsar never merges into the default branch, by any way. No session writes code on GitHub. A new act there is a method of `Desk`, with a refused attack in `test_desk.py`. Give a session's token no more.
+- Run git, or read a file, in a folder that a session could write only with `session_git` and `plain_file`.
+- `standing()` and `MAY` alone decide who is trusted, from GitHub's author data.
+- Never keep `gh` from its login with a `Read` deny rule: Claude Code adds those to the Bash sandbox. `login-guard` does it.
+- A new request of the page needs a shape in `SHAPES`, a method in `Actions`, and a test that refuses. It may not touch trust, the sandbox, protected files, accounts or tokens.
+- A new kind of medium in `pulsar show` is checked in the session and after it. A test forges it.
+- On the page, data becomes elements only through `h()` in `js/dom.js`, and a link goes through `safe()`.
+
+**Behaviour**
+
+- Nothing may slow a person's own session: no question, no approval, no confirmation.
+- Nobody runs `sync` by hand, and nothing polls for it. Never add a step that a person must remember.
+- No stop is silent: `refuse_start` for a run, `trouble.note` for the page's loop.
+- A place of a job and its limits come from the person's own files only. An option of `ssh`, `sbatch` or a box is never a value of an agent. A new kind of box goes through `hostile()` in `test_jobs.py`.
+- What two computers must not do twice takes a lock in `locks.py`. Never compare the clocks of two computers.
+- The planner's size rule keeps a task at one behaviour with its tests, because each task costs two sessions.
+
+**Kept equal**
+
+- `state.json` and the requests are one contract: change the page and the runner together.
+- The interview in `talks.py` and in `skills/milestone/SKILL.md` is the same text. A test compares them.
+- Name the runner to a hook or a session as `ME`, never as `__file__`.
+- Update the model's full id in the agent files when a newer Opus ships.
+- Text a person reads follows `templates/pulsar/WRITING.md`.
+
+**The public site** is alone on the branch `gh-pages`: one static file and its `assets/`. A push publishes it. Look at it at phone, tablet and desktop width first. `assets/site-hero.png` is a picture of its top.

@@ -1,78 +1,180 @@
 {
- "0.0.1": {
-  "files": {
-   "pulsar/PROTOCOL.md": "bba20dd2d58f4cd3",
-   "pulsar/RECORD.md": "f862e706de219f73",
-   "pulsar/RULES.md": "42c350ed04b70165",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "9eb8da4f9c001f7c",
-   "pulsar/agents/gardener.md": "785afe2e05638c4c",
-   "pulsar/agents/planner.md": "e93c401f7ac36948",
-   "pulsar/agents/reporter.md": "b1a06b2af2d53f0c",
-   "pulsar/agents/reviewer.md": "cebcb2ab7ec5138a",
-   "pulsar/config.toml": "0befe55dc9c7be3d",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "62c7e04bd4f9d054",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "64090322bd4a91a0",
-   "pulsar/methods/elephant-goldfish.md": "17b4bad8fa46ee11",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "d0cc928833f06af3",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "4aafe9d7c17ff74d",
-    "9": "d73becf9cc40149d",
-    "10": "12ac56ce09e83154"
-   }
-  }
+ "files": {
+  "CLAUDE.section.md": [
+   "2463a1683357dae1",
+   "a89c515a83560659"
+  ],
+  "PROTOCOL.md": [
+   "59d7362f6bd949dd",
+   "72a80121abb7e2ae",
+   "74e3268bc44d7cf9",
+   "813ecdfc5523f152",
+   "95195473de11e7d5",
+   "af20bb93b2f16de2",
+   "bba20dd2d58f4cd3",
+   "c497b636ed836052",
+   "cd011fd08eefc300",
+   "cf722459dfd758c3",
+   "cff64cbab4423498",
+   "d82b000883de7e08",
+   "e6eff99f677a74cb"
+  ],
+  "RECORD.md": [
+   "2f51176a050c02a5",
+   "33259b8020dc6ca1",
+   "3603b4d8dd702f24",
+   "e244d58d63c84a81",
+   "ec13e5f5a8514bbe",
+   "f862e706de219f73"
+  ],
+  "SHOW.md": [
+   "a754c5bed7e98eb0"
+  ],
+  "WRITING.md": [
+   "2645b6e8ea866096",
+   "3ca186f6bad0802f",
+   "d6fd61d8cc393555",
+   "e6b75a1adb1df46f"
+  ],
+  "github/workflows/pulsar-owner.yml": [
+   "49a4b345f7c93673",
+   "4e5f1f3d12a6a486",
+   "71e73b9e4c8d16db",
+   "e9c6943781d77fd2"
+  ],
+  "hooks/guard.py": [
+   "0583bbbc583d8c98",
+   "37e3bb44bf72a7ac",
+   "3f3d6397699a74c9",
+   "4a7cec64b9f6ff0f",
+   "5f668ef26d2e1f6b",
+   "64090322bd4a91a0",
+   "6b661748ed18b3c9",
+   "a9a5230e4e9e1a16",
+   "af1ee09b5f45e903",
+   "b860c72d70a776f5",
+   "c1f17dd7d80d6fdf",
+   "c656dc61af95002a",
+   "e50069d1ce7e37a9"
+  ],
+  "methods/elephant-goldfish.md": [
+   "17b4bad8fa46ee11",
+   "27cbecc93461e547",
+   "3e42617fecd66c8a",
+   "3ecff2fe309d4e7e",
+   "ba9eedebf328a9c1",
+   "f15d386c0a503e43",
+   "fc2d11a250120900"
+  ],
+  "methods/lion.md": [
+   "132e78723fe6e63a",
+   "4eb0b8159a716a3b",
+   "c0c84e27c16150b7"
+  ]
  },
- "0.1.0": {
-  "files": {
-   "pulsar/PROTOCOL.md": "af20bb93b2f16de2",
-   "pulsar/RECORD.md": "2f51176a050c02a5",
-   "pulsar/RULES.md": "ce7fcbdbba520fa9",
-   "pulsar/WRITING.md": "d6fd61d8cc393555",
-   "pulsar/agents/builder.md": "5a78e0b215b0610a",
-   "pulsar/agents/gardener.md": "38924c6ce6b6250c",
-   "pulsar/agents/planner.md": "dd5d5d75731c0af5",
-   "pulsar/agents/reporter.md": "3c105ae9a6873326",
-   "pulsar/agents/reviewer.md": "4d93035c275b9ecb",
-   "pulsar/config.toml": "5aa8165b5d96bec9",
-   "pulsar/constellations/hotfix.toml": "7216cb77c1e71290",
-   "pulsar/constellations/midday-triage.toml": "f344c5b6e4f40f36",
-   "pulsar/constellations/morning-report.toml": "aa369d5bd65dcfcf",
-   "pulsar/constellations/nightly-dev.toml": "6618edeb01f67854",
-   "pulsar/constellations/weekly-upkeep.toml": "cc2bf748b1e55608",
-   "pulsar/hooks/guard.py": "37e3bb44bf72a7ac",
-   "pulsar/methods/elephant-goldfish.md": "3e42617fecd66c8a",
-   "pulsar/methods/lion.md": "132e78723fe6e63a",
-   "CLAUDE.section.md": "2463a1683357dae1"
-  },
-  "rows": {
-   "pulsar/RULES.md": {
-    "1": "d3ab25f13b8243ce",
-    "2": "d0cc928833f06af3",
-    "3": "f53b5109e8586ce9",
-    "4": "9af5107ff3506e43",
-    "5": "3b27d0668fe60a12",
-    "6": "65ff85928d87547d",
-    "7": "f9c1e30db2c20d98",
-    "8": "4aafe9d7c17ff74d",
-    "9": "d73becf9cc40149d",
-    "10": "12ac56ce09e83154",
-    "11": "6e93cd419631f784",
-    "12": "df83b130263b06cf"
-   }
-  }
+ "rows": {
+  "1": [
+   "35041838ee1026a6",
+   "92c90a1f8c9b42ac",
+   "d3ab25f13b8243ce"
+  ],
+  "2": [
+   "51befcddf732df9d",
+   "98bf431bed3e1272",
+   "a8ca1238acc3fb4a",
+   "d0cc928833f06af3"
+  ],
+  "3": [
+   "07e804765c9d5ec5",
+   "f53b5109e8586ce9"
+  ],
+  "4": [
+   "002405ebb84fe542",
+   "2788173d90bb6a6c",
+   "9af5107ff3506e43",
+   "a8b4f11709792774"
+  ],
+  "5": [
+   "1640d356162212ea",
+   "3b27d0668fe60a12",
+   "b7e25630bf6ba00e",
+   "f32c4844717faab5"
+  ],
+  "6": [
+   "492dfad64b4c7c56",
+   "65ff85928d87547d"
+  ],
+  "7": [
+   "bc03d9c2339228af",
+   "f9c1e30db2c20d98"
+  ],
+  "8": [
+   "1094862b2c9d49a4",
+   "2cc521d2838811a6",
+   "382a222ae154d7ff",
+   "4aafe9d7c17ff74d",
+   "6c5ecc01eb7a7e8f",
+   "d686e329eb6300d7"
+  ],
+  "9": [
+   "2515a9e5c8deabf7",
+   "866a876c2f8ea468",
+   "d73becf9cc40149d",
+   "f44a1fb990199dad"
+  ],
+  "10": [
+   "12ac56ce09e83154",
+   "4e18e1391968e52a"
+  ],
+  "11": [
+   "40eaefce6e3ffc11",
+   "6e93cd419631f784",
+   "fae0b938297beff3"
+  ],
+  "12": [
+   "16c5d6d9c25e5a9c",
+   "27bc1219585d10ae",
+   "36a7ba9396c85236",
+   "df83b130263b06cf"
+  ]
+ },
+ "agents": {
+  "builder": [
+   "55e6e670546082c0",
+   "aeb4c0c617bd647b",
+   "b3f5c1ec8f4a51f4",
+   "b4ff037a4e3d05d9",
+   "bed3cb83d494c339",
+   "c4296d4c7c21c262",
+   "dfb47c8fcbd72a56"
+  ],
+  "gardener": [
+   "66606195037f68cd",
+   "be66143721189c69",
+   "ce3aac7bffb711e9",
+   "ea544976c3ae47fe",
+   "ee09b2c10d35a217"
+  ],
+  "planner": [
+   "1818507e402eb19b",
+   "182a4ffdfcaa9ec7",
+   "3cd4c70e552867f4",
+   "7f681b8cca1e6f9b",
+   "81cacafe3a5aebe9",
+   "b261934a01251a73",
+   "d4aa80034d0df1e0",
+   "e58009180bcbca12"
+  ],
+  "reviewer": [
+   "18d735383bbf54b8",
+   "21b397af7662aa5d",
+   "2e7b5403e967b843",
+   "3789c14696a4684e",
+   "3e9a279de85ec4a8",
+   "5ec44d04b12b0386",
+   "bdf10bae30b1d9c2",
+   "e5e0ca4ec0017e55",
+   "f187bca7c9a40b2a"
+  ]
  }
 }
