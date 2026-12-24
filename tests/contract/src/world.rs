@@ -96,6 +96,7 @@ impl World {
     /// Use `world_with_boxes!(config)`. This case has the real `bwrap`. `place` is a folder outside `/tmp`: a box puts
     /// an empty folder over `/tmp`, and that alone would hide the home folder of a case in it.
     pub fn with_boxes(place: &str, stand_in: &str, config: &str) -> World {
+        fs::create_dir_all(place).expect("cargo's folder for tests"); // cargo makes it once, and not again when it is gone
         let world = World::within(Path::new(place), stand_in, config);
         fs::remove_file(world.path("bin/bwrap")).expect("the stand-in was there");
         world
