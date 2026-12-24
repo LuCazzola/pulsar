@@ -50,6 +50,10 @@ name = "role_guard"
 path = "found/role_guard.rs"
 
 [[test]]
+name = "team_save"
+path = "found/team_save.rs"
+
+[[test]]
 name = "jobs"
 path = "attacks/jobs.rs"
 
