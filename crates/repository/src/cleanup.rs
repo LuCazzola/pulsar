@@ -223,7 +223,7 @@ impl Drop for Copy {
 }
 
 fn done(said: Said) -> Result<()> {
-    if said.ok { Ok(()) } else { fail(format!("nothing was opened: {}", last_line(if said.err.is_empty() { "" } else { &said.err }))) }
+    if said.ok { Ok(()) } else { fail(format!("nothing was opened: {}", last_line(&said.err))) }
 }
 
 /// A clean-up that is committed in a copy, and that waits for a yes.
