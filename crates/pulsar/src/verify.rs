@@ -27,8 +27,8 @@ const LEAST: u64 = 60;
 /// How long the test of the login may take, in minutes.
 const LOGIN: u64 = 10;
 
-/// Whether every check passed, and the login of a session works.
-pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
+/// Whether every check passed, and the login of a session works. `login_only` runs no setup and no check.
+pub fn verify(computer: &Computer, path: &Path, login_only: bool) -> Result<bool> {
     let top = must(git(path, &["rev-parse", "--show-toplevel"]), "git rev-parse --show-toplevel")?;
     let checkout = Path::new(&top);
     let url = routines::address_in(checkout).ok_or_else(|| Fault::at(checkout, "is a repository without `origin`"))?;
@@ -41,14 +41,18 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
     let folder = tempfile::Builder::new().prefix("pulsar-verify-").tempdir_in(&around).map_err(|error| Fault::at(&around, error))?;
     let work = WorkingCopy::of_checkout(checkout, &folder.path().join("work"))?;
 
-    let text = accepted(computer, &repo, &work)?;
+    let question = if login_only { "Start a short session with them here?" } else { "Run its setup command and its checks here?" };
+    let text = accepted(computer, &repo, &work, question)?;
     let settings = tables::parse(&text).map_err(|error| Fault::new(format!("the settings are not valid TOML: {error}")))?;
-    let commands = checks::commands(&work, &text)?;
-    if commands.is_empty() {
-        return fail("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth");
-    }
-    let checks = Checks::new(commands, &folder.path().join(reach::CACHE))?;
-    let log = around.join(format!("{repo}.setup.log")); // it stays, so that a person can read it
+    let checks = if login_only {
+        None
+    } else {
+        let commands = checks::commands(&work, &text)?;
+        if commands.is_empty() {
+            return fail("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth");
+        }
+        Some(Checks::new(commands, &folder.path().join(reach::CACHE))?)
+    };
     let routine = json!({"id": "verify", "agent": "verify", "can": "code", "repo": repo, "url": url});
     let trial = Trial {
         computer,
@@ -61,7 +65,8 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
         agent: coding_agent(computer, &repo)?,
         me: github::ask(checkout, "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0),
     };
-    let passed = trial.checks(&checks, &work, folder.path(), &log)?;
+    let log = around.join(format!("{repo}.setup.log")); // it stays, so that a person can read it
+    let passed = checks.map_or(Ok(true), |checks| trial.checks(&checks, &work, folder.path(), &log))?;
     computer.tell("testing the GitHub login inside a short session, with the settings of a run");
     let lines = match trial.login(checkout, &folder.path().join("login")) {
         Ok(lines) => lines,
@@ -79,7 +84,7 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
 
 /// The text of `config.toml` in the copy, once this computer accepted what it says. The setup command and the checks of the
 /// checkout run here, so a person says yes to each difference.
-fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy) -> Result<String> {
+fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy, question: &str) -> Result<String> {
     let nothing = |fault: Fault| Fault::new(format!("nothing ran: {fault}"));
     let copy = Clone { repo: repo.into(), folder: work.folder().into(), default: String::new() };
     let shown = Shown::of_files(computer, &copy).map_err(nothing)?;
@@ -93,7 +98,7 @@ fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy) -> Result<Strin
                 "nothing ran: these settings decide what runs on this computer, so say yes to them yourself. Run in a terminal: pulsar verify",
             );
         }
-        if !says_yes("Run its setup command and its checks here?") {
+        if !says_yes(question) {
             return fail("nothing ran");
         }
     }

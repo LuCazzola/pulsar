@@ -5,6 +5,8 @@
 //! They decide from what they are given: the call, the note that the runner keeps beside the working copy, and GitHub's
 //! answers, which the program fetches. What a guard cannot read, it refuses.
 //!
+//! [`questions`] is for a person's own session. It names what the person wants to be asked about, and is no lock.
+//!
 //! They read the text of a command, so they stop slips and requests that somebody hid in a text. They stop no disguised
 //! command: the token of the session, the sandbox and the runner do.
 pub mod call;
@@ -13,6 +15,7 @@ pub mod login;
 pub mod note;
 pub mod notebook;
 pub mod paths;
+pub mod questions;
 pub mod role;
 mod running;
 pub mod session;

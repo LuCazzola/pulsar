@@ -16,16 +16,16 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
-| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
 | `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept`, `setup::a_second_computer_gets_a_key_and_no_second_app` |
-| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
+| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `commands::set_refuses_what_the_coding_agent_does_not_have`. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
 | `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
-| `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
+| `status` | `commands::status_shows_the_settings_that_the_agents_run_with`, `commands::status_counts_the_ready_tasks_of_each_line` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
@@ -66,6 +66,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 | Command | Cases |
 |---|---|
 | `compare` | `repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named`, `repository::compare_writes_through_no_link`. None for `--clean`: it does the work of `setup clean` in the checkout itself |
+| `hook questions` | `repository::the_questions_hook_asks_before_two_acts_where_the_person_wants_it` |
 | `hook runner-age` | `repository::the_age_hook_names_an_old_runner_where_pulsar_is_used`, `repository::a_hook_with_broken_input_is_silent` |
 | `hook writing` | `repository::the_writing_hook_asks_for_one_rewrite`, `repository::a_hook_with_broken_input_is_silent` |
 
@@ -81,14 +82,13 @@ The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` l
 
 What its commands leave out, until the crate that they need is there:
 
-- `status` has no line `ready tasks`. That line needs the locks on GitHub and the reviews.
-- No line has color.
-- `set <agent>.harness` does not ask whether the coding agent is ready.
-- `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
 - `ask` hands on what `show` made without another check of it. The runner checks it.
-- `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
 - `stop` does not write the state of the control page anew. The page shows the plan when Python's loop writes its state the next time.
+
+`commands::only_a_terminal_gets_color` compares a terminal with a pipe for `account`, and looks at `available --json` and at a fault. The look of each kind of line is in the tests of `crates/pulsar/src/paint.rs`.
+
+Known difference: `hook questions` of the Rust program is silent in an agent's session, where `role-guard` refuses both acts, and in a repository without pulsar. Python's guard is one file for both kinds of session, and the plugin's own hook line looks for the repository's settings before it starts that file. Broken input makes the Rust hook silent in each form. Python's ends with a fault, which stops no call, when the input is JSON of another form.
 
 What the Rust `run` does not do yet:
 
