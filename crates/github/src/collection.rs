@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::data::{self, Pull};
 use crate::gh::quoted;
-use crate::reviews::{Checks, REVIEW, approval, checks_of, last_review};
+use crate::reviews::{Checks, REVIEW, checks_of, is_approved, last_review};
 use crate::trust::Whose;
 use crate::{Gh, Policy};
 
@@ -49,15 +49,6 @@ struct Made {
     commit: Commit,
     tree: String,
     parents: Vec<String>,
-}
-
-/// A pull request that is closed. It has a commit too when nobody merged it.
-#[derive(Deserialize)]
-struct Closed {
-    #[serde(flatten)]
-    pull: Pull,
-    merged_at: Option<String>,
-    merge_commit_sha: Option<String>,
 }
 
 /// An entry of GitHub's record of a branch.
@@ -259,15 +250,16 @@ impl Collected<'_> {
         if open.is_empty() {
             return Ok(());
         }
-        let closed: Vec<Closed> = self.gh.all(&format!("/pulls?state=closed&base={}", quoted(target)))?;
+        let closed: Vec<Pull> = self.gh.all(&format!("/pulls?state=closed&base={}", quoted(target)))?;
         let mut left = Vec::new();
         for made in open.drain(..) {
             // The runner squashes. A merge commit can hold more than was reviewed.
-            let its = |one: &&Closed| {
+            let its = |one: &&Pull| {
+                // One that nobody merged has a commit too.
                 made.parents.len() == 1 && one.merged_at.is_some() && one.merge_commit_sha.as_deref() == Some(made.commit.0.as_str())
             };
             let approved = match closed.iter().find(its) {
-                Some(one) => self.is_approved(&one.pull, target)?,
+                Some(one) => self.is_approved(one, target)?,
                 None => false,
             };
             if !approved {
@@ -282,10 +274,7 @@ impl Collected<'_> {
         if pull.base.branch != target || self.policy.whose(pull) != Whose::Agent {
             return Ok(false);
         }
-        let last = last_review(&self.gh, &Commit::try_from(pull.head.sha.clone())?.0)?.unwrap_or_default();
-        Ok(last.state == "success"
-            && self.policy.standing(last.creator.as_ref()) == Some(Standing::Agents)
-            && last.description == Some(approval(pull.number, target)))
+        is_approved(&self.gh, &self.policy, &Commit::try_from(pull.head.sha.clone())?.0, pull.number, target)
     }
 
     /// Take out each commit that the owner pushed.

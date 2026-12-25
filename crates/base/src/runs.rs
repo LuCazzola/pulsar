@@ -29,6 +29,11 @@ impl Record {
     pub fn text(&self, key: &str) -> &str {
         tables::text(&self.0, key)
     }
+
+    /// All that it says.
+    pub fn table(&self) -> &Table {
+        &self.0
+    }
 }
 
 pub fn folder(computer: &Computer, id: &str) -> PathBuf {
@@ -127,6 +132,8 @@ pub enum How {
     Paused,
     /// This agent runs already. Such a start has no record.
     Busy,
+    /// `[budget]` held it back.
+    Budget,
 }
 
 /// The word for a person, the same as in the records.
@@ -142,6 +149,7 @@ impl fmt::Display for How {
             How::PreflightFailed => "preflight-failed",
             How::Paused => "paused",
             How::Busy => "busy",
+            How::Budget => "budget",
         })
     }
 }
@@ -169,6 +177,9 @@ pub struct Alone {
     /// The constellation whose run started it. None by hand.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// The issues that it worked on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<u64>,
     /// The start of its report, or why there is none.
     pub summary: String,
     #[serde(flatten)]
@@ -334,18 +345,44 @@ pub fn wish(computer: &Computer, id: &str) -> Result<Option<After>> {
     }
 }
 
-/// What ends the present run by the person's wish, in words after the name of the constellation, or "".
-pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> Result<String> {
-    if taken_path(computer, id).exists() {
-        return Ok("ends now".into());
+/// The end that a person planned for the present run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    /// It is too late to take it back.
+    Now,
+    After(After),
+}
+
+impl Plan {
+    /// The word that the control page knows.
+    pub fn word(self) -> &'static str {
+        match self {
+            Plan::Now => "now",
+            Plan::After(After::Session) => "session",
+            Plan::After(After::Round) => "round",
+        }
     }
-    Ok(match wish(computer, id)? {
-        Some(After::Session) if tables::says(active.get("waits")) => "ends now".into(),
-        Some(After::Session) => match tables::text(active, "agent") {
+}
+
+pub fn planned(computer: &Computer, id: &str, active: &Table) -> Result<Option<Plan>> {
+    if taken_path(computer, id).exists() {
+        return Ok(Some(Plan::Now));
+    }
+    Ok(wish(computer, id)?.map(|after| match after {
+        After::Session if tables::says(active.get("waits")) => Plan::Now,
+        after => Plan::After(after),
+    }))
+}
+
+/// The same in words after the name of the constellation, or "".
+pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> Result<String> {
+    Ok(match planned(computer, id, active)? {
+        Some(Plan::Now) => "ends now".into(),
+        Some(Plan::After(After::Session)) => match tables::text(active, "agent") {
             "" => "stops after this session".into(),
             agent => format!("stops after the {agent}'s session"),
         },
-        Some(After::Round) => "ends after this round".into(),
+        Some(Plan::After(After::Round)) => "ends after this round".into(),
         None => String::new(),
     })
 }

@@ -1,0 +1,358 @@
+//! `state.json`: what the control page shows, from GitHub and from this computer, with no model. The page reads its keys, so
+//! each one stays.
+use std::sync::LazyLock;
+
+use base::routines::{agent_in, in_constellation, members};
+use base::text::{cut, json, line_of, pattern, plain_text, slug};
+use base::version::Version;
+use base::{Computer, Result, Routine, Table, claude_code, files, local, pause, routines, runs, tables, trouble};
+use desk::identity::Identity;
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use session::offers;
+
+use crate::jobs_view;
+use crate::known::{Known, Task, seconds};
+use crate::plain::{LINE, capital};
+use crate::report::{self, run_line};
+use crate::store::{Kept, Store};
+use crate::times::{iso, iso_or_empty};
+
+const RUNS_SHOWN: usize = 20;
+const TROUBLE: usize = 400;
+/// What this computer offers is measured again after this time: it starts programs.
+const OFFERS_SECONDS: f64 = 300.0;
+
+/// How much of this computer goes into the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    Whole,
+    /// Without the constellations, the talks and the pictures, when one of their files has a form that nobody knows.
+    Bare,
+}
+
+/// The whole of it but its times, `written` and `seen` of the computer: two equal states then compare equal.
+pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: Depth) -> Result<Value> {
+    let here = Identity::here(computer)?;
+    let page = computer.state.join("page").join(repo);
+    let (routines, talks, media) = match depth {
+        Depth::Whole => (routines::of(computer, repo), talks(computer, repo)?, Store::of(computer, repo).items()?),
+        Depth::Bare => (Vec::new(), Vec::new(), Vec::new()),
+    };
+    let ask = |ask: &Table| {
+        let shown = media.iter().find(|(id, _)| id == tables::text(ask, "media")).map(|(_, kept)| Kept::for_the_page(kept));
+        let mut ask = ask.clone();
+        ask.insert("media".into(), json!(shown));
+        ask
+    };
+    let mut constellations = Vec::new();
+    for routine in routines.iter().filter(|routine| routine.constellation().is_some()) {
+        constellations.push(constellation(computer, routine, known, &here.name)?);
+    }
+    let removed: Vec<String> = match depth {
+        Depth::Whole => {
+            local::read(computer, repo)?.constellations.into_iter().filter(|(_, one)| one.removed()).map(|(name, _)| name).collect()
+        }
+        Depth::Bare => Vec::new(),
+    };
+    let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
+    let said = |job: &str| talks.iter().find(|talk| talk.kind == "job" && talk.id == job).map_or(Value::Null, Talk::about_a_job);
+    Ok(json!({
+        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
+        "computers": [{"id": here.id, "name": here.name, "serves": true}],
+        "troubles": troubles(computer, repo, &routines)?,
+        "available": available(computer, repo)?,
+        "asks": known.asks.iter().map(ask).collect::<Vec<_>>(),
+        "constellations": constellations,
+        "crew": routines.iter().filter_map(crew).collect::<Vec<_>>(),
+        "removed": removed,
+        "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
+        "runs": runs_of(computer, &routines)?,
+        "report": report::build(computer, &routines, &known.work, &media)?,
+        "talks": talks.iter().filter(|talk| talk.kind.is_empty()).map(Talk::shown).collect::<Vec<_>>(),
+        "results": results.unwrap_or_default(),
+        "jobs": jobs_view::jobs(computer, repo, said)?, "places": jobs_view::places(computer, full)?,
+    }))
+}
+
+/// What does not run, and why. That of a run goes away when the next run works.
+fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec<Value>> {
+    let mut found = trouble::noted(computer, repo);
+    for routine in routines.iter().filter(|routine| routine.enabled()) {
+        let Some(name) = routine.constellation() else { continue };
+        let Ok(Some(last)) = runs::last(computer, routine.id()) else { continue };
+        let what = match last.text("outcome") {
+            "success" | "paused" => continue,
+            "preflight-failed" => "did not start",
+            "budget" => "stopped at the budget",
+            "blocked" => "is blocked",
+            _ => "stopped",
+        };
+        if runs::active(computer, routine)?.is_none() {
+            let name = name.split('-').map(capital).collect::<Vec<_>>().join("-");
+            found.push((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), iso_or_empty(last.text("started"))));
+        }
+    }
+    found.sort_by(|(_, one), (_, other)| one.cmp(other));
+    Ok(found.into_iter().map(|(text, since)| json!({"text": text, "since": since})).collect())
+}
+
+/// What this computer offers.
+fn available(computer: &Computer, repo: &str) -> Result<Value> {
+    let file = computer.state.join("page").join(repo).join("available.json");
+    let mut known = files::note(&file);
+    let age = seconds() - known.get("at").and_then(Value::as_f64).unwrap_or(0.0);
+    if age <= OFFERS_SECONDS
+        && let Some(found) = known.remove("found")
+    {
+        return Ok(found);
+    }
+    let found = offers::for_the_page(computer, &offers::found(computer, repo)?);
+    files::write_whole(&file, &json(&json!({"at": seconds(), "found": found})))?;
+    Ok(found)
+}
+
+fn number(of: &Table, key: &str) -> Option<u64> {
+    of.get(key).and_then(Value::as_u64)
+}
+
+fn constellation(computer: &Computer, routine: &Routine, known: &Known, here: &str) -> Result<Value> {
+    let name = routine.constellation().unwrap_or_default();
+    let steps: Vec<Routine> = members(computer, routine)?.iter().map(|step| in_constellation(computer, step, name)).collect();
+    let (schedule, zone) = split_zone(routine.text("schedule"));
+    let agent = |step: &Routine| {
+        let harness = Some(step.text("harness")).filter(|id| !id.is_empty()).unwrap_or(claude_code::ID);
+        let methods: &[String] = if step.text("method").is_empty() { &[] } else { &known.methods };
+        json!({
+            "id": slug(step.agent().unwrap_or("")), "harness": harness, "model": step.text("model"), "effort": step.text("effort"),
+            "method": step.text("method"), "methods": methods, "max_minutes": number(&step.0, "max_minutes"), "max_tasks": number(&step.0, "max_tasks"),
+        })
+    };
+    let is = |key: &str| tables::says(routine.0.get(key));
+    let mut out = json!({
+        "id": slug(name), "own": is("own"), "changed": is("changed"), "does": line_of(routine.text("description"), LINE), "on": routine.enabled(),
+        "by_hand": schedule.is_empty(), "schedule": schedule, "timezone": if zone.is_empty() { &known.timezone } else { zone },
+        "next": next(computer, routine), "rounds": number(&routine.0, "max_rounds").filter(|rounds| *rounds > 0).unwrap_or(1),
+        "loop": routine.names("loop"), "agents": steps.iter().map(agent).collect::<Vec<_>>(),
+        "running": running(computer, routine, &steps, &known.tasks, here)?,
+    });
+    let lines = routine.lines();
+    if !lines.is_empty() {
+        let ids = |members: &[String]| members.iter().map(|member| slug(agent_in(member))).collect::<Vec<_>>();
+        out["first"] = json!(ids(&routine.names("first")));
+        out["lines"] = lines.iter().map(|line| json!({"id": line.name, "mark": line.mark, "agents": ids(&line.agents)})).collect();
+    }
+    Ok(out)
+}
+
+/// A schedule, and the time zone at its end or "".
+fn split_zone(schedule: &str) -> (&str, &str) {
+    static ZONE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(.*\S)\s+([A-Za-z_]+/[A-Za-z_/+-]+|UTC)$"));
+    ZONE.captures(schedule).and_then(|found| Some((found.get(1)?.as_str(), found.get(2)?.as_str()))).unwrap_or((schedule, ""))
+}
+
+/// When its timer fires next. The timer tells it in this computer's own time zone.
+fn next(computer: &Computer, routine: &Routine) -> Option<String> {
+    static TIME: LazyLock<Regex> = LazyLock::new(|| pattern(r"\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?"));
+    iso(TIME.find(&computer.timer.next_start(routine.id()))?.as_str())
+}
+
+/// What a constellation does now.
+fn running(computer: &Computer, routine: &Routine, steps: &[Routine], tasks: &[Task], here: &str) -> Result<Option<Value>> {
+    let Some(active) = runs::active(computer, routine)? else { return Ok(None) };
+    let (agent, stops) = (tables::text(&active, "agent"), runs::planned(computer, routine.id(), &active)?.map(runs::Plan::word));
+    let step = steps.iter().find(|step| step.agent() == Some(agent)).or(steps.first());
+    let lines = routine.lines();
+    let mark = lines.iter().find(|line| line.agents.iter().any(|one| agent_in(one) == agent)).map_or("", |line| &line.mark);
+    let (does, url) = match tables::says(active.get("waits")) {
+        true => ("Waits for its turn: another constellation runs it now.".into(), String::new()),
+        false => doing(step.map_or("", |step| step.text("can")), tasks, mark, here),
+    };
+    let since = Some(tables::text(&active, "agent_since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(&active, "started"));
+    let until = (tables::text(&active, "mode") == "restless").then(|| iso(tables::text(&active, "until"))).flatten();
+    Ok(Some(json!({
+        "agent": agent, "since": iso_or_empty(since), "does": does, "url": url, "restless_until": until,
+        "stopping": stops.is_some(), "stops": stops.unwrap_or(""), // a page from before 0.3.18 reads the first one
+    })))
+}
+
+/// What an agent does now, in one sentence, with its link: the task on GitHub says it.
+fn doing(can: &str, tasks: &[Task], mark: &str, here: &str) -> (String, String) {
+    let (state, does, idle) = match can {
+        "code" => ("in-progress", "Works on", "Looks for its next task."),
+        "review" => ("in-review", "Reviews", "Looks for work to review."),
+        "research" => ("in-progress", "Looks for the answer to", "Looks for its next question."),
+        "challenge" => ("in-review", "Tries to break the result of", "Looks for a result to check."),
+        "plan" => ("", "", "Reads the project and plans."),
+        _ => ("", "", "Works."),
+    };
+    // Another computer's task is not this agent's.
+    let is_its = |task: &&Task| task.state == state && task.mark.as_deref().unwrap_or("") == mark && ["", here].contains(&task.by.as_str());
+    match tasks.iter().rev().find(is_its) {
+        Some(task) => (format!("{does} #{}: {}", task.number, cut(&task.title, 90)), task.url.clone()),
+        None => (idle.into(), String::new()),
+    }
+}
+
+/// The last runs of all constellations, the newest first.
+fn runs_of(computer: &Computer, routines: &[Routine]) -> Result<Vec<Value>> {
+    let mut found: Vec<(bool, String, Value)> = Vec::new();
+    for routine in routines {
+        let Some(name) = routine.constellation().map(slug) else { continue };
+        if let Some(active) = runs::active(computer, routine)? {
+            let started = iso_or_empty(tables::text(&active, "started"));
+            let one = json!({
+                "constellation": name, "started": started, "ended": null, "outcome": "running", "line": "", "cost_usd": null, "sessions": [],
+            });
+            found.push((true, started, one));
+        }
+        let folders = runs::of(computer, routine.id());
+        for folder in &folders[folders.len().saturating_sub(RUNS_SHOWN)..] {
+            let Ok(Some(run)) = runs::record(folder) else { continue }; // a damaged one does not take the others away
+            let outcome = match run.text("outcome") {
+                "success" => "ok",
+                "blocked" | "budget" | "paused" => "blocked",
+                _ => "failed",
+            };
+            let session = |one: &Table| {
+                let line = line_of(tables::text(one, "line"), LINE);
+                let line = if line.is_empty() { tables::text(one, "outcome").into() } else { line };
+                json!({"agent": tables::text(one, "agent"), "line": line, "cost_usd": one.get("cost_usd")})
+            };
+            let (started, sessions) = (iso_or_empty(run.text("started")), tables::get::<Vec<Table>>(run.table(), "sessions"));
+            let one = json!({
+                "constellation": name, "started": started, "ended": iso(run.text("ended")), "outcome": outcome,
+                "line": run_line(run.table(), LINE), "cost_usd": run.table().get("cost_usd"), "sessions": sessions.iter().map(session).collect::<Vec<_>>(),
+            });
+            found.push((false, started, one));
+        }
+    }
+    found.sort_by(|one, other| (other.0, &other.1).cmp(&(one.0, &one.1)));
+    Ok(found.into_iter().take(RUNS_SHOWN).map(|(_, _, one)| one).collect())
+}
+
+/// An agent that a new constellation can have. The text of an agent starts with what it is for: "You keep …".
+fn crew(routine: &Routine) -> Option<Value> {
+    let (id, about) = (slug(routine.agent()?), line_of(routine.text("about"), LINE));
+    let does = about.strip_prefix("You ").filter(|rest| !rest.starts_with("are ")).unwrap_or(&about);
+    let can = Some(routine.text("can")).filter(|can| !can.is_empty()).unwrap_or("code");
+    Some(json!({"id": id, "can": can, "does": capital(does)}))
+}
+
+// --- the talks -----------------------------------------------------------------
+
+/// What a person and an agent said to each other on the page, as its loop keeps it.
+#[derive(Deserialize)]
+struct Talk {
+    id: String,
+    made: f64,
+    status: String,
+    /// "job" for one about a job, and "" for an interview about a milestone.
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    about: Value,
+    #[serde(default)]
+    wish: Value,
+    #[serde(default)]
+    count: Value,
+    #[serde(default)]
+    ask: Value,
+    draft: Option<Draft>,
+    #[serde(default)]
+    said: Value,
+    #[serde(default)]
+    why: String,
+}
+
+/// The milestone that an interview led to.
+#[derive(Deserialize)]
+struct Draft {
+    short: String,
+    plain: String,
+    title: String,
+    outcome: String,
+    due: Value,
+    done_when: Vec<String>,
+    in_scope: Vec<String>,
+    #[serde(default)]
+    out_of_scope: Vec<String>,
+    #[serde(default)]
+    decisions: Vec<String>,
+    #[serde(default)]
+    limits: Vec<String>,
+}
+
+fn talks(computer: &Computer, repo: &str) -> Result<Vec<Talk>> {
+    let mut found = Vec::new();
+    for file in files::with_ending(&computer.state.join("page").join(repo).join("talks"), "json") {
+        let Some(table) = files::object(&file)? else { continue }; // it ended since
+        found.push(serde_json::from_value::<Talk>(Value::Object(table)).map_err(|error| base::Fault::at(&file, error))?);
+    }
+    found.sort_by(|one, other| one.made.total_cmp(&other.made));
+    Ok(found)
+}
+
+impl Talk {
+    fn about_a_job(&self) -> Value {
+        json!({"say": self.said, "thinking": self.status == "thinking", "why": self.why})
+    }
+
+    fn shown(&self) -> Value {
+        let ask = if self.status == "asking" { &self.ask } else { &Value::Null };
+        let draft = self.draft.as_ref().filter(|_| ["draft", "done"].contains(&self.status.as_str()));
+        json!({
+            "id": self.id, "about": self.about, "wish": self.wish, "status": self.status, "count": self.count, "ask": ask,
+            "draft": draft.map(Draft::shown), "why": self.why,
+        })
+    }
+}
+
+impl Draft {
+    fn shown(&self) -> Value {
+        let plain = |lines: &[String]| lines.iter().map(|line| plain_text(line)).collect::<Vec<_>>();
+        let parts =
+            [("In scope", &self.in_scope), ("Out of scope", &self.out_of_scope), ("Decisions", &self.decisions), ("Limits", &self.limits)];
+        let part = |(name, lines): (&str, &Vec<String>)| (!lines.is_empty()).then(|| json!({"name": name, "lines": plain(lines)}));
+        json!({
+            "short": self.short, "plain": self.plain, "done_when": plain(&self.done_when), "due": self.due, "tasks": self.in_scope.len(),
+            "title": self.title, "outcome": plain_text(&self.outcome), "parts": parts.into_iter().filter_map(part).collect::<Vec<_>>(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_schedule_and_the_work_of_an_agent_are_told() {
+        assert_eq!(split_zone("Mon..Fri 22:00 Europe/Rome"), ("Mon..Fri 22:00", "Europe/Rome"));
+        assert_eq!(split_zone("Mon 22:00"), ("Mon 22:00", ""));
+        let task = |number: u64, by: &str| Task {
+            number,
+            title: "The list".into(),
+            state: "in-progress".into(),
+            url: format!("u{number}"),
+            by: by.into(),
+            mark: None,
+        };
+        let tasks = [task(4, ""), task(5, "Vega"), task(6, "Mira")];
+        assert_eq!(doing("code", &tasks, "", "Vega"), ("Works on #5: The list".into(), "u5".into()));
+        assert_eq!(doing("review", &tasks, "", "Vega"), ("Looks for work to review.".into(), String::new()));
+        assert_eq!(doing("code", &tasks, "x", "Vega").0, "Looks for its next task.");
+    }
+
+    #[test]
+    fn an_agent_is_told_by_what_it_does() {
+        let does = |about: &str| {
+            let table = json!({"agent": "Max", "about": about});
+            crew(&Routine(table.as_object().cloned().expect("a table"))).expect("an agent")["does"].clone()
+        };
+        assert_eq!(
+            (does("You keep the docs."), does("You are the one."), does("")),
+            (json!("Keep the docs."), json!("You are the one."), json!(""))
+        );
+    }
+}

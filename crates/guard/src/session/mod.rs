@@ -2,6 +2,7 @@
 pub mod api;
 mod github;
 mod memory;
+pub mod runner;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -42,8 +43,7 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
     let note = Note::of(given.work)?;
     let mut held = Held::of(given.work)?;
     let cwd = Some(asked.folder(given.work)).filter(|folder| folder.is_dir()).unwrap_or(given.work).to_path_buf();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(Refused::unchecked)?.as_secs_f64();
-    let mut session = Session { given, note, memory: std::mem::take(&mut held.memory), cwd, now, next: Next::default() };
+    let mut session = Session { given, note, memory: std::mem::take(&mut held.memory), cwd, now: now()?, next: Next::default() };
     let answer = match &asked.call {
         Call::Command(command) => session.command(command),
         Call::Files(files) => session.file(files),
@@ -64,6 +64,11 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
     answer?;
     saved?;
     Ok(session.next)
+}
+
+/// In seconds since 1970, as the runner writes it too.
+fn now() -> Result<f64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(Refused::unchecked)?.as_secs_f64())
 }
 
 /// Note which of the tasks that a call counted it has. One that is left out keeps its place: nobody knows whether the runner
@@ -93,7 +98,7 @@ struct Session<'a> {
     note: Note,
     memory: Memory,
     cwd: PathBuf,
-    /// In seconds since 1970, as the runner writes it too.
+    /// From [`now`].
     now: f64,
     next: Next,
 }
@@ -104,6 +109,8 @@ enum Doing {
     Reading,
     Writing,
     Queueing,
+    /// As the task of the session, by a push.
+    Claiming,
     /// With azimuth's script, which copies the words of the issue into files that the agents trust.
     Editing,
 }
@@ -114,6 +121,7 @@ impl Doing {
             Doing::Reading => "reading an issue",
             Doing::Writing => "writing on an issue",
             Doing::Queueing => "queueing an issue",
+            Doing::Claiming => "claiming an issue",
             Doing::Editing => "editing an issue",
         }
     }
@@ -294,7 +302,7 @@ impl Session<'_> {
     // --- a command ---
 
     fn command(&mut self, command: &str) -> Result {
-        let mut parts = shell::commands(command);
+        let mut parts = shell::commands(command)?;
         for part in &mut parts {
             github::plain(&mut part.words);
         }

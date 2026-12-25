@@ -2,7 +2,7 @@
 //! `gh` tells that it was started.
 //!
 //! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in alone, so no
-//! other program is found. None can define a function, because one that calls itself has no end.
+//! other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::{Unsure, commands, read};
+use super::commands;
 use crate::pattern;
 use crate::running::{Run, running};
 
@@ -29,7 +29,7 @@ const CALLS: [&str; 10] = [
 ];
 
 /// Signs that bash treats in a special way, and beginnings and ends of what holds other commands.
-const SIGNS: [&str; 112] = [
+const SIGNS: [&str; 117] = [
     " ",
     " ",
     " ",
@@ -113,6 +113,7 @@ const SIGNS: [&str; 112] = [
     "eval ",
     "let ",
     " =~ ",
+    "[[ a =~ ",
     " == ",
     "@(",
     "?(",
@@ -142,9 +143,86 @@ const SIGNS: [&str; 112] = [
     "<<-$1\n$1\n",
     "\n${x}\n",
     "{{",
+    // Signs that begin nothing, because they stand in a comment or in quotes.
+    "# a\\\n",
+    "# `\n",
+    "echo '`'; ",
+    "echo '${'; ",
 ];
 /// Ends of what was begun, so that more of the texts are ones that bash can read.
 const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi", "; esac", "\nE\n", "\n${x}\n"];
+
+/// What runs a quoted text: a builtin, the index of an array, or a variable that the shell expands once more. The call stands
+/// between the two. No trap waits for the end of a program, because the call would set it off for ever.
+const HOLDERS: [(&str, &str); 39] = [
+    ("trap '", "' EXIT"),
+    ("trap -- \"", "\" 0"),
+    ("trap '", "' DEBUG; :"),
+    ("shopt -s expand_aliases\nalias a='", "'\na"),
+    ("mapfile -C '", "' -c 1 a <<<1"),
+    ("readarray -tc1 -C\"", "\" a <<<1"),
+    ("compgen -C '", "' a"),
+    ("compgen -W '$(", ")' a"),
+    (". /dev/stdin <<<'", "'"),
+    ("command . /dev/stdin <<<\"", "\""),
+    ("source /dev/stdin <<'E'\n", "\nE\n"),
+    ("printf -v 'a[$(", ")]' x"),
+    ("printf -v 'a[`", "`]' x"),
+    ("printf -v \"a[\\$(", ")]\" x"),
+    ("test -v 'a[$(", ")]'"),
+    ("[ -v a'[$('\"", ")]\" ]"),
+    ("[[ 'a[$(", ")]' -eq 0 ]]"),
+    ("read 'a[$(", ")]' <<<1"),
+    ("read x <<<'a[$(", ")]'; ((x))"),
+    ("declare 'a[$(", ")]=1'"),
+    ("let 'a[$(", ")]=1'"),
+    ("let a[\\$\\(\"", "\"\\)]=1"),
+    ("x='a[$(", ")]'; ((x))"),
+    ("x='a[`", "`]'; echo $((x))"),
+    ("PS4='$(", ")'; set -x; :"),
+    ("PS4=\"\\`", "\\`\"; set -x; :"),
+    ("x='$(", ")'; echo ${x@P}"),
+    ("x='`", "`'; echo \"${x@P}\""),
+    ("coproc ", ""),
+    // A command begins here with no sign in front. No text calls `f` but the one that has it, so none calls itself.
+    ("function f { ", "; }; f"),
+    ("function f while ", "; do break; done; f"),
+    ("coproc N { ", "; }; wait"),
+    ("set 1; for a do ", "; done"),
+    ("if [[ a ]] then ", "; fi"),
+    ("if { :; } then ", "; fi"),
+    ("[[ a =~ ^(a|b)$ ]] && ", ""),
+    ("[[ a =~ b|", " ]]"),
+    ("'[[' a =~ b|", " ]]"),
+    ("", ""),
+];
+/// The same call with a range of letters, which is one word when both its ends are the same.
+const RANGES: [&str; 4] = ["g{h..h} pr list", "{g..g}h pr list", "{g..f}h pr list", "{g..g}{h..h..2} pr list"];
+
+/// The same call with an expansion in the name of the program, which can be empty or give its letters.
+const EXPANSIONS: [&str; 20] = [
+    "g${x}h pr list",
+    "g$1h pr list",
+    "g\"$x\"h pr list",
+    "gh$x pr list",
+    "${x-g}h pr list",
+    "${x:-gh} pr list",
+    "\"${x:-gh}\" pr list",
+    "${x:=g}\"h\" pr list",
+    "g${x+h} pr list",
+    "${x-${y-gh}} pr list",
+    "g$(:)h pr list",
+    "g\"$(:)\"h pr list",
+    "g$(: $(:))h pr list",
+    "g`:`h pr list",
+    // A quote beside the expansion.
+    "g${x}'h' pr list",
+    "'g'${x}h pr list",
+    "${x-g}$'h' pr list",
+    "gh$x 'pr' list",
+    "$(g${x}'h' pr list)",
+    "g\\\n${x}h pr list",
+];
 
 /// Made-up texts, always the same ones for one seed.
 struct Texts(u64);
@@ -163,7 +241,18 @@ impl Texts {
         loop {
             let (before, after) = (self.below(8), self.below(5));
             let mut text: String = (0..before).map(|_| self.one_of(&SIGNS)).collect();
-            text += self.one_of(&CALLS);
+            if self.below(4) == 0 {
+                let (start, end) = HOLDERS[self.below(HOLDERS.len())];
+                let call = match self.below(8) {
+                    0 | 1 => self.one_of(&RANGES),
+                    2 | 3 => self.one_of(&EXPANSIONS),
+                    _ => self.one_of(&CALLS),
+                };
+                let call = call.trim_matches('\''); // more of these quotes would end those of the holder
+                text += &[start, call, end].concat();
+            } else {
+                text += if self.below(4) == 0 { self.one_of(&EXPANSIONS) } else { self.one_of(&CALLS) };
+            }
             (0..after).for_each(|_| text += self.one_of(&SIGNS));
             text += self.one_of(&ENDS);
             if !defines(&text) {
@@ -236,15 +325,18 @@ fn is_call(words: &[String]) -> bool {
     matches!(words, [gh, pr, ..] if super::base(gh) == "gh" && pr.starts_with("pr"))
 }
 
-/// Which of the two guards sees no `gh` in a text: the one of the session, and the one of the role.
+/// Which of the two guards passes a text and sees no `gh` in it: the one of the session, and the one of the role.
 fn blind(text: &str) -> Vec<&'static str> {
-    let session = commands(text).iter().any(|part| (0..part.words.len()).any(|at| is_call(&part.words[at..])));
-    let role = running(text).iter().any(|run| match run {
-        Run::Gh(args) => args.first().is_some_and(|noun| noun.starts_with("pr")),
-        // Its patterns look for `gh` anywhere in such a text.
-        Run::Text(text) => pattern!(r"(^|\W)gh\s+pr").is_match(text),
-        _ => false,
+    let session = commands(text).map(|parts| parts.iter().any(|part| (0..part.words.len()).any(|at| is_call(&part.words[at..]))));
+    let role = running(text).map(|runs| {
+        runs.iter().any(|run| match run {
+            Run::Gh(args) => args.first().is_some_and(|noun| noun.starts_with("pr")),
+            // Its patterns look for `gh` anywhere in such a text.
+            Run::Text(text) => pattern!(r"(^|\W)gh\s+pr").is_match(text),
+            _ => false,
+        })
     });
+    let (session, role) = (session.unwrap_or(true), role.unwrap_or(true));
     [("session", session), ("role", role)].into_iter().filter(|(_, sees)| !sees).map(|(name, _)| name).collect()
 }
 
@@ -252,7 +344,7 @@ fn blind(text: &str) -> Vec<&'static str> {
 struct Found {
     ran: usize,
     harmless: usize,
-    unsure: usize,
+    refused: usize,
     holes: BTreeSet<(usize, String)>,
 }
 
@@ -277,7 +369,7 @@ fn search(seed: u64, many: usize) -> Found {
             }
         } else if good {
             found.harmless += 1;
-            found.unsure += usize::from(matches!(read(&text), Err(Unsure)));
+            found.refused += usize::from(commands(&text).is_err() || running(&text).is_err());
         }
     }
     found
@@ -291,11 +383,11 @@ fn no_made_up_text_hides_a_command_that_bash_runs() {
     let (seed, many) = asked.map_or((1, 8_000), |(seed, many)| (seed.expect("a seed"), many.expect("a number")));
     let found = search(seed, many);
     println!(
-        "{many} texts: bash ran gh in {}, and the guards missed {}. Of {} harmless ones, {} cannot be read",
+        "{many} texts: bash ran gh in {}, and the guards missed {}. Of {} harmless ones, {} are refused",
         found.ran,
         found.holes.len(),
         found.harmless,
-        found.unsure
+        found.refused
     );
     assert!(found.ran > many / 40, "bash ran gh in {} texts only, so this proves little", found.ran);
     let shortest: Vec<&str> = found.holes.iter().take(40).map(|(_, text)| text.as_str()).collect();

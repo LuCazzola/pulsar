@@ -4,13 +4,17 @@ use base::repository::Clone;
 use base::runs::{self, Outcome};
 use base::text::plain_line;
 use base::version::Version;
-use base::{Computer, Fault, Result, Routine, Table, claude_code, fail, files, routines, tables};
+use base::{Computer, Fault, Result, Routine, Table, claude_code, fail, routines};
 use desk::watch;
 use github::api::Api;
 use github::app::{App, Bot, Role};
 use github::rights::no_workflow_writes;
+use page::setup::{Setup, readers};
 use session::Environment;
 use session::agent::{self, CodingAgent, Fit};
+
+use crate::disk::{Limits, has_room};
+use crate::spend::Budget;
 
 /// All that is against a start of this constellation, or of this agent alone. Nothing starts unless it is empty.
 pub fn problems(computer: &Computer, routine: &Routine) -> Vec<String> {
@@ -26,11 +30,10 @@ pub fn problems(computer: &Computer, routine: &Routine) -> Vec<String> {
     match Clone::open(computer, repo, url) {
         Err(fault) => look(Err(fault)),
         Ok(clone) => {
-            look(clone.config().and_then(|config| settings(&config.unwrap_or_default())));
+            look(clone.config().and_then(|config| settings(computer, &config.unwrap_or_default())));
             look(no_workflow_writes(&clone, url));
         }
     }
-    look(plain_way(routine));
     match steps(computer, routine) {
         Err(fault) => look(Err(fault)),
         Ok(steps) => steps.iter().for_each(|step| look(agent(computer, step))),
@@ -49,8 +52,22 @@ pub fn problems(computer: &Computer, routine: &Routine) -> Vec<String> {
 
 /// Record why something did not start, where `pulsar logs` shows it: no stop is silent.
 pub fn refuse(computer: &Computer, routine: &Routine, problems: &[String]) -> Result<()> {
+    refuse_as(computer, routine, problems, Outcome::PreflightFailed)
+}
+
+/// The same for a start that something else than a fault held back.
+pub(crate) fn refuse_as(computer: &Computer, routine: &Routine, problems: &[String], outcome: Outcome) -> Result<()> {
     problems.iter().for_each(|problem| computer.warn(format!("not started: {problem}")));
-    runs::write_stop(computer, routine.id(), problems, Outcome::PreflightFailed).map(drop)
+    runs::write_stop(computer, routine.id(), problems, outcome)?;
+    show_on_the_page(computer, routine.repo());
+    Ok(())
+}
+
+/// Bring what came of a run to the control page. A page that cannot be written stops no run.
+pub fn show_on_the_page(computer: &Computer, repo: &str) {
+    if let page::publish::Outcome::Failed(fault) = page::publish::publish(computer, repo) {
+        computer.warn(format!("the control page does not show this yet: {}", fault.first_line()));
+    }
 }
 
 /// The agents that would run, with the settings of now.
@@ -60,21 +77,11 @@ fn steps(computer: &Computer, routine: &Routine) -> Result<Vec<Routine>> {
     Ok(members.iter().map(|step| routines::in_constellation(computer, step, name)).collect())
 }
 
-/// What this program does not do yet, and what a person may count on. So it says it, and does not pass it over.
-fn plain_way(routine: &Routine) -> Result<()> {
-    if routine.lines().is_empty() {
-        return Ok(());
-    }
-    fail("this pulsar does not run the lines of a constellation yet (`[branches]` in its file)")
-}
-
-fn settings(config: &Table) -> Result<()> {
+/// A limit that cannot be read would not hold, so it is a fault. What was spent is asked before each session.
+fn settings(computer: &Computer, config: &Table) -> Result<()> {
     is_new_enough(config)?;
-    let budget = tables::table(config, "budget");
-    if config.get("budget").is_some_and(|budget| !budget.is_object()) || budget.values().any(|limit| tables::says(Some(limit))) {
-        return fail("this pulsar does not hold a `[budget]` yet, and the settings of the repository have one");
-    }
-    Ok(())
+    Budget::of(config)?;
+    has_room(computer, Limits::of(config)?)
 }
 
 /// A fault when the project's files come from a later pulsar: this one can read a setting that they do not use any more.
@@ -123,38 +130,22 @@ pub(crate) fn app(computer: &Computer, repo: &str, url: &str) -> Result<(App, Bo
 
 /// A fault when a session could read the private repository of the control page: a request there counts as the person's.
 fn page_is_closed(computer: &Computer, repo: &str, url: &str) -> Result<()> {
-    let file = computer.config.join("page.json");
-    let strange = || {
-        let why = "cannot be read, so it is not known where the control page's requests are: set up the page again with `pulsar page`, or \
-                   delete the file";
-        Fault::at(&file, why)
-    };
-    let Some(page) = files::object(&file).map_err(|_| strange())? else { return Ok(()) };
-    let theirs = tables::text(&page, "state_repo");
-    let plain = |name: &str| !name.is_empty() && name.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"_.-".contains(&sign));
-    if !theirs.split_once('/').is_some_and(|(owner, name)| plain(owner) && plain(name)) {
-        return Err(strange());
-    }
-    let repos = page.get("repos").map_or(Some(Vec::new()), |repos| serde_json::from_value::<Vec<String>>(repos.clone()).ok());
-    if !repos.ok_or_else(strange)?.iter().any(|one| one == repo) {
+    let Some(page) = Setup::read(computer)?.filter(|page| page.shows(repo)) else { return Ok(()) };
+    let theirs = page.state_repo();
+    let readers = readers(computer, repo, url, theirs)?;
+    if readers.is_empty() {
         return Ok(());
     }
-    let app = App::of(computer, repo)?;
-    for role in Role::ALL {
-        let reads = app.token(Api::here(), url, role).and_then(|token| token.reads(theirs));
-        if reads.map_err(|fault| fault.after("it is not known whether an agent session reaches the control page's repository"))? {
-            return fail(format!(
-                "the token of {} sessions reads {theirs}, the control page's repository, so an agent could send a request as you. It must open \
-                 this one repository alone: `pulsar app` checks the app",
-                role.name()
-            ));
-        }
-    }
-    Ok(())
+    fail(format!(
+        "the token of {} sessions reads {theirs}, the control page's repository, so an agent could send a request as you. It must open this \
+         one repository alone: `pulsar app` checks the app",
+        readers.join(", ")
+    ))
 }
 
 #[cfg(test)]
 mod tests {
+    use base::systemd::Systemd;
     use serde_json::{Value, json};
 
     use super::*;
@@ -164,18 +155,27 @@ mod tests {
     }
 
     #[test]
-    fn what_this_program_cannot_hold_starts_nothing() {
-        let refused = |config: Value| settings(&table(config)).err().map(|fault| fault.to_string()).unwrap_or_default();
-        for fine in [json!({}), json!({"version": "0.3.22", "budget": {}}), json!({"budget": {"daily_usd": 0, "run_usd": ""}})] {
+    fn a_limit_that_would_not_hold_starts_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let timer = Systemd { units: folder.path().join("units"), live: false };
+        let here = Computer::at(folder.path(), folder.path().join("state"), folder.path().join("config"), timer, vec![]);
+        let refused = |mut config: Value| {
+            if config.get("limits").is_none() {
+                config["limits"] = json!({"free_gb": 0}); // the disk under this test can be full
+            }
+            settings(&here, &table(config)).err().map(|fault| fault.to_string()).unwrap_or_default()
+        };
+        let budgets = [json!({}), json!({"daily_usd": 0, "run_usd": ""}), json!({"daily_usd": 5, "run_usd": 0.5})];
+        for fine in budgets.map(|budget| json!({"version": "0.3.22", "budget": budget})).into_iter().chain([json!({})]) {
             assert_eq!(refused(fine.clone()), "", "{fine}");
         }
-        for budget in [json!({"daily_usd": 5}), json!({"run_usd": "5"}), json!(5)] {
+        for budget in [json!({"daily_usd": "5"}), json!({"run_usd": "5"}), json!({"run_usd": true}), json!(5)] {
             assert!(refused(json!({"budget": budget})).contains("[budget]"), "{budget}");
         }
+        assert!(refused(json!({"limits": {"free_gb": "5"}})).contains("free_gb"));
+        assert!(refused(json!({"limits": {"free_gb": 1_000_000_000}})).contains("the disk has"));
         assert!(refused(json!({"version": "99.0.0"})).contains("needs pulsar 99.0.0"));
         assert!(refused(json!({"version": 1})).contains("no version"));
-        let lines = json!({"id": "demo-squad", "constellation": "squad", "lines": [{"name": "build", "mark": "", "agents": ["max"]}]});
-        assert!(plain_way(&Routine(table(lines))).is_err_and(|fault| fault.to_string().contains("[branches]")));
     }
 
     #[test]

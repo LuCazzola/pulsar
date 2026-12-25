@@ -29,6 +29,7 @@ allow = [
   "page",
   "pulsar",
   "repository",
+  "requests",
   "run",
   "session",
   "setup",

@@ -4,12 +4,14 @@ mod agents;
 mod app;
 mod guards;
 mod hook;
+mod job;
 mod login_test;
 mod on_github;
 mod page;
 mod place;
 mod setup;
 mod show;
+mod sign_in;
 mod team;
 mod terminal;
 mod update;
@@ -24,7 +26,8 @@ use base::runs::After;
 use base::set::{self, Change};
 use base::{Computer, Result, fail, install, pause, routines, sync};
 use clap::{Parser, Subcommand};
-use run::{passes, stop};
+use run::restless::{Asked, GoingOn};
+use run::{passes, preflight, restless, review, stop};
 use serde_json::json;
 
 /// Local routines for coding agents.
@@ -48,6 +51,32 @@ enum Command {
     },
     /// Run a constellation now, or one agent alone: what its timer starts
     Run { id: String },
+    /// Run a constellation pass after pass, until its time is over or nothing is left to do
+    Restless {
+        constellation: String,
+        #[arg(long)]
+        hours: Option<f64>,
+        #[arg(long, default_value = "")]
+        repo: String,
+        /// What this run is for, in words for its agents
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        goal: String,
+        /// A milestone to move first in this run; repeat for more. A preference, not a rule. Or *fast, *even or *any: what to go
+        /// for in place of the ranking
+        #[arg(long, value_name = "MILESTONE", allow_hyphen_values = true)]
+        prefer: Vec<String>,
+        /// The program itself sets these two when it goes on as an updated one
+        #[arg(long, hide = true, default_value = "")]
+        until: String,
+        #[arg(long, hide = true, default_value_t = 0)]
+        cycle: u32,
+    },
+    /// Start the reviewer on one pull request, and on nothing else
+    Review {
+        pr: u64,
+        #[arg(default_value = "")]
+        repo: String,
+    },
     /// Show the routines, their time and their last result
     List,
     /// Show the run history of a routine
@@ -149,6 +178,13 @@ enum Command {
     Compare(update::Compare),
     /// Show a person a picture, a video or a chart with a task (for an agent session)
     Show(page::Show),
+    /// Set up the control page for a repository, and sign your phone in
+    Page(page::Setup),
+    /// Write what the control page shows, now
+    Publish {
+        #[arg(default_value = "")]
+        repo: String,
+    },
     /// Link a repository
     Setup {
         #[command(subcommand)]
@@ -170,6 +206,16 @@ enum Command {
         #[command(subcommand)]
         action: place::Action,
     },
+    /// Where this project's jobs can run, and how to start one (for an agent session)
+    Places,
+    /// A long command in a closed box, at a place that the person connected
+    Job {
+        #[command(subcommand)]
+        action: job::Action,
+    },
+    /// One pass over all jobs: what their timer starts
+    #[command(hide = true)]
+    JobLook,
     #[command(flatten)]
     OnGithub(on_github::Command),
     /// Checks each tool call of a session against its role; the coding agent runs it
@@ -278,6 +324,12 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Compare(compare) => update::compare(computer, &compare)?,
         Command::Show(asked) => page::show(computer, &asked)?,
         Command::Setup { step: Setup::Plan(asked) } => setup::plan(computer, &asked.path, asked.answers.as_deref())?,
+        Command::Page(asked) => page::page(computer, &asked)?,
+        Command::Publish { repo } => {
+            if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Verify { path } => {
             if !verify::verify(computer, &path)? {
@@ -290,6 +342,18 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Restless { constellation, hours, repo, goal, prefer, until, cycle } => {
+            let repo = routines::named_or_here(computer, &repo)?;
+            let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
+            if !restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on })? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Review { pr, repo } => {
+            if !review::review(computer, &routines::named_or_here(computer, &repo)?, pr)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::List => show::list(computer)?,
         Command::Logs { id, n } => show::logs(computer, &id, n)?,
         Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?,
@@ -297,6 +361,9 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             let repo = pause::known(computer, &repo)?;
             pause::put(computer, &repo)?;
             computer.tell(format!("{repo}: paused"));
+            if let Some(jobs) = jobs::view::going_on(computer, &repo) {
+                computer.tell(jobs);
+            }
         }
         Command::Resume { repo } => {
             let repo = pause::known(computer, &repo)?;
@@ -311,6 +378,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             }
             let after = if round { After::Round } else { After::Session };
             computer.tell(if undo { stop::undo(computer, &routine)? } else { stop::plan(computer, &routine, after)? });
+            preflight::show_on_the_page(computer, &repo);
         }
         Command::Set { setting, value, unset, json, repo } => {
             let change = Change { repo: &repo, setting: &setting, value: value.as_deref(), unset };
@@ -341,6 +409,13 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         }
         Command::Constellation { action } => constellation(computer, &action)?,
         Command::Place { action } => place::place(computer, action)?,
+        Command::Places => job::places(computer)?,
+        Command::Job { action } => {
+            if !job::job(computer, action)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::JobLook => jobs::watcher::watch(computer)?,
         Command::OnGithub(command) => on_github::run(computer, command)?,
         Command::Hook { .. } | Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => {
             unreachable!("main answers for a guard and a hook")

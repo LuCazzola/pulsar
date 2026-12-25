@@ -363,6 +363,8 @@ name = "jobs"
 version = "0.4.0-dev"
 dependencies = [
  "base",
+ "contract",
+ "github",
  "jiff",
  "regex",
  "ring",
@@ -415,14 +417,18 @@ name = "page"
 version = "0.4.0-dev"
 dependencies = [
  "base",
+ "desk",
+ "github",
  "guard",
  "jiff",
+ "jobs",
  "regex",
  "ring",
  "rustix",
  "rustls",
  "serde",
  "serde_json",
+ "session",
  "tempfile",
  "ureq",
 ]
@@ -463,14 +469,17 @@ version = "0.4.0-dev"
 dependencies = [
  "base",
  "clap",
+ "contract",
  "github",
  "guard",
+ "jiff",
  "jobs",
  "page",
  "regex",
  "repository",
- "ring",
  "run",
+ "rustix",
+ "serde",
  "serde_json",
  "session",
  "setup",
@@ -534,6 +543,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "requests"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "github",
+ "guard",
+ "jiff",
+ "regex",
+ "run",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -557,6 +581,7 @@ dependencies = [
  "github",
  "guard",
  "jiff",
+ "page",
  "regex",
  "rustix",
  "serde",
