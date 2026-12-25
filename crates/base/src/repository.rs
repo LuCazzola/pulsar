@@ -134,13 +134,11 @@ impl Clone {
         }
         let (ours, theirs) = (format!("refs/remotes/origin/{target}"), self.main());
         let contains = |new: &str, old: &str| self.git(&["merge-base", "--is-ancestor", old, new]).ok;
-        let commit = if !self.has(&ours) || !contains(&ours, &theirs) && contains(&theirs, &ours) {
-            theirs
-        } else if contains(&ours, &theirs) {
+        let there = self.has(&ours);
+        if there && contains(&ours, &theirs) {
             return Ok(());
-        } else {
-            self.merged(target, &ours, &theirs)?
-        };
+        }
+        let commit = if !there || contains(&theirs, &ours) { theirs } else { self.merged(target, &ours, &theirs)? };
         let pushed = git_far(&self.folder, &["push", "--quiet", "origin", &format!("{commit}:refs/heads/{target}")], FETCH);
         if !pushed.ok {
             return fail(format!("could not push `{target}`: {}", last_line(&pushed.err)));

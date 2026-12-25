@@ -1,5 +1,5 @@
 //! `pulsar sync`: the routines and timers here, as this person's team and the repository's settings say.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -166,6 +166,8 @@ impl Sync<'_> {
         let (computer, clone) = (self.computer, self.clone);
         let known: Vec<String> = wanted.values().filter_map(Routine::agent).map(slug).collect();
         let taken = lines::state_labels(clone.text(".skills/azimuth/azimuth.toml")?.as_deref());
+        // Each target that this pass has looked at. Constellations share them, and a look costs starts of git.
+        let mut seen = BTreeSet::new();
         for (name, source) in team::files_of(computer, &clone.repo, CONSTELLATIONS)? {
             let wrong = |what: String| Fault::new(format!("{}: {what}", source.place));
             let id = self.id(&name);
@@ -174,12 +176,15 @@ impl Sync<'_> {
             }
             let spec = Constellation::read(&source, &known, &self.methods, &taken)?;
             let target = if spec.target.is_empty() { COLLECT } else { &spec.target };
-            if collection(target) {
-                // Pulsar's own: made when it is not there, and kept in step with the default branch.
-                clone.follow_default(computer, target).map_err(|fault| wrong(fault.to_string()))?;
-            }
-            if !clone.has(&format!("refs/remotes/origin/{target}")) {
-                return Err(wrong(format!("target branch '{target}' does not exist on the remote")));
+            if !seen.contains(target) {
+                if collection(target) {
+                    // Pulsar's own: made when it is not there, and kept in step with the default branch.
+                    clone.follow_default(computer, target).map_err(|fault| wrong(fault.to_string()))?;
+                }
+                if !clone.has(&format!("refs/remotes/origin/{target}")) {
+                    return Err(wrong(format!("target branch '{target}' does not exist on the remote")));
+                }
+                seen.insert(target.to_string());
             }
             if self.owner_branches.iter().any(|branch| branch == target) {
                 return Err(wrong(format!(
