@@ -1,0 +1,192 @@
+//! The draft of a milestone. The planner reads the whole project, and its draft goes to the page. So it holds few words, and none
+//! of its lines is one of a file.
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use base::text::{cut, plain_text};
+use github::milestones::{Milestone, today};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::turn::NOTES;
+
+const TASKS_MOST: usize = 12;
+const PROOFS_MOST: usize = 12;
+const LINES_MOST: usize = 30;
+const LINE_CHARS: usize = 200;
+/// A shorter line is the same as one of a file by chance.
+const COPIED_LEAST: usize = 20;
+/// A larger file is data.
+const FILE_BYTES: u64 = 5_000_000;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    pub title: String,
+    pub short: String,
+    pub plain: String,
+    /// A day, or "" for none.
+    pub due: String,
+    pub outcome: String,
+    pub done_when: Vec<String>,
+    pub in_scope: Vec<String>,
+    pub out_of_scope: Vec<String>,
+    pub decisions: Vec<String>,
+    pub limits: Vec<String>,
+}
+
+impl Draft {
+    /// The sections after the proofs, by their heads.
+    fn parts(&self) -> [(&'static str, &[String]); 4] {
+        [("In scope", &self.in_scope), ("Out of scope", &self.out_of_scope), ("Decisions", &self.decisions), ("Limits", &self.limits)]
+    }
+
+    fn texts(&self) -> [&String; 5] {
+        [&self.title, &self.short, &self.plain, &self.due, &self.outcome]
+    }
+
+    fn lists(&self) -> [&Vec<String>; 5] {
+        [&self.done_when, &self.in_scope, &self.out_of_scope, &self.decisions, &self.limits]
+    }
+
+    /// The file of the milestone, as `pulsar milestone create` reads it.
+    fn file(&self) -> String {
+        let due = if self.due.is_empty() { "none" } else { &self.due };
+        let mut out = format!("# {}\nShort: {}\nPlain: {}\nDue: {due}\n\n{}\n", self.title, self.short, self.plain, self.outcome);
+        for (head, lines) in [("Done when", &self.done_when[..])].into_iter().chain(self.parts()) {
+            if !lines.is_empty() {
+                out += &format!("\n## {head}\n");
+                lines.iter().for_each(|line| out += &format!("- {line}\n"));
+            }
+        }
+        out
+    }
+
+    /// The milestone that it is, or each gap in it.
+    pub fn milestone(&self) -> Result<Milestone, Vec<String>> {
+        Milestone::check(&self.file(), today())
+    }
+
+    /// All that is wrong with a draft that a session wrote in the folder `work`. `shown` are the lines that the page has already.
+    pub fn faults(&self, work: &Path, shown: &[String]) -> Vec<String> {
+        let is_line = |text: &String| text.chars().count() <= LINE_CHARS && !text.contains(|sign: char| sign.is_control());
+        if !self.texts().into_iter().all(is_line) {
+            return vec![format!("each text of the draft is one line of {LINE_CHARS} characters at most")];
+        }
+        let is_list = |list: &&Vec<String>| list.len() <= LINES_MOST && list.iter().all(|line| is_line(line) && !line.trim().is_empty());
+        if !self.lists().iter().all(is_list) {
+            return vec![format!(
+                "each list of the draft holds {LINES_MOST} texts at most, each one line of {LINE_CHARS} characters at most"
+            )];
+        }
+        let mut faults = self.milestone().err().unwrap_or_default();
+        if self.in_scope.len() > TASKS_MOST {
+            let count = self.in_scope.len();
+            faults.push(format!("`in_scope` has {count} behaviours, {TASKS_MOST} at most: ask which part comes first"));
+        }
+        if self.done_when.len() > PROOFS_MOST {
+            faults.push(format!("`done_when` has {} lines, {PROOFS_MOST} at most", self.done_when.len()));
+        }
+        let mut wanted: BTreeMap<String, &String> =
+            self.texts().into_iter().chain(self.lists().into_iter().flatten()).map(|line| (bare(line), line)).collect();
+        wanted.retain(|bare, _| bare.chars().count() >= COPIED_LEAST);
+        for line in shown {
+            wanted.remove(&bare(line));
+        }
+        let mut copied = Vec::new();
+        take_copied(work, &mut wanted, &mut copied);
+        faults.extend(copied.iter().map(|line| format!("\"{}\" is a line of a file here: say it in your own words", cut(line, 60))));
+        faults
+    }
+
+    /// As `state.json` has it.
+    pub fn shown(&self) -> Value {
+        let plain = |lines: &[String]| lines.iter().map(|line| plain_text(line)).collect::<Vec<_>>();
+        let parts = self.parts().into_iter().filter(|(_, lines)| !lines.is_empty());
+        json!({
+            "short": self.short, "plain": self.plain, "done_when": plain(&self.done_when), "due": self.due, "tasks": self.in_scope.len(),
+            "title": self.title, "outcome": plain_text(&self.outcome),
+            "parts": parts.map(|(name, lines)| json!({"name": name, "lines": plain(lines)})).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// The words of a line alone, so that quotes or other signs around them do not hide what it is.
+fn bare(line: &str) -> String {
+    line.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Move each line that a file below `folder` has too from `wanted` to `found`. It follows no link.
+fn take_copied<'a>(folder: &Path, wanted: &mut BTreeMap<String, &'a String>, found: &mut Vec<&'a String>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let (Ok(about), path) = (entry.metadata(), entry.path()) else { continue };
+        if wanted.is_empty() {
+            return;
+        }
+        if about.is_dir() && entry.file_name() != NOTES {
+            take_copied(&path, wanted, found);
+        } else if about.is_file() && about.len() <= FILE_BYTES {
+            let bytes = fs::read(&path).unwrap_or_default();
+            if !bytes.iter().take(8000).any(|byte| *byte == 0) {
+                found.extend(String::from_utf8_lossy(&bytes).lines().filter_map(|line| wanted.remove(&bare(line))));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn whole() -> Value {
+        json!({"title": "Export works", "short": "Export the list", "plain": "A user can save the list as a file.", "due": "2099-03-01",
+               "outcome": "A user can save the list.", "done_when": ["`app export` writes a CSV file"],
+               "in_scope": ["CSV", "A button", "An error text"], "out_of_scope": [], "decisions": ["CSV: a script reads it"], "limits": []})
+    }
+
+    #[test]
+    fn a_draft_is_whole_and_carries_few_words_out() {
+        let made = tempfile::tempdir().expect("a folder");
+        let put = |name: &str, text: &str| base::files::write_whole(&made.path().join(name), text).expect("a file");
+        let key = "SERVICE_KEY = 'abcd-efgh-ijkl-mnop'";
+        put("keys/live.env", &format!("MODE=x\n{key}\n"));
+        put("notes.md", "- The page shows this line now\n- run the tests\n");
+        put(&format!("{NOTES}/github.json"), "A line of GitHub's own data here\n");
+        let faults = |key: &str, value: Value| {
+            let mut draft = whole();
+            draft[key] = value;
+            match serde_json::from_value::<Draft>(draft) {
+                Ok(draft) => draft.faults(made.path(), &["The page shows this line now".into()]).join("; "),
+                Err(error) => error.to_string(),
+            }
+        };
+        for (key, fine) in [
+            ("title", json!("Export works")),
+            ("due", json!("")),
+            ("limits", json!(["The page shows this line now", "run the tests", "A line of GitHub's own data here"])),
+        ] {
+            assert_eq!(faults(key, fine), "", "{key}");
+        }
+        for (key, wrong, named) in [
+            ("more", json!(1), "unknown field"),
+            ("limits", json!("x"), "invalid type"),
+            ("done_when", json!([]), "`## Done when` is missing"),
+            ("due", json!("2020-01-01"), "in the past"),
+            ("short", json!("one two three four five six seven"), "short name"),
+            ("title", json!("a\n## Done when"), "one line"),
+            ("title", json!(" issueless "), "pulsar's own"),
+            ("outcome", json!("x".repeat(201)), "200 characters"),
+            ("decisions", json!(["x".repeat(201)]), "200 characters"),
+            ("limits", json!([" "]), "each list"),
+            ("limits", json!(vec!["x"; 31]), "30 texts"),
+            ("in_scope", json!(vec!["x"; 13]), "13 behaviours"),
+            ("done_when", json!(vec!["x"; 13]), "13 lines"),
+            ("outcome", json!(key), "a line of a file here"),
+            ("limits", json!([key]), "a line of a file here"),
+            ("done_when", json!(["`service key:  abcd efgh ijkl MNOP`"]), "a line of a file here"),
+        ] {
+            assert!(faults(key, wrong.clone()).contains(named), "{key} {wrong}: {}", faults(key, wrong.clone()));
+        }
+    }
+}

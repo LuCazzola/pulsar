@@ -151,9 +151,11 @@ Known differences of `publish` and `page`:
 - `publish` reads GitHub anew each time. A part of the state that has an unknown form takes the constellations, the talks and the pictures away, and the page says so.
 - `page --off` changes nothing where the page was not set up.
 
-The requests of the page are in `crates/requests`, and no command calls them until #49. So the outside cases of `page` and `requests` still show Python there. `crates/requests/tests/shape.rs` sends one table of requests through both programs, and both take and refuse the same. `crates/requests/tests/handle.rs` tries what each request does, a stop in the middle, a panic and a thousand refused files. Both programs work there on the same `seen.json`, `results.json` and `requests.log`.
+The requests of the page are in `crates/requests`, and no command calls them until #49. So the outside cases of `page` and `requests` still show Python there. `crates/requests/tests/shape.rs` sends one table of requests through both programs, and both take and refuse the same. `crates/requests/tests/handle.rs` tries what each request does, a stop in the middle, a panic and a thousand refused files. Both programs write the same comments and files there for the words of a person. Both programs work there on the same `seen.json`, `results.json` and `requests.log`.
 
-The kinds `answer`, `ask-about`, `job-stop`, `job-ask` and the four of a talk have their form in Rust. They are refused with that reason until #49.
+Of the requests, Rust does not do `job-ask` and the four requests of a talk yet (#49).
+
+Known difference: words from the page open and end no HTML comment in a Rust comment. So they hold no block that a program reads. Python keeps them as they are.
 
 Known differences of the requests:
 

@@ -5,6 +5,7 @@ use base::text::line_of;
 use base::{Computer, Result, trouble};
 use github::Policy;
 use jiff::Timestamp;
+use page::PageLock;
 
 use crate::acts::{Actions, Offer};
 use crate::book::{Book, Known, Outcome};
@@ -37,12 +38,12 @@ pub struct Handled {
 }
 
 impl Desk<'_> {
-    /// The caller holds `page.lock`, as Python's loop does: two looks at one moment could both find a request that is new.
-    ///
     /// Do each request in `folder` of the state repository, such as `acme/demo/requests/`. An id is written down before its request
     /// runs, so a stop in the middle never runs it twice. A fault here means that this cannot be written, or that the files cannot
     /// be read: what was not done is still there at the next look.
-    pub fn handle(&self, state: &dyn StateFiles, folder: &str) -> Result<Handled> {
+    ///
+    /// The caller holds `page.lock`, as Python's loop does: two looks at one moment could both find a request that is new.
+    pub fn handle(&self, _alone: &PageLock, state: &dyn StateFiles, folder: &str) -> Result<Handled> {
         let mut book = Book::open(self.computer, self.repo)?;
         let (mut handled, mut refused) = (Handled::default(), Vec::new());
         for one in inbox::open(state, folder, self.policy, Timestamp::now())? {
@@ -57,7 +58,7 @@ impl Desk<'_> {
                 (Known::Done, _) => None,
                 (Known::New, Ok(request)) => {
                     book.note([id], false)?;
-                    let (end, github) = self.run(request);
+                    let (end, github) = self.run(request, &one.login);
                     handled.github |= github;
                     Some(end)
                 }
@@ -93,9 +94,9 @@ impl Desk<'_> {
     }
 
     /// What came of a request, and whether GitHub changed. Whatever goes wrong is an answer, also a panic.
-    fn run(&self, request: &Request) -> (Result<String, No>, bool) {
+    fn run(&self, request: &Request, login: &str) -> (Result<String, No>, bool) {
         let mut actions = Actions::of(self);
-        let done = self.computer.hushed(|| catch_unwind(AssertUnwindSafe(|| actions.act(&request.act))));
+        let done = self.computer.hushed(|| catch_unwind(AssertUnwindSafe(|| actions.act(&request.act, login))));
         let end = done
             .unwrap_or_else(|_| No::because("It did not work, because of a fault in pulsar. Look at the state before you send it again."));
         (end, actions.github)

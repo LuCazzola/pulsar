@@ -12,7 +12,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
-method, target = args[args.index("-X") + 1], next(a for a in args[1:] if "/" in a or a == "user").replace("{owner}/{repo}", "acme/demo")
+method, target = args[args.index("-X") + 1], next(a for a in args[1:] if "/" in a or a in ("user", "graphql")).replace("{owner}/{repo}", "acme/demo")
 body = json.loads(sys.stdin.read()) if "--input" in args else None
 path, _, query = target.partition("?")
 asked = dict(part.partition("=")[::2] for part in query.split("&"))
