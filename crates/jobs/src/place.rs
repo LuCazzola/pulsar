@@ -127,12 +127,31 @@ pub struct Limits {
     result_gb: f64,
 }
 
+impl Limits {
+    /// Those that the person set, in words.
+    pub fn named(&self) -> Vec<String> {
+        let all = [
+            ("jobs", self.jobs),
+            ("hours", self.hours),
+            ("gpus", self.gpus),
+            ("cpus", self.cpus),
+            ("memory gb", self.memory_gb),
+            ("gpu hours week", self.gpu_hours_week),
+            ("disk gb", self.disk_gb),
+            ("result gb", self.result_gb),
+        ];
+        all.iter().filter(|(_, value)| *value > 0.0).map(|(name, value)| format!("{name} {value}")).collect()
+    }
+}
+
 /// A place whose file has no fault. Only [`Place::read`] and [`add`] give one.
 #[derive(Debug, Clone)]
 pub struct Place {
     name: Nickname,
     kind: Kind,
     projects: Vec<String>,
+    about: String,
+    public_log: bool,
     private: Private,
     engine: Engine,
     network: bool,
@@ -203,6 +222,8 @@ impl Place {
             name: name.clone(),
             kind,
             projects: tables::get(found, "projects"),
+            about: tables::text(found, "about").into(),
+            public_log: tables::get(found, "public_log"),
             private,
             engine,
             network: tables::get(of_box, "network"),
@@ -225,6 +246,16 @@ impl Place {
     /// The repositories whose agents may use it, as `owner/name`.
     pub fn projects(&self) -> &[String] {
         &self.projects
+    }
+
+    /// The person's line for the agents, as it is written. It can hold a private word.
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    /// Whether the end of a log may stand on the issue of a public repository.
+    pub fn public_log(&self) -> bool {
+        self.public_log
     }
 
     pub fn private(&self) -> &Private {
