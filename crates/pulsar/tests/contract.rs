@@ -46,6 +46,7 @@ const CASES: &[&str] = &[
     "two_programs::each_program_reads_what_the_other_wrote",
     "two_programs::sync_refuses_settings_that_somebody_else_merged",
     "two_programs::the_rust_program_knows_no_old_name_of_a_constellation",
+    "verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown",
 ];
 
 #[test]

@@ -33,3 +33,5 @@ mod role_guard;
 mod team_save;
 #[path = "../attacks/trust.rs"]
 mod trust;
+#[path = "../found/verify.rs"]
+mod verify;

@@ -84,6 +84,12 @@ fn without_marks(text: &str) -> String {
     out
 }
 
+/// A word for the shell, which takes it as it is.
+pub fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !word.is_empty() && word.chars().all(plain) { word.into() } else { format!("'{}'", word.replace('\'', "'\"'\"'")) }
+}
+
 /// JSON on one line, with a space after each `,` and `:`.
 pub fn json(value: &impl Serialize) -> String {
     let mut out = Vec::new();
@@ -111,6 +117,7 @@ impl Formatter for Spaced {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::programs::{command, end_of};
 
     #[test]
     fn texts_are_cut_and_cleaned_as_before() {
@@ -120,5 +127,13 @@ mod tests {
         assert_eq!(line_of("\n- **Bold** `code` a_b [name](https://x.y) more", 200), "Bold code a_b name more");
         assert_eq!(line_of("one two, three", 10), "one two...");
         assert_eq!(json(&serde_json::json!({"a": [1, "é"], "b": null})), r#"{"a": [1, "é"], "b": null}"#);
+    }
+
+    #[test]
+    fn a_word_for_the_shell_is_one_word() {
+        for word in ["", "a b", "it's", "$(x)", "/a/b-c.d", "a\nb", "é"] {
+            let said = end_of(command("sh", &["-c", &format!("printf '%s|' {}", quoted(word))], None), None);
+            assert_eq!(String::from_utf8_lossy(&said.out), format!("{word}|"));
+        }
     }
 }

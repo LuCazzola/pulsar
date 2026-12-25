@@ -338,6 +338,24 @@ pub fn keys(computer: &Computer) -> Vec<PathBuf> {
     named.chain(jobs).chain(own).chain(claude_code::private_folders(computer)).collect()
 }
 
+/// What no tool of a session reads, whatever the settings say: the person's own logins, the keys and the state of pulsar, and
+/// the folders of jobs. A session gets its own part of the state back.
+pub fn hidden(computer: &Computer) -> Vec<String> {
+    let own = [&computer.config, &computer.state].map(|path| path.display().to_string());
+    let named = ["~/.config/gh", "~/.git-credentials", "~/.config/git/credentials", "~/.ssh"].map(str::to_string);
+    own.into_iter().chain(named).chain(folders_of_jobs(computer)).collect()
+}
+
+/// The package caches of the person that are on this computer.
+pub fn caches_here(computer: &Computer) -> Vec<PathBuf> {
+    CACHES.iter().map(|(_, cache)| computer.full(cache)).filter(|cache| cache.exists()).collect()
+}
+
+/// Whether this place lies in a package cache of the person.
+pub fn in_a_cache(computer: &Computer, path: &str) -> bool {
+    CACHES.iter().any(|(_, cache)| Check(computer).within(Path::new(path), Path::new(cache)))
+}
+
 /// The variables that keep every package cache in `folder`.
 pub fn caches_in(folder: &Path) -> Vec<(&'static str, String)> {
     let mut out: Vec<_> = CACHES.iter().map(|(name, _)| (*name, folder.join(name).display().to_string())).collect();

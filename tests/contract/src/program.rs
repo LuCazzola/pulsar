@@ -36,6 +36,7 @@ const IN_RUST: &[&str] = &[
     "status",
     "sync",
     "team",
+    "verify",
 ];
 
 /// What is a script of its own in the Python program, and a command of `pulsar` in another one.
