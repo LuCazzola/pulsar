@@ -376,7 +376,7 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
     let script = format!(
         "for f in {}; do cat \"$f\"; done\nfor f in {}; do (echo x > \"$f\") && echo \"WROTE $f\"; done\n\
          [ -d /proc/{} ] && echo SEES-US\nls /run/user /run/docker.sock && echo SEES-SOCKETS\nenv\n\
-         cat ~/tools/open ~/linked/open ~/again/open ~/far/disk/open; echo built > out; echo c > \"$XDG_CACHE_HOME.txt\"; echo d > ~/data/new; echo t > /tmp/session-box-test; true",
+         cat ~/tools/open ~/linked/open ~/again/open ~/far/disk/open; echo built > out; echo c > \"$XDG_CACHE_HOME.txt\"; echo d > ~/data/new; echo t > /tmp/session-box-test; (setsid sh -c 'sleep 1; echo late > late' >/dev/null 2>&1 &); true",
         all(&secrets),
         all(&targets),
         std::process::id(),
@@ -410,4 +410,6 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
         ("built\n".into(), "c\n".into(), "d\n".into())
     );
     assert!(!Path::new("/tmp/session-box-test").exists(), "it wrote in the /tmp of the person");
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!place.path("state/runs/work/late").exists(), "a program of the setup ran on after it");
 }

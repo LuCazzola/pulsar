@@ -54,6 +54,8 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 - **With `network = true`** a job can send away its code and your data. It can also reach other computers in the network of the place. With `bwrap` it reaches the servers on that computer itself.
 - **Names in another form.** Pulsar finds a name as it is written. It does not find one that a job wrote in base64, cut in pieces, or put in a compressed file. A job inside a box can read the path of its own folder, and so the user's name. Words of one letter and usual words, such as `gpu` or `users`, stay: `pulsar place test` lists them.
 - **The end of a log goes to the issue** of a private repository, and with `public_log = true` also of a public one. There everybody reads it.
+- **A variable with a key under an unusual name** reaches a session and a setup. Pulsar takes keys out by the names of variables and by the form of git's settings. It does not find a password inside the address of a proxy.
+- **`deny_read = ["/"]`** does not hide the system from the setup command, which needs its programs.
 - **Data that a job reads** can stand in its log and its results, and so reach the agent that started it. An answer on the page can repeat a part of the log.
 - **A job can waste** the GPU hours that your limits allow, and can return wrong results.
 - **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped.

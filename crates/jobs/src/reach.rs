@@ -43,6 +43,10 @@ const FIXED: &[&str] = &[
 /// What a login shell may say before the program does, in bytes.
 const NOISE: usize = 200_000;
 const PIECE: usize = 64 * 1024;
+/// What a place may say beside its answer, in bytes. It goes to a file on this disk, and a question can take hours.
+const SAID: u64 = 1_000_000;
+/// How often the size of that file is looked at, while no piece of the answer comes.
+const GLANCE: Duration = Duration::from_millis(100);
 /// How long a program that said all may take to end.
 const LAST: Duration = Duration::from_secs(2);
 /// What the program of a place ends with when it does not do what it was asked.
@@ -177,10 +181,13 @@ impl<'a> Way<'a> {
         let mut command = self.command(program.len());
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(said.try_clone()?).process_group(0);
         let child = command.spawn().map_err(|error| Fault::new(format!("`{}` did not start: {error}", command.get_program().display())))?;
-        let mut run = Run { child, end: Instant::now() + Duration::from_secs(question.seconds) };
+        let mut run = Run { child, said: said.try_clone()?, end: Instant::now() + Duration::from_secs(question.seconds) };
         run.feed(program, question.data);
         let heard = run.hear(&mark, question.most, out);
         let code = run.end(matches!(heard, Ok(Heard::Whole)));
+        if said.metadata()?.len() > SAID {
+            return away("it says too much beside its answer", false, "");
+        }
 
         said.rewind()?;
         let mut words = Vec::new();
@@ -272,6 +279,8 @@ enum Heard {
 /// A program that answers, in a group of its own.
 struct Run {
     child: Child,
+    /// The file that gets what it says beside its answer.
+    said: File,
     end: Instant,
 }
 
@@ -307,8 +316,13 @@ impl Run {
         let sign = format!("\n{mark}\n").into_bytes();
         let (pieces, mut head, mut size) = (self.pieces(), Some(Vec::new()), 0);
         loop {
-            let piece = match pieces.recv_timeout(self.end.saturating_duration_since(Instant::now())) {
+            if self.floods() {
+                return Ok(Heard::Noise);
+            }
+            let left = self.end.saturating_duration_since(Instant::now());
+            let piece = match pieces.recv_timeout(left.min(GLANCE)) {
                 Ok(piece) => piece,
+                Err(RecvTimeoutError::Timeout) if left > GLANCE => continue,
                 Err(RecvTimeoutError::Timeout) => return Ok(Heard::Late),
                 Err(RecvTimeoutError::Disconnected) => return Ok(if head.is_none() { Heard::Whole } else { Heard::Nothing }),
             };
@@ -337,6 +351,10 @@ impl Run {
         }
     }
 
+    fn floods(&self) -> bool {
+        self.said.metadata().is_ok_and(|about| about.len() > SAID)
+    }
+
     /// Its exit code. One that `answered` has its whole time to end, and each other one is stopped soon. None when it was
     /// stopped here.
     fn end(mut self, answered: bool) -> Option<i32> {
@@ -344,7 +362,7 @@ impl Run {
         loop {
             match self.child.try_wait() {
                 Ok(Some(status)) => return status.code().or_else(|| status.signal().map(|signal| -signal)),
-                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+                Ok(None) if Instant::now() < end && !self.floods() => std::thread::sleep(Duration::from_millis(5)),
                 _ => break,
             }
         }

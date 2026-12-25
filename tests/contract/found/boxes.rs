@@ -97,3 +97,20 @@ fn a_folder_above_the_home_folder_is_hidden_from_the_setup() {
     assert_eq!(read("built.txt"), "built\n", "the box is of no use: {ran:?}");
     assert_eq!(read("seen.txt"), if python() { "of a neighbour" } else { "" });
 }
+
+/// What a place says beside its answer goes to a file on this disk, and a question can take hours. The Python program has
+/// no limit for it either, so it is not asked: the case would fill the disk.
+#[test]
+fn a_place_that_floods_the_disk_beside_its_answer_is_told_to_the_person() {
+    if python() {
+        return;
+    }
+    let world = world!();
+    // `-G` and `-O` ask the person's own `ssh` alone. Every other call reaches the place.
+    world.program("ssh", "case \" $* \" in *\" -G \"*|*\" -O \"*) exit 0 ;; esac\nexec yes >&2");
+    world.sync();
+    let add =
+        ["place", "add", "far", "--project", "acme/demo", "--ssh", "zofia@big", "--folder", "~/jobs", "--hours", "0.2", "--box", "bwrap"];
+    let ran = world.at_terminal(&add, "");
+    assert!(ran.code != Some(0) && ran.out.contains("says too much beside its answer"), "{ran:?}");
+}

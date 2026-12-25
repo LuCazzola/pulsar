@@ -256,7 +256,7 @@ Known difference: Python takes a name of a constellation from before 0.3.19, suc
 | The two roles of research | `desk::a_question_is_answered_after_its_plan_and_one_challenge`, `desk::a_role_that_writes_no_code_pushes_nothing` |
 | The runner | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, and each case in `attacks/desk.rs` and `attacks/locks.rs` |
 | A fresh clone for each run | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` |
-| The Bash sandbox | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted` shows that `verify` hands over the settings of a run. The sandbox itself is the coding agent's, and no case starts the real one |
+| The Bash sandbox | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted` shows that `verify` hands over the settings of a run. The sandbox itself is the coding agent's, and no case can start the real one: a session of it needs the person's login and spends their plan, and the suite reaches no service |
 | The setup sandbox | `runs::the_setup_command_runs_in_a_box`, only where this computer makes a box |
 | No settings from the repository | `stops::a_hostile_repository_starts_nothing`, `stops::a_link_in_place_of_the_settings_starts_nothing` |
 | Your own team | `stops::a_merge_changes_no_team_on_this_computer` |
@@ -279,4 +279,4 @@ Known difference: Python takes a name of a constellation from before 0.3.19, suc
 | What comes back | `jobs::an_archive_of_an_enemy_writes_nothing_outside`, `jobs::a_hostile_job_gets_nothing_in_a_box_of_bwrap` |
 | Names | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place`, `jobs::the_issue_of_a_job_gets_its_end_and_no_private_word` |
 | Your own words | `page::only_the_persons_own_words_stop_a_job` |
-| Time | `jobs::a_place_ends_a_job_at_its_time`. The end by the runner, 5 minutes later, has no case: it would wait for them |
+| Time | `jobs::a_place_ends_a_job_at_its_time`. The end by the runner, 5 minutes later, has no outside case: it would wait for them. A test in `crates/jobs/tests/late.rs` moves the start that is noted of a job, and covers it |
