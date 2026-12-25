@@ -17,7 +17,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
 | `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
-| `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state` |
+| `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world`, `page::a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due`, `page::a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
 | `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept`, `setup::a_second_computer_gets_a_key_and_no_second_app` |
@@ -46,7 +46,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `show` | `page::a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not` |
 | `reply` | `page::the_report_has_each_task_and_a_question_about_one_gets_its_reply` |
 | `stop` | `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
-| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`, `page::an_agent_session_does_not_take_the_page_off`. None for `--site` and for the comparison with the live page: both speak with a public site, and `tests/test_steady.py` covers them until step 4 |
+| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`, `page::an_agent_session_does_not_take_the_page_off`, `page::a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else`, `page::a_new_state_repository_with_another_name_is_refused`. None for the comparison with the live page: it speaks with a public site, and `tests/test_steady.py` covers it until step 4 |
 | `page-look` | `page::each_request_of_the_owner_is_done`, `page::a_run_is_stopped_from_the_page_and_the_stop_is_taken_back`, `page::two_computers_write_and_answer_only_their_own`, `requests::a_request_with_a_fault_in_its_form_or_from_somebody_else_is_refused`, `requests::a_value_outside_its_limits_is_refused`, `requests::a_request_runs_once`, `requests::a_request_waits_until_github_names_its_sender`, `requests::a_state_that_somebody_forged_goes_and_the_person_hears_of_it` |
 | `talk-guard` | `page::a_talk_goes_from_the_wish_to_the_milestone`, `page::only_the_persons_own_words_stop_a_job` |
 | `unblock` | `desk::an_issue_is_released_on_a_trusted_word_only` |
@@ -88,16 +88,15 @@ What its commands leave out, until the crate that they need is there:
 - `ask` hands on what `show` made without another check of it. The runner checks it.
 - `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
-- `stop` does not write the state of the control page anew. The page shows the plan when Python's loop writes its state the next time.
 
 What the Rust `run` does not do yet:
 
 - It gives no new signs of a lock (#37). So a cut session of Python that held a lock starts new, and its lock is freed.
 - A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37). It looks there before each session.
-- It does not write the state of the control page anew, and it does not take the files of `show` (#47). Its planner does not hear on which issue a person asked something.
+- Its planner does not hear on which issue a person asked something.
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
-Some cases need a run that pushes, takes locks or writes the page's state: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `job`, `place`, `notebook`, `challenge`, `runs --log` and `show`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk or the page moves them to `cases/`.
+Some cases need a run that pushes or takes locks: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `job`, `place`, `notebook`, `challenge` and `runs --log`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk moves them to `cases/`.
 
 Known difference: the Rust run also records a pause that ends it in the middle, the deadline of a restless run, and a stop between two passes. Python only prints these. The tests in `crates/run/src/passes.rs` and `restless.rs` show each record. A fault in one pass ends no restless run of the Rust program: it waits and tries again. Python ends there.
 
@@ -140,10 +139,13 @@ What they do in another way than Python, on purpose:
 
 `crates/github/tests/newapp.rs` asks the page as others on this computer could. No case makes a real app, and none types in a terminal the address that GitHub gave.
 
-Of the control page the Rust program has the command `show`. `crates/page` also has these parts, with no command yet:
+Of the control page the Rust program has the commands `show`, `publish`, `reply` and `page`, and its `run` takes what a session showed. The page's loop, `page-look`, stays Python's (#49), and both programs work on the same files. `crates/page/tests/python.rs` compares what both keep of one session, the QR code and the files of a page of one's own. The tests of the crate try the check of a phone's token on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
 
-- The runner's side of `show`, which takes the files after a session. Python's `run` does it until the Rust one takes them. `crates/page/tests/python.rs` compares what both keep of one session.
-- The check of a phone's token, the seal and the QR code. The command `page` stays Python's, with its questions at the terminal. The tests of the crate try the check on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
+Known differences of `publish` and `page`:
+
+- `publish` writes the state of the repository that it is called for. Python's writes all of this computer, and also does the requests that wait. The Rust one leaves both to the loop, and leaves the loop's note of the last whole write as it was.
+- `publish` reads GitHub anew each time. A part of the state that has an unknown form takes the constellations, the talks and the pictures away, and the page says so.
+- `page --off` changes nothing where the page was not set up.
 
 The requests of the page are in `crates/requests`, and no command calls them until #49. So the outside cases of `page` and `requests` still show Python there. `crates/requests/tests/shape.rs` sends one table of requests through both programs, and both take and refuse the same. `crates/requests/tests/handle.rs` tries what each request does, a stop in the middle, a panic and a thousand refused files. Both programs work there on the same `seen.json`, `results.json` and `requests.log`.
 

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use contract::github::{bot, owner};
 use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
-use contract::{World, world};
+use contract::{World, program, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -118,6 +118,8 @@ fn the_state_has_the_keys_of_the_contract() {
     let ran = page.pulsar(&["run", "demo-nightly"]);
     assert_eq!((ran.code, passed(world, "builder")), (Some(0), vec![true]), "{ran:?} {:#?}", world.sessions().last());
     page.does("milestone-due", json!({"number": 3, "due": "2099-03-01"}));
+    let done = page.publish();
+    assert_eq!(done.code, Some(0), "{done:?}");
     let state = state_with(
         &page,
         &[
@@ -178,6 +180,74 @@ fn the_state_has_the_keys_of_the_contract() {
     }
 }
 
+/// A state without its times and the version of its program. JSON has one kind of number, so 4 and 4.0 are the same.
+fn timeless(value: Value) -> Value {
+    match value {
+        Value::Object(keys) => {
+            let kept = keys.into_iter().filter(|(key, _)| !["written", "seen", "runner"].contains(&key.as_str()));
+            Value::Object(kept.map(|(key, value)| (key, timeless(value))).collect())
+        }
+        Value::Array(all) => all.into_iter().map(timeless).collect(),
+        Value::Number(number) => json!(number.as_f64()),
+        other => other,
+    }
+}
+
+/// With `PULSAR_BIN=bin/pulsar` both are Python.
+#[test]
+fn both_programs_write_the_same_state_for_one_world() {
+    let mut world = world!();
+    world.with_work();
+    job(&world, "j0123abcd", "demo");
+    let page = world.with_page();
+    let world = page.world;
+    let shows =
+        format!("echo {PNG} | base64 -d > a.png && pulsar show a.png --task 5 --title 'The new list' --text 'The list is short now.'");
+    world.plays("builder", json!([{"calls": [bash(&shows)], "report": "- Built **it**.\nMore."}]));
+    world.plays("runner", json!([{"error": true, "text": "It broke."}]));
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!((ran.code, passed(world, "builder")), (Some(0), vec![true]), "{ran:?}");
+    page.pulsar(&["run", "demo-spare"]);
+    // A question in the person's report, one of an agent without a form, a talk, and a trouble.
+    let asked = "Question: Why?\n\n<!-- pulsar-about {\"text\": \"Why?\"} -->";
+    world.github.answer("GET /repos/acme/demo/issues/30/comments", 200, comments(&[(owner(), asked)]));
+    world.write("state/page/demo/questions.json", &json!({"30": {"at": contract::page::now(), "open": true}}).to_string());
+    world.write(
+        "state/page/demo/talks/t1.json",
+        &json!({"id": "t1", "about": "new", "wish": "Export", "status": "done", "count": 1, "ask": null, "why": "", "made": 1.5,
+        "touched": contract::page::now(), "draft": {"short": "Export", "plain": "A user can save the list.", "title": "Export the list",
+        "outcome": "The list is a *file*.", "due": "", "done_when": ["`app export` works"], "in_scope": ["CSV"], "out_of_scope": [], "limits": [], "decisions": ["One file"]}})
+        .to_string(),
+    );
+    world.write(
+        "state/page/demo/results.json",
+        &json!([{"id": "a", "ok": true, "text": "Done.", "when": hours(-1.0), "by": "acme", "do": "pause", "sum": ""}]).to_string(),
+    );
+    world.write(
+        "state/page/demo/trouble.json",
+        &json!({"start-demo-ada": {"text": "Ada did not start.", "since": hours(-1.0)}}).to_string(),
+    );
+    let theirs = world.command(&program::python()).args(["publish", "demo"]).output().expect("Python starts");
+    assert!(theirs.status.success(), "{theirs:?}");
+    let python = state_with(
+        &page,
+        &["state.asks", "state.report[].items[].say", "state.talks", "state.results", "state.troubles", "state.jobs", "state.places"],
+    );
+    let files = page.files();
+    std::fs::remove_file(world.path("state/page/demo/available.json")).expect("what Python measured"); // so that it is measured again
+    let ours = page.publish();
+    assert_eq!(ours.code, Some(0), "{ours:?}");
+    let state = page.state();
+    for (key, value) in timeless(python).as_object().expect("an object") {
+        assert_eq!(timeless(state[key].clone()), *value, "`{key}` is not the same");
+    }
+    assert_eq!(state.as_object().map(serde_json::Map::len), Some(contract().as_object().expect("the keys").len()));
+    assert_eq!(page.files(), files);
+    // The loop of Python goes on from what was written, and finds nothing strange in it.
+    page.look();
+    assert_eq!(page.troubles(), ["Ada did not start."]);
+}
+
 #[test]
 fn the_state_goes_to_a_private_repository_of_its_own_only() {
     let mut world = world!();
@@ -228,6 +298,67 @@ fn two_computers_write_and_answer_only_their_own() {
     assert!(matches!(one.result(&pause), Some((true, _))));
     assert!(one.home("paused/demo").exists() && !two.home("paused/demo").exists());
     assert_eq!((one.state()["paused"].clone(), two.state()["paused"].clone()), (json!(true), json!(false)));
+}
+
+/// Both programs keep one memory, `look.json`. What one of them wrote for one project must not tell the other that all is written.
+#[test]
+fn a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due() {
+    let mut world = world!();
+    let page = world.with_page();
+    let other = page.place.replace("/demo", "/other");
+    for name in ["spare", "builder"] {
+        let mut routine = contract::json_file(&page.home(&format!("routines/demo-{name}.json")));
+        (routine["id"], routine["repo"]) = (json!(format!("other-{name}")), json!("other"));
+        routine["url"] = json!("https://github.com/acme/other.git");
+        page.world.write(&format!("state/routines/other-{name}.json"), &routine.to_string());
+    }
+    page.world.write("config/page.json", &json!({"state_repo": STATE_REPOSITORY, "repos": ["demo", "other"]}).to_string());
+    page.look();
+    let state = || page.git(&["rev-parse", &format!("main:{other}/state.json")], "");
+    let memory = page.home("page/acme-pulsar-state/look.json");
+    // The last whole write is old, or pictures of the other project wait for the next look.
+    for (key, value) in [("written", json!(contract::page::now() - 500)), ("more", json!(true))] {
+        let before = state();
+        let mut known = contract::json_file(&memory);
+        known[key] = value;
+        std::fs::write(&memory, known.to_string()).expect("the memory of the last look");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // the state has its time in seconds
+        let ran = page.publish();
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        page.look();
+        assert_ne!(state(), before, "`{key}` of the other project was lost");
+    }
+}
+
+/// The page shows the end of a run, and a page that cannot be written fails none.
+#[test]
+fn a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run() {
+    let mut world = world!();
+    let page = world.with_page();
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let state = page.state();
+    assert_eq!(entry(&state["constellations"], "id", "nightly")["running"], Value::Null);
+    assert_eq!((state["runs"].as_array().map(Vec::len), &state["runs"][0]["outcome"]), (Some(1), &json!("ok")));
+    let commit = page.git(&["rev-parse", "main"], "");
+    page.world.github.hosted(|page| page.about = Some(json!({"id": 20, "full_name": STATE_REPOSITORY, "private": false})));
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!((ran.code, page.world.runs("demo-nightly").len()), (Some(0), 2), "{ran:?}");
+    assert_eq!(page.git(&["rev-parse", "main"], ""), commit);
+}
+
+#[test]
+fn a_new_state_repository_with_another_name_is_refused() {
+    let mut world = world!();
+    let page = world.with_page();
+    let set_up = || std::fs::read_to_string(page.world.path("config/page.json")).expect("the setup");
+    let before = set_up();
+    let ran = page.pulsar(&["page", "--create", "acme/something-else"]);
+    assert_eq!(ran.code, Some(1), "{ran:?}");
+    assert!(ran.err.contains("the state repository is acme/pulsar-state, not acme/something-else"), "{ran:?}");
+    assert_eq!(set_up(), before);
+    let ran = page.pulsar(&["page", "--create", STATE_REPOSITORY]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
 }
 
 #[test]
@@ -756,6 +887,30 @@ fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
     assert_eq!(media, [format!("{}/media/{sum}.png", page.place)]);
 }
 
+/// It works in the folder of the run that was cut, and not in that of its own run.
+#[test]
+fn what_a_session_shows_after_it_was_cut_goes_to_the_page() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let shows =
+        format!("echo {PNG} | base64 -d > a.png && pulsar show a.png --task 5 --title 'The new list' --text 'The list is short now.'");
+    let claims = bash("gh api repos/{owner}/{repo}/issues/5/labels -f labels[]=in-progress");
+    world.plays("builder", json!([{"error": true, "calls": [claims]}, {"calls": [bash(&shows)], "report": "Built it."}]));
+    for _ in 0..2 {
+        page.pulsar(&["run", "demo-builder"]);
+    }
+    assert_eq!((passed(world, "builder"), world.sessions()[1]["resumed"].clone()), (vec![true], json!(true)), "{:#?}", world.sessions());
+    let record = world.runs("demo-builder").pop().expect("a record");
+    assert_eq!((&record["resumed"], &record["tasks"]), (&json!(true), &json!([5])), "{record}");
+    let done = page.publish();
+    assert_eq!(done.code, Some(0), "{done:?}");
+    let state = state_with(&page, &["state.report[].items"]);
+    let mut items = state["report"].as_array().expect("a list").iter().flat_map(|part| part["items"].as_array().expect("a list"));
+    assert!(items.any(|item| item["id"] == "issue-5" && item["media"]["kind"] == "image"), "{}", state["report"]);
+}
+
 // --- pulsar page, pulsar milestone ----------------------------------------------
 
 #[test]
@@ -817,6 +972,52 @@ fn a_phone_is_signed_in_with_a_token_for_the_page_alone() {
     );
     let state = world.git(&["-C", &world.path("state.git").display().to_string(), "ls-tree", "-r", "--name-only", "main"], "");
     assert!(state.lines().any(|file| file.ends_with("/demo/state.json")), "{state}");
+}
+
+/// Another site at the same address could read the page's token.
+#[test]
+fn a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else() {
+    let mut world = world!();
+    // Nobody looks at the real address of the page.
+    world.set("https_proxy", "http://127.0.0.1:1");
+    world.set("no_proxy", "127.0.0.1,localhost");
+    let bare = world.path("site.git").display().to_string();
+    let page = world.with_page();
+    let world = page.world;
+    world.git(&["init", "-q", "--bare", "-b", "main", &bare], "");
+    let known = std::fs::read_to_string(world.path("home/.gitconfig")).expect("git's configuration");
+    let full = "acme-page/acme-page.github.io";
+    world.write("home/.gitconfig", &format!("{known}[url \"{bare}\"]\n\tinsteadOf = https://github.com/{full}.git\n"));
+    let organization = |name: &str, repositories: Value| {
+        world.github.answer(&format!("GET /users/{name}"), 200, json!({"login": name, "type": "Organization"}));
+        world.github.answer(&format!("GET /user/memberships/orgs/{name}"), 200, json!({"role": "admin", "state": "active"}));
+        world.github.answer(&format!("GET /orgs/{name}/repos"), 200, repositories);
+    };
+    world.github.answer("GET /users/acme", 200, owner());
+    organization("acme-docs", json!([{"name": "docs", "full_name": "acme-docs/docs", "has_pages": true}]));
+    organization(
+        "acme-page",
+        json!([{"name": "acme-page.github.io", "full_name": full, "has_pages": true}, {"name": "x", "full_name": "acme-page/x", "has_pages": false}]),
+    );
+    world.github.answer(&format!("GET /repos/{full}"), 200, json!({"full_name": full, "private": false}));
+    world.github.answer(&format!("GET /repos/{full}/pages"), 200, json!({}));
+
+    let set_up = || noted(&world.path("config/page.json"));
+    for (name, why) in
+        [("acme", "a person's account"), ("acme-docs", "another site already (acme-docs/docs)"), ("acme-none", "no organization")]
+    {
+        let ran = page.pulsar(&["page", "--site", name]);
+        assert_ne!(ran.code, Some(0), "{ran:?}");
+        assert!(format!("{}{}", ran.out, ran.err).contains(why), "{ran:?}");
+        assert_eq!(set_up()["site"], Value::Null);
+    }
+    assert!(!world.github.requests().iter().any(|call| call.method == "POST" && call.path.contains("/orgs/")));
+
+    let ran = page.pulsar(&["page", "--site", "acme-page"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!((&set_up()["site"], &set_up()["address"]), (&json!("acme-page"), &json!("https://acme-page.github.io/")));
+    let shown = world.git(&["-C", &bare, "show", "main:index.html"], "");
+    assert!(shown.contains("data-own=\"acme-page.github.io\""), "{shown}");
 }
 
 #[test]

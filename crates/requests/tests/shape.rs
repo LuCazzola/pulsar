@@ -30,7 +30,7 @@ fn python(texts: &[String]) -> Vec<String> {
     let mut python = command("python3", &["-c", include_str!("like_python.py")], None);
     python.env("HOME", folder.path()).env("PULSAR_HOME", folder.path()).env("PYTHONDONTWRITEBYTECODE", "1");
     let asked = json!({"part": "read", "repository": top, "id": ID, "now": NOW, "texts": texts});
-    let said = answer_to(python, &asked.to_string(), Some(120));
+    let said = answer_to(python, asked.to_string(), Some(120));
     assert!(said.ok, "{}", said.err);
     serde_json::from_str(said.text().lines().last().expect("a line")).expect("a list")
 }

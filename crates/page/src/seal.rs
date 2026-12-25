@@ -83,7 +83,7 @@ mod tests {
             console.log(JSON.stringify(await Promise.all(pairs.map(([sealed, code]) => unwrap(sealed, code)))));";
         let vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/js/vault.js").display().to_string();
         let node = command("node", &["--input-type=module", "-e", SCRIPT, &vault], None);
-        let said = answer_to(node, &json!(pairs).to_string(), Some(120));
+        let said = answer_to(node, json!(pairs).to_string(), Some(120));
         assert!(said.ok, "Node opens no seal: {}", said.err);
         serde_json::from_slice(&said.out).expect("JSON")
     }
