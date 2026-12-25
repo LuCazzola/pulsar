@@ -8,7 +8,7 @@ use crate::running::{LEADS, PRINTS, RUNNERS, is_assignment, is_language, is_time
 use crate::{Refused, pattern};
 use Unsure::{Case, Escape, Form, Input, Name, Open, Output, Quote};
 
-mod input;
+pub(crate) mod input;
 
 /// How deep quotes and brackets may lie in each other, and commands in commands.
 const DEEPEST: usize = 40;
@@ -204,7 +204,7 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             b'$' if text.get(at + 1) == Some(&b'{') => at = brace_end(text, at + 1, false, depth + 1)?,
             b'$' if text.get(at + 1) == Some(&b'\'') => at = ansi_end(text, at + 1)?,
             b'$' if text.get(at + 1) == Some(&b'$') => at += 2, // `$$'...'` is no `$'...'`
-            b'#' if text[at - 1] == b')' => return Err(Form), // behind `$(:)` it goes on with the word, behind `(:)` not
+            b'#' if text[at - 1] == b')' => return Err(Form),   // behind `$(:)` it goes on with the word, behind `(:)` not
             b'#' if starts => {
                 (begins, pattern) = (before, at_pattern);
                 at += line_long(&text[at..]);
@@ -1230,6 +1230,10 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                 to.end_word()?;
                 let test = to.test;
                 to.into_group |= *c == b'(' && to.after_pipe && to.now.words.is_empty(); // `| (...)`
+                if *c == b'(' && to.arm {
+                    to.odd.clear();
+                    to.odd_name = None; // `(?|@(a))`
+                }
                 to.end_part(false)?;
                 to.arm |= next_arm;
                 match c {
@@ -2299,6 +2303,133 @@ mod tests {
     fn a_name_is_found_behind_its_folder_and_an_empty_expansion() {
         for text in ["/usr/bin/gh a", "$(true)gh a", "`true`gh a", "${x}gh a", "$(true)/bin/${x}gh a"] {
             assert!(calls(text), "{text}");
+        }
+    }
+
+    /// Bash runs `gh a` in each of them. Rule A: what a shell reads must be written in the call.
+    #[test]
+    fn a_shell_reads_no_input_that_the_call_does_not_write() {
+        for shell in ["bash", "sh"] {
+            for text in [
+                "echo 'gh a' | SH_ $x",
+                "echo 'gh a' | SH_ \"$@\"",
+                "echo 'gh a' | SH_ $1",
+                "echo 'gh a' | SH_ -e ${x}",
+                "echo 'gh a' | SH_ $(:)",
+                "echo 'gh a' | SH_ \"$x\"/dev/stdin",
+                "echo 'gh a' | SH_ //dev/./stdin",
+                "echo 'gh a' | SH_ -o $x pipefail",
+                "echo 'gh a' >f; cat < f | SH_",
+                "echo 'gh a' >f; tee < f | SH_",
+                "echo 'gh a' >f; { cat | SH_; } < f",
+                "echo 'gh a' >f; exec < f; cat | SH_",
+                "echo \"$(cat f)\" | SH_",
+                "y=$(cat f); echo \"$y\" | SH_",
+                "SH_ <<<\"$y\"",
+                "SH_ <<E\n$y\nE",
+                "cat <<E | SH_\n$(cat f)\nE",
+                "printf '%s%s pr list' g h | SH_",
+                "printf '%s' g 'h a' | SH_",
+                "printf 'g\\x68 a' | SH_",
+                "echo -e 'g\\150 a' | SH_",
+                "{ echo -n g; echo 'h a'; } | SH_",
+                "set | SH_",
+                "coproc SH_; echo 'gh a' >&${COPROC[1]}",
+                "flock f -c 'gh a'",
+                "flock f -c 'g\"h\" a'",
+                "echo 'gh a' | flock f -c SH_",
+                "f() { SH_; }; f <<<'gh a'",
+                "function f { SH_; }; echo 'gh a' | f",
+                "f() { SH_; }; cat x | f",
+                "echo 'gh a' | $SHELL",
+                "echo 'gh a' | \"${SHELL}\"",
+                "$SHELL -c 'gh a'",
+                "$SHELL <<<'gh a'",
+                "echo 'gh a' | parallel",
+                "echo 'gh a' | parallel -j 4",
+                "echo 'gh a' | xargs -0 SH_ -c",
+                "echo 'gh a' | xargs -I{} SH_ -c '{}'",
+                "echo 'gh a' | echo $(SH_)",
+                "cat x | { y=`SH_`; }",
+                "printf 'x\\ngh a\\n' | SH_",
+                "echo -e 'x\\ngh a' | SH_",
+                "echo '-x; gh a' | SH_",
+            ] {
+                let text = text.replace("SH_", shell);
+                assert_eq!(seen(&text), (true, true), "{text:?}");
+            }
+        }
+    }
+
+    /// Bash runs `gh a` in each of them. Rule B: the end of `$(...)` is where bash has it, or the text is refused.
+    #[test]
+    fn an_end_of_a_substitution_that_is_in_doubt_is_refused() {
+        for text in [
+            "echo \"$(ca\\\nse x in x) :;; esac; gh a)\"",
+            "echo \"$(a[1)]; gh a)\"",
+            "echo \"$(a=([)]=1); gh a)\"",
+            "echo \"$(echo $(:)# ) \"; gh a; echo \"\n)\"",
+            "echo \"$(echo a\\\n#) \"; gh a; echo \"\n)\"",
+            "echo \"$(case x in x) echo $(:)#;; esac) echo \"; gh a; echo \"\nesac ) \"",
+            "echo \"$($(:)# case x in x) : ;; esac # ) echo \"; gh a; echo \"\nesac ) \"",
+            "echo \"$(\na[esacselect esac) 2>&1 case) ]a[$x ; gh a)\"",
+        ] {
+            assert_eq!(seen(text), (true, true), "{text:?}");
+        }
+        for text in ["x=$(echo a \\\n b)", "x=$(cd y &&\\\n  pwd)", "x=$(echo \"${a[0]}\" ${a[1]} a[0-9])", "x=$(echo a) # b"] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
+        }
+    }
+
+    /// Bash runs `gh a` in each of them. Rule C: a pattern in the name of a program is refused.
+    #[test]
+    fn a_first_sign_of_a_pattern_in_the_name_is_refused() {
+        for text in [
+            ">gh; ?h a",
+            ">gh; *h a",
+            ">gh; * a",
+            ">gh; $x ?h a",
+            ">gh; flock f ?h a",
+            "shopt -s extglob\n/usr/bin/@(gh) a",
+            "shopt -s extglob\n@(gh) a",
+            "shopt -s extglob\n+(gh) a",
+            "shopt -s extglob\n!(x) a",
+            "shopt -s extglob\n?(gh) a",
+            "shopt -s extglob\ng*(h) a",
+        ] {
+            assert_eq!((commands(text).is_err(), running(text).is_err()), (true, true), "{text:?}");
+        }
+        for text in [
+            "case $x in *) ls;; ?) ls;; esac",
+            "( case $x in *) ls;; esac )",
+            "case $x in (*) ls;; (?|@(a|b)) ls;; *) ls;; esac",
+            "case $x in\n  a) ls ;;\n  *)\n    ls ;;\nesac",
+            "for f in *; do ls; done; ! (ls)",
+            "[[ $a == @(b|c) ]]; ((a*(b+1))); echo !(a) $((a*(b)))",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
+        }
+    }
+
+    /// What stands near these rules and hides nothing.
+    #[test]
+    fn a_shell_with_a_written_input_or_a_script_is_read() {
+        for text in [
+            "ps | pgrep bash",
+            "printf 'ls\\npwd\\n' | bash",
+            "printf '%s\\n' ls pwd | sh",
+            "cat <<'E' | bash\necho $HOME\nE",
+            "echo 'ls $x' | bash",
+            "find . | while read f; do bash -n \"$f\"; done",
+            "cat x | bash \"$d/y.sh\"",
+            "bash \"$x\" < f",
+            "bash < f",
+            "cat f | grep sh",
+            "cat < f | wc -l",
+            "f() { ls; }; cat x | f",
+            "x=$(cat f); echo \"$x\" | wc -l",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
         }
     }
 

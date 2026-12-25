@@ -232,7 +232,9 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
             let joined = args.join(" ");
             for text in args.iter().chain(&part.input).chain([&joined]) {
                 out.push(Run::Text(text.clone()));
-                match walk(text, level + 1) {
+                // What runs is what `printf` puts out: its `\n` is a new line there.
+                let read = (name == "printf").then(|| shell::input::interpreted(text).ok()).flatten();
+                match walk(read.as_ref().unwrap_or(text), level + 1) {
                     Err(Unsure::Name(name)) if used == Reach::Runs => return Err(Unsure::Name(name)),
                     Err(_) if reach < Reach::Runs => {} // it can be a text in any language, or a long script
                     runs => out.extend(runs?),

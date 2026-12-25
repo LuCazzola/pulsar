@@ -161,7 +161,7 @@ fn takes_commands(words: &[String], level: usize) -> bool {
 }
 
 /// A text as `printf` or `echo -e` puts it out. A sign that is spelled by its number can be any, so it is refused.
-fn interpreted(text: &str) -> Result<String, Unsure> {
+pub(crate) fn interpreted(text: &str) -> Result<String, Unsure> {
     let (mut out, mut rest) = (String::new(), text.chars());
     while let Some(c) = rest.next() {
         if c != '\\' {
@@ -269,7 +269,8 @@ pub(super) struct Around {
 /// Whether a command in `$(...)`, or in one of those in it, takes commands from its input, which is that of the command around it.
 fn takes_inside(inner: &[String], level: usize) -> bool {
     level < super::LEVELS
-        && inner.iter().any(|text| {
+        // A shell has one of these in its call, and reading each text once more costs time.
+        && inner.iter().filter(|text| ["sh", "SH", ".", "source", "parallel"].iter().any(|sign| text.contains(sign))).any(|text| {
             read_at(text, level + 1).is_ok_and(|script| {
                 script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1))
                     || takes_inside(&script.inner, level + 1)
