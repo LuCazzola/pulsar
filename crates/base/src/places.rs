@@ -435,4 +435,20 @@ mod tests {
         assert_eq!(ask("allow_read", "~/.config/git".into()).len(), 1, "it holds a login now");
         assert_eq!(problems(&computer, json!({"allow_read": "~/data"}).as_object().expect("it")).len(), 1);
     }
+
+    #[test]
+    fn the_folder_of_the_jobs_here_is_shut_to_sessions() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| folder.path().join(name);
+        fs::create_dir_all(at("keys/places")).expect("a folder");
+        let timer = Systemd { units: at("units"), live: false };
+        let computer = Computer::at(&at("home"), at("state"), at("keys"), timer, Vec::new());
+        assert_eq!(problem(&computer, "/srv/jobs", false), None);
+        fs::write(at("keys/places/near.toml"), "kind = \"here\"\n[private]\nfolder = \"/srv/jobs\"\n").expect("a place");
+        for path in ["/srv/jobs", "/srv/jobs/j1/log", "/srv"] {
+            assert!(problem(&computer, path, false).is_some(), "{path}");
+        }
+        assert!(hidden(&computer).contains(&"/srv/jobs".to_string()));
+        assert!(keys(&computer).contains(&PathBuf::from("/srv/jobs")));
+    }
 }

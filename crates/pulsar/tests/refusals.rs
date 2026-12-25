@@ -3,10 +3,14 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::process::Command;
 
+use base::Computer;
+use base::runs;
+use base::systemd::Systemd;
 use contract::github::GitHub;
 use contract::page::{Phone, STATE_REPOSITORY};
 use contract::world::CONFIG;
 use contract::{Ran, World};
+use serde_json::json;
 
 const MINE: &str = env!("CARGO_BIN_EXE_pulsar");
 
@@ -135,4 +139,48 @@ fn without_a_terminal_no_token_is_asked_for() {
     let ran = world.pulsar(&["page", "--create", STATE_REPOSITORY]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
     assert!(said(&ran).contains("run `pulsar page` in a terminal") && !said(&ran).contains("Paste"), "{ran:?}");
+}
+
+/// `needs_a_yes_with_its_name`, for a repository that is not there.
+#[test]
+fn a_yes_with_another_name_makes_no_state_repository() {
+    if !on_this_program("a_yes_with_another_name_makes_no_state_repository") {
+        return;
+    }
+    let world = world();
+    world.hosts_state();
+    world.sync();
+    refused(&world, &["page", "--create", "acme/other"], "nothing was made");
+    let made = world.github.requests().iter().any(|call| call.method == "POST" && call.path == "/user/repos");
+    assert!(!made && !world.path("config/page.json").exists());
+}
+
+#[test]
+fn outside_a_session_nothing_is_shown() {
+    if !on_this_program("outside_a_session_nothing_is_shown") {
+        return;
+    }
+    let world = synced();
+    refused(&world, &["show", "a.png", "--title", "A list", "--text", "It is new.", "--task", "5"], "this is not one");
+}
+
+/// A stop that a person planned belongs to its run: a new one starts without it.
+#[test]
+fn a_new_restless_run_forgets_the_stop_of_the_one_before() {
+    if !on_this_program("a_new_restless_run_forgets_the_stop_of_the_one_before") {
+        return;
+    }
+    let world = world();
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    world.sync();
+    world.plays("zoe", json!([{"report": "Did it."}, {"report": "nothing to do"}]));
+    let timer = Systemd { units: world.path("units"), live: false };
+    let computer = Computer::at(&world.path("home"), world.path("state"), world.path("config"), timer, Vec::new());
+    for left in [runs::wish_path(&computer, "demo-squad"), runs::taken_path(&computer, "demo-squad")] {
+        fs::create_dir_all(left.parent().expect("a folder")).expect("a folder");
+        fs::write(left, r#"{"after": "round"}"#).expect("what is left of the run before");
+    }
+    done(&world, &["restless", "squad", "--hours", "1"]);
+    assert_eq!(world.sessions().len(), 2, "the old stop ended the new run");
 }

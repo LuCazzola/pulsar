@@ -263,3 +263,19 @@ fn a_session_without_its_note_does_nothing() {
     let refused = guards.iter().any(|guard| place.says(&guard.command, &bash).0 == Some(2));
     assert!(refused, "no guard missed the note");
 }
+
+/// `the_sandbox_hides_the_copy_of_the_state_and_the_page_setup`.
+#[test]
+fn the_copy_of_the_state_and_the_page_setup_are_hidden_from_a_session() {
+    let place = Place::new();
+    let program = repository().join("bin/pulsar");
+    let policy = place.grant(&settings(), &program).expect("a policy");
+    let reads = place.beside("reads.json");
+    for secret in [place.computer.state.join("page/acme-pulsar-state"), place.computer.config.join("page.json")] {
+        let holds = |folder: &str| secret.starts_with(folder);
+        assert!(policy.deny_read.iter().any(|folder| holds(folder)), "{secret:?} {:?}", policy.deny_read);
+        assert!(!policy.allow_read.iter().any(|folder| holds(folder)), "{secret:?} {:?}", policy.allow_read);
+        assert!(set(&reads["hidden"]).iter().any(|folder| holds(folder)), "{secret:?} {reads}");
+        assert!(!set(&reads["opened"]).iter().any(|folder| holds(folder)), "{secret:?} {reads}");
+    }
+}
