@@ -21,7 +21,7 @@ fn python(home: &Path, script: &str, input: &Value) -> Value {
         .env("PULSAR_HOME", home.join("state"))
         .env("PULSAR_CONFIG", home.join("config"))
         .env("PYTHONDONTWRITEBYTECODE", "1");
-    let said = answer_to(python, &input.to_string(), Some(120));
+    let said = answer_to(python, input.to_string(), Some(120));
     assert!(said.ok, "{}", said.err);
     serde_json::from_slice(&said.out).expect("JSON")
 }

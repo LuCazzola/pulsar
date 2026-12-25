@@ -53,6 +53,9 @@ const OF_THE_ACCOUNT: [(&str, &str); 6] = [
     ("Block another user", "user/blocks"),
 ];
 
+/// Where the person sees and deletes their tokens.
+pub const TOKENS: &str = "https://github.com/settings/personal-access-tokens";
+
 /// A token of the person. It has no `Debug` and no `Display`, so no message, fault or log can hold it by mistake.
 pub struct Token(String);
 

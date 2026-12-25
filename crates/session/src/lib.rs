@@ -12,6 +12,7 @@ pub mod copy;
 pub mod environment;
 mod group;
 mod held;
+pub mod offers;
 pub mod reach;
 pub mod setup;
 

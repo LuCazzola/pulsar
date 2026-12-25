@@ -6,6 +6,7 @@ use std::time::Duration;
 use base::repository::{COLLECT, Clone};
 use base::routines::{self, agent_in};
 use base::runs::{self, Alone, How, Told};
+use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, files, pause, places, tables};
 use github::Gh;
 use github::api::Api;
@@ -16,6 +17,7 @@ use github::login::{self, Login};
 use github::milestones::{Preference, ranking};
 use guard::role::PROTECTED;
 use jiff::{SignedDuration, Zoned};
+use page::store::Store;
 use serde_json::Value;
 use session::agent::{Answer, Conversation, End, Fit};
 use session::briefing::{Briefing, project_words};
@@ -66,6 +68,7 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
         summary: String::new(),
         told: None,
         limit: false,
+        tasks: Vec::new(),
     };
     if pause::on(computer, start.routine.repo()) {
         return Ok(held(How::Paused));
@@ -81,11 +84,43 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
         Attempt { computer, routine: with_target(computer, start.routine), tag: &tag, preference: start.preference, folder: &folder };
     let end = attempt.run().unwrap_or_else(|fault| Closing::of(How::PreflightFailed, fault.to_string()));
     let _ = fs::remove_dir_all(folder.join(reach::CACHE));
-    let record =
-        Alone { ended: runs::time(&Zoned::now()), summary: start_of(&end.summary), told: end.told, limit: end.limit, ..held(end.how) };
+    keep_what_it_showed(computer, start, &folder);
+    let record = Alone {
+        ended: runs::time(&Zoned::now()),
+        summary: start_of(&end.summary),
+        told: end.told,
+        limit: end.limit,
+        tasks: tasks_of(&folder),
+        ..held(end.how)
+    };
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
     Ok(record)
+}
+
+/// Take what the session showed for the control page, before its working copy goes. A fault there is no fault of the session.
+fn keep_what_it_showed(computer: &Computer, start: &Start, folder: &Path) {
+    let (repo, work) = (start.routine.repo(), folder.join("work"));
+    if !work.is_dir() || !page::setup::Setup::read(computer).is_ok_and(|page| page.is_some_and(|page| page.shows(repo))) {
+        return;
+    }
+    // The id of a constellation is the repository and its name.
+    let by = start.of.as_ref().and_then(|(id, _)| id.strip_prefix(repo)?.strip_prefix('-')).unwrap_or("");
+    match Store::of(computer, repo).collect(&work, by) {
+        Ok(taken) => {
+            if taken.count > 0 {
+                computer.tell(format!("{}: {} for the control page", start.routine.id(), taken.count));
+            }
+            taken.refused.iter().take(5).for_each(|why| computer.warn(format!("not shown on the control page: {}", plain_line(why))));
+        }
+        Err(fault) => computer.warn(format!("what the session showed is lost: {}", fault.first_line())),
+    }
+}
+
+/// The issues that the session worked on, as its guard noted them.
+fn tasks_of(folder: &Path) -> Vec<u64> {
+    let noted: Vec<String> = tables::get(&files::note(&folder.join("guard.json")), "tasks");
+    noted.iter().filter_map(|number| number.parse().ok()).collect()
 }
 
 /// The working copy of an older run goes, and its record stays.

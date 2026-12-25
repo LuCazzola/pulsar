@@ -110,6 +110,8 @@ struct Lock {
     owner: String,
     /// The name of the holder's computer, "" when it is no plain one.
     computer: String,
+    /// The login of the person whose computer it is, or "".
+    person: String,
     /// For how many seconds this computer sees this same sign.
     age: f64,
 }
@@ -167,6 +169,19 @@ impl<'a> Locks<'a> {
             Held { name: known, said: format!("{what} is taken by {}", self.whose(lock)) }
         };
         Ok(others.map(held).collect())
+    }
+
+    /// Who works on what, for the control page: a computer of this person by its name, one of somebody else with their login.
+    pub fn workers(&self, hands: &Hands) -> Result<BTreeMap<Name, String>> {
+        let me = person(self.computer);
+        let who = |lock: &Lock| {
+            let person = Some(&lock.person).filter(|person| **person != me);
+            let parts: Vec<&str> = person.into_iter().chain([&lock.computer]).map(String::as_str).filter(|part| !part.is_empty()).collect();
+            if parts.is_empty() { "another computer".into() } else { parts.join(", ") }
+        };
+        let all = self.listed(&hands.tray()?)?;
+        let now = all.iter().filter(|(_, lock)| lock.age < LEASE);
+        Ok(now.filter_map(|(name, lock)| Some((name.parse().ok()?, who(lock)))).collect())
     }
 
     /// Take a lock, or give a new sign of it. Where GitHub takes no locks at all, the work goes on without: one computer alone
@@ -267,8 +282,8 @@ impl<'a> Locks<'a> {
         let ages = ages(self.computer, &self.repo, &self.clock, &signs)?;
         let lock = |((sign, name, note), age): ((String, String, Value), f64)| {
             let text = |key: &str| note[key].as_str().unwrap_or("").to_string();
-            let computer = Some(text("computer")).filter(|name| is_plain(name)).unwrap_or_default();
-            (name, Lock { sign, owner: text("owner"), computer, age })
+            let plain = |key: &str| Some(text(key)).filter(|name| is_plain(name)).unwrap_or_default();
+            (name, Lock { sign, owner: text("owner"), computer: plain("computer"), person: plain("person"), age })
         };
         Ok(found.into_iter().zip(ages).map(lock).collect())
     }
@@ -276,8 +291,7 @@ impl<'a> Locks<'a> {
     /// The one change of a lock: from the sign `old` ("": there is none) to a new one of ours, which it gives.
     fn sign(&self, name: Name, old: &str, tray: &Tray) -> Result<String, NotPushed> {
         let made = || -> Result<String> {
-            let page = files::note(&self.computer.config.join("page.json"));
-            let person = tables::text(&page, "state_repo").split('/').next().unwrap_or("");
+            let person = person(self.computer);
             let at = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(); // for a person who looks. Nothing reads it
             let note = json!({"owner": self.owner, "computer": self.here.name, "at": at, "sign": random()?, "person": person});
             let empty = tray.git(&["hash-object", "-t", "tree", "-w", "/dev/null"])?;
@@ -318,6 +332,12 @@ impl<'a> Locks<'a> {
             _ => format!("another computer ({})", lock.computer),
         }
     }
+}
+
+/// The login of the person of this computer, "" when the control page is not set up here.
+fn person(computer: &Computer) -> String {
+    let page = files::note(&computer.config.join("page.json"));
+    tables::text(&page, "state_repo").split('/').next().unwrap_or("").into()
 }
 
 /// Take locks away. One that changed at this moment stays. One that cannot go keeps no other, and the first fault is told.

@@ -46,10 +46,12 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
         preflight::refuse(computer, &routine, &problems)?;
         return Ok(false);
     }
+    let repo = routine.repo().to_string();
     let well = in_a_row(computer, routine).or_else(|fault| {
         // Not silent, also when the disk is full: the fault itself ends the program then.
         runs::remove_note(computer, id)?;
         runs::write_stop(computer, id, &[fault.first_line().to_string()], Outcome::Error)?;
+        preflight::show_on_the_page(computer, &repo);
         computer.warn(format!("stopped: {fault}"));
         Ok::<bool, Fault>(false)
     })?;
@@ -169,6 +171,7 @@ impl Pass<'_> {
         let ended = Ended { started: &self.started, outcome, lines: &lines, way: Some(&self.way), sessions: &sessions };
         runs::write(computer, routine.id(), &ended)?;
         runs::remove_note(computer, routine.id())?;
+        preflight::show_on_the_page(computer, routine.repo());
         Ok(match (failed, worked) {
             (true, _) => Passed::Failed,
             (false, true) => Passed::Worked,

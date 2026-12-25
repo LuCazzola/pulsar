@@ -4,11 +4,12 @@ use base::repository::Clone;
 use base::runs::{self, Outcome};
 use base::text::plain_line;
 use base::version::Version;
-use base::{Computer, Fault, Result, Routine, Table, claude_code, fail, files, routines, tables};
+use base::{Computer, Fault, Result, Routine, Table, claude_code, fail, routines, tables};
 use desk::watch;
 use github::api::Api;
 use github::app::{App, Bot, Role};
 use github::rights::no_workflow_writes;
+use page::setup::{Setup, readers};
 use session::Environment;
 use session::agent::{self, CodingAgent, Fit};
 
@@ -50,7 +51,16 @@ pub fn problems(computer: &Computer, routine: &Routine) -> Vec<String> {
 /// Record why something did not start, where `pulsar logs` shows it: no stop is silent.
 pub fn refuse(computer: &Computer, routine: &Routine, problems: &[String]) -> Result<()> {
     problems.iter().for_each(|problem| computer.warn(format!("not started: {problem}")));
-    runs::write_stop(computer, routine.id(), problems, Outcome::PreflightFailed).map(drop)
+    runs::write_stop(computer, routine.id(), problems, Outcome::PreflightFailed)?;
+    show_on_the_page(computer, routine.repo());
+    Ok(())
+}
+
+/// Bring what came of a run to the control page. A page that cannot be written stops no run.
+pub(crate) fn show_on_the_page(computer: &Computer, repo: &str) {
+    if let page::publish::Outcome::Failed(fault) = page::publish::publish(computer, repo) {
+        computer.warn(format!("the control page does not show this yet: {}", fault.first_line()));
+    }
 }
 
 /// The agents that would run, with the settings of now.
@@ -123,34 +133,17 @@ pub(crate) fn app(computer: &Computer, repo: &str, url: &str) -> Result<(App, Bo
 
 /// A fault when a session could read the private repository of the control page: a request there counts as the person's.
 fn page_is_closed(computer: &Computer, repo: &str, url: &str) -> Result<()> {
-    let file = computer.config.join("page.json");
-    let strange = || {
-        let why = "cannot be read, so it is not known where the control page's requests are: set up the page again with `pulsar page`, or \
-                   delete the file";
-        Fault::at(&file, why)
-    };
-    let Some(page) = files::object(&file).map_err(|_| strange())? else { return Ok(()) };
-    let theirs = tables::text(&page, "state_repo");
-    let plain = |name: &str| !name.is_empty() && name.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"_.-".contains(&sign));
-    if !theirs.split_once('/').is_some_and(|(owner, name)| plain(owner) && plain(name)) {
-        return Err(strange());
-    }
-    let repos = page.get("repos").map_or(Some(Vec::new()), |repos| serde_json::from_value::<Vec<String>>(repos.clone()).ok());
-    if !repos.ok_or_else(strange)?.iter().any(|one| one == repo) {
+    let Some(page) = Setup::read(computer)?.filter(|page| page.shows(repo)) else { return Ok(()) };
+    let theirs = page.state_repo();
+    let readers = readers(computer, repo, url, theirs)?;
+    if readers.is_empty() {
         return Ok(());
     }
-    let app = App::of(computer, repo)?;
-    for role in Role::ALL {
-        let reads = app.token(Api::here(), url, role).and_then(|token| token.reads(theirs));
-        if reads.map_err(|fault| fault.after("it is not known whether an agent session reaches the control page's repository"))? {
-            return fail(format!(
-                "the token of {} sessions reads {theirs}, the control page's repository, so an agent could send a request as you. It must open \
-                 this one repository alone: `pulsar app` checks the app",
-                role.name()
-            ));
-        }
-    }
-    Ok(())
+    fail(format!(
+        "the token of {} sessions reads {theirs}, the control page's repository, so an agent could send a request as you. It must open this \
+         one repository alone: `pulsar app` checks the app",
+        readers.join(", ")
+    ))
 }
 
 #[cfg(test)]

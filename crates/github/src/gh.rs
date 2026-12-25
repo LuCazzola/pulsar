@@ -67,7 +67,7 @@ impl Gh {
 
     fn send(&self, method: &str, path: &str, body: &Value) -> Result<Value> {
         let gh = command("gh", &["api", "-X", method, path, "--input", "-"], Some(&self.folder));
-        let said = answer_to(gh, &body.to_string(), Some(ASK));
+        let said = answer_to(gh, body.to_string(), Some(ASK));
         if !said.ok {
             return fail(if said.err.is_empty() { said.text() } else { said.err });
         }

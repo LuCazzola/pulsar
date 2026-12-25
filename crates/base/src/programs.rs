@@ -51,7 +51,8 @@ pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
 }
 
 /// The same with an input.
-pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Said {
+pub fn answer_to(mut command: Command, input: impl AsRef<[u8]>, seconds: Option<u64>) -> Said {
+    let input = input.as_ref();
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
     }
@@ -61,8 +62,8 @@ pub fn answer_to(mut command: Command, input: &str, seconds: Option<u64>) -> Sai
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
     };
     if let Some(mut to) = child.stdin.take() {
-        let input = input.to_string();
-        std::thread::spawn(move || to.write_all(input.as_bytes())); // a program that ends early reads no more of it, and says why
+        let input = input.to_vec();
+        std::thread::spawn(move || to.write_all(&input)); // a program that ends early reads no more of it, and says why
     }
     fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {

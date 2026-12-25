@@ -135,6 +135,12 @@ impl Systemd {
         self.unit(name, "timer").is_file()
     }
 
+    /// When the timer fires next, in systemd's own words. "" when it does not say.
+    pub fn next_start(&self, name: &str) -> String {
+        let said = self.tell(&["show", &format!("pulsar-{name}.timer"), "-p", "NextElapseUSecRealtime", "--value"]);
+        if said.ok { said.text() } else { String::new() }
+    }
+
     /// Start a program as a unit of its own, which outlives this one: what a timer's program starts ends with that program.
     pub fn start_detached(&self, name: &str, program: &str, args: &[&str], env: &[(String, String)]) -> Result<()> {
         if !self.live {

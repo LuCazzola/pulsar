@@ -139,6 +139,11 @@ enum Command {
     Compare(update::Compare),
     /// Show a person a picture, a video or a chart with a task (for an agent session)
     Show(page::Show),
+    /// Write what the control page shows, now
+    Publish {
+        #[arg(default_value = "")]
+        repo: String,
+    },
     /// Link a repository
     Setup {
         #[command(subcommand)]
@@ -265,6 +270,11 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
         Command::Show(asked) => page::show(computer, &asked)?,
+        Command::Publish { repo } => {
+            if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Verify { path } => {
             if !verify::verify(computer, &path)? {

@@ -131,6 +131,7 @@ pub struct Limits {
 #[derive(Debug, Clone)]
 pub struct Place {
     name: Nickname,
+    about: String,
     kind: Kind,
     projects: Vec<String>,
     private: Private,
@@ -201,6 +202,7 @@ impl Place {
         let measured = ascii_json(&json!([kind.name(), part("private"), part("box"), part("data")]));
         Ok(Place {
             name: name.clone(),
+            about: tables::text(found, "about").into(),
             kind,
             projects: tables::get(found, "projects"),
             private,
@@ -216,6 +218,11 @@ impl Place {
 
     pub fn name(&self) -> &Nickname {
         &self.name
+    }
+
+    /// What the person says of it.
+    pub fn about(&self) -> &str {
+        &self.about
     }
 
     pub fn kind(&self) -> Kind {

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use contract::github::{bot, owner};
 use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
-use contract::{World, world};
+use contract::{World, program, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -118,6 +118,8 @@ fn the_state_has_the_keys_of_the_contract() {
     let ran = page.pulsar(&["run", "demo-nightly"]);
     assert_eq!((ran.code, passed(world, "builder")), (Some(0), vec![true]), "{ran:?} {:#?}", world.sessions().last());
     page.does("milestone-due", json!({"number": 3, "due": "2099-03-01"}));
+    let done = page.publish();
+    assert_eq!(done.code, Some(0), "{done:?}");
     let state = state_with(
         &page,
         &[
@@ -176,6 +178,74 @@ fn the_state_has_the_keys_of_the_contract() {
         change(&mut other);
         assert_eq!(misfits(&other, &contract(), "state", &mut Vec::new()).len(), 1);
     }
+}
+
+/// A state without its times and the version of its program. JSON has one kind of number, so 4 and 4.0 are the same.
+fn timeless(value: Value) -> Value {
+    match value {
+        Value::Object(keys) => {
+            let kept = keys.into_iter().filter(|(key, _)| !["written", "seen", "runner"].contains(&key.as_str()));
+            Value::Object(kept.map(|(key, value)| (key, timeless(value))).collect())
+        }
+        Value::Array(all) => all.into_iter().map(timeless).collect(),
+        Value::Number(number) => json!(number.as_f64()),
+        other => other,
+    }
+}
+
+/// With `PULSAR_BIN=bin/pulsar` both are Python.
+#[test]
+fn both_programs_write_the_same_state_for_one_world() {
+    let mut world = world!();
+    world.with_work();
+    job(&world, "j0123abcd", "demo");
+    let page = world.with_page();
+    let world = page.world;
+    let shows =
+        format!("echo {PNG} | base64 -d > a.png && pulsar show a.png --task 5 --title 'The new list' --text 'The list is short now.'");
+    world.plays("builder", json!([{"calls": [bash(&shows)], "report": "- Built **it**.\nMore."}]));
+    world.plays("runner", json!([{"error": true, "text": "It broke."}]));
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!((ran.code, passed(world, "builder")), (Some(0), vec![true]), "{ran:?}");
+    page.pulsar(&["run", "demo-spare"]);
+    // A question in the person's report, one of an agent without a form, a talk, and a trouble.
+    let asked = "Question: Why?\n\n<!-- pulsar-about {\"text\": \"Why?\"} -->";
+    world.github.answer("GET /repos/acme/demo/issues/30/comments", 200, comments(&[(owner(), asked)]));
+    world.write("state/page/demo/questions.json", &json!({"30": {"at": contract::page::now(), "open": true}}).to_string());
+    world.write(
+        "state/page/demo/talks/t1.json",
+        &json!({"id": "t1", "about": "new", "wish": "Export", "status": "done", "count": 1, "ask": null, "why": "", "made": 1.5,
+        "touched": contract::page::now(), "draft": {"short": "Export", "plain": "A user can save the list.", "title": "Export the list",
+        "outcome": "The list is a *file*.", "due": "", "done_when": ["`app export` works"], "in_scope": ["CSV"], "out_of_scope": [], "limits": [], "decisions": ["One file"]}})
+        .to_string(),
+    );
+    world.write(
+        "state/page/demo/results.json",
+        &json!([{"id": "a", "ok": true, "text": "Done.", "when": hours(-1.0), "by": "acme", "do": "pause", "sum": ""}]).to_string(),
+    );
+    world.write(
+        "state/page/demo/trouble.json",
+        &json!({"start-demo-ada": {"text": "Ada did not start.", "since": hours(-1.0)}}).to_string(),
+    );
+    let theirs = world.command(&program::python()).args(["publish", "demo"]).output().expect("Python starts");
+    assert!(theirs.status.success(), "{theirs:?}");
+    let python = state_with(
+        &page,
+        &["state.asks", "state.report[].items[].say", "state.talks", "state.results", "state.troubles", "state.jobs", "state.places"],
+    );
+    let files = page.files();
+    std::fs::remove_file(world.path("state/page/demo/available.json")).expect("what Python measured"); // so that it is measured again
+    let ours = page.publish();
+    assert_eq!(ours.code, Some(0), "{ours:?}");
+    let state = page.state();
+    for (key, value) in timeless(python).as_object().expect("an object") {
+        assert_eq!(timeless(state[key].clone()), *value, "`{key}` is not the same");
+    }
+    assert_eq!(state.as_object().map(serde_json::Map::len), Some(contract().as_object().expect("the keys").len()));
+    assert_eq!(page.files(), files);
+    // The loop of Python goes on from what was written, and finds nothing strange in it.
+    page.look();
+    assert_eq!(page.troubles(), ["Ada did not start."]);
 }
 
 #[test]

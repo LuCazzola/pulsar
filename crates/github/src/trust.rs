@@ -37,6 +37,8 @@ struct Named {
 pub struct Policy {
     /// The part that decides who is trusted.
     pub trust: guards::Policy,
+    /// The same with the people of `control` alone.
+    control: guards::Policy,
     /// The reviewer decides the pull requests of people too.
     reviews_all: bool,
 }
@@ -82,7 +84,8 @@ impl Policy {
 
     fn by(named: &Named, owner: Account) -> Policy {
         let people = named.people.iter().chain(&named.control).map(String::as_str);
-        Policy { trust: guards::Policy::new(owner, &named.app, people, Some(named.me)), reviews_all: named.scope == "all" }
+        let control = guards::Policy::new(owner.clone(), "", named.control.iter().map(String::as_str), None);
+        Policy { trust: guards::Policy::new(owner, &named.app, people, Some(named.me)), control, reviews_all: named.scope == "all" }
     }
 
     /// What this account is here, None for everybody else.
@@ -98,6 +101,11 @@ impl Policy {
     /// Whether a comment of this account answers a question of the agents.
     pub fn may_answer(&self, user: Option<&Account>) -> bool {
         matches!(self.standing(user), Some(Standing::Owner | Standing::Person))
+    }
+
+    /// Whether this account may do all that the control page asks for: starts, pauses, settings, milestones.
+    pub fn controls(&self, user: &Account) -> bool {
+        self.control.standing(user).is_some()
     }
 
     /// Whether the agents wrote this comment.
@@ -175,6 +183,7 @@ mod tests {
             (user("pulsar-x[bot]", 7, "Bot"), false),
         ] {
             assert_eq!((policy.trusts(Some(&who)), policy.may_answer(Some(&who))), (true, answers), "{who:?}");
+            assert_eq!(policy.controls(&who), ["own", "cay"].contains(&who.login.as_str()), "{who:?}");
         }
         for who in [Some(user("bob", 3, "User")), Some(user("eve", 3, "User")), Some(Account::default()), None] {
             assert!(!policy.trusts(who.as_ref()) && !policy.may_answer(who.as_ref()), "{who:?}");

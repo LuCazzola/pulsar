@@ -7,15 +7,16 @@ use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base::ordered::Ordered;
-use base::text::{json, pattern};
+use base::text::{self, pattern};
 use base::{Computer, Fault, Result, Table, fail, files, tables};
 use regex::Regex;
 use rustix::fd::OwnedFd;
 use rustix::fs::{CWD, Dir, Mode, OFlags, openat};
 use rustix::io::Errno;
 use serde::Serialize;
+use serde_json::{Value, json};
 
-use crate::item::Item;
+use crate::item::{Item, What};
 use crate::medium::{FILE_BYTES, FileName, Medium, read_plain};
 use crate::{FILES_MOST, FOLDER, NOTE_BYTES, SCRATCH};
 
@@ -39,6 +40,18 @@ pub struct Kept {
 }
 
 impl Kept {
+    /// One entry of `media` in the state.
+    pub(crate) fn for_the_page(&self) -> Value {
+        let (item, what) = (&self.item, self.item.what());
+        let mut one = json!({"kind": what.kind(), "alt": format!("{}. {}", item.title().trim_end_matches('.'), item.text())});
+        match what {
+            What::File(file) => one["file"] = json!(file),
+            What::Compare { before, after } => (one["before"], one["after"]) = (json!(before), json!(after)),
+            What::Chart(chart) => one["chart"] = json!(chart),
+        }
+        one
+    }
+
     fn read(mut table: Table) -> Option<Kept> {
         let (at, by, asked) = (table.remove("at")?.as_f64()?, table.remove("by")?, table.remove("asked")?.as_bool()?);
         Some(Kept { item: Item::read(&table).ok()?, at, by: by.as_str()?.into(), asked })
@@ -78,6 +91,20 @@ impl Store {
         let now = now();
         items.retain(|(_, kept)| now - kept.at < SECONDS_KEPT);
         Ok(items)
+    }
+
+    /// Take away what is over its days or over the room.
+    pub fn prune(&self) -> Result<()> {
+        if !self.index().exists() {
+            return Ok(());
+        }
+        let _alone = files::lock_at(&self.folder.join("lock"), true)?;
+        self.keep(self.items()?)
+    }
+
+    /// Where a file of it is, whether it is there or not.
+    pub fn place_of(&self, file: &FileName) -> PathBuf {
+        self.folder.join(file.to_string())
     }
 
     /// Take what a session showed that has ended. `by` is its constellation.
@@ -151,7 +178,7 @@ impl Store {
         }
         kept.reverse();
         let named: Vec<String> = kept.iter().flat_map(|(_, one)| one.item.what().files()).map(ToString::to_string).collect();
-        files::write_whole(&self.index(), &json(&Ordered(kept)))?;
+        files::write_whole(&self.index(), &text::json(&Ordered(kept)))?;
         for entry in fs::read_dir(&self.folder).map_err(|error| Fault::at(&self.folder, error))?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if FileName::read(&name).is_some() && !named.contains(&name) {

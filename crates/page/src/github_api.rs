@@ -1,0 +1,50 @@
+//! Questions to GitHub with the person's own `gh` login, for which the status is a part of the answer.
+use std::sync::LazyLock;
+
+use base::programs::{ASK, command, end_of};
+use base::text::{last_line, pattern};
+use base::{Fault, Result};
+use regex::Regex;
+use serde_json::Value;
+
+pub struct Answer {
+    pub status: u16,
+    /// Null when it is no JSON.
+    pub body: Value,
+    /// The path of the next page of a list.
+    pub next: Option<String>,
+}
+
+/// One GET. Only a call without any answer is a fault.
+pub fn ask(path: &str) -> Result<Answer> {
+    let said = end_of(command("gh", &["api", "-i", path], None), Some(ASK));
+    read(&String::from_utf8_lossy(&said.out)).ok_or_else(|| Fault::new(format!("GitHub gave no answer: {}", last_line(&said.err))))
+}
+
+fn read(said: &str) -> Option<Answer> {
+    static STATUS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^HTTP/\S+ (\d{3})"));
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?mi)^link:.*?<https?://[^/>]+/([^>]+)>; *rel="next""#));
+    let said = said.replace("\r\n", "\n");
+    let (head, body) = said.split_once("\n\n").unwrap_or((&said, ""));
+    Some(Answer {
+        status: STATUS.captures(head)?[1].parse().ok()?,
+        body: serde_json::from_str(body).unwrap_or_default(),
+        next: NEXT.captures(head).map(|found| found[1].to_string()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_the_body_and_the_next_page_are_read() {
+        // The first address of the line is the page before: only the one with `next` counts.
+        let link = "Link: <https://github.example/a?page=1>; rel=\"prev\", <https://github.example/a?page=3>; rel=\"next\"";
+        let found = read(&format!("HTTP/2.0 200 OK\r\n{link}\r\n\r\n[1]")).expect("an answer");
+        assert_eq!((found.status, found.body, found.next.as_deref()), (200, serde_json::json!([1]), Some("a?page=3")));
+        let gone = read("HTTP/1.1 404 Not Found\n\nno JSON").expect("an answer");
+        assert_eq!((gone.status, gone.body, gone.next), (404, Value::Null, None));
+        assert!(read("").is_none() && read("gh: no login").is_none());
+    }
+}

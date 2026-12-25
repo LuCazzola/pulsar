@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use base::{Computer, Fault, Result, computer, fail};
 use clap::Args;
+use page::publish::{self, Outcome};
 use page::show::{self, Wish};
 
 /// One for each task: the control page shows the last one. A question that you ask later on the same issue carries it too.
@@ -42,4 +43,11 @@ pub fn show(computer: &Computer, asked: &Show) -> Result<()> {
     show::show(&note.with_file_name("work"), &wish).map_err(|why| Fault::new(format!("nothing is shown: {}", why.first_line())))?;
     computer.tell(format!("it goes on the page with #{} after this session. The page shows the last one of each task", asked.task));
     Ok(())
+}
+
+/// Returns whether nothing failed.
+pub fn publish(computer: &Computer, repo: &str) -> bool {
+    let outcome = publish::publish(computer, repo);
+    computer.tell(format!("{repo}: state {outcome}"));
+    !matches!(outcome, Outcome::Failed(_))
 }

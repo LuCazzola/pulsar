@@ -51,15 +51,6 @@ struct Made {
     parents: Vec<String>,
 }
 
-/// A pull request that is closed. It has a commit too when nobody merged it.
-#[derive(Deserialize)]
-struct Closed {
-    #[serde(flatten)]
-    pull: Pull,
-    merged_at: Option<String>,
-    merge_commit_sha: Option<String>,
-}
-
 /// An entry of GitHub's record of a branch.
 #[derive(Deserialize)]
 struct Push {
@@ -259,15 +250,16 @@ impl Collected<'_> {
         if open.is_empty() {
             return Ok(());
         }
-        let closed: Vec<Closed> = self.gh.all(&format!("/pulls?state=closed&base={}", quoted(target)))?;
+        let closed: Vec<Pull> = self.gh.all(&format!("/pulls?state=closed&base={}", quoted(target)))?;
         let mut left = Vec::new();
         for made in open.drain(..) {
             // The runner squashes. A merge commit can hold more than was reviewed.
-            let its = |one: &&Closed| {
+            let its = |one: &&Pull| {
+                // One that nobody merged has a commit too.
                 made.parents.len() == 1 && one.merged_at.is_some() && one.merge_commit_sha.as_deref() == Some(made.commit.0.as_str())
             };
             let approved = match closed.iter().find(its) {
-                Some(one) => self.is_approved(&one.pull, target)?,
+                Some(one) => self.is_approved(one, target)?,
                 None => false,
             };
             if !approved {
