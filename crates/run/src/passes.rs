@@ -568,7 +568,15 @@ mod tests {
             panic!("a fault of the program");
         }));
         assert!(crash.is_err());
-        assert_eq!(runs::active(&computer, &routine), Ok(None), "it works no more");
+        // Another test of this program can be starting git, which holds the file of the lock open for a moment.
+        let freed = (0..100).any(|_| {
+            let free = runs::active(&computer, &routine) == Ok(None);
+            if !free {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            free
+        });
+        assert!(freed, "it works no more");
         let record = runs::last(&computer, ID).expect("whole").expect("the crash left no record");
         assert_eq!(record.text("outcome"), "error");
     }
