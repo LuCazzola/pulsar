@@ -1,0 +1,8 @@
+20261222-020001  success      session -
+    zoe: success
+    max: success
+20261223-020001  error        session -
+    the run ended in the middle: the computer or the system stopped it. What was pushed is safe, and the next start goes on
+20261224-020001  (running or interrupted)
+
+run records: <case>/state/runs/demo-squad

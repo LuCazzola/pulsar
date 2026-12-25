@@ -67,7 +67,7 @@ fn each_command_and_each_lock_has_a_line() {
 
 #[test]
 fn each_line_names_a_case_that_is_there_or_says_why_not() {
-    for folder in ["tests", "attacks", "found"] {
+    for folder in ["tests", "attacks", "found", "python"] {
         for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).expect("a folder of cases") {
             let name = file.expect("a file of cases").file_name().into_string().expect("a name");
             let line = format!("mod {};", name.trim_end_matches(".rs"));
@@ -83,13 +83,13 @@ fn each_line_names_a_case_that_is_there_or_says_why_not() {
     for (name, covered) in rows(TABLE, |_| true) {
         assert!(case.is_match(&covered) || task.is_match(&covered) || covered.starts_with("None: "), "{name}: {covered}");
         for found in case.captures_iter(&covered) {
-            // These go with the Python program: its cases of two programs, and the one that needs its `run` (#147).
-            let goes = &found[1] == "two_programs" || &found[2] == "a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not";
+            // These go with the Python program: the step from it, and the case that needs its `run` (#147).
+            let goes = &found[1] == "from_python" || &found[2] == "a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not";
             if goes && !program::python().is_file() {
                 continue;
             }
             let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-            let there = ["tests", "attacks", "found"].iter().any(|folder| {
+            let there = ["tests", "attacks", "found", "python"].iter().any(|folder| {
                 let text = std::fs::read_to_string(here.join(folder).join(format!("{}.rs", &found[1]))).unwrap_or_default();
                 text.contains(&format!("fn {}()", &found[2]))
             });

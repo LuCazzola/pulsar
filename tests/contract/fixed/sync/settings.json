@@ -1,0 +1,978 @@
+[
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "bug-squad.schedule",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": true,
+    "setting": "bug-squad.enabled",
+    "value": true
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "bug-squad.max_rounds",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "bug-squad.runs",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": [],
+    "setting": "bug-squad.prefer",
+    "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "bug-squad.builder.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "bug-squad.builder.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "bug-squad.builder.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "lion",
+    "setting": "bug-squad.builder.method",
+    "value": "lion"
+  },
+  {
+    "from": "repository",
+    "repository": 120,
+    "setting": "bug-squad.builder.max_minutes",
+    "value": 120
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "bug-squad.builder.max_tasks",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "bug-squad.builder.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "bug-squad.reviewer.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "bug-squad.reviewer.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "bug-squad.reviewer.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "bug-squad.reviewer.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 60,
+    "setting": "bug-squad.reviewer.max_minutes",
+    "value": 60
+  },
+  {
+    "from": "repository",
+    "repository": 6,
+    "setting": "bug-squad.reviewer.max_tasks",
+    "value": 6
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "bug-squad.reviewer.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "code-gardeners.schedule",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": true,
+    "setting": "code-gardeners.enabled",
+    "value": true
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "code-gardeners.max_rounds",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "code-gardeners.runs",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": [],
+    "setting": "code-gardeners.prefer",
+    "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "code-gardeners.gardener.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "code-gardeners.gardener.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "code-gardeners.gardener.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "code-gardeners.gardener.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 90,
+    "setting": "code-gardeners.gardener.max_minutes",
+    "value": 90
+  },
+  {
+    "from": "repository",
+    "repository": 2,
+    "setting": "code-gardeners.gardener.max_tasks",
+    "value": 2
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "code-gardeners.gardener.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "code-gardeners.reviewer.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "code-gardeners.reviewer.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "code-gardeners.reviewer.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "code-gardeners.reviewer.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 60,
+    "setting": "code-gardeners.reviewer.max_minutes",
+    "value": 60
+  },
+  {
+    "from": "repository",
+    "repository": 6,
+    "setting": "code-gardeners.reviewer.max_tasks",
+    "value": 6
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "code-gardeners.reviewer.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dev-squad.schedule",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": true,
+    "setting": "dev-squad.enabled",
+    "value": true
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "dev-squad.max_rounds",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "dev-squad.runs",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": [],
+    "setting": "dev-squad.prefer",
+    "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dev-squad.planner.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dev-squad.planner.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dev-squad.planner.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dev-squad.planner.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 45,
+    "setting": "dev-squad.planner.max_minutes",
+    "value": 45
+  },
+  {
+    "from": "repository",
+    "repository": 8,
+    "setting": "dev-squad.planner.max_tasks",
+    "value": 8
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "dev-squad.planner.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dev-squad.builder.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dev-squad.builder.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dev-squad.builder.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "lion",
+    "setting": "dev-squad.builder.method",
+    "value": "lion"
+  },
+  {
+    "from": "repository",
+    "repository": 120,
+    "setting": "dev-squad.builder.max_minutes",
+    "value": 120
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "dev-squad.builder.max_tasks",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "dev-squad.builder.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dev-squad.reviewer.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dev-squad.reviewer.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dev-squad.reviewer.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dev-squad.reviewer.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 60,
+    "setting": "dev-squad.reviewer.max_minutes",
+    "value": 60
+  },
+  {
+    "from": "repository",
+    "repository": 6,
+    "setting": "dev-squad.reviewer.max_tasks",
+    "value": 6
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "dev-squad.reviewer.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dream-team.schedule",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": true,
+    "setting": "dream-team.enabled",
+    "value": true
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "dream-team.max_rounds",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "dream-team.runs",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": [],
+    "setting": "dream-team.prefer",
+    "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dream-team.planner.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dream-team.planner.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dream-team.planner.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dream-team.planner.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 45,
+    "setting": "dream-team.planner.max_minutes",
+    "value": 45
+  },
+  {
+    "from": "repository",
+    "repository": 8,
+    "setting": "dream-team.planner.max_tasks",
+    "value": 8
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "dream-team.planner.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dream-team.builder.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dream-team.builder.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dream-team.builder.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "lion",
+    "setting": "dream-team.builder.method",
+    "value": "lion"
+  },
+  {
+    "from": "repository",
+    "repository": 120,
+    "setting": "dream-team.builder.max_minutes",
+    "value": 120
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "dream-team.builder.max_tasks",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "dream-team.builder.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dream-team.reviewer.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dream-team.reviewer.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dream-team.reviewer.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dream-team.reviewer.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 60,
+    "setting": "dream-team.reviewer.max_minutes",
+    "value": 60
+  },
+  {
+    "from": "repository",
+    "repository": 6,
+    "setting": "dream-team.reviewer.max_tasks",
+    "value": 6
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "dream-team.reviewer.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dream-team.scientist.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dream-team.scientist.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dream-team.scientist.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dream-team.scientist.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 120,
+    "setting": "dream-team.scientist.max_minutes",
+    "value": 120
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "dream-team.scientist.max_tasks",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "dream-team.scientist.max_tries",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "dream-team.reviewer-2.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "dream-team.reviewer-2.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "dream-team.reviewer-2.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "dream-team.reviewer-2.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 60,
+    "setting": "dream-team.reviewer-2.max_minutes",
+    "value": 60
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "dream-team.reviewer-2.max_tasks",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "dream-team.reviewer-2.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "research-lab.schedule",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": true,
+    "setting": "research-lab.enabled",
+    "value": true
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "research-lab.max_rounds",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "research-lab.runs",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": [],
+    "setting": "research-lab.prefer",
+    "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "research-lab.planner.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "research-lab.planner.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "research-lab.planner.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "research-lab.planner.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 45,
+    "setting": "research-lab.planner.max_minutes",
+    "value": 45
+  },
+  {
+    "from": "repository",
+    "repository": 8,
+    "setting": "research-lab.planner.max_tasks",
+    "value": 8
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "research-lab.planner.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "research-lab.scientist.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "research-lab.scientist.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "research-lab.scientist.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "research-lab.scientist.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 120,
+    "setting": "research-lab.scientist.max_minutes",
+    "value": 120
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "research-lab.scientist.max_tasks",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "research-lab.scientist.max_tries",
+    "value": 3
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "research-lab.reviewer-2.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "research-lab.reviewer-2.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "research-lab.reviewer-2.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "research-lab.reviewer-2.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 60,
+    "setting": "research-lab.reviewer-2.max_minutes",
+    "value": 60
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "research-lab.reviewer-2.max_tasks",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "research-lab.reviewer-2.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "*-*-* 02:00:00 Europe/Rome",
+    "setting": "squad.schedule",
+    "value": "*-*-* 02:00:00 Europe/Rome"
+  },
+  {
+    "from": "repository",
+    "repository": true,
+    "setting": "squad.enabled",
+    "value": true
+  },
+  {
+    "from": "repository",
+    "repository": 3,
+    "setting": "squad.max_rounds",
+    "value": 3
+  },
+  {
+    "from": "constellation",
+    "repository": 1,
+    "setting": "squad.runs",
+    "value": 2
+  },
+  {
+    "from": "repository",
+    "repository": [
+      "One"
+    ],
+    "setting": "squad.prefer",
+    "value": [
+      "One"
+    ]
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "squad.zoe.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "agent",
+    "repository": "opus",
+    "setting": "squad.zoe.model",
+    "value": "haiku"
+  },
+  {
+    "from": "constellation",
+    "repository": "",
+    "setting": "squad.zoe.effort",
+    "value": "low"
+  },
+  {
+    "from": "repository",
+    "repository": "tiger",
+    "setting": "squad.zoe.method",
+    "value": "tiger"
+  },
+  {
+    "from": "repository",
+    "repository": 5,
+    "setting": "squad.zoe.max_minutes",
+    "value": 5
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "squad.zoe.max_tasks",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "squad.zoe.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "squad.max.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "opus",
+    "setting": "squad.max.model",
+    "value": "opus"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "squad.max.effort",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "squad.max.method",
+    "value": ""
+  },
+  {
+    "from": "constellation",
+    "repository": 5,
+    "setting": "squad.max.max_minutes",
+    "value": 9
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "squad.max.max_tasks",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "squad.max.max_tries",
+    "value": null
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "squad.zoe.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "task-radar.schedule",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": true,
+    "setting": "task-radar.enabled",
+    "value": true
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "task-radar.max_rounds",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": 1,
+    "setting": "task-radar.runs",
+    "value": 1
+  },
+  {
+    "from": "repository",
+    "repository": [],
+    "setting": "task-radar.prefer",
+    "value": []
+  },
+  {
+    "from": "repository",
+    "repository": "claude-code",
+    "setting": "task-radar.planner.harness",
+    "value": "claude-code"
+  },
+  {
+    "from": "repository",
+    "repository": "claude-opus-5-5",
+    "setting": "task-radar.planner.model",
+    "value": "claude-opus-5-5"
+  },
+  {
+    "from": "repository",
+    "repository": "high",
+    "setting": "task-radar.planner.effort",
+    "value": "high"
+  },
+  {
+    "from": "repository",
+    "repository": "",
+    "setting": "task-radar.planner.method",
+    "value": ""
+  },
+  {
+    "from": "repository",
+    "repository": 45,
+    "setting": "task-radar.planner.max_minutes",
+    "value": 45
+  },
+  {
+    "from": "repository",
+    "repository": 8,
+    "setting": "task-radar.planner.max_tasks",
+    "value": 8
+  },
+  {
+    "from": "repository",
+    "repository": null,
+    "setting": "task-radar.planner.max_tries",
+    "value": null
+  }
+]

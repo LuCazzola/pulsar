@@ -1,0 +1,3 @@
+20261224-020001  (running or interrupted)
+
+run records: <case>/state/runs/demo-squad

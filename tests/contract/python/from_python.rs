@@ -1,5 +1,4 @@
-//! The step from 0.3.22 to this program and back, with the real program in Python. `two_programs.rs` holds this file, so both
-//! go with the Python program.
+//! The step from 0.3.22 to this program and back, with the real program in Python. It goes with the Python program.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,8 +19,12 @@ fn text(done: &Output) -> String {
     String::from_utf8_lossy(&done.stdout).into_owned() + &String::from_utf8_lossy(&done.stderr)
 }
 
-/// The Rust program, built beside the stand-in: only its own package gets its path from Cargo.
+/// The Rust program: the one under test, else one built beside the stand-in, because only its own package gets its path
+/// from Cargo. A build while the Rust program is under test could replace it under the cases that run at the same time.
 fn built() -> PathBuf {
+    if !program::is_python() {
+        return program::under_test();
+    }
     let built = Command::new(env!("CARGO")).args(["build", "--quiet", "-p", "pulsar"]).status();
     let mine = Path::new(STAND_IN).with_file_name("pulsar");
     assert!(built.expect("Cargo starts").success() && mine.is_file(), "the program is not built");
