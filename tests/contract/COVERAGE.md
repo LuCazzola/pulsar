@@ -195,6 +195,7 @@ Known difference: without an answer of GitHub, Python's `doctor` still passes th
 
 - One line, "Claude Code is ready", stands for Python's lines on `claude`, `bwrap`, `socat` and the login of the account.
 - It has no line on pulsar's own guard, which is inside the program. It has none on connectors, where Python's line is a fixed text.
+- It does not ask for `openssl`, because the Rust program signs without it. It does not name `[report] sheet` and `[notify] push`, which are gone since 0.2.
 - Of the control page it checks only that no session reaches the state repository. A note names the checks that it leaves out (#47).
 - The line on the version of the repository's files is a note, as long as this program is 0.4.0-dev and the files are of 0.3.
 
