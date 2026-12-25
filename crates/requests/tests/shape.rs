@@ -260,3 +260,10 @@ fn an_old_request_stays_old_and_a_long_one_is_not_read() {
     assert!(read(&one.replacen("\"v\":1", "\"v\":NaN", 1), NOW).is_err_and(|why| why.contains("not readable JSON")));
     assert!(read(&format!("{one}{}", " ".repeat(20_000)), NOW).is_err_and(|why| why.contains("too long")));
 }
+
+#[test]
+fn a_page_from_before_is_told_to_load_again() {
+    let from_before = json!({"v": 1, "id": ID, "made": MADE, "do": "answer", "ask": "issue-5", "value": "yes"});
+    let said = rust(&[from_before.to_string()]);
+    assert!(said[0].contains("Load the page again"), "{said:?}");
+}
