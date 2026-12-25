@@ -49,6 +49,33 @@ const STAND_INS: &[&str] =
 const NOT_IN_STATUS: &str =
     "not in the comparison of `status`: what needs GitHub (the tasks of each line, the open pull requests), and who is at work";
 
+/// The items of `doctor` that this computer alone decides. Each other one needs GitHub, the account of the agents or the
+/// programs on the person's PATH, and a comparison has none of them.
+const OF_THIS_COMPUTER: &[&str] = &[
+    "runner installed",
+    "the settings that this computer accepted can be read",
+    "the repository's pulsar files are of this version",
+    "timers in step with the default branch",
+    "constellation ",
+    "the control page",
+];
+const NOT_IN_DOCTOR: &str = "not in the comparison of `doctor`: the words after each item, and what needs GitHub, the account of the \
+                             agents or the programs on your PATH";
+
+/// The lines of `doctor` that two programs can be held to: each item of [`OF_THIS_COMPUTER`] with its word, and each line
+/// that is no item, such as a fault. The count at the end goes, because it counts what was left out.
+fn of_this_computer(lines: Vec<String>) -> Vec<String> {
+    let kept = |line: String| {
+        let Some((word @ ("pass" | "FAIL" | "note"), rest)) = line.split_once(' ') else {
+            let count = line.split_once(" failed").is_some_and(|(count, _)| count.parse::<u32>().is_ok());
+            return (!count).then_some(line);
+        };
+        let item = rest.trim_start().split(": ").next().unwrap_or_default();
+        OF_THIS_COMPUTER.iter().any(|one| item.starts_with(one)).then(|| format!("{word}  {item}"))
+    };
+    lines.into_iter().filter_map(kept).collect()
+}
+
 /// A difference that `COVERAGE.md` names: in a command that starts with `command`, a line with `line` in it. `coverage`
 /// are words of that file, so an entry goes when its text goes.
 pub struct Known {
@@ -57,8 +84,12 @@ pub struct Known {
     pub coverage: &'static str,
 }
 
-/// None of `COVERAGE.md` reaches `list`, `status` or `logs` today: `doctor` brings the first ones.
-pub const KNOWN: &[Known] = &[];
+/// `list`, `status` and `logs` have none.
+pub const KNOWN: &[Known] = &[Known {
+    command: "doctor",
+    line: "the repository's pulsar files are of this version",
+    coverage: "The line on the version of the repository's files is a note",
+}];
 
 /// One line that differs: what each program said there, if it said a line.
 pub struct Difference {
@@ -97,6 +128,9 @@ impl Report {
         out.extend(self.missed.iter().map(|why| format!("not compared: {why}")));
         if self.compared.iter().any(|one| one.command.starts_with("status ")) {
             out.push(NOT_IN_STATUS.into());
+        }
+        if self.compared.iter().any(|one| one.command.starts_with("doctor ")) {
+            out.push(NOT_IN_DOCTOR.into());
         }
         for difference in &self.differences {
             let known = difference.known.map(|known| format!(" (known, COVERAGE.md: \"{}\")", known.coverage));
@@ -142,6 +176,7 @@ pub fn compare(state: &Path, settings: &Path, python: &Path, rust: &Path, known:
             Some(mirror) => {
                 gitconfig += &format!("[url \"{}\"]\n\tinsteadOf = \"{url}\"\n", mirror.display());
                 commands.push(vec!["status".into(), repository.into()]);
+                commands.push(vec!["doctor".into(), desk.checkout(&mirror, repository, url)?.display().to_string()]);
             }
             // Without its default branch, `status` would only say that it reaches no repository.
             None => report.missed.push(format!("pulsar status {repository}: the state folder has no clone of it")),
@@ -151,7 +186,12 @@ pub fn compare(state: &Path, settings: &Path, python: &Path, rust: &Path, known:
     for args in commands {
         let ours = desk.start(&rust, &args, &gitconfig)?;
         let theirs = desk.start(&python, &args, &gitconfig)?;
-        let command = args.join(" ");
+        let (ours, theirs) = match args[0].as_str() {
+            "doctor" => (of_this_computer(ours), of_this_computer(theirs)),
+            _ => (ours, theirs),
+        };
+        // The path of the checkout is of the temporary folder, and says nothing.
+        let command = if args[0] == "doctor" { "doctor <checkout>".to_string() } else { args.join(" ") };
         report.differences.extend(differences(&command, &theirs, &ours, known));
         report.compared.push(Compared { command, python: theirs, rust: ours });
     }
@@ -304,6 +344,19 @@ impl Desk {
         let point = [OsStr::new("-C"), mirror.as_os_str(), OsStr::new("symbolic-ref"), OsStr::new("HEAD"), OsStr::new(&head)];
         git(&point)?;
         Ok(Some(mirror))
+    }
+
+    /// A checkout of the default branch for `doctor`, as the person has one: its `origin` is the address of the routine.
+    fn checkout(&self, mirror: &Path, repository: &str, url: &str) -> Result<PathBuf, String> {
+        let checkout = self.at.join("checkouts").join(repository);
+        let git = |args: &[&OsStr]| {
+            let done = self.command(Path::new("git")).args(args).output().map_err(|error| format!("git does not start: {error}"))?;
+            let said = || String::from_utf8_lossy(&done.stderr).trim().to_string();
+            if done.status.success() { Ok(()) } else { Err(format!("no checkout of {repository}: {}", said())) }
+        };
+        git(&[OsStr::new("clone"), OsStr::new("-q"), mirror.as_os_str(), checkout.as_os_str()])?;
+        git(&["-C".as_ref(), checkout.as_os_str(), "remote".as_ref(), "set-url".as_ref(), "origin".as_ref(), url.as_ref()])?;
+        Ok(checkout)
     }
 
     /// A program with an empty environment but for what is set here.

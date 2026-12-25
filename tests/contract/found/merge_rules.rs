@@ -21,7 +21,7 @@ fn merges(stage: &Stage) -> usize {
 }
 
 fn in_python() -> bool {
-    program::that_does("verdict") == program::python()
+    program::is_python()
 }
 
 /// The list of the files of the pull request, which Python asks GitHub for.
@@ -75,7 +75,7 @@ fn the_files_of_another_commit_decide_no_merge_in_rust() {
 /// Such a rule fits no branch, so it would keep none. The Rust program makes no routine with it.
 #[test]
 fn a_rule_that_names_no_branch_makes_no_routine_in_rust() {
-    let python = program::that_does("sync") == program::python();
+    let python = program::is_python();
     for rule in ["agents/pulsar/*", "refs/heads/agents/pulsar/main", "agents/pulsar/main"] {
         let world = world!(&format!("{}[merge]\nowner_branches = [\"{rule}\"]\n", config()));
         let ran = world.pulsar(&["sync"]);
@@ -104,7 +104,7 @@ fn a_file_put_back_to_main_is_a_change_of_it_in_rust() {
 /// The setup takes no rule with which no session would start.
 #[test]
 fn the_setup_refuses_a_rule_that_no_run_takes_in_rust() {
-    let python = program::that_does("setup") == program::python();
+    let python = program::is_python();
     let world = world!().before_setup();
     let plans = |rule: &str| {
         let answers = world.path("answers.json");

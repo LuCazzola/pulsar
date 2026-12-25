@@ -60,7 +60,7 @@ fn a_constellation_runs_from_the_sync_to_the_end_of_its_session() {
 
 /// `src/guards.rs` says how the program starts its guards. Here is what a session really gets.
 fn guards_are_those_of_the_table(session: &Value, work: &Path) {
-    let (bin, copy) = (program::that_does("run"), work.with_file_name("guard.py"));
+    let (bin, copy) = (program::under_test(), work.with_file_name("guard.py"));
     let row = contract::guards::of(&bin);
     let hooks = session["settings"]["hooks"]["PreToolUse"].as_array().expect("the hooks of the session");
     for guard in row.guards {
