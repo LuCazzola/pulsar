@@ -221,21 +221,35 @@ fn a_file_with_a_wrong_form_is_named() {
 const SSH: &str = r#"
 for last; do case $last in -G | -N) exit 0 ;; -O) exit 1 ;; esac; done
 cd AT/far && HOME=AT/far sh -c "$last""#;
-/// A container program that makes no box, and answers to the test of a place as a closed box does.
+/// A container program that makes no box. To the test of a place it answers as a closed box does, and it runs each other job.
 const ENGINE: &str = r#"
 [ "$1" = kill ] && exit 0
-for word; do case $word in type=bind,source=*,target=/work/out) out=${word#type=bind,source=}; out=${out%,target=/work/out} ;; esac; done
-echo result >"$out/result"
-printf '%s\n' 'home 0' 'jobs 0' 'socket 0' 'system 0' 'variables 0' 'network 0' 'code 1' 'results 1' 'gpus 0'"#;
+for word; do case $word in
+  type=bind,source=*,target=/work) work=${word#type=bind,source=}; work=${work%,target=/work} ;;
+  type=bind,source=*,target=/work/out) out=${word#type=bind,source=}; out=${out%,target=/work/out} ;;
+esac; done
+case $* in *'try home'*)
+  echo result >"$out/result"
+  printf '%s\n' 'home 0' 'jobs 0' 'socket 0' 'system 0' 'variables 0' 'network 0' 'code 1' 'results 1' 'gpus 0'
+  exit 0 ;;
+esac
+until case $1 in *@sha256:*) true ;; *) false ;; esac; do shift; done
+shift
+cd "$work" && PULSAR_OUT=$out exec "$@""#;
+
+/// The stand-ins of the other computer.
+fn with_far(world: &World) {
+    world.program("ssh", &SSH.replace("AT/", &format!("{}/", world.path("").display().to_string().trim_end_matches('/'))));
+    world.program("podman", ENGINE);
+    world.write("far/a file", "of the other computer");
+}
 
 /// The file of a place, what is known of it and the record of its test have one form. So a place that one program added and
 /// tested is ready for the other, until its box changes.
 #[test]
 fn a_place_that_one_program_tested_is_ready_for_the_other() {
     let mut world = world!();
-    world.program("ssh", &SSH.replace("AT/", &format!("{}/", world.path("").display().to_string().trim_end_matches('/'))));
-    world.program("podman", ENGINE);
-    world.write("far/a file", "of the other computer");
+    with_far(&world);
     let image = format!("small=busybox@sha256:{}", "0".repeat(64));
     let add = |name| {
         let usual = ["place", "add", name, "--project", "acme/demo", "--hide", "caf\u{e9}", "--box", "podman", "--image", &image];
@@ -285,6 +299,86 @@ fn a_place_that_one_program_tested_is_ready_for_the_other() {
     assert_eq!(world.at_terminal(&["place", "remove", "theirs"], "").code, Some(0));
     assert!(world.pulsar(&["place", "list"]).out.starts_with("no place yet"));
     assert!(!world.path("units/pulsar-jobs.timer").exists(), "the timer of the jobs stays without a job");
+}
+
+/// The record of a job has one form too. A session asks for a job, one program starts it at its place, and the other brings back
+/// its end: the results come once, and the issue goes back to where it was.
+#[test]
+fn a_job_that_one_program_started_is_ended_by_the_other() {
+    // Side by side, because each one waits for a session. A panic in one fails the case.
+    std::thread::scope(|both| {
+        for python_first in [true, false] {
+            both.spawn(move || taken_over(python_first));
+        }
+    });
+}
+
+fn taken_over(python_first: bool) {
+    let world = world!().with_reporter();
+    with_far(&world);
+    world.sync();
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    let place = ["place", "add", "far", "--project", "acme/demo", "--box", "podman", "--image", &image, "--ssh", "zofia@big"];
+    let added = world.at_terminal(&[&place[..], &["--folder", "~/jobs"]].concat(), "");
+    assert_eq!(added.code, Some(0), "{}", added.out);
+    let person = json!({"login": "acme", "id": 1, "type": "User"});
+    let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": true, "owner": person, "default_branch": "main"});
+    world.github.answer("GET /repos/acme/demo", 200, about);
+    let issue = |state: &str| {
+        let issue = json!({"number": 5, "id": 5, "node_id": "I5", "state": "open", "title": "Train it", "body": "", "user": person,
+                           "labels": [{"name": state}, {"name": "bug"}], "author_association": "OWNER",
+                           "created_at": "2026-12-24T07:00:00Z", "updated_at": "2026-12-24T07:00:00Z"});
+        world.github.answer("GET /repos/acme/demo/issues/5", 200, issue);
+    };
+    issue("in-progress");
+
+    let bin = program::under_test().display().to_string();
+    let (count, go) = (world.path("count").display().to_string(), world.path("go").display().to_string());
+    let script = format!("echo once >> {count}; until [ -e {go} ]; do sleep 0.1; done; echo zebra; cat main.py > \"$PULSAR_OUT/made\"");
+    let calls = [
+        format!(
+            "git checkout -q -b agents/pulsar/reporter/job && echo code > main.py && git add main.py && git commit -q -m work && {bin} push"
+        ),
+        format!("{bin} job start --issue 5 --name train --hours 0.1 --image small -- sh -c '{script}'"),
+    ];
+    let calls = calls.map(|command| json!({"tool": "Bash", "input": {"command": command}}));
+    world.plays("reporter", json!([{ "calls": calls }]));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    assert!(world.sessions()[0]["calls"].as_array().is_some_and(|all| all.iter().all(|call| call["result"]["ok"] == true)), "{ran:?}");
+    issue("blocked");
+
+    let folder = std::fs::read_dir(world.path("state/jobs")).expect("the jobs").flatten().map(|entry| entry.path());
+    let folder = folder
+        .into_iter()
+        .find(|path| path.join("job.json").is_file() && json_file(&path.join("job.json"))["name"] == "train")
+        .expect("the job");
+    let job = || json_file(&folder.join("job.json"));
+    let look = |with_python: bool| {
+        done(if with_python { python(&world, &["job-look"]) } else { world.pulsar(&["job-look"]) });
+    };
+    assert_eq!(job()["state"], "queued");
+    world.wait_for("the start of the job", || {
+        look(python_first);
+        std::path::Path::new(&count).exists() && job()["state"] == "running"
+    });
+    let before = job();
+    look(!python_first);
+    let keys = |job: &Value| job.as_object().expect("a table").keys().cloned().collect::<Vec<_>>();
+    assert_eq!((keys(&job()), &job()["state"]), (keys(&before), &json!("running")), "the other program wrote another form");
+    world.write("go", "");
+    world.wait_for("the end of the job", || {
+        look(!python_first);
+        job()["told"] == true && job()["state"] != "running"
+    });
+    let job = job();
+    assert_eq!((&job["state"], &job["files"], &job["place"]), (&json!("done"), &json!(1), &json!("far")), "{job}");
+    assert_eq!(std::fs::read_to_string(folder.join("results/made")).ok().as_deref(), Some("code\n"));
+    assert_eq!(std::fs::read_to_string(&count).ok().as_deref(), Some("once\n"), "the job ran twice");
+    let written = world.github.requests().into_iter().filter(|call| call.path.contains("/issues/5") && call.method != "GET");
+    let (moves, said): (Vec<_>, Vec<_>) = written.partition(|call| call.method == "PATCH");
+    assert_eq!(moves.last().map(|call| &call.body["labels"]), Some(&json!(["bug", "in-progress"])));
+    assert!(said.last().is_some_and(|call| call.body["body"].to_string().contains("zebra")), "{said:?}");
+    assert_eq!(done(world.pulsar(&["job", "list"])), done(python(&world, &["job", "list"])), "the lists differ");
 }
 
 /// Neither program wrote this state folder: its files are as 0.3.22 left them on a computer that was in use.

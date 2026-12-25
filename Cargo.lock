@@ -363,6 +363,8 @@ name = "jobs"
 version = "0.4.0-dev"
 dependencies = [
  "base",
+ "contract",
+ "github",
  "jiff",
  "regex",
  "ring",
@@ -463,14 +465,17 @@ version = "0.4.0-dev"
 dependencies = [
  "base",
  "clap",
+ "contract",
  "github",
  "guard",
+ "jiff",
  "jobs",
  "page",
  "regex",
  "repository",
  "ring",
  "run",
+ "serde",
  "serde_json",
  "session",
  "setup",
@@ -528,6 +533,21 @@ dependencies = [
  "base",
  "regex",
  "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "requests"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "github",
+ "guard",
+ "jiff",
+ "regex",
+ "run",
  "serde",
  "serde_json",
  "tempfile",

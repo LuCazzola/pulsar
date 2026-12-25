@@ -1,5 +1,5 @@
 //! What the agents' app needs, and what it must not have. Nothing changes on GitHub.
-use base::{Computer, Result, routines};
+use base::{Computer, Fault, Result, routines};
 use serde_json::{Value, json};
 use ureq::http::Method;
 
@@ -69,7 +69,7 @@ fn look(computer: &Computer, repo: &str, url: &str, api: &dyn Fn() -> Api, say: 
             return say("the app answers", End::Wrong(repair.into()));
         }
         Ok((status, _)) => return say("the app answers", End::NotKnown(format!("GitHub answered {}", status.as_u16()))),
-        Err(fault) => return say("the app answers", End::NotKnown(fault.to_string())),
+        Err(fault) => return say("the app answers", End::NotKnown(Fault::from(fault).to_string())),
     };
     let Some(slug) = about["slug"].as_str().filter(|slug| !slug.is_empty()) else {
         return say("the app answers", End::NotKnown("GitHub did not say its name".into()));
@@ -87,7 +87,7 @@ fn look(computer: &Computer, repo: &str, url: &str, api: &dyn Fn() -> Api, say: 
             return say(&on, End::Wrong(format!("{repair} {owner}/{name}. Then run `pulsar app` again")));
         }
         Ok((status, _)) => return say(&on, End::NotKnown(format!("GitHub answered {}", status.as_u16()))),
-        Err(fault) => return say(&on, End::NotKnown(fault.to_string())),
+        Err(fault) => return say(&on, End::NotKnown(Fault::from(fault).to_string())),
     };
     let chosen = match there["repository_selection"].as_str() {
         Some("selected") => End::Passed(String::new()),

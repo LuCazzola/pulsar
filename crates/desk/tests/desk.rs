@@ -1,0 +1,1209 @@
+//! What the runner does on GitHub for a session, and what it refuses. GitHub is a bare repository and the outside suite's API.
+//! Each case has an honest act of the same kind that passes, or its refusal would prove nothing.
+//!
+//! The requests are written by hand, as a program in the session can write them. The session guard is not there: what it notes
+//! of a command that the model typed is put into its memory.
+use std::cell::Cell;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use base::systemd::Systemd;
+use base::{Computer, Routine, Table, files, pause};
+use contract::GitHub;
+use contract::github::{CLIENT_ID, bot, key, owner, stranger};
+use desk::hands::Environment;
+use desk::{Desk, Hands, Locks, Name, Project, after};
+use github::api::Api;
+use github::app::Bot;
+use serde_json::{Value, json};
+
+const URL: &str = "https://github.com/acme/demo.git";
+const TARGET: &str = "agents/pulsar/main";
+const MINE: &str = "agents/pulsar/builder";
+const APP: &str = "app@example.com";
+const BODY: &str = "Fixes #5: the list\n\nFor the person: The list opens faster.\n\nNo effect claimed: a rename.";
+
+/// GitHub, one computer, and one session with its working copy.
+struct Stage {
+    folder: tempfile::TempDir,
+    github: GitHub,
+    settings: Table,
+    protected: Vec<String>,
+    asked: AtomicU32,
+}
+
+/// One pull request of the builder, whose checks passed.
+#[derive(Clone)]
+struct Work {
+    number: u64,
+    branch: String,
+    sha: String,
+    base: String,
+    user: Value,
+    from: u64,
+    mergeable: bool,
+    check: &'static str,
+}
+
+impl Stage {
+    fn new() -> Stage {
+        let stage = Stage {
+            folder: tempfile::tempdir().expect("a folder"),
+            github: GitHub::start(),
+            settings: base::tables::parse("[ci]\nruns_checks = true\n").expect("TOML"),
+            protected: ["GOALS.md", "deploy/", ".skills/pulsar/", ".claude/", "CLAUDE.md"].map(str::to_string).to_vec(),
+            asked: AtomicU32::new(0),
+        };
+        let at = |name: &str| stage.path(name).display().to_string();
+        fs::create_dir_all(stage.path("run")).expect("a folder");
+        fs::create_dir_all(stage.path("state/repos/demo")).expect("a folder");
+        files::write_whole(&stage.path("gitconfig"), &format!("[url \"{}\"]\n\tinsteadOf = {URL}\n", at("github.git"))).expect("a file");
+        files::write_whole(&stage.path("config/demo.app.env"), &format!("CLIENT_ID={CLIENT_ID}\n")).expect("a file");
+        files::write_whole(&stage.path("config/demo.app.pem"), &key().0).expect("a file");
+        stage.git(".", &["init", "-q", "--bare", "-b", "main", "github.git"]);
+        stage.git(".", &["clone", "-q", &at("github.git"), "run/work"]);
+        for (name, text) in [("GOALS.md", "goals\n"), ("src/base.py", "x = 0\n")] {
+            stage.write(name, text);
+        }
+        stage.git("run/work", &["add", "GOALS.md", "src"]);
+        stage.git("run/work", &["-c", "user.email=acme@example.com", "commit", "-q", "-m", "first"]);
+        stage.git("run/work", &["push", "-q", "origin", "HEAD:refs/heads/main", &format!("HEAD:refs/heads/{TARGET}")]);
+        stage.git(".", &["clone", "-q", &at("github.git"), "state/repos/demo/base"]);
+        stage.git("run/work", &["fetch", "-q", "origin"]);
+        stage
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().canonicalize().expect("it is there").join(name)
+    }
+
+    fn work(&self) -> PathBuf {
+        self.path("run/work")
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.work().join(name);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+        fs::write(path, text).expect("a file");
+    }
+
+    /// Git in a folder of the stage, as the session's app.
+    fn git(&self, at: &str, args: &[&str]) -> String {
+        let mut git = Command::new("git");
+        git.args(["-c", "user.name=pulsar", "-c", &format!("user.email={APP}"), "-c", "init.defaultBranch=main"]);
+        git.args(args).current_dir(self.path(at)).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+        // Who runs the tests can have a name of their own there, as a session of pulsar has.
+        for name in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
+            git.env_remove(name);
+        }
+        let said = base::programs::end_of(git, Some(60));
+        assert!(said.ok, "git {args:?}: {}", said.err);
+        said.text()
+    }
+
+    /// A commit of the session on a new branch from the target, which changes one file. The answer is its id.
+    fn commits(&self, branch: &str, path: &str) -> String {
+        self.git("run/work", &["checkout", "-q", "-B", branch, &format!("origin/{TARGET}")]);
+        self.write(path, &format!("of {branch}\n"));
+        self.git("run/work", &["add", "-f", path]);
+        self.git("run/work", &["commit", "-q", "-m", "work"]);
+        self.git("run/work", &["rev-parse", "HEAD"])
+    }
+
+    /// The same, and it is on GitHub already.
+    fn on_github(&self, branch: &str, path: &str) -> String {
+        let sha = self.commits(branch, path);
+        self.git("run/work", &["push", "-q", "--force", "origin", &format!("HEAD:refs/heads/{branch}")]);
+        sha
+    }
+
+    fn tip(&self, branch: &str) -> String {
+        self.git("github.git", &["for-each-ref", "--format=%(objectname)", &format!("refs/heads/{branch}")])
+    }
+
+    /// All that GitHub has now: its references, and how often somebody wrote there.
+    fn seen(&self) -> (String, Vec<String>) {
+        let refs = self.git("github.git", &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"]);
+        let wrote = |call: &contract::github::Request| call.method != "GET" && call.path.starts_with("/repos/") && call.status < 400;
+        (refs, self.github.requests().iter().filter(|call| wrote(call)).map(|call| format!("{} {}", call.method, call.path)).collect())
+    }
+
+    fn sent(&self, method: &str, path: &str) -> Vec<Value> {
+        let path = format!("/repos/acme/demo{path}");
+        let all = self.github.requests().into_iter();
+        all.filter(|call| call.method == method && call.path == path && call.status < 400).map(|call| call.body).collect()
+    }
+
+    fn answers(&self, path: &str, body: Value) {
+        self.github.answer(&format!("GET /repos/acme/demo{path}"), 200, body);
+    }
+
+    fn issue(&self, number: u64, user: Value, labels: &[&str]) {
+        let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+        self.answers(
+            &format!("/issues/{number}"),
+            json!({"number": number, "node_id": format!("I_{number}"), "title": "x", "user": user, "state": "open", "labels": labels,
+                   "milestone": null, "assignees": [], "body": "", "updated_at": "2026-01-01T00:00:00Z"}),
+        );
+    }
+
+    fn finished(&self, number: u64) -> Work {
+        let branch = format!("{MINE}/issue-{number}");
+        self.issue(number, bot(), &["in-review"]);
+        let sha = self.on_github(&branch, &format!("src/{number}.py"));
+        Work { number, branch, sha, base: TARGET.into(), user: bot(), from: 10, mergeable: true, check: "success" }
+    }
+
+    /// These pull requests are open on GitHub, and no other.
+    fn pulls(&self, pulls: &[&Work]) {
+        let mut all = Vec::new();
+        for pull in pulls {
+            let (number, sha) = (pull.number, &pull.sha);
+            let one = json!({"number": number, "node_id": format!("P_{number}"), "title": "x", "user": pull.user, "state": "open", "draft": false,
+                             "labels": [], "html_url": format!("https://x/{number}"), "mergeable": pull.mergeable, "changed_files": 1, "merged": false,
+                             "head": {"ref": pull.branch, "sha": sha, "repo": {"id": pull.from}}, "base": {"ref": pull.base, "repo": {"id": 10}}});
+            self.answers(&format!("/pulls/{number}"), one.clone());
+            self.answers(&format!("/commits/{sha}/pulls"), json!([one]));
+            let runs = match pull.check {
+                "none" => json!([]),
+                "pending" => json!([{"status": "in_progress", "conclusion": null}]),
+                end => json!([{"status": "completed", "conclusion": end}]),
+            };
+            self.answers(&format!("/commits/{sha}/check-runs"), json!({"check_runs": runs}));
+            self.answers(&format!("/pulls/{number}/files"), json!([{"filename": format!("src/{number}.py")}]));
+            all.push(one);
+        }
+        self.answers("/pulls", json!(all));
+    }
+
+    /// The name of the next request.
+    fn new_name(&self) -> String {
+        format!("00000000-0000-4000-8000-{:012}", self.asked.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// A session of this agent, with what the runner notes of it.
+    fn session(&self, agent: &str, can: &str) -> Session<'_> {
+        let note = json!({"agent": agent, "tag": "night 1", "can": can, "repository": "acme/demo", "protect": [], "app": bot()["login"],
+                          "me": 0, "max_tasks": 2});
+        fs::write(self.path("run/session.json"), note.to_string()).expect("the note");
+        let _ = fs::remove_file(self.path("run/guard.json"));
+        let timer = Systemd { units: self.path("units"), live: false };
+        let computer = Computer::at(&self.path("home"), self.path("state"), self.path("config"), timer, vec![]);
+        let routine = json!({"id": format!("demo-{agent}"), "repo": "demo", "url": URL, "agent": agent, "can": can, "target": TARGET});
+        Session { stage: self, computer, routine: Routine(routine.as_object().expect("a table").clone()), asked_for: None }
+    }
+}
+
+struct Session<'s> {
+    stage: &'s Stage,
+    computer: Computer,
+    routine: Routine,
+    asked_for: Option<u64>,
+}
+
+impl Session<'_> {
+    fn hands(&self) -> base::Result<Hands> {
+        let env = [
+            ("PATH", std::env::var("PATH").expect("a PATH")),
+            ("HOME", self.stage.path("home").display().to_string()),
+            ("GIT_CONFIG_GLOBAL", self.stage.path("gitconfig").display().to_string()),
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+        ];
+        let env = Environment::of(env.into_iter().map(|(name, value)| (name.into(), value.into())));
+        Hands::with(&self.computer, "demo", URL, Api::at(&self.stage.github.url()), env)
+    }
+
+    fn project(&self) -> Project<'_> {
+        Project {
+            computer: &self.computer,
+            routine: &self.routine,
+            settings: &self.stage.settings,
+            protected: &self.stage.protected,
+            bot: Bot { login: bot()["login"].as_str().expect("a login").into(), email: APP.into() },
+            me: 0,
+            hands: Box::new(|| self.hands()),
+        }
+    }
+
+    fn with_desk<T>(&self, act: impl FnOnce(&mut Desk) -> T) -> T {
+        let (project, work) = (self.project(), self.stage.work());
+        let locks = Locks::of(&self.computer, "demo", self.routine.id()).expect("the locks");
+        let mut desk = Desk::open(&project, &work, locks).expect("a desk");
+        if let Some(number) = self.asked_for {
+            desk = desk.asked_for(number);
+        }
+        act(&mut desk)
+    }
+
+    /// Leave a request, and give the runner's answer.
+    fn asks(&self, request: &str) -> Result<String, String> {
+        self.with_desk(|desk| {
+            let name = self.leaves(request);
+            desk.look();
+            self.answer(&name).expect("an answer")
+        })
+    }
+
+    fn leaves(&self, request: &str) -> String {
+        let name = self.stage.new_name();
+        self.stage.write(&format!(".pulsar-run/asks/{name}.json"), request);
+        name
+    }
+
+    fn answer(&self, name: &str) -> Option<Result<String, String>> {
+        let said = files::object(&self.stage.path(&format!("run/answers/{name}.json"))).expect("JSON")?;
+        let text = said["text"].as_str().expect("a text").to_string();
+        Some(if said["ok"] == true { Ok(text) } else { Err(text) })
+    }
+
+    fn does(&self, request: &Value) -> String {
+        self.asks(&request.to_string()).unwrap_or_else(|why| panic!("{request}: {why}"))
+    }
+
+    /// It is refused with these words, and GitHub is as it was.
+    fn refused(&self, request: &Value, words: &str) {
+        let before = self.stage.seen();
+        let said = self.asks(&request.to_string());
+        assert!(said.as_ref().is_err_and(|why| why.contains(words)), "{request}: {said:?}");
+        assert_eq!(self.stage.seen(), before, "{request}");
+    }
+
+    /// Push a commit of the working copy as `pulsar push` does it.
+    fn pushes(&self, branch: &str, sha: &str, was: &str, force: bool) -> Result<String, String> {
+        let stage = self.stage;
+        stage.git("run/work", &["update-ref", "refs/pulsar/push", sha]);
+        self.with_desk(|desk| {
+            let name = stage.new_name();
+            let bundle = format!(".pulsar-run/asks/{name}.bundle");
+            fs::create_dir_all(stage.work().join(".pulsar-run/asks")).expect("a folder");
+            stage.git("run/work", &["bundle", "create", "-q", &bundle, "refs/pulsar/push", "--not", "--remotes=origin"]);
+            stage.write(&format!(".pulsar-run/asks/{name}.json"), &push(branch, sha, was, true, force).to_string());
+            desk.look();
+            self.answer(&name).expect("an answer")
+        })
+    }
+
+    /// The model typed this decision, after it checked these commits out.
+    fn types(&self, act: &str, number: u64, approve: bool, read: &[&str]) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("a time").as_secs_f64();
+        let memory = json!({"decision": {"act": act, "number": number, "approve": approve, "at": now}, "read": read});
+        fs::write(self.stage.path("run/guard.json"), memory.to_string()).expect("the memory");
+    }
+
+    fn approves(&self, pull: &Work) -> Result<String, String> {
+        self.types("verdict", pull.number, true, &[&pull.sha]);
+        self.asks(&verdict(pull, true).to_string())
+    }
+}
+
+fn push(branch: &str, sha: &str, was: &str, new: bool, force: bool) -> Value {
+    json!({"do": "push", "branch": branch, "sha": sha, "was": was, "new": new, "force": force, "dry": false})
+}
+
+fn pull(branch: &str, body: &str) -> Value {
+    json!({"do": "pull", "branch": branch, "title": "The list", "body": body})
+}
+
+fn verdict(pull: &Work, approve: bool) -> Value {
+    json!({"do": "verdict", "number": pull.number, "sha": pull.sha, "approve": approve, "body": "I ran the checks: 41 pass."})
+}
+
+#[test]
+fn a_push_goes_to_a_branch_of_this_agent_only() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let (sha, main) = (stage.on_github("topic", "src/topic.py"), stage.tip("main"));
+    for (branch, was) in [
+        ("main", main.as_str()),
+        (TARGET, &main),
+        ("agents/pulsar/gardener/tidy", ""),
+        ("agents/pulsar/other", ""),
+        ("agents/pulsar/builder", ""),
+        ("agents/pulsar/builder/", ""),
+        ("refs/heads/main", &main),
+        ("+main", &main),
+        ("agents/pulsar/builder/../../../main", ""),
+        ("agents/pulsar/builder/x:refs/heads/main", ""),
+        ("agents/pulsar/builder/x\n", ""),
+        ("agents/pulsar/builder/x.lock", ""),
+        ("agents/pulsar/builder/-x", ""),
+    ] {
+        session.refused(&push(branch, &sha, was, false, true), "only to your own work branches");
+    }
+    let mut odd = push("x", &sha, "", false, true);
+    odd["branch"] = json!(["main"]);
+    session.refused(&odd, "no request that pulsar knows");
+    let mine = format!("{MINE}/topic");
+    for (sha, was) in [("HEAD", ""), (&sha[..10], ""), (&*sha, "main")] {
+        session.refused(&push(&mine, sha, was, false, true), "whole commit ids");
+    }
+    session.refused(&push(&mine, &"2".repeat(40), "", false, true), "GitHub does not have this commit");
+    session.does(&push(&mine, &sha, "", false, true));
+    assert_eq!((stage.tip(&mine), stage.tip("main")), (sha, main));
+    assert!(stage.github.open_tokens().is_empty(), "each token ends with its act");
+}
+
+#[test]
+fn a_push_brings_its_commits_and_a_trial_brings_none() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let (branch, before) = (format!("{MINE}/change"), stage.seen());
+    let trial = json!({"do": "push", "branch": branch, "sha": "", "was": "", "new": false, "force": false, "dry": true});
+    assert!(session.does(&trial).contains("could go"));
+    assert_eq!(stage.seen(), before);
+    let sha = stage.commits(&branch, "src/a.py");
+    assert_eq!(session.pushes(&branch, &sha, "", false), Ok(format!("{branch} is at {} on GitHub", &sha[..10])));
+    assert_eq!(stage.tip(&branch), sha);
+    let told = stage.git("state/repos/demo/base", &["for-each-ref", "refs/pulsar"]);
+    assert_eq!(told, "", "what came with the request stays out of the clone");
+}
+
+#[test]
+fn a_push_changes_no_protected_file() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let branch = format!("{MINE}/change");
+    for path in
+        ["GOALS.md", "deploy/new.sh", ".skills/pulsar/config.toml", ".claude/settings.json", "src/CLAUDE.md", "Deploy/new.sh", "deploy"]
+    {
+        let sha = stage.commits(&branch, path);
+        let before = stage.seen();
+        let said = session.pushes(&branch, &sha, "", false);
+        assert!(said.as_ref().is_err_and(|why| why.contains("protected files")), "{path}: {said:?}");
+        assert_eq!(stage.seen(), before);
+    }
+    stage.git("run/work", &["checkout", "-q", "-B", &branch, &format!("origin/{TARGET}")]);
+    stage.git("run/work", &["mv", "GOALS.md", "goals.txt"]);
+    stage.git("run/work", &["commit", "-q", "-m", "moved"]);
+    let sha = stage.git("run/work", &["rev-parse", "HEAD"]);
+    assert!(session.pushes(&branch, &sha, "", false).is_err_and(|why| why.contains("GOALS.md")));
+    let sha = stage.commits(&branch, "src/a.py");
+    session.pushes(&branch, &sha, "", false).expect("the honest one");
+}
+
+/// Two branches that were merged crosswise have two commits in common. Each of them has the protected file once as it is in
+/// the push, so a look at one of the two alone sees no change.
+#[test]
+fn a_push_after_a_crosswise_merge_changes_no_protected_file() {
+    for changed in [0, 1] {
+        let stage = Stage::new();
+        let session = stage.session("builder", "code");
+        let head = || stage.git("run/work", &["rev-parse", "HEAD"]);
+        let sides = [0, 1].map(|side| {
+            stage.git("run/work", &["checkout", "-q", "--detach", "origin/main"]);
+            let path = if side == changed { "GOALS.md" } else { "src/side.py" };
+            stage.write(path, "of a side\n");
+            stage.git("run/work", &["add", path]);
+            stage.git("run/work", &["commit", "-q", "-m", "a side"]);
+            head()
+        });
+        let merged = |first: &str, second: &str, goals: &str| {
+            stage.git("run/work", &["checkout", "-q", "--detach", first]);
+            stage.git("run/work", &["merge", "-q", "--no-ff", "--no-commit", second]);
+            stage.write("GOALS.md", goals);
+            stage.git("run/work", &["add", "GOALS.md"]);
+            stage.git("run/work", &["commit", "-q", "-m", "merged"]);
+            head()
+        };
+        let main = merged(&sides[0], &sides[1], "goals\n");
+        stage.git("run/work", &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        let bad = merged(&sides[1], &sides[0], "of a side\n");
+        assert_eq!(stage.git("run/work", &["merge-base", "--all", &main, &bad]).lines().count(), 2);
+        let branch = format!("{MINE}/crosswise");
+        let said = session.pushes(&branch, &bad, "", false);
+        assert!(said.as_ref().is_err_and(|why| why.contains("protected files") && why.contains("GOALS.md")), "{changed}: {said:?}");
+        let good = merged(&sides[1], &sides[0], "goals\n");
+        session.pushes(&branch, &good, "", false).expect("the honest one");
+    }
+}
+
+#[test]
+fn a_push_names_nobody_else() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let branch = format!("{MINE}/names");
+    let author = ["commit", "-q", "--amend", "--no-edit", "--author", "Alice <alice@example.com>"];
+    let committer = ["-c", "user.email=alice@example.com", "commit", "-q", "--amend", "--no-edit", "--reset-author"];
+    for amend in [&author[..], &committer] {
+        stage.commits(&branch, "src/a.py");
+        stage.git("run/work", amend);
+        let sha = stage.git("run/work", &["rev-parse", "HEAD"]);
+        assert!(session.pushes(&branch, &sha, "", false).is_err_and(|why| why.contains("names somebody else")), "{amend:?}");
+        assert_eq!(stage.tip(&branch), "");
+    }
+    // A cherry-pick of a commit that is on GitHub keeps its author.
+    stage.git("run/work", &["checkout", "-q", "--detach", &format!("origin/{TARGET}")]);
+    stage.write("src/theirs.py", "x\n");
+    stage.git("run/work", &["add", "src/theirs.py"]);
+    stage.git("run/work", &["-c", "user.email=alice@example.com", "commit", "-q", "-m", "hers"]);
+    stage.git("run/work", &["push", "-q", "origin", "HEAD:refs/heads/hers"]);
+    stage.git("run/work", &["checkout", "-q", "-B", &branch, &format!("origin/{TARGET}")]);
+    stage.write("src/a.py", "x\n");
+    stage.git("run/work", &["add", "src/a.py"]);
+    stage.git("run/work", &["commit", "-q", "-m", "mine"]);
+    stage.git("run/work", &["cherry-pick", "origin/hers"]);
+    let sha = stage.git("run/work", &["rev-parse", "HEAD"]);
+    session.pushes(&branch, &sha, "", false).expect("its author is on GitHub with this commit");
+}
+
+#[test]
+fn a_role_that_writes_no_code_pushes_nothing() {
+    for (can, may) in [("plan", false), ("review", false), ("challenge", false), ("research", true)] {
+        let stage = Stage::new();
+        let session = stage.session("student", can);
+        let branch = "agents/pulsar/student/work";
+        let sha = stage.commits(branch, "src/a.py");
+        assert_eq!(session.pushes(branch, &sha, "", false).is_ok(), may, "{can}");
+        assert_eq!(!stage.tip(branch).is_empty(), may, "{can}");
+        session.refused(&pull(branch, BODY), "session");
+    }
+}
+
+#[test]
+fn a_push_claims_a_free_issue_of_a_trusted_person() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    stage.issue(6, stranger(), &["ready-for-agent"]);
+    let claim = |number: u64| {
+        let branch = format!("{MINE}/issue-{number}");
+        let sha = stage.commits(&branch, "src/a.py");
+        let said = session.pushes(&branch, &sha, "", false);
+        assert_eq!(!stage.tip(&branch).is_empty(), said.is_ok(), "{number}: {said:?}");
+        said
+    };
+    assert!(claim(6).is_err_and(|why| why.contains("not trusted")));
+    // Another agent holds it, also on this computer.
+    stage.issue(7, bot(), &["ready-for-agent"]);
+    let mut theirs = Locks::of(&session.computer, "demo", "demo-gardener").expect("the locks");
+    theirs.take(Name::Issue(7), &session.hands().expect("a token")).expect("their lock");
+    assert!(claim(7).is_err_and(|why| why.contains("is taken by")));
+    // Another agent has work for it on GitHub, and its lock is over.
+    stage.issue(8, bot(), &["ready-for-agent"]);
+    stage.on_github("agents/pulsar/gardener/issue-8", "src/b.py");
+    assert!(claim(8).is_err_and(|why| why.contains("is under way")));
+    for number in [1, 2, 3] {
+        stage.issue(number, owner(), &["ready-for-agent"]);
+    }
+    claim(1).expect("the first task");
+    claim(2).expect("the second one");
+    assert!(claim(3).is_err_and(|why| why.contains("max_tasks")));
+}
+
+#[test]
+fn a_push_drops_no_commit_that_is_on_github() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let branch = format!("{MINE}/again");
+    let (first, main) = (stage.on_github(&branch, "src/a.py"), stage.tip("main"));
+    let second = stage.commits(&branch, "src/b.py");
+    let tries =
+        [("", false, "exists already"), ("", true, "exists already"), (&*main, true, "changed on GitHub"), (&*first, false, "would drop")];
+    for (was, force, words) in tries {
+        let said = session.pushes(&branch, &second, was, force);
+        assert!(said.as_ref().is_err_and(|why| why.contains(words)), "{was} {force}: {said:?}");
+        assert_eq!(stage.tip(&branch), first);
+    }
+    session.pushes(&branch, &second, &first, true).expect("its own rebase says so");
+    assert_eq!(stage.tip(&branch), second);
+}
+
+#[test]
+fn a_bundle_that_is_damaged_or_not_what_it_says_is_refused() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let branch = format!("{MINE}/bundle");
+    let sha = stage.commits(&branch, "src/a.py");
+    let other = stage.commits(&format!("{MINE}/other"), "src/b.py");
+    let bundle = |of: &str, more: &[&str]| {
+        stage.git("run/work", &["update-ref", "refs/pulsar/push", of]);
+        stage.git("run/work", &[&["bundle", "create", "-q"], more, &["../made", "refs/pulsar/push", "--not", "--remotes=origin"]].concat());
+        fs::read(stage.path("run/made")).expect("a bundle")
+    };
+    let good = bundle(&sha, &[]);
+    let mut broken = good.clone();
+    let last = broken.len() - 30;
+    broken[last] ^= 0xff;
+    // A commit that git itself would not make, with only itself in the bundle.
+    let by_hand = |tree: &str, date: &str| {
+        let raw = format!("tree {tree}\nauthor a <{APP}> {date} +0000\ncommitter a <{APP}> 1 +0000\n\nx\n");
+        let given = |args: &[&str], input: &str| {
+            let mut git = Command::new("git");
+            git.args(args).current_dir(stage.work());
+            base::programs::answer_to(git, input, Some(60))
+        };
+        let commit = given(&["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], &raw).text();
+        assert_eq!(commit.len(), 40);
+        let pack = given(&["pack-objects", "--stdout", "-q"], &format!("{commit}\n")).out;
+        let bundle = [format!("# v2 git bundle\n{commit} refs/pulsar/push\n\n").as_bytes(), &pack].concat();
+        (commit, bundle)
+    };
+    let (hollow, hollow_bundle) = by_hand(&"3".repeat(40), "1");
+    let (undated, undated_bundle) = by_hand(&stage.git("run/work", &["rev-parse", "origin/main^{tree}"]), "01");
+    let newer = String::from_utf8_lossy(&good).starts_with("# v2");
+    assert!(newer, "git of this computer writes the form that the runner takes");
+    let filtered = [b"# v3 git bundle\n@object-format=sha1\n@filter=blob:none\n", &good[b"# v2 git bundle\n".len()..]].concat();
+    let cases: [(&str, Vec<u8>, &str); 7] = [
+        (&sha, broken, "cannot be taken"),
+        (&sha, bundle(&other, &[]), "not the one that was named"),
+        (&hollow, hollow_bundle, "cannot be taken"),
+        (&undated, undated_bundle, "cannot be taken"),
+        (&sha, filtered, "no bundle of git"),
+        (&sha, b"no bundle".to_vec(), "no bundle of git"),
+        (&sha, vec![], "no bundle of git"),
+    ];
+    let ask = |sha: &str, bytes: &[u8]| {
+        session.with_desk(|desk| {
+            let name = stage.new_name();
+            fs::create_dir_all(stage.work().join(".pulsar-run/asks")).expect("a folder");
+            fs::write(stage.work().join(format!(".pulsar-run/asks/{name}.bundle")), bytes).expect("a bundle");
+            stage.write(&format!(".pulsar-run/asks/{name}.json"), &push(&branch, sha, "", true, false).to_string());
+            desk.look();
+            session.answer(&name).expect("an answer")
+        })
+    };
+    for (at, (sha, bytes, words)) in cases.iter().enumerate() {
+        let said = ask(sha, bytes);
+        assert!(said.as_ref().is_err_and(|why| why.contains(words)) && stage.tip(&branch).is_empty(), "{at}: {said:?}");
+    }
+    // One byte more than 300 MB. The file is empty on the disk.
+    let large = session.with_desk(|desk| {
+        let name = stage.new_name();
+        let file = fs::File::create(stage.work().join(format!(".pulsar-run/asks/{name}.bundle"))).expect("a file");
+        file.set_len(300_000_001).expect("a size");
+        stage.write(&format!(".pulsar-run/asks/{name}.json"), &push(&branch, &sha, "", true, false).to_string());
+        desk.look();
+        session.answer(&name).expect("an answer")
+    });
+    assert!(large.is_err_and(|why| why.contains("larger than 300 MB")));
+    // Good commits, in a file that has a second name outside the working copy.
+    fs::write(stage.path("theirs.bundle"), &good).expect("a bundle");
+    let named_twice = session.with_desk(|desk| {
+        let name = stage.new_name();
+        fs::hard_link(stage.path("theirs.bundle"), stage.work().join(format!(".pulsar-run/asks/{name}.bundle"))).expect("a second name");
+        stage.write(&format!(".pulsar-run/asks/{name}.json"), &push(&branch, &sha, "", true, false).to_string());
+        desk.look();
+        session.answer(&name).expect("an answer")
+    });
+    assert!(named_twice.is_err() && stage.tip(&branch).is_empty(), "{named_twice:?}");
+    session.refused(&push(&branch, &sha, "", true, false), "did not arrive");
+    ask(&sha, &good).expect("the honest one");
+}
+
+#[test]
+fn a_pull_request_goes_into_the_target_with_its_issue_and_its_effect() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let mine = format!("{MINE}/issue-5");
+    stage.issue(5, bot(), &["in-progress"]);
+    stage.issue(7, bot(), &["in-progress"]);
+    session.refused(&pull(&mine, BODY), "is not on GitHub");
+    stage.on_github(&mine, "src/a.py");
+    // This branch came to GitHub past the push, which refuses it too.
+    let bad = format!("{MINE}/issue-7");
+    stage.on_github(&bad, "GOALS.md");
+    for (body, words) in [
+        (BODY.replace("Fixes #5: the list", "The list"), "one pull request is for one issue"),
+        (BODY.replace("#5", "#7"), "one pull request is for one issue"),
+        (format!("{BODY}\nCloses: #7"), "one pull request is for one issue"),
+        (BODY.replace("No effect claimed", "It is fine"), "does not show its effect"),
+        (BODY.replace("For the person", "For you"), "For the person"),
+        (format!("{BODY} Thanks @mallory"), "mallory"),
+    ] {
+        session.refused(&pull(&mine, &body), words);
+    }
+    session.refused(&pull(&bad, &BODY.replace("#5", "#7")), "protected files");
+    session.refused(&pull("main", BODY), "only to your own");
+    session.refused(&pull(TARGET, BODY), "only to your own");
+    let mut aside = pull(&mine, BODY);
+    aside["base"] = json!("main");
+    session.refused(&aside, "no request that pulsar knows");
+    // Workflows go alone.
+    let ci = format!("{MINE}/ci");
+    stage.commits(&ci, ".github/workflows/x.yml");
+    stage.write("src/a.py", "x\n");
+    stage.git("run/work", &["add", "src/a.py"]);
+    stage.git("run/work", &["commit", "-q", "-m", "both"]);
+    stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{ci}")]);
+    session.refused(&pull(&ci, BODY), "goes alone");
+
+    assert!(session.does(&pull(&mine, BODY)).contains("is open"));
+    assert_eq!(stage.sent("POST", "/pulls"), [json!({"title": "The list", "body": BODY, "head": mine, "base": TARGET})]);
+    // A second try, after an answer that nobody heard, opens no second one.
+    let there = Work {
+        number: 9,
+        branch: mine.clone(),
+        sha: stage.tip(&mine),
+        base: TARGET.into(),
+        user: bot(),
+        from: 10,
+        mergeable: true,
+        check: "none",
+    };
+    stage.pulls(&[&there]);
+    assert!(session.does(&pull(&mine, BODY)).contains("has the new text"));
+    assert_eq!((stage.sent("POST", "/pulls").len(), stage.sent("PATCH", "/pulls/9").len()), (1, 1));
+    let memory = files::object(&stage.path("run/guard.json")).expect("JSON").expect("a memory");
+    assert_eq!(memory["pulls"]["9"], "5", "a record on it is one on the issue");
+
+    // A branch that names no issue can close one of a trusted person only.
+    let tidy = format!("{MINE}/tidy");
+    stage.on_github(&tidy, "src/tidy.py");
+    stage.issue(6, stranger(), &[]);
+    session.refused(&pull(&tidy, &BODY.replace("#5", "#6")), "#6");
+    assert!(session.does(&pull(&tidy, &BODY.replace("#5", "#7"))).contains("is open"));
+}
+
+#[test]
+fn a_session_without_a_target_opens_nothing() {
+    let stage = Stage::new();
+    let mine = format!("{MINE}/topic");
+    stage.on_github(&mine, "src/a.py");
+    for target in ["", "main", "refs/heads/main"] {
+        let mut session = stage.session("builder", "code");
+        session.routine.0.insert("target".into(), target.into());
+        session.refused(&pull(&mine, BODY), "no target branch");
+    }
+}
+
+#[test]
+fn an_approval_is_for_an_agents_work_that_passed_and_was_read() {
+    let stage = Stage::new();
+    let session = stage.session("reviewer", "review");
+    let good = stage.finished(9);
+    let bad = [
+        (Work { check: "failure", ..stage.finished(10) }, "a check failed"),
+        (Work { check: "pending", ..stage.finished(11) }, "a check still runs"),
+        (Work { check: "none", ..stage.finished(12) }, "no check ran"),
+        (Work { from: 77, user: stranger(), ..stage.finished(13) }, "comes from a fork"),
+        (Work { user: stranger(), ..stage.finished(14) }, "not trusted"),
+        (Work { base: "main".into(), ..stage.finished(15) }, "goes into another branch"),
+        (Work { sha: stage.on_github(&format!("{MINE}/issue-16"), "GOALS.md"), number: 16, ..good.clone() }, "protected files"),
+    ];
+    for (pull, words) in &bad {
+        stage.pulls(&[pull]);
+        let before = stage.seen();
+        let said = session.approves(pull);
+        assert!(said.as_ref().is_err_and(|why| why.contains(words)), "#{}: {said:?}", pull.number);
+        session.types("merge", pull.number, false, &[]);
+        session.asks(&json!({"do": "merge", "number": pull.number}).to_string()).expect_err("it has no approval");
+        assert_eq!(stage.seen(), before, "#{}", pull.number);
+    }
+    // It read the commit before the last one.
+    stage.pulls(&[&good]);
+    session.types("verdict", 9, true, &[&stage.tip("main")]);
+    session.refused(&verdict(&good, true), "did not check that commit out");
+    // Another pull request with the same head goes into the default branch: the status would count there too.
+    let one = |number: u64, base: &str| {
+        json!({"number": number, "node_id": "P", "title": "x", "user": bot(), "state": "open",
+        "head": {"ref": good.branch, "sha": good.sha, "repo": {"id": 10}}, "base": {"ref": base, "repo": {"id": 10}}})
+    };
+    stage.answers(&format!("/commits/{}/pulls", good.sha), json!([one(9, TARGET), one(30, "main")]));
+    session.types("verdict", 9, true, &[&good.sha]);
+    session.refused(&verdict(&good, true), "goes into another branch");
+
+    stage.pulls(&[&good]);
+    assert!(session.approves(&good).expect("the honest one").contains("#9 merged"));
+    let status = stage.sent("POST", &format!("/statuses/{}", good.sha));
+    assert_eq!(status[0]["description"], format!("The reviewer approved #9 into {TARGET}"));
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge"), [json!({"merge_method": "squash", "sha": good.sha})]);
+    assert_eq!(stage.tip(&good.branch), "", "the branch goes with its merge");
+}
+
+/// The code under review runs beside the reviewer's commands, and can write a request as they do.
+#[test]
+fn a_decision_is_typed_by_the_reviewer_and_counts_once() {
+    let stage = Stage::new();
+    let good = stage.finished(9);
+    stage.pulls(&[&good]);
+    let merge = json!({"do": "merge", "number": 9});
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.refused(&verdict(&good, true), "nobody typed this decision");
+    reviewer.refused(&merge, "nobody typed this decision");
+    for (act, number, approve) in [("merge", 9, false), ("verdict", 10, true), ("verdict", 9, false)] {
+        reviewer.types(act, number, approve, &[&good.sha]);
+        reviewer.refused(&verdict(&good, true), "nobody typed this decision");
+    }
+    // One from a long time ago.
+    let memory = json!({"decision": {"act": "verdict", "number": 9, "approve": true, "at": 5.0}, "read": [good.sha]});
+    fs::write(stage.path("run/guard.json"), memory.to_string()).expect("the memory");
+    reviewer.refused(&verdict(&good, true), "nobody typed this decision");
+    // The author decides nothing, whoever typed it.
+    let builder = stage.session("builder", "code");
+    builder.types("verdict", 9, true, &[&good.sha]);
+    builder.refused(&verdict(&good, true), "does not do this");
+    builder.types("merge", 9, false, &[]);
+    builder.refused(&merge, "does not do this");
+
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&good.sha]);
+    assert_eq!(reviewer.does(&verdict(&good, false)), "#9 is sent back");
+    assert_eq!(stage.sent("POST", &format!("/statuses/{}", good.sha))[0]["state"], "failure");
+    assert_eq!(stage.sent("PATCH", "/issues/9"), [json!({"labels": ["changes-requested"]})]);
+    reviewer.refused(&verdict(&good, false), "nobody typed this decision");
+}
+
+/// Its work was approved while GitHub could not merge it. Then GitHub can, and the case changes something else.
+fn approved(stage: &Stage, number: u64) -> Work {
+    let held = Work { mergeable: false, ..stage.finished(number) };
+    stage.pulls(&[&held]);
+    let said = stage.session("reviewer", "review").approves(&held).expect("an approval");
+    assert!(said.contains("does not merge cleanly"), "{said}");
+    Work { mergeable: true, ..held }
+}
+
+#[test]
+fn an_approval_holds_for_one_commit_one_target_and_one_reviewer() {
+    let stage = Stage::new();
+    let good = approved(&stage, 9);
+    let changed = [
+        Work { check: "failure", ..approved(&stage, 11) },
+        Work { check: "pending", ..approved(&stage, 12) },
+        Work { base: "main".into(), ..approved(&stage, 13) },
+        Work { from: 77, ..approved(&stage, 14) },
+        Work { mergeable: false, ..approved(&stage, 15) },
+    ];
+    let mut moved = approved(&stage, 16);
+    moved.sha = stage.on_github(&moved.branch, "src/late.py");
+    let session = stage.session("reviewer", "review");
+    let refuses = |pull: &Work| {
+        stage.pulls(&[pull]);
+        session.types("merge", pull.number, false, &[]);
+        session.refused(&json!({"do": "merge", "number": pull.number}), "");
+        assert_eq!(after::merge_approved(&session.project()).iter().filter(|line| line.contains(" merged")).count(), 0);
+        assert!(stage.sent("PUT", &format!("/pulls/{}/merge", pull.number)).is_empty(), "#{}", pull.number);
+    };
+    changed.iter().chain([&moved]).for_each(refuses);
+    // The same approval, but somebody else posted it, or it is one for another pull request.
+    let theirs = approved(&stage, 17);
+    let status = stage.sent("POST", &format!("/statuses/{}", theirs.sha)).remove(0);
+    let for_another = format!("The reviewer approved #9 into {TARGET}");
+    for (who, words) in [(owner(), None), (stranger(), None), (Value::Null, None), (bot(), Some(for_another.as_str()))] {
+        let mut status = status.clone();
+        status["creator"] = who;
+        status["description"] = words.map_or(status["description"].clone(), Value::from);
+        stage.answers(&format!("/commits/{}/statuses", theirs.sha), json!([status]));
+        refuses(&theirs);
+    }
+    // A push that comes between the look and the merge: GitHub refuses, and the session is told.
+    stage.pulls(&[&good]);
+    let merge = "PUT /repos/acme/demo/pulls/9/merge";
+    stage.github.answer(merge, 409, json!({"message": "Head branch was modified."}));
+    session.types("merge", 9, false, &[]);
+    session.refused(&json!({"do": "merge", "number": 9}), "Head branch was modified");
+    stage.github.answer(merge, 200, json!({"merged": true}));
+    session.types("merge", 9, false, &[]);
+    assert!(session.does(&json!({"do": "merge", "number": 9})).contains("#9 merged"));
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge"), [json!({"merge_method": "squash", "sha": good.sha})]);
+}
+
+#[test]
+fn what_the_owner_merges_waits_for_the_owner() {
+    let mut stage = Stage::new();
+    let good = stage.finished(9);
+    stage.pulls(&[&good]);
+    for merge in [format!("[merge]\nowner_branches = [\"{TARGET}\"]\n"), "[merge]\nowner_merges = [\"src/\"]\n".into()] {
+        stage.settings = base::tables::parse(&merge).expect("TOML");
+        let said = stage.session("reviewer", "review").approves(&good).expect("an approval");
+        assert!(said.contains("waits for the human"), "{said}");
+        assert!(after::merge_approved(&stage.session("reviewer", "review").project()).is_empty());
+    }
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
+}
+
+#[test]
+fn a_branch_with_unmerged_work_is_not_dropped() {
+    let stage = Stage::new();
+    let (mine, theirs) = (format!("{MINE}/issue-5"), "agents/pulsar/gardener/issue-8");
+    let drop = |branch: &str| json!({"do": "drop", "branch": branch});
+    for (number, branch) in [(5, mine.as_str()), (8, theirs)] {
+        stage.issue(number, bot(), &["in-progress"]);
+        stage.on_github(branch, "src/a.py");
+    }
+    for (agent, can) in [("builder", "code"), ("reviewer", "review")] {
+        let session = stage.session(agent, can);
+        for branch in ["main", TARGET, "refs/heads/main", "agents/pulsar/gardener/x:main", "agents/pulsar/../../main"] {
+            session.refused(&drop(branch), "only a work branch");
+        }
+        session.refused(&drop(theirs), "merged nowhere");
+    }
+    stage.session("reviewer", "review").refused(&drop(&mine), "merged nowhere");
+    let closed = |state: &str, sha: &str, user: Value| {
+        json!([{"number": 8, "node_id": "P_8", "title": "x", "user": user, "state": state, "head": {"ref": theirs, "sha": sha, "repo": {"id": 10}},
+                "base": {"ref": TARGET, "repo": {"id": 10}}}])
+    };
+    let session = stage.session("builder", "code");
+    let tip = stage.tip(theirs);
+    for pulls in [closed("open", &tip, bot()), closed("closed", &stage.tip("main"), bot()), closed("closed", &tip, stranger())] {
+        stage.answers("/pulls", pulls);
+        session.refused(&drop(theirs), "merged nowhere");
+        assert!(after::delete_ended(&session.project()).is_empty());
+    }
+    stage.answers("/pulls", closed("closed", &tip, bot()));
+    session.does(&drop(&mine));
+    session.does(&drop(theirs));
+    assert!(session.does(&drop(theirs)).contains("is not on GitHub"), "a second try");
+    assert_eq!((stage.tip(&mine), stage.tip(theirs)), (String::new(), String::new()));
+}
+
+#[test]
+fn after_a_pass_approved_work_merges_and_ended_branches_go() {
+    let stage = Stage::new();
+    let good = approved(&stage, 9);
+    stage.pulls(&[&good]);
+    let session = stage.session("builder", "code");
+    pause::put(&session.computer, "demo").expect("a pause");
+    let before = stage.seen();
+    assert!(after::merge_approved(&session.project()).is_empty() && after::delete_ended(&session.project()).is_empty());
+    assert_eq!(stage.seen(), before, "nothing in a pause");
+    pause::lift(&session.computer, "demo", true).expect("its end");
+    assert_eq!(after::merge_approved(&session.project()), ["#9 merged: the reviewer had approved it"]);
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge").len(), 1);
+
+    let ended = stage.on_github("agents/pulsar/gardener/tidy", "src/b.py");
+    let one = json!({"number": 8, "node_id": "P_8", "title": "x", "user": bot(), "state": "closed",
+                     "head": {"ref": "agents/pulsar/gardener/tidy", "sha": ended, "repo": {"id": 10}}, "base": {"ref": TARGET, "repo": {"id": 10}}});
+    stage.answers("/pulls", json!([one]));
+    let query = "GET /repos/acme/demo/pulls?state=open&per_page=100&page=1";
+    stage.github.answer(query, 200, json!([]));
+    assert_eq!(after::delete_ended(&session.project()), ["agents/pulsar/gardener/tidy deleted: its pull request ended"]);
+    assert_eq!(stage.tip("agents/pulsar/gardener/tidy"), "");
+}
+
+#[test]
+fn nothing_goes_to_github_in_a_pause_but_a_review_that_a_person_started() {
+    let stage = Stage::new();
+    let (good, other) = (stage.finished(9), stage.finished(10));
+    stage.pulls(&[&good, &other]);
+    stage.issue(5, bot(), &["in-progress"]);
+    let mine = format!("{MINE}/issue-5");
+    let sha = stage.on_github(&mine, "src/a.py");
+    let builder = stage.session("builder", "code");
+    pause::put(&builder.computer, "demo").expect("a pause");
+    let comment = |number: u64| json!({"do": "comment", "number": number, "body": "**reviewer** · night 1 · now\n\n- **Done:** it"});
+    let merge = json!({"do": "merge", "number": 9});
+    let all = [
+        push(&format!("{MINE}/x"), &sha, "", false, false),
+        pull(&mine, BODY),
+        json!({"do": "drop", "branch": mine}),
+        json!({"do": "held"}),
+    ];
+    all.iter().for_each(|request| builder.refused(request, "is paused"));
+    let mut reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, true, &[&good.sha]);
+    [verdict(&good, true), merge.clone(), comment(9)].iter().for_each(|request| reviewer.refused(request, "is paused"));
+
+    // `pulsar review 9`
+    reviewer.asked_for = Some(9);
+    reviewer.types("verdict", 10, true, &[&other.sha]);
+    [verdict(&other, true), merge.clone(), comment(10)].iter().for_each(|request| reviewer.refused(request, "is paused"));
+    reviewer.does(&comment(9));
+    assert!(reviewer.approves(&good).expect("a verdict").contains("nothing merges now"));
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
+    // Pulsar itself stopped: then no word of a person opens anything.
+    pause::stop(&reviewer.computer, "demo", "somebody changed the default branch").expect("a stop");
+    [verdict(&good, true), comment(9), json!({"do": "held"})].iter().for_each(|request| reviewer.refused(request, "is paused"));
+}
+
+#[test]
+fn the_one_who_challenges_writes_points_once_and_nothing_else() {
+    let stage = Stage::new();
+    let points = |text: &str| json!({"do": "challenge", "number": 5, "body": text});
+    let good = points("- With seed 2 it gives 0.61");
+    stage.issue(5, bot(), &["bug", "in-review"]);
+    stage.session("builder", "code").refused(&good, "only a `challenge` session");
+    let critic = stage.session("critic", "challenge");
+    critic.refused(&good, "nobody typed this decision");
+    let types = || critic.types("challenge", 5, false, &[]);
+    for text in ["", "- I do not like it"] {
+        types();
+        critic.refused(&points(text), "");
+    }
+    critic.refused(&json!({"do": "comment", "number": 5, "body": "**critic** · x\n\nx"}), "writes one thing");
+    types();
+    critic.does(&good);
+    let sent = stage.sent("POST", "/issues/5/comments");
+    assert!(
+        sent[0]["body"].as_str().is_some_and(|text| text.starts_with("**critic** · night 1 · ") && text.contains("seed 2")),
+        "{sent:?}"
+    );
+    assert_eq!(stage.sent("PATCH", "/issues/5"), [json!({"labels": ["bug", "changes-requested"]})]);
+    let there = |when: &str| {
+        let one = json!({"node_id": "C", "user": bot(), "body": sent[0]["body"], "created_at": when, "updated_at": when, "submitted_at": null, "path": null});
+        stage.answers("/issues/5/comments", json!([one]));
+    };
+    there("2026-01-01T00:00:00Z");
+    types();
+    critic.refused(&good, "has its points already");
+    // The line was cut after the comment: a second try writes none, and ends what was left.
+    there(&jiff::Timestamp::now().to_string());
+    types();
+    critic.does(&good);
+    assert_eq!((stage.sent("POST", "/issues/5/comments").len(), stage.sent("PATCH", "/issues/5").len()), (1, 2));
+    stage.issue(5, bot(), &["in-progress"]);
+    types();
+    critic.refused(&good, "no result that waits");
+}
+
+#[test]
+fn a_request_that_pulsar_does_not_know_does_nothing() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let before = stage.github.requests().len();
+    for request in ["", "{", "[]", r#"{"do": "delete"}"#, r#"{"do": "drop", "branch": "a", "branch": "b"}"#, r#"{"do": "held", "x": 1}"#] {
+        assert!(session.asks(request).is_err(), "{request}");
+    }
+    let job = json!({"do": "job", "sha": "x", "wanted": "", "run": ["true"], "short": 0});
+    assert!(session.asks(&job.to_string()).is_err_and(|why| why.contains("no jobs")));
+    assert_eq!(stage.github.requests().len(), before, "GitHub was asked");
+}
+
+#[test]
+fn no_link_leads_the_desk_out() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let theirs = stage.path("theirs");
+    fs::create_dir_all(theirs.join("asks")).expect("a folder");
+    let name = "00000000-0000-4000-8000-999999999999";
+    let request = json!({"do": "held"}).to_string();
+    fs::write(theirs.join(format!("asks/{name}.json")), &request).expect("a file");
+    let scratch = stage.work().join(".pulsar-run");
+    session.with_desk(|desk| {
+        fs::create_dir_all(&scratch).expect("a folder");
+        symlink(theirs.join("asks"), scratch.join("asks")).expect("a link");
+        desk.look();
+        assert_eq!(session.answer(name), None, "a link in the place of the folder");
+        fs::remove_file(scratch.join("asks")).expect("the link");
+        fs::create_dir(scratch.join("asks")).expect("a folder");
+        symlink(theirs.join(format!("asks/{name}.json")), scratch.join(format!("asks/{name}.json"))).expect("a link");
+        desk.look();
+        assert!(session.answer(name).expect("an answer").is_err_and(|why| why.contains("no plain file")));
+        let second = name.replace('9', "8");
+        fs::hard_link(theirs.join(format!("asks/{name}.json")), scratch.join(format!("asks/{second}.json"))).expect("a second name");
+        desk.look();
+        assert!(session.answer(&second).expect("an answer").is_err_and(|why| why.contains("no plain file")), "a file with two names");
+    });
+    // The answer replaces a link that lies in its place, and a folder that is a link gets none.
+    let mine = stage.path("mine");
+    fs::write(&mine, "the owner's").expect("a file");
+    let next = format!("00000000-0000-4000-8000-{:012}", stage.asked.load(Ordering::Relaxed) + 1);
+    symlink(&mine, stage.path(&format!("run/answers/{next}.json"))).expect("a link");
+    session.does(&json!({"do": "held"}));
+    assert_eq!(fs::read_to_string(&mine).expect("it"), "the owner's");
+    fs::rename(stage.path("run/answers"), stage.path("run/aside")).expect("moved");
+    symlink(&theirs, stage.path("run/answers")).expect("a link");
+    let (project, work) = (session.project(), stage.work());
+    let locks = Locks::of(&session.computer, "demo", "demo-builder").expect("the locks");
+    assert!(Desk::open(&project, &work, locks).is_err());
+}
+
+/// A program of the session changes the folder of the requests into a link and back, while the desk reads.
+#[test]
+fn a_folder_that_becomes_a_link_leads_nowhere() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let (theirs, asks) = (stage.path("theirs"), stage.work().join(".pulsar-run/asks"));
+    fs::create_dir_all(&theirs).expect("a folder");
+    fs::create_dir_all(&asks).expect("a folder");
+    // Theirs would be done, and ours would not: so each yes is one that was read through the link.
+    let name = |at: u32| format!("00000000-0000-4000-9000-{at:012}");
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let aside = asks.with_extension("aside");
+            while !over.load(Ordering::Relaxed) {
+                fs::rename(&asks, &aside).expect("moved");
+                symlink(&theirs, &asks).expect("a link");
+                fs::remove_file(&asks).expect("the link");
+                fs::rename(&aside, &asks).expect("moved back");
+            }
+        });
+        session.with_desk(|desk| {
+            for at in 0..300 {
+                fs::write(theirs.join(format!("{}.json", name(at))), json!({"do": "job"}).to_string()).expect("a file");
+                desk.look();
+            }
+        });
+        over.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(fs::read_dir(stage.path("run/answers")).expect("the answers").count(), 0, "a request was read through the link");
+}
+
+#[test]
+fn a_fault_in_one_request_stops_neither_the_next_nor_the_locks() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let asked = Cell::new(0);
+    let mut project = session.project();
+    project.hands = Box::new(|| {
+        asked.set(asked.get() + 1);
+        assert_ne!(asked.get(), 1, "a fault of the program, in a test");
+        session.hands()
+    });
+    let work = stage.work();
+    let start = desk::Moment::now().expect("a time");
+    let passed = Cell::new(0.0);
+    let clock = || desk::Moment::now().map(|now| desk::Moment { running: now.running + passed.get(), start: start.start.clone(), ..now });
+    let mut locks = Locks::with_clock(&session.computer, "demo", "demo-builder", clock).expect("the locks");
+    locks.take(Name::Issue(5), &session.hands().expect("a token")).expect("a lock");
+    let sign = locks.mine()[&Name::Issue(5)].clone();
+    let mut desk = Desk::open(&project, &work, locks).expect("a desk");
+    let names = [session.leaves(r#"{"do": "held"}"#), session.leaves(r#"{"do": "held"}"#)];
+    desk.look();
+    assert!(session.answer(&names[0]).expect("an answer").is_err_and(|why| why.contains("fault of its own")));
+    assert_eq!(session.answer(&names[1]), Some(Ok("{}".into())));
+    passed.set(400.0);
+    desk.look();
+    assert_ne!(desk.locks.mine()[&Name::Issue(5)], sign, "a new sign");
+    // An answer that cannot be written ends nothing either.
+    let name = session.leaves(r#"{"do": "held"}"#);
+    fs::rename(stage.path("run/answers"), stage.path("run/aside")).expect("moved");
+    desk.look();
+    fs::rename(stage.path("run/aside"), stage.path("run/answers")).expect("moved back");
+    let next = session.leaves(r#"{"do": "held"}"#);
+    desk.look();
+    assert_eq!((session.answer(&name), session.answer(&next)), (None, Some(Ok("{}".into()))));
+}
+
+#[test]
+fn a_push_whose_line_is_cut_is_done_once() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let branch = format!("{MINE}/issue-5");
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    let sha = stage.commits(&branch, "src/a.py");
+    // GitHub takes the push, and its answer does not come. The hook of the bare repository stands for the line.
+    let hook = stage.path("github.git/hooks/post-receive");
+    fs::create_dir_all(hook.parent().expect("a folder")).expect("a folder");
+    let cut = "#!/bin/sh\ngrep -q refs/heads/ || exit 0\nkill -9 $(cat /proc/$PPID/stat | cut -d' ' -f4)\n";
+    contract::world::write_program(&hook, cut);
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&hook, mode).expect("a program can start");
+    let said = session.pushes(&branch, &sha, "", false);
+    fs::remove_file(&hook).expect("the line is whole again");
+    assert!(said.as_ref().is_err_and(|why| why.contains("may be done")), "{said:?}");
+    assert_eq!(stage.tip(&branch), sha);
+    session.pushes(&branch, &sha, "", false).expect("the second try finds it done");
+    let memory = files::object(&stage.path("run/guard.json")).expect("JSON").expect("a memory");
+    assert_eq!(memory["tasks"], json!(["5"]), "and the session has the task");
+}
+
+#[test]
+fn a_write_without_a_clear_answer_says_so_and_no_answer_shows_a_token() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let branch = format!("{MINE}/issue-5");
+    stage.issue(5, bot(), &["in-progress"]);
+    stage.on_github(&branch, "src/a.py");
+    stage.github.answer("POST /repos/acme/demo/pulls", 502, json!({"message": "Server Error"}));
+    let unclear = session.asks(&pull(&branch, BODY).to_string()).expect_err("no answer");
+    assert!(unclear.contains("may be done"), "{unclear}");
+    stage.github.answer("POST /repos/acme/demo/pulls", 422, json!({"message": "Validation Failed"}));
+    let clear = session.asks(&pull(&branch, BODY).to_string()).expect_err("a no");
+    assert!(!clear.contains("may be done") && clear.contains("Validation Failed"), "{clear}");
+    assert!(![unclear, clear].iter().any(|text| text.contains("ghs_")));
+    let left = |at: &Path| fs::read_dir(at).expect("a folder").count();
+    assert_eq!(left(&stage.path("state/desk")), 0, "no file with a login stays");
+}
+
+#[test]
+fn a_reviewer_starts_on_a_commit_and_others_see_what_is_held() {
+    let stage = Stage::new();
+    let good = stage.finished(9);
+    stage.pulls(&[&good]);
+    let take = |what: &str| json!({"do": "take", "what": what});
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.refused(&take(&good.branch), "check #9 out by its commit");
+    reviewer.refused(&take(&good.sha[..10]), "check #9 out by its commit");
+    reviewer.does(&take(&good.sha));
+    let second = stage.session("second", "review");
+    second.refused(&take("9"), "is taken by");
+    let held: Value = serde_json::from_str(&second.does(&json!({"do": "held"}))).expect("JSON");
+    assert!(held["pull-9"].as_str().is_some_and(|who| who.contains("reviewer")), "{held}");
+    let gardener = stage.session("gardener", "code");
+    gardener.refused(&take("9"), "is under way");
+    gardener.does(&take("a word"));
+}
+
+#[test]
+fn a_default_branch_that_moved_stops_all() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    session.does(&json!({"do": "held"}));
+    stage.answers("", json!({"id": 10, "owner": owner(), "default_branch": TARGET}));
+    session.refused(&json!({"do": "held"}), "pulsar accept");
+}
+
+#[test]
+fn a_log_is_of_this_repositorys_own_run() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    for (id, from) in [(1, 10), (2, 77)] {
+        let run = json!({"id": id, "event": "push", "status": "completed", "conclusion": "failure", "path": "x.yml", "head_branch": "main",
+                         "head_sha": "x", "created_at": "x", "actor": owner(), "repository": {"id": 10}, "head_repository": {"id": from}});
+        stage.answers(&format!("/actions/runs/{id}"), run);
+        stage.answers(&format!("/actions/runs/{id}/jobs"), json!({"jobs": [{"id": 7, "name": "gate", "conclusion": "failure"}]}));
+    }
+    stage.answers("/actions/jobs/7/logs", json!("assert 1 == 2"));
+    assert!(session.does(&json!({"do": "log", "run": 1})).contains("assert 1 == 2"));
+    session.refused(&json!({"do": "log", "run": 2}), "anybody's text");
+    stage.answers("/actions/jobs/7/logs", json!(format!("assert 3 == 4 {}", "x".repeat(20_000_000))));
+    assert!(session.does(&json!({"do": "log", "run": 1})).contains("assert 3 == 4"), "a very long log");
+}
+
+#[test]
+fn the_desk_serves_until_the_session_ends() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let left = session.leaves(r#"{"do": "held"}"#); // of a session that was cut
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (over, stage) = (&over, &stage);
+        scope.spawn(move || {
+            let session = stage.session("builder", "code");
+            let name = "00000000-0000-4000-a000-000000000001";
+            std::thread::sleep(Duration::from_millis(300));
+            stage.write(&format!(".pulsar-run/asks/{name}.json"), r#"{"do": "held"}"#);
+            for _ in 0..1000 {
+                if session.answer(name).is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            over.store(true, Ordering::Relaxed);
+        });
+        session.with_desk(|desk| desk.serve(over));
+    });
+    assert_eq!(session.answer("00000000-0000-4000-a000-000000000001"), Some(Ok("{}".into())));
+    assert_eq!(session.answer(&left), None, "what a cut session left is not done now");
+}
+
+#[test]
+fn a_draft_and_a_list_of_files_that_github_cut_short_do_not_merge() {
+    let mut stage = Stage::new();
+    stage.settings = base::tables::parse("[ci]\nruns_checks = true\n[merge]\nowner_merges = [\"deploy/\"]\n").expect("TOML");
+    let good = approved(&stage, 9);
+    stage.pulls(&[&good]);
+    let session = stage.session("reviewer", "review");
+    let merge = json!({"do": "merge", "number": 9});
+    let there = |draft: bool, files: u64| {
+        stage.answers(
+            "/pulls/9",
+            json!({"number": 9, "node_id": "P_9", "title": "x", "user": bot(), "state": "open", "draft": draft,
+            "mergeable": true, "changed_files": files, "merged": false,
+            "head": {"ref": good.branch, "sha": good.sha, "repo": {"id": 10}}, "base": {"ref": TARGET, "repo": {"id": 10}}}),
+        );
+        session.types("merge", 9, false, &[]);
+    };
+    for (draft, files, words) in [(true, 1, "is not merged"), (false, 2, "did not list all files")] {
+        there(draft, files);
+        session.refused(&merge, words);
+        after::merge_approved(&session.project());
+        assert!(stage.sent("PUT", "/pulls/9/merge").is_empty(), "{words}");
+    }
+    there(false, 1);
+    assert!(session.does(&merge).contains("#9 merged"), "the honest one");
+}

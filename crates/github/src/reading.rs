@@ -12,10 +12,8 @@ use crate::milestones::{is_bucket, rank_of};
 use crate::reviews::review_of;
 use crate::trust::{Whose, word};
 use crate::writers::{Writers, as_written, comments_of};
+use crate::writing::UNSEEN;
 use crate::{Gh, Policy, Session};
-
-/// The page writes this sign, which has no width, behind an `@` or before a `/`, so that a person's words call nobody.
-const UNSEEN: char = '\u{200b}';
 
 fn login(user: Option<&Account>) -> &str {
     user.map(|user| user.login.as_str()).filter(|login| !login.is_empty()).unwrap_or("nobody")
@@ -206,7 +204,7 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
 
 /// Whether a run of the CI is of this repository's own code, and was started by it or by somebody who is trusted. A fork can
 /// call its branch `main` too, and the log of a run that an issue or a comment started can hold their text.
-fn is_own(run: &Run, policy: &Policy) -> bool {
+pub fn is_own(run: &Run, policy: &Policy) -> bool {
     run.head_repository.as_ref().is_some_and(|there| there.id == run.repository.id)
         && match run.event.as_str() {
             "push" | "schedule" | "workflow_dispatch" | "merge_group" => true,

@@ -190,12 +190,14 @@ fn the_state_goes_to_a_private_repository_of_its_own_only() {
         json!({"id": 20, "full_name": "other/place", "private": true}),
     ] {
         about(other.clone());
-        assert_eq!((page.publish().code, page.files()), (Some(1), vec![]), "{other}");
+        let ran = page.publish();
+        assert_eq!((ran.code, page.files()), (Some(1), vec![]), "{other} {ran:?}");
     }
     about(private);
     page.push(&owner(), &[("README.md".into(), "# My notes\n".into()), ("notes.txt".into(), "mine".into())]);
     let before = page.git(&["rev-parse", "main"], "");
-    assert_eq!(page.publish().code, Some(1), "somebody's own files were replaced");
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(1), "somebody's own files were replaced: {ran:?}");
     assert_eq!(page.git(&["rev-parse", "main"], ""), before);
     page.git(&["update-ref", "-d", "refs/heads/main"], "");
     let done = page.publish();
@@ -237,16 +239,19 @@ fn github_that_does_not_answer_leaves_the_last_state() {
     let (before, commit) = (page.state(), page.git(&["rev-parse", "main"], ""));
     let silent = |names: &[&'static str]| page.world.github.hosted(|page| page.silent = names.to_vec());
     silent(&["acme/demo", STATE_REPOSITORY]);
-    assert_eq!(page.publish().code, Some(1));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(1), "{ran:?}");
     assert_eq!(page.git(&["rev-parse", "main"], ""), commit);
     // The state repository is back, and the project is not: what was known stays, and the page says why it is old.
     silent(&["acme/demo"]);
-    assert_eq!(page.publish().code, Some(0));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     let old = state_with(&page, &["state.troubles"]);
     assert_eq!((&old["tasks"], &old["milestones"]), (&before["tasks"], &before["milestones"]));
     assert!(page.troubles().iter().any(|text| text.contains("acme/demo") && text.contains("502")), "{:?}", page.troubles());
     silent(&[]);
-    assert_eq!(page.publish().code, Some(0));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     assert_eq!(page.troubles(), Vec::<String>::new());
 }
 
@@ -286,8 +291,10 @@ fn each_request_of_the_owner_is_done() {
     world.with_work();
     job(&world, "j0123abcd", "demo");
     let page = world.with_page();
-    assert_eq!(page.pulsar(&["constellation", "remove", "gone"]).code, Some(0));
-    assert_eq!(page.pulsar(&["pause", "demo"]).code, Some(0));
+    let ran = page.pulsar(&["constellation", "remove", "gone"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let ran = page.pulsar(&["pause", "demo"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     page.look();
     let head = |id: &str| page.question(id).expect("the question")["head"].clone();
     let table = [
@@ -375,7 +382,8 @@ fn a_run_is_stopped_from_the_page_and_the_stop_is_taken_back() {
     assert_eq!(entry(&state["runs"], "constellation", "nightly")["outcome"], "running");
     page.refuses("run-once", json!({"constellation": "nightly"}));
     world.write("go", "");
-    assert_eq!(run.end().code, Some(0));
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     assert_eq!(world.sessions().len(), 1, "the builder worked after the stop");
     page.refuses("stop", json!({"constellation": "nightly"}));
 }
@@ -435,7 +443,8 @@ fn a_question_goes_to_the_page_and_its_answer_comes_back() {
     assert!(labels["labels"].as_array().is_some_and(|all| all.contains(&json!("ready-for-human"))), "{labels}");
 
     talk(&[(bot(), &question)]);
-    assert_eq!(page.publish().code, Some(0));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     let state = state_with(&page, &["state.asks", "state.asks[].options"]);
     let shown = entry(&state["asks"], "id", "issue-5");
     assert_eq!((&shown["kind"], &shown["title"], &shown["best"]), (&json!("yes-no"), &json!("May I add a package?"), &json!(0)));
@@ -462,7 +471,8 @@ fn a_question_goes_to_the_page_and_its_answer_comes_back() {
 
     // With its answer the question is gone, and a second answer has nothing to go to.
     talk(&[(bot(), &question), (owner(), &body)]);
-    assert_eq!(page.publish().code, Some(0));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     assert!(page.question("issue-5").is_none());
     page.refuses("answer", answer);
 }
@@ -473,7 +483,8 @@ fn the_report_has_each_task_and_a_question_about_one_gets_its_reply() {
     world.with_work();
     let page = world.with_page();
     let world = page.world;
-    assert_eq!(page.pulsar(&["run", "demo-nightly"]).code, Some(0));
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     page.does("ask-about", json!({"item": "pull-30", "text": LOUD, "at": 3.2}));
     let state = state_with(&page, &["state.report", "state.report[].items"]);
     let items = &entry(&state["report"], "constellation", "nightly")["items"];
@@ -495,7 +506,8 @@ fn the_report_has_each_task_and_a_question_about_one_gets_its_reply() {
     let (who, answer) = commented(world, 30).expect("the reply");
     assert_eq!(who, "session");
     talk(&[(owner(), &question), (bot(), &answer)]);
-    assert_eq!(page.publish().code, Some(0));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     let state = state_with(&page, &["state.report[].items[].say"]);
     let said = &entry(&entry(&state["report"], "constellation", "nightly")["items"], "id", "pull-30")["say"];
     let said: Vec<_> = said.as_array().expect("a list").iter().map(|one| (one["who"].as_str(), one["text"].as_str())).collect();
@@ -608,7 +620,8 @@ fn a_talk_goes_from_the_wish_to_the_milestone() {
     assert!(written(world).is_empty(), "a talk wrote on GitHub before the person's yes");
     page.asks("talk-create", json!({"talk": TALK}));
     look.until("the milestone", in_state("done"));
-    assert_eq!(look.end().code, Some(0));
+    let ran = look.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     let made: Vec<_> =
         world.github.requests().into_iter().filter(|call| call.method == "POST" && call.path == "/repos/acme/demo/milestones").collect();
     assert_eq!((made.len(), made[0].who), (1, "owner"));
@@ -627,7 +640,8 @@ fn a_talk_is_cancelled() {
     let mut look = page.start(&["page-look"]);
     look.until("the first question", || (page.state()["talks"].get(0)?["status"] == "asking").then_some(()));
     let cancel = page.asks("talk-cancel", json!({"talk": TALK}));
-    assert_eq!(look.end().code, Some(0));
+    let ran = look.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     assert!(matches!(page.result(&cancel), Some((true, _))));
     assert_eq!(page.state()["talks"], json!([]));
     assert!(!page.home(&format!("page/demo/talks/{TALK}")).exists(), "its copy of the project is still there");
@@ -748,7 +762,8 @@ fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
 fn a_phone_is_signed_in_with_a_token_for_the_page_alone() {
     let world = world!().with_reporter();
     world.hosts_state();
-    assert_eq!(world.pulsar(&["sync"]).code, Some(0));
+    let ran = world.pulsar(&["sync"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
     let made = || world.github.requests().into_iter().find(|call| call.path == "/user/repos" && call.method == "POST");
     // Nobody said yes to a new repository, and an agent cannot say it.
     assert_ne!(world.pulsar(&["page"]).code, Some(0));

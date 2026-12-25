@@ -58,8 +58,8 @@ def git(folder, *args, mail=MAIL):
 
 
 def in_terminal(command, steps, cwd, env, seconds=100, lines=50):
-    """Runs a command in a terminal of its own and answers as a person does. `steps`: [(part of a question, answer)], in
-    their order. Returns (code, all that the terminal showed)."""
+    """Runs a command in a terminal of its own and answers as a person does. `steps`: [(part of what it says, answer)], in
+    their order. An answer that is a function is what the person does elsewhere at that moment. Returns (code, all that the terminal showed)."""
     child, end = pty.fork()
     if not child:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", lines, 100, 0, 0))
@@ -70,7 +70,11 @@ def in_terminal(command, steps, cwd, env, seconds=100, lines=50):
         at = said.find(left[0][0], read) if left else -1
         if at >= 0:
             read = at + len(left[0][0])
-            os.write(end, (left.pop(0)[1] + "\n").encode())
+            answer = left.pop(0)[1]
+            if callable(answer):
+                answer()
+            else:
+                os.write(end, (answer + "\n").encode())
         if select.select([end], [], [], 0.2)[0]:
             try:
                 said += text.decode(os.read(end, 65536))

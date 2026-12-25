@@ -1,5 +1,6 @@
 //! The owner's milestones, each written from a file. A gap in one is a question at night, so it is refused here.
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use base::text::{pattern, slug};
@@ -7,12 +8,17 @@ use base::{Computer, Fault, Result, fail, files};
 use jiff::Zoned;
 use jiff::civil::Date;
 use regex::Regex;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{Gh, data};
 
 /// Pulsar's own milestone. It holds each open issue that no other one claims.
 pub const BUCKET: &str = "Issueless";
+/// Its text, for a person and for the planner.
+const ISSUELESS: &str = "Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; the \
+                         runner fills it, the planner questions its oldest issues against the code, and moves an issue out when another \
+                         milestone needs it.";
 const SHORT_WORDS: usize = 6;
 const SHORT_CHARS: usize = 45;
 const PLAIN_WORDS: usize = 20;
@@ -186,6 +192,11 @@ const ORDERS: [(&str, &str); 3] = [
     ),
 ];
 
+/// The word of such an order, when there is one of this name.
+pub fn order_named(name: &str) -> Option<&'static str> {
+    ORDERS.iter().map(|(word, _)| *word).find(|word| *word == name)
+}
+
 /// What the person would like to see move in a run, in the words of a prompt.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preference {
@@ -233,7 +244,7 @@ pub fn write(computer: &Computer, gh: &Gh, milestone: &Milestone, number: Option
     let refused = |fault: Fault| fault.after("GitHub did not take the milestone");
     let mut sent = json!({"title": milestone.title, "description": milestone.description});
     match milestone.due {
-        Due::On(day) => sent["due_on"] = format!("{day}T12:00:00Z").into(), // noon: GitHub stores midnight as the day before
+        Due::On(day) => sent["due_on"] = noon(day),
         Due::Never if number.is_some() => sent["due_on"] = Value::Null,
         _ => {}
     }
@@ -247,17 +258,102 @@ pub fn write(computer: &Computer, gh: &Gh, milestone: &Milestone, number: Option
             gh.patch(&path, &sent).map_err(refused)?
         }
     };
-    let made: data::Milestone = data::read(made, "the milestone, which it took,").map_err(refused)?;
+    Ok(note(computer, made).map_err(refused)?.html_url)
+}
+
+/// GitHub stores midnight as the day before.
+fn noon(day: Date) -> Value {
+    format!("{day}T12:00:00Z").into()
+}
+
+/// Note GitHub's answer to a change that the person made with pulsar: the runner does not take it for a session's change then.
+fn note(computer: &Computer, answer: Value) -> Result<data::Milestone> {
+    let made: data::Milestone = data::read(answer, "the milestone, which it took,")?;
     if let Some(id) = made.id {
-        // The runner does not take it for a session's change then.
         let note = computer.state.join("milestones").join(format!("{id}.json"));
         files::write_whole(&note, &json!(words_in(&made)).to_string())?;
     }
-    Ok(made.html_url)
+    Ok(made)
+}
+
+/// Write the owner's ranking: groups of milestones, the first group first. One that is not open, and `Issueless`, get no rank.
+pub fn set_ranks(computer: &Computer, gh: &Gh, order: &[Vec<u64>]) -> Result<()> {
+    let open: Vec<data::Milestone> = gh.all("/milestones?state=open")?;
+    for (rank, group) in (1..).zip(order) {
+        for one in open.iter().filter(|one| group.contains(&one.number) && !is_bucket(&one.title) && rank_of(one) != Some(rank)) {
+            let text = with_rank(&one.description.as_deref().unwrap_or("").replace("\r\n", "\n"), Some(rank));
+            note(computer, gh.patch(&format!("/milestones/{}", one.number), &json!({"description": text}))?)?;
+        }
+    }
+    Ok(())
+}
+
+/// Change the due date alone. None: it has none any more.
+pub fn set_due(computer: &Computer, gh: &Gh, number: u64, day: Option<Date>) -> Result<()> {
+    if let Some(day) = day.filter(|day| *day < today()) {
+        return fail(format!("the due date {day} is in the past"));
+    }
+    let path = format!("/milestones/{number}");
+    keep(computer, number, &gh.get(&path)?)?;
+    note(computer, gh.patch(&path, &json!({"due_on": day.map(noon)}))?)?;
+    Ok(())
+}
+
+/// An issue in a list, or a pull request, which GitHub lists among them.
+#[derive(Deserialize)]
+struct Listed {
+    number: u64,
+    pull_request: Option<Value>,
+}
+
+fn open_issues_of(gh: &Gh, milestone: &str) -> Result<Vec<u64>> {
+    let all: Vec<Listed> = gh.all(&format!("/issues?state=open&milestone={milestone}"))?;
+    Ok(all.into_iter().filter(|one| one.pull_request.is_none()).map(|one| one.number).collect())
+}
+
+/// The owner closes a milestone. The answer is how many open issues went to `Issueless`.
+pub fn close(computer: &Computer, gh: &Gh, number: u64) -> Result<usize> {
+    let path = format!("/milestones/{number}");
+    let kept = keep(computer, number, &gh.get(&path)?)?;
+    let issues = open_issues_of(gh, &number.to_string())?;
+    if !issues.is_empty() {
+        let list: String = issues.iter().map(|issue| format!("{issue}\n")).collect();
+        files::write_whole(&kept.with_extension("issues"), &list)?;
+    }
+    note(computer, gh.patch(&path, &json!({"state": "closed"}))?)?;
+    fill_the_bucket(gh)
+}
+
+/// Each open issue with no open milestone goes to `Issueless`, also after its own was closed or deleted. `Issueless` is always
+/// there: it is opened or made again. The answer is how many issues moved.
+pub fn fill_the_bucket(gh: &Gh) -> Result<usize> {
+    let all: Vec<data::Milestone> = gh.all("/milestones?state=all")?;
+    let closed = |one: &data::Milestone| one.state.as_deref() == Some("closed");
+    let mut left = open_issues_of(gh, "none")?;
+    for one in all.iter().filter(|one| closed(one) && !is_bucket(&one.title) && one.open_issues > 0) {
+        left.extend(open_issues_of(gh, &one.number.to_string())?);
+    }
+    let bucket = match all.iter().find(|one| is_bucket(&one.title)) {
+        Some(bucket) => {
+            if closed(bucket) {
+                gh.patch(&format!("/milestones/{}", bucket.number), &json!({"state": "open"}))?;
+            }
+            bucket.number
+        }
+        None => {
+            let made = gh.post("/milestones", &json!({"title": BUCKET, "description": ISSUELESS}))?;
+            made["number"].as_u64().ok_or_else(|| Fault::new(format!("GitHub did not say the number of the new milestone `{BUCKET}`")))?
+        }
+    };
+    for issue in &left {
+        gh.patch(&format!("/issues/{issue}"), &json!({"milestone": bucket}))?;
+    }
+    Ok(left.len())
 }
 
 /// Keep the milestone as it is in a file, before pulsar changes it: `pulsar milestone edit <n> <file>` puts the text back.
-fn keep(computer: &Computer, number: u64, milestone: &data::Milestone) -> Result<()> {
+/// The answer is that file.
+fn keep(computer: &Computer, number: u64, milestone: &data::Milestone) -> Result<PathBuf> {
     if is_bucket(&milestone.title) {
         return fail(format!("milestone {number} is `{BUCKET}`, pulsar's own: it is never edited"));
     }
@@ -268,7 +364,7 @@ fn keep(computer: &Computer, number: u64, milestone: &data::Milestone) -> Result
     let due = if due.is_empty() { "none" } else { &due };
     files::write_whole(&kept, &format!("# {title}\n\nDue: {due}\n\n{text}\n"))?;
     computer.tell(format!("the milestone as it was: {}", kept.display()));
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]
