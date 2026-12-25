@@ -113,3 +113,18 @@ fn a_command_behind_another_is_read_like_one_alone() {
         ],
     );
 }
+
+#[test]
+fn a_label_or_a_ref_in_a_file_is_read_like_one_in_the_call() {
+    let world = world();
+    let session = Session::of(&world);
+    let python = program::is_python();
+    session.write(".pulsar-run/label", "ready-for-human\n");
+    session.write(".pulsar-run/ref", "refs/pull/6/head");
+    session.check_commands(&[
+        (rust_only(python), "gh api repos/acme/demo/issues/5/labels -F 'labels[]=@.pulsar-run/label'"),
+        (rust_only(python), "gh api -X GET repos/acme/demo/contents/a -F ref=@.pulsar-run/ref"),
+        (Refused, "gh api graphql -f query=x"),
+        (Passes, "git status"),
+    ]);
+}
