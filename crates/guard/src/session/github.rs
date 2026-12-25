@@ -553,11 +553,14 @@ impl Session<'_> {
         self.by_script(labels.iter().copied().chain(taken.as_deref()))?;
         let Some(number) = pattern!(r"^/([^/?]+)").captures(rest).map(|found| found[1].to_string()) else { return Ok(()) };
         self.trusted_issue(&number, Doing::Writing)?;
+        // By the field as it is written: the command can change a file before `gh` reads it.
         let from_elsewhere = |value: &&str| value.starts_with(['@', '$']);
+        let unwritten = call.fields.iter().any(|(key, value)| key.starts_with("labels") && from_elsewhere(&value.as_str()));
         if self.note.can == Role::Research
             && (rest.contains("/comments")
                 || !call.input.is_empty()
                 || call.fields.iter().any(|(key, _)| key == "state")
+                || unwritten
                 || labels.iter().any(from_elsewhere))
         {
             return refuse(HOW_TO_NOTE);
@@ -573,7 +576,7 @@ impl Session<'_> {
         // A body that cannot be read here counts as one that queues: the author is then checked.
         let unread = !call.input.is_empty() && (sent.is_empty() || queue.iter().any(|label| sent.contains(label)));
         let (queues, readies) =
-            (says(&queue) || labels.iter().any(from_elsewhere) || unread, says(&self.note.labels_of(&["ready-for-agent"])));
+            (says(&queue) || unwritten || labels.iter().any(from_elsewhere) || unread, says(&self.note.labels_of(&["ready-for-agent"])));
         let (takes, reviews) = (says(&self.note.labels_of(&TAKE)), says(&self.note.labels_of(&["in-review"])));
         if queues {
             self.trusted_issue(&number, Doing::Queueing)?;
