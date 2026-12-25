@@ -16,16 +16,30 @@ pub struct Environment(BTreeMap<OsString, OsString>);
 /// list of files too.
 const GIT: [(&str, &str); 3] = [("core.fsmonitor", "false"), ("diff.ignoreSubmodules", "all"), ("status.submoduleSummary", "false")];
 
-/// Whether a setting of git, its name or its value, has a key in it: a header that it sends, or an address with a password.
+/// Whether a text has an address with a key in it: one with a password, or a web address with a name alone, which is how a
+/// token is mostly given there. The name of `ssh://git@...` is no key.
+fn has_key_in_address(text: &str) -> bool {
+    static KEY: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)https?://[^/?#\s'"]*@|://[^/?#\s]*:[^/?#\s]*@"#));
+    KEY.is_match(text)
+}
+
+/// Whether a setting of git, its name or its value, has a key in it: a header that it sends, or an address.
 fn has_key(setting: &str) -> bool {
-    static KEY: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)extraheader|://[^/@\s]*:[^/@\s]*@"));
-    KEY.is_match(setting)
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| pattern("(?i)extraheader"));
+    HEADER.is_match(setting) || has_key_in_address(setting)
+}
+
+/// The variables of a proxy keep their password: without it, a session behind one reaches nothing.
+fn is_proxy(name: &str) -> bool {
+    static PROXY: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)^(npm_config_)?(https?|all|ftp)_?proxy$"));
+    PROXY.is_match(name)
 }
 
 /// A key of a package tool or of containers, under a name that the other pattern misses: no `_` before its word.
 fn is_key_of_a_tool(name: &str) -> bool {
-    static NAME: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"(?i)(TOKEN|APIKEY|SECRETKEY)$|^(DOCKER_AUTH_CONFIG|COMPOSER_AUTH|NPM_AUTH)$|^NPM_CONFIG_.*_AUTH$"));
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?i)(TOKEN|APIKEY|SECRETKEY)$|^(DOCKER_AUTH_CONFIG|COMPOSER_AUTH|NPM_AUTH|YARN_NPM_AUTH_IDENT)$|^NPM_CONFIG_.*_AUTH$")
+    });
     NAME.is_match(name)
 }
 
@@ -74,6 +88,8 @@ impl Environment {
         let good = |name: &str| !is_secret(name) && name != "PULSAR_HUMAN";
         let mut variables = of.into_iter().filter(|(name, _)| name.to_str().is_some_and(good)).collect();
         without_keys_of_git(&mut variables);
+        // After git's settings are numbered anew, so that this leaves no gap in them: those that stay have no key.
+        variables.retain(|name, value| name.to_str().is_some_and(is_proxy) || !has_key_in_address(&value.to_string_lossy()));
         Environment(variables)
     }
 
@@ -158,6 +174,53 @@ mod tests {
         let mut wanted: Vec<&str> = plain.split_whitespace().collect();
         wanted.sort_unstable();
         assert_eq!(there, wanted);
+    }
+
+    #[test]
+    fn an_address_with_a_key_stays_out_under_any_name_and_a_harmless_one_stays() {
+        let secrets = [
+            ("PIP_INDEX_URL", "https://me:secret@pypi.example/simple"),
+            ("UV_INDEX_URL", "https://secret@pypi.example/simple"),
+            ("PIP_EXTRA_INDEX_URL", "https://a.example/simple https://me:secret@b.example/simple"),
+            ("GOPROXY", "https://proxy.golang.org,https://me:secret@go.example"),
+            ("REDIS_URL", "redis://:secret@host:6379"),
+            ("MONGODB_URI", "mongodb+srv://me:secret@host/db"),
+            ("INDEX", "git+HTTPS://secret@github.com/a/b"),
+            ("YARN_NPM_AUTH_IDENT", "me:secret"),
+        ];
+        let plain = [
+            ("GOPROXY_PLAIN", "https://proxy.golang.org,direct"),
+            ("HOMEPAGE", "https://host:8080/users/me@example.org?as=a:b@c"),
+            ("HTTPS_PROXY", "http://me:secret@proxy:3128"),
+            ("npm_config_https_proxy", "http://me:secret@proxy:3128"),
+            ("REMOTE", "ssh://git@github.com/a/b"),
+            ("all_proxy", "socks5://me:secret@proxy:1080"),
+        ];
+        let env = Environment::clean(secrets.iter().chain(&plain).map(|(name, value)| (name.into(), value.into())));
+        let there: Vec<&str> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
+        let mut wanted: Vec<&str> = plain.iter().map(|(name, _)| *name).collect();
+        wanted.sort_unstable();
+        assert_eq!(there, wanted);
+    }
+
+    /// A token alone is the user's name in the address, in each way that git takes settings.
+    #[test]
+    fn a_setting_of_git_with_a_token_as_the_name_of_the_user_stays_out() {
+        for (key, value) in [
+            ("url.https://ghp_secret@github.com/.insteadOf", "https://github.com/"),
+            ("url.https://github.com/.insteadOf", "https://ghp_secret@github.com/a/b"),
+        ] {
+            let parameters = format!("'{key}'='{value}'");
+            let given = [
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", key),
+                ("GIT_CONFIG_VALUE_0", value),
+                ("GIT_CONFIG_PARAMETERS", &parameters),
+            ];
+            let env = Environment::clean(given.map(|(name, value)| (name.into(), value.into())));
+            let there: Vec<(&OsString, &OsString)> = env.iter().collect();
+            assert_eq!(there, [(&"GIT_CONFIG_COUNT".into(), &"0".into())]);
+        }
     }
 
     /// Git takes settings from variables, and a header or an address among them can hold a key.

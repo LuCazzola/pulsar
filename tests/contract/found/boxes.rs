@@ -47,6 +47,34 @@ fn a_key_in_a_variable_of_a_tool_reaches_no_session() {
     assert_eq!(String::from_utf8_lossy(&mine.expect("git starts").stdout).trim(), "kept");
 }
 
+/// The addresses that tools take with a login in them, under any name, also where git takes its settings.
+#[test]
+fn a_key_in_an_address_reaches_no_session() {
+    let mut world = world!().with_reporter();
+    let given = [
+        ("PIP_INDEX_URL", "https://me:the-key@pypi.example/simple"),
+        ("GOPROXY", "https://the-key@go.example"),
+        ("REDIS_URL", "redis://:the-key@cache:6379"),
+        ("YARN_NPM_AUTH_IDENT", "me:the-key"),
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "url.https://the-key@example.org/.insteadOf"),
+        ("GIT_CONFIG_VALUE_0", "https://example.org/"),
+    ];
+    for (name, value) in given {
+        world.set(name, value);
+    }
+    world.set("HTTPS_PROXY", "http://me:of-the-proxy@proxy.example:3128");
+    assert_eq!(world.pulsar(&["sync"]).code, Some(0));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    let sessions = world.sessions();
+    let [session] = &sessions[..] else { panic!("one session: {ran:?}") };
+    let env = session["env"].as_object().expect("its variables");
+    let keys: Vec<&String> =
+        env.iter().filter(|(_, value)| value.as_str().is_some_and(|value| value.contains("the-key"))).map(|(name, _)| name).collect();
+    assert_eq!(keys.len(), if python() { 5 } else { 0 }, "{keys:?}");
+    assert_eq!(env["HTTPS_PROXY"], "http://me:of-the-proxy@proxy.example:3128");
+}
+
 /// One start of the reporter after this setup command, with no box: what it changed is looked at all the same.
 fn after_setup(script: &str) -> (World, contract::Ran) {
     let world = world!(&setup_of(script, false)).with_reporter();
