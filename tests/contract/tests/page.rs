@@ -856,7 +856,11 @@ fn two_loops_at_one_time_do_a_request_once() {
         let ran = one.end();
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
-    assert!(matches!(page.result(&id), Some((true, _))));
+    // Both can find the lock taken: another case of this program holds its file open for a moment. The next minute's look
+    // takes the request then.
+    page.look();
+    let result = page.result(&id);
+    assert!(matches!(result, Some((true, _))), "{result:?}");
     assert_eq!(due(), 1);
 }
 
@@ -891,10 +895,12 @@ fn a_fault_with_one_repository_does_not_stop_the_others() {
     let page = world.with_page();
     // GitHub does not give this one, and it comes before `demo`.
     let other = page.place.replace("/demo", "/aaa");
-    let mut routine = contract::json_file(&page.home("routines/demo-spare.json"));
-    (routine["id"], routine["repo"]) = (json!("aaa-spare"), json!("aaa"));
-    routine["url"] = json!("https://github.com/acme/aaa.git");
-    page.world.write("state/routines/aaa-spare.json", &routine.to_string());
+    for name in ["spare", "builder"] {
+        let mut routine = contract::json_file(&page.home(&format!("routines/demo-{name}.json")));
+        (routine["id"], routine["repo"]) = (json!(format!("aaa-{name}")), json!("aaa"));
+        routine["url"] = json!("https://github.com/acme/aaa.git");
+        page.world.write(&format!("state/routines/aaa-{name}.json"), &routine.to_string());
+    }
     page.world.write("config/page.json", &json!({"state_repo": STATE_REPOSITORY, "repos": ["aaa", "demo"]}).to_string());
     page.look();
     let theirs = page.request("pause", json!({}));
@@ -951,7 +957,8 @@ fn a_loop_ends_for_an_outage_or_an_update_only_after_the_turn_of_a_talk() {
     page.world.github.hosted(|page| page.silent = Vec::new());
     let ran = look.end();
     assert_eq!(ran.code, Some(0), "{ran:?}");
-    assert_eq!(page.state()["talks"][0]["status"], "asking", "the turn was cut");
+    let talk = noted(&page.home(&format!("page/demo/talks/{TALK}.json")));
+    assert_eq!(talk["status"], "asking", "the turn was cut");
 }
 
 // --- what an agent shows --------------------------------------------------------
