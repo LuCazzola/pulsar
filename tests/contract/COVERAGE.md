@@ -27,7 +27,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
-| `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong`, `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22`. Known differences: `doctor::a_changed_program_is_found_without_the_plugin`, `doctor::a_github_that_gives_no_answer_is_never_a_pass` |
+| `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong`, `setup::doctor_finds_no_lock_when_the_token_of_one_role_writes_code`, `setup::doctor_names_a_branch_that_takes_the_review_from_a_wrong_app`, `setup::doctor_names_a_branch_that_takes_work_without_the_review`, `setup::doctor_names_a_default_branch_that_one_person_can_change`, `setup::doctor_names_a_page_that_a_session_can_reach`, `setup::doctor_takes_no_date_of_the_repository_for_a_test_of_the_checks`, `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22`. Known differences: `doctor::a_changed_program_is_found_without_the_plugin`, `doctor::a_github_that_gives_no_answer_is_never_a_pass`, `doctor::an_unknown_number_of_people_is_told` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
 | `accept` | `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::a_merge_before_the_yes_is_not_accepted_with_it`, `stops::another_default_branch_is_taken_with_a_yes_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
@@ -211,6 +211,8 @@ Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out i
 Known difference: Python's `doctor` sees a changed program only with `--plugin`. The Rust one compares the installed file with the hash in the name of its folder, also without the plugin. `doctor::a_changed_program_is_found_without_the_plugin` shows both.
 
 Known difference: without an answer of GitHub, Python's `doctor` still passes three items. They are who is trusted, who controls pulsar, and whether the owner's workflow knows the app. The Rust one says "not known", and fails them. `doctor::a_github_that_gives_no_answer_is_never_a_pass` shows both.
+
+Known difference: when GitHub does not say who can push to a protected default branch, Python's `doctor` leaves out the line "no single person changes main". The Rust one prints a note that it is not known. `doctor::an_unknown_number_of_people_is_told` shows both.
 
 `doctor` of the Rust program differs in more:
 

@@ -1,11 +1,13 @@
-//! Known differences: `pulsar doctor` of the Python program asks for `--plugin` to see a changed program, and lets some items
-//! pass without a word of GitHub (#46).
+//! Known differences: `pulsar doctor` of the Python program asks for `--plugin` to see a changed program. Without a word of
+//! GitHub it lets some items pass, and leaves one out (#46).
 //!
 //! A case fails on the day when Python does it too. Then it moves to `tests/setup.rs`.
 use std::fs;
 
+use contract::kept::stored;
 use contract::world::write_program;
 use contract::{program, world};
+use serde_json::json;
 
 /// One byte of the installed program is another one, and nobody names the plugin to compare it with.
 #[test]
@@ -64,4 +66,19 @@ fn a_github_that_gives_no_answer_is_never_a_pass() {
     }
     assert_eq!(passed(&silent.out), Vec::<String>::new(), "{silent:?}");
     assert!(silent.lines_with(&["FAIL", "not known"]).len() >= 5, "{silent:?}");
+}
+
+/// GitHub protects `main`, and does not say who can push. Then nobody knows whether one person alone can change it.
+#[test]
+fn an_unknown_number_of_people_is_told() {
+    let world = world!();
+    world.github.keep();
+    world.github.kept(|kept| kept.protection.insert("main".into(), stored(&json!({"enforce_admins": true}))));
+    let told = usize::from(program::that_does("doctor") != program::python());
+    for (status, answer) in [(502, json!({"message": "Bad gateway"})), (200, json!({}))] {
+        world.github.answer("GET /repos/acme/demo/collaborators", status, answer);
+        let ran = world.pulsar(&["doctor", "."]);
+        assert_eq!(ran.lines_with(&["no single person changes main"]).len(), told, "{status}: {ran:?}");
+        assert_eq!(ran.lines_with(&["note  no single person changes main: "]).len(), told, "{status}: {ran:?}");
+    }
 }

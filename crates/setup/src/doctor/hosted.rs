@@ -223,8 +223,13 @@ impl Hub<'_> {
         let binds = protection["enforce_admins"]["enabled"] == true;
         report.check(format!("protection of {main} binds administrators too"), binds, set);
 
-        // Only somebody who may see the list can say it. For the others GitHub has no answer.
-        let pushers = self.ask("collaborators?per_page=100").map_or(0, |all| all.as_array().map_or(0, |all| who_push(all)));
+        let item = format!("no single person changes {main}");
+        let pushers = match self.ask("collaborators?per_page=100") {
+            Ok(Value::Array(all)) => who_push(&all),
+            // GitHub shows the list only to who can push.
+            Ok(_) => return report.note(item, "GitHub did not say who can push"),
+            Err(fault) => return report.note(item, not_known(&fault)),
+        };
         if pushers > 1 {
             let lacks = if asks["required_approving_review_count"].as_u64().unwrap_or(0) == 0 {
                 format!(
@@ -237,7 +242,7 @@ impl Hub<'_> {
             } else {
                 String::new()
             };
-            report.check(format!("no single person changes {main}"), lacks.is_empty(), format!("{lacks}. {set}"));
+            report.check(item, lacks.is_empty(), format!("{lacks}. {set}"));
         }
     }
 
