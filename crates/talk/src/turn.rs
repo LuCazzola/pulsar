@@ -8,7 +8,6 @@ use base::repository::Clone;
 use base::text::line_of;
 use base::{Computer, Fault, Result, Routine, computer, consent, routines};
 use github::asking::new_name;
-use github::login::is_the_persons;
 use run::preflight::fit;
 use run::spend::Ledger;
 use serde::de::DeserializeOwned;
@@ -160,7 +159,7 @@ fn routine(of: Value) -> Routine {
 
 /// Nothing in it leads to GitHub or to a key. The session has the role that writes no code, and belongs to no agent.
 fn environment() -> Environment {
-    Environment::here().for_session(&routine(json!({"can": "plan"}))).without(is_the_persons)
+    Environment::here().for_session(&routine(json!({"can": "plan"})))
 }
 
 /// What no tool of a talk reads: the logins, the person's own settings, and all of the runner's state but the folder `work`.

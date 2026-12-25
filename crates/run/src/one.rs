@@ -224,7 +224,7 @@ impl Attempt<'_> {
         };
         let (work, around) = (place.copy(), place.around()?);
         let briefing = Briefing::write(computer, &clone, routine, &commit, around)?;
-        let mut env = Environment::here().for_session(routine).without(login::is_the_persons);
+        let mut env = Environment::here().for_session(routine);
         let role = Role::named(env.role())?;
         if place.goes_on() {
             work.without_report()?;

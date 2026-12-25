@@ -16,6 +16,19 @@ pub struct Environment(BTreeMap<OsString, OsString>);
 /// list of files too.
 const GIT: [(&str, &str); 3] = [("core.fsmonitor", "false"), ("diff.ignoreSubmodules", "all"), ("status.submoduleSummary", "false")];
 
+/// Variables that lead to a login of the person, whatever their names say about them. The bus of the desktop leads to its
+/// keyring. No [`Environment`] is made with one.
+const OF_THE_PERSON: [&str; 8] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "SSH_AUTH_SOCK",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "GIT_SSH_COMMAND",
+    "DBUS_SESSION_BUS_ADDRESS",
+];
+
 /// Whether a text has an address with a key in it: one with a password, or a web address with a name alone, which is how a
 /// token is mostly given there. The name of `ssh://git@...` is no key.
 fn has_key_in_address(text: &str) -> bool {
@@ -120,9 +133,10 @@ fn is_secret(name: &str) -> bool {
 }
 
 impl Environment {
-    /// Of these variables, those that are no secret. A name that is no text cannot be judged, so it stays out.
+    /// Of these variables, those that are no secret and lead to no login of the person. A name that is no text cannot be
+    /// judged, so it stays out.
     pub fn clean(of: impl IntoIterator<Item = (OsString, OsString)>) -> Environment {
-        let good = |name: &str| !is_secret(name) && name != "PULSAR_HUMAN";
+        let good = |name: &str| !OF_THE_PERSON.contains(&name) && !is_secret(name) && name != "PULSAR_HUMAN";
         let mut variables = of.into_iter().filter(|(name, _)| name.to_str().is_some_and(good)).collect();
         without_keys_of_git(&mut variables);
         // After git's settings are numbered anew, so that this leaves no gap in them: those that stay have no key.
@@ -200,6 +214,14 @@ mod tests {
         let mut wanted: Vec<&str> = plain.split(' ').collect();
         wanted.sort_unstable();
         assert_eq!(there, wanted);
+    }
+
+    #[test]
+    fn a_login_of_the_person_stays_out_whatever_its_name_says() {
+        let harmless = ["GIT_AUTHOR_NAME", "HTTPS_PROXY", "PATH", "PULSAR_SESSION"];
+        let env = Environment::clean(OF_THE_PERSON.iter().chain(&harmless).map(|name| ((*name).into(), "x".into())));
+        let there: Vec<&str> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
+        assert_eq!(there, harmless);
     }
 
     #[test]

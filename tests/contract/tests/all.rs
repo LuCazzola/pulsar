@@ -38,6 +38,8 @@ mod guards;
 mod jobs;
 #[path = "../attacks/locks.rs"]
 mod locks;
+#[path = "../found/logins.rs"]
+mod logins;
 #[path = "../found/merge_rules.rs"]
 mod merge_rules;
 #[path = "../found/page_words.rs"]
