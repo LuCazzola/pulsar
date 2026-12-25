@@ -17,6 +17,7 @@ const CASES: &[&str] = &[
     "desk::an_owners_approval_is_for_the_commit_that_they_name",
     "desk::runs_show_no_title_and_nothing_of_a_fork",
     "desk::waiting_names_what_only_a_person_can_move",
+    "file_name::a_file_name_looks_like_no_comment",
     "guards::a_disguised_command_is_read",
     "guards::a_guard_refuses_broken_input",
     "guards::a_link_leads_to_no_protected_file",

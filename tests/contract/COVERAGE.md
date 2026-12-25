@@ -31,7 +31,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
 | `accept` | `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::a_merge_before_the_yes_is_not_accepted_with_it`, `stops::another_default_branch_is_taken_with_a_yes_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
-| `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person` |
+| `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person`. Known difference: `file_name::a_file_name_looks_like_no_comment` |
 | `issues` | `trust::a_strangers_words_are_not_shown` |
 | `pulls` | `trust::a_forks_pull_request_is_not_touched` |
 | `push` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_push_goes_to_a_branch_of_this_agent_only`, `desk::a_push_changes_no_protected_file`, `desk::a_push_names_nobody_else`, `desk::a_role_that_writes_no_code_pushes_nothing`, `desk::a_push_claims_no_issue_of_a_stranger`, `desk::a_push_drops_no_commit_that_is_on_github`, `desk::nothing_goes_to_github_in_a_pause`, `locks::one_computer_wins_each_race_for_an_issue`, `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not`, `locks::a_line_that_is_cut_leaves_no_issue_taken_twice` |
@@ -98,6 +98,8 @@ What they do in another way than Python, on purpose:
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
+
+Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
 

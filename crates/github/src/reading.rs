@@ -32,7 +32,9 @@ pub fn issue(gh: &Gh, policy: &Policy, number: u64) -> Result<String> {
     let mut comments: Vec<(String, Comment)> = comments_of(gh, number)?.into_iter().map(|one| ("comment".into(), one)).collect();
     if issue.pull_request.is_some() {
         let on_lines = as_written(gh, gh.all(&format!("/pulls/{number}/comments"))?)?;
-        comments.extend(on_lines.into_iter().map(|one| (format!("comment on {}", one.path.as_deref().unwrap_or("a file")), one)));
+        // The author of the pull request names its files, so a name may begin no line here.
+        let on_file = |one: &Comment| format!("comment on {}", plain_line(one.path.as_deref().unwrap_or("a file")));
+        comments.extend(on_lines.into_iter().map(|one| (on_file(&one), one)));
         let mut reviews: Vec<Comment> = gh.all(&format!("/pulls/{number}/reviews"))?;
         reviews.retain(|review| !review.text().trim().is_empty());
         comments.extend(as_written(gh, reviews)?.into_iter().map(|one| ("review".into(), one)));
