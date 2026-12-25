@@ -814,6 +814,29 @@ fn what_the_owner_merges_waits_for_the_owner() {
     assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
 }
 
+/// GitHub's list of files can be of another commit than the approved one. The commit itself says that it takes a change out
+/// of the target, also where it puts a file back to its text on the default branch.
+#[test]
+fn a_file_put_back_to_the_default_branch_still_waits_for_the_owner() {
+    let mut stage = Stage::new();
+    let writes = |branch: &str, text: &str| {
+        stage.git("run/work", &["checkout", "-q", "-B", branch, &format!("origin/{TARGET}")]);
+        stage.write("src/base.py", text);
+        stage.git("run/work", &["commit", "-q", "-a", "-m", "work"]);
+        stage.git("run/work", &["push", "-q", "--force", "origin", &format!("HEAD:refs/heads/{branch}")]);
+        stage.git("run/work", &["rev-parse", "HEAD"])
+    };
+    writes(TARGET, "x = 1\n");
+    let mut back = stage.finished(9);
+    back.sha = writes(&back.branch, "x = 0\n"); // as on `main`
+    stage.pulls(&[&back]);
+    stage.answers("/pulls/9/files", json!([{"filename": "docs/other.md"}]));
+    stage.settings = base::tables::parse("[merge]\nowner_merges = [\"src/\"]\n").expect("TOML");
+    let said = stage.session("reviewer", "review").approves(&back).expect("an approval");
+    assert!(said.contains("waits for the human"), "{said}");
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
+}
+
 #[test]
 fn a_branch_with_unmerged_work_is_not_dropped() {
     let stage = Stage::new();

@@ -120,28 +120,41 @@ impl<'a> Commits<'a> {
     /// The files that a commit changes. One that is as it is on the default branch or on `target` is no change.
     pub fn changed(&self, sha: &str, target: &str) -> Result<BTreeSet<String>> {
         let main = self.tip(&self.default);
-        let fork = self.tray.said(&["merge-base", "--all", &main, sha]);
-        if !fork.ok || main.is_empty() {
-            return fail("this branch has no commit in common with the default branch. Start it from your target branch");
-        }
-        let differs = |start: &str| -> Result<BTreeSet<String>> {
-            let said = self.tray.said(&["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", start, sha]);
-            if !said.ok {
-                return fail(format!("git cannot compare the commits: {}", last_line(&said.err)));
-            }
-            let names = said.out.split(|sign| *sign == 0).filter(|name| !name.is_empty());
-            Ok(names.map(|name| String::from_utf8_lossy(name).into_owned()).collect())
-        };
-        // Two branches that were merged crosswise have several commits in common: a change since any of them counts.
-        let mut changed = BTreeSet::new();
-        for start in fork.text().lines() {
-            changed.extend(differs(start)?);
-        }
+        let mut changed = self.since(&main, sha, "the default branch")?;
         for start in [main, self.tip(target)].iter().filter(|start| !start.is_empty()) {
-            let still = differs(start)?;
+            let still = self.differs(start, sha)?;
             changed.retain(|name| still.contains(name));
         }
         Ok(changed)
+    }
+
+    /// The files that a merge of `sha` into `target` brings there: each change since they parted, as GitHub lists them for a
+    /// pull request. A file that is put back to its text on the default branch counts, because the target loses its own.
+    pub fn brings(&self, sha: &str, target: &str) -> Result<BTreeSet<String>> {
+        self.since(&self.tip(target), sha, "its target branch")
+    }
+
+    /// The files that changed between the commits that `sha` has in common with `other`, and `sha`.
+    fn since(&self, other: &str, sha: &str, name: &str) -> Result<BTreeSet<String>> {
+        let fork = self.tray.said(&["merge-base", "--all", other, sha]);
+        if !fork.ok || other.is_empty() {
+            return fail(format!("this branch has no commit in common with {name}. Start it from your target branch"));
+        }
+        // Two branches that were merged crosswise have several commits in common: a change since any of them counts.
+        let mut changed = BTreeSet::new();
+        for start in fork.text().lines() {
+            changed.extend(self.differs(start, sha)?);
+        }
+        Ok(changed)
+    }
+
+    fn differs(&self, start: &str, sha: &str) -> Result<BTreeSet<String>> {
+        let said = self.tray.said(&["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", start, sha]);
+        if !said.ok {
+            return fail(format!("git cannot compare the commits: {}", last_line(&said.err)));
+        }
+        let names = said.out.split(|sign| *sign == 0).filter(|name| !name.is_empty());
+        Ok(names.map(|name| String::from_utf8_lossy(name).into_owned()).collect())
     }
 }
 

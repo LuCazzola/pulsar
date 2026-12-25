@@ -65,7 +65,7 @@ impl<'a> Project<'a> {
             ));
         }
         let policy = Policy::by_settings(hands.github(), self.settings, &self.bot.login, self.me)?;
-        Ok(Now { project: self, clone, hands, policy, merges: MergeRules::of(self.settings) })
+        Ok(Now { project: self, clone, hands, policy, merges: MergeRules::of(self.settings)? })
     }
 }
 

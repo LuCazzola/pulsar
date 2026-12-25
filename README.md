@@ -29,6 +29,10 @@ One command, in the folder of the repo:
 curl -fsSL https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh | sh
 ```
 
+Pulsar is one program in one file. It needs Linux with systemd, Claude Code on a personal plan, `git`,
+`gh`, `bubblewrap` and `socat`. `pulsar available` shows what is missing. [docs/connectors.md](docs/connectors.md)
+says how to connect another agent or system.
+
 You need a GitHub account and a Claude plan: no server, no hosting. A private repo on GitHub's free
 plan works too. Your part:
 
@@ -200,14 +204,15 @@ before the first night, or a smaller model.
 
 ## Update
 
-Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then its runner. The page names
-the computers that are behind. (Before 0.3.20: `claude plugin update pulsar@lucazzola`, then `pulsar install`.)
+Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then the program. The page names
+the computers that are behind. From 0.3 to 0.4, run the command of [Install](#install) again: your settings,
+keys, timers and run history stay.
 
-Then run `/pulsar:init` in the repo. It shows
-what changed, and replaces only what you accept. Your team goes on as it was. After an update from before 0.3.19,
-`pulsar accept` asks you about each text that your project had changed, and
-`pulsar setup clean` opens a pull request that takes pulsar's old files out of the repo. It also writes the version that the project needs: a
-computer with an older runner starts no session there, and says so.
+Then run `/pulsar:init` in the repo. It shows what changed, and replaces only what you accept. Your team goes
+on as it was. It also writes the version that the project needs: a computer with an older program starts no
+session there, and says so.
+
+From a version before 0.3.19, update to 0.3.22 first. Only that version moves your team out of the repo.
 
 ## How to uninstall
 
@@ -216,7 +221,7 @@ Do this on each computer. Nothing goes by itself: the timers and the app's key s
 1. `pulsar page --off`, then delete the page's token on [GitHub](https://github.com/settings/personal-access-tokens).
 2. The timers: `cd ~/.config/systemd/user && systemctl --user disable --now pulsar-*.timer`, then delete the files `pulsar-*` there.
 3. The agents' GitHub App: on GitHub, "Settings", "Developer settings", "GitHub Apps". Delete it there. Its key then opens nothing.
-4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the runner, the run records,
+4. `~/.config/pulsar` holds the key and this computer's settings. `~/.local/share/pulsar` holds the program, the run records,
    the accepted settings, its own clones and the old texts of your milestones. Delete both, and `~/.local/bin/pulsar`.
 5. The plugin: `claude plugin uninstall pulsar@lucazzola`.
 6. In the repository: `.skills/pulsar/`, `.github/workflows/pulsar-owner.yml`, and pulsar's lines in `CLAUDE.md`, also in
@@ -224,22 +229,16 @@ Do this on each computer. Nothing goes by itself: the timers and the app's key s
 
 For one repository of several, delete only the files and timers with its name, and take it out of the app.
 
-## Requirements
-
-- Claude Code, on a personal plan, and Linux with systemd. [docs/connectors.md](docs/connectors.md)
-  says how to connect another agent or system.
-- Python 3.11+, `git`, `gh`, `bubblewrap`, `socat` and `openssl`. `pulsar available` shows what is missing.
-
 ## Status
 
-Version 0.3.19. One repo has run pulsar with real timers and a real planner, builder and reviewer. Much
-of what came since 0.2 has passed its tests only, against a stand-in for GitHub. Expect faults.
+Version 0.4.0, the first one in Rust. One repo has run pulsar with real timers and a real planner, builder
+and reviewer. Much of what came since 0.2 has passed its tests only, against a stand-in for GitHub. Expect faults.
 [CHANGELOG.md](CHANGELOG.md) lists the changes, [docs/design.md](docs/design.md) holds the reasons, and
 [CLAUDE.md](CLAUDE.md) says how to develop pulsar.
 
 Pulsar is one of three plugins. Each works alone, and they use each other when a repo has them.
-[Parallax](../parallax/README.md) keeps docs that follow the code. [Azimuth](../azimuth/README.md) holds
-development rules and tickets.
+Parallax keeps docs that follow the code, and Azimuth holds development rules and tickets. Both are in
+[LuCazzola/skills](https://github.com/LuCazzola/skills).
 
 ## License
 
