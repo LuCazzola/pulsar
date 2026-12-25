@@ -28,6 +28,7 @@ pub struct Milestone {
     pub state: Option<String>,
     pub html_url: String,
     pub open_issues: u64,
+    pub creator: Option<Account>,
 }
 
 /// An issue. A pull request is one too, and then has the key `pull_request`.

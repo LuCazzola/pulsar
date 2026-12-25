@@ -311,6 +311,10 @@ impl Pass<'_> {
                 if session.how != How::Paused {
                     log.lines.push(format!("{agent}: {}{}", session.how, in_brackets(&line)));
                 }
+                for told in &session.around.watch {
+                    log.lines.push(format!("watch: {told}"));
+                    self.tell("watch", told, "");
+                }
                 match session.how {
                     How::Paused => {
                         self.end(Over::Paused, log);

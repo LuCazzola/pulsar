@@ -79,6 +79,20 @@ impl WorkingCopy {
         exclude.write_all(format!("\n{SCRATCH}/\n").as_bytes())
     }
 
+    /// Make a copy that a session wrote in ready for its next start: the folder for its notes is one, and has no report.
+    pub fn without_report(&self) -> Result<()> {
+        let clear = || {
+            let (top, scratch) = (self.top()?, OsStr::new(SCRATCH));
+            if top.stands(scratch)? != Stands::Folder {
+                top.remove(scratch)?;
+                top.make(scratch)?;
+            }
+            let (above, report) = top.above(Path::new(REPORT))?;
+            above.remove(report)
+        };
+        clear().map_err(|error| Fault::at(&self.0.join(REPORT), error))
+    }
+
     /// Bring one path of the checkout into the copy. A link comes as a link, as git would commit it. The last commit can hold
     /// one in the place of a folder that is here now: it goes, so nothing is written through it.
     fn take(&self, checkout: &Path, name: &Path) -> io::Result<()> {
