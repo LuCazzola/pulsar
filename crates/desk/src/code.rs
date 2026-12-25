@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 
 use base::text::{one_spaced, pattern};
 use base::{Fault, Result, fail};
-use github::reviews::touches;
 use github::writing::calls_nobody;
 use guard::note::Role;
+use guard::role::touches;
 use guard::session::{runner as memory, settle};
 use serde_json::json;
 

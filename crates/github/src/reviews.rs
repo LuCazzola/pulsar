@@ -2,6 +2,7 @@
 use base::repository::{Clone as Cached, collection};
 use base::text::{cut, plain_line};
 use base::{Computer, Fault, Result, Table, consent, fail, tables};
+use guard::role::touches;
 use guard::trust::Standing;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,7 +60,7 @@ pub fn checks_of(github: &impl Asks, sha: &str) -> Result<Checks> {
 }
 
 /// The newest review status of a commit. Only this list says who posted a status.
-fn last_review(github: &impl Asks, sha: &str) -> Result<Option<Status>> {
+pub(crate) fn last_review(github: &impl Asks, sha: &str) -> Result<Option<Status>> {
     let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
     Ok(posted.into_iter().find(|status| status.context == REVIEW))
 }
@@ -128,18 +129,6 @@ impl MergeRules {
         }
         let mut names = files.iter().flat_map(|file| std::iter::once(&file.filename).chain(&file.previous_filename));
         Ok(names.any(|name| self.paths.iter().any(|rule| touches(name, rule))))
-    }
-}
-
-/// Whether a changed file is under a rule. A name with no `/` is that file at any depth, a single name that ends in `/` is
-/// that folder at any depth, and all else is a path from the top. Some disks do not tell large letters from small ones.
-pub fn touches(path: &str, rule: &str) -> bool {
-    let (path, rule) = (path.to_lowercase(), rule.to_lowercase());
-    match rule.strip_suffix('/').unwrap_or(&rule) {
-        name if !rule.contains('/') => path.rsplit('/').next() == Some(name),
-        folder if rule.ends_with('/') && !folder.contains('/') => path.split('/').any(|part| part == folder),
-        // Where a folder above it was, a file or a link can stand now.
-        place => path == place || path.starts_with(&format!("{place}/")) || place.starts_with(&format!("{path}/")),
     }
 }
 
@@ -227,7 +216,7 @@ mod tests {
     #[test]
     fn only_a_check_that_passed_is_a_success() {
         let run = |status: &str, end: Option<&str>| CheckRun { status: status.into(), conclusion: end.map(str::to_string) };
-        let status = |state: &str, context: &str| Status { state: state.into(), context: context.into(), creator: None, description: None };
+        let status = |state: &str, context: &str| Status { state: state.into(), context: context.into(), description: None, creator: None };
         let done = |end: &str| run("completed", Some(end));
         assert_eq!(Checks::of(&[], &[]), Checks::None);
         assert_eq!(Checks::of(&[done("skipped")], &[status("success", REVIEW)]), Checks::None);

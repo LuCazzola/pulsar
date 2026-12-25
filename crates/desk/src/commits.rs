@@ -10,7 +10,7 @@ use base::repository::Clone as Cached;
 use base::text::last_line;
 use base::{Fault, Result, fail};
 use github::asking::runner;
-use github::reviews::touches;
+use guard::role::touches;
 
 use crate::hands::Tray;
 

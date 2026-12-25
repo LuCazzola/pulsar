@@ -117,12 +117,12 @@ pub struct Pull {
     pub changed_files: Option<usize>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Status {
     pub state: String,
     pub context: String,
-    pub creator: Option<Account>,
     pub description: Option<String>,
+    pub creator: Option<Account>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
