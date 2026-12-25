@@ -65,7 +65,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/page` | the control page's side of this computer: what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in | `crates/base` and `crates/guard` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
-| `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
+| `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` and `crates/github` |
 | `crates/run` | what holds a run back or ends it: a person's stop, the budget and the disk | `crates/base` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
@@ -92,6 +92,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **The token of a phone cannot be printed.** `Token`, `Phone` and `Link` have no `Debug` and no `Display`. Only a token that passed the check becomes a `Phone`, and a `Link` takes nothing else. Only 403 and 404 say that a permission is missing. GitHub's limit, a fault of its server and each other answer leave a doubt, and no token passes with one.
 - **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.
 - **What runs at a place stays a text for `sh`**, `crates/jobs/src/far.sh`, the same as Python's. So a place needs nothing installed, and either program can end a job that the other started. A test compares the two texts.
+- **A session's request for a job becomes a `Wanted`**, in `crates/jobs/src/asked.rs`. It has no field for an option of `ssh`, of `sbatch` or of a box, and a word that it does not know is refused.
+- **A job's record says how it ends before its folder at the place goes.** A crash between the two would else make a finished job a lost one.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
 - **What holds a run back is a fault.** `Budget::allows` and `has_room` in `run` answer `Ok` or the reason. A ledger that cannot be read is a reason too, so no caller can take it for "nothing spent".
 - **A stop is one file, and one step moves it.** The run renames it, and an undo deletes it. Only one of the two finds it.
