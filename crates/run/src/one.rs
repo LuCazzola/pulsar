@@ -26,8 +26,10 @@ use session::setup::Setup;
 use session::{Environment, Session, WorkingCopy};
 
 use crate::beside::{RENEWAL, while_it_works};
-use crate::preflight;
+use crate::disk::{Limits, has_room};
 use crate::prompt::Prompt;
+use crate::spend::Ledger;
+use crate::{preflight, waiting};
 
 /// How long a session may work without a setting, in minutes, and how much later it is stopped.
 const USUAL: u64 = 120;
@@ -46,6 +48,17 @@ pub struct Start<'a> {
     /// The id of the constellation whose run starts it, and in words which session of that run it is. None by hand.
     pub of: Option<(&'a str, String)>,
     pub preference: &'a Preference,
+    /// The end of the run. A session works no longer, whatever its agent may.
+    pub deadline: Option<&'a Zoned>,
+    /// The person asked for this one session, so their own pause does not hold it. One of pulsar itself does.
+    pub in_a_pause: bool,
+}
+
+impl Start<'_> {
+    pub(crate) fn is_paused(&self, computer: &Computer) -> bool {
+        let repo = self.routine.repo();
+        pause::on(computer, repo) && !(self.in_a_pause && pause::why(computer, repo).is_ok_and(|why| why.is_empty()))
+    }
 }
 
 /// Run one session to its end. Its record is written, but for one that a pause or another start of the same agent held back.
@@ -67,7 +80,7 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
         told: None,
         limit: false,
     };
-    if pause::on(computer, start.routine.repo()) {
+    if start.is_paused(computer) {
         return Ok(held(How::Paused));
     }
     let Some(_alone) = files::lock(computer, &format!("{id}.lock"), false)? else { return Ok(held(How::Busy)) };
@@ -77,8 +90,7 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
     for old in runs::of(computer, id) {
         let _ = fs::remove_dir_all(old.join(reach::LOGIN));
     }
-    let attempt =
-        Attempt { computer, routine: with_target(computer, start.routine), tag: &tag, preference: start.preference, folder: &folder };
+    let attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder };
     let end = attempt.run().unwrap_or_else(|fault| Closing::of(How::PreflightFailed, fault.to_string()));
     let _ = fs::remove_dir_all(folder.join(reach::CACHE));
     let record =
@@ -100,21 +112,26 @@ fn start_of(text: &str) -> String {
     text.chars().take(SUMMARY).collect()
 }
 
-/// An agent that no constellation started works for the branch of one that it belongs to: the usual one, else the first by name.
+/// An agent that no constellation started works for the branch of one that it belongs to.
 fn with_target(computer: &Computer, routine: &Routine) -> Routine {
     let mut routine = routine.clone();
-    if !routine.text("target").is_empty() {
-        return routine;
+    if routine.text("target").is_empty() {
+        let target = usual_target(computer, &routine, "");
+        routine.0.insert("target".into(), target.into());
     }
+    routine
+}
+
+/// The branch of one of its constellations: `wanted` when one works for that, else the usual one, else the first by name.
+pub(crate) fn usual_target(computer: &Computer, routine: &Routine, wanted: &str) -> String {
     let is_in = |one: &Routine| one.names("agents").iter().any(|member| Some(agent_in(member)) == routine.agent());
     let all = routines::of(computer, routine.repo());
     let mut targets: Vec<&str> =
         all.iter().filter(|one| one.constellation().is_some() && is_in(one)).map(|one| one.text("target")).collect();
     targets.retain(|target| !target.is_empty());
     targets.sort_unstable();
-    let target = targets.iter().find(|target| **target == COLLECT).or(targets.first()).map(ToString::to_string);
-    routine.0.insert("target".into(), target.unwrap_or_default().into());
-    routine
+    let there = |name: &str| targets.iter().find(|target| **target == name);
+    there(wanted).or_else(|| there(COLLECT)).or(targets.first()).map(ToString::to_string).unwrap_or_default()
 }
 
 /// How a session ended, for its record.
@@ -133,9 +150,10 @@ impl Closing {
 
 struct Attempt<'a> {
     computer: &'a Computer,
+    start: &'a Start<'a>,
+    /// That of the start, with its target.
     routine: Routine,
     tag: &'a str,
-    preference: &'a Preference,
     /// Of this run. The working copy is in it, and beside that all that belongs to the session and that it cannot write.
     folder: &'a Path,
 }
@@ -151,6 +169,7 @@ impl Attempt<'_> {
         preflight::is_new_enough(&clone.config()?.unwrap_or_default())?;
         consent::check(computer, &clone)?;
         let (commit, settings) = consent::accepted_state(computer, &clone)?;
+        has_room(computer, Limits::of(&settings)?)?;
         let protected = reach::protected(&settings, &PROTECTED)?;
         let (app, bot) = preflight::app(computer, repo, url)?; // before the setup, which can take long
 
@@ -163,6 +182,9 @@ impl Attempt<'_> {
             return Ok(Closing::of(How::SetupFailed, fault.to_string()));
         }
 
+        if role == Role::Plan {
+            waiting::make_labels(computer, repo, &clone)?;
+        }
         let program = computer.program()?;
         let answers = self.folder.join(ANSWERS);
         fs::create_dir(&answers).map_err(|error| Fault::at(&answers, error))?;
@@ -182,12 +204,15 @@ impl Attempt<'_> {
 
         let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
         let minutes = given.min(60 * 24 * 7);
-        let ends = Zoned::now().checked_add(SignedDuration::from_mins(minutes as i64));
+        let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
+        let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
+        let time = left.map_or(own, |left| left.min(own));
+        let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         let command_minutes = command_minutes(&settings, COMMAND);
         let prompt = Prompt {
             routine,
             briefing: &briefing,
-            extra: &self.preference.words,
+            extra: &self.start.preference.words,
             project: &project_words(&clone, &commit, agent.as_ref())?,
             identity: &bot.login,
             tag: self.tag,
@@ -211,19 +236,34 @@ impl Attempt<'_> {
             model: routine.text("model").into(),
             effort: routine.text("effort").into(),
             policy,
-            limit: Duration::from_secs((minutes + GRACE) * 60),
+            limit: time + Duration::from_secs(GRACE * 60),
             command_minutes,
             record: self.folder.into(),
         };
-        if pause::on(computer, repo) {
+        if self.start.is_paused(computer) {
             return Ok(Closing::of(How::Paused, "a pause came before the session started".into()));
         }
+        let ledger = Ledger::of(computer, repo);
+        let by = self.start.of.as_ref().map_or("", |(by, _)| by);
+        let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
         let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &work, || fit.run(computer, &session));
         drop(login);
+        let usd = match &end {
+            Ok(End::NotStarted { .. }) => Some(0.0),
+            Ok(End::Ended(answer)) => answer.cost_usd,
+            Ok(End::TimedOut) | Err(_) => None,
+        };
+        if let Err(fault) = ledger.end(spending, usd) {
+            computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
+        }
         Ok(match end {
             // Nobody knows how far it came, so it is no start that was refused.
             Err(fault) => Closing::of(How::Error, fault.to_string()),
             Ok(End::NotStarted { why, spent, .. }) => Closing { limit: spent, ..Closing::of(How::Error, why) },
+            Ok(End::TimedOut) if time < own => Closing::of(
+                How::Timeout,
+                format!("stopped {GRACE} min after the time of its run was over, which came before its own limit"),
+            ),
             Ok(End::TimedOut) => Closing::of(How::Timeout, late(routine, minutes, prompt.settings)),
             Ok(End::Ended(answer)) => self.closed(&work, answer),
         })
@@ -246,7 +286,7 @@ impl Attempt<'_> {
 
     /// GitHub's silence costs the session the owner's order, and nothing else.
     fn ranking(&self, clone: &Clone) -> String {
-        if self.preference.instead {
+        if self.start.preference.instead {
             return String::new();
         }
         Gh::at(&clone.folder).all::<Milestone>("/milestones?state=open").map(|all| ranking(&all)).unwrap_or_default()
@@ -331,5 +371,8 @@ mod tests {
         assert_eq!(with_target(&here, &max).text("target"), COLLECT);
         let given = routine(json!({"id": "demo-max", "repo": "demo", "agent": "max", "target": "agents/pulsar/mine"}));
         assert_eq!(with_target(&here, &given).text("target"), "agents/pulsar/mine");
+        // A review works for the branch that the pull request goes into, when a constellation of the reviewer does.
+        assert_eq!(usual_target(&here, &max, "agents/pulsar/night"), "agents/pulsar/night");
+        assert_eq!(usual_target(&here, &max, "main"), COLLECT);
     }
 }

@@ -22,7 +22,8 @@ use base::runs::After;
 use base::set::{self, Change};
 use base::{Computer, Result, fail, install, pause, routines, sync};
 use clap::{Parser, Subcommand};
-use run::{passes, stop};
+use run::restless::{Asked, GoingOn};
+use run::{passes, restless, review, stop};
 use serde_json::json;
 
 /// Local routines for coding agents.
@@ -46,6 +47,32 @@ enum Command {
     },
     /// Run a constellation now, or one agent alone: what its timer starts
     Run { id: String },
+    /// Run a constellation pass after pass, until its time is over or nothing is left to do
+    Restless {
+        constellation: String,
+        #[arg(long)]
+        hours: Option<f64>,
+        #[arg(long, default_value = "")]
+        repo: String,
+        /// What this run is for, in words for its agents
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        goal: String,
+        /// A milestone to move first in this run; repeat for more. A preference, not a rule. Or *fast, *even or *any: what to go
+        /// for in place of the ranking
+        #[arg(long, value_name = "MILESTONE", allow_hyphen_values = true)]
+        prefer: Vec<String>,
+        /// The program itself sets these two when it goes on as an updated one
+        #[arg(long, hide = true, default_value = "")]
+        until: String,
+        #[arg(long, hide = true, default_value_t = 0)]
+        cycle: u32,
+    },
+    /// Start the reviewer on one pull request, and on nothing else
+    Review {
+        pr: u64,
+        #[arg(default_value = "")]
+        repo: String,
+    },
     /// Show the routines, their time and their last result
     List,
     /// Show the run history of a routine
@@ -274,6 +301,18 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Sync { path } => sync::in_checkout(computer, &path)?,
         Command::Run { id } => {
             if !passes::run(computer, &id)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Restless { constellation, hours, repo, goal, prefer, until, cycle } => {
+            let repo = routines::named_or_here(computer, &repo)?;
+            let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
+            if !restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on })? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Review { pr, repo } => {
+            if !review::review(computer, &routines::named_or_here(computer, &repo)?, pr)? {
                 return Ok(ExitCode::FAILURE);
             }
         }
