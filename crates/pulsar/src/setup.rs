@@ -226,9 +226,6 @@ pub fn status(computer: &Computer, folder: &Path) -> Result<ExitCode> {
     if in_session_of_an_agent() {
         return fail(OWNERS);
     }
-    if crate::at_terminal() {
-        look_where_installers_put()?;
-    }
     let persons = persons_umask();
     computer.keep_private();
     let project = Project::of(computer, folder)?;
