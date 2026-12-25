@@ -40,7 +40,7 @@ The last three versions stay. A session keeps the version that it started with. 
 **The settings that bind a computer** (`base::consent`) are read from the default branch, where everybody who can merge writes. So each computer keeps what its person accepted, in `setup/<repo>.accepted.json`. `sync` and each run compare. The page's routines, timers and sessions stay as they were until the answer is yes.
 
 - GitHub's activity list is followed back from the last commit to the accepted one, by the account's id. A gap, a fault or another account means no.
-- The yes to a plan counts for the settings in it, and for all that lies in the repository already: the plan shows it, whatever the repository says of itself. 
+- The yes to a plan counts for the settings in it, and for all that lies in the repository already: the plan shows it, whatever the repository says of itself.
 - **A session takes no settings from the repository** (`--setting-sources`). So nothing there needs a judge: no hook, variable or MCP server of the project starts. The guards are commands of the program itself, which a session cannot change, and `project_words` names the project's instructions and skills in the prompt, because the coding agent then loads neither. An earlier form read each hook line and let some pass. Each audit found another way around it.
 - `base::consent` has the one rule about links at pulsar's own files. After the setup's merge, the gate `settings` compares the merge with what the setup wrote.
 - `base::places` is the one check of what `[sandbox]` may open. Setup, sync, the session's policy and doctor use it.
