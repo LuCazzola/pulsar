@@ -62,8 +62,10 @@ mod tests {
             assert!(!edits(path), "{path}");
         }
         assert!(!asks("Read", json!({"file_path": whole("demo/.skills/pulsar/config.toml")})));
-        assert!(asks("Bash", json!({"command": "cd x && pulsar approve 7"})));
-        for command in ["git push", "grep 'pulsar approve 7' x", "pulsar status", "gh pr merge 5"] {
+        for command in ["cd x && pulsar approve 7", "echo 'not closed; pulsar approve 7"] {
+            assert!(asks("Bash", json!({"command": command})), "{command}");
+        }
+        for command in ["echo 'not closed; ls", "git push", "grep 'pulsar approve 7' x", "pulsar status", "gh pr merge 5"] {
             assert!(!asks("Bash", json!({"command": command})), "{command}");
         }
     }

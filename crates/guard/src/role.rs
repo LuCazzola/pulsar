@@ -116,7 +116,7 @@ const WRITE: &str = "a session writes no code, pull request or commit status on 
                      `pulsar verdict`, `pulsar merge` or `pulsar drop`.";
 
 fn check_command(command: &str) -> Result {
-    let runs = running(command);
+    let runs = running(command)?;
     for run in &runs {
         match run {
             Run::Git(words) => check_git(words)?,
@@ -137,13 +137,15 @@ fn check_command(command: &str) -> Result {
     Ok(())
 }
 
-/// Whether a command approves a pull request, or may do so.
+/// Whether a command approves a pull request, or may do so. One that cannot be read counts by its words. That is enough for a
+/// question to a person, and no guard asks here.
 pub fn approves(command: &str) -> bool {
-    running(command).iter().any(|run| match run {
+    let approves = |run: &Run| match run {
         Run::Pulsar(name) => name == "approve",
         Run::Text(text) => names_approval(text),
         Run::Git(_) | Run::Gh(_) => false,
-    })
+    };
+    running(command).map_or_else(|_| names_approval(command), |runs| runs.iter().any(approves))
 }
 
 fn names_approval(text: &str) -> bool {
@@ -266,7 +268,7 @@ mod tests {
     ];
 
     /// These run it, or may run it.
-    const RUNS: [&str; 45] = [
+    const RUNS: [&str; 43] = [
         "YES",
         "cd x && YES",
         "/home/me/bin/YES",
@@ -295,7 +297,6 @@ mod tests {
         "bash <<'EOF'\nYES\nEOF",
         "cat <<'EOF' | bash\nYES\nEOF",
         "bash <<< 'YES'",
-        "bash <(echo 'YES')",
         "cat > notes.md <<EOF\n$(YES)\nEOF",
         "cat > run.sh <<'EOF'\nYES\nEOF\nbash run.sh",
         "cat >& run.sh <<'EOF'\nYES\nEOF\nbash run.sh",
@@ -306,7 +307,6 @@ mod tests {
         "P=pulsar; $P approve 7",
         "find . -exec YES \\;",
         "some-tool 'YES'",
-        "echo 'not closed; YES",
         "echo it is; # a note\nYES",
         "ssh host 'YES'",
         "git -c alias.x='!YES' x",
@@ -325,6 +325,14 @@ mod tests {
     fn what_runs_or_may_run_is_read() {
         for command in RUNS {
             assert_eq!(check_command(&command.replace("YES", YES)), approval(), "{command}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_followed_does_not_run() {
+        use crate::shell::Unsure::{Open, Output};
+        for (command, why) in [("bash <(echo 'YES')", Output), ("echo 'not closed; YES", Open)] {
+            assert_eq!(check_command(&command.replace("YES", YES)), Err(why.into()), "{command}");
         }
     }
 

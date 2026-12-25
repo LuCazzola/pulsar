@@ -1,27 +1,127 @@
 //! The person at this terminal, their answer, and their browser.
-use std::io::Write;
+use std::io::{Read, Write, stdin, stdout};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use base::computer::variable;
+use crate::paint;
+use base::computer::{in_session_of_an_agent, variable};
 use base::programs::find;
+use base::{Fault, Result, fail};
+use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+
+/// What the person types after these words. None when the terminal closes.
+pub fn ask(question: &str) -> Option<String> {
+    say(&paint::text(question));
+    let mut answer = String::new();
+    (stdin().read_line(&mut answer).unwrap_or(0) > 0).then(|| answer.trim().to_string())
+}
 
 /// The one form of a yes or no: Enter is yes. A terminal that closes is no answer, and so no yes.
 pub fn says_yes(question: &str) -> bool {
-    let mut out = std::io::stdout();
-    let _ = write!(out, "{}", crate::paint::text(&format!("{question} [Y/n] "))).and_then(|()| out.flush());
-    let mut answer = String::new();
-    let read = std::io::stdin().read_line(&mut answer).unwrap_or(0);
-    read > 0 && ["", "y", "yes"].contains(&answer.trim().to_lowercase().as_str())
+    ask(&format!("{question} [Y/n] ")).is_some_and(|answer| ["", "y", "yes"].contains(&answer.to_lowercase().as_str()))
+}
+
+fn say(words: &str) {
+    let _ = stdout().write_all(words.as_bytes()).and_then(|()| stdout().flush()); // a terminal that is gone gives no answer either
+}
+
+/// The terminal gives each key at once, and shows none. Ctrl-C is a key too: as a signal it would end the program before the
+/// terminal is as it was.
+struct Quiet(Termios);
+
+impl Quiet {
+    fn new() -> Result<Quiet> {
+        let hides = || {
+            let before = tcgetattr(stdin())?;
+            let mut now = before.clone();
+            now.local_modes -= LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG;
+            now.special_codes[SpecialCodeIndex::VMIN] = 1;
+            now.special_codes[SpecialCodeIndex::VTIME] = 0;
+            tcsetattr(stdin(), OptionalActions::Now, &now)?;
+            Ok(before)
+        };
+        let before = hides().map_err(|_: rustix::io::Errno| Fault::new("this terminal cannot hide what you paste. Use another one"))?;
+        Ok(Quiet(before))
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        let _ = tcsetattr(stdin(), OptionalActions::Now, &self.0);
+    }
+}
+
+/// One line that the person types or pastes. `shown`: whether the terminal shows it. Ctrl-C is a fault, so each guard that is
+/// alive cleans up.
+pub fn line(question: &str, shown: bool) -> Result<String> {
+    const CTRL_C: u8 = 3;
+    const CTRL_D: u8 = 4;
+    const BACK: [u8; 2] = [8, 127];
+    let _quiet = Quiet::new()?; // before the question, so no answer comes too early
+    say(&paint::text(question));
+    let mut typed = Vec::new();
+    for key in stdin().lock().bytes() {
+        match key.unwrap_or(CTRL_D) {
+            b'\n' | b'\r' | CTRL_D => break,
+            CTRL_C => {
+                say("\n");
+                return fail("you stopped it");
+            }
+            key if BACK.contains(&key) => {
+                if typed.pop().is_some() && shown {
+                    say("\u{8} \u{8}");
+                }
+            }
+            key => {
+                typed.push(key);
+                if shown && key.is_ascii_graphic() {
+                    say(&char::from(key).to_string());
+                }
+            }
+        }
+    }
+    say("\n");
+    Ok(String::from_utf8_lossy(&typed).trim().to_string())
+}
+
+/// The second screen of the terminal, which leaves nothing to scroll back to.
+pub struct Screen(());
+
+impl Screen {
+    pub fn open() -> Screen {
+        say("\x1b[?1049h");
+        Screen(())
+    }
+
+    pub fn show(&self, words: &str) {
+        say(&format!("\x1b[2J\x1b[H{words}"));
+    }
+
+    /// Its columns and its lines.
+    pub fn size(&self) -> (usize, usize) {
+        let given = |name: &str| variable(name)?.parse().ok().filter(|count| *count > 0);
+        let real = tcgetwinsize(stdout()).ok();
+        let of = |count: Option<u16>, usual| count.map(usize::from).filter(|count| *count > 0).unwrap_or(usual);
+        (
+            given("COLUMNS").unwrap_or_else(|| of(real.map(|size| size.ws_col), 80)),
+            given("LINES").unwrap_or_else(|| of(real.map(|size| size.ws_row), 24)),
+        )
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        say("\x1b[2J\x1b[H\x1b[?1049l");
+    }
 }
 
 /// What the person types from now on, line by line. A thread reads it for the rest of the program, because no wait for a line
 /// can be ended. So nothing else may read the terminal afterwards.
 pub fn typed() -> Receiver<String> {
     let (send, typed) = channel();
-    std::thread::spawn(move || std::io::stdin().lines().map_while(Result::ok).try_for_each(|line| send.send(line)));
+    std::thread::spawn(move || stdin().lines().map_while(Result::ok).try_for_each(|line| send.send(line)));
     typed
 }
 
@@ -29,7 +129,7 @@ pub fn typed() -> Receiver<String> {
 pub fn browser() -> Option<Vec<String>> {
     let far = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|name| variable(name).is_some());
     let screen = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|name| variable(name).is_some());
-    if far || !screen || base::computer::in_session_of_an_agent() {
+    if far || !screen || in_session_of_an_agent() {
         return None;
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -59,4 +159,11 @@ pub fn open(browser: &[String], address: &str) -> bool {
         }
     }
     true
+}
+
+/// Open a page where the person sees it, if they can see one here. The address is on the screen too, so it may fail.
+pub fn open_here(address: &str) {
+    if let Some(browser) = browser() {
+        open(&browser, address);
+    }
 }
