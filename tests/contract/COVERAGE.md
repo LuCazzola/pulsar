@@ -75,7 +75,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. The files in `crates/pulsar/tests/cases/` name the cases that run on it in the CI: `<subject>.txt` has one case of `<subject>::` on each line.
 
@@ -88,6 +88,9 @@ What its commands leave out, until the crate that they need is there:
 - `ask` hands on what `show` made without another check of it. The runner checks it.
 - `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
+- `stop` does not write the state of the control page anew. The page shows the plan when Python's loop writes its state the next time.
+
+`crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. No command starts them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
 The pull request of the agents' collected work, and the runner's word on it, have no command: Python does both inside `run`. In Rust they are in `crates/github/src/collection.rs`, and nothing calls them until #37. `crates/github/tests/collection.rs` asks both programs about the same branches.
 
@@ -114,11 +117,21 @@ Known difference: Python's check of a phone's token takes each answer that it do
 
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
 
+`push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and Python's runner answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
+
+Known difference: Python's session guard counts a task that the runner then refuses, because another agent or computer has it. With `max_tasks = 1` the session can take no other one. The Rust guard gives the place back. The tests are in `crates/pulsar/src/guards.rs`.
+
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
 Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
 
 Known difference: Python reads only the newest 100 changes of the default branch, because GitHub takes no notice of `page` there. After more changes than that it asks for a yes to the person's own settings. The Rust program follows GitHub's cursor. `record::a_change_of_settings_behind_a_hundred_others_is_found` shows both.
+
+Known difference: a wrong value in `[budget]` or `[limits]`, such as `daily_usd = "5"`, holds a session back in Rust, and the reason names the setting. Python takes the usual value for `[limits]`, and calls the ledger damaged for `[budget]`.
+
+Known difference: a line of the ledger with a wrong time or a cost below 0 makes the ledger damaged for Rust. Python counts such a line, or leaves it out.
+
+Known difference: a note of a run, or a planned stop, with a wrong form ends `status` and `stop` of the Rust program with the name of the file. For Python nothing runs when the note is damaged.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
 

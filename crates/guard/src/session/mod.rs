@@ -31,6 +31,8 @@ pub struct Given<'a> {
 pub struct Next {
     /// What the session starts on: the runner takes its lock.
     pub starts: Vec<String>,
+    /// The tasks that the call takes, when the runner has a word in it. [`settle`] notes how each one went.
+    pub tasks: Vec<String>,
     /// The commits that a reviewer checks out. [`remember`] notes them when nothing else held the call.
     pub read: Vec<String>,
 }
@@ -52,11 +54,29 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
     if answer.is_err() {
         session.memory.decision = None; // the command does not run, so nothing was decided
     }
+    if answer.is_err() || session.next.starts.is_empty() {
+        for task in std::mem::take(&mut session.next.tasks) {
+            session.memory.settle(&task, answer.is_ok());
+        }
+    }
     held.memory = session.memory;
     let saved = held.save();
     answer?;
     saved?;
     Ok(session.next)
+}
+
+/// Note which of the tasks that a call counted it has. One that is left out keeps its place: nobody knows whether the runner
+/// gave it.
+pub fn settle(work: &Path, tasks: &[(&str, bool)]) -> Result {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let mut held = Held::of(work)?;
+    for (task, has) in tasks {
+        held.memory.settle(task, *has);
+    }
+    held.save()
 }
 
 /// Note the commits that a verdict can be about. A whole number names one content, whatever a program does to the git folder.
@@ -408,7 +428,13 @@ impl Session<'_> {
     /// Count the tasks of a session that has its branches pushed, and refuse one past `max_tasks`.
     fn task(&mut self, number: &str) -> Result {
         let number = number.trim_matches(['\'', '"', '#']).to_string();
-        if !self.note.can.writes() || self.memory.tasks.contains(&number) {
+        if !self.note.can.writes() || self.next.tasks.contains(&number) {
+            return Ok(());
+        }
+        if self.memory.tasks.contains(&number) {
+            if self.memory.count(&number) {
+                self.next.tasks.push(number);
+            }
             return Ok(());
         }
         let mark = self.memory.authors.get(&number).map(|author| &author.mark);
@@ -425,7 +451,8 @@ impl Session<'_> {
                 listed(&self.memory.tasks)
             ));
         }
-        self.memory.tasks.push(number);
+        self.memory.count(&number);
+        self.next.tasks.push(number);
         Ok(())
     }
 
