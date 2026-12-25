@@ -3,6 +3,7 @@ use std::io;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use ring::digest::{SHA256, digest};
 use serde::Serialize;
 use serde_json::ser::Formatter;
 
@@ -118,6 +119,17 @@ pub fn ascii_json(value: &impl Serialize) -> String {
         }
     }
     out
+}
+
+/// The SHA-256 of these bytes, in hexadecimal digits.
+pub fn sha256(bytes: &[u8]) -> String {
+    digest(&SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The mark of a value that JSON can hold. The order of the names in an object does not count. Python gives the same one.
+pub fn mark_of(value: &impl Serialize) -> String {
+    let sorted = serde_json::to_value(value).expect("a value of the program is JSON"); // its objects are sorted by name
+    sha256(ascii_json(&sorted).as_bytes())
 }
 
 struct Spaced;

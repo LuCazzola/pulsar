@@ -7,6 +7,7 @@ mod login_test;
 mod on_github;
 mod page;
 mod place;
+mod setup;
 mod show;
 mod team;
 mod terminal;
@@ -184,6 +185,8 @@ enum Team {
 
 #[derive(Subcommand)]
 enum Setup {
+    /// Show the exact changes, and the number of the plan. Nothing starts
+    Plan(setup::Plan),
     /// Open a pull request that takes the files of an older pulsar out of the repository
     Clean {
         #[arg(long, default_value = ".")]
@@ -265,6 +268,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
         Command::Show(asked) => page::show(computer, &asked)?,
+        Command::Setup { step: Setup::Plan(asked) } => setup::plan(computer, &asked.path, asked.answers.as_deref())?,
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Verify { path } => {
             if !verify::verify(computer, &path)? {

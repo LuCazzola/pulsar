@@ -13,7 +13,7 @@ use crate::trust::Whose;
 use crate::{Gh, Policy};
 
 /// The commit status that lets a pull request merge.
-pub(crate) const REVIEW: &str = "pulsar/review";
+pub const REVIEW: &str = "pulsar/review";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checks {
