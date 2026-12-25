@@ -103,12 +103,18 @@ mod tests {
     use super::*;
     use crate::place::tests::place;
 
-    /// The two programs send the same texts to a place, so each can take up a job of the other.
+    /// Version 0.3.22 sends the same texts to a place, so each version can take up a job of the other. These are the digests of
+    /// the two texts in its Python program. A change of a text here has to say what a job of the old one then does.
     #[test]
-    fn the_texts_for_a_place_are_those_of_python() {
-        let theirs = [include_str!("../../../pulsar_core/jobs/far.py"), include_str!("../../../pulsar_core/jobs/trial.py")];
-        for (ours, theirs) in [include_str!("far.sh"), TRIES].into_iter().zip(theirs) {
-            assert!(theirs.contains(&format!("r\"\"\"\n{ours}\"\"\"")), "{ours}");
+    fn the_texts_for_a_place_are_those_of_the_version_before() {
+        let fixed = [
+            "87c2dd7362eba1cd2dd76b5e9432508399609b7bdbe9a2220075ca7b5eb627d8",
+            "c977f2902fea1701d429eb4a34926675258789e28dfc6f55bfaac6c5485d3f61",
+        ];
+        for (text, fixed) in [include_str!("far.sh"), TRIES].into_iter().zip(fixed) {
+            let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+            let digest: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+            assert_eq!(digest, fixed, "{text}");
         }
     }
 
