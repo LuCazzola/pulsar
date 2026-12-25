@@ -504,15 +504,20 @@ fn runs_an_index(words: &[String]) -> bool {
 /// Where arithmetic begins at `at` that a shift can stand in, the index after its end: `((...))`, `$[...]` or `a[...]=`. It holds
 /// no quote, no bracket and no command, so the shell cannot end it elsewhere.
 fn arithmetic(text: &str, at: usize, starts_a_command: bool) -> Option<usize> {
+    let rest = &text[at..];
+    let is_index = || rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').starts_with('[');
+    // Each pattern costs a start some time, so it waits for its first signs.
     let place = match text.as_bytes()[at] {
-        b'$' => pattern!(r##"^\$(\[[^\[\]()'"`\\#{}\n]*\]|\(\([^()'"`\\#{}\n]*\)\))"##),
-        b'(' if starts_a_command => pattern!(r##"^\(\([^()'"`\\#{}\n]*\)\)"##),
-        c if starts_a_command && (c.is_ascii_alphabetic() || c == b'_') => pattern!(r##"^\w+\[[^\[\]()'"`\\#{}\n]*\]\+?="##),
+        b'$' if rest.starts_with("$[") || rest.starts_with("$((") => {
+            pattern!(r##"^\$(\[[^\[\]()'"`\\#{}\n]*\]|\(\([^()'"`\\#{}\n]*\)\))"##)
+        }
+        b'(' if starts_a_command && rest.starts_with("((") => pattern!(r##"^\(\([^()'"`\\#{}\n]*\)\)"##),
+        c if starts_a_command && (c.is_ascii_alphabetic() || c == b'_') && is_index() => pattern!(r##"^\w+\[[^\[\]()'"`\\#{}\n]*\]\+?="##),
         _ => return None,
     };
-    let end = at + place.find(&text[at..])?.end();
+    let end = at + place.find(rest)?.end();
     // Without a shift, only the old `$[...]` has something that the reader does not know.
-    (text[at..end].contains("<<") || text[at..].starts_with("$[")).then_some(end)
+    (text[at..end].contains("<<") || rest.starts_with("$[")).then_some(end)
 }
 
 /// The text of `$'...'`. None where a sign is spelled by its number.
@@ -603,7 +608,7 @@ impl Reader {
             "" => {
                 self.regex = word == "=~" || self.regex && word != "]]";
                 let words = spread(&word, &marks)?;
-                let is_range = pattern!(r"\{[A-Za-z]\.\.[^{}]*\}").is_match(&word) && marks.len() > 1;
+                let is_range = marks.len() > 1 && pattern!(r"\{[A-Za-z]\.\.[^{}]*\}").is_match(&word);
                 if !shape.is_plain() || is_range || words[..] != [word] {
                     self.odd.push(self.now.words.len()); // `g{h..h}` is `gh`
                 }
@@ -898,8 +903,8 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
     if !to.waiting.is_empty() {
         return Err(Form); // a here-document with no text
     }
-    let counts = pattern!(r"\(\(|\$\[|\blet\b|\s-(eq|ne|lt|le|gt|ge)\s");
-    if to.asleep && to.woken || to.index_asleep && counts.is_match(text) {
+    let counts = || pattern!(r"\(\(|\$\[|\blet\b|\s-(eq|ne|lt|le|gt|ge)\s").is_match(text);
+    if to.asleep && to.woken || to.index_asleep && counts() {
         return Err(Form);
     }
     let Reader { parts, lines, values, .. } = to;
