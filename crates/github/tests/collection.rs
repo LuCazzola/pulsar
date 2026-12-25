@@ -351,6 +351,16 @@ fn a_merge_of_another_branch_is_refused_also_when_its_pull_request_was_approved(
 }
 
 #[test]
+fn a_clean_merge_of_a_branch_that_nobody_read_is_refused() {
+    let place = Place::new();
+    place.git(&["switch", "-q", "-c", "side", "main"]);
+    place.commit(&[("c.py", "nobody saw this")]);
+    place.git(&["switch", "-q", MAIN]);
+    place.git(&["merge", "-q", "--no-ff", "-m", "x", "side"]);
+    place.is_refused(&format!("did not approve commit {}", &place.head()[..7]));
+}
+
+#[test]
 fn a_commit_in_the_owners_name_that_somebody_else_pushed_is_refused() {
     let mut place = Place::new();
     let before = place.head();
