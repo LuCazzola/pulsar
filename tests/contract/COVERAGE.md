@@ -20,7 +20,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
-| `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept` |
+| `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept`, `setup::a_second_computer_gets_a_key_and_no_second_app` |
 | `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
 | `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
@@ -105,6 +105,16 @@ Known difference: the Rust run also records a pause that ends it in the middle, 
 
 `crates/run` also has the size of a run, and what goes after it. The run does not ask them yet (#130). `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
+`crates/session` also has what a cut session needs: the note of its start, the resume file, and the check of its working copy. No command starts them yet, so the two outside cases of a cut session in `stops` still show Python there. `crates/session/tests/cut.rs` compares both programs on one copy and on one resume file.
+
+Known difference: Python goes on with a cut session in these cases, and Rust starts a new one. `crates/session/tests/cut.rs` tries each.
+
+- A protected file whose pattern names no folder is not that of the start, such as `CLAUDE.md`. An older work branch can have such a file too.
+- Git's folder holds a link, `objects/info/alternates`, or a file with a second name. An object may have one, as after a clone on one disk.
+- The session was cut in a rebase. The list of a rebase can hold commands.
+- A folder `__pycache__` came among git's hooks.
+- The list of the protected files changed since the start.
+
 The pull request of the agents' collected work, and the runner's word on it, have no command: Python does both inside `run`. In Rust they are in `crates/github/src/collection.rs`, and nothing calls them until #37. `crates/github/tests/collection.rs` asks both programs about the same branches.
 
 `install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
@@ -118,6 +128,17 @@ What they do in another way than Python, on purpose:
 - `waiting` ends with the reason where GitHub gives no answer. It shows no title of a stranger, and no stranger's pull request as one that waits for the reviewer.
 - `record`, `ask`, `notebook` and `session-guard` also refuse an `@name` right behind a code span, as in ``x`y`@name``. Python passes it.
 - `notebook --answer` needs `--text`.
+
+`app` in Rust differs from Python in these points, on purpose:
+
+- No check looks for `openssl`: `ring` signs in the program itself.
+- An agent's session gets a refusal from the command itself, not from the session guard only.
+- When GitHub does not tell the app's permissions or its repositories, that is "not known", and a failure. Python passes it.
+- Each token of the checks ends when its check is over. Python leaves them until their hour is over.
+- A file that is no private key of an app is not kept. No fault names the code that opens the key.
+- It names no personal tokens from before 0.3.
+
+`crates/github/tests/newapp.rs` asks the page as others on this computer could. No case makes a real app, and none types in a terminal the address that GitHub gave.
 
 Of the control page the Rust program has the command `show`. `crates/page` also has these parts, with no command yet:
 

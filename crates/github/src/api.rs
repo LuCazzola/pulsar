@@ -51,14 +51,17 @@ impl Api {
         data::read(said, path)
     }
 
-    /// What GitHub said, also when it refused.
+    /// What GitHub said, also when it refused. Without a `secret` nobody asks.
     pub(crate) fn answer(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<(StatusCode, Value)> {
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method(method.clone())
             .uri(format!("{}{path}", self.address))
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("Authorization", format!("Bearer {secret}"))
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if !secret.is_empty() {
+            request = request.header("Authorization", format!("Bearer {secret}"));
+        }
+        let request = request
             .body(body.map(Value::to_string).unwrap_or_default())
             .map_err(|_| Fault::new(format!("{method} {path} is no call to GitHub")))?; // the error could name a header
         let silent = |error: ureq::Error| Fault::new(format!("GitHub could not be reached: {error}"));

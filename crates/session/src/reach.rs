@@ -185,12 +185,12 @@ pub fn mark_of(routine: &Routine, lines: &[Line]) -> String {
 
 /// Whether a pattern names one path from the top. A file name alone stays out: git could not check out a commit with another
 /// such file, and the runner refuses to push a change of one at any depth.
-fn one_place(pattern: &str) -> bool {
+pub(crate) fn one_place(pattern: &str) -> bool {
     pattern.contains('/') && !pattern.starts_with(['/', '~']) && !pattern.split('/').any(|part| part == "..")
 }
 
 /// Each path once, in its order.
-fn once(paths: Vec<String>) -> Vec<String> {
+pub(crate) fn once(paths: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for path in paths {
         if !out.contains(&path) {
