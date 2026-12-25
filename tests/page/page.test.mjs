@@ -316,6 +316,7 @@ function moreLocks() {
     await page.says('May we?');
     await pause(page, 8e3);
     assert.deepEqual(github.requests, []);
+    await page.js(`localStorage.removeItem('pulsar.waiting'); 1`);  // the plant itself names the project
     github.readOnly = true;
     await page.press('Write instead');
     await page.type('#answer', 'a very secret answer');

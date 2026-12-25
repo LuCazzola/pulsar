@@ -109,7 +109,6 @@ export class Page {
     Object.assign(page, {browser, github, beside});
     page.profile = beside?.profile ?? (await browser.call('Target.createBrowserContext')).browserContextId;
     const {targetId} = await browser.call('Target.createTarget', {url: 'about:blank', browserContextId: page.profile});
-    page.target = targetId;
     page.session = (await browser.call('Target.attachToTarget', {targetId, flatten: true})).sessionId;
     browser.pages.set(page.session, page);
     for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await page.call(`${domain}.enable`);
@@ -175,7 +174,6 @@ export class Page {
 
   async close() {
     this.browser.pages.delete(this.session);
-    if (this.beside) await this.browser.call('Target.closeTarget', {targetId: this.target});
-    else await this.browser.call('Target.disposeBrowserContext', {browserContextId: this.profile});
+    if (!this.beside) await this.browser.call('Target.disposeBrowserContext', {browserContextId: this.profile});  // a second tab goes with it
   }
 }

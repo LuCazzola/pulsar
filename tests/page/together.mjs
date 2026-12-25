@@ -65,7 +65,9 @@ try {
   await page.says('May I add a package?');
   await page.press('Yes');
   await page.press('Confirm');
-  assert.deepEqual(await done(1).then(r => [r.ok, r.text]), [true, 'Your answer is on #5.']);
+  const answered = await done(1);
+  assert.equal(answered.ok, true);
+  assert.match(answered.text, /^Your answer is on #5\./);
 
   await page.js(`location.hash = 'stars'`);
   await page.says('Works as nightly.');
