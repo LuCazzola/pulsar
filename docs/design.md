@@ -61,6 +61,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
+| `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
@@ -74,6 +75,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **`session` gets what a session may reach as data.** A `Policy` has the paths, the hosts and the command line of each guard. So the crate needs no line of the guards, and it does not decide who may do what.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
+- **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.
+- **What runs at a place stays a text for `sh`**, `crates/jobs/src/far.sh`, the same as Python's. So a place needs nothing installed, and either program can end a job that the other started. A test compares the two texts.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.

@@ -24,7 +24,7 @@ const TOOLS: &[&str] = &[
     "/var/run",
 ];
 /// Logins and keys, closed the same way.
-const KEYS: &[&str] = &[
+pub const KEYS: &[&str] = &[
     "~/.config/gh",
     "~/.git-credentials",
     "~/.ssh",
@@ -127,7 +127,7 @@ const STARTS: &[&str] = &[
     "~/Library/LaunchAgents",
 ];
 /// These lie in a folder that is good to read, so such a folder is closed only while the file is there.
-const KEY_FILES: &[&str] = &[
+pub const KEY_FILES: &[&str] = &[
     "~/.config/git/credentials",
     "~/.cargo/credentials",
     "~/.cargo/credentials.toml",

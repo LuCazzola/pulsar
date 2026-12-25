@@ -55,7 +55,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `places` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked` |
 | `job` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place` |
 | `job-look` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice` |
-| `place` | `jobs::a_place_is_the_persons_alone`, `jobs::a_place_takes_no_job_before_its_box_held`, `jobs::a_cluster_gets_fixed_options_and_starts_the_pinned_image_alone` |
+| `place` | `jobs::a_place_is_the_persons_alone`, `jobs::a_place_takes_no_job_before_its_box_held`, `jobs::a_cluster_gets_fixed_options_and_starts_the_pinned_image_alone`, `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` |
 | `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
 | `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
 
@@ -65,7 +65,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. `crates/pulsar/tests/contract.rs` names the cases that run on it in the CI.
 

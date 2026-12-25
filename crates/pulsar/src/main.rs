@@ -2,6 +2,7 @@
 mod accept;
 mod agents;
 mod guards;
+mod place;
 mod show;
 
 use std::io::{IsTerminal, Write};
@@ -100,6 +101,11 @@ enum Command {
     Constellation {
         #[command(subcommand)]
         action: Constellation,
+    },
+    /// For a person: connect a computer or a cluster where agents may run jobs
+    Place {
+        #[command(subcommand)]
+        action: place::Action,
     },
     /// Checks each tool call of a session against its role; the coding agent runs it
     RoleGuard { work: PathBuf },
@@ -207,6 +213,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             computer.tell("the agent's file is complete");
         }
         Command::Constellation { action } => constellation(computer, &action)?,
+        Command::Place { action } => place::place(computer, action)?,
         Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => unreachable!("main answers for a guard"),
     }
     Ok(ExitCode::SUCCESS)

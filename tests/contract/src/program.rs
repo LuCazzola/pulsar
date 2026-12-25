@@ -25,6 +25,7 @@ const IN_RUST: &[&str] = &[
     "login-guard",
     "logs",
     "pause",
+    "place",
     "resume",
     "role-guard",
     "session-guard",

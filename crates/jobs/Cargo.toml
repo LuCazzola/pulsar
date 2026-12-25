@@ -1,0 +1,25 @@
+[package]
+name = "jobs"
+description = "Long commands in a closed box: the places where they may run, the one way there, and one job from its start to its end."
+version = "0.4.0-dev"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base = { path = "../base", version = "0.4.0-dev" }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
+regex = "1"
+ring = "0.17"
+rustix = { version = "1", features = ["fs", "process", "system"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+toml = "1"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
