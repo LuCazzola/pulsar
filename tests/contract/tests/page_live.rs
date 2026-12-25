@@ -59,7 +59,32 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
     if !chrome() {
         return;
     }
-    the_suite_of_the_page();
+    let mut seen = String::new();
+    for round in 1..=3 {
+        for folder in ["tests/page_before/", "tests/page/"] {
+            let began = Instant::now();
+            let mut node = Command::new("node");
+            node.args(["--test", folder]).current_dir(program::repository()).stdin(Stdio::null());
+            let done = node.output().expect("node starts");
+            let said = String::from_utf8_lossy(&done.stdout);
+            let counts: Vec<&str> =
+                said.lines().filter(|l| ["# tests", "# pass", "# fail", "# skipped"].iter().any(|w| l.starts_with(w))).collect();
+            seen += &format!("round {round} {folder} {:.1} s {counts:?}\n", began.elapsed().as_secs_f64());
+            if !done.status.success() {
+                let bad: Vec<&str> = said
+                    .lines()
+                    .filter(|l| {
+                        l.trim_start().starts_with("not ok")
+                            || l.contains("error:")
+                            || l.contains("never came")
+                            || l.contains("The page says")
+                            || l.contains("lands on")
+                    })
+                    .collect();
+                seen += &format!("{}\n", bad.join("\n"));
+            }
+        }
+    }
 
     let mut world = world!();
     world.with_work();
@@ -98,4 +123,5 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
     assert_eq!(comments.len(), 1, "the answer is one comment on #5");
     assert!(comments[0].body["body"].as_str().is_some_and(|body| body.contains("Answer: yes")), "{}", comments[0].body);
     assert!(!requests.iter().any(|r| r.method == "PUT" && r.path.ends_with("/merge")), "nothing was merged");
+    panic!("PROBE\n{}{seen}", String::from_utf8_lossy(&done.stdout));
 }
