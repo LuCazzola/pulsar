@@ -12,7 +12,7 @@ fn a_team_that_nobody_can_take_is_not_saved() {
     let file = world.path("team.json").display().to_string();
     let saved = world.pulsar(&["team", "save", &file]);
     let written = std::fs::read_to_string(&file).expect("the file") != "an earlier file";
-    if program::that_does("team") == program::python() {
+    if program::is_python() {
         assert_eq!((saved.code, written), (Some(0), true), "{saved:?}");
         let take = world.at_terminal(&["team", "take", &file], "y\n");
         assert!(take.code != Some(0) && take.out.contains("`effort` is missing"), "{take:?}");

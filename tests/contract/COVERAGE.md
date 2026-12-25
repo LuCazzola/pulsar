@@ -1,6 +1,6 @@
 # What the outside suite covers
 
-One line for each command of `pulsar --help`, and for each lock of `docs/safety.md`. It names the cases as `file::case`, the open task that brings them, or why there are none. `tests/coverage.rs` fails when a line is missing, or names a case that is not there.
+One line for each command of `pulsar --help`, the hidden ones too, and for each lock of `docs/safety.md`. It names the cases as `file::case`, the open task that brings them, or why there are none. `tests/coverage.rs` fails when a line is missing, or names a case that is not there.
 
 ## Commands
 
@@ -27,7 +27,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with`, `commands::status_counts_the_ready_tasks_of_each_line` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
-| `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong`, `setup::doctor_finds_no_lock_when_the_token_of_one_role_writes_code`, `setup::doctor_names_a_branch_that_takes_the_review_from_a_wrong_app`, `setup::doctor_names_a_branch_that_takes_work_without_the_review`, `setup::doctor_names_a_default_branch_that_one_person_can_change`, `setup::doctor_names_a_page_that_a_session_can_reach`, `setup::doctor_names_a_state_repository_that_is_somebodys_work`, `setup::doctor_names_another_site_at_the_address_of_the_page`, `setup::doctor_names_what_is_wrong_with_the_page`, `setup::doctor_takes_no_date_of_the_repository_for_a_test_of_the_checks`, `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22`. Known differences: `doctor::a_changed_program_is_found_without_the_plugin`, `doctor::a_github_that_gives_no_answer_is_never_a_pass`, `doctor::an_unknown_number_of_people_is_told`, `doctor::a_file_that_is_not_of_pulsar_is_noted` |
+| `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong`, `setup::doctor_finds_no_lock_when_the_token_of_one_role_writes_code`, `setup::doctor_names_a_branch_that_takes_the_review_from_a_wrong_app`, `setup::doctor_names_a_branch_that_takes_work_without_the_review`, `setup::doctor_names_a_default_branch_that_one_person_can_change`, `setup::doctor_names_a_page_that_a_session_can_reach`, `setup::doctor_names_a_state_repository_that_is_somebodys_work`, `setup::doctor_names_another_site_at_the_address_of_the_page`, `setup::doctor_names_what_is_wrong_with_the_page`, `setup::doctor_takes_no_date_of_the_repository_for_a_test_of_the_checks`, `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22`, `setup::a_program_that_an_offered_command_put_in_local_bin_is_found`. Known differences: `doctor::a_changed_program_is_found_without_the_plugin`, `doctor::a_github_that_gives_no_answer_is_never_a_pass`, `doctor::an_unknown_number_of_people_is_told`, `doctor::a_file_that_is_not_of_pulsar_is_noted` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
 | `accept` | `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::a_merge_before_the_yes_is_not_accepted_with_it`, `stops::another_default_branch_is_taken_with_a_yes_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
@@ -77,26 +77,23 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22` compares each item of `doctor` on the same files, whichever program looks first. The case of `list`, `status` and `logs` uses the code of `compare-state`, which does the same on a copy of a real state folder. `compare::only_the_listed_files_are_copied_and_no_link_is_followed`, `compare::it_writes_in_no_given_folder_and_reaches_no_service`, `compare::a_difference_shows_both_lines_side_by_side_and_counts`, `compare::without_a_clone_status_is_not_called_the_same` and `compare::the_copy_goes_away_also_after_a_fault` hold that command to its word. `compare::the_help_of_rust_lacks_only_what_is_listed_here` compares the commands and options of both `--help` texts. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready. The cases with `the_same_plan` start `setup plan` of the Rust program by itself: the plan is not in `IN_RUST` until the program can also start it.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status`, `logs` and `doctor` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22` compares each item of `doctor` on the same files, whichever program looks first. The case of `list`, `status`, `logs` and `doctor` uses the code of `compare-state`, which does the same on a copy of a real state folder. Of `doctor` it compares the word of each item that this computer alone decides. `compare::only_the_listed_files_are_copied_and_no_link_is_followed`, `compare::it_writes_in_no_given_folder_and_reaches_no_service`, `compare::a_difference_shows_both_lines_side_by_side_and_counts`, `compare::without_a_clone_status_is_not_called_the_same`, `compare::of_doctor_the_word_of_each_item_of_this_computer_is_compared` and `compare::the_copy_goes_away_also_after_a_fault` hold that command to its word. `compare::the_help_of_rust_lacks_only_what_is_listed_here` compares the commands and options of both `--help` texts. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
 
-The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. The files in `crates/pulsar/tests/cases/` name the cases that run on it in the CI: `<subject>.txt` has one case of `<subject>::` on each line. A case that the Rust program cannot pass with its own run is in `cases_with_pythons_run/`. A case in neither folder fails `each_outside_case_is_in_a_list`.
+`PULSAR_BIN` names the program under test. The CI names `bin/pulsar`, and `crates/pulsar/tests/contract.rs` runs every case once more on the Rust program.
 
-What its commands leave out, until the crate that they need is there:
+Three options of Python are dropped: `login-guard --harness`, `session-guard --harness` and `talk-guard --harness`. They name the coding agent whose tool calls a guard reads. The Rust program knows one coding agent, and writes the option into no hook.
 
-- `ask` hands on what `show` made without another check of it. The runner checks it.
-- `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
+Known difference: `ask` of the Rust program hands on what `show` made without another check of it. The runner checks it.
 
 `commands::only_a_terminal_gets_color` compares a terminal with a pipe for `account`, and looks at `available --json` and at a fault. The look of each kind of line is in the tests of `crates/pulsar/src/paint.rs`.
 
 Known difference: `hook questions` of the Rust program is silent in an agent's session, where `role-guard` refuses both acts, and in a repository without pulsar. Python's guard is one file for both kinds of session, and the plugin's own hook line looks for the repository's settings before it starts that file. Broken input makes the Rust hook silent in each form. Python's ends with a fault, which stops no call, when the input is JSON of another form.
 
-What the Rust `run` does not do yet:
-
-- `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
+Known difference: `PULSAR_PREFLIGHT=off` does not switch the preflight of the Rust `run` off, on purpose.
 
 Known difference: a cut planner that finds the planning round taken keeps its note and its locks in Rust, so the next run goes on with it (`stops::a_cut_planner_that_finds_the_round_taken_keeps_its_note_and_its_locks`). Python gives both up. A `questions.json` with a key which is no number ends Python's run of the planner before its session. Rust leaves out what it cannot read (`page::a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply`).
 
-One case still needs Python's `run`: `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not` makes 31 minutes pass by the clock on the wall. `crates/pulsar/tests/cases_with_pythons_run/` names it. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's.
+One case needs Python's `run`: `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not` makes 31 minutes pass by the clock on the wall. Its file is protected, so `NEEDS_PYTHONS_RUN` in `src/program.rs` names it, and there the Rust program under test gets Python's `run`.
 
 Known difference: Python times the lock of another computer by the clock on the wall, and the Rust program by the time since its own start, which never jumps (#147). `clock::an_older_time_in_the_note_of_a_lock_ends_it_for_python_only` shows both. That Rust takes over a lock after 30 minutes, not after 29, and counts anew after a new sign, is in `rust_takes_over_a_lock_of_python_that_is_over_and_no_other` of `crates/desk/tests/locks.rs`.
 
@@ -122,7 +119,7 @@ Known difference: Python goes on with a cut session in these cases, and Rust sta
 
 The pull request of the agents' collected work, and the runner's word on it, have no command: `run` does both after a pass. In Rust they are in `crates/github/src/collection.rs`. `crates/github/tests/collection.rs` asks both programs about the same branches.
 
-`install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
+`install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The Rust program does not start a runner of one file, from before 0.2.
 
 Known difference: Python's `update` compares the plugin with the program that runs the command. The Rust one compares it with the installed program too, so an older plugin takes no newer program away.
 
@@ -169,7 +166,7 @@ Known difference: the runner's side in Rust reads no more notes of a session aft
 
 Known difference: Python's check of a phone's token takes each answer that it does not know for a missing permission, also a 502 of GitHub's server (#105). So a token that is too wide can pass. The Rust check takes only 403 and 404 for that. After another answer it takes no token, and says that the token was not checked.
 
-The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
+The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards.
 
 `push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and the runner that started the session answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
 
@@ -204,19 +201,17 @@ Known difference: Python's `sync` ends at a damaged file of a routine, although 
 
 Known difference: Python's `team save` writes a file that `team take` refuses, when an agent names no `model` or no `effort`. The Rust program names what the agent lacks, and writes nothing.
 
-Known difference: `setup clean` of the Rust program stops where the agents of this computer still come from the repository. Python brings them over first, and that way over is not ported.
-
-Known difference: Python's `setup plan` brings the agents of an older pulsar over to this computer before it shows the plan. The Rust program shows the plan and changes nothing.
+Known difference: the Rust program has no way over from a pulsar of before 0.3.19 (#196). Its `setup clean` stops where the agents of this computer still come from the repository, and Python brings them over first. Its `setup plan` shows the plan and changes nothing, where Python brings the agents over before it. Its `accept` does not ask about the texts of such a repository.
 
 Known difference: with a `config.toml` on the default branch that is not valid TOML, the Rust `setup plan` ends with the reason. Python's shows a plan that takes it for empty.
 
 Known difference: the built-in `config.toml` gets the version of the program at its release. So the Rust setup counts an install as older only when it is older than the version that the program writes.
 
-Known difference: Python's setup also looks in `~/.local/bin` after a command that it offered, where an installer puts a program. The Rust setup looks on the PATH alone, so after such an install a new terminal can be needed.
+Known difference: an installer puts a program in `~/.local/bin`, which can be missing on the PATH. Python's setup looks there after a command that it offered. The Rust setup at a terminal looks there from its start, so it offers no install of a program that is there.
 
 Known difference: when the input of `hook setup-consent` cannot be read and names the start of a setup, the Rust hook refuses the call. Python's says so on standard error and lets the call go on, and the program then refuses it, because it has no word of a yes.
 
-`compare` of the Rust program has no `--record`. That option is for the makers of pulsar: a test in `crates/repository` fails when `templates.lock.json` lacks a template of today.
+`compare` of the Rust program has no `--record`, on purpose. That option is for the makers of pulsar: a test in `crates/repository` fails when `templates.lock.json` lacks a template of today.
 
 Known difference: an account whose `settings.json` cannot be read is ready in Python's `available`. The Rust program names the file, and starts no session with that account.
 
@@ -225,7 +220,6 @@ Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out i
 `verify` of the Rust program differs in more, and `crates/pulsar/tests/reach.rs` compares its lists with Python's:
 
 - Its login test has a copy of its own, because the checks can write in theirs. A limit of the sandbox does not count as held when the program that tries it is missing.
-- It has no `--login` and no `--plan`.
 - It needs a remote on GitHub.
 - Its copy has the staged files too, which Python misses.
 - It reads the result of a check from a file of that check, and never from the words of a session.

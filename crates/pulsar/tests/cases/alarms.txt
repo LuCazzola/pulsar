@@ -1,2 +1,0 @@
-an_alarm_whose_pause_cannot_be_written_merges_nothing
-an_agent_alone_ends_with_an_error_after_an_alarm
