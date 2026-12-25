@@ -264,7 +264,7 @@ fn from_quotes(text: &str) -> String {
 
 /// Whether a text has a command in `$(...)`, in backquotes or in `${ ...; }`.
 fn holds_a_command(text: &str) -> bool {
-    text.contains(['`']) || ["$(", "${ ", "${\t", "${\n", "${|"].iter().any(|start| text.contains(start))
+    text.contains('`') || ["$(", "${ ", "${\t", "${\n", "${|"].iter().any(|start| text.contains(start))
 }
 
 /// Whether the shell expands the value of a variable once more here, with the commands that slept in its quotes.
