@@ -24,6 +24,10 @@ impl Place {
     }
 
     pub fn within(folder: &Path) -> Place {
+        // Only a folder that is there is hidden. It is made before any case runs a program, so that two programs that one case
+        // compares see the same. Claude Code makes it for the person's own sessions.
+        let persons = format!("/tmp/claude-{}", rustix::process::getuid().as_raw());
+        let _ = std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(persons);
         let folder = tempfile::Builder::new().prefix("session-").tempdir_in(folder).expect("a folder");
         let at = folder.path().canonicalize().expect("it is there");
         for name in ["home/.claude", "state/runs/work", "config", "bin", "record", "login", "temp"] {

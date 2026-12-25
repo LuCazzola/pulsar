@@ -935,7 +935,8 @@ fn two_loops_at_one_time_do_a_request_once() {
     lock.lock().expect("this case holds it");
     page.look();
     assert_eq!((due(), page.files().contains(&page.place_of(&id))), (0, true));
-    drop(lock);
+    // Not by closing the file alone: a program that another case just started can hold a copy of it for a moment.
+    lock.unlock().expect("this case lets it go");
     let loops = [page.start(&["page-look"]), page.start(&["page-look"])];
     for one in loops {
         let ran = one.end();
@@ -1082,9 +1083,9 @@ fn a_loop_ends_for_an_outage_or_an_update_only_after_the_turn_of_a_talk() {
     let mut world = world!();
     let page = world.with_page();
     let ask = json!({"ask": {"kind": "yes-no", "title": "Is it for a script?", "why": "", "options": [], "best": 0}});
-    let mut slow = says(json!([]), ask);
-    slow["sleep"] = json!(3);
-    page.world.plays("", json!([slow]));
+    let mut held = says(json!([]), ask);
+    held["until"] = json!("answer-now"); // the turn goes on until both have happened
+    page.world.plays("", json!([held]));
     let installed = page.pulsar(&["install"]);
     assert_eq!(installed.code, Some(0), "{installed:?}");
     page.look();
@@ -1095,6 +1096,8 @@ fn a_loop_ends_for_an_outage_or_an_update_only_after_the_turn_of_a_talk() {
     look.until("the outage", || page.home("page/outage.json").exists().then_some(()));
     page.world.replace_installed();
     page.world.github.hosted(|page| page.silent = Vec::new());
+    look.until("a look after the outage", || (!page.home("page/outage.json").exists()).then_some(()));
+    page.world.write("answer-now", "");
     let ran = look.end();
     assert_eq!(ran.code, Some(0), "{ran:?}");
     let talk = noted(&page.home(&format!("page/demo/talks/{TALK}.json")));

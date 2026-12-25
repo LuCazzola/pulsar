@@ -16,7 +16,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports`, `state::a_person_reads_a_state_folder_of_0_3_22` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything`. An alarm during a run: `passes::a_run_looks_at_the_default_branch_after_its_last_session`, `alarms::an_alarm_whose_pause_cannot_be_written_merges_nothing`, `alarms::an_agent_alone_ends_with_an_error_after_an_alarm` |
-| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`, `setup::verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accepted_plan`, `setup::verify_takes_no_number_of_a_plan_once_settings_were_accepted`, `held::the_session_of_verify_pushes_nothing`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`, `setup::verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accepted_plan`, `setup::verify_takes_no_number_of_a_plan_once_settings_were_accepted`, `held::the_session_of_verify_pushes_nothing`. Known differences: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown`, `logins::the_setup_and_the_checks_of_verify_get_no_login_of_the_person` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world`, `page::a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due`, `page::a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
@@ -223,12 +223,16 @@ Known difference: an account whose `settings.json` cannot be read is ready in Py
 
 Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out in silence, and shows the last line of a failed check alone. The Rust program names each refused folder and starts no session. It shows the last 20 lines of a failed check. `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` shows both.
 
+Known difference: Python's `verify` hands `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` and the desktop's bus to the setup command and to the session of its checks. The Rust program hands them none. `logins::the_setup_and_the_checks_of_verify_get_no_login_of_the_person` shows both.
+
 `verify` of the Rust program differs in more, and `crates/pulsar/tests/reach.rs` compares its lists with Python's:
 
 - Its login test has a copy of its own, because the checks can write in theirs. A limit of the sandbox does not count as held when the program that tries it is missing.
 - It needs a remote on GitHub.
 - Its copy has the staged files too, which Python misses.
 - It reads the result of a check from a file of that check, and never from the words of a session.
+
+Known difference: what Python shows before a yes takes a part such as `[a](b)` of a command for a link, and leaves out its end. A line break in a setting of the setup command makes a line of its own in the plan. Signs that a terminal shows as nothing stay in a team file's text. A session of an agent can start `install` and `update`. A plan keeps its number when `pulsar-init` changes what the setup command may open. The Rust program does none of these: `attack_install` shows each.
 
 Known difference: Python's `doctor` sees a changed program only with `--plugin`. The Rust one compares the installed file with the hash in the name of its folder, also without the plugin. `doctor::a_changed_program_is_found_without_the_plugin` shows both.
 

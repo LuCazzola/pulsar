@@ -9,7 +9,7 @@ use contract::GitHub;
 use contract::github::{CLIENT_ID, key};
 use github::api::Api;
 use github::app::{App, Role, Token};
-use github::login::{Login, act_as_the_app, is_the_persons};
+use github::login::{Login, act_as_the_app};
 
 const URL: &str = "git@github.com:acme/demo.git";
 
@@ -106,10 +106,4 @@ fn git_asks_the_login_of_the_session_and_no_other() {
     let fault = act_as_the_app(at, URL).expect_err("a push over SSH").to_string();
     assert!(fault.contains("insteadOf"), "{fault}");
     assert!(act_as_the_app(at, "https://example.com/acme/demo").is_err());
-}
-
-#[test]
-fn no_variable_leads_to_a_login_of_the_person() {
-    assert!(["GH_TOKEN", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"].into_iter().all(is_the_persons));
-    assert!(!["PATH", "PULSAR_SESSION"].into_iter().any(is_the_persons));
 }

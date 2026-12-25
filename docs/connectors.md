@@ -27,7 +27,8 @@ What to know:
 - **A session takes no settings from the repository**: no hook, variable or MCP server that lies there. The guards come from the `Policy` alone.
 - **`instruction_files` and `skill_files`** say where a project keeps its words for your agent. The program names those files in the prompt.
 - **`shared_temp` and `own_files`** say which temp folders to hide, and what the session still reads.
-- **`cost_usd` can be `None`.** With a `[budget]`, such a session counts at the highest cost that its agent had here. With no cost known at all, no more sessions start until midnight.
+- **`tells_cost`** says whether your agent reports what a session cost. When it does not, no run and no interview starts in a repository with a `[budget]`.
+- **`cost_usd` can be `None`** also when it does, for a cut session. With a `[budget]`, such a session counts at the highest cost that its agent had here. With no cost known at all, no more sessions start until midnight.
 - **No secret** in a result, a message or an account's name.
 
 ## A timer

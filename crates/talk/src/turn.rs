@@ -5,10 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use base::repository::Clone;
-use base::text::line_of;
+use base::text::first_written;
 use base::{Computer, Fault, Result, Routine, computer, consent, routines};
 use github::asking::new_name;
-use github::login::is_the_persons;
 use run::preflight::fit;
 use run::spend::Ledger;
 use serde::de::DeserializeOwned;
@@ -69,7 +68,7 @@ impl Talks {
     /// person's yes to them, as a run does.
     pub(crate) fn accepted(&self) -> Result<(Clone, String), Stopped> {
         let clone = Clone::open(&self.computer, &self.repo, &self.url)?;
-        consent::check(&self.computer, &clone).map_err(|why| Stopped::Said(line_of(&why.to_string(), 300)))?;
+        consent::check(&self.computer, &clone).map_err(|why| Stopped::Said(first_written(&why.to_string(), 300)))?;
         let (commit, _) = consent::accepted_state(&self.computer, &clone)?;
         Ok((clone, commit))
     }
@@ -99,8 +98,8 @@ impl Talks {
     /// One session in `work`, which only reads there. Its cost is in the ledger.
     fn session(&self, id: &Id, work: &WorkingCopy, say: &str, conversation: Conversation) -> Result<Answer, Stopped> {
         let planner = self.planner();
-        let agent = fit(&planner)?;
-        self.may_pay().map_err(|why| Stopped::Said(why.to_string()))?;
+        let budget = self.may_pay().map_err(|why| Stopped::Said(why.to_string()))?;
+        let agent = fit(&planner, &budget)?;
         let around = self.store.around(id);
         let record = around.join("said");
         fs::create_dir_all(&record).map_err(|error| Fault::at(&record, error))?;
@@ -160,7 +159,7 @@ fn routine(of: Value) -> Routine {
 
 /// Nothing in it leads to GitHub or to a key. The session has the role that writes no code, and belongs to no agent.
 fn environment() -> Environment {
-    Environment::here().for_session(&routine(json!({"can": "plan"}))).without(is_the_persons)
+    Environment::here().for_session(&routine(json!({"can": "plan"})))
 }
 
 /// What no tool of a talk reads: the logins, the person's own settings, and all of the runner's state but the folder `work`.

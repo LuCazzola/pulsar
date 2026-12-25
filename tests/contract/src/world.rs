@@ -291,6 +291,7 @@ impl World {
     /// - `report`: the text of `.pulsar-run/report.md`
     /// - `text`: its last message
     /// - `sleep`: seconds before the first call
+    /// - `until`: a file of the case that it waits for, before its first call
     /// - `cost`: in dollars
     /// - `error`: true for a session that failed
     /// - `dies`: what it says on standard error when it ends with no result

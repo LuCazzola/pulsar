@@ -168,3 +168,26 @@ pub fn open_here(address: &str) {
         open(&browser, address);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_that_cannot_hide_gets_no_token() {
+        // This program's input can be a terminal, so the test starts itself again with none.
+        if std::env::var_os("PULSAR_TEST_NO_TERMINAL").is_some() {
+            let fault = line("Paste the token: ", false).expect_err("nothing hides it").to_string();
+            assert!(fault.contains("cannot hide"), "{fault}");
+            return;
+        }
+        let done = Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "terminal::tests::a_terminal_that_cannot_hide_gets_no_token"])
+            .env("PULSAR_TEST_NO_TERMINAL", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("it starts");
+        let out = String::from_utf8_lossy(&done.stdout);
+        assert!(done.status.success() && out.contains("1 passed") && !out.contains("Paste"), "{out}");
+    }
+}

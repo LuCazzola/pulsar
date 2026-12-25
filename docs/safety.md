@@ -64,6 +64,8 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 
 ## A session and a setup
 
+A session and the setup command get none of your tokens, and no variable that leads to your login, such as `SSH_AUTH_SOCK`, `GIT_ASKPASS`, `GIT_SSH_COMMAND` or the bus of your desktop. The same holds for `pulsar verify`. A session logs in as the agents' app.
+
 **What this does not cover**
 
 - **A variable with a key under an unusual name** reaches a session and a setup. Pulsar takes keys out by the names of variables, by the form of git's settings and by the form of addresses. A token in the path or the query of an address, or in an address with no `://`, stays.
@@ -116,10 +118,28 @@ The Rust program starts no session with a rule in `[merge] owner_merges` that no
 
 ## Updates of pulsar
 
-- `install.sh` takes the newest release tag. When the release has a digest file, it checks the files against it.
-- The plan of `pulsar setup` shows the SHA-256 of the runner that it installs. Your yes is for that runner only.
-- The runner comes from the marketplace `lucazzola`, and only when your coding agent took that from GitHub's `LuCazzola/skills` or from a folder of this computer. Who can write the coding agent's own files can get past this.
-- An update of the plugin itself comes through your coding agent. The marketplace names one commit of `LuCazzola/pulsar`, so a change there reaches nobody until the marketplace names it. Who can write to `LuCazzola/skills` can change what runs on your computer. The digest file is in the same place as the release, so it does not stop such a person.
+The program is one file. `.claude-plugin/release` names the version of a release and the SHA-256 of its program for each processor. `release/installer.sh`, for a first install, and `pulsar update` read that file by the same rules.
+
+What is checked before a downloaded file runs:
+
+- The release file has one version and one digest for this processor. A second one of either, or a line in another form, is refused.
+- The program is taken from the one address that the release leads to. It runs only when its SHA-256 is the one of the release file.
+- From an HTTPS address, no redirect leads to an address without HTTPS. A file over 200 MB is refused, and a download ends after 10 minutes. A `curl` before version 8.4 does not hold the size limit when the server names no length.
+- `pulsar update` also asks the program its version. Another one than the release names is refused.
+- `pulsar update` never puts an older release in the place of a newer program, also when two updates run at once. Another program under the installed version is told.
+- `pulsar update --back` returns to the version before, when its program is still the installed one and starts.
+- An agent's session runs neither `pulsar install` nor `pulsar update`.
+
+The plan of `pulsar setup` shows the SHA-256 of the program that it installs. Your yes is for that program only. A team file that you take is shown first, and a sign that a terminal shows as nothing stands there as `?`.
+
+The plugin `pulsar` comes from the marketplace `lucazzola`, and only when your coding agent took that from GitHub's `LuCazzola/skills` or from a folder of this computer. The marketplace names one commit of `LuCazzola/pulsar`, so a change there reaches nobody until the marketplace names it.
+
+What is not covered:
+
+- Who can write to `LuCazzola/skills` or to the default branch of `LuCazzola/pulsar` can change what runs on your computer. The release file is in the same place as the release, so its digest does not stop such a person.
+- Who can write the files of your coding agent, or those of pulsar on your computer, can get past each check above.
+- `PULSAR_SITE` and `PULSAR_DIGESTS` in your own environment name other addresses. The digest of the release file that comes from there still holds.
+- A program that you downloaded and start yourself with `install` takes the place of a newer one.
 
 ## What this does not cover
 
@@ -135,6 +155,7 @@ The Rust program starts no session with a rule in `[merge] owner_merges` that no
 - **Submodules, git LFS and `pre-commit install` in the setup.** They change git's own folder, so the setup fails, with that reason. Pulsar does not fetch submodules or LFS files for you.
 - **A workflow that asks for `write` itself.** Nothing starts while GitHub gives every workflow a login that writes, unless a person must approve each change of your branch. A workflow file can still ask for that login. `pulsar doctor` names each one.
 - **No answer from GitHub about the workflows** stops nothing. The other questions to GitHub do.
+- **A runner of the Rust program that is stopped** takes its session with it, but it ends at once and tidies nothing: the session's temp folder stays, and its token for GitHub lives on until it expires, within an hour.
 - **A program that starts its own session** (`setsid`) can outlive the agent's session. It stays in the sandbox, also when that session is resumed in the same copy. It can still change the files there while the new session works.
 - **Other repositories inside a folder that you open** in `setup_writes` are looked for four levels deep only.
 - **Two people with pulsar on one repository** must name each other in `[trust] people`. Else each one's runner closes the other's pull request of the agents' work.

@@ -369,3 +369,16 @@ impl<'a> GitHub<'a> {
         Ok(found)
     }
 }
+
+#[cfg(test)]
+mod limit {
+    use super::{Answer, HeaderMap, json};
+
+    /// GitHub's limit can say so in its words alone, with no header. Taken for a missing permission, a wide token would pass.
+    #[test]
+    fn a_limit_that_only_the_words_name_is_no_missing_permission() {
+        let said = |message: &str| Answer { status: 403, headers: HeaderMap::new(), said: json!({"message": message}) };
+        assert_eq!(said("You have exceeded a secondary rate limit.").held_back(), Some(60));
+        assert_eq!(said("Resource not accessible by personal access token").held_back(), None);
+    }
+}

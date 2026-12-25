@@ -9,23 +9,6 @@ use base::{Fault, Result, fail, files, routines};
 
 use crate::app::Token;
 
-/// Variables that lead to a login of the person. The bus of the desktop leads to its keyring.
-const OF_THE_PERSON: [&str; 8] = [
-    "GH_TOKEN",
-    "GITHUB_TOKEN",
-    "GH_ENTERPRISE_TOKEN",
-    "SSH_AUTH_SOCK",
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-    "GIT_SSH_COMMAND",
-    "DBUS_SESSION_BUS_ADDRESS",
-];
-
-/// Whether a session that acts as the app may not have this variable.
-pub fn is_the_persons(variable: &str) -> bool {
-    OF_THE_PERSON.contains(&variable)
-}
-
 /// The folder from which the session's `gh` reads its token. When this value goes, the folder goes, and the token opens
 /// nothing any more, so a copy that the session made is worth nothing.
 pub struct Login {

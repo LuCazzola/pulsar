@@ -137,7 +137,36 @@ fn show(link: &Link) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
     use super::*;
+
+    #[test]
+    fn a_nickname_fits_in_the_name_of_the_token() {
+        // `nickname` reads this program's input, so the test starts itself again with another one.
+        if let Ok(wanted) = std::env::var("PULSAR_TEST_NICKNAME") {
+            let name = nickname();
+            assert!(if wanted.is_empty() { name.starts_with("phone-") } else { name == wanted }, "{name}");
+            return;
+        }
+        let long = "x".repeat(27);
+        for (typed, wanted) in
+            [("My Laptop!".to_string(), "my-laptop"), (format!("{long} yz"), &long), ("../é&a=b".into(), "a-b"), (" ".into(), "")]
+        {
+            let mut child = Command::new(std::env::current_exe().expect("this program"))
+                .args(["--exact", "sign_in::tests::a_nickname_fits_in_the_name_of_the_token"])
+                .env("PULSAR_TEST_NICKNAME", wanted)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("it starts");
+            child.stdin.take().expect("a pipe").write_all(format!("{typed}\n").as_bytes()).expect("the person types");
+            let done = child.wait_with_output().expect("it ends");
+            let out = String::from_utf8_lossy(&done.stdout);
+            assert!(done.status.success() && out.contains("1 passed"), "{typed:?}: {out}");
+        }
+    }
 
     #[test]
     fn the_form_on_github_is_filled_in() {

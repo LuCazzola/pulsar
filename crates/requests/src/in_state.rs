@@ -48,3 +48,37 @@ impl StateFiles for InState<'_> {
         self.state.read(Some(blob)).map(Some)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use base::Computer;
+    use base::programs::git;
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    /// `the_size_comes_before_the_content`: the object of a large file is cut short here, so a read of its content fails.
+    #[test]
+    fn a_file_that_is_too_large_is_never_read() {
+        let made = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| made.path().join(name);
+        let timer = Systemd { units: at("units"), live: false };
+        let computer = Computer::at(&at("home"), at("state"), at("config"), timer, Vec::new());
+        let folder = at("state/page/acme-pulsar-state/state.git");
+        fs::create_dir_all(&folder).expect("a folder");
+        assert!(git(&folder, &["init", "-q", "--bare"]).ok);
+        let state = StateBox::of(&computer, "acme/pulsar-state");
+        let blob = state.store(&vec![b'x'; 900_000]).expect("a blob");
+        let object = folder.join("objects").join(&blob[..2]).join(&blob[2..]);
+        let bytes = fs::read(&object).expect("the object, where the state box keeps it");
+        fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("it can change");
+        fs::write(&object, &bytes[..bytes.len() / 2]).expect("half of it");
+        assert!(state.read(Some(&blob)).is_err(), "its content cannot be read");
+        let tree = Tree::default();
+        let letter = Letter { path: "a/b/requests/x.json".into(), sum: Some(blob), came: Came::Mixed };
+        assert_eq!(InState { state: &state, tree: &tree }.read(&letter, 20_000).expect("only its size was asked"), None);
+    }
+}

@@ -24,6 +24,8 @@ mod setup;
 mod state;
 mod stops;
 
+#[path = "../found/attack_install.rs"]
+mod attack_install;
 #[path = "../found/boxes.rs"]
 mod boxes;
 #[path = "../found/claim.rs"]
@@ -50,8 +52,12 @@ mod job_answer;
 mod jobs;
 #[path = "../attacks/locks.rs"]
 mod locks;
+#[path = "../found/logins.rs"]
+mod logins;
 #[path = "../found/merge_rules.rs"]
 mod merge_rules;
+#[path = "../found/page_forged.rs"]
+mod page_forged;
 #[path = "../found/page_words.rs"]
 mod page_words;
 #[path = "../found/reading.rs"]
@@ -64,6 +70,10 @@ mod requests;
 mod role_guard;
 #[path = "../found/run.rs"]
 mod run;
+#[path = "../found/runner_killed.rs"]
+mod runner_killed;
+#[path = "../found/scheduler.rs"]
+mod scheduler;
 #[path = "../found/settings_wait.rs"]
 mod settings_wait;
 #[path = "../found/team_save.rs"]

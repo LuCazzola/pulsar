@@ -2,7 +2,7 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
-use crate::text::{self, line_of, plain_line};
+use crate::text::{self, first_written, plain_line};
 use crate::{Computer, Result, files, tables};
 
 /// GitHub's form of a time, which the page reads.
@@ -10,10 +10,10 @@ pub fn time(moment: Timestamp) -> String {
     moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-/// A trouble's text in the form in which [`note`] keeps it. Ask here whether a text is noted: the note drops signs of
-/// Markdown, such as a `_` at the edge of a word, and cuts a long one.
+/// A trouble's text in the form in which [`note`] keeps it: the first line, as written, so that a command or a setting in
+/// it shows as it runs. Ask here whether a text is noted: the note cuts a long one.
 pub fn as_kept(said: &str) -> String {
-    line_of(said, 400)
+    first_written(said, 400)
 }
 
 /// Keep a trouble under its key, or take it away with no text. Its time is that of its first sign. One that nothing here can

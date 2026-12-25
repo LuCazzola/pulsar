@@ -32,7 +32,7 @@ use crate::beside::{RENEWAL, while_it_works};
 use crate::disk::{Limits, Measuring, has_room};
 use crate::goals::Goals;
 use crate::prompt::Prompt;
-use crate::spend::Ledger;
+use crate::spend::{Budget, Ledger};
 use crate::{preflight, waiting};
 
 /// How long a session may work without a setting, in minutes, and how much later it is stopped.
@@ -202,13 +202,13 @@ impl Attempt<'_> {
     fn run(&self, notes: &mut Around) -> Result<Closing> {
         let (computer, routine) = (self.computer, &self.routine);
         let (repo, url) = (routine.repo(), routine.text("url"));
-        let agent = preflight::fit(routine)?;
         // The sync of the run can be hours ago, and the branch can move at any moment. All that follows is of one accepted commit.
         let clone = Clone::open(computer, repo, url)?;
         preflight::is_new_enough(&clone.config()?.unwrap_or_default())?;
         consent::check(computer, &clone)?;
         let (commit, settings) = consent::accepted_state(computer, &clone)?;
         let limits = Limits::of(&settings)?;
+        let agent = preflight::fit(routine, &Budget::of(&settings)?)?;
         has_room(computer, limits)?;
         let protected = reach::protected(&settings, &PROTECTED)?;
         MergeRules::of(&settings)?; // a list that keeps nothing for the person starts no session
@@ -224,7 +224,7 @@ impl Attempt<'_> {
         };
         let (work, around) = (place.copy(), place.around()?);
         let briefing = Briefing::write(computer, &clone, routine, &commit, around)?;
-        let mut env = Environment::here().for_session(routine).without(login::is_the_persons);
+        let mut env = Environment::here().for_session(routine);
         let role = Role::named(env.role())?;
         if place.goes_on() {
             work.without_report()?;
