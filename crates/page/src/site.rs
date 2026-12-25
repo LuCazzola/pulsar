@@ -132,8 +132,8 @@ pub fn publish(computer: &Computer, org: &str, wait: Duration) -> Result<bool> {
     let pages = format!("repos/{}/pages", remote.full);
     if ask(&pages)?.status == 404
         && let Err(fault) = make(&pages, &json!({"build_type": "legacy", "source": {"branch": "main", "path": "/"}}))
-        && !fault.to_string().contains("409")
-    // it was made in between
+        && ask(&pages)?.status != 200
+    // else it was made in between
     {
         return Err(fault);
     }
