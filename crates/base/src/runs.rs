@@ -1,11 +1,15 @@
-//! What ran, and what runs now: the records under `runs/`, the note of the agent at work, and a planned end.
+//! What ran, and what runs now: the records under `runs/`, the note of the agent at work, and a planned end. This file alone
+//! knows where they are and what form they have.
 use std::fs::{self, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use jiff::Zoned;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{Computer, Fault, Result, Routine, Table, files, tables};
+use crate::{Computer, Fault, Result, Routine, Table, files, tables, text};
 
 /// One run that ended, from its `meta.json`.
 pub struct Record(Table);
@@ -49,64 +53,225 @@ pub fn last(computer: &Computer, id: &str) -> Result<Option<Record>> {
 const ENDED_OUTSIDE: &str =
     "the run ended in the middle: the computer or the system stopped it. What was pushed is safe, and the next start goes on";
 
-/// A run that died tells nothing itself. This writes its record.
-fn record_death(computer: &Computer, id: &str) -> Result<()> {
+/// How a run of a constellation ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    Success,
+    Error,
+    /// A session could not work, and another try would not help.
+    Blocked,
+    /// `[budget]` held it back.
+    Budget,
+    /// It did not start.
+    PreflightFailed,
+}
+
+/// Which run of a constellation this is.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum Way {
+    /// One of the runs that follow one another at a start.
+    Start { run: u32, of: u32 },
+    /// One of a restless run, which goes on until this [`time`].
+    Restless { run: u32, until: String, goal: String },
+}
+
+/// One session, as the record of its run tells it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Session {
+    pub agent: String,
+    pub outcome: String,
+    /// The first line of its report.
+    pub line: String,
+    pub started: Option<String>,
+    pub ended: Option<String>,
+    /// None when it told no cost.
+    pub cost_usd: Option<f64>,
+}
+
+/// What `pulsar logs` and the page say of one run of a constellation.
+pub struct Ended<'a> {
+    pub started: &'a Zoned,
+    pub outcome: Outcome,
+    pub lines: &'a [String],
+    /// None when no run began.
+    pub way: Option<&'a Way>,
+    pub sessions: &'a [Session],
+}
+
+/// A time in the form of all these files: that of this computer's clock, without its zone.
+pub fn time(moment: &Zoned) -> String {
+    moment.strftime("%Y-%m-%dT%H:%M:%S").to_string()
+}
+
+/// Dollars as they are shown and compared: in whole cents.
+pub fn cents(usd: f64) -> f64 {
+    format!("{usd:.2}").parse().unwrap_or(usd)
+}
+
+/// Make the folder of one run. Two runs can start within the same second, and each gets its own.
+fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<PathBuf> {
+    let all = folder(computer, id);
+    fs::create_dir_all(&all).map_err(|error| Fault::at(&all, error))?;
+    let mut at = all.join(started.strftime("%Y%m%d-%H%M%S").to_string());
+    loop {
+        match fs::create_dir(&at) {
+            Ok(()) => return Ok(at),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => at.as_mut_os_string().push("x"),
+            Err(error) => return Err(Fault::at(&at, error)),
+        }
+    }
+}
+
+/// Write the record of a run that ends now. Returns its folder.
+pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
     #[derive(Serialize)]
-    struct Death<'a> {
+    struct Meta<'a> {
         id: &'a str,
         started: String,
         ended: String,
-        outcome: &'a str,
-        summary: &'a str,
-        sessions: [(); 0],
-        cost_usd: u8,
+        outcome: Outcome,
+        summary: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        run: Option<&'a Way>,
+        sessions: &'a [Session],
+        cost_usd: f64,
     }
-    let now = jiff::Zoned::now();
-    let mut at = folder(computer, id).join(now.strftime("%Y%m%d-%H%M%S").to_string());
-    while at.exists() {
-        at.as_mut_os_string().push("x"); // two runs can start within the same second
-    }
-    let time = now.strftime("%Y-%m-%dT%H:%M:%S").to_string();
-    let record = Death { id, started: time.clone(), ended: time, outcome: "error", summary: ENDED_OUTSIDE, sessions: [], cost_usd: 0 };
+    // From 0, because the sum of no costs is -0 in Rust.
+    let cost = ended.sessions.iter().filter_map(|session| session.cost_usd).fold(0.0, |sum, usd| sum + usd);
+    let record = Meta {
+        id,
+        started: time(ended.started),
+        ended: time(&Zoned::now()),
+        outcome: ended.outcome,
+        summary: ended.lines.join("\n"),
+        run: ended.way,
+        sessions: ended.sessions,
+        cost_usd: cents(cost),
+    };
     let text = serde_json::to_string_pretty(&record).map_err(|error| Fault::new(error.to_string()))?;
-    files::write_whole(&at.join("meta.json"), &format!("{text}\n"))
+    let at = new_folder(computer, id, ended.started)?;
+    files::write_whole(&at.join("meta.json"), &format!("{text}\n"))?;
+    Ok(at)
+}
+
+/// The record of a run that did not start, or stopped in the middle, with the reasons. No stop is silent.
+pub fn write_stop(computer: &Computer, id: &str, reasons: &[String], outcome: Outcome) -> Result<PathBuf> {
+    write(computer, id, &Ended { started: &Zoned::now(), outcome, lines: reasons, way: None, sessions: &[] })
+}
+
+/// The agent at work.
+#[derive(Debug, Clone, Serialize)]
+pub struct AtWork {
+    pub agent: String,
+    /// The [`time`] when it started.
+    #[serde(rename = "agent_since")]
+    pub since: String,
+    /// Another constellation runs this agent now, and the run waits for its turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+}
+
+/// What a constellation does now, for the page. The run that writes it holds the lock of its constellation.
+#[derive(Debug, Clone, Serialize)]
+pub struct Note {
+    #[serde(flatten)]
+    pub way: Way,
+    /// The [`time`] when the run started.
+    pub started: String,
+    /// None before the first agent.
+    #[serde(flatten)]
+    pub at_work: Option<AtWork>,
+}
+
+fn note_path(computer: &Computer, id: &str) -> PathBuf {
+    computer.state.join("active").join(format!("{id}.json"))
+}
+
+pub fn write_note(computer: &Computer, id: &str, note: &Note) -> Result<()> {
+    files::write_whole(&note_path(computer, id), &text::json(note))
+}
+
+/// The run ended, so it does nothing any more.
+pub fn remove_note(computer: &Computer, id: &str) -> Result<()> {
+    files::remove(&note_path(computer, id))
+}
+
+/// Python writes the note in two steps, so one that is read between them looks damaged for a moment.
+fn read_note(path: &Path) -> Result<Option<Table>> {
+    for _ in 0..5 {
+        if let Ok(note) = files::object(path) {
+            return Ok(note);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    files::object(path)
 }
 
 /// What a constellation is doing at this moment, or None. The note of a run that died is told by its free lock.
 pub fn active(computer: &Computer, routine: &Routine) -> Result<Option<Table>> {
     let id = routine.id();
-    let note = computer.state.join("active").join(format!("{id}.json"));
+    let note = note_path(computer, id);
     if !note.exists() {
         return Ok(None);
     }
     let lock = computer.state.join("locks").join(format!("{id}.lock"));
     let Ok(file) = OpenOptions::new().append(true).create(true).open(&lock) else { return Ok(None) };
     match file.try_lock() {
-        Err(fs::TryLockError::WouldBlock) => Ok(files::object(&note).ok().flatten()),
+        Err(fs::TryLockError::WouldBlock) => read_note(&note),
         Err(fs::TryLockError::Error(_)) => Ok(None),
         Ok(()) => {
             // Nobody holds the constellation. When the note is gone, another reader was here first and told it.
             if fs::remove_file(&note).is_ok() {
-                record_death(computer, id)?;
+                write_stop(computer, id, &[ENDED_OUTSIDE.into()], Outcome::Error)?;
             }
             Ok(None)
         }
     }
 }
 
+/// After what a person ends a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    Session,
+    /// The agents of the present round finish first.
+    Round,
+}
+
+/// The file with a person's wish to end a run.
+pub fn wish_path(computer: &Computer, id: &str) -> PathBuf {
+    computer.state.join("stop").join(format!("{id}.json"))
+}
+
+/// The same file once the run took the wish: it ends now, and nobody takes it back.
+pub fn taken_path(computer: &Computer, id: &str) -> PathBuf {
+    computer.state.join("stop").join(format!("{id}.taken"))
+}
+
+/// What a person wished for the present run. A file that names no end is from before 0.3.18, and means the session.
+pub fn wish(computer: &Computer, id: &str) -> Result<Option<After>> {
+    let path = wish_path(computer, id);
+    let Some(wish) = files::object(&path)? else { return Ok(None) };
+    match wish.get("after").map(Value::as_str) {
+        None | Some(Some("session")) => Ok(Some(After::Session)),
+        Some(Some("round")) => Ok(Some(After::Round)),
+        Some(_) => Err(Fault::at(&path, "is damaged: it does not say after what the run ends. `pulsar stop` writes it again")),
+    }
+}
+
 /// What ends the present run by the person's wish, in words after the name of the constellation, or "".
-pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> String {
-    let stop = |ending: &str| computer.state.join("stop").join(format!("{id}.{ending}"));
-    let wish = files::object(&stop("json")).ok().flatten();
-    let after = wish.map(|wish| wish.get("after").and_then(Value::as_str).unwrap_or("session").to_string());
-    match after.as_deref() {
-        _ if stop("taken").exists() => "ends now".into(),
-        Some("session") if tables::says(active.get("waits")) => "ends now".into(),
-        Some("session") => match tables::text(active, "agent") {
+pub fn planned_end(computer: &Computer, id: &str, active: &Table) -> Result<String> {
+    if taken_path(computer, id).exists() {
+        return Ok("ends now".into());
+    }
+    Ok(match wish(computer, id)? {
+        Some(After::Session) if tables::says(active.get("waits")) => "ends now".into(),
+        Some(After::Session) => match tables::text(active, "agent") {
             "" => "stops after this session".into(),
             agent => format!("stops after the {agent}'s session"),
         },
-        Some("round") => "ends after this round".into(),
-        _ => String::new(),
-    }
+        Some(After::Round) => "ends after this round".into(),
+        None => String::new(),
+    })
 }

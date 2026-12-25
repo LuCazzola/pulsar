@@ -112,7 +112,7 @@ fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<(
         ));
     }
     if let Some(active) = runs::active(computer, routine)? {
-        let plan = runs::planned_end(computer, routine.id(), &active);
+        let plan = runs::planned_end(computer, routine.id(), &active)?;
         let plan = if plan.is_empty() { plan } else { format!(". {name} {plan}") };
         computer.tell(format!("  at work: {}{plan}", or(tables::text(&active, "agent"), "it starts")));
     }
