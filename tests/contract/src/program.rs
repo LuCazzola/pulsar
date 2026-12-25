@@ -85,8 +85,12 @@ fn in_rust() -> Vec<&'static str> {
 }
 
 /// What is a script of its own in the Python program, and a command of `pulsar` in another one.
-const SCRIPTS: &[(&str, &str)] =
-    &[("compare", "scripts/compare.py"), ("hook runner-age", "hooks/runner_age.py"), ("hook writing", "hooks/writing.py")];
+const SCRIPTS: &[(&str, &str)] = &[
+    ("compare", "scripts/compare.py"),
+    ("hook questions", "templates/pulsar/hooks/guard.py"),
+    ("hook runner-age", "hooks/runner_age.py"),
+    ("hook writing", "hooks/writing.py"),
+];
 
 /// The program that `PULSAR_BIN` names, else `bin/pulsar` of this repository. Cargo starts a test in the folder of its
 /// package, so a relative path counts from the top of the repository.

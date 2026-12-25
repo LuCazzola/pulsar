@@ -20,4 +20,4 @@ pub mod restless;
 pub mod review;
 pub mod spend;
 pub mod stop;
-mod waiting;
+pub mod waiting;

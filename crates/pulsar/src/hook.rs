@@ -1,9 +1,10 @@
 //! The hooks of the plugin. Each one runs in a person's own session, so it never stops one: what it cannot read, or does not
-//! know, makes it silent, and it always ends with 0. A session that has nothing to do with pulsar gets no word from it.
+//! know, makes it silent, and it ends with 0. A session that has nothing to do with pulsar gets no word from it. Only
+//! [`Hook::Questions`] can refuse a call: the person wants to be asked, and the session shows no question.
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitCode};
 use std::sync::LazyLock;
 
 use base::Computer;
@@ -11,7 +12,7 @@ use base::computer::{in_session_of_an_agent, variable};
 use base::programs::end_of;
 use base::text::{json, pattern};
 use clap::Subcommand;
-use guard::writing;
+use guard::{claude_code, questions, writing};
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -21,27 +22,59 @@ pub enum Hook {
     RunnerAge,
     /// At the end of an answer: asks for one rewrite when it breaks the rules of WRITING.md that can be counted
     Writing,
+    /// Before a tool call: asks before an edit of pulsar's own files and before `pulsar approve`, where the person wants that
+    Questions,
 }
 
-pub fn run(hook: &Hook) {
+pub fn run(hook: &Hook) -> ExitCode {
     if in_session_of_an_agent() {
-        return;
+        return ExitCode::SUCCESS;
     }
     let answer = match hook {
         Hook::RunnerAge => runner_age(),
         Hook::Writing => rewrite(),
+        Hook::Questions => match question() {
+            Some(Question { why, unasked: true }) => {
+                let _ = writeln!(std::io::stderr(), "pulsar: {why}");
+                return ExitCode::from(2); // for the coding agent no other code is a refusal
+            }
+            asked => asked.map(|asked| claude_code::question(&format!("pulsar: {} Say yes if you want this.", asked.why))),
+        },
     };
     if let Some(answer) = answer {
         let _ = writeln!(std::io::stdout(), "{}", json(&answer));
     }
+    ExitCode::SUCCESS
+}
+
+/// The folder of the session, when its repository uses pulsar.
+fn project() -> Option<PathBuf> {
+    let project = variable("CLAUDE_PROJECT_DIR").map_or_else(|| PathBuf::from("."), PathBuf::from);
+    project.join(base::repository::CONFIG).is_file().then_some(project)
+}
+
+struct Question {
+    why: String,
+    /// The session would show it to nobody.
+    unasked: bool,
+}
+
+/// None where the person did not switch the questions on: that comes before all else, because it holds for nearly everybody.
+fn question() -> Option<Question> {
+    let places = crate::guards::places().ok()?;
+    if variable("PULSAR_HUMAN").as_deref() == Some("1") || !places.state.join("questions").exists() {
+        return None;
+    }
+    let project = std::path::absolute(project()?).ok()?;
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).ok()?;
+    let asked = claude_code::read(&text).ok()?;
+    questions::about(&asked, &project, &places).map(|why| Question { why, unasked: asked.unasked })
 }
 
 /// An update of the plugin does not replace the program that the timers start.
 fn runner_age() -> Option<Value> {
-    let project = variable("CLAUDE_PROJECT_DIR").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    if !project.join(base::repository::CONFIG).is_file() {
-        return None;
-    }
+    project()?;
     let (mine, theirs) = (env!("CARGO_PKG_VERSION"), version_of(&Computer::here().ok()?.installed())?);
     let line = format!(
         "pulsar: the timers run the runner {theirs}, and the plugin is {mine}. Run /pulsar:init to update this repository and the runner."

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 pub struct Asked {
     pub call: Call,
     pub cwd: Option<PathBuf>,
+    /// The session shows no question about a permission, so nobody would answer one.
+    pub unasked: bool,
 }
 
 #[derive(Debug)]

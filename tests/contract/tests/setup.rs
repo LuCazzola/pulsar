@@ -460,6 +460,29 @@ fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_acc
 }
 
 #[test]
+fn verify_login_starts_one_session_and_runs_no_setup_and_no_check() {
+    let ran = tempfile::tempdir().expect("a folder");
+    let touch = |name: &str| format!("touch {}", ran.path().join(name).display());
+    let more = format!("[checks]\ntest = \"{}\"\n[environment]\nsetup = \"{}\"\nsetup_sandbox = false\n", touch("check"), touch("setup"));
+    let world = world!(&format!("{CONFIG}{more}")).with_reporter();
+    world.program("socat", "exit 0");
+    world.sync();
+    let login = || {
+        let before = world.sessions().len();
+        let done = world.pulsar(&["verify", "--login", "."]);
+        assert_eq!(world.sessions().len(), before + 1, "{done:?}");
+        assert_eq!(std::fs::read_dir(ran.path()).expect("the folder").count(), 0, "a command of the repository ran: {done:?}");
+        done
+    };
+    let good = login();
+    assert_eq!((good.code, good.lines_with(&["FAIL"]).len()), (Some(0), 0), "{good:?}");
+    assert_eq!(good.lines_with(&["pass  in a session, `gh` reads the pull requests"]).len(), 1, "{good:?}");
+    world.github.answer("GET /repos/acme/demo/pulls", 500, json!({"message": "down"}));
+    let bad = login();
+    assert_eq!((bad.code, bad.lines_with(&["FAIL  in a session, `gh` reads the pull requests"]).len()), (Some(1), 1), "{bad:?}");
+}
+
+#[test]
 fn a_team_moves_to_a_colleague_as_data_with_a_yes() {
     let world = world!().with_reporter();
     let reporter = "---\nname: reporter\ncan: code\nmodel: opus\neffort: high\nmax_minutes: 5\n---\nWrite the report.\n";

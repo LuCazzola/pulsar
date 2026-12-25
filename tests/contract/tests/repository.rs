@@ -262,6 +262,51 @@ fn the_writing_hook_asks_for_one_rewrite() {
     }
 }
 
+/// `pulsar set questions on` asks before an edit of pulsar's own files and before an approval, and before nothing else.
+#[test]
+fn the_questions_hook_asks_before_two_acts_where_the_person_wants_it() {
+    let world = installed();
+    let hook = |event: &str, env: &[(&str, &str)]| start(&world, &program::start_of("hook questions"), &[], event, env);
+    let call = |tool: &str, input: Value, mode: &str| {
+        json!({"tool_name": tool, "tool_input": input, "permission_mode": mode, "cwd": world.checkout()}).to_string()
+    };
+    let edit = |path: &str| call("Edit", json!({"file_path": path}), "default");
+    let bash = |command: &str| call("Bash", json!({"command": command}), "default");
+    let silent = |event: &str, env: &[(&str, &str)]| {
+        let ran = hook(event, env);
+        assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""), "{event} with {env:?}");
+    };
+    let settings = world.checkout().join(SETTINGS).display().to_string();
+    symlink(world.checkout().join(".skills"), world.path("way")).expect("a link from outside");
+    symlink(SETTINGS, world.checkout().join("near.toml")).expect("a link in the checkout");
+    let from_outside = world.path("way/pulsar/config.toml").display().to_string();
+    let acts =
+        [edit(&settings), edit(&from_outside), edit("near.toml"), edit("../demo/.skills/pulsar/notes/x.md"), bash("pulsar approve 7")];
+    for act in &acts {
+        silent(act, &[]); // nobody switched it on
+    }
+
+    assert_eq!(world.pulsar(&["set", "questions", "on"]).code, Some(0));
+    for act in &acts {
+        let ran = hook(act, &[]);
+        let said: Value = serde_json::from_str(&ran.out).unwrap_or_else(|error| panic!("{error}: {act}: {ran:?}"));
+        let asked = &said["hookSpecificOutput"];
+        assert_eq!((ran.code, &asked["permissionDecision"], &asked["hookEventName"]), (Some(0), &json!("ask"), &json!("PreToolUse")));
+        assert!(asked["permissionDecisionReason"].as_str().is_some_and(|why| why.contains("pulsar")), "{said}");
+        silent(act, &[("PULSAR_HUMAN", "1")]);
+    }
+    for (tool, input) in [("Write", json!({"file_path": settings, "content": "x"})), ("Bash", json!({"command": "pulsar approve 7"}))] {
+        let ran = hook(&call(tool, input, "bypassPermissions"), &[]);
+        assert!(ran.code == Some(2) && ran.out.is_empty() && !ran.err.is_empty(), "{tool}: {ran:?}");
+    }
+    let others = [edit("README.md"), edit("CLAUDE.md"), bash("git push"), bash("grep 'pulsar approve 7' README.md"), bash("pulsar status")];
+    for other in others.iter().map(String::as_str).chain(["", "no JSON", "{\"tool_name\": \"Edit\""]) {
+        silent(other, &[]);
+    }
+    assert_eq!(world.pulsar(&["set", "questions", "off"]).code, Some(0));
+    silent(&acts[0], &[]);
+}
+
 #[test]
 fn the_age_hook_names_an_old_runner_where_pulsar_is_used() {
     let world = installed();

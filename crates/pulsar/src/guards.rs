@@ -58,7 +58,7 @@ fn check(which: Which, work: &Path) -> Result {
     }
 }
 
-fn places() -> Result<Places> {
+pub fn places() -> Result<Places> {
     let home = std::env::home_dir().filter(|home| home.is_absolute()).ok_or_else(|| Refused::unchecked("HOME names no folder"))?;
     let state = computer::variable("PULSAR_HOME").map_or_else(|| home.join(".local/share/pulsar"), PathBuf::from);
     Ok(Places { state, temporary: computer::variable("TMPDIR").map_or_else(|| "/tmp".into(), PathBuf::from), home })

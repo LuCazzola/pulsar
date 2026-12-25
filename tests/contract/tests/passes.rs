@@ -93,10 +93,7 @@ fn a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_wait
                        "user": {"login": "acme", "id": 1, "type": "User"}, "node_id": "I_5"}]);
     world.github.answer("GET /repos/acme/demo/issues", 200, task);
     let hub = world.path("demo.git").display().to_string();
-    let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
-    let note = json!({"owner": "0123456789abcdef/max", "computer": "attic", "sign": "a"}).to_string();
-    let lock = world.git(&["-C", &hub, "commit-tree", "-m", &note, &empty], "");
-    world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/issue-5", &lock], "");
+    world.lock_elsewhere("issue-5");
     runs(&["zoe"], "another computer works on the task");
     world.git(&["-C", &hub, "update-ref", "-d", "refs/pulsar/locks/issue-5"], "");
     runs(&["zoe", "max"], "nobody works on the task");
