@@ -238,6 +238,7 @@ fn shows(org: &str, stamp: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Write};
     use std::path::{Path, PathBuf};
 
     use super::*;
@@ -245,6 +246,39 @@ mod tests {
     fn below(folder: &Path) -> Vec<PathBuf> {
         let there = std::fs::read_dir(folder).expect("the folder").map(|entry| entry.expect("an entry").path());
         there.flat_map(|path| if path.is_dir() { below(&path) } else { vec![path] }).collect()
+    }
+
+    /// A web server on this computer that has these files, and answers 404 for each other one. It gives its address.
+    fn hosts(files: BTreeMap<&'static str, Vec<u8>>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = format!("http://{}/", listener.local_addr().expect("its address"));
+        std::thread::spawn(move || {
+            for mut call in listener.incoming().flatten() {
+                let mut first = String::new();
+                let _ = BufReader::new(&call).read_line(&mut first);
+                let asked = first.split(' ').nth(1).unwrap_or("").trim_start_matches('/');
+                let (status, body) = files.get(asked).map_or(("404 Not Found", &[][..]), |body| ("200 OK", body));
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = call.write_all(head.as_bytes()).and_then(|()| call.write_all(body));
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_page_is_compared_file_by_file_and_one_of_another_version_is_not() {
+        let differs = |files| match changed(&hosts(files), "acme").expect("an answer") {
+            Changed::Files(names) => names.join(" "),
+            Changed::Version(version) => format!("version {version}"),
+        };
+        let ours = files_of("acme");
+        assert_eq!(differs(ours.clone()), "");
+        let mut other = ours.clone();
+        other.entry("js/vault.js").or_default().push(b' '); // longer than ours by one byte
+        other.remove("page.css");
+        assert_eq!(differs(other.clone()), "js/vault.js page.css");
+        other.insert(MARK, br#"{"version": "99.0.0"}"#.to_vec());
+        assert_eq!(differs(other), "version 99.0.0");
     }
 
     #[test]
