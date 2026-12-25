@@ -82,19 +82,33 @@ pub fn texts(settings: &Table, section: &str, key: &str) -> Result<Vec<String>> 
     Ok(all)
 }
 
-/// The same for a list of rules that name files. A fault for a rule that no file of the repository can fit, such as `/src` or
-/// `src/**`: it would keep nothing, and the person would not know.
-pub fn rules(settings: &Table, section: &str, key: &str) -> Result<Vec<String>> {
+/// `[merge] owner_merges`: rules that name files of the repository. A fault for a rule that none of them can fit, such as
+/// `/src` or `src/**`: it would keep nothing, and the person would not know.
+pub fn owner_merges(settings: &Table) -> Result<Vec<String>> {
+    fitting(settings, "merge", "owner_merges", |rule| is_outside(rule) || fits_nothing(rule))
+}
+
+/// `[protect] paths`. A rule that begins with `/` or `~`, or has `..`, names a place outside the repository and stays.
+pub fn protect_paths(settings: &Table) -> Result<Vec<String>> {
+    fitting(settings, "protect", "paths", |rule| !is_outside(rule) && fits_nothing(rule))
+}
+
+fn is_outside(rule: &str) -> bool {
+    rule.starts_with(['/', '~']) || rule.split('/').any(|name| name == "..")
+}
+
+fn fits_nothing(rule: &str) -> bool {
+    let mut names = rule.strip_suffix('/').unwrap_or(rule).split('/');
+    rule.trim() != rule || rule.contains('*') || names.any(|name| matches!(name, "" | "."))
+}
+
+fn fitting(settings: &Table, section: &str, key: &str, is_wrong: impl Fn(&str) -> bool) -> Result<Vec<String>> {
     let all = texts(settings, section, key)?;
-    let fits_nothing = |rule: &&String| {
-        let mut names = rule.strip_suffix('/').unwrap_or(rule).split('/');
-        rule.trim() != rule.as_str() || rule.starts_with('~') || rule.contains('*') || names.any(|name| matches!(name, "" | "." | ".."))
-    };
-    match all.iter().find(fits_nothing) {
+    match all.iter().find(|rule| is_wrong(rule)) {
         None => Ok(all),
         Some(rule) => Err(Fault::new(format!(
-            "`[{section}] {key}` in config.toml has the rule `{}`, which names no file. Write a name (`GOALS.md`), a folder \
-             (`deploy/`) or a path from the top (`src/api`), with no `*`, `~`, `./` or `/` in front",
+            "`[{section}] {key}` in config.toml has the rule `{}`, which fits no file. Write a name (`GOALS.md`), a folder \
+             (`deploy/`) or a path from the top (`src/api`), with no `*`, `./` or `/` in front",
             rule.escape_debug()
         ))),
     }
@@ -127,19 +141,27 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_that_names_no_file_is_a_fault() {
-        let read = |text: &str| rules(&parse(text).expect("TOML"), "protect", "paths");
-        let good = ["GOALS.md", "deploy/", "src/api", ".github/x.yml", "a b/[id].tsx"];
-        let listed = format!("[protect]\npaths = {:?}", good);
-        assert_eq!(read(&listed).expect("the list"), good);
-        assert_eq!(read("[protect]\npaths = [\"\"]").expect("an empty one"), Vec::<String>::new());
-        assert_eq!(read("").expect("nothing there"), Vec::<String>::new());
-        for rule in ["/src", "./src", "src/**", "*.pem", "~/x", "a//b", "a/../b", "..", "/", " src", "src "] {
-            assert!(read(&format!("[protect]\npaths = [{rule:?}]")).is_err(), "{rule}");
+    fn a_rule_that_fits_no_file_is_a_fault() {
+        type Read = fn(&Table) -> Result<Vec<String>>;
+        let kinds: [(&str, Read); 2] = [("[merge]\nowner_merges", owner_merges), ("[protect]\npaths", protect_paths)];
+        for (key, read) in kinds {
+            let read = |value: &str| read(&parse(&format!("{key} = {value}")).expect("TOML"));
+            let good = ["GOALS.md", "deploy/", "src/api", ".github/x.yml", "a b/[id].tsx"];
+            assert_eq!(read(&format!("{good:?}")).expect("the list"), good);
+            assert_eq!(read(r#"[""]"#).expect("an empty one"), Vec::<String>::new());
+            for rule in ["./src", "src/**", "*.pem", "a//b", " src", "src "] {
+                assert!(read(&format!("[{rule:?}]")).is_err(), "{key}: {rule}");
+            }
+            for wrong in [r#""src/""#, "[1]", "{}"] {
+                assert!(read(wrong).is_err(), "{key}: {wrong}");
+            }
         }
-        for wrong in ["paths = \"src/\"", "paths = [1]", "paths = {}"] {
-            assert!(read(&format!("[protect]\n{wrong}")).is_err(), "{wrong}");
+        // A place outside the repository is no file of a pull request, and a command can be kept from it.
+        for rule in ["/src", "~/x", "../up/x", "/"] {
+            let listed = |key: &str| parse(&format!("{key} = [{rule:?}]")).expect("TOML");
+            assert!(owner_merges(&listed("[merge]\nowner_merges")).is_err(), "{rule}");
+            assert!(protect_paths(&listed("[protect]\npaths")).is_ok(), "{rule}");
         }
-        assert!(read("protect = [\"src/\"]").is_err());
+        assert!(protect_paths(&parse(r#"protect = ["src/"]"#).expect("TOML")).is_err());
     }
 }

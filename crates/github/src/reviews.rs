@@ -104,7 +104,7 @@ impl MergeRules {
     /// A fault when a list cannot be read: what the owner keeps for themself is then not known, so nothing merges.
     pub fn of(config: &Table) -> Result<MergeRules> {
         let branches = tables::texts(config, "merge", "owner_branches")?;
-        Ok(MergeRules { branches, paths: tables::rules(config, "merge", "owner_merges")? })
+        Ok(MergeRules { branches, paths: tables::owner_merges(config)? })
     }
 
     /// Whether the owner keeps any file for themself.

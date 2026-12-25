@@ -61,7 +61,7 @@ pub(crate) fn list(of: &Table, name: &str) -> Result<Option<Vec<String>>> {
 
 /// The files that only a person changes: `own`, the program's list, and `[protect] paths`.
 pub fn protected(settings: &Table, own: &[&str]) -> Result<Vec<String>> {
-    let theirs = tables::rules(settings, "protect", "paths")?;
+    let theirs = tables::protect_paths(settings)?;
     Ok(own.iter().map(ToString::to_string).chain(theirs).collect())
 }
 
