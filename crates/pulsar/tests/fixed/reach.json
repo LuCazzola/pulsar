@@ -1,0 +1,247 @@
+[
+ {
+  "policy": {
+   "allow_read": [
+    "~/.cargo/bin",
+    "~/.config/git",
+    "@ROOT@/state/runs/x/work",
+    "@ROOT@/state/runs/x/gh",
+    "@ROOT@/state/runs/x/session.json",
+    "@ROOT@/state/runs/x/answers",
+    "@ROOT@/state/runs/x/texts",
+    "@ROOT@/state/runs/x/cache",
+    "@ROOT@/program/bin"
+   ],
+   "allow_write": [
+    "~/data",
+    "@ROOT@/state/runs/x/cache"
+   ],
+   "deny_read": [
+    "~",
+    "/srv/keys",
+    "@ROOT@/config",
+    "@ROOT@/state",
+    "~/.config/gh",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.ssh",
+    "/srv/jobs",
+    "@ROOT@/home/.claude/.credentials.json",
+    "@ROOT@/home/.claude-work/.claude.json"
+   ],
+   "deny_write": [
+    "@ROOT@/state/runs/x/work/.claude/settings.json",
+    "@ROOT@/state/runs/x/work/.skills/azimuth/azimuth.toml",
+    "@ROOT@/state/runs/x/work/.claude",
+    "@ROOT@/state/runs/x/work/deploy",
+    "@ROOT@/state/runs/x/work/.git/commondir",
+    "@ROOT@/home/.cache/uv",
+    "@ROOT@/home/.cargo"
+   ],
+   "domains": [
+    "github.com",
+    "pypi.org"
+   ],
+   "private": [
+    "@ROOT@/config/",
+    "@ROOT@/state/repos/",
+    "~/.config/gh/",
+    "~/.git-credentials",
+    "~/.ssh/",
+    "@ROOT@/home/.claude/.credentials.json",
+    "@ROOT@/home/.claude-work/.claude.json"
+   ]
+  },
+  "reads": {
+   "hidden": [
+    "~",
+    "/srv/keys",
+    "@ROOT@/config",
+    "@ROOT@/state",
+    "~/.config/gh",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.ssh",
+    "/srv/jobs",
+    "@ROOT@/home/.claude/.credentials.json",
+    "@ROOT@/home/.claude-work/.claude.json",
+    "/tmp/claude-@UID@"
+   ],
+   "opened": [
+    "~/.cargo/bin",
+    "~/.config/git",
+    "@ROOT@/state/runs/x/work",
+    "@ROOT@/state/runs/x/gh",
+    "@ROOT@/state/runs/x/session.json",
+    "@ROOT@/state/runs/x/answers",
+    "@ROOT@/state/runs/x/texts",
+    "@ROOT@/state/runs/x/cache",
+    "@ROOT@/program/bin",
+    "@ROOT@/home/.claude/projects/@SLUG@-state-runs-x-work",
+    "@ROOT@/home/.claude/plugins/cache",
+    "@ROOT@/home/.claude-work/projects/@SLUG@-state-runs-x-work",
+    "@ROOT@/home/.claude-work/plugins/cache"
+   ]
+  },
+  "note": {
+   "agent": "ann",
+   "app": "pulsar-acme[bot]",
+   "azimuth": true,
+   "bots": [
+    "renovate[bot]"
+   ],
+   "can": "review",
+   "control": [
+    "carol"
+   ],
+   "effort": "high",
+   "free_gb": 2.0,
+   "labels": {
+    "blocked": "waits",
+    "changes-requested": "changes-requested",
+    "in-progress": "in-progress",
+    "in-review": "in-review",
+    "ready-for-agent": "ready-for-agent",
+    "ready-for-human": "needs-human"
+   },
+   "mark": "deep",
+   "marks": [
+    "deep",
+    "late"
+   ],
+   "max_tasks": 3,
+   "max_tries": null,
+   "me": 7,
+   "people": [
+    "bob:12",
+    "eve"
+   ],
+   "protect": [
+    "GOALS.md",
+    "deploy/",
+    "/srv/x",
+    "~/y/z",
+    "../up/x",
+    "not/there"
+   ],
+   "questions": [
+    3,
+    5
+   ],
+   "repository": "acme/demo",
+   "run_gb": 0.0,
+   "scope": "all",
+   "tag": "today",
+   "target": "agents/pulsar/main"
+  }
+ },
+ {
+  "policy": {
+   "allow_read": [
+    "@ROOT@/state/runs/x/work",
+    "@ROOT@/state/runs/x/gh",
+    "@ROOT@/state/runs/x/session.json",
+    "@ROOT@/state/runs/x/answers",
+    "@ROOT@/state/runs/x/texts",
+    "@ROOT@/state/runs/x/cache",
+    "@ROOT@/program/bin"
+   ],
+   "allow_write": [
+    "@ROOT@/state/runs/x/cache"
+   ],
+   "deny_read": [
+    "@ROOT@/config",
+    "@ROOT@/state",
+    "~/.config/gh",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.ssh",
+    "/srv/jobs",
+    "@ROOT@/home/.claude-work/.claude.json",
+    "@ROOT@/home/.claude/.credentials.json"
+   ],
+   "deny_write": [
+    "@ROOT@/state/runs/x/work/.claude/settings.json",
+    "@ROOT@/state/runs/x/work/.skills/azimuth/azimuth.toml",
+    "@ROOT@/state/runs/x/work/.claude",
+    "@ROOT@/state/runs/x/work/.git/commondir",
+    "@ROOT@/home/.cache/uv",
+    "@ROOT@/home/.cargo"
+   ],
+   "domains": [],
+   "private": [
+    "@ROOT@/config/",
+    "@ROOT@/state/repos/",
+    "~/.config/gh/",
+    "~/.git-credentials",
+    "~/.ssh/",
+    "@ROOT@/home/.claude-work/.claude.json",
+    "@ROOT@/home/.claude/.credentials.json"
+   ]
+  },
+  "reads": {
+   "hidden": [
+    "@ROOT@/config",
+    "@ROOT@/state",
+    "~/.config/gh",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.ssh",
+    "/srv/jobs",
+    "@ROOT@/home/.claude-work/.claude.json",
+    "@ROOT@/home/.claude/.credentials.json",
+    "/tmp/claude-@UID@"
+   ],
+   "opened": [
+    "@ROOT@/state/runs/x/work",
+    "@ROOT@/state/runs/x/gh",
+    "@ROOT@/state/runs/x/session.json",
+    "@ROOT@/state/runs/x/answers",
+    "@ROOT@/state/runs/x/texts",
+    "@ROOT@/state/runs/x/cache",
+    "@ROOT@/program/bin",
+    "@ROOT@/home/.claude-work/projects/@SLUG@-state-runs-x-work",
+    "@ROOT@/home/.claude-work/plugins/cache",
+    "@ROOT@/home/.claude/projects/@SLUG@-state-runs-x-work",
+    "@ROOT@/home/.claude/plugins/cache"
+   ]
+  },
+  "note": {
+   "agent": "ann",
+   "app": "",
+   "azimuth": true,
+   "bots": [],
+   "can": "review",
+   "control": [],
+   "effort": "high",
+   "free_gb": 5.0,
+   "labels": {
+    "blocked": "waits",
+    "changes-requested": "changes-requested",
+    "in-progress": "in-progress",
+    "in-review": "in-review",
+    "ready-for-agent": "ready-for-agent",
+    "ready-for-human": "needs-human"
+   },
+   "mark": "deep",
+   "marks": [
+    "deep",
+    "late"
+   ],
+   "max_tasks": 3,
+   "max_tries": null,
+   "me": 7,
+   "people": [],
+   "protect": [],
+   "questions": [
+    3,
+    5
+   ],
+   "repository": "acme/demo",
+   "run_gb": 0.0,
+   "scope": "agents",
+   "tag": "today",
+   "target": "agents/pulsar/main"
+  }
+ }
+]

@@ -1,0 +1,31 @@
+[identity]
+github_app = "pulsar-acme-demo"
+
+[schedule]
+timezone = "Europe/Rome"
+
+[ci]
+runs_checks = true
+
+[trust]
+people = ["bob:2"]
+
+[review]
+scope = "all"
+
+[protect]
+paths = ["docs/", "CODEOWNERS"]
+
+[sandbox]
+allowed_domains = ["github.com", "api.github.com", "pypi.org"]
+deny_read = ["~"]
+allow_read = ["~/.cache/uv"]
+allow_write = []
+
+[environment]
+setup = "uv sync"
+setup_roles = ["code", "review"]
+
+[checks]
+test = "make \"test\" --é"
+lint = "ruff check ."

@@ -1,5 +1,5 @@
-//! The agents' collected work, in real repositories and with a stand-in for `gh`. Each look asks the Python program too: both say
-//! yes to the same branches, and write the same on GitHub. A test names each fault of Python where they differ.
+//! The agents' collected work, in real repositories and with a stand-in for `gh`. `fixed/writes.json` has what the program before
+//! wrote on GitHub.
 //!
 //! Programs come from the PATH of a process, so a look is this test program once more, with the variable `CHILD`.
 use std::cell::Cell;
@@ -18,6 +18,14 @@ const CHILD: &str = "PULSAR_TEST_COLLECTS";
 const CONFIG: &str = "[identity]\ngithub_app = \"pulsar-acme-demo\"\n";
 const SETTINGS: &str = ".skills/pulsar/config.toml";
 const REPO: &str = "/repos/acme/demo";
+
+/// The script that starts the stand-in for `gh`, which Cargo builds with the tests, for a test in `home`.
+fn gh(home: &std::path::Path) -> String {
+    let tests = std::env::current_exe().expect("this program");
+    let program = tests.ancestors().map(|folder| folder.join("examples").join("gh-of-github")).find(|program| program.is_file());
+    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
+    format!("STAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
+}
 
 fn owner() -> Value {
     json!({"login": "acme", "id": 1, "type": "User"})
@@ -68,7 +76,7 @@ impl Place {
         };
         let hub = place.at().join("hub.git").display().to_string();
         place.write("home/.gitconfig", &format!("[url \"{hub}\"]\n\tinsteadOf = {URL}\n[user]\n\tname = acme\n\temail = a@example.com\n"));
-        place.write("bin/gh", include_str!("gh.py"));
+        place.write("bin/gh", &format!("#!/bin/sh\n{}", gh(place.at())));
         fs::set_permissions(place.at().join("bin/gh"), fs::Permissions::from_mode(0o755)).expect("a program can start");
         place.git(&["init", "-q", "--bare", "-b", "main", &hub]);
         place.git(&["init", "-q", "-b", "main", "."]);
@@ -206,46 +214,17 @@ impl Place {
         Seen::of(serde_json::from_str(line).expect("its words"), &self.log())
     }
 
-    /// What Python says and does.
-    fn python(&self) -> Seen {
-        let head = self.publish();
-        let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut python = self.command("python3");
-        python.arg("-c").arg(include_str!("collection.py")).arg(top).args([MAIN, &head]);
-        let said = said(python.output().expect("python3 starts"));
-        Seen::of(serde_json::from_str(said.lines().last().expect("a line")).expect("its words"), &self.log())
-    }
-
-    /// The same of both.
-    #[track_caller]
-    fn both(&self) -> Seen {
-        let (rust, python) = (self.rust(), self.python());
-        assert_eq!(rust.writes, python.writes, "Rust: {}, Python: {}", rust.why, python.why);
-        if !rust.why.starts_with("fault: ") {
-            assert_eq!(rust.why, python.why);
-        }
-        rust
-    }
-
     #[track_caller]
     fn gets_the_word(&self) {
-        let seen = self.both();
+        let seen = self.rust();
         assert_eq!((seen.why.as_str(), seen.posts()), ("", 1));
     }
 
-    /// Both withhold it, and the reason has these words.
+    /// The word is withheld, and the reason has these words.
     #[track_caller]
     fn is_refused(&self, why: &str) {
-        let seen = self.both();
+        let seen = self.rust();
         assert!(seen.why.contains(why) && seen.posts() == 0, "{seen:?}");
-    }
-
-    /// Rust withholds it, and Python gives it.
-    #[track_caller]
-    fn is_refused_by_rust_alone(&self, why: &str) {
-        let (rust, python) = (self.rust(), self.python());
-        assert!(rust.why.contains(why) && rust.posts() == 0, "{rust:?}");
-        assert_eq!(python.posts(), 1, "Python does it too now: {python:?}");
     }
 }
 
@@ -375,7 +354,7 @@ fn a_commit_in_the_owners_name_that_somebody_else_pushed_is_refused() {
     // GitHub names the owner for a merge on its page too, and nobody says that the owner read it. The stand-in filters nothing.
     place.record.clear();
     place.pushed(owner(), "pr_merge", &before, &after);
-    place.is_refused_by_rust_alone(&refused);
+    place.is_refused(&refused);
 }
 
 #[test]
@@ -408,10 +387,10 @@ fn a_pull_request_counts_when_it_is_an_agents_and_was_merged() {
         println!("{key} {value}");
         place.is_refused("did not approve commit");
     }
-    // GitHub filters by the target. The stand-in does not, and Python takes what it gets.
+    // GitHub filters by the target. The stand-in does not.
     let mut place = Place::new();
     place.closed[0]["base"]["ref"] = "agents/pulsar/other".into();
-    place.is_refused_by_rust_alone("did not approve commit");
+    place.is_refused("did not approve commit");
 }
 
 #[test]
@@ -461,7 +440,7 @@ fn a_shorter_list_of_protected_files_counts_after_the_persons_yes_only() {
     let shorter = place.on_main(&[(SETTINGS, CONFIG)]);
     place.git(&["merge", "-q", "--no-ff", "-m", "x", "main"]);
     place.approved(2, "goals/x.md", "others");
-    place.is_refused_by_rust_alone("it changes the protected file goals/x.md");
+    place.is_refused("it changes the protected file goals/x.md");
     place.write("state/setup/demo.accepted.json", &yes(&shorter));
     place.gets_the_word();
 }
@@ -486,7 +465,6 @@ fn a_commit_that_this_computer_does_not_have_is_refused() {
     }
     let seen = place.rust();
     assert_eq!((seen.why.as_str(), seen.writes.len()), ("this computer does not have its last commit yet", 0));
-    assert_eq!(place.python().writes.len(), 0);
 }
 
 #[test]
@@ -503,8 +481,6 @@ fn an_answer_that_is_an_error_or_cut_short_is_refused() {
             place.answers.remove(&format!("GET {REPO}{list}"));
         }
     }
-    place.answers.insert(format!("GET {REPO}/activity"), json!({"status": 502}));
-    assert_eq!(place.python().posts(), 0);
 }
 
 // --- the record of GitHub -----------------------------------------------------
@@ -518,11 +494,10 @@ fn the_owners_push_behind_a_hundred_others_is_found() {
     for _ in 0..100 {
         place.pushed(mallory(), "push", &before, &before);
     }
-    let (rust, python) = (place.rust(), place.python());
+    let rust = place.rust();
     assert_eq!((rust.why.as_str(), rust.posts()), ("", 1));
     let asked: Vec<&String> = rust.asked.iter().filter(|path| path.contains("/activity")).collect();
     assert!(asked.len() == 2 && asked[1].contains("&after=") && asked[0].contains("activity_type=push&actor=acme"), "{asked:?}");
-    assert_eq!(python.posts(), 0, "Python reads one page (#110). It does it too now: {python:?}");
 }
 
 // --- the status on the head ---------------------------------------------------
@@ -533,7 +508,7 @@ fn only_the_owners_status_on_the_head_is_the_word() {
     let good = place.head();
     for (who, posts) in [(owner(), 0), (app(), 0), (mallory(), 1), (Value::Null, 1)] {
         place.reviews(&good, json!([review("success", who.clone(), "x")]));
-        let seen = place.both();
+        let seen = place.rust();
         assert_eq!((seen.why.as_str(), seen.posts()), ("", posts), "{who}");
     }
     let bad = place.commit(&[("c.py", "nobody saw this")]);
@@ -542,7 +517,8 @@ fn only_the_owners_status_on_the_head_is_the_word() {
         place.is_refused("did not approve commit");
     }
     place.reviews(&bad, json!([review("success", owner(), "x")]));
-    assert_eq!((place.rust().why.as_str(), place.python().posts()), ("", 0), "the owner approved it with a command");
+    let seen = place.rust();
+    assert_eq!((seen.why.as_str(), seen.posts()), ("", 0), "the owner approved it with a command");
 }
 
 #[test]
@@ -558,8 +534,8 @@ fn a_refusal_or_a_check_that_did_not_pass_holds_the_word_back() {
         place.answers.clear();
         place.reviews(&reviewed(1), json!([review("success", app(), &format!("The reviewer approved #1 into {MAIN}"))]));
         place.answers.insert(format!("GET {REPO}/commits/{head}/{list}"), answer);
-        let (rust, python) = (place.rust(), place.python());
-        assert_eq!((rust.why.as_str(), rust.writes.len(), python.writes.len()), (why, 0, 0));
+        let seen = place.rust();
+        assert_eq!((seen.why.as_str(), seen.writes.len()), (why, 0));
     }
 }
 
@@ -572,9 +548,8 @@ fn the_status_of_this_computers_own_login_is_posted_once() {
     let head = place.head();
     place.gets_the_word();
     place.reviews(&head, json!([review("success", ann, "x")]));
-    let (rust, python) = (place.rust(), place.python());
-    assert_eq!((rust.why.as_str(), rust.posts()), ("", 0));
-    assert_eq!(python.posts(), 1, "Python posts it at each look. It does not any more: {python:?}");
+    let seen = place.rust();
+    assert_eq!((seen.why.as_str(), seen.posts()), ("", 0), "once, and not at each look");
 }
 
 // --- the one pull request -----------------------------------------------------
@@ -589,13 +564,10 @@ fn one_pull_request_is_opened_for_each_branch_that_is_ahead() {
     place.git(&["push", "-q", "origin", &format!("main:{other}")]); // it is not ahead
     place.answers.insert(format!("GET {REPO}/pulls"), json!(place.closed));
     let head = place.head();
-    let seen = place.both();
+    let seen = place.rust();
     assert_eq!(seen.calls(), ["POST repos/acme/demo/pulls", &format!("POST repos/acme/demo/statuses/{head}")]);
-    let body = &seen.writes[0][2];
-    assert_eq!(
-        (&body["title"], &body["head"], &body["base"]),
-        (&json!(format!("Agents' work: {MAIN} into main")), &json!(MAIN), &json!("main"))
-    );
+    let fixed: Value = serde_json::from_str(include_str!("fixed/writes.json")).expect("JSON");
+    assert_eq!((&seen.writes[0][2], &seen.writes[1][2]), (&fixed["pull"], &fixed["status"]));
 
     place.on_main(&[("d.py", "x")]);
     place.git(&["push", "-q", "-f", "origin", &format!("main:{other}")]);
@@ -616,9 +588,9 @@ fn a_strangers_pull_request_for_the_same_branches_is_closed() {
         place.answers.insert(format!("POST {REPO}/pulls"), ours.clone());
         let word = format!("POST repos/acme/demo/statuses/{head}");
         place.answers.insert(format!("GET {REPO}/pulls"), json!([place.closed[0], theirs(9), ours]));
-        assert_eq!(place.both().calls(), ["PATCH repos/acme/demo/pulls/9", &word], "{who}");
+        assert_eq!(place.rust().calls(), ["PATCH repos/acme/demo/pulls/9", &word], "{who}");
         place.answers.insert(format!("GET {REPO}/pulls"), json!([place.closed[0], theirs(9)]));
-        assert_eq!(place.both().calls(), ["PATCH repos/acme/demo/pulls/9", "POST repos/acme/demo/pulls", &word], "{who}");
+        assert_eq!(place.rust().calls(), ["PATCH repos/acme/demo/pulls/9", "POST repos/acme/demo/pulls", &word], "{who}");
     }
     // One for other branches, or from a fork, is not for the same two. The stand-in gives them all, as GitHub does for a filter
     // that it cannot read.
@@ -635,7 +607,7 @@ fn a_strangers_pull_request_for_the_same_branches_is_closed() {
 fn a_login_that_github_does_not_name_changes_nothing() {
     let mut place = Place::new();
     place.answers.insert("GET user".into(), json!({"status": 502}));
-    let seen = place.both();
+    let seen = place.rust();
     assert!(seen.why.starts_with("fault: ") && seen.writes.is_empty(), "{seen:?}");
 }
 
@@ -647,7 +619,6 @@ fn in_a_pause_nothing_is_asked_or_written() {
     place.write("state/paused/demo", "");
     let seen = place.rust();
     assert!(seen.asked.is_empty() && seen.writes.is_empty(), "{seen:?}");
-    assert!(place.python().writes.is_empty());
 }
 
 #[test]

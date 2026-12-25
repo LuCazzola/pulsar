@@ -3,7 +3,7 @@
 //! Programs come from the PATH of a process, so a look is this test program once more, with the variable `CHILD`.
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -59,6 +59,14 @@ fn sent(request: &Value) -> Value {
     letter(request["id"].as_str().expect("an id"), &request.to_string(), &owner())
 }
 
+/// The script that starts the stand-in for `gh`, which Cargo builds with the tests, for a test in `home`.
+fn gh(home: &std::path::Path) -> String {
+    let tests = std::env::current_exe().expect("this program");
+    let program = tests.ancestors().map(|folder| folder.join("examples").join("gh-of-requests")).find(|program| program.is_file());
+    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
+    format!("STAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
+}
+
 struct Place(tempfile::TempDir);
 
 /// How a look ended: the paths that go, and whether GitHub changed.
@@ -69,7 +77,7 @@ impl Place {
         let place = Place(tempfile::tempdir().expect("a folder"));
         let hub = place.at("demo.git").display().to_string();
         place.write("home/.gitconfig", &format!("[url \"{hub}\"]\n\tinsteadOf = {URL}\n[user]\n\tname = acme\n\temail = a@example.com\n"));
-        place.program("bin/gh", include_str!("../../github/tests/gh.py"));
+        place.program("bin/gh", &format!("#!/bin/sh\n{}", gh(place.0.path())));
         place.program("state/bin/pulsar", &format!("#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\n", place.at("started").display()));
         place.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
         for (name, can) in [("planner", "plan"), ("builder", "code"), ("runner", "code")] {
@@ -242,21 +250,6 @@ impl Place {
         let lock = File::options().append(true).open(self.at("state/locks/demo-nightly.lock")).expect("the lock");
         lock.try_lock().expect("a free lock");
         lock
-    }
-
-    /// The Python program looks once at the same requests.
-    fn python(&self, requests: &[&Value]) -> Looked {
-        let texts: serde_json::Map<String, Value> =
-            requests.iter().map(|one| (format!("{FOLDER}{}.json", one["id"].as_str().expect("an id")), one.to_string().into())).collect();
-        let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        self.write(
-            "part.json",
-            &json!({"part": "handle", "repository": top, "now": hours(0), "files": texts, "app": "pulsar-acme-demo[bot]"}).to_string(),
-        );
-        let mut python = self.command("python3");
-        python.args(["-c", include_str!("like_python.py")]).stdin(File::open(self.at("part.json")).expect("the part"));
-        let said = said(python.output().expect("python3 starts"));
-        serde_json::from_str(said.lines().last().expect("a line")).expect("how it ended")
     }
 }
 
@@ -731,45 +724,62 @@ fn a_result_that_cannot_be_saved_holds_up_no_request() {
     assert!(place.json("state/page/demo/trouble.json")["results"]["text"].as_str().is_some_and(|said| said.contains("could not be saved")));
 }
 
-// --- the other program --------------------------------------------------------
+// --- the version before -------------------------------------------------------
 
-/// Both programs keep the same three files: what one did, the other knows, and adds to.
+/// A request with an id that a fixed answer has.
+fn numbered(number: u8, kind: &str, keys: Value) -> Value {
+    let mut request = request(kind, keys);
+    request["id"] = format!("00000000-0000-4000-8000-00000000000{number:x}").into();
+    request
+}
+
+/// The text with each time as the word that a fixed answer has in its place.
+fn without_times(text: &str) -> String {
+    let when = regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ").expect("a pattern");
+    let at = regex::Regex::new(r#""at": ?[0-9.]+"#).expect("a pattern");
+    at.replace_all(&when.replace_all(text, "@WHEN@"), "\"at\": @AT@").into_owned()
+}
+
+/// Version 0.3.22 keeps the same three files. The fixed ones are those of its Python program, after it read what this crate wrote
+/// for the `pause`, and added a `resume` of its own.
 #[test]
-fn both_programs_keep_the_same_files() {
+fn the_files_keep_the_form_that_the_version_before_reads_and_adds_to() {
     let place = Place::new();
-    let [first, second, third] = [request("pause", json!({})), request("resume", json!({})), request("stop", nightly())];
-    let list = |place: &Place| -> Vec<Value> { place.rows().iter().map(|row| row["id"].clone()).collect() };
+    let (results, log, seen) =
+        (include_str!("fixed/results.json"), include_str!("fixed/requests-log.txt"), include_str!("fixed/seen.json"));
+    let [first, second, third] = [numbered(1, "pause", json!({})), numbered(2, "resume", json!({})), numbered(0xf, "stop", nightly())];
+    let file = |name: &str| place.text(&format!("state/page/demo/{name}"));
     place.look(&[sent(&first)]);
-    let rust = (place.rows()[0].clone(), place.text("state/page/demo/requests.log"));
-    assert_eq!(place.python(&[&first, &second]).0.len(), 2);
-    assert_eq!(list(&place), [first["id"].clone(), second["id"].clone()], "Python knows what Rust did");
-    assert!(!place.at("state/paused/demo").exists());
-    place.look(&[sent(&first), sent(&second), sent(&third)]);
-    assert_eq!(list(&place), [first["id"].clone(), second["id"].clone(), third["id"].clone()], "Rust knows what Python did");
-    assert!(!place.at("state/paused/demo").exists(), "the pause ran again");
-    let rows = place.rows();
-    let keys = |row: &Value| {
-        row.as_object().expect("an object").iter().map(|(key, value)| (key.clone(), std::mem::discriminant(value))).collect::<Vec<_>>()
-    };
-    assert_eq!((&rows[0], keys(&rows[0])), (&rust.0, keys(&rows[1])));
-    let log = place.text("state/page/demo/requests.log");
-    let words: Vec<Vec<&str>> = log.lines().map(|line| line.split("  ").skip(1).collect()).collect();
-    assert_eq!(words[0], ["acme", "pause", "done", "Paused. A session that runs now ends its work."]);
-    assert_eq!(words[1], ["acme", "resume", "done", "Resumed."]);
-    assert_eq!(words[2], ["acme", "stop", "refused", "Nightly does not run now."]);
-    assert!(log.starts_with(&rust.1));
-    // One that a program began and did not end is cut for the other one too.
-    let seen = place.json("state/page/demo/seen.json");
-    let mut cut = seen.clone();
-    let (fourth, fifth) = (request("pause", json!({})), request("pause", json!({})));
-    for one in [&fourth, &fifth] {
-        cut[one["id"].as_str().expect("an id")] = json!({"at": seen[first["id"].as_str().expect("an id")]["at"], "done": false});
+    for (name, fixed, end) in [("results.json", results, "]"), ("requests.log", log, "\n"), ("seen.json", seen, "}")] {
+        let ours = without_times(&file(name));
+        let ours = ours.strip_suffix(end).unwrap_or(&ours);
+        assert!(fixed.starts_with(ours) && ours.len() > 20, "{name} has another form: {ours}");
     }
+
+    // Now the files are those that it left.
+    let now = Timestamp::now();
+    let (when, at) = (now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(), now.as_second().to_string());
+    let times = |text: &str| text.replace("@WHEN@", &when).replace("@AT@", &at);
+    for (name, fixed) in [("results.json", results), ("requests.log", log), ("seen.json", seen)] {
+        place.write(&format!("state/page/demo/{name}"), &times(fixed));
+    }
+    // Its `resume` took the pause away.
+    fs::remove_file(place.at("state/paused/demo")).expect("the pause of the first look");
+    place.look(&[sent(&first), sent(&second), sent(&third)]);
+    let ids: Vec<Value> = place.rows().iter().map(|row| row["id"].clone()).collect();
+    assert_eq!(ids, [first["id"].clone(), second["id"].clone(), third["id"].clone()], "what it did is known");
+    assert!(!place.at("state/paused/demo").exists(), "the pause ran again");
+    assert_eq!(place.result(&third), (false, "Nightly does not run now.".into()));
+    assert!(file("requests.log").starts_with(&times(log)));
+
+    // One that a program began and did not end is cut.
+    let mut cut = place.json("state/page/demo/seen.json");
+    let fourth = numbered(4, "pause", json!({}));
+    cut[fourth["id"].as_str().expect("an id")] = json!({"at": now.as_second(), "done": false});
     place.write("state/page/demo/seen.json", &cut.to_string());
-    place.python(&[&fourth]);
-    place.look(&[sent(&fourth), sent(&fifth)]);
-    let [python, rust] = [&fourth, &fifth].map(|one| place.result(one));
-    assert!(!python.0 && python == rust && python.1.contains("The computer stopped"), "{python:?} {rust:?}");
+    place.look(&[sent(&fourth)]);
+    let (done, words) = place.result(&fourth);
+    assert!(!done && words.starts_with("The computer stopped during this request."), "{words}");
     assert!(!place.at("state/paused/demo").exists());
 }
 
@@ -1019,34 +1029,31 @@ fn a_planner_starts_after_the_quiet_time_and_only_when_nothing_holds_it() {
     assert!(!place.at("state/page/demo/planner.json").exists());
 }
 
+/// The fixed answer is what the Python program wrote for the same four requests, at commit 76a505a. The signs of an HTML
+/// comment are left out: this crate takes these apart, and it did not.
 #[test]
-fn both_programs_write_the_same_words_of_a_person() {
-    // Without the signs of an HTML comment: Rust takes these apart, and Python does not.
+fn the_words_of_a_person_are_written_as_before() {
     let said = "Ask @bob &#64;eve.\n- /close\n**max** · night 1 · now";
-    let written = |python: bool| {
-        let place = Place::new();
-        let head = place.waits(vec![]);
-        let requests = [
-            request("answer", answer(said, &head)),
-            request("answer", json!({"ask": "merge-20", "value": "no", "head": "b".repeat(40)})),
-            request("ask-about", json!({"item": "issue-5", "text": said, "at": 2.25})),
-            request("ask-about", json!({"item": "pull-9", "text": "Why \"so\"? <b> --", "at": null})),
-        ];
-        if python {
-            place.python(&requests.iter().collect::<Vec<_>>());
-        } else {
-            place.look(&requests.iter().map(sent).collect::<Vec<_>>());
-        }
-        assert!(requests.iter().all(|one| place.result(one).0), "{python}: {:?}", place.rows());
-        let file = |name: &str| place.json(&format!("state/page/demo/{name}.json"));
-        let (mut questions, planner) = (file("questions"), file("planner"));
-        for (number, note) in questions.as_object_mut().expect("the notes") {
-            assert!(note["at"].take().is_number(), "#{number}");
-        }
-        assert!(planner["since"].is_number() && planner.as_object().is_some_and(|planner| planner.len() == 1), "{planner}");
-        (place.changes(), file("declined"), questions)
-    };
-    let (rust, python) = (written(false), written(true));
-    assert_eq!(rust.0.len(), 3, "{rust:?}");
-    assert_eq!(rust, python);
+    let place = Place::new();
+    let head = place.waits(vec![]);
+    let requests = [
+        numbered(3, "answer", answer(said, &head)),
+        numbered(4, "answer", json!({"ask": "merge-20", "value": "no", "head": "b".repeat(40)})),
+        numbered(5, "ask-about", json!({"item": "issue-5", "text": said, "at": 2.25})),
+        numbered(6, "ask-about", json!({"item": "pull-9", "text": "Why \"so\"? <b> --", "at": null})),
+    ];
+    place.look(&requests.iter().map(sent).collect::<Vec<_>>());
+    assert!(requests.iter().all(|one| place.result(one).0), "{:?}", place.rows());
+    let file = |name: &str| place.json(&format!("state/page/demo/{name}.json"));
+    let (mut questions, planner, mut results) = (file("questions"), file("planner"), file("results"));
+    for (number, note) in questions.as_object_mut().expect("the notes") {
+        assert!(note["at"].take().is_number(), "#{number}");
+    }
+    results.as_array_mut().expect("a list").iter_mut().for_each(|row| drop(row["when"].take()));
+    assert!(planner["since"].is_number() && planner.as_object().is_some_and(|planner| planner.len() == 1), "{planner}");
+    let log = place.text("state/page/demo/requests.log");
+    let log: Vec<&str> = log.lines().filter_map(|line| line.split_once("  ").map(|(_, rest)| rest)).collect();
+    let ours = json!({"changes": place.changes(), "declined": file("declined"), "questions": questions, "results": results, "log": log});
+    let fixed: Value = serde_json::from_str(include_str!("fixed/words.json")).expect("JSON");
+    assert_eq!(ours, fixed);
 }

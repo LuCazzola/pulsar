@@ -1,0 +1,23 @@
+{
+  "id": "demo-squad",
+  "started": "@WHEN@",
+  "ended": "@WHEN@",
+  "outcome": "success",
+  "summary": "zoe: success (Did it.)",
+  "run": {
+    "mode": "start",
+    "run": 1,
+    "of": 2
+  },
+  "sessions": [
+    {
+      "agent": "zoe",
+      "outcome": "success",
+      "line": "Did it.",
+      "started": "@WHEN@",
+      "ended": "@WHEN@",
+      "cost_usd": 0.126
+    }
+  ],
+  "cost_usd": 0.13
+}
