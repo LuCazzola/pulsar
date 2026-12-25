@@ -227,7 +227,7 @@ fn both_programs_write_the_same_state_for_one_world() {
         "state/page/demo/trouble.json",
         &json!({"start-demo-ada": {"text": "Ada did not start.", "since": hours(-1.0)}}).to_string(),
     );
-    let theirs = world.command(&program::python()).args(["publish", "demo"]).output().expect("Python starts");
+    let theirs = world.command(&program::before()).args(["publish", "demo"]).output().expect("Python starts");
     assert!(theirs.status.success(), "{theirs:?}");
     let python = state_with(
         &page,
@@ -956,7 +956,7 @@ fn a_request_that_one_program_took_is_not_done_again_by_the_other() {
     let page = world.with_page();
     page.look();
     let python = || {
-        let ran = page.world.command(&program::python()).arg("page-look").output().expect("Python starts");
+        let ran = page.world.command(&program::before()).arg("page-look").output().expect("Python starts");
         assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
     };
     let due = || written(page.world).iter().filter(|(call, _)| call == "PATCH /milestones/3").count();

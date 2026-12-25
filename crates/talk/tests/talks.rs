@@ -2,10 +2,10 @@
 mod helpers;
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use helpers::{JOB, KEY, OneJob, Place, TALK, URL, alone, ask, draft, fault, id, next, repository, settle, soon};
+use helpers::{JOB, KEY, OneJob, Place, TALK, alone, ask, draft, fault, id, next, settle, soon};
 use serde_json::{Value, json};
 use talk::{About, Jobs, Talks, Turns};
 
@@ -292,36 +292,28 @@ fn only_the_persons_own_words_stop_a_job() {
     });
 }
 
-/// This goes away with the Python program.
+/// Version 0.3.22 keeps the same record of a talk. The fixed ones are those of its Python program, at commit 76a505a: a talk that
+/// it took up from this crate, and what its page was shown of the records at the end.
 #[test]
-fn both_programs_go_on_with_one_talk() {
-    alone("both_programs_go_on_with_one_talk", 20, |place| {
-        let python = |part: &str| -> Value {
-            let mut command = Command::new("python3");
-            command.arg(repository().join("crates/talk/tests/like_python.py")).arg(repository()).args([part, TALK, URL]);
-            let done = command.output().expect("Python starts");
-            assert!(done.status.success(), "{part}: {}", String::from_utf8_lossy(&done.stderr));
-            serde_json::from_slice(&done.stdout).expect("JSON")
-        };
-        let (talks, _) = begins(&place, &[ask(), ask(), draft()], About::New, "Save the list");
-        // Python does its part, and then both show the same.
-        let both = |part: &str| {
-            let theirs = python(part);
-            assert_eq!(theirs, json!({"talks": talks.shown(), "jobs": talks.shown_jobs()}), "{part}");
-            theirs
-        };
-        both("shown");
-        assert_eq!(both("answer")["talks"][0]["status"], "thinking");
-        assert_eq!(both("turn")["talks"][0]["count"], 2, "Python goes on with Rust's talk");
-        talks.answer(&id(TALK), 2, "A person").expect("Rust goes on with Python's question");
+fn a_talk_of_the_version_before_goes_on() {
+    alone("a_talk_of_the_version_before_goes_on", 20, |place| {
+        let (talks, _) = begins(&place, &[ask(), draft()], About::New, "Save the list");
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("a time").as_secs();
+        let theirs = include_str!("fixed/talk.json").replace("@NOW@", &now.to_string());
+        base::files::write_whole(&place.record(TALK), &theirs).expect("a record");
+        assert_eq!(talks.shown()[0]["count"], 2);
+        talks.answer(&id(TALK), 2, "A person").expect("this crate goes on with its question");
         assert_eq!(next(&talks)["status"], "draft");
-        assert_eq!(both("shown")["talks"][0]["draft"]["short"], "Export the list");
-        assert_eq!(place.heard().iter().map(goes_on).collect::<Vec<_>>(), [false, true, true]);
+        assert_eq!(place.heard().iter().map(goes_on).collect::<Vec<_>>(), [false, true]);
 
         place.says(&[json!({"answer": "It runs.", "stop": false})]);
         talks.ask_about(&id(JOB), "How is it?").expect("a question");
         settle(&talks, &Arc::default());
-        assert_eq!(both("shown")["jobs"][JOB]["say"][1]["text"], "It runs.");
+        let mut shown = json!({"talks": talks.shown(), "jobs": talks.shown_jobs()});
+        for said in shown["jobs"][JOB]["say"].as_array_mut().expect("what was said") {
+            assert!(said["when"].take().is_string());
+        }
+        assert_eq!(shown, serde_json::from_str::<Value>(include_str!("fixed/shown.json")).expect("JSON"));
         let keys = |id: &str| {
             let record = base::files::object(&place.record(id)).expect("JSON").expect("a record");
             record.keys().cloned().collect::<Vec<_>>().join(" ")

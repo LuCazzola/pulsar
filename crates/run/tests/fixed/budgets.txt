@@ -1,0 +1,123 @@
+24	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "today's budget is spent ($2.00 of $1)", "spent": [2.0, false]}
+1	{"over": "today's budget is spent ($2.00 of $1)", "spent": [1.0, false]}
+1	{"over": "today's budget is spent ($2.00 of $1)", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "this run reached its budget ($1.00 of $1)", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "this run reached its budget ($1.00 of $0.5)", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "today's budget is spent ($2.00 of $1)", "spent": [2.0, false]}
+1	{"over": "today's budget is spent ($2.00 of $1)", "spent": [1.0, false]}
+1	{"over": "today's budget is spent ($2.00 of $1)", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "this run reached its budget ($1.00 of $1)", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "this run reached its budget ($1.00 of $0.5)", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [2.0, false]}
+1	{"over": "", "spent": [1.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "", "spent": [3.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "", "spent": [3.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "today's budget is spent ($3.00 of $1)", "spent": [3.0, false]}
+1	{"over": "today's budget is spent ($3.00 of $1)", "spent": [0.0, false]}
+2	{"over": "today's budget is spent ($3.00 of $2.005)", "spent": [3.0, false]}
+1	{"over": "today's budget is spent ($3.00 of $2.005)", "spent": [0.0, false]}
+2	{"over": "today's budget is spent ($3.00 of $2.01)", "spent": [3.0, false]}
+1	{"over": "today's budget is spent ($3.00 of $2.01)", "spent": [0.0, false]}
+1	{"over": "", "spent": [3.0, false]}
+1	{"over": "this run reached its budget ($3.00 of $1)", "spent": [3.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [3.0, false]}
+1	{"over": "this run reached its budget ($3.00 of $0.5)", "spent": [3.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "", "spent": [3.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "", "spent": [18.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "", "spent": [18.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "today's budget is spent ($18.00 of $1)", "spent": [18.0, false]}
+1	{"over": "today's budget is spent ($18.00 of $1)", "spent": [0.0, false]}
+2	{"over": "today's budget is spent ($18.00 of $2.005)", "spent": [18.0, false]}
+1	{"over": "today's budget is spent ($18.00 of $2.005)", "spent": [0.0, false]}
+2	{"over": "today's budget is spent ($18.00 of $2.01)", "spent": [18.0, false]}
+1	{"over": "today's budget is spent ($18.00 of $2.01)", "spent": [0.0, false]}
+1	{"over": "", "spent": [18.0, false]}
+1	{"over": "this run reached its budget ($18.00 of $1)", "spent": [18.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [18.0, false]}
+1	{"over": "this run reached its budget ($18.00 of $0.5)", "spent": [18.0, false]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "today's budget is spent ($18.00 of $12.5)", "spent": [18.0, false]}
+1	{"over": "today's budget is spent ($18.00 of $12.5)", "spent": [0.0, false]}
+24	{"over": "", "spent": [0.0, false]}
+2	{"over": "", "spent": [0.0, true]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "", "spent": [0.0, true]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+1	{"over": "", "spent": [0.0, true]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+1	{"over": "", "spent": [0.0, false]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+1	{"over": "", "spent": [0.0, true]}
+2	{"over": "", "spent": [0.0, false]}
+1	{"over": "", "spent": [0.0, true]}
+2	{"over": "", "spent": [0.0, false]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+1	{"over": "", "spent": [0.0, true]}
+2	{"over": "", "spent": [0.0, false]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+1	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, true]}
+2	{"over": "a session ended today without its cost, and no earlier one tells what it can be: `[budget]` cannot hold until midnight", "spent": [0.0, false]}
+6	{"over": "", "spent": null}
+9	{"over": "what was spent cannot be read, so `[budget]` cannot hold: look at @STATE@/spent/demo8.json, and delete it to start at 0", "spent": null}
+1	{"over": "", "spent": null}
+8	{"over": "what was spent cannot be read, so `[budget]` cannot hold: look at @STATE@/spent/demo8.json, and delete it to start at 0", "spent": null}

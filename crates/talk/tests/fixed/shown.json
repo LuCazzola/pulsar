@@ -1,0 +1,58 @@
+{
+ "jobs": {
+  "j0123abcd": {
+   "say": [
+    {
+     "text": "How is it?",
+     "when": null,
+     "who": "person"
+    },
+    {
+     "text": "It runs.",
+     "when": null,
+     "who": "agent"
+    }
+   ],
+   "thinking": false,
+   "why": ""
+  }
+ },
+ "talks": [
+  {
+   "about": "new",
+   "ask": null,
+   "count": 2,
+   "draft": {
+    "done_when": [
+     "app export writes a CSV file"
+    ],
+    "due": "2099-03-01",
+    "outcome": "A user can save the list.",
+    "parts": [
+     {
+      "lines": [
+       "CSV",
+       "A button",
+       "An error text"
+      ],
+      "name": "In scope"
+     },
+     {
+      "lines": [
+       "CSV: a script reads it"
+      ],
+      "name": "Decisions"
+     }
+    ],
+    "plain": "A user can save the list as a file.",
+    "short": "Export the list",
+    "tasks": 3,
+    "title": "Export works"
+   },
+   "id": "00000000-1111-4222-8333-444444444444",
+   "status": "draft",
+   "why": "",
+   "wish": "Save the list"
+  }
+ ]
+}

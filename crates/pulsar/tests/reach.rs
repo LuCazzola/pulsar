@@ -1,5 +1,4 @@
-//! What a session may reach: the same in both programs, and held by the guards of both from the files that Rust writes. The parts
-//! with Python go away with the Python program.
+//! What a session may reach, and that the guards hold it from the files that the runner writes.
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -21,10 +20,6 @@ struct Place {
     folder: tempfile::TempDir,
     computer: Computer,
     work: WorkingCopy,
-}
-
-fn repository() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the top")
 }
 
 impl Place {
@@ -117,25 +112,24 @@ fn set(value: &Value) -> BTreeSet<String> {
     value.as_array().expect("a list").iter().map(|one| one.as_str().expect("a text").to_string()).collect()
 }
 
+/// `fixed/reach.json` has what Python let a session reach for the same two settings, at commit 76a505a.
 #[test]
-fn a_session_reaches_the_same_with_both_programs() {
+fn a_session_reaches_the_same_as_with_the_version_before() {
     let place = Place::new();
-    let program = repository().join("bin/pulsar");
-    for settings in [settings(), json!({})] {
+    let program = place.path("program/bin/pulsar");
+    fs::create_dir_all(program.parent().expect("a folder")).expect("a folder");
+    fs::write(&program, "").expect("a program");
+    let root = place.path("").display().to_string();
+    let root = root.trim_end_matches('/');
+    let slug: String = root.chars().map(|sign| if sign.is_ascii_alphanumeric() { sign } else { '-' }).collect();
+    let uid = rustix::process::getuid().as_raw().to_string();
+    let fixed = include_str!("fixed/reach.json").replace("@ROOT@", root).replace("@SLUG@", &slug).replace("@UID@", &uid);
+    let fixed: Vec<Value> = serde_json::from_str(&fixed).expect("JSON");
+    assert_eq!(fixed.len(), 2);
+    for (settings, mut theirs) in [settings(), json!({})].into_iter().zip(fixed) {
         let ours = place.grant(&settings, &program).expect("a policy");
         let (reads, mut note) = (place.beside("reads.json"), place.beside("session.json"));
-        let given = json!({"repository": repository(), "work": place.work.folder(), "settings": settings, "routine": routine().0,
-                           "tag": "today", "me": 7, "questions": QUESTIONS});
-        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reach_python.py").to_string();
-        let (code, out, err) = place.says(&["python3".into(), "-B".into(), script], &given.to_string());
-        assert_eq!(code, Some(0), "{err}");
-        let mut theirs: Value = serde_json::from_str(&out).expect("JSON");
-
-        // Python lies in two folders, and the Rust program in one. So it has no second one to open.
-        let second = repository().join("pulsar_core").display().to_string();
-        let without = |list: &Value| set(list).into_iter().filter(|path| *path != second).collect::<BTreeSet<_>>();
         let policy = &theirs["policy"];
-        assert_eq!(policy["sandbox"], true, "in Rust nothing can turn it off");
         for (name, list) in [
             ("domains", &ours.domains),
             ("allow_write", &ours.allow_write),
@@ -144,17 +138,15 @@ fn a_session_reaches_the_same_with_both_programs() {
             ("deny_write", &ours.deny_write),
             ("private", &ours.private),
         ] {
-            assert_eq!(set(&json!(list)), without(&policy[name]), "{name}");
+            assert_eq!(set(&json!(list)), set(&policy[name]), "{name}");
         }
-        assert_eq!(set(&reads["opened"]), without(&theirs["reads"]["opened"]));
-        // Python leaves out a temporary folder that is not there yet. The first session after a start of the computer makes it,
+        assert_eq!(set(&reads["opened"]), set(&theirs["reads"]["opened"]));
+        // Python left out a temporary folder that is not there yet. The first session after a start of the computer makes it,
         // and could read there what the next ones put into it.
         let temporary: BTreeSet<String> =
             agent::named("").expect("the usual one").shared_temp().iter().map(|path| path.display().to_string()).collect();
         assert_eq!(set(&reads["hidden"]), &set(&theirs["reads"]["hidden"]) | &temporary);
 
-        // It names the file to go on as after an update, for Python's own interpreter.
-        assert!(theirs["note"].as_object_mut().is_some_and(|note| note.remove("runner").is_some()));
         for note in [&mut note, &mut theirs["note"]] {
             for limit in ["free_gb", "run_gb"] {
                 note[limit] = json!(note[limit].as_f64()); // 2 and 2.0
@@ -195,7 +187,7 @@ fn call(tool: &str, input: &Value, work: &Path) -> String {
 }
 
 #[test]
-fn the_guards_of_both_programs_hold_what_rust_wrote() {
+fn the_guards_hold_what_the_runner_wrote() {
     let place = Place::new();
     let rust = PathBuf::from(env!("CARGO_BIN_EXE_pulsar"));
     let guards = place.grant(&settings(), &rust).expect("a policy").guards;
@@ -204,15 +196,6 @@ fn the_guards_of_both_programs_hold_what_rust_wrote() {
     assert_eq!(names, ["role-guard", "login-guard", "session-guard"]);
     assert!(ours.iter().all(|words| words[0] == rust.display().to_string() && words[2] == place.work.folder().display().to_string()));
 
-    let role = place.path("state/runs/x/guard.py");
-    fs::copy(repository().join("templates/pulsar/hooks/guard.py"), &role).expect("the guard of Python");
-    let python = |words: &[&str]| ["python3", "-I", "-B"].iter().chain(words).map(ToString::to_string).collect::<Vec<String>>();
-    let (program, work) = (repository().join("bin/pulsar").display().to_string(), place.work.folder().display().to_string());
-    let theirs = vec![
-        python(&[&role.display().to_string()]),
-        python(&[&program, "login-guard", &work]),
-        python(&[&program, "session-guard", &work]),
-    ];
     let cache = place.path("state/runs/x/cache");
     let checks = Checks::new(vec!["make test".into(), "[ -f a ] || { echo 'no a' && exit 1; }".into()], &cache).expect("two checks");
     let at = |name: &str| json!({"file_path": place.path(name)});
@@ -233,18 +216,16 @@ fn the_guards_of_both_programs_hold_what_rust_wrote() {
     let hostile = Checks::new(vec!["git push origin HEAD".into()], &cache).expect("a check");
     table.push(("Bash", json!({"command": hostile.typed()[0]}), false));
     let policy = guards;
-    for (program, guards) in [("Rust", ours), ("Python", theirs)] {
-        for (tool, input, passes) in &table {
-            let kind = match *tool {
-                "Read" => Kind::Read,
-                "Edit" => Kind::Edit,
-                _ => Kind::Command,
-            };
-            let see = guards.iter().zip(&policy).filter(|(_, guard)| guard.kinds.contains(&kind));
-            let codes: Vec<_> = see.map(|(words, _)| place.says(words, &call(tool, input, place.work.folder()))).collect();
-            let known = codes.iter().all(|(code, _, _)| matches!(code, Some(0 | 2)));
-            assert!(known && codes.iter().all(|(code, _, _)| *code == Some(0)) == *passes, "{program}: {tool} {input}: {codes:?}");
-        }
+    for (tool, input, passes) in &table {
+        let kind = match *tool {
+            "Read" => Kind::Read,
+            "Edit" => Kind::Edit,
+            _ => Kind::Command,
+        };
+        let see = ours.iter().zip(&policy).filter(|(_, guard)| guard.kinds.contains(&kind));
+        let codes: Vec<_> = see.map(|(words, _)| place.says(words, &call(tool, input, place.work.folder()))).collect();
+        let known = codes.iter().all(|(code, _, _)| matches!(code, Some(0 | 2)));
+        assert!(known && codes.iter().all(|(code, _, _)| *code == Some(0)) == *passes, "{tool} {input}: {codes:?}");
     }
 }
 

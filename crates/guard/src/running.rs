@@ -109,7 +109,8 @@ fn call(words: &[String]) -> Option<Run> {
         "pulsar" => Some(Run::Pulsar(subcommand(args, &[]).0.first().cloned().unwrap_or_default())),
         "git" => {
             let (rest, before) = subcommand(args, &GIT_VALUES);
-            let starts = rest.iter().take(4).any(|word| ["--exec", "-x", "foreach", "run"].contains(&word.as_str()));
+            let starts = rest.iter().take(4).any(|word| ["--exec", "-x", "foreach", "run"].contains(&word.as_str()))
+                || rest.first().is_some_and(|verb| verb == "filter-branch");
             if starts || before.iter().any(|word| word.contains("alias.")) || rest.first().is_some_and(|word| word == "config") {
                 return whole();
             }
@@ -182,7 +183,23 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
                 out.extend(walk(input, level + 1)?);
             }
         }
-        return Ok(if hungry { Reach::Runs } else { Reach::Nothing });
+        // `bash "$x"` runs a script file, or its input when `$x` is an option or empty: what is written for it is read too.
+        // As written: how a shell reads it has no `$` any more.
+        let written = &part.words[part.words.len() - args.len()..];
+        let script = written.iter().find(|arg| !arg.starts_with(['-', '+']));
+        let unknown = !hungry && script.is_some_and(|script| script.contains('$'));
+        if unknown {
+            for input in &part.input {
+                out.extend(walk(input, level + 1)?);
+            }
+        }
+        return Ok(if hungry {
+            Reach::Runs
+        } else if unknown {
+            Reach::MayRun
+        } else {
+            Reach::Nothing
+        });
     }
     // `env sh -c <text>`, `find -exec sh -c <text>`.
     if let Some(script) = shell::lock_script(&part.words) {
@@ -191,6 +208,13 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
     let is_shell = |at: &usize| *at > 0 && shell::is_shell(&part.words[*at]);
     if let Some(at) = shell::names(&part.words).0.into_iter().find(is_shell) {
         one(&part.starting_at(at), reach, called, level, out)?;
+    }
+    // `env -iS'<text>'`: the text stands on its option, where no rule finds its first word.
+    if name == "env" {
+        let short = args.iter().filter(|arg| arg.starts_with('-') && !arg.starts_with("--"));
+        for text in short.filter_map(|arg| arg.split_once('S')).map(|(_, text)| text).filter(|text| !text.is_empty()) {
+            out.extend(walk(text, level + 1)?);
+        }
     }
     if RUNNERS.contains(&name) {
         // `parallel` with a program of its own gives its input to it as words, as `xargs` does.

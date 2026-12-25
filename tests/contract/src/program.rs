@@ -24,18 +24,36 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("hook writing", "hooks/writing.py"),
 ];
 
-/// The program under test: the one that `PULSAR_BIN` names, else `bin/pulsar` of this repository. Cargo starts a test in
-/// the folder of its package, so a relative path counts from the top of the repository.
+/// The program under test: the one that `PULSAR_BIN` names, else `bin/pulsar` of this repository, else the `pulsar` that Cargo
+/// built with the tests. Cargo starts a test in the folder of its package, so a relative path counts from the top of the
+/// repository.
 pub fn under_test() -> PathBuf {
     let named = std::env::var_os("PULSAR_BIN").filter(|name| !name.is_empty());
-    let path = repository().join(named.unwrap_or_else(|| "bin/pulsar".into()));
+    let path = match named {
+        Some(named) => repository().join(named),
+        None if python().is_file() => python(),
+        None => built(),
+    };
     assert!(path.is_file(), "PULSAR_BIN names no file: {}", path.display());
     path
+}
+
+/// `pulsar` in the folder of the build, above the test program. Cargo puts it there when it tests the whole workspace.
+fn built() -> PathBuf {
+    let tests = std::env::current_exe().expect("this program");
+    let found = tests.ancestors().map(|folder| folder.join("pulsar")).find(|program| program.is_file());
+    found.expect("no program to test: name one in PULSAR_BIN, or test the whole workspace")
 }
 
 /// The program of today, in Python.
 pub fn python() -> PathBuf {
     repository().join("bin/pulsar")
+}
+
+/// The program of the version before: the one in Python, while this repository has it, else the program under test. A case
+/// that compares the two goes on with one program twice.
+pub fn before() -> PathBuf {
+    if python().is_file() { python() } else { under_test() }
 }
 
 /// Whether the program under test is the one in Python. A case asks this where the two differ on purpose.

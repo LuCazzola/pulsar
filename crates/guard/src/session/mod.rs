@@ -1,5 +1,9 @@
 //! The session guard: the rules that need GitHub's answer or a memory of the session.
 pub mod api;
+#[cfg(test)]
+mod from_python;
+#[cfg(test)]
+mod from_python_turns;
 mod github;
 mod memory;
 pub mod runner;
@@ -43,7 +47,8 @@ pub fn check(asked: &Asked, given: &Given) -> Result<Next> {
     let note = Note::of(given.work)?;
     let mut held = Held::of(given.work)?;
     let cwd = Some(asked.folder(given.work)).filter(|folder| folder.is_dir()).unwrap_or(given.work).to_path_buf();
-    let mut session = Session { given, note, memory: std::mem::take(&mut held.memory), cwd, now: now()?, next: Next::default() };
+    let mut session =
+        Session { given, note, memory: std::mem::take(&mut held.memory), cwd, now: now()?, next: Next::default(), typed: String::new() };
     let answer = match &asked.call {
         Call::Command(command) => session.command(command),
         Call::Files(files) => session.file(files),
@@ -101,6 +106,8 @@ struct Session<'a> {
     /// From [`now`].
     now: f64,
     next: Next,
+    /// The written input of the command that is looked at: a here-document or a here-string.
+    typed: String,
 }
 
 /// What a session does with an issue.
@@ -331,6 +338,7 @@ impl Session<'_> {
                     return refuse(github::HOW_TO_ASK);
                 }
             }
+            self.typed = part.input.join("\n");
             self.on_github(&part.words)?;
         }
         Ok(())
@@ -589,6 +597,9 @@ impl Session<'_> {
     /// The text of a file that a command names, or "". The hook runs outside the sandbox: a file that the session could not read
     /// itself, also through a link, is not read for it.
     fn text(&self, name: &str) -> Result<String> {
+        if ["-", "/dev/stdin"].contains(&name) {
+            return Ok(self.typed.clone());
+        }
         let places = self.given.places;
         let path = Real::of(&places.from(&self.cwd, name)?)?;
         let (work, state) = (Real::of(self.given.work)?, Real::of(&places.state)?);

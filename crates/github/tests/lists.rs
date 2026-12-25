@@ -28,6 +28,14 @@ fn write(path: &Path, text: &str) {
     fs::write(path, text).expect("a file");
 }
 
+/// The script that starts the stand-in for `gh`, which Cargo builds with the tests, for a test in `home`.
+fn stand_in(home: &Path) -> String {
+    let tests = std::env::current_exe().expect("this program");
+    let program = tests.ancestors().map(|folder| folder.join("examples").join("gh-of-github")).find(|program| program.is_file());
+    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
+    format!("#!/bin/sh\nSTAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
+}
+
 /// In the test's own process: start it once more with the stand-in for `gh`, and give None. There: the folder.
 fn child(name: &str) -> Option<PathBuf> {
     if let Some(at) = std::env::var_os("CHILD") {
@@ -35,7 +43,7 @@ fn child(name: &str) -> Option<PathBuf> {
     }
     let folder = tempfile::tempdir().expect("a folder");
     let gh = folder.path().join("bin/gh");
-    write(&gh, include_str!("gh.py"));
+    write(&gh, &stand_in(folder.path()));
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("it can start");
     let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
     let mut again = Command::new(std::env::current_exe().expect("this program"));
