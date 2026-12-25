@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use ::github::api::Api;
 use ::github::app::{App, Role};
+use ::github::asking::new_name;
 use ::github::login::{self, Login};
 use base::consent::Shown;
 use base::programs::{git, must};
@@ -137,7 +138,7 @@ impl Trial<'_> {
             env,
             account: self.agent.account(self.computer, self.repo)?,
             login: folder.join(reach::LOGIN),
-            conversation: Conversation::New(crate::guards::name().map_err(|refused| Fault::new(refused.to_string()))?),
+            conversation: Conversation::New(new_name()?),
             name: format!("pulsar/{}-verify", self.repo),
             model: self.agent.small_model().into(),
             effort: String::new(),

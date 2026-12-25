@@ -11,11 +11,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::asking::SCRATCH;
 use crate::blocks;
 use crate::data::{Comment, Issue, Label};
 use crate::labels::Labels;
 use crate::records::signed;
-use crate::session::SCRATCH;
 use crate::writers::comments_of;
 use crate::writing::{self, is_one_line};
 use crate::{Gh, Policy, Session};

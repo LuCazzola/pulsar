@@ -75,7 +75,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. The files in `crates/pulsar/tests/cases/` name the cases that run on it in the CI: `<subject>.txt` has one case of `<subject>::` on each line.
 
@@ -97,10 +97,10 @@ What the Rust `run` does not do yet:
 - A session that was cut does not go on. The next one starts new (#113 and #38).
 - A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37).
 - It does not write the state of the control page anew, and it does not take the files of `show` (#47). Its planner does not hear on which issue a person asked something.
-- It does not tell the person of a milestone that changed during a session, and it moves no issue to `Issueless`.
+- It does not tell the person of a milestone that changed during a session, and it moves no issue to `Issueless` (#123).
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
-Some cases of `place`, `notebook`, `challenge`, `runs --log` and `show` need a run that pushes or writes the page's state. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk or the page moves them to `cases/`.
+Some cases need a run that pushes, takes locks or writes the page's state: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `place`, `notebook`, `challenge`, `runs --log` and `show`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk or the page moves them to `cases/`.
 
 `crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. The run does not ask them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
@@ -126,6 +126,10 @@ Known difference: the runner's side in Rust reads no more notes of a session aft
 Known difference: Python's check of a phone's token takes each answer that it does not know for a missing permission, also a 502 of GitHub's server (#105). So a token that is too wide can pass. The Rust check takes only 403 and 404 for that. After another answer it takes no token, and says that the token was not checked.
 
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
+
+`push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and Python's runner answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
+
+Known difference: Python's session guard counts a task that the runner then refuses, because another agent or computer has it. With `max_tasks = 1` the session can take no other one. The Rust guard gives the place back. The tests are in `crates/pulsar/src/guards.rs`.
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
