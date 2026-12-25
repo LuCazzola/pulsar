@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::launcher::{self, Boxed};
 use crate::names::{Names, words_of};
 use crate::place::{Engine, Kind, Nickname, Place, at_home};
-use crate::reach::{Answer, Question, Trouble, Way, wrong_form};
+use crate::reach::{Answer, Away, Question, Trouble, Way, wrong_form};
 use crate::store::{self, Gpu, Job};
 
 /// Seconds for a question, for the code or the results, and for the end of a folder.
@@ -319,7 +319,11 @@ impl<'a> There<'a> {
         if self.place().kind() != Kind::Slurm || numbers.is_empty() {
             return Ok(words);
         }
-        let said = self.ask("queue", &[&numbers.join(",")], ANSWER, LOOK)?;
+        // This question is about all jobs at once. A no to it, such as a scheduler that is down, says nothing about one of them.
+        let said = self.ask("queue", &[&numbers.join(",")], ANSWER, LOOK).map_err(|trouble| match trouble {
+            Trouble::Refused(why) => Trouble::Away(Away { why, login: false, said: String::new() }),
+            other => other,
+        })?;
         let said = String::from_utf8_lossy(&said);
         let rows: Vec<Vec<&str>> = said.lines().filter(|line| !line.is_empty()).map(|line| line.split('|').collect()).collect();
         if !rows.iter().all(|row| row.len() == 3 && ["past", "queue"].contains(&row[0])) {
@@ -676,5 +680,23 @@ mod tests {
             assert!(why(&|seen| seen.has.retain(|one| one != "flock")).contains("missing there: flock"));
             assert!(why(&|seen| seen.user = "far".into()).contains("nickname holds a private word"));
         });
+    }
+
+    /// A job on this computer reads nothing of pulsar's own folders: the logins of the sessions are there.
+    #[test]
+    fn a_job_here_reads_no_folder_of_pulsar_itself() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let text = "kind = \"here\"\n[private]\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n[data]\ncorpus = \"/data/corpus\"\n";
+        let (computer, place) = (computer(folder.path()), crate::place::tests::place("own", text).expect("a place"));
+        let there = There::through(Way::through(&computer, &place, &["false"]));
+        let why = |data: &Path| {
+            let mut seen = seen_in(GOOD.as_bytes()).expect("an answer");
+            seen.real[2] = data.display().to_string();
+            there.unfit(&seen).expect("a pattern").unwrap_or_default()
+        };
+        assert_eq!(why(Path::new("/data/other")), "");
+        for data in [computer.state.join("sessions"), computer.config.clone()] {
+            assert!(why(&data).contains("opens a home folder or a login"), "{data:?}");
+        }
     }
 }

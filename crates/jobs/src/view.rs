@@ -95,3 +95,32 @@ pub fn going_on(computer: &Computer, repo: &str) -> Option<String> {
     let there = store::active(computer).into_iter().filter(|job| job.repo == repo && !job.place.is_empty()).count();
     (there > 0).then(|| format!("{there} jobs go on: `pulsar job list`. `pulsar job stop --all` ends them"))
 }
+
+#[cfg(test)]
+mod tests {
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    /// A terminal obeys nothing of what `job show` and `job log` print.
+    #[test]
+    fn no_sign_of_an_agent_changes_a_terminal() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new());
+        let bad = "a\u{202e}b \u{1b}[2J".to_string();
+        let job = Job {
+            id: "j00000001".into(),
+            name: bad.clone(),
+            run: vec![bad.clone()],
+            note: bad.clone(),
+            tail: bad.clone(),
+            ..Job::default()
+        };
+        std::fs::create_dir_all(job.folder(&computer)).expect("a folder");
+        std::fs::write(job.folder(&computer).join("log"), &bad).expect("its log");
+        for said in [line(&job), whole(&job), log(&computer, &job).expect("a log")] {
+            assert!(said.contains("a?b") && !said.contains(['\u{1b}', '\u{202e}']), "{said:?}");
+        }
+    }
+}

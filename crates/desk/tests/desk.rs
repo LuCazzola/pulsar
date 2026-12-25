@@ -19,6 +19,7 @@ use desk::hands::Environment;
 use desk::{Desk, Hands, Locks, Name, Project, after};
 use github::api::Api;
 use github::app::Bot;
+use jobs::place::{Nickname, Place};
 use serde_json::{Value, json};
 
 const URL: &str = "https://github.com/acme/demo.git";
@@ -1427,6 +1428,37 @@ fn a_draft_and_a_list_of_files_that_github_cut_short_do_not_merge() {
     stage.github.answer(&checks, 200, json!({"check_runs": [{"status": "completed", "conclusion": "success"}]}));
     session.types("merge", 9, false, &[]);
     assert!(session.does(&merge).contains("#9 merged"), "the honest one");
+}
+
+#[test]
+fn a_job_for_a_strangers_issue_is_refused() {
+    let stage = Stage::new();
+    let sha = stage.on_github(&format!("{MINE}/issue-6"), "src/a.py");
+    let session = stage.session("builder", "code");
+    place_here(&session.computer);
+    let job = |issue: u64| json!({"do": "job", "sha": sha, "name": "x", "run": ["true"], "hours": 0.1, "short": true, "issue": issue});
+    stage.issue(6, stranger(), &["in-progress"]);
+    session.refused(&job(6), "not trusted");
+    // The same request for an issue of the app passes, so the refusal is about the author.
+    stage.issue(5, bot(), &["in-progress"]);
+    session.does(&job(5));
+}
+
+/// A place on this computer whose box passed its test.
+fn place_here(computer: &Computer) {
+    let file = computer.config.join("places/near.toml");
+    let text = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near\"\n[box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
+    fs::create_dir_all(computer.config.join("places")).expect("a folder");
+    fs::write(&file, text).expect("a file");
+    for (path, mode) in [(computer.config.join("places"), 0o700), (file, 0o600)] {
+        fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).expect("private");
+    }
+    let place = Place::read(computer, &Nickname::new("near").expect("a name")).expect("the place");
+    let has = ["bwrap", "flock", "setsid", "tar", "timeout", "du", "sha256sum"];
+    let seen = json!({"at": jobs::store::now(), "home": "/home/zofia", "real": ["/home/zofia", "/srv/jobs"], "user": "zofia", "uid": 1001, "gid": 1001,
+                      "free_kb": 900, "has": has, "hosts": [], "gpus": [], "tested": place.digest()});
+    fs::create_dir_all(computer.state.join("jobs/places")).expect("a folder");
+    fs::write(computer.state.join("jobs/places/near.json"), seen.to_string()).expect("what is known of the place");
 }
 
 #[test]

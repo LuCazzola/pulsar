@@ -71,6 +71,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::data;
+
+    #[test]
+    fn the_words_of_a_stranger_are_no_part_of_what_was_said() {
+        let comment = |login: &str, id: u64, name: &str| -> Comment {
+            let body = write(name, &json!({"text": login}));
+            data::read(json!({"node_id": "C", "user": {"login": login, "id": id, "type": "User"}, "body": body}), "a test")
+                .expect("a comment")
+        };
+        let policy = crate::trust::sample();
+        let all = [comment("own", 1, ABOUT), comment("eve", 3, ABOUT), comment("eve", 3, REPLY)];
+        let said: Vec<String> = said(&all, &policy).into_iter().map(|one| one.text).collect();
+        assert_eq!(said, ["own"]);
+    }
 
     #[test]
     fn a_text_in_a_block_ends_no_comment_and_calls_nobody() {

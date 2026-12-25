@@ -22,3 +22,13 @@ fn outside_a_session_a_request_says_whose_it_is_and_does_nothing() {
         assert_eq!(std::fs::read_dir(folder.path()).expect("the folder").count(), 0, "{args:?}");
     }
 }
+
+#[test]
+fn a_question_is_yes_or_no_or_a_choice_and_never_both() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut pulsar = Command::new(env!("CARGO_BIN_EXE_pulsar"));
+    pulsar.args(["ask", "5", "--text", "May I?", "--yes-no", "It goes on.", "It stops.", "--choice", "Wait", "It waits."]);
+    let done = pulsar.env_clear().env("HOME", folder.path()).env("PATH", "").current_dir(folder.path()).output().expect("it starts");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.code() != Some(0) && said.contains("cannot be used with"), "{said}");
+}

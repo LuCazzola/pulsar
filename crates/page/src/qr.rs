@@ -260,3 +260,11 @@ fn line_penalty(line: &[bool]) -> usize {
     });
     long + 40 * finders.count()
 }
+
+#[cfg(test)]
+mod too_long {
+    #[test]
+    fn a_text_that_no_code_holds_is_refused() {
+        assert!(super::encode(&[b'x'; 858]).is_ok() && super::encode(&[b'x'; 859]).is_err());
+    }
+}
