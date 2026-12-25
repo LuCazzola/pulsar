@@ -62,6 +62,14 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 - **The people who run a cluster** see each job and each file there.
 - **A program of the session** can leave a request for a job by itself, as it can for a push. The runner checks it the same way.
 
+## A session and a setup
+
+**What this does not cover**
+
+- **A variable with a key under an unusual name** reaches a session and a setup. Pulsar takes keys out by the names of variables, by the form of git's settings and by the form of addresses. A token in the path or the query of an address, or in an address with no `://`, stays.
+- **The password of a proxy** stays in the variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `FTP_PROXY`, also in small letters and as `npm_config_…`. Without it, a session behind that proxy reaches nothing.
+- **`deny_read = ["/"]`** does not hide the system from the setup command, which needs its programs.
+
 ## Strangers wait
 
 Anyone can open an issue, comment, or send a pull request from a fork on a public repo. Pulsar asks GitHub who wrote each text, and never trusts what the text says.
@@ -138,7 +146,31 @@ The Rust program starts no session with a rule in `[merge] owner_merges` that no
   - A cut session compares each protected file. It cannot tell who wrote a new one in a folder that the accepted commit does not have, such as `node_modules`. So it lets that one pass while git does not list it.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The rules of an open question are guidance.** The plan before the numbers, the count of failed tries and the one look of `reviewer-2` stop mistakes. They are no lock against an agent that wants around them. It can write comments with a script, or call a failed try a good one. What holds is the token: such an agent still puts no code on GitHub outside its own branch.
-- **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The guard refuses a command whose name is no plain word, such as `g${x}h`. A name that comes whole from a variable still gets past it, and so does a script. Two more forms stay open, because a variable has the text: `x='$(gh pr list)'; test -v "a[$x]"`, and `read x <<'E'` with the line `a[$(gh pr list)]`, then `((x))`. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
+- **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The Rust guard allows what it can read and refuses the rest, by three rules for a shell:
+  - **What a shell reads is written in the call.** A shell that can take commands from a pipe, a group or another file number runs only when all of them stand in the call, with no variable, no pattern and no file in them. A word behind the shell that can be empty counts as no file. So do a `~`, a `{}`, and a name that ends in `stdin`, `stdout`, `stderr` or a number, because a `cd` can have gone into `/dev`. One quoted variable, as in `bash "$s"`, is one word, so it counts as a file. The same rule holds for these:
+    - A start file: `--rcfile`, `--init-file`, `BASH_ENV`, and `ENV` for a shell that is interactive or has a `-c` text.
+    - The error output in a pipe, as with `2>&1` and `|&`: beside it, only `echo` and `printf` may stand in front of the shell.
+    - What `env -S` splits, and what `xargs` hands on as commands or options. A quote or a `\` in such an input is refused. When a shell behind `xargs` gets the words only for a script or for data, as in `ls \| xargs bash`, and the call writes none of them, they are file names.
+    - A shell that puts its output into another shell is refused.
+    - `parallel` with no program of its own, with an option that the guard does not know, or with a program that makes commands of the input, such as `eval {}` or `--pipe bash`.
+  - **Some everyday calls stay refused**, because the guard cannot tell that their input is only data:
+    - `seq 5 \| xargs -I{} bash -c 'cargo test {}'`: a word of the input stands in the text that bash runs.
+    - `find . -name '*.sh' \| xargs -I{} sh -c 'bash -n {}'`: the same, and the text starts a shell.
+    - `printf '%s\n' tests/*.sh \| xargs -n1 bash`: the call writes the words, so they can be options such as `-c`.
+    - `ENV=$e bash -c 'echo hi'`: `sh` reads the file in `ENV`, and hands it on to a shell that its text starts.
+  - **The options of a shell are read as bash reads them**, such as `-login`, `-oe pipefail` and `-c -e <text>`. A shell with an option that the guard does not know is refused. Where the script is the name that `find` or `xargs` puts in for `{}`, such an option behind it is one of the script, as in `bash {} --quick`.
+  - **The end of `$(...)` is sure.** A word that is split over two lines, a `)` in an open index or a `#` behind a `)` makes it doubtful, and the call is refused.
+  - **The name of a program is no pattern.** `?h`, `*` and `@(gh)` are refused.
+
+  What stays open, each for a reason:
+  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
+  - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
+  - What a command puts out, given to a shell as its text: `echo 'gh pr list' | bash -c "$(cat)"`.
+  - A shell by a way that the guard does not know: `echo 'gh pr list' | $0`, or `| script -qc bash /dev/null`.
+  - A variable that has the text of a command: `eval "$x"`, `x='$(gh pr list)'; test -v "a[$x]"`, and `read x <<'E'` with the line `a[$(gh pr list)]`, then `((x))`.
+  - `bash -n $x` passes, because it checks a script and runs nothing. It runs its input when `x` is `+n`. So does `xargs bash -n`, when its input begins with `+n`.
+
+  Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.

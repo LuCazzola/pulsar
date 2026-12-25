@@ -1,5 +1,6 @@
 //! What binds a session in its working copy, so that a setup command may not change it: the protected files, the instructions
 //! that git has, and all in git's own folder that names a program.
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::Display;
@@ -14,8 +15,15 @@ use crate::WorkingCopy;
 use crate::agent;
 use crate::folder::{Folder, Stands};
 
-/// Where git takes programs and settings from.
-const GIT: [&str; 4] = [".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"];
+/// Where git takes programs, settings and the objects of other folders from.
+const GIT: [&str; 6] = [
+    ".git/config",
+    ".git/hooks",
+    ".git/info/attributes",
+    ".git/commondir",
+    ".git/objects/info/alternates",
+    ".git/objects/info/http-alternates",
+];
 /// What a clone and a commit write in git's folder. None of it names a program.
 pub const GIT_WORK: [&str; 14] = [
     "HEAD",
@@ -40,6 +48,30 @@ const GIT_FREE: [&str; 4] = [".git/info/exclude", ".git/info/refs", ".git/COMMIT
 const NO_FILE: &str = "no plain file";
 /// So many folders in each other are no repository, and a session could make more than the memory of this program holds.
 const DEEPEST: usize = 200;
+/// The most bytes that one check reads, far beyond any code. A file can claim any size and take no room on the disk, and to
+/// read it would hold the runner for days.
+const MOST_READ: u64 = 4 << 30;
+const TOO_LARGE: &str = "with it there are more than 4 GB to read";
+
+/// What one check may still read. Each look and each file takes from it, so the session does not choose how long the runner
+/// reads by how it splits its files. None after one file did not fit.
+pub struct Budget(Cell<Option<u64>>);
+
+impl Budget {
+    pub fn new() -> Budget {
+        Budget(Cell::new(Some(MOST_READ)))
+    }
+
+    /// Whether the check had more to read than it may, so that what it saw is not all.
+    pub fn spent(&self) -> bool {
+        self.0.get().is_none()
+    }
+
+    fn take(&self, size: u64) -> io::Result<()> {
+        self.0.set(self.0.get().and_then(|left| left.checked_sub(size)));
+        if self.spent() { Err(io::Error::other(TOO_LARGE)) } else { Ok(()) }
+    }
+}
 
 /// Whether a path has this form. The pattern has one `*` at most, which stands for any text.
 pub fn fits(path: &str, pattern: &str) -> bool {
@@ -91,7 +123,8 @@ impl Held {
     /// A path that cannot be looked at is a fault: what stands there would bind the session, and nobody would see it.
     pub fn now(work: &WorkingCopy, names: &[String]) -> Result<Held> {
         let top = work.top().map_err(|error| Fault::at(work.folder(), error))?;
-        let mut look = Look::new(work.folder());
+        let budget = Budget::new();
+        let mut look = Look::new(work.folder(), &budget);
         let own = Path::new(".git");
         if top.stands(own.as_os_str()).map_err(|error| look.unseen(own, error))? == Stands::Folder {
             let git = top.inner(own.as_os_str()).map_err(|error| look.unseen(own, error))?;
@@ -130,11 +163,13 @@ pub struct Look<'a> {
     pub found: BTreeMap<String, String>,
     /// Whether the caches of Python count. A check that runs from a protected folder makes them there.
     pub caches: bool,
+    /// That of the whole check.
+    budget: &'a Budget,
 }
 
-impl Look<'_> {
-    pub fn new(top: &Path) -> Look<'_> {
-        Look { top, found: BTreeMap::new(), caches: false }
+impl<'a> Look<'a> {
+    pub fn new(top: &'a Path, budget: &'a Budget) -> Look<'a> {
+        Look { top, found: BTreeMap::new(), caches: false, budget }
     }
 
     fn unseen(&self, name: &Path, error: impl Display) -> Fault {
@@ -179,7 +214,7 @@ impl Look<'_> {
                 }
                 return Ok(());
             }
-            Stands::File(..) => hash(folder, name).map_err(|error| self.unseen(path, error))?,
+            Stands::File(size, _) => hash(folder, name, size, self.budget).map_err(|error| self.unseen(path, error))?,
             Stands::Link(to) => format!("link to {}", exact(&to)),
             Stands::Other => NO_FILE.into(),
         };
@@ -193,17 +228,17 @@ fn exact(name: &OsStr) -> String {
     name.to_str().map_or_else(|| format!("{name:?}"), str::to_string)
 }
 
-fn hash(folder: &Folder, name: &OsStr) -> io::Result<String> {
-    digest(folder, name, Context::new(&SHA256))
+fn hash(folder: &Folder, name: &OsStr, size: u64, budget: &Budget) -> io::Result<String> {
+    digest(folder, name, size, budget, Context::new(&SHA256))
 }
 
 /// The name that git gives to a file with this content, as long as `like`: SHA-1 or SHA-256.
-pub fn blob(folder: &Folder, name: &OsStr, like: &str) -> io::Result<String> {
+pub fn blob(folder: &Folder, name: &OsStr, like: &str, budget: &Budget) -> io::Result<String> {
     let mut context = Context::new(if like.len() == 64 { &SHA256 } else { &SHA1_FOR_LEGACY_USE_ONLY });
     match folder.stands(name)? {
         Stands::File(size, _) => {
             context.update(format!("blob {size}\0").as_bytes());
-            digest(folder, name, context)
+            digest(folder, name, size, budget, context)
         }
         Stands::Link(to) => {
             context.update(format!("blob {}\0", to.len()).as_bytes());
@@ -214,7 +249,8 @@ pub fn blob(folder: &Folder, name: &OsStr, like: &str) -> io::Result<String> {
     }
 }
 
-fn digest(folder: &Folder, name: &OsStr, context: Context) -> io::Result<String> {
+/// The hash of a file that was seen with `size` bytes, which it takes from the budget first.
+fn digest(folder: &Folder, name: &OsStr, size: u64, budget: &Budget, context: Context) -> io::Result<String> {
     struct Hasher(Context);
     impl io::Write for Hasher {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -225,13 +261,14 @@ fn digest(folder: &Folder, name: &OsStr, context: Context) -> io::Result<String>
             Ok(())
         }
     }
+    budget.take(size)?;
     let file = folder.open(name)?;
     let about = file.metadata()?;
-    if !about.is_file() {
+    if !about.is_file() || about.len() > size {
         return Err(io::Error::from(io::ErrorKind::InvalidInput)); // it changed since the look
     }
     let mut to = Hasher(context);
-    io::copy(&mut file.take(about.len()), &mut to)?; // no more: a program that is left over can write on without an end
+    io::copy(&mut file.take(size), &mut to)?; // no more: a program that is left over can write on without an end
     Ok(hex(to.0))
 }
 
