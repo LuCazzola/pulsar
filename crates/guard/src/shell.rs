@@ -2343,12 +2343,19 @@ mod tests {
         }
     }
 
+    /// The time grows with the length of the text, and not with its square. Both lengths are read in this run, so a slow machine
+    /// is slow for both. Eight times the text takes about 8 times as long, and 64 times with the square.
     #[test]
     fn a_long_command_with_many_files_of_output_stays_fast() {
-        let text = "ls | cat <(ls) > a\n".repeat(20_000);
-        let start = std::time::Instant::now();
-        assert!(read(&text).is_ok());
-        assert!(start.elapsed().as_secs() < 5, "it took {:?}", start.elapsed());
+        let took = |lines: usize| {
+            let text = "ls | cat <(ls) > a\n".repeat(lines);
+            let start = std::time::Instant::now();
+            assert!(read(&text).is_ok());
+            start.elapsed()
+        };
+        // The fastest of some turns, one length after the other, so that a busy moment does not count for one length alone.
+        let (short, long) = (0..3).map(|_| (took(2_000), took(16_000))).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))).expect("turns");
+        assert!(long < short * 24, "2,000 lines took {short:?}, and 16,000 took {long:?}");
     }
 
     #[test]
