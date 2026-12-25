@@ -102,3 +102,15 @@ fn a_refused_change_of_a_check_is_shown_as_it_runs() {
     assert!(said.contains("bob changed settings"), "{said}");
     assert_eq!(said.contains(COMMAND), !program::is_python(), "{said}");
 }
+
+#[test]
+fn a_plan_whose_setup_command_opens_another_place_now_is_another_plan() {
+    let world = world!().before_setup();
+    world.git(&["checkout", "-q", "-b", "pulsar-init"], "");
+    let opens = |path: &str| world.write(&format!("demo/{CONFIG_FILE}"), &format!("[environment]\nsetup_writes = [\"{path}\"]\n"));
+    opens("~/shared-tools");
+    let (number, _) = plan_with_a_setup(&world);
+    opens("~/other-tools");
+    let (now, _) = plan_with_a_setup(&world);
+    assert_eq!(now == number, program::is_python(), "{number} {now}");
+}

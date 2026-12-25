@@ -176,7 +176,8 @@ fn after_comma(all: &[String]) -> String {
 }
 
 impl Draft<'_> {
-    /// A yes is for exactly this program and exactly these settings, so both are part of the number.
+    /// A yes is for exactly this program and exactly these settings, so both are part of the number. The settings of the setup
+    /// command can come from a `pulsar-init` that is not on the default branch, so they are part of it too.
     fn number(&self) -> Number {
         let then: Vec<_> = self.protect.iter().flatten().map(|one| (&one.branch, &one.then)).collect();
         let version = env!("CARGO_PKG_VERSION");
@@ -184,6 +185,7 @@ impl Draft<'_> {
             vec![json!(version), json!(self.program), json!(self.project.url), json!(self.answers), json!(self.project.settings())];
         all.extend([json!(then), json!(self.labels())]);
         all.extend(self.events.then(policy));
+        all.extend((!self.environment.is_empty()).then(|| json!(self.environment)));
         Number(mark_of(&all)[..DIGITS].into())
     }
 
