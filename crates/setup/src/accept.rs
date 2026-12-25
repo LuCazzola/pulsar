@@ -1,10 +1,11 @@
 //! The start of a setup, after the person's yes to one plan: what they said yes to goes into the record of this computer.
 //! The yes itself is asked by the program that talks to the person.
+use base::ordered::Json;
 use base::programs::{FETCH, git, git_far, must};
 use base::repository::Clone;
 use base::text::{last_line, mark_of, plain_line};
 use base::{Computer, Result, fail, files, tables};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::plan::{self, Number};
 use crate::project::Project;
@@ -26,7 +27,7 @@ pub struct Asked {
 /// answers were kept, and a yes counts for what would happen now.
 pub fn accept(project: &Project, number: &Number, yes: impl FnOnce(&Asked) -> Result<()>) -> Result<()> {
     let file = number.file(project.computer, "json");
-    let Some(kept) = files::text(&file)?.and_then(|text| serde_json::from_str::<base::ordered::Json>(&text).ok()) else {
+    let Some(kept) = files::text(&file)?.and_then(|text| serde_json::from_str::<Json>(&text).ok()) else {
         return fail(format!("there is no plan {number} here: run `pulsar setup plan`"));
     };
     let Some(given) = kept.get("given") else {
@@ -36,26 +37,26 @@ pub fn accept(project: &Project, number: &Number, yes: impl FnOnce(&Asked) -> Re
     if fresh.number != *number {
         return fail(format!("something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one"));
     }
-    let kept = files::object(&file)?.unwrap_or_default();
-    let lines = kept.get("unaccepted").and_then(Value::as_array).into_iter().flatten();
+    let plan = files::object(&file)?.unwrap_or_default();
+    let lines = plan.get("unaccepted").and_then(Value::as_array).into_iter().flatten();
     yes(&Asked {
         text: fresh.text,
-        short: tables::text(&kept, "short").to_string(),
+        short: tables::text(&plan, "short").to_string(),
         unaccepted: lines.filter_map(Value::as_str).map(plain_line).collect(),
-        notes: kept.get("notes").and_then(Value::as_u64).unwrap_or(0),
+        notes: plan.get("notes").and_then(Value::as_u64).unwrap_or(0),
     })?;
     // The number holds these settings, so the yes was for them.
     if project.installed().is_some() {
         let clone = Clone::open(project.computer, &project.repo, &project.url)?;
         base::consent::Shown::of(project.computer, &clone)?.accept(project.computer, &clone)?;
     }
-    let of = |key: &str| kept.get(key).cloned().unwrap_or(Value::Null);
+    let of = |key: &str| kept.get(key).cloned().unwrap_or(Json::Null(()));
     // A branch or a check that was good stays good: only the measured state counts.
     Record::of(project.computer, &project.repo)?.save([
         ("answers", of("answers")),
-        ("accepted", json!(number.to_string())),
-        ("seen", json!(mark_of(&project.settings()))),
-        ("ready", json!("")),
+        ("accepted", Json::Text(number.to_string())),
+        ("seen", Json::Text(mark_of(&project.settings()))),
+        ("ready", Json::Text(String::new())),
         ("protect", of("protect")),
         ("events", of("events")),
     ])
@@ -68,7 +69,7 @@ pub fn accepted(computer: &Computer, repo: &str) -> Result<bool> {
 
 /// Whether this is the number of the plan that the person said yes to last.
 pub fn is_the_accepted(computer: &Computer, repo: &str, number: &str) -> Result<bool> {
-    Ok(Record::of(computer, repo)?.get("accepted") == number)
+    Ok(Record::of(computer, repo)?.get("accepted") == *number)
 }
 
 /// Whether a setup was started here.

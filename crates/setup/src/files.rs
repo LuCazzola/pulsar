@@ -22,9 +22,14 @@ pub struct Change {
 /// What the setup changes in a checkout. A file that is there is changed in the lines of the answers alone, and one that others
 /// share only gets pulsar's part. `app` is the name of the agents' app, when it is on this computer.
 pub fn changes(root: &Path, answers: &Answers, app: Option<&str>) -> Result<Vec<Change>> {
+    changes_to(|name| text_in(root, name), answers, app)
+}
+
+/// The same for files that `read` gives, such as those of a commit.
+pub(crate) fn changes_to(read: impl Fn(&str) -> Result<Option<String>>, answers: &Answers, app: Option<&str>) -> Result<Vec<Change>> {
     let mut out = Vec::new();
     for template in FILES {
-        let there = text_in(root, template.target)?;
+        let there = read(template.target)?;
         let text = if template.target == CONFIG {
             configured(there.as_deref().unwrap_or(template.text), answers, app)?
         } else {
@@ -34,7 +39,7 @@ pub fn changes(root: &Path, answers: &Answers, app: Option<&str>) -> Result<Vec<
             out.push(Change { path: template.target, text });
         }
     }
-    let there = text_in(root, SECTION.target)?;
+    let there = read(SECTION.target)?;
     let text = shared(there.as_deref().unwrap_or(""));
     if there.as_ref() != Some(&text) {
         out.push(Change { path: SECTION.target, text });

@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use ::github::rights;
 use base::consent::{self, Shown};
+use base::ordered::Json;
 use base::programs::{command, end_of, must};
 use base::repository::{CONFIG, Clone};
 use base::text::{pattern, plain_line};
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 use super::{Gate, Person, Setup, Stop, files};
 use crate::doctor::{self, Found};
 use crate::project::{AZIMUTH, BRANCH};
+use crate::record::kept;
 
 /// The program that runs, also after its file was replaced.
 const MYSELF: &str = "/proc/self/exe";
@@ -103,7 +105,7 @@ pub fn run_verify(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop> {
     }
     let ci_runs = setup.answer("ci")["runs_checks"] == true;
     let proof = json!({"of": before, "on": today, "minutes": minutes});
-    setup.record.save([("proof", proof), ("limits", limits_for(minutes, ci_runs))])?;
+    setup.record.save([("proof", kept(&proof)), ("limits", kept(&limits_for(minutes, ci_runs)))])?;
     Ok(())
 }
 
@@ -190,7 +192,8 @@ fn set_team(setup: &Setup) -> Result<()> {
     }
     let file = local::path(computer, repo);
     let here = tables::parse(&base::files::text(&file)?.unwrap_or_default()).map_err(|error| Fault::at(&file, error))?;
-    for (agent, values) in setup.record.get("limits").as_object().into_iter().flatten() {
+    let limits = setup.record.get("limits");
+    for (agent, values) in limits.as_object().into_iter().flatten() {
         for (key, value) in values.as_object().into_iter().flatten() {
             if !tables::table(tables::table(&here, "agents"), agent).contains_key(key) {
                 local::change(computer, repo, &format!("agents.{agent}"), key, Some(value))?;
@@ -207,7 +210,7 @@ pub fn make_timers(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
     }
     // The first timers are made only after this.
     let now = Zoned::now().strftime("%Y-%m-%dT%H:%M:%S").to_string();
-    setup.record.save([("ready", json!(now))])?;
+    setup.record.save([("ready", Json::Text(now))])?;
     let computer = setup.computer;
     Ok(computer.hushed(|| sync::repository(computer, &setup.project.repo, &setup.project.url))?)
 }

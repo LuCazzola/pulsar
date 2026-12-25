@@ -16,7 +16,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything`. An alarm during a run: `passes::a_run_looks_at_the_default_branch_after_its_last_session`, `alarms::an_alarm_whose_pause_cannot_be_written_merges_nothing`, `alarms::an_agent_alone_ends_with_an_error_after_an_alarm` |
-| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`, `held::the_session_of_verify_pushes_nothing`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`, `setup::verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accepted_plan`, `held::the_session_of_verify_pushes_nothing`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world`, `page::a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due`, `page::a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
@@ -206,6 +206,10 @@ Known difference: `setup clean` of the Rust program stops where the agents of th
 Known difference: Python's `setup plan` brings the agents of an older pulsar over to this computer before it shows the plan. The Rust program shows the plan and changes nothing.
 
 Known difference: with a `config.toml` on the default branch that is not valid TOML, the Rust `setup plan` ends with the reason. Python's shows a plan that takes it for empty.
+
+Known difference: the built-in `config.toml` gets the version of the program at its release. So the Rust setup counts an install as older only when it is older than the version that the program writes.
+
+Known difference: Python's setup also looks in `~/.local/bin` after a command that it offered, where an installer puts a program. The Rust setup looks on the PATH alone, so after such an install a new terminal can be needed.
 
 Known difference: when the input of `hook setup-consent` cannot be read and names the start of a setup, the Rust hook refuses the call. Python's says so on standard error and lets the call go on, and the program then refuses it, because it has no word of a yes.
 

@@ -7,7 +7,7 @@ use ::github::app::{self, App};
 use base::consent;
 use base::programs::{FETCH, command, git_far, must};
 use base::repository::{CONFIG, Clone};
-use base::text::{json, last_line, mark_of};
+use base::text::{last_line, mark_of};
 use base::{Fault, Result, tables};
 use repository::templates::SECTION;
 
@@ -106,10 +106,15 @@ pub fn checked_out(setup: &mut Setup) -> Result<(), Stop> {
     as_the_person(setup, on_the_branch)
 }
 
+/// What is not as the plan says: in the checkout on the branch of the setup, else in that branch's last commit.
 fn changes(setup: &Setup) -> Result<Vec<own_files::Change>> {
-    let answers: Answers = serde_json::from_str(&json(setup.record.get("answers")))
+    let answers: Answers = serde_json::from_str(&setup.record.text("answers"))
         .map_err(|error| Fault::new(format!("the accepted answers are damaged: {error}. Run `pulsar setup plan`")))?;
-    own_files::changes(setup.project.root(), &answers, slug(setup).as_deref())
+    let app = slug(setup);
+    if setup.branch() == BRANCH {
+        return own_files::changes(setup.project.root(), &answers, app.as_deref());
+    }
+    own_files::changes_to(|name| Ok(setup.on_branch(name)), &answers, app.as_deref())
 }
 
 /// The guard's own test: it must refuse an agent's edit of the rules, exit 2.
@@ -132,14 +137,12 @@ pub fn files(setup: &mut Setup) -> Gate {
     if setup.installed()? {
         return Ok("on the default branch".into());
     }
-    if setup.branch() != BRANCH {
-        return Ok(format!("committed on `{BRANCH}`"));
-    }
     let changes = changes(setup)?;
     if let Some(first) = changes.first() {
         return Err(Stop::missing(format!("{} files are not as the plan says, such as {}", changes.len(), first.path)));
     }
-    if !guard_works(setup)? {
+    // The guard judges the checkout, so it is tried on the branch of the setup.
+    if setup.branch() == BRANCH && !guard_works(setup)? {
         return Err(Stop::missing("pulsar's guard does not refuse an agent's edit of the rules"));
     }
     Ok(format!("{} files, and the guard refuses an agent's edit", own_files::own().count()))

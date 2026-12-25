@@ -300,7 +300,7 @@ pub fn events(setup: &mut Setup) -> Gate {
 }
 
 pub fn allow_events(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> {
-    if setup.record.get("events") != &Value::Bool(true) {
+    if setup.record.get("events") != Value::Bool(true) {
         return Err(Stop::yours(format!(
             "your yes did not hold the policy that lets GitHub start {OWNERS} on `{EVENT}`. Run `pulsar setup plan` again"
         )));
