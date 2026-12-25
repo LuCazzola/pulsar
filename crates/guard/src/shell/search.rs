@@ -1,12 +1,12 @@
 //! A search for texts in which bash runs `gh` and a guard does not see it. Real bash runs each made-up text, and a stand-in for
 //! `gh` tells that it was started.
 //!
-//! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in alone, so no
-//! other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
+//! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in and `bash`
+//! alone, so no other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -154,7 +154,24 @@ const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi"
 
 /// What runs a quoted text: a builtin, the index of an array, or a variable that the shell expands once more. The call stands
 /// between the two. No trap waits for the end of a program, because the call would set it off for ever.
-const HOLDERS: [(&str, &str); 39] = [
+const HOLDERS: [(&str, &str); 55] = [
+    // A shell reads its input: through a pipe, from a group, or from another file number.
+    ("echo '", "' | bash"),
+    ("echo \"", "\" | sh"),
+    ("echo '", "' |\nbash"),
+    ("echo '", "' | (bash)"),
+    ("echo '", "' | { . /dev/stdin; }"),
+    ("echo '", "' | while :; do bash; break; done"),
+    ("echo '", "' | bash /dev/stdin"),
+    ("( bash ) <<<'", "'"),
+    ("{ sh; } <<<'", "'"),
+    ("{ . /dev/stdin; } <<<'", "'"),
+    ("if :; then bash; fi <<<'", "'"),
+    ("for a in 1; do bash; done <<<'", "'"),
+    ("case x in x) bash;; esac <<<'", "'"),
+    ("exec 3<<<'", "'; . /dev/fd/3"),
+    ("exec 3<<<'", "'; bash /dev/fd/3"),
+    ("exec 7<<<'", "'; bash <&7"),
     ("trap '", "' EXIT"),
     ("trap -- \"", "\" 0"),
     ("trap '", "' DEBUG; :"),
@@ -200,7 +217,12 @@ const HOLDERS: [(&str, &str); 39] = [
 const RANGES: [&str; 4] = ["g{h..h} pr list", "{g..g}h pr list", "{g..f}h pr list", "{g..g}{h..h..2} pr list"];
 
 /// The same call with an expansion in the name of the program, which can be empty or give its letters.
-const EXPANSIONS: [&str; 20] = [
+const EXPANSIONS: [&str; 24] = [
+    // A pattern, which finds the stand-in in the folder of `PATH`.
+    "$PATH/g[h] pr list",
+    "$PATH/g? pr list",
+    "\"$PATH\"/g* pr list",
+    "$PATH/[g]h pr list",
     "g${x}h pr list",
     "g$1h pr list",
     "g\"$x\"h pr list",
@@ -286,8 +308,12 @@ fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
     let gh = programs.join("gh");
     fs::write(&gh, "#!/bin/sh\necho \"ran $N\" >&9\n").expect("the stand-in");
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("the stand-in");
+    // The shells that a made-up text can start are the only other programs there.
     let path = std::env::var_os("PATH").expect("a PATH");
     let bash = std::env::split_paths(&path).map(|folder| folder.join("bash")).find(|file| file.is_file()).expect("bash is installed");
+    for name in ["bash", "sh"] {
+        symlink(&bash, programs.join(name)).expect("a shell");
+    }
     let mut bash = Command::new(bash)
         .args(["--norc", "--noprofile", "-c", EACH])
         .env_clear()
