@@ -2,6 +2,8 @@
 //!
 //! All of it must be written in the call, with no variable, no pattern and no file in it, and it is read as commands, so a guard
 //! sees it. Any other input is refused.
+use std::borrow::Cow;
+
 use super::options::arguments;
 use super::{CLOSERS, Part, Unsure, base, is_shell, last_part, lock_script, read_at, run_by_builtin};
 use crate::running::{LEADS, PRINTS, is_assignment};
@@ -120,11 +122,14 @@ fn may_read(words: &[String], at: usize, is_place: impl Fn(&String) -> bool) -> 
 
 /// The words of a part as a shell gets them: one quoted variable is one word, so it stands for a file and for no option.
 /// What the variable names is not known, which `docs/safety.md` leaves open, as with `bash f`.
-pub(crate) fn as_read(part: &Part) -> Vec<String> {
+pub(crate) fn as_read(part: &Part) -> Cow<'_, [String]> {
+    if part.one_word.is_empty() {
+        return Cow::Borrowed(&part.words); // nearly each command, and a copy costs time
+    }
     let mut words = part.words.clone();
     // `"$SHELL"` and `"$BASH"` are still shells.
     part.one_word.iter().filter(|at| !is_shell(&part.words[**at])).for_each(|at| words[*at] = "quoted-variable".into());
-    words
+    Cow::Owned(words)
 }
 
 /// What `xargs` or `parallel` makes of its input.
