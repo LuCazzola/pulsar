@@ -45,7 +45,10 @@ impl Release {
         for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words[..] {
-                ["version", said] if version.is_none() => version = Version::of(said),
+                ["version", said] if version.is_none() => {
+                    let named = Version::of(said).ok_or_else(|| Fault::at(path, "names a version that is none"))?;
+                    version = Some(named);
+                }
                 [sum, file] if sum.len() == 64 && sum.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) => {
                     digests.push((file.to_string(), sum.to_string()));
                 }

@@ -226,6 +226,8 @@ Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out i
 - Its copy has the staged files too, which Python misses.
 - It reads the result of a check from a file of that check, and never from the words of a session.
 
+Known difference: what Python shows before a yes takes a part such as `[a](b)` of a command for a link, and leaves out its end. A line break in a setting of the setup command makes a line of its own in the plan. Signs that a terminal shows as nothing stay in a team file's text. A session of an agent can start `install` and `update`. The Rust program does none of these: `attack_install` shows each.
+
 Known difference: Python's `doctor` sees a changed program only with `--plugin`. The Rust one compares the installed file with the hash in the name of its folder, also without the plugin. `doctor::a_changed_program_is_found_without_the_plugin` shows both.
 
 Known difference: without an answer of GitHub, Python's `doctor` still passes three items. They are who is trusted, who controls pulsar, and whether the owner's workflow knows the app. The Rust one says "not known", and fails them. `doctor::a_github_that_gives_no_answer_is_never_a_pass` shows both.

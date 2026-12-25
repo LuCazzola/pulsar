@@ -18,9 +18,10 @@ pub fn slug(text: &str) -> String {
     lower.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit())).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-")
 }
 
-/// A line that others wrote, for a terminal: a control character there can hide or change what is shown.
+/// A line that others wrote, for a terminal: a sign that it shows as nothing, or that it obeys, can hide or change what is
+/// shown. Some signs that a terminal shows as nothing are no control characters, and a model still reads them.
 pub fn plain_line(text: &str) -> String {
-    static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\p{C}\p{Z}&&[^ \t]]"));
+    static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r"[[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]&&[^ \t]]"));
     UNSEEN.replace_all(text, "?").into_owned()
 }
 
@@ -49,6 +50,12 @@ pub fn first_sentence(text: &str) -> &str {
 /// The words with one space between them.
 pub fn one_spaced(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A command or a setting as it is, on one line, in `most` characters. What a person says yes to is shown with this, and
+/// never with [`line_of`]: that one takes a part such as `[a](b)` for a link, and shows less than runs.
+pub fn as_written(text: &str, most: usize) -> String {
+    cut(&plain_line(text), most)
 }
 
 /// The first line with words, without the signs of Markdown, in `most` characters.
@@ -172,6 +179,8 @@ mod tests {
     fn texts_are_cut_and_cleaned_as_before() {
         assert_eq!(slug("  Dev_Squad 2! "), "dev-squad-2");
         assert_eq!(plain_line("a\u{1b}[2K\u{202e}b\tc d\u{a0}"), "a?[2K?b\tc d?");
+        assert_eq!(plain_line("a\u{fe0f}b\u{e0101}c\u{3164}d"), "a?b?c?d");
+        assert_eq!(as_written("make t [a](;b)\nx", 80), "make t [a](;b)?x");
         assert_eq!(first_sentence("You work. Then rest."), "You work.");
         assert_eq!(line_of("\n- **Bold** `code` a_b [name](https://x.y) more", 200), "Bold code a_b name more");
         assert_eq!(line_of("one two, three", 10), "one two...");

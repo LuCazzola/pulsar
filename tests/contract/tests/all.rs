@@ -20,6 +20,8 @@ mod setup;
 mod stops;
 mod two_programs;
 
+#[path = "../found/attack_install.rs"]
+mod attack_install;
 #[path = "../found/boxes.rs"]
 mod boxes;
 #[path = "../found/clock.rs"]

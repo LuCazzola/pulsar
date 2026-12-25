@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
 
 use tempfile::TempDir;
 
@@ -262,4 +263,112 @@ fn the_version_of_the_way_back_stays_on_the_disk() {
     let done = here.start(Path::new(MINE), &["update", "--back"]);
     assert!(done.status.success() && text(&done).contains("9.3.0 again, in place of 9.4.0"), "{}", text(&done));
     assert_eq!(there(), 3);
+}
+
+/// The installer and an update read a release by the same rules: one list of bad files, and both refuse each.
+#[test]
+fn the_installer_and_an_update_refuse_the_same_release_files() {
+    let here = Here::new();
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    let before = here.installed();
+    let new = says("9.0.0");
+    let good = release("9.0.0", &new);
+    let digest = good.lines().last().expect("the digest");
+    let other = release("9.0.0", b"other").lines().last().expect("the digest").to_string();
+    here.site.put(&download("9.0.0"), &new, false);
+    let computer = tempfile::tempdir().expect("a folder");
+    for bad in [
+        format!("{good}{other}\n"),
+        format!("version 9.0.0\n{other}\n{digest}\n"),
+        format!("{good}version 9.0.1\n"),
+        format!("version latest\n{good}"),
+        format!("{good}version\n"),
+        format!("version 9.0\n{digest}\n"),
+        format!("version 9.0.0.1\n{digest}\n"),
+        format!("version 9.0.0-\n{digest}\n"),
+        format!("version ../9.0.0\n{digest}\n"),
+        format!("version 9.0.0 9.0.1\n{digest}\n"),
+        format!("version 9.0.0\n{digest} and-more\n"),
+        format!("{good}see https://evil.example/pulsar\n"),
+        format!("{good}{}\n", "0".repeat(64)),
+        format!("{good}{} pulsar-other\n", "A".repeat(64)),
+        format!("version 9.0.0\n{}\n", digest.to_uppercase()),
+        digest.to_string(),
+        "version 9.0.0\n".to_string(),
+        String::new(),
+    ] {
+        here.plugin("9.0.0", &bad);
+        let update = here.update(&[]);
+        assert!(!update.status.success(), "an update takes {bad:?}: {}", text(&update));
+        assert_eq!(here.installed(), before, "{bad:?}");
+
+        here.site.put("/digests", bad.as_bytes(), false);
+        let fresh = computer.path().join(".local/share/pulsar/bin/pulsar");
+        let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
+        let installer = command.env("HOME", computer.path()).arg(INSTALLER).output().expect("sh starts");
+        assert!(!installer.status.success(), "the installer takes {bad:?}: {}", text(&installer));
+        assert!(!fresh.exists(), "{bad:?}");
+    }
+
+    // A comment, a blank line, another processor's digest, Windows line ends and no end of the last line: both take those.
+    let harmless = format!("# a note\r\n\r\n{} pulsar-other\r\nversion 9.0.0\r\n  {digest}", "0".repeat(64));
+    here.site.put("/digests", harmless.as_bytes(), false);
+    let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
+    let installer = command.env("HOME", computer.path()).arg(INSTALLER).output().expect("sh starts");
+    // The program of this release is a script, so the installer ends with what that says.
+    assert!(installer.status.success(), "{}", text(&installer));
+    here.plugin("9.0.0", &harmless);
+    let update = here.update(&[]);
+    assert!(update.status.success(), "{}", text(&update));
+    assert_eq!(fs::read(here.installed()).expect("it"), new);
+}
+
+/// A `curl` that only says how it was started.
+#[test]
+fn from_an_https_address_the_installer_follows_no_redirect_away_from_it_and_reads_no_endless_answer() {
+    let here = Here::new();
+    fs::remove_file(here.path("box/curl")).expect("the link");
+    program(&here.path("box/curl"), b"#!/bin/sh\necho \"curl $*\" >&2\nexit 1\n");
+    for (address, only) in [("https://example.invalid/digests", true), ("http://127.0.0.1:1/digests", false)] {
+        let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
+        let done = command.env("PULSAR_DIGESTS", address).arg(INSTALLER).output().expect("sh starts");
+        let said = text(&done);
+        assert_eq!(said.contains("--proto =https "), only, "{said}");
+        assert!(said.contains("--max-filesize 200000000 --max-time 600 "), "{said}");
+    }
+}
+
+#[test]
+fn an_update_that_downloads_never_takes_the_place_of_a_newer_program_that_came_meanwhile() {
+    let here = Arc::new(Here::new());
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    let (slow, fast) = (says("9.0.0"), says("9.5.0"));
+    here.plugin("9.0.0", &release("9.0.0", &slow));
+    here.site.put(&download("9.0.0"), &slow, false);
+    here.site.put(&download("9.5.0"), &fast, false);
+    let (other, newer) = (Arc::downgrade(&here), release("9.5.0", &fast));
+    here.site.meanwhile(&download("9.0.0"), move || {
+        let here = other.upgrade().expect("the computer");
+        here.plugin("9.5.0", &newer);
+        let done = here.start(Path::new(MINE), &["update"]);
+        assert!(done.status.success(), "{}", text(&done));
+    });
+    let done = here.start(Path::new(MINE), &["update"]);
+    assert!(done.status.success() && text(&done).contains("9.5.0, newer"), "{}", text(&done));
+    assert_eq!(fs::read(here.installed()).expect("it"), fast);
+}
+
+#[test]
+fn another_program_under_the_installed_version_is_told() {
+    let here = Here::new();
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    let (first, second) = (says("9.0.0"), b"#!/bin/sh\necho 'pulsar 9.0.0' # published again\n".to_vec());
+    for (program, told) in [(&first, false), (&second, true)] {
+        here.plugin("9.0.0", &release("9.0.0", program));
+        here.site.put(&download("9.0.0"), program, false);
+        let done = here.start(Path::new(MINE), &["update"]);
+        assert!(done.status.success(), "{}", text(&done));
+        assert_eq!(text(&done).contains("another program than the one installed"), told, "{}", text(&done));
+        assert_eq!(&fs::read(here.installed()).expect("it"), program);
+    }
 }

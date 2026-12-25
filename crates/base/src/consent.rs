@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::programs::must;
 use crate::repository::{CONFIG, Clone};
-use crate::text::{json as shown, line_of, plain_line, sha256};
+use crate::text::{as_written, json as shown, line_of, plain_line, sha256};
 use crate::{Computer, Fault, Result, Table, fail, files, github, routines, tables, trouble};
 
 const SECTIONS: [&str; 10] = ["environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review"];
@@ -342,7 +342,7 @@ pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
         }
         return trouble::note(computer, repo, KEY, "", None);
     }
-    let changed = line_of(&changes.join("; "), 300);
+    let changed = as_written(&changes.join("; "), 300);
     let why = match not_mine(clone, &before.commit, &head) {
         Ok(None) => {
             keep(computer, repo, &head, &now)?;
