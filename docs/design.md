@@ -66,6 +66,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/requests` | what the control page asks of this computer: each request in its exact form, from a person who may control pulsar, and once | `crates/base`, `crates/github`, `crates/guard` and `crates/run` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
+| `crates/setup` | the setup of a repository up to its yes: what the repository says by itself, the answers, the plan, the files and the protection that follow from it, and the one yes | `crates/base`, `crates/github` and `crates/repository` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` and `crates/github` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight, the desk and the record, what follows a pass, a restless run of many passes, a review alone, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/page` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |

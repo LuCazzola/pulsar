@@ -203,7 +203,7 @@ fn tidy(path: &Path) -> PathBuf {
 }
 
 /// A path after all links on it, also where its end is not there yet.
-fn real(path: &Path) -> PathBuf {
+pub fn real(path: &Path) -> PathBuf {
     let (mut out, mut links) = (PathBuf::from("/"), 0);
     let mut left: VecDeque<PathBuf> = path.components().map(|part| PathBuf::from(part.as_os_str())).collect();
     while let Some(part) = left.pop_front() {

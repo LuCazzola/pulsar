@@ -6,7 +6,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 | Command | Cases |
 |---|---|
-| `setup` | `setup::a_fresh_repository_reaches_all_gates_with_one_yes`, `setup::without_a_yes_nothing_changes`, `setup::a_plan_that_no_longer_holds_is_refused`, `setup::a_setup_that_was_killed_goes_on`, `setup::a_link_in_the_repository_leads_no_write_out`, `setup::a_hostile_repository_starts_nothing_during_the_plan`. `setup clean`: `repository::setup_clean_takes_old_files_out_in_one_pull_request_with_a_yes` |
+| `setup` | `setup::a_fresh_repository_reaches_all_gates_with_one_yes`, `setup::without_a_yes_nothing_changes`, `setup::a_plan_that_no_longer_holds_is_refused`, `setup::a_setup_that_was_killed_goes_on`, `setup::a_link_in_the_repository_leads_no_write_out`, `setup::a_hostile_repository_starts_nothing_during_the_plan`. `setup plan` of both programs: `two_programs::both_programs_find_the_same_in_each_kind_of_project`, `two_programs::both_programs_show_the_same_plan_of_a_setup`, `two_programs::both_programs_show_the_same_plan_for_a_repository_that_has_pulsar`, `two_programs::both_programs_say_where_the_setup_command_runs`, `two_programs::both_programs_tell_of_the_settings_on_a_branch_that_is_here_already`, `two_programs::both_programs_refuse_the_setup_of_another_version`, `two_programs::a_hostile_repository_gets_the_same_plan_and_starts_nothing`. `setup clean`: `repository::setup_clean_takes_old_files_out_in_one_pull_request_with_a_yes` |
 | `install` | `setup::install_moves_to_a_new_version_in_one_step` |
 | `update` | `setup::update_brings_the_plugin_and_then_the_program` |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
@@ -68,6 +68,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 | `compare` | `repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named`, `repository::compare_writes_through_no_link`. None for `--clean`: it does the work of `setup clean` in the checkout itself |
 | `hook questions` | `repository::the_questions_hook_asks_before_two_acts_where_the_person_wants_it` |
 | `hook runner-age` | `repository::the_age_hook_names_an_old_runner_where_pulsar_is_used`, `repository::a_hook_with_broken_input_is_silent` |
+| `hook setup-consent` | `repository::the_consent_hook_starts_a_setup_only_after_the_yes_of_the_person` |
 | `hook writing` | `repository::the_writing_hook_asks_for_one_rewrite`, `repository::a_hook_with_broken_input_is_silent` |
 
 ## A program that refuses nothing
@@ -76,7 +77,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready. The cases with `the_same_plan` start `setup plan` of the Rust program by itself: the plan is not in `IN_RUST` until the program can also start it.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. The files in `crates/pulsar/tests/cases/` name the cases that run on it in the CI: `<subject>.txt` has one case of `<subject>::` on each line.
 
@@ -194,6 +195,12 @@ Known difference: Python's `sync` ends at a damaged file of a routine, although 
 Known difference: Python's `team save` writes a file that `team take` refuses, when an agent names no `model` or no `effort`. The Rust program names what the agent lacks, and writes nothing.
 
 Known difference: `setup clean` of the Rust program stops where the agents of this computer still come from the repository. Python brings them over first, and that way over is not ported.
+
+Known difference: Python's `setup plan` brings the agents of an older pulsar over to this computer before it shows the plan. The Rust program shows the plan and changes nothing.
+
+Known difference: with a `config.toml` on the default branch that is not valid TOML, the Rust `setup plan` ends with the reason. Python's shows a plan that takes it for empty.
+
+Known difference: when the input of `hook setup-consent` cannot be read and names the start of a setup, the Rust hook refuses the call. Python's says so on standard error and lets the call go on, and the program then refuses it, because it has no word of a yes.
 
 `compare` of the Rust program has no `--record`. That option is for the makers of pulsar: a test in `crates/repository` fails when `templates.lock.json` lacks a template of today.
 

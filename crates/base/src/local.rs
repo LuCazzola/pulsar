@@ -124,7 +124,7 @@ pub fn problem(keys: &[&str], key: &str, value: &Value) -> Option<String> {
 }
 
 /// `text` with `key` of `[table]` set to `value`, or taken out for None. Other lines stay.
-fn edited(text: &str, table: &str, key: &str, value: Option<&Value>) -> String {
+pub fn edited(text: &str, table: &str, key: &str, value: Option<&Value>) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let head = format!("[{table}]");
     let opens = |line: &String| {

@@ -41,6 +41,15 @@ pub fn leftovers(root: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Whether a commit has something of an older pulsar, by the paths in it.
+pub fn left_in<'a>(mut paths: impl Iterator<Item = &'a str>) -> bool {
+    paths.any(|path| {
+        let Some(name) = path.strip_prefix(PLACE).and_then(|rest| rest.strip_prefix('/')) else { return false };
+        let folder = |folder: &&str| name.strip_prefix(*folder).is_some_and(|rest| rest.starts_with('/'));
+        OLD_FILES.contains(&name) || OLD_FOLDERS.iter().any(folder)
+    })
+}
+
 /// The files that are pulsar's alone. A link is named itself, and never what it leads to.
 fn old_files(root: &Path) -> Result<Vec<String>> {
     fn below(root: &Path, name: String, out: &mut Vec<String>) -> Result<()> {

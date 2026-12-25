@@ -10,6 +10,20 @@ use serde_json::Number;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ordered<T>(pub Vec<(String, T)>);
 
+impl<T> Ordered<T> {
+    pub fn get(&self, name: &str) -> Option<&T> {
+        self.0.iter().find(|(its, _)| its == name).map(|(_, value)| value)
+    }
+
+    /// Give a name its value. One that is there keeps its place, and a new one goes to the end.
+    pub fn put(&mut self, name: &str, value: T) {
+        match self.0.iter_mut().find(|(its, _)| its == name) {
+            Some((_, there)) => *there = value,
+            None => self.0.push((name.into(), value)),
+        }
+    }
+}
+
 impl<T> Default for Ordered<T> {
     fn default() -> Self {
         Ordered(Vec::new())
@@ -61,8 +75,8 @@ pub enum Json {
 
 impl Json {
     pub fn get(&self, name: &str) -> Option<&Json> {
-        let Json::Object(Ordered(all)) = self else { return None };
-        all.iter().find(|(its, _)| its == name).map(|(_, value)| value)
+        let Json::Object(all) = self else { return None };
+        all.get(name)
     }
 }
 

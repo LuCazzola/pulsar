@@ -89,6 +89,7 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("compare", "scripts/compare.py"),
     ("hook questions", "templates/pulsar/hooks/guard.py"),
     ("hook runner-age", "hooks/runner_age.py"),
+    ("hook setup-consent", "hooks/setup_consent.py"),
     ("hook writing", "hooks/writing.py"),
 ];
 

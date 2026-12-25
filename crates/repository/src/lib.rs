@@ -5,4 +5,4 @@
 pub mod cleanup;
 pub mod compare;
 mod diff;
-mod templates;
+pub mod templates;
