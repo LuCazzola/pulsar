@@ -132,6 +132,8 @@ pub enum How {
     Paused,
     /// This agent runs already. Such a start has no record.
     Busy,
+    /// `[budget]` held it back.
+    Budget,
 }
 
 /// The word for a person, the same as in the records.
@@ -147,6 +149,7 @@ impl fmt::Display for How {
             How::PreflightFailed => "preflight-failed",
             How::Paused => "paused",
             How::Busy => "busy",
+            How::Budget => "budget",
         })
     }
 }

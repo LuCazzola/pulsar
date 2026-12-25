@@ -10,14 +10,14 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `install` | `setup::install_moves_to_a_new_version_in_one_step` |
 | `update` | `setup::update_brings_the_plugin_and_then_the_program` |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
-| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_constellation_that_runs_is_not_started_twice`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it` |
-| `restless` | `passes::a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle`, `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
+| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_waits`, `passes::a_planner_finds_the_labels_of_the_lines`, `passes::a_constellation_that_runs_is_not_started_twice`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_damaged_record_of_costs_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it` |
+| `restless` | `passes::a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle`, `passes::a_restless_run_goes_on_as_the_program_that_replaced_it`, `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
 | `list` | `commands::list_shows_each_routine_with_its_time_and_its_last_result` |
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
 | `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
-| `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world` |
+| `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world`, `page::a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due`, `page::a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
 | `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept`, `setup::a_second_computer_gets_a_key_and_no_second_app` |
@@ -46,7 +46,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `show` | `page::a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not` |
 | `reply` | `page::the_report_has_each_task_and_a_question_about_one_gets_its_reply` |
 | `stop` | `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
-| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`, `page::an_agent_session_does_not_take_the_page_off`, `page::a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else`. None for the comparison with the live page: it speaks with a public site, and `tests/test_steady.py` covers it until step 4 |
+| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`, `page::an_agent_session_does_not_take_the_page_off`, `page::a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else`. None for the comparison with the live page: it speaks with a public site, and `tests/test_steady.py` covers it until step 4, `page::a_new_state_repository_with_another_name_is_refused` |
 | `page-look` | `page::each_request_of_the_owner_is_done`, `page::a_run_is_stopped_from_the_page_and_the_stop_is_taken_back`, `page::two_computers_write_and_answer_only_their_own`, `requests::a_request_with_a_fault_in_its_form_or_from_somebody_else_is_refused`, `requests::a_value_outside_its_limits_is_refused`, `requests::a_request_runs_once`, `requests::a_request_waits_until_github_names_its_sender`, `requests::a_state_that_somebody_forged_goes_and_the_person_hears_of_it` |
 | `talk-guard` | `page::a_talk_goes_from_the_wish_to_the_milestone`, `page::only_the_persons_own_words_stop_a_job` |
 | `unblock` | `desk::an_issue_is_released_on_a_trusted_word_only` |
@@ -91,17 +91,18 @@ What its commands leave out, until the crate that they need is there:
 
 What the Rust `run` does not do yet:
 
-- It holds no `[budget]` and runs no lines (`[branches]`). A repository with one of them starts nothing, and hears why (#38).
-- It does not look at the room on the disk or at the size of a run, and it does not take the wish of `pulsar stop` (#38).
-- A session that was cut does not go on. The next one starts new (#113 and #38).
-- A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37).
+- It does not measure the size of a run for `[limits] run_gb`, and it leaves the large folders of a finished run on the disk (#130).
+- A session that was cut does not go on. The next one starts new (#130). So the note of a session that Python cut starts no line.
+- A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37). It looks there before each session.
 - Its planner does not hear on which issue a person asked something.
 - It does not tell the person of a milestone that changed during a session, and it moves no issue to `Issueless` (#123).
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
 Some cases need a run that pushes or takes locks: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `place`, `notebook`, `challenge` and `runs --log`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk moves them to `cases/`.
 
-`crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. The run does not ask them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
+Known difference: the Rust run also records a pause that ends it in the middle, the deadline of a restless run, and a stop between two passes. Python only prints these. The tests in `crates/run/src/passes.rs` and `restless.rs` show each record. A fault in one pass ends no restless run of the Rust program: it waits and tries again. Python ends there.
+
+`crates/run` also has the size of a run, and what goes after it. The run does not ask them yet (#130). `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
 `crates/session` also has what a cut session needs: the note of its start, the resume file, and the check of its working copy. No command starts them yet, so the two outside cases of a cut session in `stops` still show Python there. `crates/session/tests/cut.rs` compares both programs on one copy and on one resume file.
 
@@ -142,7 +143,7 @@ Of the control page the Rust program has the commands `show`, `publish`, `reply`
 
 Known differences of `publish` and `page`:
 
-- `publish` writes the state of the repository that it is called for. Python's writes all of this computer, and also does the requests that wait. The Rust one leaves both to the loop, which looks at the next minute.
+- `publish` writes the state of the repository that it is called for. Python's writes all of this computer, and also does the requests that wait. The Rust one leaves both to the loop, and leaves the loop's note of the last whole write as it was.
 - `publish` reads GitHub anew each time. A part of the state that has an unknown form takes the constellations, the talks and the pictures away, and the page says so.
 - `page --off` changes nothing where the page was not set up.
 
@@ -153,6 +154,16 @@ Known difference: Python's check of a phone's token takes each answer that it do
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
 
 `push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and Python's runner answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
+
+`crates/desk` also has the runner's side of them, with no command yet: Python's runner answers until #37 connects the two. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. What it does in another way than Python, on purpose:
+
+- It refuses a request with a word that it does not know, or with one word twice. Python takes no notice of the first, and takes the last of the second.
+- It refuses the two requests about jobs, until #42 is there.
+- It refuses everything while GitHub's default branch is another one than here. Python does so for a verdict and a merge only.
+- An approval in the words from before 0.3.17, which name no pull request, merges nothing.
+- A push that GitHub took, but whose answer was lost, is told as done when the session asks again. Python says that the branch exists already.
+- A push that GitHub refused gives the task back. Python goes on to count it.
+- A bundle in git's newer form, which can leave objects out, is refused.
 
 Known difference: Python's session guard counts a task that the runner then refuses, because another agent or computer has it. With `max_tasks = 1` the session can take no other one. The Rust guard gives the place back. The tests are in `crates/pulsar/src/guards.rs`.
 

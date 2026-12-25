@@ -40,10 +40,14 @@ impl Mark {
 impl Session {
     /// The session that this command belongs to, None for a person's.
     pub fn here() -> Result<Option<Session>> {
-        let Some(note) = variable("PULSAR_SESSION").map(PathBuf::from) else { return Ok(None) };
+        variable("PULSAR_SESSION").map(|note| Session::of(PathBuf::from(note))).transpose()
+    }
+
+    /// The one that this note of the runner is about.
+    pub fn of(note: PathBuf) -> Result<Session> {
         let said = files::object(&note)?.ok_or_else(|| Fault::at(&note, "the note of this session is not there"))?;
         let folder = note.parent().ok_or_else(|| Fault::at(&note, "is no file"))?.to_path_buf();
-        Ok(Some(Session { folder, note: said.into() }))
+        Ok(Session { folder, note: said.into() })
     }
 
     /// The same for a command that only a session has.

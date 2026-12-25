@@ -375,11 +375,32 @@ impl World {
         self.start_with(args, &[], theirs.into()).end()
     }
 
+    /// The same with the program that `pulsar install` put on this computer: a timer starts that one.
+    pub fn start_installed(&self, args: &[&str]) -> Running {
+        self.start_program(&self.path("state/bin/pulsar"), args, &[], Stdio::null())
+    }
+
+    /// Put another program in the place of the installed one, in one step. It notes the words that start it in the file `new`,
+    /// and then does what the program under test does.
+    pub fn replace_installed(&self) {
+        let (part, noted, does) = (self.path("state/bin/.new"), self.path("new"), program::under_test());
+        // In Python: the program of today starts the new one with the Python that runs it.
+        let script = "#!/usr/bin/env python3\nimport json, os, sys\nwith open(NOTED, 'a') as file:\n    \
+                      file.write(json.dumps(sys.argv[1:]) + '\\n')\nos.execv(DOES, [DOES, *sys.argv[1:]])\n";
+        write_program(&part, script.replace("NOTED", &format!("{noted:?}")).replace("DOES", &format!("{does:?}")));
+        fs::set_permissions(&part, fs::Permissions::from_mode(0o755)).expect("a program can start");
+        fs::rename(&part, self.path("state/bin/pulsar")).expect("an installed program");
+    }
+
     pub(crate) fn start_with(&self, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
+        self.start_program(&program::under_test(), args, env, input)
+    }
+
+    fn start_program(&self, program: &Path, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
         let (out, err) = (tempfile::tempfile().expect("a file"), tempfile::tempfile().expect("a file"));
         let give = |file: &File| Stdio::from(file.try_clone().expect("the same file"));
         let child = self
-            .command(&program::under_test())
+            .command(program)
             .args(args)
             .envs(env.iter().copied())
             .stdin(input)

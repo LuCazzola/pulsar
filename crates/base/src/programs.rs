@@ -1,5 +1,6 @@
 //! The other programs that pulsar starts: git, gh and the tools of systemd.
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -51,12 +52,21 @@ pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
 }
 
 /// The same with an input.
-pub fn answer_to(mut command: Command, input: impl AsRef<[u8]>, seconds: Option<u64>) -> Said {
+pub fn answer_to(command: Command, input: impl AsRef<[u8]>, seconds: Option<u64>) -> Said {
     let input = input.as_ref();
+    let stdin = if input.is_empty() { Stdio::null() } else { Stdio::piped() };
+    run(command, stdin, input, seconds)
+}
+
+/// The same with what is left of an open file as its input.
+pub fn answer_to_file(command: Command, input: File, seconds: Option<u64>) -> Said {
+    run(command, input.into(), &[], seconds)
+}
+
+fn run(mut command: Command, stdin: Stdio, input: &[u8], seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
     }
-    let stdin = if input.is_empty() { Stdio::null() } else { Stdio::piped() };
     let mut child = match command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },

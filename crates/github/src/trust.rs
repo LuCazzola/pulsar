@@ -3,13 +3,13 @@
 use std::path::Path;
 
 use base::repository::{Clone as Cached, collection};
-use base::{Computer, Result, consent, fail, tables};
+use base::{Computer, Result, Table, consent, fail, tables};
 use guard::trust::{self as guards, Account, Standing, is_work};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::data::{Comment, Pull};
-use crate::{Gh, Session};
+use crate::{Asks, Gh, Session};
 
 /// How a list names it.
 pub fn word(standing: Standing) -> &'static str {
@@ -55,27 +55,28 @@ impl Policy {
     /// From the settings that this computer accepted. When these cannot be read, they name nobody.
     pub fn accepted(computer: &Computer, gh: &Gh, clone: &Cached) -> Result<Policy> {
         let config = consent::accepted_config(computer, clone).unwrap_or_default();
-        let list = |key: &str| -> Vec<String> {
-            let found = tables::table(&config, "trust").get(key).and_then(Value::as_array);
-            found.into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
-        };
         let app = tables::text(tables::table(&config, "identity"), "github_app");
-        let named = Named {
-            people: list("people"),
-            control: list("control"),
-            app: if app.is_empty() { String::new() } else { format!("{app}[bot]") },
-            me: gh.me().ok().and_then(|me| me.id).unwrap_or(0),
-            scope: tables::text(tables::table(&config, "review"), "scope").into(),
-        };
-        Policy::of(gh, &named)
+        let app = if app.is_empty() { String::new() } else { format!("{app}[bot]") };
+        Policy::by_settings(gh, &config, &app, gh.me().ok().and_then(|me| me.id).unwrap_or(0))
     }
 
-    fn of(gh: &Gh, named: &Named) -> Result<Policy> {
+    /// From these settings. `app` is the login of the agents' app, and `me` the account of this computer's own `gh` login, 0 when
+    /// GitHub did not say.
+    pub fn by_settings(github: &impl Asks, config: &Table, app: &str, me: u64) -> Result<Policy> {
+        let list = |key: &str| -> Vec<String> {
+            let found = tables::table(config, "trust").get(key).and_then(Value::as_array);
+            found.into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+        };
+        let scope = tables::text(tables::table(config, "review"), "scope").into();
+        Policy::of(github, &Named { people: list("people"), control: list("control"), app: app.into(), me, scope })
+    }
+
+    fn of(github: &impl Asks, named: &Named) -> Result<Policy> {
         #[derive(Deserialize)]
         struct Owned {
             owner: Account,
         }
-        let owner = gh.get::<Owned>("")?.owner;
+        let owner = github.get::<Owned>("")?.owner;
         if owner.login.is_empty() {
             return fail("GitHub did not say who owns the repository");
         }

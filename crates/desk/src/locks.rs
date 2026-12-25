@@ -102,6 +102,8 @@ pub struct Held {
     pub name: Option<Name>,
     /// Who has it, for a person.
     pub said: String,
+    /// An agent of this computer has it.
+    pub here: bool,
 }
 
 /// A lock, as GitHub has it.
@@ -166,7 +168,7 @@ impl<'a> Locks<'a> {
         let held = |(name, lock): (&String, &Lock)| {
             let known = name.parse::<Name>().ok();
             let what = known.map_or_else(|| format!("`{}`", shown(name)), Name::said);
-            Held { name: known, said: format!("{what} is taken by {}", self.whose(lock)) }
+            Held { name: known, said: format!("{what} is taken by {}", self.whose(lock)), here: self.is_here(lock) }
         };
         Ok(others.map(held).collect())
     }
@@ -320,6 +322,10 @@ impl<'a> Locks<'a> {
     fn taken(&self, name: Name, by: Option<&Lock>) -> NotTaken {
         let who = by.map_or_else(|| "another agent at this moment".into(), |lock| self.whose(lock));
         NotTaken::Taken(format!("{} is taken by {who}. Take the next one", name.said()))
+    }
+
+    fn is_here(&self, lock: &Lock) -> bool {
+        lock.owner.split_once('/').is_some_and(|(id, _)| id == self.here.id)
     }
 
     /// Who holds a lock, in words.

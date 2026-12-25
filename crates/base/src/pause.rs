@@ -16,7 +16,7 @@ pub fn on(computer: &Computer, repo: &str) -> bool {
 }
 
 /// The guarantee that is broken, "" for a person's own pause and for none.
-fn why(computer: &Computer, repo: &str) -> Result<String> {
+pub fn why(computer: &Computer, repo: &str) -> Result<String> {
     let flag = flag(computer, repo);
     match std::fs::read(&flag) {
         Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).trim().to_string()),

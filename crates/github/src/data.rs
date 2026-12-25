@@ -118,6 +118,7 @@ pub struct Pull {
     pub draft: bool,
     #[serde(default)]
     pub html_url: String,
+    /// `open` or `closed`. "" is neither: nothing is done with such a one, and nothing is lost for it.
     #[serde(default)]
     pub state: String,
     pub body: Option<String>,
@@ -125,11 +126,12 @@ pub struct Pull {
     pub updated_at: Option<String>,
     pub merged_at: Option<String>,
     pub merge_commit_sha: Option<String>,
-    // Only in the answer about this one alone.
+    // These four only for one that was asked for by its number.
+    pub merged: Option<bool>,
     /// None while GitHub does not know it.
     pub mergeable: Option<bool>,
     pub commits: Option<u64>,
-    pub changed_files: Option<u64>,
+    pub changed_files: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
