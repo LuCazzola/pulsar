@@ -302,7 +302,7 @@ impl Session<'_> {
     // --- a command ---
 
     fn command(&mut self, command: &str) -> Result {
-        let mut parts = shell::commands(command);
+        let mut parts = shell::commands(command)?;
         for part in &mut parts {
             github::plain(&mut part.words);
         }

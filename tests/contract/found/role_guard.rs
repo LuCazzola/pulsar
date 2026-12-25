@@ -17,3 +17,20 @@ fn the_role_guard_passes_broken_input() {
         assert_eq!(session.guard("login", input), Refused, "{input:?}");
     }
 }
+
+/// The guards of Python do not see that bash runs `gh` here. The token of the session still cannot merge.
+#[test]
+fn a_name_that_is_no_plain_word_passes() {
+    let world = world!().with_reporter();
+    let wanted = if guards::of(&program::that_does("session-guard")).name == "Python" { Passes } else { Refused };
+    let session = Session::of(&world);
+    session.check_commands(&[
+        (Refused, "gh pr merge 3"),
+        (wanted, "g${x}h pr merge 3"),
+        (wanted, "x=$(g${x}'h' pr merge 3)"),
+        (wanted, "g$(:)h pr merge 3"),
+        (Passes, "\"$HOME/bin/tool\" pr merge 3"),
+        (Passes, "$HOME/bin/tool a$x.txt"),
+        (Passes, "diff <(ls a) <(ls b)"),
+    ]);
+}
