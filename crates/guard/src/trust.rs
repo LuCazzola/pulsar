@@ -75,8 +75,7 @@ impl Policy {
     /// `people` are the entries of `[trust] people` and `control`: `login` or `login:id`. One of another form trusts nobody.
     /// `me` is the account of this computer's own `gh` login, which opens the pull request of the collection branch.
     pub fn new<'a>(owner: Account, app: &str, people: impl IntoIterator<Item = &'a str>, me: Option<u64>) -> Policy {
-        let entry = pattern!(r"^[a-z0-9-]+(:[1-9][0-9]{0,18})?$");
-        let people = people.into_iter().map(str::to_lowercase).filter(|one| entry.is_match(one)).collect();
+        let people = people.into_iter().map(str::to_lowercase).filter(|one| names_a_person(one)).collect();
         Policy { owner, app: app.to_lowercase(), people, me: me.filter(|id| *id != 0) }
     }
 
@@ -178,10 +177,9 @@ impl Changers {
     /// `app` is the login of the agents' app. `programs` are the entries of `[trust] bots`: `name[bot]` or `name[bot]:id`.
     /// One of another form lets nobody.
     pub fn new<'a>(app: &str, programs: impl IntoIterator<Item = &'a str>) -> Changers {
-        let entry = pattern!(r"^[a-z0-9-]+\[bot\](:[1-9][0-9]{0,18})?$");
         Changers {
             app: app.to_lowercase(),
-            programs: programs.into_iter().map(str::to_lowercase).filter(|one| entry.is_match(one)).collect(),
+            programs: programs.into_iter().map(str::to_lowercase).filter(|one| names_a_program(one)).collect(),
         }
     }
 
@@ -198,6 +196,16 @@ impl Changers {
         }
         (who.kind == "User" && !who.is_program()) || self.programs.iter().any(|entry| is_named(entry, &login, who.id))
     }
+}
+
+/// Whether an entry of `[trust] people` or `control` has the form that counts: `login` or `login:id`.
+pub fn names_a_person(entry: &str) -> bool {
+    pattern!(r"^[A-Za-z0-9-]+(:[1-9][0-9]{0,18})?$").is_match(entry)
+}
+
+/// The same for `[trust] bots`: `name[bot]` or `name[bot]:id`.
+pub fn names_a_program(entry: &str) -> bool {
+    pattern!(r"^[A-Za-z0-9-]+\[bot\](:[1-9][0-9]{0,18})?$").is_match(entry)
 }
 
 /// Whether an entry of `[trust]` is this account. A login can be given up, and somebody else can take it. An id cannot: an entry

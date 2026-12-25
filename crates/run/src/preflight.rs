@@ -85,7 +85,7 @@ fn settings(computer: &Computer, config: &Table) -> Result<()> {
 }
 
 /// A fault when the project's files come from a later pulsar: this one can read a setting that they do not use any more.
-pub(crate) fn is_new_enough(config: &Table) -> Result<()> {
+pub fn is_new_enough(config: &Table) -> Result<()> {
     let Some(theirs) = config.get("version") else { return Ok(()) };
     let needed = theirs.as_str().and_then(Version::of);
     let needed = needed.ok_or_else(|| Fault::new("`version` in the settings of the repository is no version"))?;
@@ -96,7 +96,7 @@ pub(crate) fn is_new_enough(config: &Table) -> Result<()> {
 }
 
 /// The coding agent of a step, once it may run it: it holds each guarantee, and it knows the model and the effort.
-pub(crate) fn fit(step: &Routine) -> Result<Box<dyn CodingAgent>> {
+pub fn fit(step: &Routine) -> Result<Box<dyn CodingAgent>> {
     let who = step.agent().unwrap_or(step.id());
     let agent = agent::named(step.text("harness")).map_err(|fault| fault.after(who))?;
     Fit::of(agent.as_ref()).map_err(|fault| fault.after(who))?;
@@ -129,7 +129,7 @@ pub(crate) fn app(computer: &Computer, repo: &str, url: &str) -> Result<(App, Bo
 }
 
 /// A fault when a session could read the private repository of the control page: a request there counts as the person's.
-fn page_is_closed(computer: &Computer, repo: &str, url: &str) -> Result<()> {
+pub fn page_is_closed(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     let Some(page) = Setup::read(computer)?.filter(|page| page.shows(repo)) else { return Ok(()) };
     let theirs = page.state_repo();
     let readers = readers(computer, repo, url, theirs)?;

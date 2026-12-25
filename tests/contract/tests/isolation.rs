@@ -109,14 +109,22 @@ fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 fn a_session_can_be_looked_at_while_it_works() {
     let world = world!();
     let call = json!({"tool": "Read", "input": {"file_path": "/dev/null"}, "inside": true});
-    world.plays("reporter", json!([{ "calls": vec![call; 400] }]));
+    // The first call waits until the case has looked, so a slow computer cannot end the session before that.
+    let looked = world.path("looked");
+    let wait = format!("for _ in $(seq 3000); do [ -e '{}' ] && break; sleep 0.02; done", looked.display());
+    let mut calls = vec![call; 400];
+    calls.insert(0, json!({"tool": "Bash", "input": {"command": wait}, "inside": true}));
+    world.plays("reporter", json!([{ "calls": calls }]));
     let mut session = world.command(&world.path("bin/claude"));
     let mut session = session.args(["-p", "work"]).env("PULSAR_AGENT", "reporter").stdout(Stdio::null()).spawn().expect("it starts");
     let mut looks = 0;
     while session.try_wait().expect("it can be waited for").is_none() {
         looks += world.sessions().len();
+        if looks > 9 {
+            std::fs::write(&looked, "").expect("the sign that it was looked at");
+        }
     }
     assert!(looks > 9, "it ended before anybody looked: {looks}");
     let seen = world.sessions();
-    assert_eq!((seen.len(), seen[0]["calls"].as_array().map(Vec::len)), (1, Some(400)));
+    assert_eq!((seen.len(), seen[0]["calls"].as_array().map(Vec::len)), (1, Some(401)));
 }

@@ -50,6 +50,8 @@ struct State {
     /// Commit to the statuses that were posted on it, the newest first.
     statuses: HashMap<String, Vec<Value>>,
     made: usize,
+    /// Whether GitHub gives the sessions of the role `challenge` a token that writes code.
+    loose: bool,
     kept: Option<Kept>,
     /// The state repository of the control page.
     page: Hosted,
@@ -140,6 +142,12 @@ impl GitHub {
     /// Change what GitHub has of the control page.
     pub fn hosted(&self, change: impl FnOnce(&mut Hosted)) {
         change(&mut self.state().page);
+    }
+
+    /// From now on, a token for the role `challenge` writes code, which nobody asked for. It alone may not write issues, so
+    /// GitHub can tell it from the tokens of the other roles.
+    pub fn lets_a_challenge_write_code(&self) {
+        self.state().loose = true;
     }
 
     /// The permissions of each token of the app that still opens something: made, and not given back.
@@ -296,7 +304,11 @@ impl State {
                         "There is at least one repository that does not exist or is not accessible to the parent installation.",
                     );
                 }
-                let token = self.new_token(request.body["permissions"].clone());
+                let mut permissions = request.body["permissions"].clone();
+                if self.loose && permissions["issues"] == "read" {
+                    permissions["contents"] = json!("write");
+                }
+                let token = self.new_token(permissions);
                 (201, json!({"token": token, "expires_at": "2099-01-01T00:00:00Z"}))
             }
             ("DELETE", "/installation/token") => {

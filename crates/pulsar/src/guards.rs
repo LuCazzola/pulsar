@@ -14,7 +14,7 @@ use github::asking::{self, No};
 use guard::note::{Note, beside};
 use guard::paths::Places;
 use guard::session::{self, Given, Next};
-use guard::{GitHub, Refused, Result, login, role};
+use guard::{GitHub, Refused, Result, login, role, talk};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy)]
@@ -22,6 +22,7 @@ pub enum Which {
     Role,
     Login,
     Session,
+    Talk,
 }
 
 /// How long the runner may take to lock an issue, with GitHub's answers in it.
@@ -48,6 +49,7 @@ fn check(which: Which, work: &Path) -> Result {
     match which {
         Which::Role => role::check(&asked, &work, &places),
         Which::Login => login::check(&asked, &work, &places),
+        Which::Talk => talk::check(&asked, &work, &places),
         Which::Session => {
             let github = Gh { folder: beside(&work, ""), repository: Note::of(&work)?.repository };
             let next = session::check(&asked, &Given { work: &work, places: &places, github: &github, efforts: &claude_code::EFFORTS })?;

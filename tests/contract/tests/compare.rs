@@ -231,14 +231,13 @@ fn the_copy_goes_away_also_after_a_fault() {
 
 /// What the Rust program does not have yet of Python's `--help`, each with the issue that brings it. #150 ends with none.
 const RUST_LACKS: &[(&str, u32)] = &[
-    ("doctor", 46),
     ("login-guard --harness", 150), // a hook's option: brought, or named as dropped
     ("page-look", 49),
     ("session-guard --harness", 150),
     ("setup --plan", 48),
     ("setup apply", 48),
     ("setup status", 48),
-    ("talk-guard", 132),
+    ("talk-guard --harness", 150),
 ];
 
 /// The `--help` text of a command, on wide lines.

@@ -24,6 +24,8 @@ mod two_programs;
 mod clock;
 #[path = "../attacks/desk.rs"]
 mod desk;
+#[path = "../found/doctor.rs"]
+mod doctor;
 #[path = "../found/file_name.rs"]
 mod file_name;
 #[path = "../attacks/guards.rs"]

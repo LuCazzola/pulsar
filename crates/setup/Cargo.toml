@@ -1,6 +1,6 @@
 [package]
 name = "setup"
-description = "The setup of a repository: what it says by itself, the answers of its person, the plan with its one yes, and the files that it gets."
+description = "The setup of a repository up to its yes, and whether an install is whole, with what repairs it."
 version = "0.4.0-dev"
 edition = "2024"
 license = "MIT"
@@ -8,15 +8,19 @@ publish = false
 
 [dependencies]
 base = { path = "../base", version = "0.4.0-dev" }
+desk = { path = "../desk", version = "0.4.0-dev" }
 github = { path = "../github", version = "0.4.0-dev" }
+guard = { path = "../guard", version = "0.4.0-dev" }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jobs = { path = "../jobs", version = "0.4.0-dev" }
+page = { path = "../page", version = "0.4.0-dev" }
 regex = "1"
 repository = { path = "../repository", version = "0.4.0-dev" }
 ring = "0.17"
+run = { path = "../run", version = "0.4.0-dev" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-[dev-dependencies]
+session = { path = "../session", version = "0.4.0-dev" }
 tempfile = "3"
 
 [lib]

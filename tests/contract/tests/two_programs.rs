@@ -2,6 +2,8 @@
 //! a file with a wrong form, or of settings that somebody else changed.
 //!
 //! With `PULSAR_BIN=bin/pulsar` both are Python.
+use std::collections::BTreeMap;
+
 use contract::stage::{TARGET, config, does};
 use contract::world::{ACME, BOB, CONFIG};
 use contract::{Ran, Stage, World, json_file, program, world};
@@ -484,6 +486,70 @@ fn both_programs_read_a_state_folder_of_0_3_22() {
     let before = json_file(&accepted);
     done(world.pulsar(&["status"]));
     assert_eq!(json_file(&accepted), before);
+}
+
+/// What `doctor` says of each item: `pass`, `FAIL` or `note`, and what comes after the item.
+fn facts(ran: &Ran) -> BTreeMap<String, (String, String)> {
+    let line = |line: &str| {
+        let (word, rest) = line.split_once("  ").filter(|(word, _)| ["pass", "FAIL", "note"].contains(word))?;
+        let (item, more) = rest.split_once(": ").unwrap_or((rest, ""));
+        Some((item.to_string(), (word.to_string(), more.to_string())))
+    };
+    ran.out.lines().filter_map(line).collect()
+}
+
+/// The same computer gets the same answer from both programs, whoever looks first. COVERAGE.md names the differences.
+#[test]
+fn doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22() {
+    const PYTHON_ALONE: [&str; 6] = [
+        "`claude` on the PATH",
+        "`bwrap` on the PATH",
+        "`socat` on the PATH",
+        "the agents' Claude account is logged in",
+        "pulsar's own guard is there for each session",
+        "agent sessions start without connectors",
+    ];
+    const RUST_ALONE: &str = "Claude Code is ready";
+    const OF_THIS_VERSION: &str = "the repository's pulsar files are of this version";
+    let strict = program::that_does("doctor") != program::python();
+    for python_first in [true, false] {
+        let world = world!();
+        contract::earlier::state_of_0_3_22(&world);
+        let ours = || world.pulsar(&["doctor", "."]);
+        let theirs = || python(&world, &["doctor", "."]);
+        let (ours, theirs) = if python_first {
+            let theirs = theirs();
+            (ours(), theirs)
+        } else {
+            (ours(), theirs())
+        };
+        assert_eq!((ours.code, theirs.code), (Some(1), Some(1)), "{ours:?} {theirs:?}");
+        let (mut our, mut their) = (facts(&ours), facts(&theirs));
+        for (item, word, more) in [
+            ("runner installed", "FAIL", "pulsar install"),
+            ("labels", "FAIL", "missing: blocked, changes-requested, ci"),
+            ("the milestone Issueless", "FAIL", "missing"),
+            ("timers in step with the default branch", "FAIL", "does not exist on the remote"), // a pause makes no branch
+            ("constellation squad", "note", "on, *-*-* 02:00:00 Europe/Rome"),
+            ("two computers never take one task", "pass", "GitHub keeps a lock"),
+            ("the control page", "note", "pulsar page"),
+        ] {
+            for found in [&our, &their] {
+                assert!(found.get(item).is_some_and(|(is, said)| is == word && said.contains(more)), "{item}: {found:#?}");
+            }
+        }
+        if strict {
+            // Python's four lines are one in Rust, which also asks for what a run needs.
+            let whole = PYTHON_ALONE[..4].iter().all(|item| their[*item].0 == "pass");
+            assert_eq!(our.remove(RUST_ALONE).map(|(word, _)| word == "pass"), Some(whole), "{ours:?}");
+            PYTHON_ALONE.iter().for_each(|item| assert!(their.remove(*item).is_some(), "Python says no more: {item}"));
+            assert_eq!([&mut our, &mut their].map(|all| all.remove(OF_THIS_VERSION).expect("a line").0), ["note", "pass"]);
+        }
+        let words = |all: &BTreeMap<String, (String, String)>| -> BTreeMap<String, String> {
+            all.iter().map(|(item, (word, _))| (item.clone(), word.clone())).collect()
+        };
+        assert_eq!(words(&our), words(&their), "Python first: {python_first}");
+    }
 }
 
 /// Each form of a push, once with each program, in one session. The runner under test answers both.

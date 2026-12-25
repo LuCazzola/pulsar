@@ -2,6 +2,7 @@
 //! keep one memory, `look.json`, and hold `page.lock` while they do.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs::File;
 use std::sync::LazyLock;
 
 use base::routines::{self, full_name, github_name};
@@ -53,11 +54,21 @@ impl fmt::Display for Outcome {
     }
 }
 
+/// This computer's one right to work on the page: who holds it is alone with the state repositories, the requests and the notes.
+pub struct PageLock(#[allow(dead_code, reason = "held until it is dropped")] File);
+
+impl PageLock {
+    /// None when another process has it and `wait` is off.
+    pub fn hold(computer: &Computer, wait: bool) -> Result<Option<PageLock>> {
+        Ok(files::lock(computer, "page.lock", wait)?.map(PageLock))
+    }
+}
+
 /// Write the state of a repository now.
 pub fn publish(computer: &Computer, repo: &str) -> Outcome {
     let write = || {
         let Some(setup) = Setup::read(computer)?.filter(|setup| setup.shows(repo)) else { return Ok(Outcome::Off) };
-        let Some(_alone) = files::lock(computer, "page.lock", false)? else { return Ok(Outcome::Busy) };
+        let Some(_alone) = PageLock::hold(computer, false)? else { return Ok(Outcome::Busy) };
         Look::of(computer, &setup)?.write(repo)?;
         Ok(Outcome::Written(setup.state_repo().into()))
     };
@@ -66,12 +77,12 @@ pub fn publish(computer: &Computer, repo: &str) -> Outcome {
 
 /// The same, once the page's loop has ended its look: for the setup of the page.
 pub(crate) fn publish_after_the_loop(computer: &Computer, setup: &Setup, repo: &str) -> Result<()> {
-    let _alone = files::lock(computer, "page.lock", true)?;
+    let _alone = PageLock::hold(computer, true)?;
     Look::of(computer, setup)?.write(repo)
 }
 
 /// The blobs that this computer wrote there.
-pub(crate) fn written_blobs(state: &StateBox) -> BTreeSet<String> {
+pub fn written_blobs(state: &StateBox) -> BTreeSet<String> {
     blobs_in(&files::note(&state.memory()))
 }
 
@@ -81,7 +92,7 @@ fn blobs_in(memory: &Table) -> BTreeSet<String> {
 
 /// Take this computer's own folder for the project at this address out of the state repository.
 pub(crate) fn release(computer: &Computer, setup: &Setup, url: &str) -> Result<()> {
-    let _alone = files::lock(computer, "page.lock", true)?;
+    let _alone = PageLock::hold(computer, true)?;
     let (mut look, place) = (Look::of(computer, setup)?, place_of(computer, url)?);
     for _ in 0..TRIES {
         let tree = look.here.fetch(&look.blobs())?;

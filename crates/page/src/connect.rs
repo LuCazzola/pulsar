@@ -19,7 +19,7 @@ use crate::statebox::{StateBox, Tree};
 pub const SHARED: &str = "https://lucazzola-pulsar.github.io/";
 /// The page looks for this name, in the account of its token.
 const STATE_REPO: &str = "pulsar-state";
-const TIMER: &str = "page";
+pub const TIMER: &str = "page";
 /// One look at most, with an interview in it: then the timer starts a new one.
 const LOOK_HOURS: u32 = 6;
 

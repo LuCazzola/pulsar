@@ -58,6 +58,11 @@ impl StateBox {
         self.folder.join("look.json")
     }
 
+    /// When the page's loop last wrote what was due, in seconds since 1970. None when it never did.
+    pub fn last_look(&self) -> Option<f64> {
+        files::note(&self.memory()).get("written").and_then(Value::as_f64)
+    }
+
     /// GitHub's number of the repository. A fault unless GitHub says, now, that it is private and has this name.
     pub fn private(&self) -> Result<u64> {
         let answer = ask(&format!("repos/{}", self.full))?;
