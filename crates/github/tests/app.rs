@@ -5,7 +5,7 @@ use std::path::Path;
 use base::systemd::Systemd;
 use base::{Computer, Result};
 use contract::GitHub;
-use contract::github::{CLIENT_ID, key};
+use contract::github::{APP, CLIENT_ID, key};
 use github::api::Api;
 use github::app::{App, Role, Token};
 use serde_json::{Value, json};
@@ -80,6 +80,38 @@ fn a_github_without_a_right_answer_gives_no_token_and_no_fault_shows_a_secret() 
         github.answer(&format!("POST {ASKS}"), status, answer.clone());
         refused(&format!("{status} {answer}"), &github.url(), secret, URL, reason);
     }
+}
+
+#[test]
+fn the_runner_has_a_token_that_writes_code_and_ends_with_its_use() {
+    let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
+    let app = App::of(&computer(folder.path(), CLIENT_ID, &key().0), "demo").expect("the app");
+    let made = app.runner_token(Api::at(&github.url()), URL).expect("a token");
+    let may =
+        json!({"contents": "write", "issues": "write", "pull_requests": "write", "statuses": "write", "checks": "read", "actions": "read"});
+    assert_eq!(github.open_tokens(), [may]);
+    assert!(!format!("{made:?}").contains(made.secret()));
+    drop(made);
+    assert!(github.open_tokens().is_empty());
+}
+
+#[test]
+fn the_login_of_the_app_is_the_one_that_github_names() {
+    let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
+    let here = computer(folder.path(), CLIENT_ID, &key().0);
+    let login = || App::of(&here, "demo").expect("the app").login(&here, "demo", &Api::at(&github.url()));
+    let real = format!("{APP}[bot]");
+    assert_eq!(login().as_ref(), Ok(&real));
+    let kept = |client: &str| {
+        base::files::write_whole(&here.state.join("app/demo.json"), &json!({"client": client, "login": "kept[bot]"}).to_string())
+            .expect("a file");
+    };
+    kept(CLIENT_ID);
+    assert_eq!(login(), Ok("kept[bot]".into()), "the answer that Python kept");
+    kept("another app");
+    assert_eq!(login(), Ok(real));
+    github.answer("GET /app", 200, json!({"slug": ""}));
+    assert!(login().is_err());
 }
 
 #[test]
