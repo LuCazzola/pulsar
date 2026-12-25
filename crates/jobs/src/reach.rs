@@ -16,7 +16,7 @@ use base::programs::end_of;
 use base::text::pattern;
 use base::{Computer, Fault, Result};
 use regex::Regex;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
 use crate::launcher::join;
 use crate::place::{Kind, Place};
@@ -171,6 +171,13 @@ impl<'a> Way<'a> {
         command
     }
 
+    /// Whether something of a question goes on when its program ended by itself. A job that `start` starts on this computer
+    /// is in the program's group until its own `setsid`, and a stand-in for `ssh` runs a far place here too. A shared
+    /// connection has its socket, and what carries it, such as a jump host, is in the group of the question that opened it.
+    fn stays(&self, act: &str) -> bool {
+        act == "start" || (self.place.kind() != Kind::Here && fs::symlink_metadata(self.socket()).is_ok())
+    }
+
     /// Ask the program of the place, and write its answer to `out`.
     pub fn ask(&self, question: Question, out: &mut dyn Write) -> Answer<()> {
         self.socket_folder()?;
@@ -184,7 +191,7 @@ impl<'a> Way<'a> {
         let mut run = Run { child, said: said.try_clone()?, end: Instant::now() + Duration::from_secs(question.seconds) };
         run.feed(program, question.data);
         let heard = run.hear(&mark, question.most, out);
-        let code = run.end(matches!(heard, Ok(Heard::Whole)));
+        let code = run.end(matches!(heard, Ok(Heard::Whole)), self.stays(question.act));
         if said.metadata()?.len() > SAID {
             return away("it says too much beside its answer", false, "");
         }
@@ -356,19 +363,62 @@ impl Run {
     }
 
     /// Its exit code. One that `answered` has its whole time to end, and each other one is stopped soon. None when it was
-    /// stopped here.
-    fn end(mut self, answered: bool) -> Option<i32> {
+    /// stopped here. What it left running is ended with it, unless that `stays`: else it could write to `said` for ever, a
+    /// file that no folder shows.
+    fn end(mut self, answered: bool, stays: bool) -> Option<i32> {
         let end = if answered { self.end } else { self.end.min(Instant::now() + LAST) };
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => return status.code().or_else(|| status.signal().map(|signal| -signal)),
+        let group = Pid::from_child(&self.child);
+        // Looked at and not waited for, so that its number is still its own, and so is its group's.
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let ended = loop {
+            match waitid(WaitId::Pid(group), look) {
+                Ok(Some(_)) => break true,
                 Ok(None) if Instant::now() < end && !self.floods() => std::thread::sleep(Duration::from_millis(5)),
-                _ => break,
+                _ => break false,
             }
+        };
+        if !(ended && stays) {
+            let _ = kill_process_group(group, Signal::KILL); // that nobody is left in it is no fault
         }
-        // It was not waited for, so its number is still its own.
-        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
-        let _ = self.child.wait();
-        None
+        let status = self.child.wait().ok().filter(|_| ended)?;
+        status.code().or_else(|| status.signal().map(|signal| -signal))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    /// `start` puts a job here into its own group with `setsid`, after its program may have ended.
+    #[test]
+    fn a_job_that_starts_here_is_not_ended_with_its_question() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new());
+        let place = crate::place::tests::place("here", "kind = \"here\"\n[box]\nkind = \"bwrap\"\n").expect("a place");
+        let way = Way::to(&computer, &place);
+        let (job, ran) = (at.join("job"), at.join("ran"));
+        fs::create_dir_all(job.join("work")).expect("the code");
+        let values = ["mark", "here", "start", &job.display().to_string(), "apart", &format!(": >'{}'", ran.display())];
+        // A slow `setsid`, so that the group is surely ended before the job left it. The `exec` closes what the shell keeps
+        // of the answer's pipe for a function, so that the answer ends as early as with the real `setsid`.
+        let slow = r#"setsid() { exec sh -c 'sleep 0.3; exec setsid "$@"' slow "$@"; }"#;
+        let program = format!("{slow}\nset -- {}\n{PROGRAM}", join(&values));
+        let mut command = way.command(program.len());
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).process_group(0);
+        let child = command.spawn().expect("a shell");
+        let said = tempfile::tempfile().expect("a file");
+        let mut run = Run { child, said, end: Instant::now() + Duration::from_secs(20) };
+        run.feed(program, None);
+        let mut answer = Vec::new();
+        assert_eq!(run.hear("mark", 100, &mut answer).expect("an answer"), Heard::Whole);
+        assert_eq!(run.end(true, way.stays("start")), Some(0));
+        let soon = Instant::now() + Duration::from_secs(10);
+        while !ran.exists() && Instant::now() < soon {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ran.exists(), "the job did not run");
     }
 }
