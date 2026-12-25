@@ -19,7 +19,7 @@ pub enum Run {
 /// They run their arguments or their input.
 pub const RUNNERS: [&str; 6] = ["eval", "ssh", "su", "xargs", "parallel", "watch"];
 /// They run neither.
-const PRINTS: [&str; 38] = [
+pub const PRINTS: [&str; 38] = [
     "echo", "printf", "cat", "tee", "grep", "egrep", "fgrep", "rg", "head", "tail", "sort", "uniq", "wc", "tr", "cut", "diff", "cmp", "ls",
     "stat", "jq", "less", "nl", "mkdir", "touch", "rm", "cp", "mv", "ln", "chmod", "cd", "pwd", "true", "false", "test", "[", "[[",
     "sleep", "date",

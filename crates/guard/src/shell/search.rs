@@ -2,7 +2,7 @@
 //! `gh` tells that it was started.
 //!
 //! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in alone, so no
-//! other program is found. None can define a function, because one that calls itself has no end.
+//! other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -29,7 +29,7 @@ const CALLS: [&str; 10] = [
 ];
 
 /// Signs that bash treats in a special way, and beginnings and ends of what holds other commands.
-const SIGNS: [&str; 116] = [
+const SIGNS: [&str; 117] = [
     " ",
     " ",
     " ",
@@ -113,6 +113,7 @@ const SIGNS: [&str; 116] = [
     "eval ",
     "let ",
     " =~ ",
+    "[[ a =~ ",
     " == ",
     "@(",
     "?(",
@@ -153,7 +154,7 @@ const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi"
 
 /// What runs a quoted text: a builtin, the index of an array, or a variable that the shell expands once more. The call stands
 /// between the two. No trap waits for the end of a program, because the call would set it off for ever.
-const HOLDERS: [(&str, &str); 30] = [
+const HOLDERS: [(&str, &str); 39] = [
     ("trap '", "' EXIT"),
     ("trap -- \"", "\" 0"),
     ("trap '", "' DEBUG; :"),
@@ -183,6 +184,16 @@ const HOLDERS: [(&str, &str); 30] = [
     ("x='$(", ")'; echo ${x@P}"),
     ("x='`", "`'; echo \"${x@P}\""),
     ("coproc ", ""),
+    // A command begins here with no sign in front. No text calls `f` but the one that has it, so none calls itself.
+    ("function f { ", "; }; f"),
+    ("function f while ", "; do break; done; f"),
+    ("coproc N { ", "; }; wait"),
+    ("set 1; for a do ", "; done"),
+    ("if [[ a ]] then ", "; fi"),
+    ("if { :; } then ", "; fi"),
+    ("[[ a =~ ^(a|b)$ ]] && ", ""),
+    ("[[ a =~ b|", " ]]"),
+    ("'[[' a =~ b|", " ]]"),
     ("", ""),
 ];
 /// The same call with a range of letters, which is one word when both its ends are the same.

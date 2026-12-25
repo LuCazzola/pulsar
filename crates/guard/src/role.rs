@@ -303,8 +303,9 @@ mod tests {
 
     #[test]
     fn what_cannot_be_followed_does_not_run() {
-        for command in ["bash <(echo 'YES')", "echo 'not closed; YES"] {
-            assert_eq!(check_command(&command.replace("YES", YES)), Err(crate::shell::Unsure::Form.into()), "{command}");
+        use crate::shell::Unsure::{Open, Output};
+        for (command, why) in [("bash <(echo 'YES')", Output), ("echo 'not closed; YES", Open)] {
+            assert_eq!(check_command(&command.replace("YES", YES)), Err(why.into()), "{command}");
         }
     }
 
