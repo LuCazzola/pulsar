@@ -68,7 +68,7 @@ fn text_in(root: &Path, name: &str) -> Result<Option<String>> {
 }
 
 /// A file that the repository shares with others, with pulsar's part in it.
-fn shared(text: &str) -> String {
+pub(crate) fn shared(text: &str) -> String {
     if section(text, HEADING).is_some() {
         text.into()
     } else if text.trim().is_empty() {

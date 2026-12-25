@@ -707,6 +707,23 @@ fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_acc
 }
 
 #[test]
+fn verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accepted_plan() {
+    let world = world!().before_setup();
+    world.merge(ACME, &[("Makefile", "test:\n\tfalse\n")]);
+    let first = world.at_terminal(&["setup"], "y\n"); // the plan is accepted, and nothing is merged
+    assert_eq!(first.code, Some(1), "{}", first.out);
+    let record = contract::json_file(&world.path("state/setup/demo.json"));
+    let number = record["accepted"].as_str().expect("the number of the accepted plan");
+    let before = world.sessions().len();
+    for wrong in ["0000000000", ""] {
+        let ran = world.pulsar(&["verify", ".", "--plan", wrong]);
+        assert!(ran.code != Some(0) && world.sessions().len() == before, "{wrong:?}: {ran:?}");
+    }
+    let ran = world.pulsar(&["verify", ".", "--plan", number]);
+    assert!(world.sessions().len() > before, "{ran:?}");
+}
+
+#[test]
 fn verify_login_starts_one_session_and_runs_no_setup_and_no_check() {
     let ran = tempfile::tempdir().expect("a folder");
     let touch = |name: &str| format!("touch {}", ran.path().join(name).display());

@@ -78,7 +78,7 @@ fn account(computer: &Computer, repo: &str, agent: &dyn CodingAgent) -> Result<F
 }
 
 /// Whether the person's `gh` login may push a workflow file. None when `gh` lists no scopes, as for a fine-grained token.
-fn pushes_workflows() -> Option<bool> {
+pub(crate) fn pushes_workflows() -> Option<bool> {
     let said = end_of(command("gh", &["auth", "status", "-h", "github.com"], None), Some(ASK));
     let text = format!("{}\n{}", said.text(), said.err);
     let scopes = text.lines().find_map(|line| line.split_once("Token scopes:"))?.1;

@@ -16,7 +16,7 @@ use crate::protection::{App, Body, Branch, Found};
 
 /// The branch of the setup's own pull request.
 pub const BRANCH: &str = "pulsar-init";
-const AZIMUTH: &str = ".skills/azimuth/azimuth.toml";
+pub(crate) const AZIMUTH: &str = ".skills/azimuth/azimuth.toml";
 
 pub struct Project<'a> {
     pub computer: &'a Computer,
@@ -147,7 +147,10 @@ impl<'a> Project<'a> {
         if theirs > mine {
             return fail(format!("the repository's pulsar files are version {theirs} and this program is {mine}: update the plugin"));
         }
-        if theirs < mine && (self.answered.is_none() || self.finished) {
+        // Older than what this program writes. The templates get the version of the program at its release, and not before.
+        let written = tables::parse(repository::templates::CONFIG.text).ok();
+        let written = written.and_then(|config| Version::of(tables::text(&config, "version"))).unwrap_or_else(Version::mine);
+        if theirs < written && (self.answered.is_none() || self.finished) {
             return fail(format!(
                 "pulsar {theirs} is installed here, and this is {mine}. `/pulsar:init` updates it; setup changes nothing"
             ));

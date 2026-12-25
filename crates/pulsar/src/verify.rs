@@ -6,7 +6,7 @@ use ::github::api::Api;
 use ::github::app::{App, Role};
 use ::github::asking::new_name;
 use ::github::login::{self, Login};
-use base::consent::Shown;
+use base::consent::{self, Shown};
 use base::programs::{git, must};
 use base::repository::Clone;
 use base::text::{last_line, plain_line};
@@ -30,7 +30,8 @@ const LEAST: u64 = 60;
 const LOGIN: u64 = 10;
 
 /// Whether every check passed, and the login of a session works. `login_only` runs no setup and no check.
-pub fn verify(computer: &Computer, path: &Path, login_only: bool) -> Result<bool> {
+/// `plan` is the number of the plan whose yes `pulsar setup` carries out now, "" without one.
+pub fn verify(computer: &Computer, path: &Path, login_only: bool, plan: &str) -> Result<bool> {
     let top = must(git(path, &["rev-parse", "--show-toplevel"]), "git rev-parse --show-toplevel")?;
     let checkout = Path::new(&top);
     let url = routines::address_in(checkout).ok_or_else(|| Fault::at(checkout, "is a repository without `origin`"))?;
@@ -44,7 +45,7 @@ pub fn verify(computer: &Computer, path: &Path, login_only: bool) -> Result<bool
     let work = WorkingCopy::of_checkout(checkout, &folder.path().join("work"))?;
 
     let question = if login_only { "Start a short session with them here?" } else { "Run its setup command and its checks here?" };
-    let text = accepted(computer, &repo, &work, question)?;
+    let text = accepted(computer, &repo, &work, plan, question)?;
     let settings = tables::parse(&text).map_err(|error| Fault::new(format!("the settings are not valid TOML: {error}")))?;
     let checks = if login_only {
         None
@@ -84,12 +85,13 @@ pub fn verify(computer: &Computer, path: &Path, login_only: bool) -> Result<bool
 }
 
 /// The text of `config.toml` in the copy, once this computer accepted what it says. The setup command and the checks of the
-/// checkout run here, so a person says yes to each difference.
-fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy, question: &str) -> Result<String> {
+/// checkout run here, so a person says yes to each difference. A yes to the plan of a setup was one for these files, as long
+/// as nothing was accepted here before.
+fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy, plan: &str, question: &str) -> Result<String> {
     let nothing = |fault: Fault| Fault::new(format!("nothing ran: {fault}"));
     let copy = Clone { repo: repo.into(), folder: work.folder().into(), default: String::new() };
     let shown = Shown::of_files(computer, &copy).map_err(nothing)?;
-    if !shown.lines.is_empty() {
+    if !shown.lines.is_empty() && !said_yes_to(computer, repo, plan) {
         computer.tell(format!(
             "the settings of this checkout are not the ones that you accepted on this computer:\n  {}",
             shown.lines.join("\n  ")
@@ -104,6 +106,14 @@ fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy, question: &str)
         }
     }
     shown.text(&copy).map_err(nothing)
+}
+
+/// Whether the setup record of this computer holds this plan, and no settings were accepted here yet. What cannot be read is
+/// no yes.
+fn said_yes_to(computer: &Computer, repo: &str, plan: &str) -> bool {
+    !plan.is_empty()
+        && consent::kept(computer, repo).is_ok_and(|kept| kept.is_none())
+        && ::setup::accept::is_the_accepted(computer, repo, plan).unwrap_or(false)
 }
 
 /// A checkout whose settings are accepted.

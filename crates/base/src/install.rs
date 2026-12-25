@@ -123,7 +123,8 @@ fn versions(computer: &Computer) -> PathBuf {
 }
 
 /// The version of the installed program, from the name of its folder.
-fn installed_version(computer: &Computer) -> Option<Version> {
+/// The version of the installed program, None without one.
+pub fn installed_version(computer: &Computer) -> Option<Version> {
     let program = computer.installed().canonicalize().ok()?;
     let folder = program.strip_prefix(versions(computer).canonicalize().ok()?).ok()?.iter().next()?;
     Version::of(folder.to_str()?.rsplit_once('-')?.0)
