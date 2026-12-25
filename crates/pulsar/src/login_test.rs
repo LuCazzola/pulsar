@@ -13,8 +13,6 @@ const SCRATCH: &str = ".pulsar-run";
 const SCRIPT: &str = ".pulsar-run/login.sh";
 const RESULTS: &str = "login.txt";
 const MOST: u64 = 100_000;
-/// The runner does not take a push from a session yet, so nobody can try one. The desk of the runner brings it.
-pub const NOT_TESTED: &str = "note  not tested: the runner pushes a work branch. The Rust runner takes no push from a session yet";
 
 struct Step {
     item: &'static str,
@@ -53,6 +51,7 @@ impl LoginTest {
             step("`gh` reads the repository", format!("gh api repos/{full} --silent")),
             step("`gh` reads the pull requests", format!("gh api 'repos/{full}/pulls?per_page=1' --silent")),
             step("`git` reads the repository", "git ls-remote origin HEAD".into()),
+            step("the runner pushes a work branch (a dry run)", format!("{} push --dry-run agents/pulsar/verify/login", text(program))),
             step("`pulsar` runs and tells who wrote what", format!("{} pulls", text(program))),
             step(
                 "a command opens no socket of this computer",

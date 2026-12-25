@@ -9,7 +9,9 @@ mod job;
 mod login_test;
 mod on_github;
 mod page;
+mod paint;
 mod place;
+mod setup;
 mod show;
 mod sign_in;
 mod team;
@@ -173,6 +175,9 @@ enum Command {
     Verify {
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Test only the GitHub login inside a session
+        #[arg(long)]
+        login: bool,
     },
     /// Check the install of a repository, item by item: `pass`, `FAIL` with the repair, or `note`
     Doctor {
@@ -248,6 +253,8 @@ enum Team {
 
 #[derive(Subcommand)]
 enum Setup {
+    /// Show the exact changes, and the number of the plan. Nothing starts
+    Plan(setup::Plan),
     /// Open a pull request that takes the files of an older pulsar out of the repository
     Clean {
         #[arg(long, default_value = ".")]
@@ -297,16 +304,21 @@ fn main() -> ExitCode {
         Command::RoleGuard { work } => return guards::answer(guards::Which::Role, &work),
         Command::LoginGuard { work } => return guards::answer(guards::Which::Login, &work),
         Command::SessionGuard { work } => return guards::answer(guards::Which::Session, &work),
-        Command::Hook { hook } => {
-            hook::run(&hook); // before all that can fail
-            return ExitCode::SUCCESS;
-        }
+        Command::Hook { hook } => return hook::run(&hook), // before all that can fail
         command => command,
     };
-    match Computer::here().and_then(|computer| run(&computer, command)) {
+    let looks = paint::start(at_terminal() && !gives_data(&command));
+    let done = Computer::here().and_then(|computer| {
+        if looks {
+            computer.dress(paint::text);
+        }
+        run(&computer, command)
+    });
+    match done {
         Ok(code) => code,
         Err(fault) => {
-            let _ = writeln!(std::io::stderr(), "pulsar: {fault}");
+            let fault = format!("pulsar: {fault}");
+            let _ = writeln!(std::io::stderr(), "{}", if std::io::stderr().is_terminal() { paint::text(&fault) } else { fault });
             ExitCode::FAILURE
         }
     }
@@ -315,6 +327,15 @@ fn main() -> ExitCode {
 /// Whether a person sits at this program, and not a coding agent.
 fn at_terminal() -> bool {
     std::io::stdin().is_terminal() && base::computer::variable("CLAUDECODE").is_none()
+}
+
+/// Whether the output is data and not words: each `--json`, and a comparison, whose lines are those of files.
+fn gives_data(command: &Command) -> bool {
+    match command {
+        Command::Set { json, .. } | Command::Available { json, .. } => *json,
+        Command::Compare(_) => true,
+        _ => false,
+    }
 }
 
 fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
@@ -329,6 +350,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
         Command::Show(asked) => page::show(computer, &asked)?,
+        Command::Setup { step: Setup::Plan(asked) } => setup::plan(computer, &asked.path, asked.answers.as_deref())?,
         Command::Page(asked) => page::page(computer, &asked)?,
         Command::Publish { repo } => {
             if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
@@ -336,8 +358,8 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             }
         }
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
-        Command::Verify { path } => {
-            if !verify::verify(computer, &path)? {
+        Command::Verify { path, login } => {
+            if !verify::verify(computer, &path, login)? {
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -395,7 +417,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             if json {
                 return Ok(answer(computer, &change));
             }
-            set::set(computer, &change)?;
+            set::set(computer, &change, &agents::Asked(computer))?;
         }
         Command::Accept { repo } => accept::accept(computer, &repo)?,
         Command::Account { folder, repo, harness } => {
@@ -437,7 +459,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
 /// `pulsar set --json`: one JSON object on standard output, also for a fault.
 fn answer(computer: &Computer, change: &Change) -> ExitCode {
     computer.talk_aside();
-    let (answer, code) = match set::set(computer, change) {
+    let (answer, code) = match set::set(computer, change, &agents::Asked(computer)) {
         Ok(mut answer) => {
             answer["ok"] = json!(true);
             (answer, ExitCode::SUCCESS)

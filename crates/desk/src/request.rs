@@ -1,8 +1,11 @@
 //! What a session can ask of the runner. A request is data from the session: a word too many, one that is there twice, or one
 //! of another type is refused before anything looks at GitHub.
+use std::fmt;
+
 use base::{Fault, Result, fail};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::{Deserializer, Error, MapAccess, Visitor};
+use serde_json::{Map, Value};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
@@ -55,9 +58,43 @@ pub enum Request {
     Log {
         run: u64,
     },
-    /// The two about a job on another computer. Nothing here does them yet.
-    Job(IgnoredAny),
-    Jobs(IgnoredAny),
+    /// A long command for a place that the person connected. `jobs` reads its words.
+    Job(Words),
+    /// A question about the places and the jobs, or the stop of a job. It asks nothing of GitHub.
+    Jobs {
+        act: String,
+        #[serde(default)]
+        id: String,
+    },
+}
+
+/// The words of a request that another crate reads. None is there twice.
+#[derive(Debug)]
+pub struct Words(pub Value);
+
+impl<'de> Deserialize<'de> for Words {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Words, D::Error> {
+        struct Once;
+        impl<'de> Visitor<'de> for Once {
+            type Value = Words;
+
+            fn expecting(&self, to: &mut fmt::Formatter) -> fmt::Result {
+                to.write_str("the words of a request")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut given: A) -> Result<Words, A::Error> {
+                let mut words = Map::new();
+                while let Some((key, value)) = given.next_entry::<String, Value>()? {
+                    if words.contains_key(&key) {
+                        return Err(A::Error::custom(format!("`{}` is there twice", key.escape_debug())));
+                    }
+                    words.insert(key, value);
+                }
+                Ok(Words(words.into()))
+            }
+        }
+        from.deserialize_map(Once)
+    }
 }
 
 impl Request {
@@ -105,6 +142,8 @@ mod tests {
             r#"{"number": 9, "sha": null, "approve": true, "body": "x", "do": "verdict"}"#,
             r#"{"do": "held"}"#,
             r#"{"do": "jobs", "act": "state", "id": "x"}"#,
+            r#"{"do": "jobs", "act": "places"}"#,
+            r#"{"do": "job", "sha": "x", "run": ["true"]}"#,
         ] {
             Request::read(good.as_bytes()).unwrap_or_else(|fault| panic!("{good}: {fault}"));
         }
@@ -121,6 +160,9 @@ mod tests {
             r#"{"do": "merge", "do": "held", "number": 9}"#,
             r#"{"do": "held", "do": "held"}"#,
             r#"{"do": "held", "number": 9}"#,
+            r#"{"do": "jobs", "act": "stop", "id": "x", "id": "y"}"#,
+            r#"{"do": "jobs", "act": "stop", "id": "x", "place": "y"}"#,
+            r#"{"do": "job", "sha": "x", "sha": "y"}"#,
             r#"{"do": "merge", "number": "9"}"#,
             r#"{"do": "merge", "number": true}"#,
             r#"{"do": "merge", "number": 9.0}"#,

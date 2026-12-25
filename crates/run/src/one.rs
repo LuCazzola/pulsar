@@ -5,30 +5,31 @@ use std::time::Duration;
 
 use base::repository::{COLLECT, Clone};
 use base::routines::{self, agent_in};
-use base::runs::{self, Alone, How, Told};
+use base::runs::{self, Alone, Around, How, Told};
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, files, pause, places, tables};
-use github::Gh;
+use desk::{Desk, Hands, Locks, NotTaken, Project};
 use github::api::Api;
 use github::app::Role;
-use github::asking::{ANSWERS, new_name};
-use github::data::Milestone;
 use github::login::{self, Login};
-use github::milestones::{Preference, ranking};
+use github::milestones::Preference;
 use guard::role::PROTECTED;
 use jiff::{SignedDuration, Zoned};
 use page::store::Store;
 use serde_json::Value;
-use session::agent::{Answer, Conversation, End, Fit};
+use session::agent::{Answer, End, Fit};
 use session::briefing::{Briefing, project_words};
 use session::checks::command_minutes;
 use session::copy::REPORT;
+use session::cut::{self, Cut};
 use session::reach::{self, Reach};
 use session::setup::Setup;
 use session::{Environment, Session, WorkingCopy};
 
+use crate::again::{Work, cut_one, is_cut, noted};
 use crate::beside::{RENEWAL, while_it_works};
-use crate::disk::{Limits, has_room};
+use crate::disk::{Limits, Measuring, has_room};
+use crate::goals::Goals;
 use crate::prompt::Prompt;
 use crate::spend::Ledger;
 use crate::{preflight, waiting};
@@ -38,6 +39,8 @@ const USUAL: u64 = 120;
 const GRACE: u64 = 5;
 /// The least that one shell command gets, in minutes.
 const COMMAND: u64 = 10;
+/// Between two looks at the size of a run.
+const MEASURE: Duration = Duration::from_secs(120);
 /// How many runs of an agent keep their working copy.
 const KEPT: usize = 3;
 /// The most of a report that its record has, in signs, and the most bytes that are read of it.
@@ -52,14 +55,14 @@ pub struct Start<'a> {
     pub preference: &'a Preference,
     /// The end of the run. A session works no longer, whatever its agent may.
     pub deadline: Option<&'a Zoned>,
-    /// The person asked for this one session, so their own pause does not hold it. One of pulsar itself does.
-    pub in_a_pause: bool,
+    /// The pull request whose review the person asked for. Their own pause does not hold this session. One of pulsar itself does.
+    pub asked_for: Option<u64>,
 }
 
 impl Start<'_> {
     pub(crate) fn is_paused(&self, computer: &Computer) -> bool {
         let repo = self.routine.repo();
-        pause::on(computer, repo) && !(self.in_a_pause && pause::why(computer, repo).is_ok_and(|why| why.is_empty()))
+        pause::on(computer, repo) && !(self.asked_for.is_some() && pause::why(computer, repo).is_ok_and(|why| why.is_empty()))
     }
 }
 
@@ -80,8 +83,8 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
         by: by.clone(),
         summary: String::new(),
         told: None,
+        around: Around::default(),
         limit: false,
-        tasks: Vec::new(),
     };
     if start.is_paused(computer) {
         return Ok(held(How::Paused));
@@ -94,31 +97,26 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
         let _ = fs::remove_dir_all(old.join(reach::LOGIN));
     }
     let attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder };
-    let end = attempt.run().unwrap_or_else(|fault| Closing::of(How::PreflightFailed, fault.to_string()));
+    let mut around = Around::default();
+    let end = attempt.run(&mut around).unwrap_or_else(|fault| Closing::of(How::PreflightFailed, fault.to_string()));
     let _ = fs::remove_dir_all(folder.join(reach::CACHE));
-    keep_what_it_showed(computer, start, &folder);
-    let record = Alone {
-        ended: runs::time(&Zoned::now()),
-        summary: start_of(&end.summary),
-        told: end.told,
-        limit: end.limit,
-        tasks: tasks_of(&folder),
-        ..held(end.how)
-    };
+    let (ended, summary) = (runs::time(&Zoned::now()), start_of(&end.summary));
+    let record = Alone { ended, summary, told: end.told, around, limit: end.limit, ..held(end.how) };
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
     Ok(record)
 }
 
-/// Take what the session showed for the control page, before its working copy goes. A fault there is no fault of the session.
-fn keep_what_it_showed(computer: &Computer, start: &Start, folder: &Path) {
-    let (repo, work) = (start.routine.repo(), folder.join("work"));
-    if !work.is_dir() || !page::setup::Setup::read(computer).is_ok_and(|page| page.is_some_and(|page| page.shows(repo))) {
+/// Take what the session showed for the control page, before a large folder of its working copy goes. A fault there is no fault of
+/// the session.
+fn keep_what_it_showed(computer: &Computer, start: &Start, work: &WorkingCopy) {
+    let repo = start.routine.repo();
+    if !page::setup::Setup::read(computer).is_ok_and(|page| page.is_some_and(|page| page.shows(repo))) {
         return;
     }
     // The id of a constellation is the repository and its name.
     let by = start.of.as_ref().and_then(|(id, _)| id.strip_prefix(repo)?.strip_prefix('-')).unwrap_or("");
-    match Store::of(computer, repo).collect(&work, by) {
+    match Store::of(computer, repo).collect(work.folder(), by) {
         Ok(taken) => {
             if taken.count > 0 {
                 computer.tell(format!("{}: {} for the control page", start.routine.id(), taken.count));
@@ -129,17 +127,21 @@ fn keep_what_it_showed(computer: &Computer, start: &Start, folder: &Path) {
     }
 }
 
-/// The issues that the session worked on, as its guard noted them.
-fn tasks_of(folder: &Path) -> Vec<u64> {
-    let noted: Vec<String> = tables::get(&files::note(&folder.join("guard.json")), "tasks");
+/// The issues that the session worked on, as its guard noted them beside the working copy.
+fn tasks_of(around: &Path) -> Vec<u64> {
+    let noted: Vec<String> = tables::get(&files::note(&around.join("guard.json")), "tasks");
     noted.iter().filter_map(|number| number.parse().ok()).collect()
 }
 
-/// The working copy of an older run goes, and its record stays.
+/// The working copy of an older run goes, and its record stays. So does the copy in which a cut session goes on.
 fn keep_the_last(computer: &Computer, id: &str) {
     let all = runs::of(computer, id);
-    for old in &all[..all.len().saturating_sub(KEPT)] {
-        let _ = fs::remove_dir_all(old.join("work"));
+    let real = |folder: &Path| folder.canonicalize().ok();
+    let waits = Cut::kept(computer, id).ok().flatten().and_then(|cut| real(cut.folder()));
+    for work in all[..all.len().saturating_sub(KEPT)].iter().map(|old| old.join("work")) {
+        if waits.is_none() || real(&work) != waits {
+            let _ = fs::remove_dir_all(work);
+        }
     }
 }
 
@@ -189,13 +191,14 @@ struct Attempt<'a> {
     /// That of the start, with its target.
     routine: Routine,
     tag: &'a str,
-    /// Of this run. The working copy is in it, and beside that all that belongs to the session and that it cannot write.
+    /// Of this run, with its record. A new working copy is in it, and beside that all that belongs to the session and that it
+    /// cannot write. A session that goes on stays in the folder of the run that was cut.
     folder: &'a Path,
 }
 
 impl Attempt<'_> {
-    /// A fault says why no session started.
-    fn run(&self) -> Result<Closing> {
+    /// A fault says why no session started. A cut session that could go on then waits for the next run.
+    fn run(&self, notes: &mut Around) -> Result<Closing> {
         let (computer, routine) = (self.computer, &self.routine);
         let (repo, url) = (routine.repo(), routine.text("url"));
         let agent = preflight::fit(routine)?;
@@ -204,25 +207,44 @@ impl Attempt<'_> {
         preflight::is_new_enough(&clone.config()?.unwrap_or_default())?;
         consent::check(computer, &clone)?;
         let (commit, settings) = consent::accepted_state(computer, &clone)?;
-        has_room(computer, Limits::of(&settings)?)?;
+        let limits = Limits::of(&settings)?;
+        has_room(computer, limits)?;
         let protected = reach::protected(&settings, &PROTECTED)?;
         let (app, bot) = preflight::app(computer, repo, url)?; // before the setup, which can take long
 
-        let work = WorkingCopy::fresh(&clone, url, &commit, &self.folder.join("work"))?;
-        let briefing = Briefing::write(computer, &clone, routine, &commit, self.folder)?;
+        // A cut session brings its locks along, and the desk goes on with them.
+        let mut locks = Locks::of(computer, repo, routine.id())?;
+        let (goes_on, why_not) = cut_one(computer, routine, &clone, &protected, &mut locks)?;
+        (notes.resumed, notes.not_resumed) = (goes_on.is_some(), why_not);
+        let place = match goes_on {
+            Some(goes_on) => Work::Again(goes_on),
+            None => Work::new(WorkingCopy::fresh(&clone, url, &commit, &self.folder.join("work"))?)?,
+        };
+        let (work, around) = (place.copy(), place.around()?);
+        let briefing = Briefing::write(computer, &clone, routine, &commit, around)?;
         let mut env = Environment::here().for_session(routine).without(login::is_the_persons);
         let role = Role::named(env.role())?;
-        let setup = Setup { repo, settings: &settings, protected: &protected, log: &self.folder.join("setup.log") };
-        if let Err(fault) = setup.run(computer, &work, &env) {
-            return Ok(Closing::of(How::SetupFailed, fault.to_string()));
+        if place.goes_on() {
+            work.without_report()?;
+        } else {
+            let setup = Setup { repo, settings: &settings, protected: &protected, log: &self.folder.join("setup.log") };
+            if let Err(fault) = setup.run(computer, work, &env) {
+                return Ok(Closing::of(How::SetupFailed, fault.to_string()));
+            }
         }
 
         if role == Role::Plan {
             waiting::make_labels(computer, repo, &clone)?;
         }
         let program = computer.program()?;
-        let answers = self.folder.join(ANSWERS);
-        fs::create_dir(&answers).map_err(|error| Fault::at(&answers, error))?;
+        let me = base::github::me(&clone.folder);
+        let hands = Box::new(|| Hands::open(computer, repo, url));
+        let project = Project { computer, routine, settings: &settings, protected: &protected, bot, me, hands };
+        let bot = &project.bot;
+        let mut desk = Desk::open(&project, work.folder(), locks)?;
+        if let Some(pull) = self.start.asked_for {
+            desk = desk.asked_for(pull);
+        }
         let policy = Reach {
             agent: agent.as_ref(),
             settings: &settings,
@@ -230,21 +252,26 @@ impl Attempt<'_> {
             program: &program,
             routine,
             tag: self.tag,
-            me: base::github::ask(&clone.folder, "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0),
+            me,
             questions: &[],
         }
-        .grant(computer, &work)?;
+        .grant(computer, work)?;
         login::act_as_the_app(work.folder(), url)?;
-        self.name_the_session(&mut env, &program, &bot.email)?;
+        if !place.goes_on() {
+            cut::note_start(work, &protected)?; // what this one may not change, when it is cut
+        }
+        self.name_the_session(&mut env, around, &program, &bot.email)?;
 
         let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
         let minutes = given.min(60 * 24 * 7);
+        let goals = Goals::before(computer, &clone, role == Role::Plan);
         let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
         let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
         let time = left.map_or(own, |left| left.min(own));
         let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         let command_minutes = command_minutes(&settings, COMMAND);
         let prompt = Prompt {
+            goes_on: place.goes_on(),
             routine,
             briefing: &briefing,
             extra: &self.start.preference.words,
@@ -255,18 +282,19 @@ impl Attempt<'_> {
             settings: &settings,
             command_minutes,
             ends: &ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?,
-            ranking: &self.ranking(&clone),
+            ranking: &if self.start.preference.instead { String::new() } else { goals.ranking() },
         };
         let fit = Fit::of(agent.as_ref())?;
+        let _measuring = Measuring::of(around, limits, MEASURE)?;
         // The token comes last, so a start that is refused above has none.
-        let mut login = Login::write(app.token(Api::here(), url, role)?, &bot.login, &self.folder.join(reach::LOGIN))?;
+        let mut login = Login::write(app.token(Api::here(), url, role)?, &bot.login, &around.join(reach::LOGIN))?;
         let session = Session {
             prompt: prompt.text(computer),
-            work: &work,
+            work,
             env,
             account: agent.account(computer, repo)?,
-            login: self.folder.join(reach::LOGIN),
-            conversation: Conversation::New(new_name()?),
+            login: around.join(reach::LOGIN),
+            conversation: place.conversation(),
             name: format!("pulsar/{}", routine.id()),
             model: routine.text("model").into(),
             effort: routine.text("effort").into(),
@@ -281,17 +309,25 @@ impl Attempt<'_> {
         let ledger = Ledger::of(computer, repo);
         let by = self.start.of.as_ref().map_or("", |(by, _)| by);
         let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
-        let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &work, || fit.run(computer, &session));
+        // The last thing that can hold the session back: from here on, the locks are given back below.
+        if role == Role::Plan
+            && let Err(why) = desk.plan()
+        {
+            let how = if matches!(why, NotTaken::Taken(_)) { How::Busy } else { How::PreflightFailed };
+            self.is_over(desk, place.goes_on()); // the note of a cut session stays, and so do its locks
+            ledger.end(spending, Some(0.0))?;
+            return Ok(Closing::of(how, why.to_string()));
+        }
+        let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
         let usd = match &end {
             Ok(End::NotStarted { .. }) => Some(0.0),
             Ok(End::Ended(answer)) => answer.cost_usd,
             Ok(End::TimedOut) | Err(_) => None,
         };
-        if let Err(fault) = ledger.end(spending, usd) {
-            computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
-        }
-        Ok(match end {
+        // A conversation that did not start again is lost, unless the usage limit held it: that one comes back with time.
+        let lost = place.goes_on() && matches!(end, Ok(End::NotStarted { spent: false, .. }));
+        let closing = match end {
             // Nobody knows how far it came, so it is no start that was refused.
             Err(fault) => Closing::of(How::Error, fault.to_string()),
             Ok(End::NotStarted { why, spent, .. }) => Closing { limit: spent, ..Closing::of(How::Error, why) },
@@ -300,14 +336,34 @@ impl Attempt<'_> {
                 format!("stopped {GRACE} min after the time of its run was over, which came before its own limit"),
             ),
             Ok(End::TimedOut) => Closing::of(How::Timeout, late(routine, minutes, prompt.settings)),
-            Ok(End::Ended(answer)) => self.closed(&work, answer),
-        })
+            Ok(End::Ended(answer)) => self.closed(work, answer),
+        };
+        // One answer for the note and for the locks: the next session needs both, or neither.
+        let cut = is_cut(closing.how, lost).then(|| noted(desk.locks.mine()));
+        self.is_over(desk, cut.is_some());
+        if let Err(fault) = ledger.end(spending, usd) {
+            computer.warn(format!("the cost of the session is not noted, so it counts as one that told none: {fault}"));
+        }
+        notes.watch = goals.changed(computer, &clone, routine, self.folder);
+        notes.tasks = tasks_of(around);
+        keep_what_it_showed(computer, self.start, work);
+        match place.end(computer, routine, cut) {
+            Ok(dropped) => notes.dropped = dropped,
+            Err(fault) => computer.warn(format!("what the session left is not put in order: {fault}")),
+        }
+        Ok(closing)
+    }
+
+    fn is_over(&self, desk: Desk, was_cut: bool) {
+        if let Err(fault) = desk.end(was_cut) {
+            self.computer.warn(format!("{}: what the session held is not all given back: {fault}", self.routine.id()));
+        }
     }
 
     /// Its caches, and the names on its commits: on GitHub a commit leads back to the run and to its records here.
-    fn name_the_session(&self, env: &mut Environment, program: &Path, email: &str) -> Result<()> {
-        places::caches_in(&self.folder.join(reach::CACHE)).into_iter().for_each(|(name, value)| env.set(name, value));
-        env.set("PULSAR_SESSION", self.folder.join(reach::NOTE));
+    fn name_the_session(&self, env: &mut Environment, around: &Path, program: &Path, email: &str) -> Result<()> {
+        places::caches_in(&around.join(reach::CACHE)).into_iter().for_each(|(name, value)| env.set(name, value));
+        env.set("PULSAR_SESSION", around.join(reach::NOTE));
         let name = format!("pulsar-{} ({})", self.routine.agent().unwrap_or(self.routine.id()), self.tag);
         for who in ["AUTHOR", "COMMITTER"] {
             env.set(&format!("GIT_{who}_NAME"), &name);
@@ -319,14 +375,6 @@ impl Attempt<'_> {
         Ok(())
     }
 
-    /// GitHub's silence costs the session the owner's order, and nothing else.
-    fn ranking(&self, clone: &Clone) -> String {
-        if self.start.preference.instead {
-            return String::new();
-        }
-        Gh::at(&clone.folder).all::<Milestone>("/milestones?state=open").map(|all| ranking(&all)).unwrap_or_default()
-    }
-
     /// The report is the file that the session wrote: a hook that speaks last would replace the last message.
     fn closed(&self, work: &WorkingCopy, answer: Answer) -> Closing {
         let written = work.read(REPORT, LONGEST).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
@@ -336,7 +384,7 @@ impl Attempt<'_> {
         }
         let blocked = report.to_lowercase().starts_with("blocked:");
         let (how, summary) = match answer.cut {
-            Some(why) => (How::Cut, format!("cut: {why}")),
+            Some(why) => (How::Cut, format!("cut: {why}; the next run goes on with it")),
             None if answer.failed => (How::Error, report),
             None if blocked => (How::Blocked, report),
             None => (How::Success, report),
@@ -385,6 +433,23 @@ mod tests {
         let left = runs::of(&here, "demo-max");
         assert_eq!(left.iter().map(|run| run.join("work").exists()).collect::<Vec<_>>(), [false, false, true, true, true]);
         assert!(left.iter().all(|run| run.join("meta.json").exists()));
+    }
+
+    /// Each start that is refused has a record too, so the copy of a cut session gets older than the last three.
+    #[test]
+    fn the_copy_of_a_cut_session_stays_until_it_goes_on() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let here = computer(folder.path());
+        let run = |day: u32| runs::folder(&here, "demo-max").join(format!("2026122{day}-070000/work"));
+        (1..=5).for_each(|day| fs::create_dir_all(run(day)).expect("a folder"));
+        let cut = Cut::first(&WorkingCopy::at(&run(1)).expect("a copy"), "11111111-1111-4111-8111-111111111111", base::Table::new(), "");
+        cut.keep(&here, "demo-max").expect("a note");
+        keep_the_last(&here, "demo-max");
+        let left = || (1..=5).map(|day| run(day).exists()).collect::<Vec<_>>();
+        assert_eq!(left(), [true, false, true, true, true]);
+        files::remove(&Cut::file(&here, "demo-max")).expect("it went on");
+        keep_the_last(&here, "demo-max");
+        assert_eq!(left(), [false, false, true, true, true]);
     }
 
     #[test]

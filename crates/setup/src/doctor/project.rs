@@ -34,7 +34,7 @@ pub fn look(install: &Install, clone: &Clone, report: &mut Report) -> Table {
     report.done("pulsar's own files are no links", links);
     if plain {
         let clean = "the repository has no files of an older pulsar";
-        match cleanup::is_left(clone) {
+        match clone.listed(&clone.main()).map(|listed| cleanup::left_in(listed.iter().map(|(_, path)| path.as_str()))) {
             Ok(false) => report.good(clean, ""),
             Ok(true) => report.note(
                 clean,
