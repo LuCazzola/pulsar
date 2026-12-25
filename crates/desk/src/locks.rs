@@ -12,7 +12,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use base::text::{cut, pattern, plain_line, slug};
+use base::text::{pattern, plain_line, slug};
 use base::{Computer, Fault, Result, files, tables, trouble};
 use jiff::Timestamp;
 use regex::Regex;
@@ -26,7 +26,7 @@ const PLACE: &str = "refs/pulsar/locks/";
 /// The holder gives a new sign after this many seconds.
 const SIGN: f64 = 5.0 * 60.0;
 /// A lock with the same sign for this many seconds is over.
-pub const LEASE: f64 = 30.0 * 60.0;
+const LEASE: f64 = 30.0 * 60.0;
 /// One that nobody came back for in this many seconds is taken away.
 const LEFT: f64 = 3.0 * 86400.0;
 
@@ -344,6 +344,5 @@ fn is_plain(name: &str) -> bool {
 
 /// The name of a reference that anybody can have made.
 fn shown(name: &str) -> String {
-    let plain = plain_line(name).replace('`', "?");
-    if plain.chars().count() > 60 { format!("{}...", plain.chars().take(60).collect::<String>()) } else { cut(&plain, 60) }
+    plain_line(name).replace('`', "?").chars().take(60).collect()
 }
