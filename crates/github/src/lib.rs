@@ -22,6 +22,7 @@ pub mod pushing;
 pub mod reading;
 pub mod records;
 pub mod reviews;
+pub mod rights;
 pub mod session;
 pub mod trust;
 pub mod unblock;

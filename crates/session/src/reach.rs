@@ -19,7 +19,7 @@ pub const NOTE: &str = "session.json";
 const READS: &str = "reads.json";
 /// Also there: the login of the session on GitHub, the answers of the runner, the texts, and the package caches.
 pub const LOGIN: &str = "gh";
-const ANSWERS: &str = "answers";
+pub const ANSWERS: &str = "answers";
 const TEXTS: &str = "texts";
 pub const CACHE: &str = "cache";
 /// The room on the disk, in GB, without a setting.
@@ -174,7 +174,7 @@ impl Reach<'_> {
 
 /// The label of the tasks that an agent takes, "" for those with none. A run names its line, and an agent that starts alone has
 /// that of its own.
-fn mark_of(routine: &Routine, lines: &[Line]) -> String {
+pub fn mark_of(routine: &Routine, lines: &[Line]) -> String {
     if let Some(mark) = routine.0.get("mark").and_then(Value::as_str) {
         return mark.into();
     }

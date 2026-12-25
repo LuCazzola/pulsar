@@ -90,7 +90,19 @@ What its commands leave out, until the crate that they need is there:
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
 - `stop` does not write the state of the control page anew. The page shows the plan when Python's loop writes its state the next time.
 
-`crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. No command starts them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
+What the Rust `run` does not do yet:
+
+- It holds no `[budget]` and runs no lines (`[branches]`). A repository with one of them starts nothing, and hears why (#38).
+- It does not look at the room on the disk or at the size of a run, and it does not take the wish of `pulsar stop` (#38).
+- A session that was cut does not go on. The next one starts new (#113 and #38).
+- A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37).
+- It does not write the state of the control page anew, and it does not take the files of `show` (#47). Its planner does not hear on which issue a person asked something.
+- It does not tell the person of a milestone that changed during a session, and it moves no issue to `Issueless` (#123).
+- `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
+
+Some cases need a run that pushes, takes locks or writes the page's state: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `place`, `notebook`, `challenge`, `runs --log` and `show`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk or the page moves them to `cases/`.
+
+`crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. The run does not ask them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
 `crates/session` also has what a cut session needs: the note of its start, the resume file, and the check of its working copy. No command starts them yet, so the two outside cases of a cut session in `stops` still show Python there. `crates/session/tests/cut.rs` compares both programs on one copy and on one resume file.
 
@@ -118,7 +130,7 @@ What they do in another way than Python, on purpose:
 
 Of the control page the Rust program has the command `show`. `crates/page` also has these parts, with no command yet:
 
-- The runner's side of `show`, which takes the files after a session. Python's `run` does it until the Rust run is there. `crates/page/tests/python.rs` compares what both keep of one session.
+- The runner's side of `show`, which takes the files after a session. Python's `run` does it until the Rust one takes them. `crates/page/tests/python.rs` compares what both keep of one session.
 - The check of a phone's token, the seal and the QR code. The command `page` stays Python's, with its questions at the terminal. The tests of the crate try the check on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
 
 Known difference: the runner's side in Rust reads no more notes of a session after 100 wrong ones. It also tells when its index was damaged, where Python starts a new one in silence.
