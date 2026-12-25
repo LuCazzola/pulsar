@@ -110,10 +110,11 @@ pub struct Pull {
     pub html_url: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Status {
     pub state: String,
     pub context: String,
+    pub description: Option<String>,
     pub creator: Option<Account>,
 }
 

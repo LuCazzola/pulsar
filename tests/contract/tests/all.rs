@@ -27,6 +27,8 @@ mod guards;
 mod jobs;
 #[path = "../attacks/locks.rs"]
 mod locks;
+#[path = "../found/record.rs"]
+mod record;
 #[path = "../attacks/requests.rs"]
 mod requests;
 #[path = "../found/role_guard.rs"]

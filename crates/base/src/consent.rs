@@ -18,8 +18,6 @@ const SECTIONS: [&str; 10] = ["environment", "checks", "sandbox", "trust", "iden
 const ZONE: &str = "schedule.timezone";
 /// Pulsar's own folder in a repository.
 const OWN: &str = ".skills/pulsar/";
-/// Of GitHub's record, 100 entries each.
-const MOST_PAGES: usize = 10;
 /// The keys of the two notes for the page, and for how many days it shows what this computer took.
 const KEY: &str = "settings";
 const TOLD: (&str, i64) = ("settings-taken", 3);
@@ -255,15 +253,8 @@ fn not_mine(clone: &Clone, old: &str, head: &str) -> Result<Option<String>> {
     let me = github::ask(&clone.folder, "user").map_err(silent)?["id"].as_u64().filter(|id| *id != 0);
     let Some(me) = me else { return fail("GitHub did not say whose login this computer has") };
     let mut at = head.to_string();
-    for page in 1..=MOST_PAGES {
-        let path = format!("repos/{{owner}}/{{repo}}/activity?ref=refs/heads/{branch}&per_page=100&page={page}");
-        let answer = github::ask(&clone.folder, &path).map_err(silent)?;
-        let entries = match &answer {
-            Value::Array(entries) => &entries[..],
-            Value::Null => &[],
-            _ => return fail("GitHub did not say who changed them: its answer is no list"),
-        };
-        for entry in entries {
+    for page in github::record(&clone.folder, "{owner}/{repo}", branch, "") {
+        for entry in &page.map_err(silent)? {
             let (Some(before), Some(after)) = (entry["before"].as_str(), entry["after"].as_str()) else {
                 return fail("GitHub did not say who changed them: an entry of its record names no commit");
             };
@@ -281,9 +272,6 @@ fn not_mine(clone: &Clone, old: &str, head: &str) -> Result<Option<String>> {
             if at == old {
                 return Ok(None);
             }
-        }
-        if entries.len() < 100 {
-            break;
         }
     }
     if at == head {

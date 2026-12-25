@@ -11,6 +11,7 @@ pub mod app;
 pub mod ask;
 pub mod asking;
 pub mod blocks;
+pub mod collection;
 pub mod data;
 pub mod gh;
 pub mod labels;

@@ -4,6 +4,7 @@
 //! The runner looks before each start and after each pass.
 use std::path::Path;
 
+use base::github::Pages;
 use base::repository::Clone as Cached;
 use base::text::{cut, plain_line};
 use base::{Computer, Fault, Result, Table, consent, files, pause, routines, tables, trouble};
@@ -15,8 +16,6 @@ use serde_json::{Value, json};
 
 /// Looks in a row without an answer, after which nothing starts.
 const BLIND_MOST: i64 = 3;
-/// Of GitHub's record, 100 entries each.
-const PAGES_MOST: usize = 10;
 
 /// What a look found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,11 +80,8 @@ pub fn look(computer: &Computer, repo: &str, url: &str) -> Result<Look> {
         let config = consent::accepted_config(computer, &clone).unwrap_or_default();
         let bots = tables::table(&config, "trust").get("bots").and_then(Value::as_array);
         let changers = Changers::new(&app, bots.into_iter().flatten().filter_map(Value::as_str));
-        let of = format!("repos/{owner}/{name}/activity?ref=refs/heads/{}&per_page=100", in_address(&clone.default));
-        let (entries, whole) = since(last, |next| {
-            let path = next.map_or_else(|| of.clone(), |next| format!("{of}&{next}"));
-            base::github::page(&clone.folder, &path)
-        })?;
+        let pages = base::github::record(&clone.folder, &format!("{owner}/{name}"), &clone.default, "");
+        let (entries, whole) = since(last, pages)?;
         Ok(Record { branch: clone.default, changers, entries, whole })
     })
 }
@@ -151,21 +147,18 @@ fn keep(file: &Path, note: Note) -> Result<()> {
     files::write_whole(file, &base::text::json(&said))
 }
 
-/// What GitHub recorded after the entry `last`, and whether that is all of it. Without a last one, its newest page. `ask` gives
-/// one page and the cursor of the next, and gets the cursor of the page before.
-fn since(last: Option<i64>, ask: impl Fn(Option<&str>) -> Result<(Value, Option<String>)>) -> Result<(Vec<Entry>, bool)> {
-    let (mut found, mut next): (Vec<Entry>, _) = (Vec::new(), None);
-    for _ in 0..PAGES_MOST {
-        let (page, more) = ask(next.as_deref())?;
-        let entries: Vec<Entry> = github::data::read(page, "the record of the default branch")?;
-        let end = more.is_none() || last.is_none_or(|last| entries.iter().any(|entry| entry.id <= last));
+/// What GitHub recorded after the entry `last`, and whether that is all of it. Without a last one, its newest page.
+fn since(last: Option<i64>, mut pages: Pages) -> Result<(Vec<Entry>, bool)> {
+    let mut found: Vec<Entry> = Vec::new();
+    for page in pages.by_ref() {
+        let entries: Vec<Entry> = github::data::read(page?.into(), "the record of the default branch")?;
+        let end = last.is_none_or(|last| entries.iter().any(|entry| entry.id <= last));
         found.extend(entries);
         if end {
             return Ok((found, true));
         }
-        next = more;
     }
-    Ok((found, false))
+    Ok((found, pages.is_whole()))
 }
 
 /// What is wrong in the record after the entry `last`. The first look only learns where the branch stands.
@@ -190,12 +183,6 @@ fn fault_in(record: &Record, last: Option<i64>) -> Option<String> {
         word(&entry.after, 10),
         word(&entry.timestamp, 40)
     ))
-}
-
-/// A branch in the address of a question. With a sign such as `&` as it is, GitHub would answer about another branch.
-fn in_address(branch: &str) -> String {
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte);
-    branch.bytes().map(|byte| if plain(byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
 #[cfg(test)]
@@ -228,7 +215,7 @@ mod tests {
 
         fn look_with(&self, bots: &[&str], entries: Value) -> Result<Look> {
             judge(&self.computer, "demo", |last| {
-                let (entries, whole) = since(last, |_| Ok((entries.clone(), None)))?;
+                let (entries, whole) = since(last, Pages::of(|_| Ok((entries.clone(), None))))?;
                 Ok(Record { branch: "main".into(), changers: Changers::new("pulsar-x[bot]", bots.iter().copied()), entries, whole })
             })
         }
@@ -383,7 +370,7 @@ mod tests {
             let newest = next.map_or(5000, |next| next.parse().expect("a cursor of this test"));
             Ok((page(newest), Some((newest - 100).to_string())))
         };
-        let read = |last: Option<i64>| since(last, answer).expect("an answer");
+        let read = |last: Option<i64>| since(last, Pages::of(answer)).expect("an answer");
         let (found, whole) = read(Some(4750));
         assert_eq!((found.len(), whole), (300, true));
         assert_eq!(read(None).0.len(), 100, "the first look needs no more");
@@ -391,11 +378,5 @@ mod tests {
         assert_eq!((found.len(), whole), (1000, false));
         let record = Record { branch: "main".into(), changers: Changers::new("pulsar-x[bot]", []), entries: found, whole };
         assert!(fault_in(&record, Some(1)).is_some_and(|why| why.contains("more often")));
-    }
-
-    #[test]
-    fn a_branch_with_signs_is_asked_for_by_its_name() {
-        assert_eq!(in_address("release/1.0_a-b"), "release/1.0_a-b");
-        assert_eq!(in_address("a&ref=x#%é"), "a%26ref%3Dx%23%25%C3%A9");
     }
 }
