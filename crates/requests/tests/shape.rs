@@ -238,9 +238,7 @@ fn both_programs_take_the_same_requests_and_refuse_the_same() {
         one["made"] = json!(made);
         texts.push(one.to_string());
     }
-    let begun = std::time::Instant::now();
     let (rust, python) = (rust(&texts), python(&texts));
-    eprintln!("took {:?}", begun.elapsed());
     assert!(rust[..taken].iter().all(String::is_empty), "{:?}", &rust[..taken]);
     let differ: Vec<_> = texts.iter().zip(rust.iter().zip(&python)).filter(|(_, (rust, python))| rust != python).collect();
     assert!(differ.is_empty(), "{} of {} differ, such as {:#?}", differ.len(), texts.len(), &differ[..differ.len().min(12)]);
@@ -258,5 +256,7 @@ fn an_old_request_stays_old_and_a_long_one_is_not_read() {
     assert!(read(&one, "2026-12-24T05:59:59Z").is_err_and(|why| why.contains("older than 24 hours")));
     let old = one.replace(MADE, "2026-12-24T05:59:59Z");
     assert!(read(&old, NOW).is_err_and(|why| why.contains("older than 24 hours")));
+    // Python takes the word, which is no JSON, and refuses the value.
+    assert!(read(&one.replacen("\"v\":1", "\"v\":NaN", 1), NOW).is_err_and(|why| why.contains("not readable JSON")));
     assert!(read(&format!("{one}{}", " ".repeat(20_000)), NOW).is_err_and(|why| why.contains("too long")));
 }

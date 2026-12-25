@@ -33,7 +33,7 @@ link = ""
 if isinstance(answer, list):
     by_cursor = path.endswith("/activity")
     if not by_cursor:
-        answer = [one for one in answer if "state" not in asked or one.get("state", asked["state"]) == asked["state"]]
+        answer = [one for one in answer if asked.get("state", "all") in ("all", one.get("state", asked.get("state")))]
         if "milestone" in asked:
             answer = [one for one in answer if str((one.get("milestone") or {}).get("number", "none")) == asked["milestone"]]
     start = int((re.fullmatch(r"Y(\d+)%3D", asked.get("after", "")) or [0, 0])[1]) if by_cursor else 100 * (int(asked.get("page", 1)) - 1)

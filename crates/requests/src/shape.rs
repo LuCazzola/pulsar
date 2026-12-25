@@ -320,14 +320,14 @@ impl Keys<'_> {
 fn act(kind: &str, keys: &Keys) -> Result<Act, Wrong> {
     let constellation = || keys.take("constellation", name);
     let talk = || keys.take("talk", |value| Id::of(value.as_str()?));
-    let job = || keys.take("job", matching(r"^j[0-9a-f]{8}$"));
+    let job = || keys.take("job", matching(&JOB));
     Ok(match kind {
         "pause" => Act::Pause,
         "resume" => Act::Resume,
         "answer" => Act::Answer {
             ask: keys.take("ask", |value| one_of(value, [("issue-", Question::Issue), ("merge-", Question::Merge)]))?,
             value: keys.take("value", words(1, 4000))?,
-            head: keys.take("head", matching("^[0-9a-f]{40,64}$"))?,
+            head: keys.take("head", matching(&HEAD))?,
         },
         "set" => {
             let constellation = constellation()?;
@@ -400,9 +400,9 @@ fn setting(agent: Option<Name>, keys: &Keys) -> Result<Setting, Wrong> {
     };
     let of_agent = keys.take("value", |value| match key.as_str() {
         "harness" => name(value).map(AgentSetting::Harness),
-        "model" => matching(r"^[A-Za-z0-9][\w.:/\[\]-]{0,80}$")(value).map(AgentSetting::Model),
-        "effort" => matching("^[a-z]{1,12}$")(value).map(AgentSetting::Effort),
-        "method" => matching(r"^[A-Za-z0-9][\w-]{0,60}$")(value).map(AgentSetting::Method),
+        "model" => matching(&MODEL)(value).map(AgentSetting::Model),
+        "effort" => matching(&EFFORT)(value).map(AgentSetting::Effort),
+        "method" => matching(&METHOD)(value).map(AgentSetting::Method),
         "max_minutes" => within(5, 24 * 60)(value).map(AgentSetting::MaxMinutes),
         "max_tasks" => within(1, 100)(value).map(AgentSetting::MaxTasks),
         _ => None,
@@ -417,9 +417,15 @@ fn name(value: &Value) -> Option<Name> {
     value.as_str().filter(|text| NAME.is_match(text)).map(|text| Name(text.into()))
 }
 
-/// `$` of a pattern is the end of the text here, and not also the place before a last new line.
-fn matching(form: &'static str) -> impl Fn(&Value) -> Option<String> {
-    move |value| value.as_str().filter(|text| pattern(form).is_match(text)).map(str::to_string)
+// `$` of a pattern is the end of the text here, and not also the place before a last new line.
+static JOB: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
+static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern("^[0-9a-f]{40,64}$"));
+static MODEL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9][\w.:/\[\]-]{0,80}$"));
+static EFFORT: LazyLock<Regex> = LazyLock::new(|| pattern("^[a-z]{1,12}$"));
+static METHOD: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9][\w-]{0,60}$"));
+
+fn matching(form: &'static Regex) -> impl Fn(&Value) -> Option<String> {
+    move |value| value.as_str().filter(|text| form.is_match(text)).map(str::to_string)
 }
 
 fn within(low: u64, high: u64) -> impl Fn(&Value) -> Option<u64> {
