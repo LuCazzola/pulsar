@@ -48,7 +48,7 @@ impl Limits {
 /// setups go first: they are made again.
 pub fn has_room(computer: &Computer, limits: Limits) -> Result<()> {
     let folder = computer.state.ancestors().find(|folder| folder.is_dir()).unwrap_or(&computer.home);
-    let free = || {
+    let free = || -> Result<f64> {
         let disk = rustix::fs::statvfs(folder).map_err(|error| Fault::at(folder, format!("its free room cannot be read: {error}")))?;
         Ok(disk.f_bavail as f64 * disk.f_frsize as f64 / 1e9)
     };

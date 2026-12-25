@@ -1,11 +1,11 @@
 //! The login of one session: a configuration of `gh` that holds the token of the app, and git that asks this `gh`.
+use std::collections::VecDeque;
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use base::programs::{git, must};
-use base::{Fault, Result, fail, routines};
+use base::{Fault, Result, fail, files, routines};
 
 use crate::app::Token;
 
@@ -30,7 +30,9 @@ pub fn is_the_persons(variable: &str) -> bool {
 /// nothing any more, so a copy that the session made is worth nothing.
 pub struct Login {
     folder: PathBuf,
-    _token: Token,
+    user: String,
+    /// The one in use comes last. A call that began just before a renewal still has the one before it.
+    tokens: VecDeque<Token>,
 }
 
 impl Login {
@@ -41,18 +43,38 @@ impl Login {
             return fail(format!("`identity.github_app` names no app of GitHub: {}", base::text::plain_line(user)));
         }
         DirBuilder::new().mode(0o700).create(folder).map_err(|error| Fault::at(folder, error))?;
-        let secret = token.secret().to_string();
-        let login = Login { folder: folder.into(), _token: token }; // from here on a fault takes both away
+        let login = Login { folder: folder.into(), user: user.into(), tokens: [token].into() }; // from here on a fault takes both away
+        login.put(&login.tokens[0])?;
+        Ok(login)
+    }
+
+    /// Go on with a new token: GitHub ends each one after an hour. One that cannot be written ends at once, and the login goes on
+    /// with the one that it has.
+    pub fn renew(&mut self, token: Token) -> Result<()> {
+        self.put(&token)?;
+        self.tokens.push_back(token);
+        if self.tokens.len() > 2
+            && let Some(oldest) = self.tokens.pop_front()
+        {
+            oldest.over(); // two renewals later its hour is over
+        }
+        Ok(())
+    }
+
+    /// Write the files anew, each in one step: a call of the session at this moment finds the old token or the new one.
+    fn put(&self, token: &Token) -> Result<()> {
+        let (user, secret) = (&self.user, token.secret());
         let hosts = format!(
             "github.com:\n    users:\n        {user}:\n            oauth_token: {secret}\n    oauth_token: {secret}\n    \
              git_protocol: https\n    user: {user}\n"
         );
         for (name, text) in [("config.yml", "version: \"1\"\ngit_protocol: https\nprompt: disabled\n"), ("hosts.yml", &hosts)] {
-            let path = folder.join(name);
-            let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path);
-            file.and_then(|mut file| file.write_all(text.as_bytes())).map_err(|error| Fault::at(&path, error))?;
+            let path = self.folder.join(name);
+            // The new content keeps the mode of the file.
+            OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(&path).map_err(|error| Fault::at(&path, error))?;
+            files::write_whole(&path, text)?;
         }
-        Ok(login)
+        Ok(())
     }
 }
 

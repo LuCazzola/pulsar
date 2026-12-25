@@ -39,9 +39,21 @@ fn not_run<'a>(cases: &'a BTreeSet<String>, output: &str) -> Vec<&'a String> {
 
 #[test]
 fn the_program_passes_its_outside_cases() {
-    let cases = cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases")).unwrap_or_else(|fault| panic!("{fault}"));
+    passes("tests/cases", &[]);
+}
+
+/// Cases of other commands that also need the desk of a run, or the state of the control page. The Rust run has neither yet, so
+/// `run` is Python's here. Whoever connects one of the two moves its cases to `cases/`.
+#[test]
+fn the_program_passes_its_outside_cases_around_a_run_of_python() {
+    passes("tests/cases_with_pythons_run", &[("CONTRACT_PYTHONS_RUN", "1")]);
+}
+
+fn passes(folder: &str, env: &[(&str, &str)]) {
+    let cases = cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).unwrap_or_else(|fault| panic!("{fault}"));
     let mut cargo = Command::new(env!("CARGO"));
     cargo.args(["test", "--locked", "-p", "contract", "--test", "all"]).env("PULSAR_BIN", env!("CARGO_BIN_EXE_pulsar"));
+    cargo.envs(env.iter().copied());
     cargo.args(["--", "--exact"]).args(&cases);
     let done = cargo.output().expect("Cargo starts");
     let (out, err) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));

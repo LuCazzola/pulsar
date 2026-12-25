@@ -10,12 +10,17 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use base::programs::{ASK, CLONE, Said, command, end_of, git, must};
+use base::repository::Clone;
 use base::{Fault, Result, fail};
-use rustix::fs::{CWD, Mode, OFlags, openat, renameat};
+use rustix::fs::{CWD, Dir, Mode, OFlags, openat, renameat};
 
 /// The most bytes of a file that names something, such as git's `HEAD`, and of git's list of files.
 const SMALL: u64 = 10_000;
 const INDEX: u64 = 500_000_000;
+
+/// The folder of a session's own notes in its working copy, and the file for its report there.
+pub const SCRATCH: &str = ".pulsar-run";
+pub const REPORT: &str = ".pulsar-run/report.md";
 
 pub struct WorkingCopy(PathBuf);
 
@@ -46,6 +51,31 @@ impl WorkingCopy {
             }
         }
         Ok(copy)
+    }
+
+    /// A fresh copy of the repository at `url`, on `commit`. It takes its objects from the cache clone and then stands alone: the
+    /// sandbox hides that clone, and git could not read what the copy still borrowed. No other commit is checked out on the way.
+    pub fn fresh(clone: &Clone, url: &str, commit: &str, to: &Path) -> Result<WorkingCopy> {
+        let mut new = command("git", &["clone", "--quiet", "--no-checkout", "--reference-if-able"], None);
+        new.arg(&clone.folder).args(["--dissociate", "--", url]).arg(to);
+        must(end_of(new, Some(CLONE)), &format!("git clone {url}"))?;
+        must(git(to, &["reset", "--quiet", "--hard", commit]), "git reset")?;
+        let copy = WorkingCopy::at(to)?;
+        copy.make_scratch().map_err(|error| Fault::at(&copy.0.join(SCRATCH), error))?;
+        Ok(copy)
+    }
+
+    /// The folder for the session's own notes, which git never sees. The repository can hold a link under this name, or a report.
+    fn make_scratch(&self) -> io::Result<()> {
+        let scratch = self.0.join(SCRATCH);
+        if !fs::symlink_metadata(&scratch).is_ok_and(|about| about.is_dir()) {
+            clear(&scratch)?;
+            fs::create_dir(&scratch)?;
+        }
+        clear(&self.0.join(REPORT))?;
+        fs::create_dir_all(self.0.join(".git/info"))?;
+        let mut exclude = File::options().append(true).create(true).open(self.0.join(".git/info/exclude"))?;
+        exclude.write_all(format!("\n{SCRATCH}/\n").as_bytes())
     }
 
     /// Bring one path of the checkout into the copy. A link comes as a link, as git would commit it. The last commit can hold
@@ -112,6 +142,17 @@ impl WorkingCopy {
         let mut bytes = Vec::with_capacity(about.len().try_into().ok()?);
         (&mut file).take(most).read_to_end(&mut bytes).ok()?;
         Some(bytes)
+    }
+
+    /// The names in a folder. None when it is not there, or a link is on the way.
+    pub fn names_in(&self, folder: &str) -> Vec<String> {
+        let open = || -> io::Result<Dir> {
+            let (above, last) = self.above(Path::new(folder))?;
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            Ok(Dir::new(openat(&above, last, flags, Mode::empty())?)?)
+        };
+        let entries = open().into_iter().flatten().flatten();
+        entries.filter_map(|entry| entry.file_name().to_str().ok().map(str::to_string)).filter(|name| name != "." && name != "..").collect()
     }
 
     /// The end of a plain file, `most` bytes of it. None as for [`WorkingCopy::read`], but not for its size.
@@ -297,6 +338,33 @@ mod tests {
         assert_ne!(fs::metadata(copy.folder().join("src/a")).expect("it").mode() & 0o100, 0, "it can start");
         assert_eq!(fs::read_to_string(&theirs).expect("it"), "theirs");
         assert_eq!(copy.git(&["status", "--porcelain", "gone", "link"]).text(), "D gone\n T link", "it is the change of the checkout");
+    }
+
+    #[test]
+    fn a_fresh_copy_is_at_its_commit_and_its_notes_stay_in_it() {
+        let (folder, source) = made();
+        let at = source.folder();
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=x", "-c", "user.email=x@example.com"];
+            assert!(end_of(command("git", &[&who, args].concat(), Some(at)), None).ok, "{args:?}");
+        };
+        let outside = folder.path().join("outside");
+        fs::create_dir(&outside).expect("a folder");
+        symlink(&outside, at.join(SCRATCH)).expect("a link");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "a link in the place of the notes"]);
+        let accepted = source.git(&["rev-parse", "HEAD"]).text();
+        fs::write(at.join("src/a"), "later").expect("a file");
+        git(&["commit", "-q", "-a", "-m", "a later merge"]);
+        let clone = Clone { repo: "demo".into(), folder: folder.path().join("no-cache"), default: "main".into() };
+
+        let copy = WorkingCopy::fresh(&clone, &at.display().to_string(), &accepted, &folder.path().join("fresh")).expect("a copy");
+        assert_eq!((copy.git(&["rev-parse", "HEAD"]).text(), copy.read("src/a", 9)), (accepted, Some(b"a".to_vec())));
+        copy.write(REPORT, b"done").expect("a report");
+        assert_eq!(fs::read_dir(&outside).expect("it").count(), 0, "the report went through the link");
+        assert!(!copy.git(&["status", "--porcelain"]).text().contains("report"), "git sees the notes");
+        assert_eq!(copy.names_in(SCRATCH), ["report.md"]);
+        assert!(source.names_in(SCRATCH).is_empty(), "a link was followed");
     }
 
     #[test]
