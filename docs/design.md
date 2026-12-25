@@ -77,6 +77,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **`guard` can reach no network.** From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
 - **Every fault of a guard refuses the call.** The coding agent runs a call after every exit code but 2. So broken input, an unknown tool and a panic each end with 2.
 - **`session` gets what a session may reach as data.** A `Policy` has the paths, the hosts and the command line of each guard. So the crate needs no line of the guards, and it does not decide who may do what.
+- **One place makes that policy.** `session::reach` turns the settings into the policy and the files that the guards read. A refused folder, or a Bash sandbox that is off, is a fault there. So a check and a run cannot get two sandboxes, and none opens less than its person thinks in silence.
+- **A check's result is a file.** `session::checks` gives each check a file for its output and one for its exit code. No word of an output is read as a result. A check that writes the file of another check on purpose is not stopped: both run in one sandbox.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
