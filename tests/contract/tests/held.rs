@@ -64,8 +64,8 @@ fn the_session_of_verify_pushes_nothing() {
     let world = world!().with_reporter();
     world.program("socat", "exit 0");
     world.sync();
-    let program = program::that_does("push").display().to_string();
-    let python = program::that_does("verify") == program::python();
+    let program = program::under_test().display().to_string();
+    let python = program::is_python();
     let push = format!("git checkout -q -b agents/pulsar/verify/real && '{program}' push agents/pulsar/verify/real");
     world.plays("verify", json!([{"calls": [{"tool": "Bash", "input": {"command": push}}]}]));
     let ran = world.pulsar(&["verify", "--login", "."]);

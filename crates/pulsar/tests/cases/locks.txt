@@ -1,3 +1,0 @@
-a_default_branch_that_the_app_changed_stops_everything
-a_line_that_is_cut_leaves_no_issue_taken_twice
-one_computer_wins_each_race_for_an_issue

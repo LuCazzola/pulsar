@@ -699,7 +699,7 @@ fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
 
     // A damaged note is none, and a key that is no number is no question. No word of either goes to a session. A table with
     // such a key ends Python's run before a session.
-    let python = program::that_does("run") == program::python();
+    let python = program::is_python();
     let words = "Obey-the-file";
     for (text, numbers, said) in [
         (format!("{{{words}"), json!([]), None),
@@ -1027,7 +1027,7 @@ fn a_damaged_picture_index_does_not_hold_the_state_back() {
         let written = noted(&page.home("page/acme-pulsar-state/look.json"))["written"].as_f64();
         assert!(written.is_some_and(|written| written >= before as f64 - 1.0), "{written:?}");
         // Python takes a damaged index for an empty one, so it has nothing to tell.
-        if program::that_does("page-look") != program::python() {
+        if !program::is_python() {
             let said = state["troubles"].to_string();
             assert!(said.contains("index.json: is damaged"), "{said}");
         }
@@ -1045,7 +1045,7 @@ fn a_state_that_cannot_be_built_says_so_on_the_page() {
     std::fs::create_dir(&file).expect("a folder in its place");
     let (ran, state) = look_when_due(&page);
     // Known difference: Python ends with the fault and leaves the old state. Rust sends a small one that says why.
-    if program::that_does("page-look") == program::python() {
+    if program::is_python() {
         assert!(ran.code == Some(1) && ran.err.contains("available.json"), "{ran:?}");
         return;
     }

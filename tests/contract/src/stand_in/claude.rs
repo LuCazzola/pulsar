@@ -171,15 +171,7 @@ fn refusal(settings: &Value, tool: &str, input: &Value, work: &Path) -> Option<S
 }
 
 fn shell(command: &str, input: &str) -> std::io::Result<Output> {
-    let mut path = fs::read_to_string(crate::WORLD.get().expect("main set it").join("typed")).unwrap_or_default(); // where a typed `pulsar` is
-    path += &std::env::var("PATH").unwrap_or_default();
-    let mut child = Command::new("sh")
-        .env("PATH", path)
-        .args(["-c", command])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut child = Command::new("sh").args(["-c", command]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let _ = child.stdin.take().map(|mut pipe| pipe.write_all(input.as_bytes())); // a command need not read it
     child.wait_with_output()
 }

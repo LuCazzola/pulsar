@@ -152,6 +152,51 @@ fn git_verb(words: &[String]) -> &str {
     ""
 }
 
+/// The number of a commit, as short as git prints it, or whole.
+fn is_commit(word: &str) -> bool {
+    (7..=40).contains(&word.len()) && word.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// What `git switch`, `checkout` or `worktree add` in these words goes to. None for other commands, and for a checkout of files,
+/// which names them after `--`.
+fn checked_out(words: &[String]) -> Option<&str> {
+    let git = words.iter().position(|word| base(word) == "git").filter(|at| before_program(&words[..*at]))?;
+    let mut rest = words[git + 1..].iter().map(String::as_str);
+    let verb = loop {
+        let word = rest.next()?;
+        if GIT_VALUES.contains(&word) {
+            rest.next();
+        } else if !word.starts_with('-') {
+            break word;
+        }
+    };
+    // The options that take the next word, and how many words stand before the target.
+    let (letters, long, before): (&str, &[&str], usize) = match verb {
+        "checkout" => ("bB", &["--orphan", "--conflict", "--pathspec-from-file"], 0),
+        "switch" => ("cC", &["--create", "--force-create", "--orphan", "--conflict"], 0),
+        "worktree" if rest.next() == Some("add") => ("bB", &["--reason"], 1),
+        _ => return None,
+    };
+    let (mut found, mut options) = (Vec::new(), true);
+    while let Some(word) = rest.next() {
+        if options && word == "--" {
+            if verb == "checkout" && rest.clone().next().is_some() {
+                return None;
+            }
+            options = false;
+        } else if options && word.len() > 1 && word.starts_with('-') {
+            // `-qb name`: in a group of letters, the one that takes a value is the last, or its value is in the same word.
+            let takes = !word.starts_with("--") && word[1..].find(|c| letters.contains(c)) == Some(word.len() - 2);
+            if takes || long.contains(&word) {
+                rest.next();
+            }
+        } else {
+            found.push(word);
+        }
+    }
+    found.get(before).copied()
+}
+
 /// Whether what follows these words is the program that runs: only assignments, options and words that start it stand before.
 fn before_program(words: &[String]) -> bool {
     const LEADING: [&str; 19] = [
@@ -217,6 +262,7 @@ impl Session<'_> {
         self.gh_verbs(words)?;
         self.states(words)?;
         if ["switch", "checkout", "worktree"].contains(&git_verb(words)) {
+            self.unseen_target(words)?;
             self.starts_on(words);
         }
         if words.iter().any(|word| base(word) == "git") {
@@ -227,20 +273,45 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// A reviewer claims a pull request by the commit that it checks out. A target that the command does not show, such as `$H`
+    /// or `FETCH_HEAD`, would claim nothing in silence, and a second reviewer would do the same review.
+    fn unseen_target(&self, words: &[String]) -> Result {
+        if self.note.can != Role::Review {
+            return Ok(());
+        }
+        let target = &self.note.target;
+        let known = |word: &str| {
+            !word.contains(['$', '`'])
+                && (is_commit(word)
+                    || pattern!(r"/issue-[0-9]+$").is_match(word)
+                    || ["HEAD", "origin/HEAD"].contains(&word)
+                    || !target.is_empty() && word.strip_prefix("origin/").unwrap_or(word) == target)
+        };
+        match checked_out(words).filter(|word| !known(word)) {
+            None => Ok(()),
+            Some(word) => {
+                let word: String = word.chars().take(60).collect();
+                refuse(format!(
+                    "the guard cannot see which commit `{word}` is, so your review would claim nothing. Type the whole number of the commit \
+                     in the command: `git checkout --detach <40 signs>`. For files, put `--` before them"
+                ))
+            }
+        }
+    }
+
     /// What the session goes to work on when it checks this out.
     fn starts_on(&mut self, words: &[String]) {
         let reviews = self.note.can == Role::Review;
         for word in &words[1..] {
-            let hex = |least: usize| (least..=40).contains(&word.len()) && word.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
             let issue = pattern!(r"/issue-([0-9]+)$").captures(word).map(|found| found[1].to_string());
             match issue {
                 Some(issue) if self.note.can.writes() || self.note.can == Role::Challenge => self.next.starts.push(issue),
-                issue if issue.is_some() || reviews && hex(7) => {
+                issue if issue.is_some() || reviews && is_commit(word) => {
                     self.next.starts.push(word.strip_prefix("origin/").unwrap_or(word).into());
                 }
                 _ => {}
             }
-            if reviews && hex(40) && !words.iter().any(|word| word == "--") {
+            if reviews && is_commit(word) && word.len() == 40 && !words.iter().any(|word| word == "--") {
                 self.next.read.push(word.clone());
             }
         }
