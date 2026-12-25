@@ -479,6 +479,7 @@ dependencies = [
  "page",
  "regex",
  "repository",
+ "requests",
  "ring",
  "run",
  "rustix",
@@ -560,6 +561,7 @@ dependencies = [
  "run",
  "serde",
  "serde_json",
+ "talk",
  "tempfile",
 ]
 

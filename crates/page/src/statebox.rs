@@ -11,12 +11,17 @@ use base::{Computer, Fault, Result, fail, files};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::github_api::ask;
-use crate::remote::{NotWritten, Remote};
+use crate::github_api::{ask, ask_since};
+use crate::remote::{BRANCH, NotWritten, Remote};
 
 const README: &str = "# State of pulsar\n\nPulsar's runner writes this repository, and the control page reads it. Keep it private.\n\
                       Its history is replaced at each change: keep nothing of your own here.\n";
 const MARK: &str = "# State of pulsar";
+/// Of GitHub's record of pushes, 100 on each.
+const PAGES_MOST: usize = 50;
+
+/// Who GitHub says pushed a commit, as it writes an account, and when.
+pub type Push = (Value, String);
 
 /// What the repository holds now.
 #[derive(Debug, Default)]
@@ -121,6 +126,71 @@ impl StateBox {
     pub fn computers_in(&self, tree: &Tree, path: &str) -> Vec<Value> {
         let state = self.read(tree.files.get(path)).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         state.and_then(|state| state["computers"].as_array().cloned()).unwrap_or_default()
+    }
+
+    /// The commit of the branch, "" when the repository is empty, and GitHub's mark of the answer. None: it is still the one of
+    /// `etag`, and this costs nothing.
+    pub fn head(&self, etag: &str) -> Result<(Option<String>, String)> {
+        let answer = ask_since(&format!("repos/{}/git/ref/heads/main", self.full), etag)?;
+        match answer.status {
+            304 => Ok((None, etag.into())),
+            404 | 409 => Ok((Some(String::new()), String::new())), // 409: the repository is empty
+            200 => Ok((Some(answer.body["object"]["sha"].as_str().unwrap_or("").into()), answer.etag)),
+            status => fail(format!("GitHub answered {status} for {}", self.full)),
+        }
+    }
+
+    fn line(&self, args: &[&str]) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.remote.git(args)?).trim().to_string())
+    }
+
+    /// The commit that added a file: exactly one new file, on top of one commit. "" when the history says anything else, or
+    /// when somebody put another file in its place later.
+    pub fn added_by(&self, head: &str, path: &str, blob: &str) -> Result<String> {
+        let path_alone = format!(":(literal){path}");
+        let commits = self.line(&["log", "--format=%H", head, "--", &path_alone])?;
+        let [commit] = commits.split_whitespace().collect::<Vec<_>>()[..] else { return Ok(String::new()) };
+        if self.line(&["rev-list", "--parents", "-1", commit])?.split_whitespace().count() != 2 {
+            return Ok(String::new());
+        }
+        let changed = self.remote.git(&["diff-tree", "-r", "-z", "--no-commit-id", "--name-status", commit])?;
+        let changed = String::from_utf8_lossy(&changed);
+        let same = self.line(&["rev-parse", "--verify", &format!("{commit}:{path}")])? == blob;
+        let alone = changed.split('\0').filter(|part| !part.is_empty()).eq(["A", path]);
+        Ok(if alone && same { commit.into() } else { String::new() })
+    }
+
+    /// GitHub's own record of who pushed which commit as the branch's head. A commit names any author it likes; this record
+    /// names the login that pushed. It is read, newest first, until each `wanted` commit is found or the pushes are older than
+    /// `since`: another computer that serves another repository pushes here too.
+    pub fn pushes(&self, wanted: &BTreeSet<String>, since: &str) -> Result<BTreeMap<String, Push>> {
+        let mut found = BTreeMap::new();
+        let mut path = Some(format!("repos/{}/activity?ref=refs/heads/main&per_page=100", self.full));
+        for _ in 0..PAGES_MOST {
+            let Some(asked) = path else { break };
+            let answer = ask(&asked)?;
+            let Some(listed) = answer.body.as_array().filter(|_| answer.status == 200) else {
+                return fail(format!("GitHub did not say who pushed to {} (it answered {})", self.full, answer.status));
+            };
+            let time = |entry: &Value| entry["timestamp"].as_str().unwrap_or("").to_string();
+            for entry in listed.iter().filter(|entry| entry["ref"] == BRANCH) {
+                found.insert(entry["after"].as_str().unwrap_or("").to_string(), (entry["actor"].clone(), time(entry)));
+            }
+            let oldest = listed.iter().map(time).min().unwrap_or_default();
+            path = answer.next.filter(|_| wanted.iter().any(|commit| !found.contains_key(commit)) && *oldest >= *since);
+        }
+        Ok(found)
+    }
+
+    /// The time that a commit gives itself, which anybody can choose.
+    pub fn written_at(&self, commit: &str) -> Result<String> {
+        self.line(&["log", "-1", "--format=%cI", commit])
+    }
+
+    /// The bytes of a blob, without reading them.
+    pub fn size(&self, blob: &str) -> Result<u64> {
+        let said = self.line(&["cat-file", "-s", blob])?;
+        said.parse().map_err(|_| Fault::new(format!("git gave no size of {blob}")))
     }
 
     /// Keep this content here. The answer is its blob.
