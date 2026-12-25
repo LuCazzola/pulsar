@@ -246,6 +246,29 @@ fn the_app_of_somebody_else_is_not_kept() {
     assert!(kept.keys().all(|name| !name.contains("demo.app.")), "{:?}", kept.keys());
 }
 
+#[test]
+fn a_second_computer_gets_a_key_and_no_second_app() {
+    let mut world = world!();
+    let files = ["env", "pem"].map(|end| world.path(&format!("config/demo.app.{end}")));
+    for file in &files {
+        fs::remove_file(file).expect("the app of the case");
+    }
+    let no = world.at_terminal(&["app", "demo"], "");
+    assert!(no.code == Some(1) && no.out.contains("`pulsar-acme-demo`") && no.out.contains("pulsar app --key"), "{}", no.out);
+    world.write("downloaded.pem", &contract::github::key().0);
+    let from = world.path("downloaded.pem").display().to_string();
+    let typed = format!("{}\n", contract::github::CLIENT_ID);
+    world.set("CLAUDECODE", "1");
+    let no = world.at_terminal(&["app", "demo", "--key", &from], &typed);
+    assert!(no.code == Some(1) && no.out.contains("must never pass through the chat"), "{}", no.out);
+    assert!(files.iter().all(|file| !file.exists()), "the key came through the chat");
+    world.set("CLAUDECODE", "");
+    let yes = world.at_terminal(&["app", "demo", "--key", &from], &typed);
+    assert!(yes.code == Some(0) && yes.out.contains("pulsar-acme-demo[bot]"), "{}", yes.out);
+    assert!(files.iter().all(|file| file.metadata().is_ok_and(|about| about.permissions().mode() & 0o777 == 0o600)), "others can read it");
+    assert!(!yes.out.contains("PRIVATE KEY"), "{}", yes.out);
+}
+
 /// A whole copy of the program under test, with another version. The answer is that version: `wanted`, or for a program of one
 /// file its own one with a 9 in the first place, because a text in it can change and not grow.
 fn copy_of_program(world: &World, to: &str, wanted: &str) -> String {

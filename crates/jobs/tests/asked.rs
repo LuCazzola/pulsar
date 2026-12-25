@@ -11,8 +11,9 @@ use base::systemd::Systemd;
 use base::{Computer, Result, fail};
 use contract::GitHub;
 use contract::github::{CLIENT_ID, key};
+use github::Runner;
 use github::api::Api;
-use github::runner::Runner;
+use github::app::App;
 use jobs::asked::{self, Act, Asker, Queued, Wanted};
 use jobs::place::{Nickname, Place};
 use jobs::store::{self, Job, State};
@@ -125,7 +126,7 @@ impl Session {
     }
 
     fn start_as(&self, asker: &Asker, request: &Value, claim: impl FnOnce(u64) -> Result<()>) -> Result<Queued> {
-        let github = Runner::with(&self.computer, "demo", URL, Api::at(&self.github.url()))?;
+        let github = Runner::new(&App::of(&self.computer, "demo")?, Api::at(&self.github.url()), URL)?;
         asked::start(asker, Wanted::read(request)?, &self.clone, &github, claim)
     }
 

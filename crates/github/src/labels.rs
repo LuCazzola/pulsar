@@ -14,10 +14,9 @@ impl Labels {
         Ok(Labels(text.map(|text| tables::table(&tables::parse(&text).unwrap_or_default(), "labels").clone())))
     }
 
-    /// Those that a note of the runner holds: the label of each state. With none in it, a state is its own label.
-    pub fn noted(labels: &BTreeMap<String, String>) -> Labels {
-        let table: Table = labels.iter().map(|(state, label)| (state.clone(), label.as_str().into())).collect();
-        Labels(Some(table).filter(|table| !table.is_empty()))
+    /// As the runner noted them for a session. A repository without names of its own has none there.
+    pub fn noted(names: &BTreeMap<String, String>) -> Labels {
+        Labels((!names.is_empty()).then(|| names.iter().map(|(state, label)| (state.clone(), label.clone().into())).collect()))
     }
 
     /// The label of a state: the name that the repository gives it, else that of azimuth, else that of the state.

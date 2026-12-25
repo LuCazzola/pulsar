@@ -1,0 +1,144 @@
+//! What a session can ask of the runner. A request is data from the session: a word too many, one that is there twice, or one
+//! of another type is refused before anything looks at GitHub.
+use base::{Fault, Result, fail};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Request {
+    /// Put a commit on a work branch of this agent.
+    Push {
+        branch: String,
+        /// The whole id. "" only for a trial of the way itself.
+        sha: String,
+        /// Where the session saw the branch on GitHub, "" for nowhere.
+        was: String,
+        /// Whether the commits come with the request.
+        new: bool,
+        force: bool,
+        dry: bool,
+    },
+    Pull {
+        branch: String,
+        title: String,
+        body: String,
+    },
+    Verdict {
+        number: u64,
+        /// The commit that the reviewer named.
+        sha: Option<String>,
+        approve: bool,
+        body: String,
+    },
+    Merge {
+        number: u64,
+    },
+    Drop {
+        branch: String,
+    },
+    Comment {
+        number: u64,
+        body: String,
+    },
+    Challenge {
+        number: u64,
+        body: String,
+    },
+    /// The lock of what the session starts on.
+    Take {
+        what: String,
+    },
+    /// What others work on.
+    Held {},
+    /// The end of the log of each failed job of a run of the CI.
+    Log {
+        run: u64,
+    },
+    /// The two about a job on another computer. Nothing here does them yet.
+    Job(IgnoredAny),
+    Jobs(IgnoredAny),
+}
+
+impl Request {
+    pub fn read(words: &[u8]) -> Result<Request> {
+        serde_json::from_slice(words).map_err(|error| Fault::new(format!("this is no request that pulsar knows: {error}")))
+    }
+
+    /// Whether each session may ask it, whatever its role is: it only reads, or holds a lock.
+    pub fn is_for_all(&self) -> bool {
+        matches!(self, Request::Take { .. } | Request::Held {} | Request::Log { .. })
+    }
+}
+
+/// The branch that the agents' pull requests merge into. It is never the default branch: no other way makes this value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target(String);
+
+impl Target {
+    /// `default` is the default branch of the repository.
+    pub fn of(branch: &str, default: &str) -> Result<Target> {
+        // GitHub also takes the whole name of a branch.
+        let short = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+        if branch.is_empty() || default.is_empty() || short == default || branch.starts_with("refs/") || branch == "HEAD" {
+            return fail(
+                "this session has no target branch of the agents, so it opens, approves and merges no agent's pull request. Start it as a \
+                 part of a constellation",
+            );
+        }
+        Ok(Target(branch.into()))
+    }
+
+    pub fn branch(&self) -> &str {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_has_its_own_words_and_no_other() {
+        for good in [
+            r#"{"do": "push", "branch": "a", "sha": "", "was": "", "new": false, "force": false, "dry": true}"#,
+            r#"{"number": 9, "sha": null, "approve": true, "body": "x", "do": "verdict"}"#,
+            r#"{"do": "held"}"#,
+            r#"{"do": "jobs", "act": "state", "id": "x"}"#,
+        ] {
+            Request::read(good.as_bytes()).unwrap_or_else(|fault| panic!("{good}: {fault}"));
+        }
+        for bad in [
+            "",
+            "[]",
+            "{}",
+            r#"{"do": "merge"}"#,
+            r#"{"do": "delete", "branch": "main"}"#,
+            r#"{"do": "Merge", "number": 9}"#,
+            r#"{"do": ["merge"], "number": 9}"#,
+            r#"{"do": "merge", "number": 9, "base": "main"}"#,
+            r#"{"do": "merge", "number": 9, "number": 10}"#,
+            r#"{"do": "merge", "do": "held", "number": 9}"#,
+            r#"{"do": "held", "do": "held"}"#,
+            r#"{"do": "held", "number": 9}"#,
+            r#"{"do": "merge", "number": "9"}"#,
+            r#"{"do": "merge", "number": true}"#,
+            r#"{"do": "merge", "number": 9.0}"#,
+            r#"{"do": "merge", "number": -9}"#,
+            r#"{"do": "merge", "number": 9} {"do": "merge", "number": 10}"#,
+            r#"{"do": "drop", "branch": ["main"]}"#,
+            r#"{"do": "drop", "branch": "half a sign \ud800"}"#,
+        ] {
+            assert!(Request::read(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_default_branch_is_no_target() {
+        assert_eq!(Target::of("agents/pulsar/main", "main").expect("a target").branch(), "agents/pulsar/main");
+        for branch in ["main", "", "refs/heads/main", "refs/heads/agents/pulsar/main", "HEAD"] {
+            assert!(Target::of(branch, "main").is_err(), "{branch}");
+        }
+        assert!(Target::of("agents/pulsar/main", "").is_err(), "it is not known what the default branch is");
+    }
+}

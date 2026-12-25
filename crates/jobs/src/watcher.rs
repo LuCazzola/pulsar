@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use base::text::plain_line;
 use base::{Computer, Fault, Result, pause, trouble};
-use github::runner::Runner;
 
 use crate::place::{Nickname, Place};
 use crate::store::{self, Job};
@@ -113,7 +112,7 @@ fn tell(computer: &Computer, job: &mut Job) -> Result<()> {
     if pause::on(computer, &job.repo) {
         return Ok(()); // then nothing goes to GitHub
     }
-    match Runner::open(computer, &job.repo, &job.url).and_then(|github| issue::tell(computer, &github, job)) {
+    match issue::open(computer, job).and_then(|github| issue::tell(computer, &github, job)) {
         Ok(()) => job.told = true,
         Err(fault) => {
             job.tries += 1;

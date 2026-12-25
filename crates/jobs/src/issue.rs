@@ -2,10 +2,15 @@
 //! look.
 use base::text::plain_line;
 use base::{Computer, Result, fail};
+use github::api::Api;
+use github::app::App;
+use github::data::Label;
 use github::labels::Labels;
-use github::runner::Runner;
 use github::writing::quiet;
+use github::{Asks, Runner};
 use jiff::Zoned;
+use serde::Deserialize;
+use serde_json::json;
 
 use crate::place::{Nickname, Place};
 use crate::store::{Job, State};
@@ -16,14 +21,45 @@ const FROM: [&str; 3] = ["changes-requested", "in-progress", "ready-for-agent"];
 const LINES: usize = 15;
 const SIGNS: usize = 1500;
 
+/// GitHub with the runner's own token, for the repository of this job.
+pub fn open(computer: &Computer, job: &Job) -> Result<Runner> {
+    Runner::new(&App::of(computer, &job.repo)?, Api::here(), &job.url)
+}
+
+/// Whether GitHub shows the repository to nobody but its people. An answer that does not say so is a no.
+fn is_private(github: &Runner) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct About {
+        private: Option<bool>,
+    }
+    Ok(github.get::<About>("")?.private == Some(true))
+}
+
+/// The labels of the job's issue.
+fn labels_of(github: &Runner, job: &Job) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Labelled {
+        labels: Vec<Label>,
+    }
+    let found: Labelled = github.get(&format!("/issues/{}", job.issue))?;
+    Ok(found.labels.into_iter().map(|label| label.name).collect())
+}
+
+/// Give the job's issue, which has the labels `now`, this one work state.
+fn move_issue(github: &Runner, job: &Job, labels: &Labels, now: &[String], state: &str) -> Result<()> {
+    let now: Vec<&str> = now.iter().map(String::as_str).collect();
+    github.patch(&format!("/issues/{}", job.issue), &json!({"labels": labels.moved(&now, state)})).map(drop)
+}
+
 fn comment(github: &Runner, job: &Job, text: &str) -> Result<()> {
     let header = format!("**runner** · job {} · {}", job.id, Zoned::now().strftime("%Y-%m-%d %H:%M"));
-    github.comment(job.issue, &format!("{header}\n\n{}\n", text.trim()))
+    let body = format!("{header}\n\n{}\n", text.trim());
+    github.post(&format!("/issues/{}/comments", job.issue), &json!({"body": body})).map(drop)
 }
 
 /// The issue is blocked by the job, so no session takes it. `pulsar unblock` leaves such an issue alone.
 pub fn wait_for(github: &Runner, job: &mut Job) -> Result<()> {
-    let (labels, now) = (Labels::noted(&job.labels), github.labels(job.issue)?);
+    let (labels, now) = (Labels::noted(&job.labels), labels_of(github, job)?);
     let has: Vec<&str> = base::lines::WORK_STATES.into_iter().filter(|state| now.contains(&labels.name(state))).collect();
     match has[..] {
         [state] if FROM.contains(&state) => job.was = state.into(),
@@ -33,14 +69,14 @@ pub fn wait_for(github: &Runner, job: &mut Job) -> Result<()> {
         }
     }
     comment(github, job, &format!("Blocked by job {}.\n\nThe runner puts this issue back when it ends.", job.id))?;
-    github.move_issue(job.issue, &labels, &now, "blocked")
+    move_issue(github, job, &labels, &now, "blocked")
 }
 
 /// Put the issue back to where it was, when it still waits for this job.
 pub fn put_back(github: &Runner, job: &Job) -> Result<()> {
-    let (labels, now) = (Labels::noted(&job.labels), github.labels(job.issue)?);
+    let (labels, now) = (Labels::noted(&job.labels), labels_of(github, job)?);
     if !job.was.is_empty() && now.contains(&labels.name("blocked")) {
-        github.move_issue(job.issue, &labels, &now, &job.was)?;
+        move_issue(github, job, &labels, &now, &job.was)?;
     }
     Ok(())
 }
@@ -50,7 +86,7 @@ pub fn tell(computer: &Computer, github: &Runner, job: &Job) -> Result<()> {
     put_back(github, job)?;
     // Everybody reads the issue of a public repository, unless its person said that logs may stand there.
     let public_log = || Nickname::new(&job.place).and_then(|name| Place::read(computer, &name)).is_ok_and(|place| place.public_log());
-    let closed = github.is_private()? || public_log();
+    let closed = is_private(github)? || public_log();
     comment(github, job, &if closed { whole(job) } else { short(job) })
 }
 

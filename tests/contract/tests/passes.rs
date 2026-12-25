@@ -1,5 +1,5 @@
 //! The order of a run: its agents, its rounds, its lines, a restless run, and the ways to end one.
-use contract::{World, world};
+use contract::{World, json_file, world};
 use serde_json::{Value, json};
 
 /// Agents that may write code, in a repository whose timers are there.
@@ -73,6 +73,53 @@ fn only_a_line_with_a_ready_task_runs() {
     }
 }
 
+/// What starts the line without a label besides a free task, and a task that is not free.
+#[test]
+fn a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_waits() {
+    let lines = "first = [\"zoe\"]\n[branches.build]\nagents = [\"max\"]\n[branches.research]\nmark = \"explore\"\nagents = [\"ann\"]\n";
+    let world = team(&["zoe", "max", "ann"], &[("squad", lines)]);
+    for name in ["zoe", "max", "ann"] {
+        world.plays(name, json!([idle()]));
+    }
+    let runs = |wanted: &[&str], why: &str| {
+        let before = world.sessions().len();
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        assert_eq!(world.worked()[before..], *wanted, "{why}: {ran:?}");
+    };
+    let task = json!([{"number": 5, "title": "A task", "state": "open", "body": "", "labels": [{"name": "in-progress"}], "assignees": [],
+                       "user": {"login": "acme", "id": 1, "type": "User"}, "node_id": "I_5"}]);
+    world.github.answer("GET /repos/acme/demo/issues", 200, task);
+    let hub = world.path("demo.git").display().to_string();
+    let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+    let note = json!({"owner": "0123456789abcdef/max", "computer": "attic", "sign": "a"}).to_string();
+    let lock = world.git(&["-C", &hub, "commit-tree", "-m", &note, &empty], "");
+    world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/issue-5", &lock], "");
+    runs(&["zoe"], "another computer works on the task");
+    world.git(&["-C", &hub, "update-ref", "-d", "refs/pulsar/locks/issue-5"], "");
+    runs(&["zoe", "max"], "nobody works on the task");
+
+    world.github.answer("GET /repos/acme/demo/issues", 200, json!([]));
+    let sha = "a".repeat(40);
+    let pull = |login: &str, id: u32| {
+        json!([{"number": 31, "title": "A change", "state": "open", "body": "", "user": {"login": login, "id": id, "type": "Bot"},
+                "head": {"ref": "agents/pulsar/max/issue-5", "sha": sha, "repo": {"id": 10, "full_name": "acme/demo"}},
+                "base": {"ref": "agents/pulsar/main", "repo": {"id": 10, "full_name": "acme/demo"}}, "labels": [], "node_id": "PR_1"}])
+    };
+    world.github.answer("GET /repos/acme/demo/pulls", 200, pull("mallory[bot]", 66));
+    runs(&["zoe"], "a stranger's pull request");
+    world.github.answer("GET /repos/acme/demo/pulls", 200, pull("pulsar-acme-demo[bot]", 4242));
+    runs(&["zoe", "max"], "nobody reviewed the pull request");
+    let approved = json!([{"state": "success", "context": "pulsar/review", "creator": contract::github::bot()}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{sha}/statuses"), 200, approved);
+    runs(&["zoe"], "the reviewer approved it");
+    let failed = json!({"total_count": 1, "check_runs": [{"status": "completed", "conclusion": "failure"}]});
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{sha}/check-runs"), 200, failed);
+    runs(&["zoe", "max"], "a check of it failed");
+    world.github.answer("GET /repos/acme/demo/issues", 500, json!({}));
+    runs(&["zoe", "max", "ann"], "without an answer of GitHub each line looks for itself");
+}
+
 #[test]
 fn a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle() {
     let mut world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
@@ -112,6 +159,55 @@ fn a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on() {
     world.write("go", "");
     let ran = run.end();
     assert_eq!((ran.code, world.worked().len()), (Some(0), 3), "the run did not go on after the undo: {ran:?}");
+}
+
+/// An update of pulsar during a run of many hours.
+#[test]
+fn a_restless_run_goes_on_as_the_program_that_replaced_it() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it."), did(), idle()]));
+    let installed = world.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let run = world.start_installed(&["restless", "squad", "--hours", "1", "--goal", "-- a fast start", "--prefer", "Export"]);
+    world.wait_for("the first session", || world.sessions().len() == 1);
+    let until = json_file(&world.path("state/active/demo-squad.json"))["until"].clone();
+    world.replace_installed();
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!((ran.code, world.sessions().len()), (Some(0), 3), "{ran:?}");
+    let started = std::fs::read_to_string(world.path("new")).expect("the new program never started");
+    // The hooks of a session start it too.
+    assert_eq!(started.lines().filter(|words| words.starts_with("[\"restless\"")).count(), 1, "{started}");
+    let runs: Vec<Value> = world.runs("demo-squad").iter().map(|run| run["run"].clone()).collect();
+    let same = |number: u32| json!({"mode": "restless", "run": number, "until": until, "goal": "-- a fast start"});
+    assert_eq!(runs, [same(1), same(2), same(3)], "it lost its deadline, its goal or its count");
+    for session in world.sessions() {
+        let prompt = session["prompt"].as_str().expect("a prompt");
+        assert!(prompt.contains("-- a fast start") && prompt.contains("Export"), "{prompt}");
+    }
+}
+
+/// The planner puts a task on a line with its label, so the label is there before the planner works.
+#[test]
+fn a_planner_finds_the_labels_of_the_lines() {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.agent("max", "code");
+    let line = |name: &str, mark: &str| format!("[branches.{name}]\nmark = \"{mark}\"\nagents = [\"max\"]\n");
+    let table = format!("first = [\"ann\"]\n[branches.build]\nagents = [\"max\"]\n{}{}", line("ask", "explore"), line("fix", "repair"));
+    world.constellation("squad", &table);
+    world.sync();
+    world.plays("ann", json!([idle()]));
+    world.github.keep();
+    world.github.kept(|kept| kept.lists.insert("labels".into(), vec![json!({"name": "explore"})]));
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    assert_eq!((ran.code, world.worked()), (Some(0), vec!["ann".to_string()]), "{ran:?}");
+    let labels = world.github.kept(|kept| kept.lists["labels"].clone());
+    let names: Vec<&str> = labels.iter().filter_map(|label| label["name"].as_str()).collect();
+    assert_eq!(names, ["explore", "repair"]);
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("You choose the line of each task") && prompt.contains("`repair`"), "{prompt}");
 }
 
 #[test]

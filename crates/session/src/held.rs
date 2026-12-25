@@ -1,21 +1,23 @@
 //! What binds a session in its working copy, so that a setup command may not change it: the protected files, the instructions
 //! that git has, and all in git's own folder that names a program.
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Display;
-use std::fs::{self, Metadata};
-use std::io::{self, ErrorKind};
+use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use base::{Fault, Result, fail};
-use ring::digest::{Context, SHA256};
+use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
 
 use crate::WorkingCopy;
 use crate::agent;
+use crate::folder::{Folder, Stands};
 
 /// Where git takes programs and settings from.
 const GIT: [&str; 4] = [".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"];
 /// What a clone and a commit write in git's folder. None of it names a program.
-const GIT_WORK: [&str; 14] = [
+pub const GIT_WORK: [&str; 14] = [
     "HEAD",
     "ORIG_HEAD",
     "FETCH_HEAD",
@@ -34,6 +36,11 @@ const GIT_WORK: [&str; 14] = [
 /// A setup may add notes and names of files to ignore.
 const GIT_FREE: [&str; 4] = [".git/info/exclude", ".git/info/refs", ".git/COMMIT_EDITMSG", ".git/gc.log"];
 
+/// The mark of what is no file, no folder and no link.
+const NO_FILE: &str = "no plain file";
+/// So many folders in each other are no repository, and a session could make more than the memory of this program holds.
+const DEEPEST: usize = 200;
+
 /// Whether a path has this form. The pattern has one `*` at most, which stands for any text.
 pub fn fits(path: &str, pattern: &str) -> bool {
     match pattern.split_once('*') {
@@ -44,7 +51,7 @@ pub fn fits(path: &str, pattern: &str) -> bool {
 
 /// Whether a pattern of `[protect] paths` names this path. A name with no `/` is that file at any depth, a single name that
 /// ends in `/` is that folder at any depth, and anything else is a path from the top. Without the case, as some disks.
-fn protects(pattern: &str, path: &str) -> bool {
+pub fn protects(pattern: &str, path: &str) -> bool {
     let (pattern, path) = (pattern.to_lowercase(), path.to_lowercase());
     let name = pattern.trim_end_matches('/');
     match (name.contains('/'), pattern.ends_with('/')) {
@@ -83,26 +90,25 @@ pub struct Held(BTreeMap<String, String>);
 impl Held {
     /// A path that cannot be looked at is a fault: what stands there would bind the session, and nobody would see it.
     pub fn now(work: &WorkingCopy, names: &[String]) -> Result<Held> {
-        let mut found = BTreeMap::new();
-        let git = work.folder().join(".git");
-        if about(work, Path::new(".git"))?.is_some_and(|about| about.is_dir()) {
-            for path in inside(work, Path::new(".git"))? {
-                if !GIT_WORK.iter().any(|name| path.ends_with(name)) {
-                    look(work, &path, &mut found)?;
+        let top = work.top().map_err(|error| Fault::at(work.folder(), error))?;
+        let mut look = Look::new(work.folder());
+        let own = Path::new(".git");
+        if top.stands(own.as_os_str()).map_err(|error| look.unseen(own, error))? == Stands::Folder {
+            let git = top.inner(own.as_os_str()).map_err(|error| look.unseen(own, error))?;
+            for name in git.names().map_err(|error| look.unseen(own, error))? {
+                if !GIT_WORK.iter().any(|work| name == *work) {
+                    look.at(&git, &name, &own.join(&name))?;
                 }
             }
-            found.insert("the commit".into(), work.git(&["rev-parse", "HEAD"]).text());
+            look.found.insert("the commit".into(), work.git(&["rev-parse", "HEAD"]).text());
         } else {
-            found.insert(".git".into(), kind(&git));
+            look.at(&top, own.as_os_str(), own)?;
+            look.found.entry(own.display().to_string()).or_insert_with(|| NO_FILE.into());
         }
         for name in names {
-            let name = Path::new(name);
-            // A link in place of a folder above counts as what it is. Such a folder that was moved away shows too.
-            let mut above: Vec<&Path> = name.ancestors().skip(1).filter(|at| !at.as_os_str().is_empty()).collect();
-            above.reverse();
-            let link = above.into_iter().find(|at| work.folder().join(at).is_symlink());
-            look(work, link.unwrap_or(name), &mut found)?;
+            look.follow(&top, name)?;
         }
+        let mut found = look.found;
         found.retain(|name, _| !GIT_FREE.contains(&name.as_str()));
         Ok(Held(found))
     }
@@ -117,56 +123,98 @@ impl Held {
     }
 }
 
-/// What stands at a path that is no plain file and no folder.
-fn kind(path: &Path) -> String {
-    fs::read_link(path).map_or_else(|_| "no plain file".into(), |to| format!("link to {}", to.display()))
+/// A look at paths below one folder. It notes a mark for each file, and for what is no plain file its kind.
+pub struct Look<'a> {
+    /// The folder, for a message.
+    top: &'a Path,
+    pub found: BTreeMap<String, String>,
+    /// Whether the caches of Python count. A check that runs from a protected folder makes them there.
+    pub caches: bool,
 }
 
-fn unseen(work: &WorkingCopy, name: &Path, error: impl Display) -> Fault {
-    Fault::at(&work.folder().join(name), format!("cannot be looked at ({error}), so nobody knows what binds the session, and none starts"))
-}
+impl Look<'_> {
+    pub fn new(top: &Path) -> Look<'_> {
+        Look { top, found: BTreeMap::new(), caches: false }
+    }
 
-/// What stands at a path. Only "not found" means that nothing does.
-fn about(work: &WorkingCopy, name: &Path) -> Result<Option<Metadata>> {
-    match fs::symlink_metadata(work.folder().join(name)) {
-        Ok(about) => Ok(Some(about)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(unseen(work, name, error)),
+    fn unseen(&self, name: &Path, error: impl Display) -> Fault {
+        let why = format!("cannot be looked at ({error}), so nobody knows what binds the session, and none starts");
+        Fault::at(&self.top.join(name), why)
+    }
+
+    /// Look at a path from the top. A link in place of a folder above counts as what it is. Such a folder that was moved away
+    /// shows too.
+    pub fn follow(&mut self, top: &Folder, path: &str) -> Result<()> {
+        let path = Path::new(path);
+        let (mut at, mut here) = (top.inner(OsStr::new(".")).map_err(|error| self.unseen(path, error))?, PathBuf::new());
+        let mut parts = path.iter().peekable();
+        while let Some(part) = parts.next() {
+            here.push(part);
+            let stands = at.stands(part).map_err(|error| self.unseen(&here, error))?;
+            if parts.peek().is_none() || matches!(stands, Stands::Link(_)) {
+                return self.at(&at, part, &here);
+            }
+            if stands != Stands::Folder {
+                return Ok(());
+            }
+            at = at.inner(part).map_err(|error| self.unseen(&here, error))?;
+        }
+        Ok(())
+    }
+
+    /// Look at a name in an open folder, whose path from the top is `path`.
+    pub fn at(&mut self, folder: &Folder, name: &OsStr, path: &Path) -> Result<()> {
+        if path.components().count() > DEEPEST {
+            return Err(self.unseen(path, "too many folders in each other"));
+        }
+        let mark = match folder.stands(name).map_err(|error| self.unseen(path, error))? {
+            // A sandbox can leave an empty file for one that is not there.
+            Stands::Nothing | Stands::File(0, _) => return Ok(()),
+            Stands::Folder => {
+                let inner = folder.inner(name).map_err(|error| self.unseen(path, error))?;
+                for name in inner.names().map_err(|error| self.unseen(path, error))? {
+                    if self.caches || name != "__pycache__" {
+                        self.at(&inner, &name, &path.join(&name))?;
+                    }
+                }
+                return Ok(());
+            }
+            Stands::File(..) => hash(folder, name).map_err(|error| self.unseen(path, error))?,
+            Stands::Link(to) => format!("link to {}", exact(&to)),
+            Stands::Other => NO_FILE.into(),
+        };
+        self.found.insert(exact(path.as_os_str()), mark);
+        Ok(())
     }
 }
 
-/// The paths in a folder, in order.
-fn inside(work: &WorkingCopy, folder: &Path) -> Result<Vec<PathBuf>> {
-    let entries = fs::read_dir(work.folder().join(folder)).and_then(Iterator::collect::<io::Result<Vec<_>>>);
-    let entries = entries.map_err(|error| unseen(work, folder, error))?;
-    let mut paths: Vec<PathBuf> = entries.iter().map(|entry| folder.join(entry.file_name())).collect();
-    paths.sort();
-    Ok(paths)
+/// A name as a text. Two names that are no UTF-8 stay two.
+fn exact(name: &OsStr) -> String {
+    name.to_str().map_or_else(|| format!("{name:?}"), str::to_string)
 }
 
-fn look(work: &WorkingCopy, name: &Path, found: &mut BTreeMap<String, String>) -> Result<()> {
-    let Some(about) = about(work, name)? else { return Ok(()) };
-    let mark = if about.is_dir() {
-        for path in inside(work, name)? {
-            // A check that runs from there makes this one.
-            if !path.ends_with("__pycache__") {
-                look(work, &path, found)?;
-            }
-        }
-        return Ok(());
-    } else if about.is_file() {
-        if about.len() == 0 {
-            return Ok(()); // a sandbox can leave an empty file for one that is not there
-        }
-        hash(work, name).map_err(|error| unseen(work, name, error))?
-    } else {
-        kind(&work.folder().join(name))
-    };
-    found.insert(name.to_string_lossy().into_owned(), mark);
-    Ok(())
+fn hash(folder: &Folder, name: &OsStr) -> io::Result<String> {
+    digest(folder, name, Context::new(&SHA256))
 }
 
-fn hash(work: &WorkingCopy, name: &Path) -> io::Result<String> {
+/// The name that git gives to a file with this content, as long as `like`: SHA-1 or SHA-256.
+pub fn blob(folder: &Folder, name: &OsStr, like: &str) -> io::Result<String> {
+    let mut context = Context::new(if like.len() == 64 { &SHA256 } else { &SHA1_FOR_LEGACY_USE_ONLY });
+    match folder.stands(name)? {
+        Stands::File(size, _) => {
+            context.update(format!("blob {size}\0").as_bytes());
+            digest(folder, name, context)
+        }
+        Stands::Link(to) => {
+            context.update(format!("blob {}\0", to.len()).as_bytes());
+            context.update(to.as_bytes());
+            Ok(hex(context))
+        }
+        _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    }
+}
+
+fn digest(folder: &Folder, name: &OsStr, context: Context) -> io::Result<String> {
     struct Hasher(Context);
     impl io::Write for Hasher {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -177,9 +225,18 @@ fn hash(work: &WorkingCopy, name: &Path) -> io::Result<String> {
             Ok(())
         }
     }
-    let mut to = Hasher(Context::new(&SHA256));
-    io::copy(&mut work.open(name)?, &mut to)?;
-    Ok(to.0.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+    let file = folder.open(name)?;
+    let about = file.metadata()?;
+    if !about.is_file() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput)); // it changed since the look
+    }
+    let mut to = Hasher(context);
+    io::copy(&mut file.take(about.len()), &mut to)?; // no more: a program that is left over can write on without an end
+    Ok(hex(to.0))
+}
+
+fn hex(context: Context) -> String {
+    context.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]
