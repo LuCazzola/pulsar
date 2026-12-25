@@ -2,7 +2,7 @@
 //!
 //! All of it must be written in the call, with no variable, no pattern and no file in it, and it is read as commands, so a guard
 //! sees it. Any other input is refused.
-use super::{CLOSERS, Part, Unsure, base, is_shell, lock_script, read_at, script_of};
+use super::{CLOSERS, Part, Unsure, base, is_shell, lock_script, read_at, run_by_builtin, script_of};
 use crate::running::{LEADS, PRINTS, is_assignment};
 use crate::shell::names;
 
@@ -118,6 +118,12 @@ fn takes_commands(words: &[String], level: usize) -> bool {
         return hands_on(text);
     }
     if makes_commands(words) {
+        return true;
+    }
+    // `trap bash EXIT` starts it later, with the input that the command has there.
+    if names(words).0.iter().any(|at| base(&words[*at]) == "trap")
+        && run_by_builtin(&Part { words: words.to_vec(), ..Part::default() }).iter().any(hands_on)
+    {
         return true;
     }
     let Some(at) = shell_at(words) else { return false };

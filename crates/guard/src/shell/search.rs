@@ -1,8 +1,8 @@
 //! A search for texts in which bash runs `gh` and a guard does not see it. Real bash runs each made-up text, and a stand-in for
 //! `gh` tells that it was started.
 //!
-//! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in and `bash`
-//! alone, so no other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
+//! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in, `bash`,
+//! `cat` and `tee` alone, so no other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -29,7 +29,7 @@ const CALLS: [&str; 10] = [
 ];
 
 /// Signs that bash treats in a special way, and beginnings and ends of what holds other commands.
-const SIGNS: [&str; 117] = [
+const SIGNS: [&str; 122] = [
     " ",
     " ",
     " ",
@@ -148,6 +148,11 @@ const SIGNS: [&str; 117] = [
     "# `\n",
     "echo '`'; ",
     "echo '${'; ",
+    "\\ ",
+    "\\;",
+    "$(:)",
+    "a[0]",
+    "@( ",
 ];
 /// Ends of what was begun, so that more of the texts are ones that bash can read.
 const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi", "; esac", "\nE\n", "\n${x}\n"];
@@ -262,6 +267,54 @@ const EXPANSIONS: [&str; 24] = [
     "g\\\n${x}h pr list",
 ];
 
+/// Rule A: what gives a shell its input, and not all of it stands in the call. `C` is the call.
+const SOURCES: [&str; 14] = [
+    "echo 'C' >f; cat < f",
+    "echo 'C' >f; tee < f",
+    "echo 'C' >f; cat f",
+    "echo 'C' >f; echo \"$(cat f)\"",
+    "echo 'C' >f; y=$(cat f); echo \"$y\"",
+    "y='C'; echo \"$y\"",
+    "printf '%s%s pr list' g h",
+    "printf '%s' g 'h pr list'",
+    "printf 'g\\x68 pr list'",
+    "{ echo -n g; echo 'h pr list'; }",
+    "echo 'C'",
+    "echo '-x; C'",
+    "printf 'x\\nC\\n'",
+    "cat <<'E'\nC\nE\n",
+];
+/// The shells that get it, and what stands behind them: also a word that can be empty.
+const TAKERS: [&str; 12] =
+    ["bash", "sh", "bash", "sh", "$SHELL", "\"$BASH\"", "{ bash; }", "(sh)", "echo $(bash)", "f", "cat | bash", "tee | sh"];
+const BEHIND: [&str; 10] = ["", "", " $x", " \"$@\"", " $1", " ${x}", " -e $x", " -s", " /dev/stdin", " //dev/$x/stdin"];
+/// Other ways into a shell.
+const INPUTS: [(&str, &str); 7] = [
+    ("coproc bash; echo '", "' >&${COPROC[1]}; exec {COPROC[1]}>&-; wait"),
+    ("function f { bash; }; f <<<'", "'"),
+    ("y='", "'; bash <<<\"$y\""),
+    ("y='", "'; sh <<E\n$y\nE\n"),
+    ("echo '", "' >f; { cat | bash; } < f"),
+    ("echo '", "' >f; exec < f; cat | sh"),
+    ("echo '", "' >f; y=$(cat f); bash <<<$y"),
+];
+/// Rule B: what makes the end of `$(...)` easy to take for another: a split word, an open index, a `#` behind a `)`.
+const INSIDE: [&str; 10] = [
+    "ca\\\nse x in x) :;; esac",
+    "a[1)]",
+    "a=([)]=1)",
+    "echo $(:)# ",
+    "echo a\\\n# ",
+    "case x in x) echo $(:)#;; esac",
+    "$(:)# case x in x) : ;; esac # ",
+    "\na[esacselect esac) 2>&1 case) ]a[$x ",
+    "x[ case x in x ]",
+    "echo `:`",
+];
+/// Rule C: a pattern in the name of the program, which finds the stand-in.
+const PATTERNS: [&str; 14] =
+    ["?h", "g?", "*h", "g*", "*", "[g]h", "@(gh)", "+(gh)", "!(x)", "?(gh)", "g*(h)", "$PATH/@(gh)", "$PATH/?h", "\"$PATH\"/*(gh)"];
+
 /// Made-up texts, always the same ones for one seed.
 struct Texts(u64);
 
@@ -275,10 +328,66 @@ impl Texts {
         (self.0 >> 33) as usize % most
     }
 
+    /// A text for one of the three rules.
+    fn ruled(&mut self) -> String {
+        let call = self.one_of(&["gh pr list", "gh pr list", "g\"h\" pr list"]);
+        match self.below(8) {
+            0 | 1 => {
+                let (source, taker, behind) = (self.one_of(&SOURCES), self.one_of(&TAKERS), self.one_of(&BEHIND));
+                let define = if taker == "f" { "function f { bash; }; " } else { "" };
+                format!("{define}{}{} {taker}{behind}", source.replace('C', call), if source.ends_with('\n') { "|" } else { " |" })
+            }
+            2 => {
+                let (start, end) = INPUTS[self.below(INPUTS.len())];
+                [start, call, end].concat()
+            }
+            3 => {
+                let (inside, between) = (self.one_of(&INSIDE), self.one_of(&["; ", "\n", " "]));
+                format!("echo \"$({inside}{between}{call})\"")
+            }
+            4 => {
+                let (inside, end) = (self.one_of(&INSIDE), self.one_of(&["", "esac ", " ;esac "]));
+                let close = self.one_of(&[") echo \"", " echo \"", "; echo x) \""]);
+                format!("echo \"$({inside}{close}; {call}; echo \"\n{end}) \"")
+            }
+            5 => {
+                // Any signs in `"$(...)"`, with the call behind what can be taken for quoted text, or the other way.
+                let inside: String = (0..=self.below(6)).map(|_| self.one_of(&SIGNS)).collect();
+                if self.below(2) == 0 {
+                    format!("echo \"$({inside}) \"; {call}; echo \"\n) \"")
+                } else {
+                    format!("echo \"$({inside}\n{call})\"")
+                }
+            }
+            6 => {
+                let (inside, ends) = (
+                    self.one_of(&["\\ #", "\\;#", "case x in \\case)", "a[ #", "a[<<E", "@( #", "[[ a =~ ( #"]),
+                    self.one_of(&["", ")", "]", "))"]),
+                );
+                format!("echo \"$(echo {inside} {ends}) \"; {call}; echo \"\n) \"")
+            }
+            _ => {
+                let (file, before) = (self.one_of(&[">gh; ", ">gh; ", ""]), self.one_of(&["", "", "$x ", "x=1 ", "command ", ">gh;"]));
+                format!("shopt -s extglob\n{file}{before}{} pr list", self.one_of(&PATTERNS))
+            }
+        }
+    }
+
     fn text(&mut self) -> String {
         loop {
             let (before, after) = (self.below(8), self.below(5));
             let mut text: String = (0..before).map(|_| self.one_of(&SIGNS)).collect();
+            if self.below(4) == 0 {
+                // Mostly alone, so that bash can read it.
+                text = if self.below(4) == 0 { text + &self.ruled() } else { self.ruled() };
+                if self.below(4) == 0 {
+                    (0..after).for_each(|_| text += self.one_of(&SIGNS));
+                }
+                if !defines(&text) {
+                    return text;
+                }
+                continue;
+            }
             if self.below(16) == 0 {
                 let (start, end) = (self.one_of(&PLAIN_STARTS), self.one_of(&PLAIN_ENDS));
                 let last = self.one_of(&[" ) ", " ;esac ) ", " ;esac ))) "]);
@@ -317,7 +426,7 @@ fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
     const EACH: &str = r#"
         N=0
         while IFS= read -r -d '' text; do
-            ( ulimit -t 1; N=$N exec "$BASH" --norc --noprofile -c "$text" ) 9>&1 > /dev/null 2>&1 < /dev/null
+            ( cd "$N" && ulimit -t 1 && N=$N exec "$BASH" --norc --noprofile -c "$text" ) 9>&1 > /dev/null 2>&1 < /dev/null
             echo "end $N $?"
             N=$((N + 1))
         done"#;
@@ -325,6 +434,10 @@ fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
     let (programs, work) = (folder.path().join("programs"), folder.path().join("work"));
     for folder in [&programs, &work] {
         fs::create_dir(folder).expect("a folder");
+    }
+    // Each text has a folder of its own, so that no file of one is a script for the next.
+    for number in 0..texts.len() {
+        fs::create_dir(work.join(number.to_string())).expect("a folder");
     }
     let gh = programs.join("gh");
     fs::write(&gh, "#!/bin/sh\necho \"ran $N\" >&9\n").expect("the stand-in");
@@ -334,6 +447,11 @@ fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
     let bash = std::env::split_paths(&path).map(|folder| folder.join("bash")).find(|file| file.is_file()).expect("bash is installed");
     for name in ["bash", "sh"] {
         symlink(&bash, programs.join(name)).expect("a shell");
+    }
+    // Two programs that pass a text on. Both write in the folder of the texts only, as the redirections of bash do.
+    for name in ["cat", "tee"] {
+        let program = std::env::split_paths(&path).map(|folder| folder.join(name)).find(|file| file.is_file()).expect("installed");
+        symlink(program, programs.join(name)).expect("a program");
     }
     let mut bash = Command::new(bash)
         .args(["--norc", "--noprofile", "-c", EACH])

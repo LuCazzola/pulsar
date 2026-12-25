@@ -182,6 +182,8 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
     let (mut pattern, mut followed, mut plain_word) = (false, false, false);
     // How many `[` of an index are open, and whether the list of `name=(` is, where a `[` at the start of a word begins one.
     let (mut index, mut list) = (0_usize, false);
+    // Whether a pattern or a regular expression can have begun, where a `#` is a sign of it and no comment.
+    let mut extended = false;
     while let Some(c) = text.get(at) {
         let starts = at == 0 || b" \t\n;&|()".contains(&text[at - 1]);
         let is_word =
@@ -205,6 +207,9 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             b'$' if text.get(at + 1) == Some(&b'\'') => at = ansi_end(text, at + 1)?,
             b'$' if text.get(at + 1) == Some(&b'$') => at += 2, // `$$'...'` is no `$'...'`
             b'#' if text[at - 1] == b')' => return Err(Form),   // behind `$(:)` it goes on with the word, behind `(:)` not
+            // Behind a `\` the sign in front is a part of the word, and so is this `#`.
+            b'#' if starts && text[..at - 1].iter().rev().take_while(|c| **c == b'\\').count() % 2 == 1 => at += 1,
+            b'#' if starts && (index > 0 || extended) => return Err(Form),
             b'#' if starts => {
                 (begins, pattern) = (before, at_pattern);
                 at += line_long(&text[at..]);
@@ -253,6 +258,9 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             }
             b'<' if text[at..].starts_with(b"<<<") => at += 3,
             b'<' if text[at..].starts_with(b"<<") => {
+                if index > 0 {
+                    return Err(Form);
+                }
                 let (name, tabs, plain, end) = heredoc(text, at).ok_or(Form)?;
                 waiting.push((name, tabs, plain));
                 at = end;
@@ -272,6 +280,7 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
                 begins = Begins::Command;
                 let substitution = text[at - 1] == b'$';
                 list |= text[at - 1] == b'=';
+                extended |= b"?*+@!".contains(&text[at - 1]);
                 plain_word |= !substitution && !at_pattern && !open.is_empty();
                 open.push(substitution);
                 at += 1;
@@ -290,7 +299,10 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
                     return if followed && plain_word { Err(Case) } else { Ok(at) };
                 }
             }
-            _ => at += 1,
+            _ => {
+                extended |= text[at..].starts_with(b"=~");
+                at += 1;
+            }
         }
     }
     Err(Open)
@@ -655,7 +667,9 @@ pub fn names(words: &[String]) -> (Vec<usize>, usize) {
             continue;
         }
         out.push(at - 1);
-        if word.starts_with('$') && !last_part(word).0.is_empty() && last_part(word).1.is_empty() && !word.contains('/') {
+        // A `/` inside an expansion is no folder: `${x/}` can be empty.
+        let (part, letters) = last_part(word);
+        if word.starts_with('$') && part == word && letters.is_empty() {
             sure.get_or_insert(out.len());
             continue;
         }
@@ -750,6 +764,9 @@ struct Reader {
     globs: Vec<usize>,
     /// The word has an expansion.
     expands: bool,
+    /// This command is a `case` of the shell, and whether it had begun in front of this word.
+    header: bool,
+    begun_before: bool,
     /// A pattern of a `case` stands here, up to its `)`.
     arm: bool,
     /// A function is defined in the text, so a command in it gets the input of each call.
@@ -853,9 +870,12 @@ impl Reader {
                 let is_grammar = !quoted && RESERVED.contains(&word.as_str());
                 self.test = (self.test || !quoted && word == "[[" && !self.begun && !self.list && self.pattern.is_none())
                     && (quoted && word != "=~" || !quoted && word != "]]");
+                self.begun_before = self.begun;
                 self.begun |= !is_grammar;
                 self.defines |= !quoted && word == "function";
-                let ends_a_header = !quoted && word == "in" && self.now.words.first().is_some_and(|first| first == "case");
+                // Behind a redirection or a quote, `case` is the name of a program.
+                self.header = !quoted && word == "case" && !self.begun_before || self.header && !self.now.words.is_empty();
+                let ends_a_header = !quoted && word == "in" && self.header;
                 self.arm = ends_a_header || self.arm && (quoted || word != "esac");
                 self.regex = word == "=~" || self.regex && word != "]]";
                 let words = spread(&word, &marks)?;
@@ -1394,7 +1414,7 @@ pub const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "ksh", "ash", "fish"
 pub fn is_shell(word: &str) -> bool {
     let known = |name: &str| {
         let rest = word.strip_prefix("${").and_then(|rest| rest.strip_prefix(name));
-        rest.is_some_and(|rest| rest.starts_with(['}', ':', '-']))
+        rest.is_some_and(|rest| rest.starts_with(['}', ':', '-', '#', '%']))
     };
     SHELLS.contains(&base(word)) || known("SHELL") || known("BASH")
 }
@@ -2301,6 +2321,10 @@ mod tests {
 
     #[test]
     fn a_name_is_found_behind_its_folder_and_an_empty_expansion() {
+        // A `/` inside an expansion is no folder.
+        for text in ["${x/} \"${y:-gh}\" a", "${x//a/b} g'h' a"] {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
         for text in ["/usr/bin/gh a", "$(true)gh a", "`true`gh a", "${x}gh a", "$(true)/bin/${x}gh a"] {
             assert!(calls(text), "{text}");
         }
@@ -2353,6 +2377,7 @@ mod tests {
                 "cat x | { y=`SH_`; }",
                 "printf 'x\\ngh a\\n' | SH_",
                 "echo -e 'x\\ngh a' | SH_",
+                "echo 'gh a' | (trap SH_ EXIT)",
                 "echo '-x; gh a' | SH_",
             ] {
                 let text = text.replace("SH_", shell);
@@ -2368,6 +2393,8 @@ mod tests {
             "echo \"$(ca\\\nse x in x) :;; esac; gh a)\"",
             "echo \"$(a[1)]; gh a)\"",
             "echo \"$(a=([)]=1); gh a)\"",
+            "echo \"$(echo \\ # ) \"; gh a; echo \"\n)\"",
+            "echo \"$(echo \\;# ) \"; gh a; echo \"\n)\"",
             "echo \"$(echo $(:)# ) \"; gh a; echo \"\n)\"",
             "echo \"$(echo a\\\n#) \"; gh a; echo \"\n)\"",
             "echo \"$(case x in x) echo $(:)#;; esac) echo \"; gh a; echo \"\nesac ) \"",
@@ -2396,6 +2423,9 @@ mod tests {
             "shopt -s extglob\n!(x) a",
             "shopt -s extglob\n?(gh) a",
             "shopt -s extglob\ng*(h) a",
+            ">gh; \\case x in\n(?h a)",
+            ">gh; >f case x in\n(?h a)",
+            ">gh; echo case x in; (?h a)",
         ] {
             assert_eq!((commands(text).is_err(), running(text).is_err()), (true, true), "{text:?}");
         }
