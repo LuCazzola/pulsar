@@ -219,6 +219,9 @@ fn a_person_with_a_browser_elsewhere_pastes_the_address() {
 
 #[test]
 fn a_form_that_nobody_saw_ends_it_at_once() {
+    // The first call starts openssl. A test beside this one can start it while the page below is open, and until the program is
+    // replaced that child has the socket too: the page would seem to stay open.
+    key();
     let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
     let (here, (_, pasted)) = (computer(folder.path()), channel());
     let wanted = Wanted { computer: &here, repo: "demo", url: URL, owner: "acme", name: "demo", organization: true };

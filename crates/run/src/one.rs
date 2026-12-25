@@ -8,10 +8,11 @@ use base::routines::{self, agent_in};
 use base::runs::{self, Alone, How, Told};
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, files, pause, places, tables};
+use desk::{Desk, Hands, Locks, NotTaken, Project};
 use github::Gh;
 use github::api::Api;
 use github::app::Role;
-use github::asking::{ANSWERS, new_name};
+use github::asking::new_name;
 use github::data::Milestone;
 use github::login::{self, Login};
 use github::milestones::{Preference, ranking};
@@ -52,14 +53,14 @@ pub struct Start<'a> {
     pub preference: &'a Preference,
     /// The end of the run. A session works no longer, whatever its agent may.
     pub deadline: Option<&'a Zoned>,
-    /// The person asked for this one session, so their own pause does not hold it. One of pulsar itself does.
-    pub in_a_pause: bool,
+    /// The pull request whose review the person asked for. Their own pause does not hold this session. One of pulsar itself does.
+    pub asked_for: Option<u64>,
 }
 
 impl Start<'_> {
     pub(crate) fn is_paused(&self, computer: &Computer) -> bool {
         let repo = self.routine.repo();
-        pause::on(computer, repo) && !(self.in_a_pause && pause::why(computer, repo).is_ok_and(|why| why.is_empty()))
+        pause::on(computer, repo) && !(self.asked_for.is_some() && pause::why(computer, repo).is_ok_and(|why| why.is_empty()))
     }
 }
 
@@ -221,8 +222,14 @@ impl Attempt<'_> {
             waiting::make_labels(computer, repo, &clone)?;
         }
         let program = computer.program()?;
-        let answers = self.folder.join(ANSWERS);
-        fs::create_dir(&answers).map_err(|error| Fault::at(&answers, error))?;
+        let me = base::github::me(&clone.folder);
+        let hands = Box::new(|| Hands::open(computer, repo, url));
+        let project = Project { computer, routine, settings: &settings, protected: &protected, bot, me, hands };
+        let bot = &project.bot;
+        let mut desk = Desk::open(&project, work.folder(), Locks::of(computer, repo, routine.id())?)?;
+        if let Some(pull) = self.start.asked_for {
+            desk = desk.asked_for(pull);
+        }
         let policy = Reach {
             agent: agent.as_ref(),
             settings: &settings,
@@ -230,7 +237,7 @@ impl Attempt<'_> {
             program: &program,
             routine,
             tag: self.tag,
-            me: base::github::ask(&clone.folder, "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0),
+            me,
             questions: &[],
         }
         .grant(computer, &work)?;
@@ -281,8 +288,23 @@ impl Attempt<'_> {
         let ledger = Ledger::of(computer, repo);
         let by = self.start.of.as_ref().map_or("", |(by, _)| by);
         let spending = ledger.begin(routine.agent().unwrap_or(routine.id()), by, session.limit)?;
-        let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &work, || fit.run(computer, &session));
+        // The last thing that can hold the session back: from here on, the locks are given back below.
+        if role == Role::Plan
+            && let Err(why) = desk.plan()
+        {
+            let how = if matches!(why, NotTaken::Taken(_)) { How::Busy } else { How::PreflightFailed };
+            self.is_over(desk, false);
+            ledger.end(spending, Some(0.0))?;
+            return Ok(Closing::of(how, why.to_string()));
+        }
+        let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
+        let was_cut = match &end {
+            Ok(End::NotStarted { .. }) => false,
+            Ok(End::Ended(answer)) => answer.failed || answer.cut.is_some(),
+            Ok(End::TimedOut) | Err(_) => true,
+        };
+        self.is_over(desk, was_cut);
         let usd = match &end {
             Ok(End::NotStarted { .. }) => Some(0.0),
             Ok(End::Ended(answer)) => answer.cost_usd,
@@ -302,6 +324,12 @@ impl Attempt<'_> {
             Ok(End::TimedOut) => Closing::of(How::Timeout, late(routine, minutes, prompt.settings)),
             Ok(End::Ended(answer)) => self.closed(&work, answer),
         })
+    }
+
+    fn is_over(&self, desk: Desk, was_cut: bool) {
+        if let Err(fault) = desk.end(was_cut) {
+            self.computer.warn(format!("{}: what the session held is not all given back: {fault}", self.routine.id()));
+        }
     }
 
     /// Its caches, and the names on its commits: on GitHub a commit leads back to the run and to its records here.
