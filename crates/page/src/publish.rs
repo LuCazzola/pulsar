@@ -205,8 +205,9 @@ impl Look<'_> {
         let places: Vec<String> = drafts.iter().map(|draft| draft.place.clone()).collect();
         let mut with_pictures = true;
         for _ in 0..TRIES {
-            let tree = self.here.fetch(&self.blobs())?;
+            let mut tree = self.here.fetch(&self.blobs())?;
             self.tell(&tree)?;
+            self.put_back(&mut tree);
             // Only now: the first fetch makes the folder that the blobs are kept in.
             for draft in drafts.iter_mut().filter(|draft| draft.blob.is_empty()) {
                 draft.blob = self.here.store(&draft.state)?;
@@ -374,6 +375,18 @@ impl Look<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The new commit starts from what is there. So where somebody else changed a state of this computer, its own one goes in
+    /// again, also when this push has no new one for that place.
+    fn put_back(&self, tree: &mut Tree) {
+        for place in self.places.values() {
+            if self.is_strange(tree, place)
+                && let Some(known) = self.blobs_of(place).pop()
+            {
+                tree.files.insert(format!("{place}/state.json"), known);
+            }
+        }
     }
 
     /// Whether the state at this place is not the one that this computer wrote, or a picture there is another one. The token of
