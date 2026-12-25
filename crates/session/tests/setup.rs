@@ -153,43 +153,70 @@ fn mounts(options: &str) -> Vec<(PathBuf, bool)> {
     out
 }
 
+struct Linked {
+    what: &'static str,
+    /// Each link, and where it leads.
+    links: &'static [(&'static str, &'static str)],
+    reads: &'static [&'static str],
+    hidden: &'static str,
+    /// Where the box would show it.
+    names: &'static [&'static str],
+}
+
 /// A box shows one folder at more than one name when a link leads to it. What is hidden is hidden at all of them.
 #[test]
 fn a_hidden_folder_is_hidden_at_each_name_that_the_box_gives_it() {
-    let cases: [(&str, &[(&str, &str)], &[&str], &str, &[&str]); 7] = [
-        ("a link", &[("home/data", "disk/data")], &["~/data"], "~/data/private", &["home/data/private", "disk/data/private"]),
-        ("a file", &[("home/data", "disk/data")], &["~/data"], "~/data/key", &["home/data/key", "disk/data/key"]),
-        ("the open folder itself", &[("home/data", "disk/data")], &["~/data"], "~/data", &["home/data", "disk/data"]),
-        (
-            "a link in the middle of a path",
-            &[("home/far", "disk")],
-            &["~/far/data"],
-            "~/far/data/private",
-            &["home/far/data/private", "disk/data/private"],
-        ),
-        (
-            "a link in an open folder",
-            &[("home/data", "disk/data"), ("disk/data/short", "disk/data/deep")],
-            &["~/data"],
-            "~/data/short/private",
-            &["home/data/deep/private", "disk/data/deep/private"],
-        ),
-        (
-            "a link in an open folder that leads out of it",
-            &[("home/own/out", "disk/data")],
-            &["~/own"],
-            "~/own/out/private",
-            &["disk/data/private"],
-        ),
-        (
-            "two links to one folder",
-            &[("home/one", "disk/data"), ("home/two", "disk/data")],
-            &["~/one", "~/two"],
-            "~/one/private",
-            &["home/one/private", "home/two/private", "disk/data/private"],
-        ),
-    ];
-    for (what, links, reads, hidden, names) in cases {
+    for Linked { what, links, reads, hidden, names } in [
+        Linked {
+            what: "a link",
+            links: &[("home/data", "disk/data")],
+            reads: &["~/data"],
+            hidden: "~/data/private",
+            names: &["home/data/private", "disk/data/private"],
+        },
+        Linked {
+            what: "a file",
+            links: &[("home/data", "disk/data")],
+            reads: &["~/data"],
+            hidden: "~/data/key",
+            names: &["home/data/key", "disk/data/key"],
+        },
+        Linked {
+            what: "the open folder itself",
+            links: &[("home/data", "disk/data")],
+            reads: &["~/data"],
+            hidden: "~/data",
+            names: &["home/data", "disk/data"],
+        },
+        Linked {
+            what: "a link in the middle of a path",
+            links: &[("home/far", "disk")],
+            reads: &["~/far/data"],
+            hidden: "~/far/data/private",
+            names: &["home/far/data/private", "disk/data/private"],
+        },
+        Linked {
+            what: "a link in an open folder",
+            links: &[("home/data", "disk/data"), ("disk/data/short", "disk/data/deep")],
+            reads: &["~/data"],
+            hidden: "~/data/short/private",
+            names: &["home/data/deep/private", "disk/data/deep/private"],
+        },
+        Linked {
+            what: "a link in an open folder that leads out of it",
+            links: &[("home/own/out", "disk/data")],
+            reads: &["~/own"],
+            hidden: "~/own/out/private",
+            names: &["disk/data/private"],
+        },
+        Linked {
+            what: "two links to one folder",
+            links: &[("home/one", "disk/data"), ("home/two", "disk/data")],
+            reads: &["~/one", "~/two"],
+            hidden: "~/one/private",
+            names: &["home/one/private", "home/two/private", "disk/data/private"],
+        },
+    ] {
         let place = Place::within(Path::new(env!("CARGO_TARGET_TMPDIR"))); // the box has a /tmp of its own
         for folder in ["home/own", "disk/data/private", "disk/data/deep/private"] {
             fs::create_dir_all(place.path(folder)).expect("a folder");
