@@ -7,6 +7,15 @@
 //!
 //! They read the text of a command, so they stop slips and requests that somebody hid in a text. They stop no disguised
 //! command: the token of the session, the sandbox and the runner do.
+//!
+//! ## Decisions
+//!
+//! - **Real bash tests the reader of a command.** `shell/search.rs` in `guard` makes short texts from the signs that bash
+//!   treats in a special way. Bash runs each one with a stand-in for `gh`. Where the stand-in starts, both guards must see
+//!   the call. A text that the reader does not know is `Unsure`, and then all of it counts as something that runs.
+//! - **A guard starts in less than 10 ms.** The median of 20 starts on one command was 4.4 to 6.9 ms for `session-guard`,
+//!   7.1 to 7.9 ms for `role-guard`, and 5.1 to 5.7 ms for `login-guard`. That was on 2026-12-25, in three rounds on 20
+//!   processors with a load of 67. No test asserts it, because a slow computer would fail by chance.
 pub mod call;
 pub mod claude_code;
 pub mod login;

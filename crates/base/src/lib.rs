@@ -2,6 +2,13 @@
 //!
 //! It reads and writes every file as pulsar 0.3.22 does, so the two programs can take turns on one computer. A file with
 //! a wrong form is a [`Fault`] that names the file, and never a panic.
+//!
+//! ## Decisions
+//!
+//! - **A `Team` in a file passed each check.** `teamfile.rs` in `base` makes one only from data that it checked, for `save`
+//!   and for `take`. So no computer writes a team that another one refuses.
+//! - **A person's own JSON keeps its order.** `ordered.rs` reads it so, and a clean-up of `.claude/settings.json` moves
+//!   none of its lines.
 pub mod claude_code;
 pub mod computer;
 pub mod consent;

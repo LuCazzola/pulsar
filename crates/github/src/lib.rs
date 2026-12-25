@@ -8,6 +8,14 @@
 //! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
 //! - [`runner`] is the runner's own way there. No command of a session has it.
 //! - `guard` decides who is trusted. [`trust`] and [`writers`] bring it GitHub's answers. No other module asks it.
+//!
+//! ## Decisions
+//!
+//! - **The page that takes the app's key hands on, and decides nothing.** `newapp` in `github` listens on `127.0.0.1`
+//!   during this one step. Each answer goes to the one loop that uses the code, so a code is used once. The form is at a
+//!   secret address, because it holds the `state`.
+//! - **A check of the app has three ends.** It passed, it is wrong with its repair, or GitHub did not say. `app_checks`
+//!   gives these as data, and "not known" is never a pass.
 pub mod api;
 pub mod app;
 pub mod app_checks;

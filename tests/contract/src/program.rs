@@ -70,7 +70,7 @@ const IN_RUST: &[&str] = &[
 ];
 
 /// With this variable `run` is Python's too, and only the other commands are of the Rust program. It is for the cases that need
-/// what the Rust run does not do yet: its desk, and the state of the control page.
+/// what the Rust run does not do yet, such as the state of the control page.
 const PYTHONS_RUN: &str = "CONTRACT_PYTHONS_RUN";
 
 fn runs_in_python() -> bool {

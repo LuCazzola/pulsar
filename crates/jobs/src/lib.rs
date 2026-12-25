@@ -7,6 +7,13 @@
 //! What a session asks for becomes a [`Wanted`](asked::Wanted) first, which has no field for an option of `ssh`, `sbatch` or a box.
 //!
 //! Files, folders and answers keep the form of pulsar 0.3.22, so its watcher can take each job on.
+//!
+//! ## Decisions
+//!
+//! - **What runs at a place stays a text for `sh`**, `crates/jobs/src/far.sh`, the same as Python's. So a place needs
+//!   nothing installed, and either program can end a job that the other started. A test compares the two texts.
+//! - **A job's record says how it ends before its folder at the place goes.** A crash between the two would else make a
+//!   finished job a lost one. When the place goes silent before that, the job closes with this end after an hour.
 pub mod asked;
 pub mod choose;
 mod issue;
