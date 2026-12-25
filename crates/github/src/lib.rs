@@ -17,6 +17,7 @@ pub mod collection;
 pub mod data;
 pub mod gh;
 pub mod labels;
+pub mod lines;
 pub mod login;
 pub mod milestones;
 pub mod newapp;

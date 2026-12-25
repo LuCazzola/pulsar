@@ -242,6 +242,13 @@ pub fn save(computer: &Computer, routine: &Routine) -> Result<()> {
     computer.timer.install(id, &computer.installed(), &["run", id], &env, routine.text("schedule"), routine.enabled())
 }
 
+/// Start the installed program with these words, so that it outlives this process.
+pub fn start_apart(computer: &Computer, name: &str, words: &[&str]) -> Result<()> {
+    let program = computer.installed();
+    let program = program.to_str().ok_or_else(|| Fault::at(&program, "has a name that is no text"))?;
+    computer.timer.start_detached(name, program, words, &[("PATH".into(), unit_path(computer))])
+}
+
 /// Where the file of a routine that is gone stays. One made by hand is nowhere else.
 pub fn removed_path(computer: &Computer, id: &str) -> PathBuf {
     path_of(computer, id).with_extension("removed")

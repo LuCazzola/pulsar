@@ -2,15 +2,26 @@
 use std::path::Path;
 
 use base::lines::{AZIMUTH, WORK_STATES};
+use base::repository::Clone as Cached;
 use base::{Result, Table, files, tables};
+
+const FILE: &str = ".skills/azimuth/azimuth.toml";
 
 /// `[labels]` of the repository's `azimuth.toml`, None without that file.
 pub struct Labels(Option<Table>);
 
 impl Labels {
     pub fn of(checkout: &Path) -> Result<Labels> {
-        let text = files::text(&checkout.join(".skills/azimuth/azimuth.toml"))?;
-        Ok(Labels(text.map(|text| tables::table(&tables::parse(&text).unwrap_or_default(), "labels").clone())))
+        Ok(Labels::in_text(files::text(&checkout.join(FILE))?))
+    }
+
+    /// As the default branch has them. The files of the cache clone can be old.
+    pub fn at_default(clone: &Cached) -> Result<Labels> {
+        Ok(Labels::in_text(clone.text(FILE)?))
+    }
+
+    fn in_text(text: Option<String>) -> Labels {
+        Labels(text.map(|text| tables::table(&tables::parse(&text).unwrap_or_default(), "labels").clone()))
     }
 
     /// The label of a state: the name that the repository gives it, else that of azimuth, else that of the state.

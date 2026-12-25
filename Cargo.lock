@@ -533,6 +533,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "requests"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "github",
+ "guard",
+ "jiff",
+ "regex",
+ "run",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,262 @@
+//! The form of a request: one table goes through Python's `read_shape` and through this crate, and both give the same answer.
+use std::path::Path;
+
+use base::programs::{answer_to, command};
+use jiff::Timestamp;
+use requests::Request;
+use requests::shape::Id;
+use serde_json::{Value, json};
+
+const ID: &str = "00000000-1111-4222-8333-444444444444";
+const NOW: &str = "2026-12-25T06:00:00Z";
+const MADE: &str = "2026-12-25T05:59:00.123Z";
+
+fn now() -> Timestamp {
+    NOW.parse().expect("a time")
+}
+
+/// What this crate says to each text: why it is refused, "" when it is taken.
+fn rust(texts: &[String]) -> Vec<String> {
+    let id = Id::of(ID).expect("an id");
+    texts
+        .iter()
+        .map(|text| Request::read(text.as_bytes(), &id, now(), now()).err().map_or_else(String::new, |why| why.to_string()))
+        .collect()
+}
+
+fn python(texts: &[String]) -> Vec<String> {
+    let folder = tempfile::tempdir().expect("a folder");
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut python = command("python3", &["-c", include_str!("like_python.py")], None);
+    python.env("HOME", folder.path()).env("PULSAR_HOME", folder.path()).env("PYTHONDONTWRITEBYTECODE", "1");
+    let asked = json!({"part": "read", "repository": top, "id": ID, "now": NOW, "texts": texts});
+    let said = answer_to(python, &asked.to_string(), Some(120));
+    assert!(said.ok, "{}", said.err);
+    serde_json::from_str(said.text().lines().last().expect("a line")).expect("a list")
+}
+
+/// Each request as the page sends it, some with more than one good value.
+fn good() -> Vec<Value> {
+    let (squad, talk, sum) = ("nightly", "00000000-aaaa-4bbb-8ccc-dddddddddddd", "a1".repeat(20));
+    let set =
+        |agent: Value, key: &str, value: Value| json!({"do": "set", "constellation": squad, "agent": agent, "key": key, "value": value});
+    let mut all = vec![
+        json!({"do": "pause"}),
+        json!({"do": "resume"}),
+        json!({"do": "answer", "ask": "issue-5", "value": "Yes,\n\tdo it", "head": sum}),
+        json!({"do": "answer", "ask": "merge-20", "value": "no", "head": "b".repeat(64)}),
+        set(Value::Null, "on", json!(false)),
+        set(Value::Null, "schedule", json!("Mon..Fri *-*-* 04:00:00 Europe/Rome")),
+        set(Value::Null, "schedule", json!("")),
+        set(json!("builder"), "harness", json!("claude-code")),
+        set(json!("builder"), "model", json!("opus[1m]")),
+        set(json!("builder"), "effort", json!("max")),
+        set(json!("builder"), "method", json!("lion")),
+        set(json!("builder"), "max_minutes", json!(1440)),
+        set(json!("builder"), "max_tasks", json!(1)),
+        json!({"do": "constellation-add", "constellation": "mine", "does": "", "schedule": "", "agents": ["builder", "planner"]}),
+        json!({"do": "constellation-agents", "constellation": squad, "agents": []}),
+        json!({"do": "task-line", "number": 5, "mark": ""}),
+        json!({"do": "task-line", "number": 1_000_000_000, "mark": "explore"}),
+        json!({"do": "rank", "order": [[3, 4], [5]]}),
+        json!({"do": "milestone-close", "number": 3}),
+        json!({"do": "milestone-due", "number": 3, "due": "2099-03-01"}),
+        json!({"do": "milestone-due", "number": 3, "due": ""}),
+        json!({"do": "talk-start", "talk": talk, "about": "new", "wish": "Save the list"}),
+        json!({"do": "talk-start", "talk": talk, "about": 3, "wish": "Save the list"}),
+        json!({"do": "talk-start", "talk": talk, "about": "3", "wish": "Save the list"}),
+        json!({"do": "talk-answer", "talk": talk, "count": 0, "value": "Yes"}),
+        json!({"do": "ask-about", "item": "pull-30", "text": "Why?", "at": null}),
+        json!({"do": "ask-about", "item": "issue-30", "text": "Why?", "at": 3.2}),
+        json!({"do": "job-stop", "job": "j0123abcd"}),
+        json!({"do": "job-ask", "job": "j0123abcd", "text": "How far is it?"}),
+    ];
+    all.extend(
+        ["run-once", "stop", "stop-round", "stop-undo", "constellation-remove", "constellation-back"]
+            .map(|kind| json!({"do": kind, "constellation": squad})),
+    );
+    all.extend(["talk-create", "talk-cancel"].map(|kind| json!({"do": kind, "talk": talk})));
+    for prefer in [Value::Null, json!("fast"), json!("any"), json!("even"), json!(3)] {
+        all.push(json!({"do": "restless", "constellation": squad, "until": "2026-12-25T09:00:00+02:00", "prefer": prefer}));
+    }
+    for one in &mut all {
+        for (key, value) in [("v", json!(1)), ("id", json!(ID)), ("made", json!(MADE))] {
+            one[key] = value;
+        }
+    }
+    all
+}
+
+/// Values that some key of some request must not take.
+fn strange() -> Vec<Value> {
+    let texts = [
+        "",
+        " ",
+        "x",
+        "new",
+        "old",
+        "no",
+        "../nightly",
+        "nightly.toml/..",
+        "nightly\n",
+        "Nightly",
+        "-x",
+        "--help",
+        "*fast",
+        "slow",
+        "sandbox",
+        "people",
+        "can",
+        "account",
+        "protect",
+        "target",
+        "on",
+        "model",
+        "max_tasks",
+        "issue-0",
+        "issue-05",
+        "issue-5/../7",
+        "issue-1234567890",
+        "merge-20",
+        "pull-30",
+        "2099-02-31",
+        "2099-3-01",
+        "20990301",
+        "2026-12-25T09:00:00",
+        "2026-12-25T09:00:00Z",
+        "2026-13-25T09:00:00Z",
+        "2026-12-25T25:00:00Z",
+        "*-*-* 04:00:00\nOnBootSec=1",
+        "\u{1b}[2J",
+        "a\r\nb",
+        "a\u{7f}",
+        "\u{0}",
+        "claude-code",
+        "j0123ABCD",
+        "--all",
+        "é",
+        "\u{85}\u{a0}",
+    ];
+    let mut all: Vec<Value> = texts.map(Value::from).into();
+    let long = [40, 41, 81, 82, 200, 201, 2000, 2001, 4000, 4001].map(|length| json!("x".repeat(length)));
+    all.extend(long);
+    all.extend([
+        json!(null),
+        json!(true),
+        json!(false),
+        json!(-1),
+        json!(0),
+        json!(1),
+        json!(4),
+        json!(5),
+        json!(100),
+        json!(101),
+        json!(1000),
+        json!(1001),
+        json!(1441),
+    ]);
+    all.extend([json!(1.0), json!(1.5), json!(86400), json!(86400.5), json!(1_000_000_001), json!(u64::MAX), json!(1e300)]);
+    all.extend([
+        json!([]),
+        json!({}),
+        json!([[]]),
+        json!([[3], []]),
+        json!([[3], [3]]),
+        json!([[3, 3]]),
+        json!([[0]]),
+        json!([["3"]]),
+        json!([3]),
+        json!({"a": 1}),
+    ]);
+    all.extend([
+        json!(["builder", "builder"]),
+        json!(["../builder"]),
+        json!([1]),
+        json!(vec!["a"; 13]),
+        json!((0..13).map(|n| format!("a{n}")).collect::<Vec<_>>()),
+    ]);
+    all.push(json!((1..=101).map(|n| vec![n]).collect::<Vec<_>>()));
+    all
+}
+
+#[test]
+fn both_programs_take_the_same_requests_and_refuse_the_same() {
+    let mut texts: Vec<String> = Vec::new();
+    let (good, strange) = (good(), strange());
+    texts.extend(good.iter().map(Value::to_string));
+    let taken = texts.len();
+    for one in &good {
+        let keys: Vec<&String> = one.as_object().expect("an object").keys().collect();
+        for key in &keys {
+            let mut without = one.clone();
+            without.as_object_mut().expect("an object").remove(*key);
+            texts.push(without.to_string());
+            without["zeta"] = json!(1);
+            texts.push(without.to_string());
+            for value in &strange {
+                let mut other = one.clone();
+                other[*key] = value.clone();
+                texts.push(other.to_string());
+            }
+        }
+        for (key, value) in [
+            ("alpha", json!(1)),
+            ("command", json!("ls")),
+            ("path", json!("/etc/passwd")),
+            ("agent", Value::Null),
+            (&"k".repeat(60), json!(1)),
+        ] {
+            let mut more = one.clone();
+            if more.get(key).is_none() {
+                more[key] = value;
+                texts.push(more.to_string());
+            }
+        }
+    }
+    // The text itself.
+    let whole = good[4].to_string();
+    texts.extend([
+        whole.replacen('{', r#"{"value": true, "#, 1),
+        whole.replacen("false", r#"{"a": 1, "a": 2}"#, 1),
+        whole[..whole.len() / 2].to_string(),
+        format!("[{whole}]"),
+        format!("{whole} x"),
+        format!("\u{feff}{whole}"),
+        whole.replacen("nightly", r"\ud800", 1),
+        whole.replacen("nightly", r"nigh\u0074ly", 1),
+        whole.replacen("\"v\":1", "\"v\":1.0", 1),
+        "[".repeat(9000),
+        String::new(),
+        "null".into(),
+        "7".into(),
+    ]);
+    // Its age.
+    for made in
+        ["2026-12-24T05:59:59Z", "2026-12-24T06:00:00Z", "2026-12-25T06:15:00Z", "2026-12-25T06:15:01Z", "2026-12-25T05:59:00", "yesterday"]
+    {
+        let mut one = good[0].clone();
+        one["made"] = json!(made);
+        texts.push(one.to_string());
+    }
+    let begun = std::time::Instant::now();
+    let (rust, python) = (rust(&texts), python(&texts));
+    eprintln!("took {:?}", begun.elapsed());
+    assert!(rust[..taken].iter().all(String::is_empty), "{:?}", &rust[..taken]);
+    let differ: Vec<_> = texts.iter().zip(rust.iter().zip(&python)).filter(|(_, (rust, python))| rust != python).collect();
+    assert!(differ.is_empty(), "{} of {} differ, such as {:#?}", differ.len(), texts.len(), &differ[..differ.len().min(12)]);
+    let refused = rust.iter().filter(|why| !why.is_empty()).count();
+    assert!(refused > 10 * taken, "{refused} of {} were refused", texts.len());
+    println!("{} requests, {refused} refused by both", texts.len());
+}
+
+/// Both times count: a request that somebody pushes again is as old as it was.
+#[test]
+fn an_old_request_stays_old_and_a_long_one_is_not_read() {
+    let (id, one) = (Id::of(ID).expect("an id"), good()[0].to_string());
+    let read = |text: &str, pushed: &str| Request::read(text.as_bytes(), &id, pushed.parse().expect("a time"), now()).map_err(|why| why.0);
+    assert!(read(&one, NOW).is_ok());
+    assert!(read(&one, "2026-12-24T05:59:59Z").is_err_and(|why| why.contains("older than 24 hours")));
+    let old = one.replace(MADE, "2026-12-24T05:59:59Z");
+    assert!(read(&old, NOW).is_err_and(|why| why.contains("older than 24 hours")));
+    assert!(read(&format!("{one}{}", " ".repeat(20_000)), NOW).is_err_and(|why| why.contains("too long")));
+}

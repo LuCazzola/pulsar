@@ -37,6 +37,8 @@ struct Named {
 pub struct Policy {
     /// The part that decides who is trusted.
     pub trust: guards::Policy,
+    /// The same with those people alone who may control pulsar.
+    control: guards::Policy,
     /// The reviewer decides the pull requests of people too.
     reviews_all: bool,
 }
@@ -82,7 +84,11 @@ impl Policy {
 
     fn by(named: &Named, owner: Account) -> Policy {
         let people = named.people.iter().chain(&named.control).map(String::as_str);
-        Policy { trust: guards::Policy::new(owner, &named.app, people, Some(named.me)), reviews_all: named.scope == "all" }
+        Policy {
+            control: guards::Policy::new(owner.clone(), "", named.control.iter().map(String::as_str), None),
+            trust: guards::Policy::new(owner, &named.app, people, Some(named.me)),
+            reviews_all: named.scope == "all",
+        }
     }
 
     /// What this account is here, None for everybody else.
@@ -98,6 +104,11 @@ impl Policy {
     /// Whether a comment of this account answers a question of the agents.
     pub fn may_answer(&self, user: Option<&Account>) -> bool {
         matches!(self.standing(user), Some(Standing::Owner | Standing::Person))
+    }
+
+    /// Whether pulsar does what this account asks for on the control page: a start, a pause, a setting, a milestone.
+    pub fn may_control(&self, user: &Account) -> bool {
+        self.control.standing(user).is_some()
     }
 
     /// Whether the agents wrote this comment.
@@ -176,6 +187,11 @@ mod tests {
         ] {
             assert_eq!((policy.trusts(Some(&who)), policy.may_answer(Some(&who))), (true, answers), "{who:?}");
         }
+        let controls = [("own", 1, "User", true), ("cay", 4, "User", true), ("ann", 9, "User", false), ("pulsar-x[bot]", 7, "Bot", false)];
+        for (login, id, kind, may) in controls {
+            assert_eq!(policy.may_control(&user(login, id, kind)), may, "{login}");
+        }
+        assert!(!policy.may_control(&user("own", 3, "User")) && !policy.may_control(&Account::default()));
         for who in [Some(user("bob", 3, "User")), Some(user("eve", 3, "User")), Some(Account::default()), None] {
             assert!(!policy.trusts(who.as_ref()) && !policy.may_answer(who.as_ref()), "{who:?}");
         }
