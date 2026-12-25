@@ -62,6 +62,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/desk` | what the runner does on GitHub with its own token: the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github` and `crates/guard` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, and the tokens of the app | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
+| `crates/page` | the control page's side of this computer: what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in | `crates/base` and `crates/guard` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
@@ -84,6 +85,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A check's result is a file.** `session::checks` gives each check a file for its output and one for its exit code. No word of an output is read as a result. A check that writes the file of another check on purpose is not stopped: both run in one sandbox.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
+- **What an agent shows is checked twice, by the same code.** `pulsar show` in the session and `Store::collect` in the runner both make a `Medium` and an `Item`, and nothing else can make them. The runner opens each folder of the session by its handle, so a link that comes later leads nowhere.
+- **The token of a phone cannot be printed.** `Token`, `Phone` and `Link` have no `Debug` and no `Display`. Only a token that passed the check becomes a `Phone`, and a `Link` takes nothing else. Only 403 and 404 say that a permission is missing. GitHub's limit, a fault of its server and each other answer leave a doubt, and no token passes with one.
 - **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.
 - **What runs at a place stays a text for `sh`**, `crates/jobs/src/far.sh`, the same as Python's. So a place needs nothing installed, and either program can end a job that the other started. A test compares the two texts.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.

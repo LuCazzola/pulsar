@@ -5,6 +5,7 @@ mod guards;
 mod hook;
 mod login_test;
 mod on_github;
+mod page;
 mod place;
 mod show;
 mod team;
@@ -120,6 +121,8 @@ enum Command {
     },
     /// Compare what a repository has of pulsar with this version. Changes nothing unless asked
     Compare(update::Compare),
+    /// Show a person a picture, a video or a chart with a task (for an agent session)
+    Show(page::Show),
     /// Link a repository
     Setup {
         #[command(subcommand)]
@@ -245,6 +248,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?,
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
+        Command::Show(asked) => page::show(computer, &asked)?,
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Verify { path } => {
             if !verify::verify(computer, &path)? {

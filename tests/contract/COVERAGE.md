@@ -101,6 +101,15 @@ What they do in another way than Python, on purpose:
 - `record`, `ask`, `notebook` and `session-guard` also refuse an `@name` right behind a code span, as in ``x`y`@name``. Python passes it.
 - `notebook --answer` needs `--text`.
 
+Of the control page the Rust program has the command `show`. `crates/page` also has these parts, with no command yet:
+
+- The runner's side of `show`, which takes the files after a session. Python's `run` does it until the Rust run is there. `crates/page/tests/python.rs` compares what both keep of one session.
+- The check of a phone's token, the seal and the QR code. The command `page` stays Python's, with its questions at the terminal. The tests of the crate try the check on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
+
+Known difference: the runner's side in Rust reads no more notes of a session after 100 wrong ones. It also tells when its index was damaged, where Python starts a new one in silence.
+
+Known difference: Python's check of a phone's token takes each answer that it does not know for a missing permission, also a 502 of GitHub's server (#105). So a token that is too wide can pass. The Rust check takes only 403 and 404 for that. After another answer it takes no token, and says that the token was not checked.
+
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
