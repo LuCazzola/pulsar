@@ -887,6 +887,30 @@ fn a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not() {
     assert_eq!(media, [format!("{}/media/{sum}.png", page.place)]);
 }
 
+/// It works in the folder of the run that was cut, and not in that of its own run.
+#[test]
+fn what_a_session_shows_after_it_was_cut_goes_to_the_page() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    let shows =
+        format!("echo {PNG} | base64 -d > a.png && pulsar show a.png --task 5 --title 'The new list' --text 'The list is short now.'");
+    let claims = bash("gh api repos/{owner}/{repo}/issues/5/labels -f labels[]=in-progress");
+    world.plays("builder", json!([{"error": true, "calls": [claims]}, {"calls": [bash(&shows)], "report": "Built it."}]));
+    for _ in 0..2 {
+        page.pulsar(&["run", "demo-builder"]);
+    }
+    assert_eq!((passed(world, "builder"), world.sessions()[1]["resumed"].clone()), (vec![true], json!(true)), "{:#?}", world.sessions());
+    let record = world.runs("demo-builder").pop().expect("a record");
+    assert_eq!((&record["resumed"], &record["tasks"]), (&json!(true), &json!([5])), "{record}");
+    let done = page.publish();
+    assert_eq!(done.code, Some(0), "{done:?}");
+    let state = state_with(&page, &["state.report[].items"]);
+    let mut items = state["report"].as_array().expect("a list").iter().flat_map(|part| part["items"].as_array().expect("a list"));
+    assert!(items.any(|item| item["id"] == "issue-5" && item["media"]["kind"] == "image"), "{}", state["report"]);
+}
+
 // --- pulsar page, pulsar milestone ----------------------------------------------
 
 #[test]

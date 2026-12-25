@@ -37,6 +37,8 @@ mod record;
 mod requests;
 #[path = "../found/role_guard.rs"]
 mod role_guard;
+#[path = "../found/run.rs"]
+mod run;
 #[path = "../found/team_save.rs"]
 mod team_save;
 #[path = "../attacks/trust.rs"]

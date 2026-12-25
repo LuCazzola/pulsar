@@ -10,7 +10,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `install` | `setup::install_moves_to_a_new_version_in_one_step` |
 | `update` | `setup::update_brings_the_plugin_and_then_the_program` |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
-| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_waits`, `passes::a_planner_finds_the_labels_of_the_lines`, `passes::a_constellation_that_runs_is_not_started_twice`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_damaged_record_of_costs_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it` |
+| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_waits`, `passes::a_planner_finds_the_labels_of_the_lines`, `passes::a_constellation_that_runs_is_not_started_twice`, `passes::a_session_ends_with_the_time_of_its_run`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_damaged_record_of_costs_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`, `run::no_further_session_starts_after_the_app_changed_the_default_branch`. A large one: `stops::a_run_over_its_limit_on_the_disk_may_only_delete_and_save_its_work`. The milestones around it: `passes::a_milestone_that_changed_during_a_session_is_told_and_one_of_the_app_is_closed`, `passes::a_planner_finds_each_open_issue_in_an_open_milestone`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it`, `stops::a_cut_session_waits_while_it_cannot_start`, `stops::a_cut_session_starts_new_when_another_computer_has_its_issue`, `run::the_record_says_why_a_cut_session_did_not_go_on`, `run::a_cut_session_that_does_not_start_again_is_lost_and_one_that_only_waits_is_not`, `run::a_cut_session_that_waits_for_its_usage_limit_keeps_its_lock`, `stops::a_cut_session_that_held_a_lock_goes_on_with_it`, `stops::a_session_that_is_cut_leaves_a_note_with_the_lock_that_it_took`, `stops::a_planner_that_is_cut_before_it_starts_keeps_the_lock_of_the_round` |
 | `restless` | `passes::a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle`, `passes::a_restless_run_goes_on_as_the_program_that_replaced_it`, `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
 | `list` | `commands::list_shows_each_routine_with_its_time_and_its_last_result` |
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
@@ -92,9 +92,6 @@ Known difference: `hook questions` of the Rust program is silent in an agent's s
 
 What the Rust `run` does not do yet:
 
-- It does not measure the size of a run for `[limits] run_gb`, and it leaves the large folders of a finished run on the disk (#130).
-- A session that was cut does not go on. The next one starts new (#130). So the note of a session that Python cut starts no line.
-- It does not tell the person of a milestone that changed during a session, and it moves no issue to `Issueless` (#123).
 - Its planner does not hear on which issue a person asked something.
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
@@ -108,9 +105,11 @@ Known difference: outside a pause, the session of Python's `verify` can push for
 
 Known difference: the Rust run also records a pause that ends it in the middle, the deadline of a restless run, and a stop between two passes. Python only prints these. The tests in `crates/run/src/passes.rs` and `restless.rs` show each record. A fault in one pass ends no restless run of the Rust program: it waits and tries again. Python ends there.
 
-`crates/run` also has the size of a run, and what goes after it. The run does not ask them yet (#130). `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
+Known difference: the record of a Rust run has the reason for each cut session that did not go on, and Python's for some. A cut session that a spent usage limit holds back is tried again in Rust, and is lost in Python. Rust tells of a milestone that was opened again, and Python says "closed" there. `found/run.rs` shows the first two, and the tests in `crates/run/src/goals.rs` the last one.
 
-`crates/session` also has what a cut session needs: the note of its start, the resume file, and the check of its working copy. No command starts them yet, so the two outside cases of a cut session in `stops` still show Python there. `crates/session/tests/cut.rs` compares both programs on one copy and on one resume file.
+`crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
+
+`crates/session` has what a cut session needs: the note of its start, the resume file, and the check of its working copy. `crates/session/tests/cut.rs` compares both programs on one copy and on one resume file.
 
 Known difference: Python goes on with a cut session in these cases, and Rust starts a new one. `crates/session/tests/cut.rs` tries each.
 
