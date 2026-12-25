@@ -50,6 +50,12 @@ pub fn python() -> PathBuf {
     repository().join("bin/pulsar")
 }
 
+/// The program of the version before: the one in Python, while this repository has it, else the program under test. A case
+/// that compares the two goes on with one program twice.
+pub fn before() -> PathBuf {
+    if python().is_file() { python() } else { under_test() }
+}
+
 /// Whether the program under test is the one in Python. A case asks this where the two differ on purpose.
 pub fn is_python() -> bool {
     under_test().canonicalize().ok() == python().canonicalize().ok()

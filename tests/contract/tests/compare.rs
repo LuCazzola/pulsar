@@ -120,7 +120,7 @@ fn only_the_listed_files_are_copied_and_no_link_is_followed() {
         assert!(!ran.lines_with(&["left out, it is a link: ", link]).is_empty(), "{link}: {}", ran.out);
     }
     // And with the two programs themselves.
-    let ran = run(&world, [&program::python(), &program::under_test()]);
+    let ran = run(&world, [&program::before(), &program::under_test()]);
     assert!(!ran.out.contains(SECRET) && !ran.err.contains(SECRET), "{ran:?}");
 }
 
@@ -134,7 +134,7 @@ fn it_writes_in_no_given_folder_and_reaches_no_service() {
         world.program(name, &format!("echo {name} \"$@\" >> '{called}'; exit 1"));
     }
     let before = [all(&state), all(&settings)];
-    let ran = run(&world, [&program::python(), &program::under_test()]);
+    let ran = run(&world, [&program::before(), &program::under_test()]);
     assert_eq!((ran.code, ran.out.lines().last()), (Some(0), Some("the same")), "{ran:?}");
     assert!(ran.out.contains("compared: pulsar status demo\n"), "{}", ran.out);
     let part =
@@ -218,7 +218,7 @@ fn a_long_output_takes_little_memory() {
 fn without_a_clone_status_is_not_called_the_same() {
     let (world, state, _) = computer();
     fs::remove_dir_all(state.join("repos")).expect("the clone");
-    let ran = run(&world, [&program::python(), &program::under_test()]);
+    let ran = run(&world, [&program::before(), &program::under_test()]);
     assert_eq!((ran.code, ran.out.lines().last()), (Some(1), Some("1 difference")), "{ran:?}");
     assert!(ran.out.contains("not compared: pulsar status demo: the state folder has no clone of it\n"), "{}", ran.out);
     assert!(!ran.out.contains("not in the comparison of `status`"), "{}", ran.out);
@@ -287,8 +287,8 @@ fn lacks(world: &World, words: &[String], text: &str, found: &mut Vec<String>) {
 #[test]
 fn the_help_of_rust_lacks_only_what_is_listed_here() {
     let world = world!();
-    if program::is_python() {
-        return; // the program under test is Python: there is nothing to compare
+    if program::is_python() || !program::python().is_file() {
+        return; // the program under test is Python, or Python is gone: there is nothing to compare
     }
     let text = help(&world, &program::python(), &[]).expect("Python");
     let mut found = Vec::new();

@@ -83,6 +83,11 @@ fn each_line_names_a_case_that_is_there_or_says_why_not() {
     for (name, covered) in rows(TABLE, |_| true) {
         assert!(case.is_match(&covered) || task.is_match(&covered) || covered.starts_with("None: "), "{name}: {covered}");
         for found in case.captures_iter(&covered) {
+            // These go with the Python program: its cases of two programs, and the one that needs its `run` (#147).
+            let goes = &found[1] == "two_programs" || &found[2] == "a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not";
+            if goes && !program::python().is_file() {
+                continue;
+            }
             let here = Path::new(env!("CARGO_MANIFEST_DIR"));
             let there = ["tests", "attacks", "found"].iter().any(|folder| {
                 let text = std::fs::read_to_string(here.join(folder).join(format!("{}.rs", &found[1]))).unwrap_or_default();

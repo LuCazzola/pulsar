@@ -10,7 +10,7 @@ use contract::{Ran, Stage, World, json_file, program, world};
 use regex::Regex;
 use serde_json::{Value, json};
 
-#[path = "from_python.rs"]
+#[path = "../python/from_python.rs"]
 mod from_python;
 
 const SETTINGS: &str = ".skills/pulsar/config.toml";
