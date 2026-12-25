@@ -6,6 +6,7 @@ import contextlib
 import json
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -42,7 +43,8 @@ print(json.dumps(won))
 
 
 class Two(D.Desk):
-    """Computer A is the one of the desk's tests. `on` goes on as another one, with its own memory and clock."""
+    """Computer A is the one of the desk's tests. `on` goes on as another one, with its own memory and clock.
+    The clock is wrong for the thread of the test alone: the desk of computer A signs its locks by the right one."""
 
     def setUp(self):
         self.locks = locks
@@ -51,10 +53,10 @@ class Two(D.Desk):
 
     @contextlib.contextmanager
     def on(self, name="b", minutes=0):
-        clock, home = time.time, common.STATE
+        clock, home, here = time.time, common.STATE, threading.get_ident()
         common.STATE = self.run_dir.parent / f"home-{name}-{id(self)}"
         try:
-            with mock.patch.object(self.locks, "time", mock.Mock(time=lambda: clock() + 60 * minutes)):
+            with mock.patch.object(self.locks, "time", mock.Mock(time=lambda: clock() + 60 * minutes * (threading.get_ident() == here))):
                 yield
         finally:
             common.STATE = home
@@ -68,6 +70,12 @@ class Two(D.Desk):
             except self.locks.Taken as why:
                 return str(why)
         return ""
+
+    def seen(self, name="issue-5"):
+        """What this computer last saw of a lock, for a failure to show."""
+        sign, since = json.loads((common.STATE / "locks/demo.seen.json").read_text()).get(name, ["none", 0])
+        now = next((line.split("\t")[0] for line in self.everywhere().splitlines() if line.endswith(f"/{name}")), "none")
+        return f"it saw the sign {sign} for {(self.locks.time.time() - since) / 60:.1f} minutes, and the sign on GitHub is {now}"
 
     def refs(self):
         return [line.split("\t")[1].removeprefix("refs/pulsar/locks/") for line in self.everywhere().splitlines() if "refs/pulsar" in line]
@@ -186,7 +194,8 @@ class Session(Two):
         with self.on():
             self.take()
         with self.on(minutes=31):
-            self.assertEqual(self.take(), "")
+            told = self.take()
+            self.assertEqual(told, "", self.seen())
         self.commit(text="z")
         self.no("went to another agent", "push")
         with self.on(minutes=31):  # the other one is done with it: still not this session's

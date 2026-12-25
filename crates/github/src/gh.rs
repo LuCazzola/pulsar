@@ -83,6 +83,27 @@ impl Gh {
     }
 }
 
+/// Who can ask GitHub about the repository. Each path is one below it.
+pub trait Asks {
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T>;
+    fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>>;
+    fn all_under<T: DeserializeOwned>(&self, path: &str, key: &str) -> Result<Vec<T>>;
+}
+
+impl Asks for Gh {
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        Gh::get(self, path)
+    }
+
+    fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+        Gh::all(self, path)
+    }
+
+    fn all_under<T: DeserializeOwned>(&self, path: &str, key: &str) -> Result<Vec<T>> {
+        Gh::all_under(self, path, key)
+    }
+}
+
 /// What `guard` asks, to say who wrote something.
 impl guard::GitHub for Gh {
     fn get(&self, path: &str) -> Result<Value, String> {

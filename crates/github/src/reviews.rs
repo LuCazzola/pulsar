@@ -1,7 +1,7 @@
 //! What a review and the checks say of a commit, what each open pull request waits for, and the owner's own approval.
 use base::repository::{Clone as Cached, collection};
 use base::text::{cut, plain_line};
-use base::{Computer, Fault, Result, consent, fail, tables};
+use base::{Computer, Fault, Result, Table, consent, fail, tables};
 use guard::role::touches;
 use guard::trust::Standing;
 use serde::Deserialize;
@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use crate::data::{CheckRun, Pull, Status};
 use crate::gh::quoted;
 use crate::trust::Whose;
-use crate::{Gh, Policy};
+use crate::{Asks, Gh, Policy};
 
 /// The commit status that lets a pull request merge.
-pub(crate) const REVIEW: &str = "pulsar/review";
+pub const REVIEW: &str = "pulsar/review";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checks {
@@ -53,29 +53,39 @@ impl Checks {
     }
 }
 
-/// The newest review status of a commit. Everybody who can push can post one, so its creator decides what it is worth.
-pub(crate) fn last_review(gh: &Gh, sha: &str) -> Result<Option<Status>> {
-    // Only this list says who posted a status. The other one has the newest of each.
-    let posted: Vec<Status> = gh.all(&format!("/commits/{sha}/statuses"))?;
+/// What the checks of a commit say.
+pub fn checks_of(github: &impl Asks, sha: &str) -> Result<Checks> {
+    let now: Vec<Status> = github.all_under(&format!("/commits/{sha}/status"), "statuses")?;
+    Ok(Checks::of(&github.all_under::<CheckRun>(&format!("/commits/{sha}/check-runs"), "check_runs")?, &now))
+}
+
+/// The newest review status of a commit. Only this list says who posted a status.
+pub(crate) fn last_review(github: &impl Asks, sha: &str) -> Result<Option<Status>> {
+    let posted: Vec<Status> = github.all(&format!("/commits/{sha}/statuses"))?;
     Ok(posted.into_iter().find(|status| status.context == REVIEW))
 }
 
-/// What the checks of a commit say, but for its review.
-pub(crate) fn checks_of(gh: &Gh, sha: &str) -> Result<Checks> {
-    let now: Vec<Status> = gh.all_under(&format!("/commits/{sha}/status"), "statuses")?;
-    Ok(Checks::of(&gh.all_under::<CheckRun>(&format!("/commits/{sha}/check-runs"), "check_runs")?, &now))
-}
-
-/// The words of the reviewer's status. Two pull requests can have one commit, so they name the pull request and its target.
-pub(crate) fn approval(number: u64, target: &str) -> String {
-    format!("The reviewer approved #{number} into {target}").chars().take(140).collect()
-}
-
-/// The word of the newest review status when the reviewer or the owner posted it, else "". And what the checks say.
+/// The word of the newest review status when the reviewer or the owner posted it, else "": everybody who can push can post
+/// one. And what the checks say.
 pub fn review_of(gh: &Gh, sha: &str, policy: &Policy) -> Result<(String, Checks)> {
     let ours = |status: &Status| matches!(policy.standing(status.creator.as_ref()), Some(Standing::Agents | Standing::Owner));
     let review = last_review(gh, sha)?.filter(ours).map(|status| status.state);
     Ok((review.unwrap_or_default(), checks_of(gh, sha)?))
+}
+
+/// The words of the reviewer's approval. A status is a commit's, and two pull requests can have one commit: so they name the
+/// pull request and the branch that it goes into.
+pub fn approval(number: u64, base: &str) -> String {
+    format!("The reviewer approved #{number} into {base}").chars().take(140).collect()
+}
+
+/// Whether the reviewer, which is the agents' app, approved this commit for this pull request and this branch.
+pub fn is_approved(github: &impl Asks, policy: &Policy, sha: &str, number: u64, base: &str) -> Result<bool> {
+    Ok(last_review(github, sha)?.is_some_and(|last| {
+        last.state == "success"
+            && policy.standing(last.creator.as_ref()) == Some(Standing::Agents)
+            && last.description.as_deref() == Some(&*approval(number, base))
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,23 +95,23 @@ enum Waits {
 }
 
 /// `[merge]` of the accepted settings: what the owner merges, also after the reviewer's approval.
-struct MergeRules {
-    branches: Vec<String>,
+pub struct MergeRules {
+    pub branches: Vec<String>,
     paths: Vec<String>,
 }
 
 impl MergeRules {
-    fn of(computer: &Computer, clone: &Cached) -> Result<MergeRules> {
-        let config = consent::accepted_config(computer, clone)?;
-        let merge = tables::table(&config, "merge");
+    pub fn of(config: &Table) -> MergeRules {
+        let merge = tables::table(config, "merge");
         let list = |key: &str| -> Vec<String> {
             let found = merge.get(key).and_then(Value::as_array).into_iter().flatten();
             found.filter_map(Value::as_str).filter(|one| !one.is_empty()).map(str::to_string).collect()
         };
-        Ok(MergeRules { branches: list("owner_branches"), paths: list("owner_merges") })
+        MergeRules { branches: list("owner_branches"), paths: list("owner_merges") }
     }
 
-    fn are_the_owners(&self, gh: &Gh, pull: &Pull) -> Result<bool> {
+    /// Whether only the owner merges it.
+    pub fn are_the_owners(&self, github: &impl Asks, pull: &Pull) -> Result<bool> {
         #[derive(Deserialize)]
         struct Changed {
             filename: String,
@@ -113,7 +123,10 @@ impl MergeRules {
         if self.paths.is_empty() {
             return Ok(false);
         }
-        let files: Vec<Changed> = gh.all(&format!("/pulls/{}/files", pull.number))?;
+        let files: Vec<Changed> = github.all(&format!("/pulls/{}/files", pull.number))?;
+        if pull.changed_files.is_some_and(|all| files.len() < all) {
+            return fail(format!("GitHub did not list all files of #{}", pull.number));
+        }
         let mut names = files.iter().flat_map(|file| std::iter::once(&file.filename).chain(&file.previous_filename));
         Ok(names.any(|name| self.paths.iter().any(|rule| touches(name, rule))))
     }
@@ -122,7 +135,7 @@ impl MergeRules {
 /// One line for each open pull request that only a person or the reviewer can move, and one for each of a stranger.
 pub fn waiting(computer: &Computer, clone: &Cached) -> Result<Vec<String>> {
     let gh = Gh::at(&clone.folder);
-    let (policy, rules) = (Policy::accepted(computer, &gh, clone)?, MergeRules::of(computer, clone)?);
+    let (policy, rules) = (Policy::accepted(computer, &gh, clone)?, MergeRules::of(&consent::accepted_config(computer, clone)?));
     let (mut lines, mut strange, mut for_review) = (Vec::new(), Vec::new(), false);
     for pull in gh.all::<Pull>("/pulls?state=open")? {
         let whose = policy.whose(&pull);

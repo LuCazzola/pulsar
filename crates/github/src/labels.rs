@@ -1,4 +1,5 @@
 //! The labels that a repository uses for the states of a task.
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use base::lines::{AZIMUTH, WORK_STATES};
@@ -22,6 +23,11 @@ impl Labels {
 
     fn in_text(text: Option<String>) -> Labels {
         Labels(text.map(|text| tables::table(&tables::parse(&text).unwrap_or_default(), "labels").clone()))
+    }
+
+    /// As the runner noted them for a session. A repository without names of its own has none there.
+    pub fn noted(names: &BTreeMap<String, String>) -> Labels {
+        Labels((!names.is_empty()).then(|| names.iter().map(|(state, label)| (state.clone(), label.clone().into())).collect()))
     }
 
     /// The label of a state: the name that the repository gives it, else that of azimuth, else that of the state.

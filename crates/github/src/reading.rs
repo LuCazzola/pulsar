@@ -206,7 +206,7 @@ pub fn pulls(gh: &Gh, policy: &Policy, session: Option<&Session>) -> Result<Vec<
 
 /// Whether a run of the CI is of this repository's own code, and was started by it or by somebody who is trusted. A fork can
 /// call its branch `main` too, and the log of a run that an issue or a comment started can hold their text.
-fn is_own(run: &Run, policy: &Policy) -> bool {
+pub fn is_own(run: &Run, policy: &Policy) -> bool {
     run.head_repository.as_ref().is_some_and(|there| there.id == run.repository.id)
         && match run.event.as_str() {
             "push" | "schedule" | "workflow_dispatch" | "merge_group" => true,
