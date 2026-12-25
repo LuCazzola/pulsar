@@ -22,11 +22,17 @@ const PUBLIC_MANY: usize = 50;
 const TRIES: usize = 5;
 /// The longest that one wait for GitHub's limit may take, in seconds.
 const WAIT_MOST: u64 = 120;
+/// How long to wait after a fault of GitHub's server, in seconds.
+const WAIT_FAULT: u64 = 1;
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// What GitHub answers to a read that the token may do.
+const READ: &[u16] = &[200];
+/// And to a write that cannot succeed: 422 says that only its content was wrong, so the token may write.
+const WRITTEN: &[u16] = &[201, 422];
 const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
 /// More permissions than Contents, each with a path that needs exactly that one (from GitHub's list of endpoints for
-/// fine-grained tokens). A GET answers 200 with the permission, and 403 or 404 without it.
+/// fine-grained tokens). A GET answers 200 with the permission, and 403 or 404 without it. See [`Answer::shows`].
 const OF_THE_REPOSITORY: [(&str, &str); 9] = [
     ("Administration", "actions/permissions"),
     ("Actions", "actions/runs"),
@@ -133,9 +139,16 @@ impl Answer {
         Some(self.header("retry-after").parse().ok().or_else(reset).unwrap_or(60).max(1))
     }
 
-    /// To a write that cannot succeed: 422 says that only its content was wrong, so the token may write.
-    fn may_write(&self) -> bool {
-        matches!(self.status, 201 | 422)
+    /// Whether the token has the permission that this call to `path` needs. Only 403 and 404 say that it is missing. Each
+    /// other answer that is not in `granted` leaves a doubt, and no token passes with one.
+    fn shows(&self, granted: &[u16], path: &str) -> Result<bool> {
+        match self.status {
+            status if granted.contains(&status) => Ok(true),
+            403 | 404 => Ok(false),
+            status => {
+                Err(unchecked(format!("GitHub did not say whether the token may use {path} (it answered {status}). Try again later")))
+            }
+        }
     }
 
     fn read<T: for<'de> Deserialize<'de>>(&self, what: &str) -> Result<T> {
@@ -178,12 +191,18 @@ impl<'a> GitHub<'a> {
         GitHub { agent: config.into(), address: address.trim_end_matches('/').into(), tell }
     }
 
-    /// One call with the person's token. It waits for GitHub's limit.
+    /// One call with the person's token. It waits for GitHub's limit, and asks again after a fault of GitHub's server.
+    /// Neither is an answer about the token, so neither comes back as one.
     fn ask(&self, token: &Token, path: &str, data: Option<Value>) -> Result<Answer> {
-        for _ in 0..TRIES {
+        for last in (0..TRIES).map(|tried| tried + 1 == TRIES) {
             let answer = self.ask_once(token, path, data.as_ref())?;
             match answer.held_back() {
-                None => return Ok(answer),
+                None if answer.status < 500 => return Ok(answer),
+                None if last => {
+                    let status = answer.status;
+                    return Err(unchecked(format!("GitHub has a fault of its own (it answered {status} for {path}). Try again later")));
+                }
+                None => std::thread::sleep(Duration::from_secs(WAIT_FAULT)),
                 Some(wait) if wait > WAIT_MOST => break,
                 Some(wait) => {
                     (self.tell)(&format!("GitHub asks for a pause of {wait} seconds."));
@@ -302,7 +321,17 @@ impl<'a> GitHub<'a> {
         }
         for other in mine {
             let branch = json!({"ref": "refs/heads/pulsar-token-check", "sha": NO_COMMIT});
-            if self.ask(token, &format!("repos/{}/git/refs", other.full_name), Some(branch))?.may_write() {
+            let path = format!("repos/{}/git/refs", other.full_name);
+            let answer = self.ask(token, &path, Some(branch))?;
+            // An empty repository answers 409. GitHub does not document whether it looks at the permission before that.
+            if answer.status == 409 {
+                return Err(unchecked(format!(
+                    "GitHub does not say whether the token can change {0}, because {0} is empty. Make a first commit there, or archive it. \
+                     Then try again",
+                    other.full_name
+                )));
+            }
+            if answer.shows(WRITTEN, &path)? {
                 return wrong(format!("This token is too wide. It can also change {}. Choose {name} alone.", other.full_name));
             }
         }
@@ -315,7 +344,7 @@ impl<'a> GitHub<'a> {
         let of_the_repository = OF_THE_REPOSITORY.map(|(name, path)| (name, format!("repos/{full}/{path}")));
         let of_the_account = OF_THE_ACCOUNT.map(|(name, path)| (name, path.to_string()));
         for (name, path) in of_the_repository.into_iter().chain(of_the_account) {
-            if self.ask(token, &path, None)?.status == 200 {
+            if self.ask(token, &path, None)?.shows(READ, &path)? {
                 found.push(name);
             }
         }
@@ -324,7 +353,7 @@ impl<'a> GitHub<'a> {
             ("Gists", "gists".into(), json!({})),
         ];
         for (name, path, data) in writes {
-            if self.ask(token, &path, Some(data))?.may_write() {
+            if self.ask(token, &path, Some(data))?.shows(WRITTEN, &path)? {
                 found.push(name);
             }
         }

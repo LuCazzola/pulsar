@@ -23,8 +23,8 @@ struct Hosted {
     repositories: Vec<Value>,
     /// Paths that the token opens besides the contents of the state repository.
     more: HashSet<String>,
-    /// A path that answers with GitHub's limit first: the headers, and how often.
-    limited: (String, &'static str, usize),
+    /// A path that answers something else first: the status, the headers, and how often.
+    first: (String, u16, &'static str, usize),
     /// Where each call is sent on to.
     moved: Option<String>,
     asked: Vec<String>,
@@ -43,7 +43,7 @@ impl Hosted {
             writes: true,
             repositories: vec![repository(FULL, true), repository("acme/demo", false), repository("team/open", false)],
             more: HashSet::new(),
-            limited: (String::new(), "", 0),
+            first: (String::new(), 0, "", 0),
             moved: None,
             asked: Vec::new(),
         }
@@ -64,9 +64,9 @@ impl Hosted {
         if authorization != format!("Bearer {}", text_of_token()) {
             return say(401, json!({"message": "Bad credentials"}));
         }
-        if path == self.limited.0 && self.limited.2 > 0 {
-            self.limited.2 -= 1;
-            return (403, self.limited.1.into(), json!({"message": "You are too fast."}));
+        if path == self.first.0 && self.first.3 > 0 {
+            self.first.3 -= 1;
+            return (self.first.1, self.first.2.into(), json!({"message": "Not now."}));
         }
         let home = format!("/repos/{FULL}");
         match (method, path) {
@@ -198,7 +198,7 @@ fn a_token_that_cannot_do_its_work_is_refused() {
 #[test]
 fn githubs_limit_is_no_missing_permission() {
     let secrets = format!("/repos/{FULL}/actions/secrets");
-    let limited = |headers, times| Hosted { limited: (secrets.clone(), headers, times), ..Hosted::opens(&secrets) };
+    let limited = |headers, times| Hosted { first: (secrets.clone(), 403, headers, times), ..Hosted::opens(&secrets) };
     let (answer, heard, _) = checked(limited("retry-after: 1\r\n", 2));
     assert!(matches!(&answer, Err(Unfit::Wrong(why)) if why.contains("the permission Secrets")), "{answer:?}");
     assert_eq!(heard.matches("a pause of 1 seconds").count(), 2, "{heard}");
@@ -209,6 +209,66 @@ fn githubs_limit_is_no_missing_permission() {
         let (answer, _, _) = checked(limited(headers, times));
         assert!(matches!(&answer, Err(Unfit::Unchecked(why)) if why.to_string().contains("was not checked")), "{headers}: {answer:?}");
     }
+}
+
+/// One path for each kind of call that looks for more than Contents: a permission of the repository, one of the account, the
+/// two writes, and a public repository.
+fn each_kind() -> [String; 5] {
+    let of_the_repository = |path: &str| format!("/repos/{FULL}/{path}");
+    [
+        of_the_repository("actions/secrets"),
+        "/user/keys".into(),
+        of_the_repository(&format!("statuses/{}", "0".repeat(40))),
+        "/gists".into(),
+        "/repos/acme/demo/git/refs".into(),
+    ]
+}
+
+/// The answer for a token that has the permission of `path`, when that path answers `status` first.
+fn after(path: &str, status: u16, times: usize) -> Result<String, Unfit> {
+    checked(Hosted { first: (path.into(), status, "", times), ..Hosted::opens(path) }).0
+}
+
+#[test]
+fn a_fault_of_github_is_no_missing_permission() {
+    std::thread::scope(|scope| {
+        for path in each_kind() {
+            scope.spawn(move || {
+                let once = after(&path, 502, 1);
+                assert!(matches!(&once, Err(Unfit::Wrong(why)) if why.contains("too wide")), "{path}, asked again: {once:?}");
+                let always = after(&path, 502, usize::MAX);
+                assert!(matches!(&always, Err(Unfit::Unchecked(why)) if why.to_string().contains("502")), "{path}: {always:?}");
+            });
+        }
+        // Before that, a fault says nothing of the token either: the person need not make another one.
+        for path in ["/user".into(), format!("/repos/{FULL}"), format!("/repos/{FULL}/git/blobs")] {
+            scope.spawn(move || {
+                let always = after(&path, 503, usize::MAX);
+                assert!(matches!(&always, Err(Unfit::Unchecked(why)) if why.to_string().contains("503")), "{path}: {always:?}");
+            });
+        }
+    });
+}
+
+#[test]
+fn an_answer_that_pulsar_does_not_know_is_no_missing_permission() {
+    for path in each_kind() {
+        for status in [204, 301, 400, 401, 410, 451] {
+            let answer = after(&path, status, 1);
+            assert!(matches!(&answer, Err(Unfit::Unchecked(why)) if why.to_string().contains(&status.to_string())), "{path}: {answer:?}");
+        }
+    }
+    for status in [403, 404] {
+        let missing = Hosted { first: ("/user/keys".into(), status, "", 1), ..Hosted::new() };
+        assert_eq!(checked(missing).0, Ok("2027-03-22".into()), "{status} is a missing permission");
+    }
+}
+
+#[test]
+fn an_empty_public_repository_leaves_a_doubt() {
+    let answer = after("/repos/acme/demo/git/refs", 409, 1);
+    let helps = |why: &str| why.contains("acme/demo is empty") && why.contains("first commit");
+    assert!(matches!(&answer, Err(Unfit::Unchecked(why)) if helps(&why.to_string())), "{answer:?}");
 }
 
 #[test]
