@@ -361,7 +361,7 @@ impl Draft<'_> {
         out.push(format!("- install the runner {version} in {}. The SHA-256 of its files: {}", place.display(), self.program));
         out.push(format!("- run the checks once in the sandbox, on your {agent} plan; then make {timers} timers"));
         out.push("- let the timers run while you are logged out (linger)".into());
-        if claude_code::plugin_copies(computer).is_empty() {
+        if claude_code::plugin_folders(computer).is_empty() {
             out.push(format!("- add pulsar's skills to {agent}"));
         }
     }
