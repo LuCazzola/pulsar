@@ -49,7 +49,10 @@ export function full() {
 
 // The part of GitHub's API that the page may use. Anything else is noted in `wrong`.
 export class GitHub {
-  requests = []; wrong = []; edition = 0;
+  requests = []; to = []; wrong = []; edition = 0; reads = 0; publicHeads = [];
+  token = TOKEN; login = 'me'; private = ['me/pulsar-state']; readOnly = false;
+  others = {};  // the folders of more computers, each with its state
+  files = {};  // pictures and clips, by name
   constructor(first = state()) { this.state = first; }
 
   change(more) { Object.assign(this.state, {written: stamp()}, more); this.edition++; }
@@ -61,22 +64,29 @@ export class GitHub {
     const path = url.slice(API.length), heads = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
     const say = (status, body = {}, more) => ({status, body: JSON.stringify(body), headers: {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'ETag', ...more}});
     if (method === 'OPTIONS') return say(200, {}, {'Access-Control-Allow-Headers': 'authorization, content-type, if-none-match, x-github-api-version', 'Access-Control-Allow-Methods': 'GET, PUT'});
-    if (method === 'GET' && path.startsWith('/repos/LuCazzola/pulsar')) return say(404);  // pulsar's own public numbers, asked without a token
-    if (heads.authorization !== `Bearer ${TOKEN}`) return say(401);
-    if (method === 'GET') switch (path) {
-      case '/user': return say(200, {login: 'me'});
-      case '/user/repos?visibility=private&per_page=100': return say(200, [{full_name: 'me/pulsar-state', private: true}]);
-      case `${HOME}/git/trees/main?recursive=1`: return say(200, {tree: [{path: 'me/app/state.json'}]});
-      case `${HOME}/contents/me/app/state.json?ref=main`: {
+    if (method === 'GET' && path.startsWith('/repos/LuCazzola/pulsar')) { this.publicHeads.push(heads); return say(404); }  // pulsar's own public numbers, asked without a token
+    if (heads.authorization !== `Bearer ${this.token}`) return say(401);
+    const states = {'me/app': this.state, ...this.others};
+    if (method === 'GET') {
+      if (path === '/user') return say(200, {login: this.login});
+      if (path === '/user/repos?visibility=private&per_page=100') return say(200, this.private.map(full_name => ({full_name, private: true})));
+      if (path === `${HOME}/git/trees/main?recursive=1`) return say(200, {tree: Object.keys(states).map(at => ({path: `${at}/state.json`}))});
+      const [, at] = /\/contents\/([\w.]+\/app)\/state\.json\?ref=main$/.exec(path) || [];
+      if (states[at]) {
+        this.reads++;
         const etag = `"${this.edition}"`;
-        return heads['if-none-match'] === etag ? {...say(304, {}, {ETag: etag}), body: ''} : say(200, this.state, {ETag: etag});
+        return heads['if-none-match'] === etag ? {...say(304, {}, {ETag: etag}), body: ''} : say(200, states[at], {ETag: etag});
       }
+      const [, file] = /\/contents\/me\/app\/media\/([\w.]+)\?ref=main$/.exec(path) || [];
+      if (this.files[file]) return {...say(200), body: this.files[file]};
     }
-    const [, name] = method === 'PUT' && /^\/repos\/me\/pulsar-state\/contents\/me\/app\/requests\/([0-9a-f-]{36})\.json$/.exec(path) || [];
+    const [, place, name] = method === 'PUT' && /^\/repos\/me\/pulsar-state\/contents\/([\w.]+\/app)\/requests\/([0-9a-f-]{36})\.json$/.exec(path) || [];
     if (name) {
+      if (this.readOnly) return say(403);
       const sent = JSON.parse(postData), body = JSON.parse(Buffer.from(sent.content, 'base64'));
       if (sent.branch !== 'main' || 'sha' in sent || body.id !== name) this.wrong.push(sent);
       this.requests.push(body);
+      this.to.push(place);
       return say(201);
     }
     this.wrong.push(`${method} ${path}`);

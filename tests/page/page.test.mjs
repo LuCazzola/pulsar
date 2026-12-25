@@ -1,7 +1,8 @@
 // The control page (web/) in a headless Chrome, against an invented GitHub: node --test tests/page/
 // It needs Node 18 or newer and Chrome or Chromium: CHROME=<path> names one. There is no package to install.
 import assert from 'node:assert/strict';
-import {cp, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {cp, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
@@ -10,13 +11,13 @@ import {Browser, Page, serve} from './browser.mjs';
 import {CODE, full, GitHub, question, seal, state, TOKEN} from './github.mjs';
 
 const WEB = fileURLToPath(new URL('../../web', import.meta.url)), PASSWORD = 'tide pool 47 Lamp';
-const KEYS = JSON.parse(await readFile(new URL('requests.json', import.meta.url)));  // test_page_to_computer.py compares it with the runner
+const KEYS = JSON.parse(await readFile(new URL('requests.json', import.meta.url)));  // a test of crates/requests compares it with the program's list
 const KEPT = `Object.entries(localStorage).concat(Object.entries(sessionStorage)).join()`;
 let chrome, site, sealed;
 
 // --- What more than one case does.
-async function open(t, {at = site, path = '/', github = new GitHub()} = {}) {
-  const page = await Page.open(chrome, at.address + path, github);
+async function open(t, {at = site, path = '/', github = new GitHub(), beside, speed} = {}) {
+  const page = await Page.open(chrome, at.address + path, github, beside, speed);
   t.after(() => page.close());
   return page;
 }
@@ -139,7 +140,360 @@ async function without(t, changes, lock, words) {
   });
 }
 
-describe('the control page', {concurrency: 4, timeout: 120e3}, () => {
+// --- More locks. Those that belong together share a case.
+const EVIL = TOKEN.replaceAll('x1', 'ev');
+const pause = (page, ms) => page.js(`new Promise(done => setTimeout(done, ${ms}))`);
+const later = (page, minutes) => page.js(`window.skip += ${minutes * 60e3}; 1`);
+const hide = (page, away) => page.js(`window.away = ${away}; document.dispatchEvent(new Event('visibilitychange')); 1`);
+const inPage = (page, module, code) => page.js(`import('/js/${module}.js').then(async m => { ${code} })`);
+const shown = page => page.js('document.documentElement.outerHTML');
+const kept = page => page.js(KEPT);
+const own = page => page.asked.filter(x => !x.includes('/repos/LuCazzola/pulsar'));  // without pulsar's public numbers
+const signedOut = async page => { await page.says('Scan the code to sign in'); assert.equal(await kept(page), ''); };
+const IPHONE_APP = `Object.defineProperty(navigator, 'standalone', {value: true}); dispatchEvent(new Event('resize')); 1`;
+
+async function wideToken(t, at) {
+  const github = new GitHub();
+  github.private.push('me/diary');
+  const page = await open(t, {at, github, path: `/#s=${sealed}`});
+  await code(page);
+  await page.says('opens other private repositories too');
+  assert.equal(await kept(page), '');
+  assert.ok(!(await page.js(`!!document.querySelector('nav')`)) && !(await page.text()).includes(TOKEN));
+}
+
+async function idleLock(t, at) {
+  const page = await signed(t, {at}), {github} = page;
+  await page.press('Yes');
+  await later(page, 14);
+  await page.js(`dispatchEvent(new Event('pointerdown'))`);  // a use starts the time again
+  await later(page, 14);
+  await pause(page, 120e3);
+  assert.ok(await page.js(`!!document.querySelector('nav')`));
+  await later(page, 17);
+  await page.says('Welcome back');
+  assert.ok(!(await shown(page)).includes('May we?'));
+  const reads = github.reads;
+  await pause(page, 60e3);
+  assert.equal(github.reads, reads, 'a locked page reads nothing');
+  await nowhere(page);
+  // A device that slept shows nothing when it wakes, and the first touch after the time locks too.
+  await unlock(page, PASSWORD);
+  await page.says('May we?');
+  await hide(page, true);
+  await later(page, 16);
+  await hide(page, false);
+  await page.js('new Promise(done => requestAnimationFrame(done))');
+  assert.ok(!(await page.text()).includes('May we?'));
+  await page.says('Welcome back');
+  await unlock(page, PASSWORD);
+  await page.says('May we?');
+  await later(page, 16);
+  await page.js(`dispatchEvent(new Event('pointerdown'))`);
+  await page.says('Welcome back');
+}
+
+const merge = {...question, id: 'merge-3', kind: 'merge', title: 'Merge it?'};
+async function notNow(t, at) {
+  const page = await signed(t, {at, github: new GitHub(state({asks: [merge]}))});
+  await page.press('Not now');
+  assert.deepEqual(await sent(page), {do: 'answer', ask: 'merge-3', value: 'no', head: merge.head});
+  // Also with another kind in the data, and from the code itself.
+  const other = await signed(t, {at, github: new GitHub(state({asks: [{...merge, kind: 'yes-no'}]}))});
+  await other.says('Not now');
+  assert.ok(!(await other.text()).includes('Confirm'));
+  for (const value of [merge.head, 'yes', '']) {
+    assert.equal(await inPage(other, 'logic', `try { m.request('answer', {ask: 'merge-3', value: '${value}'}); return 'made'; } catch { return 'refused'; }`), 'refused', `the page made "${value}" to a merge`);
+  }
+}
+
+function moreLocks() {
+  it('a token that is too wide, unknown or ended is not kept', async t => {
+    await wideToken(t, site);
+    const unknown = new GitHub();
+    unknown.token = 'another';
+    const page = await open(t, {github: unknown, path: `/#s=${sealed}`});
+    await code(page);
+    await page.says('it has ended');
+    await signedOut(page);
+    assert.deepEqual(page.asked.filter(x => !/^(GET|OPTIONS) /.test(x)), []);
+    const ended = await signed(t);
+    ended.github.token = 'another';
+    await ended.says('it has ended');
+    assert.equal(await kept(ended), '');
+  });
+
+  it('an address that is no sign-in is taken out, and a token is never typed into the page', async t => {
+    for (const hash of [`#t=${TOKEN}`, `#x${TOKEN}`, '#s=<img src=x onerror=window.hacked=1>', '#s=']) {
+      const page = await open(t, {path: `/${hash}`});
+      await page.says('Scan the code to sign in');
+      assert.equal(await page.js('location.hash'), '', hash);
+      assert.ok(!(await shown(page) + await kept(page)).includes(TOKEN), hash);
+      assert.deepEqual(own(page), []);
+    }
+    const index = await readFile(join(WEB, 'index.html'), 'utf8');
+    assert.equal(index.match(/<script[^>]*>/)[0], '<script src="js/fragment.js">', 'the file that takes the sign-in out runs first');
+    assert.ok(index.indexOf('fragment.js') < index.indexOf('<link'));
+
+    const page = await open(t);
+    // The vector of the computer's seal, then other characters, then one changed letter.
+    const good = 'AAECAwQFBgcICQoLDA0OD1W8lKiTomcZTUGMClsmdpbA_QCZzmZimlPVFhbiabtGxlA';
+    const opened = await inPage(page, 'vault', `return [await m.unwrap('${good}', 'ABCD2345'), await m.unwrap('${good}', 'ABCD2346'), await m.unwrap('${good.replace('omcZ', 'omAZ')}', 'ABCD2345')];`);
+    assert.deepEqual(opened, [{token: 'a', ends: 'token'}, null, null]);
+    for (const end = Date.now() + 10e3; !page.github.publicHeads.length && Date.now() < end;) await pause(page, 1e3);
+    assert.ok(page.github.publicHeads.length, 'the public numbers were asked');
+    for (const heads of page.github.publicHeads) assert.deepEqual(Object.keys(heads).filter(k => ['authorization', 'cookie', 'referer'].includes(k)), []);
+
+    // The app on the home screen of an iPhone alone has a field for the address.
+    assert.equal(await page.js(`document.querySelector('form')`), null);
+    await page.js(IPHONE_APP);
+    await page.wait(`!!document.querySelector('form')`);
+    for (const [text, words] of [['', 'Paste the address first.'], [TOKEN, 'never to a web page'], [`ghp_${'a'.repeat(36)}`, 'never to a web page'],
+      [`https://evil.example/?t=${TOKEN}`, 'never to a web page'], ['hello', 'not a complete sign-in address']]) {
+      await page.js(`document.querySelector('input[name=address]').value = ''; 1`);
+      if (text) await page.type('input[name=address]', text);
+      await page.press('Sign in');
+      await page.says(words);
+    }
+    assert.deepEqual([own(page), await kept(page)], [[], '']);
+  });
+
+  it('a link that arrives while the page is signed in changes nothing before a new password', async t => {
+    // Somebody sends a link with a token of his own, to read what the person answers.
+    const page = await signed(t), {github} = page, box = await page.js(`localStorage['pulsar.box']`);
+    await hide(page, true);
+    await page.wait('!window.asking');
+    Object.assign(github, {token: EVIL, login: 'mallory', private: ['mallory/pulsar-state']});
+    await page.js(`window.away = false; location.hash = 's=${await seal(`${EVIL} 2099-01-01`)}'; 1`);
+    await page.wait(`!!document.querySelector('input[name=code]')`);
+    assert.equal(await page.js('location.hash'), '');
+    await page.says('It takes the place of the sign-in on this device.');
+    await code(page);
+    await page.says('You sign in as mallory. If that is not you, stop here.');
+    assert.equal(await page.js(`localStorage['pulsar.box']`), box);
+    Object.assign(github, {token: TOKEN, login: 'me', private: ['me/pulsar-state']});
+    await page.press('Keep the old one');
+    await unlock(page, PASSWORD);
+    await page.says('Signed in as me');
+    assert.ok(!(await shown(page)).includes(EVIL));
+  });
+
+  it('a password that is short, easy or typed once wrong keeps nothing', async t => {
+    const page = await open(t, {path: `/#s=${sealed}`});
+    await code(page);
+    for (const [password, again, words] of [['tide lamp 4', '', 'Use 12 characters or more.'], ['407193528164', '', 'Use letters too'], [PASSWORD, `${PASSWORD}x`, 'are not the same'],
+      ['aaaaaaaaaaaaaa', '', 'easy to guess'], ['abcdefghijklmn', '', 'easy to guess'], ['moonmoonmoonmoon', '', 'easy to guess'], ['Password2027!', '', 'easy to guess']]) {
+      await page.wait(`!!document.querySelector('input[name=again]')`);
+      await page.js(`document.querySelectorAll('input').forEach(e => { e.value = ''; }); 1`);
+      await page.type('input[name=password]', password);
+      await page.type('input[name=again]', again || password);
+      await page.press('Save');
+      await page.says(words);
+      assert.equal(await kept(page), '', password);
+    }
+  });
+
+  it('before the password nothing is shown or sent, what waits is encrypted, and Forget erases all', async t => {
+    const page = await signed(t), {github} = page;
+    await page.says('May we?');
+    // The newest release is asked for without the token too.
+    for (const end = Date.now() + 10e3; !github.publicHeads.length && Date.now() < end;) await pause(page, 1e3);
+    assert.ok(github.publicHeads.length, 'the public releases were asked');
+    for (const heads of github.publicHeads) assert.deepEqual(Object.keys(heads).filter(k => ['authorization', 'cookie', 'referer'].includes(k)), []);
+    await page.press('Lock');
+    await page.says('Welcome back');
+    await nowhere(page);
+    await page.go(`${site.address}/`);
+    await page.says('Welcome back');
+    const asked = own(page).length;
+    await pause(page, 60e3);
+    assert.ok(!(await shown(page)).includes('May we?'));
+    assert.equal(own(page).length, asked, 'nothing goes out before the password');
+    // Another page of the same origin cannot plant a request.
+    await page.js(`localStorage['pulsar.waiting'] = localStorage['pulsar.kept'] = JSON.stringify([{repo: 'me/app', at: 'me/app', label: 'x', phase: 'held', body: {v: 1, id: crypto.randomUUID(), made: '', do: 'answer', ask: 'issue-12', value: 'yes'}}]); 1`);
+    await unlock(page, PASSWORD);
+    await page.says('May we?');
+    await pause(page, 8e3);
+    assert.deepEqual(github.requests, []);
+    github.readOnly = true;
+    await page.press('Write instead');
+    await page.type('#answer', 'a very secret answer');
+    await page.press('Send');
+    await page.says('Not sent');
+    await page.wait(`'pulsar.kept' in localStorage`);
+    const stored = await kept(page);
+    assert.ok(!stored.includes('secret') && !stored.includes('me/app') && !stored.includes(TOKEN));
+    await page.press('Lock');
+    await page.press('Forget this device');
+    assert.ok((await kept(page)).includes('pulsar.box'), 'one tap does not erase');
+    await page.press('Tap again to forget');
+    await signedOut(page);
+    assert.ok(!(await shown(page)).includes('May we?'));
+  });
+
+  it('after 15 minutes without use the page locks, also when the device slept', t => idleLock(t, site));
+
+  it('a sign-in that has no password yet goes after 15 minutes too', async t => {
+    const page = await open(t, {path: `/#s=${sealed}`});
+    await code(page);
+    await page.says('You sign in as me.');
+    await later(page, 16);
+    await signedOut(page);
+  });
+
+  it('a try counts before it is made, and two tabs together have ten', async t => {
+    const one = await signed(t);
+    await one.press('Lock');
+    await one.says('Welcome back');
+    // A reload in the middle of a try cannot save it.
+    assert.equal(await inPage(one, 'vault', `let over = false; const first = m.open('99990001').then(() => { over = true; }); while (!over && !localStorage['pulsar.tries']) await new Promise(r => setTimeout(r)); const now = !over && localStorage['pulsar.tries']; await first; localStorage.removeItem('pulsar.tries'); return now;`), '1');
+    const two = await open(t, {beside: one});
+    await two.says('Welcome back');
+    for (const [page, first] of [[one, 0], [two, 8]]) {
+      await page.js(`window.got = null; import('/js/vault.js').then(m => Promise.all(Array.from({length: 8}, (_, i) => m.open(String(99990002 + ${first} + i))))).then(all => { window.got = all.map(x => x.left); }); 1`);
+    }
+    for (const page of [one, two]) await page.wait('!!window.got', 40);
+    assert.deepEqual([...await one.js('window.got'), ...await two.js('window.got')].sort(), [0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.equal(await kept(one), '');
+    // A count that somebody broke is no new start.
+    const broken = await signed(t);
+    await broken.js(`localStorage['pulsar.tries'] = '-5'; 1`);
+    assert.deepEqual(await inPage(broken, 'vault', `return m.open('${PASSWORD}');`), {left: 0});
+  });
+
+  it('an address that other pages can share keeps nothing, and a frame gets no sign-in', async t => {
+    const page = await open(t, {path: `/sub/path/#s=${sealed}`});
+    await code(page);
+    await page.says('May we?');
+    await page.press('Pause');
+    assert.equal(await kept(page), '');
+    await page.press('Sign out');
+    await page.says('nothing is kept');
+    const framed = await open(t, {path: '/frame'});
+    await framed.js(`document.querySelector('iframe').src = '/index.html#s=${sealed}'; 1`);
+    await framed.wait(`document.querySelector('iframe').contentDocument.body?.innerText.includes('Open this page alone')`);
+    await pause(framed, 20e3);
+    const inside = `document.querySelector('iframe')`;
+    assert.deepEqual(await framed.js(`[${inside}.contentWindow.location.hash, !!${inside}.contentDocument.querySelector('input')]`), ['', false]);
+    assert.deepEqual([own(framed), await kept(framed)], [[], '']);
+  });
+
+  it('the app of an iPhone gets a copy of the sign-in that is encrypted', async t => {
+    const page = await open(t, {path: `/#s=${sealed}`});
+    await page.says('Type the 12 characters');
+    await page.js(`Object.defineProperty(navigator, 'standalone', {value: false}); Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window.clip = t; }}}); dispatchEvent(new Event('resize')); 1`);
+    await page.press('Copy the sign-in');
+    await page.says('Copied. Now open the app');
+    assert.equal(await page.js('window.clip'), `${site.address}/#s=${sealed}`);
+  });
+
+  it('the policy blocks all other ways out, and no file makes markup or names another host', async t => {
+    const page = await open(t);
+    assert.equal(await page.js(`fetch('https://example.com/').then(() => 'out', () => 'blocked')`), 'blocked');
+    assert.equal(await page.js(`new Promise(done => { const i = new Image(); i.onload = () => done('out'); i.onerror = () => done('blocked'); i.src = 'https://example.com/a.png'; })`), 'blocked');
+    assert.equal(await page.js(`new Promise(done => { const v = document.createElement('video'); document.addEventListener('securitypolicyviolation', e => done(e.effectiveDirective)); v.src = 'https://example.com/a.mp4'; v.load(); setTimeout(() => done('out'), 9000); })`), 'media-src');
+    assert.deepEqual(page.asked.filter(x => x.includes('example.com')), []);
+    const policy = await page.js(`document.querySelector('meta[http-equiv]').content`);
+    assert.deepEqual(policy.split(';').filter(d => d.includes('blob:')).map(d => d.trim().split(' ')[0]), ['img-src', 'media-src']);
+    assert.doesNotMatch(policy, /unsafe|\*|data:/);
+    assert.equal(await page.js(`try { document.body.innerHTML = '<b>x</b>'; 'made' } catch (e) { e.name }`), 'TypeError');
+    assert.equal(await page.js(`{const s = document.createElement('script'); try { s.textContent = 'window.hacked = 1' } catch {} document.head.append(s)} window.hacked ?? null`), null);
+    for (const name of [...await readdir(WEB), ...(await readdir(join(WEB, 'js'))).map(x => `js/${x}`)].filter(x => x.includes('.'))) {
+      const text = await readFile(join(WEB, name), 'utf8');
+      assert.deepEqual([...text.matchAll(/https?:\/\/([\w.-]+)/g)].map(m => m[1]).filter(host => !['github.com', 'api.github.com', 'www.w3.org'].includes(host)), [], name);
+      assert.doesNotMatch(text, /innerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/, name);
+    }
+  });
+
+  it('the only request about a merge is "not now"', t => notNow(t, site));
+
+  it('a new computer shows nothing and gets nothing before the yes', async t => {
+    const page = await signed(t), {github} = page, at = `me.${'b'.repeat(32)}/app`;
+    github.others[at] = state({computers: [{id: 'b', name: 'Rigel', serves: true}], asks: [{...question, id: 'issue-99', title: 'Theirs?'}]});
+    github.edition++;
+    await later(page, 11);  // the page looks for new places every 10 minutes
+    await page.says('A new computer, “Rigel”, writes here.');
+    assert.ok(!(await shown(page)).includes('Theirs?'));
+    await page.press('Pause');
+    await sent(page);
+    assert.deepEqual(github.to, ['me/app']);
+  });
+
+  it('a request that was replaced is told, and one from elsewhere is marked', async t => {
+    const others = [{id: 'o1', ok: true, text: 'Resumed.', do: 'resume', by: 'me'}, {id: 'o2', ok: false, text: 'No.', do: '', by: 'mallory'}];
+    const page = await signed(t, {github: new GitHub(state({results: others}))}), {github} = page;
+    await page.press('Pause');
+    await sent(page);
+    // The result is of this id, and of another file than the one that this device sent.
+    github.change({results: [...others, {id: github.requests[0].id, ok: true, text: 'Resumed.', do: 'resume', by: 'me', sum: '0'.repeat(40)}]});
+    await page.says('somebody put another one in its place');
+    await tab(page, 'work');
+    await page.wait(`document.body.textContent.includes('Not this device: mallory')`);
+    const marks = await page.js(`[...document.querySelectorAll('.rest .row')].filter(r => r.textContent.includes('Resumed.')).map(r => r.lastChild.textContent)`);
+    assert.ok(marks.includes('Not this device'), `the request from elsewhere is not marked: ${marks}`);
+  });
+
+  it('a picture that is not what its name says, or too large, is not shown', async t => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const large = Buffer.concat([png, Buffer.alloc(9 << 20)]), named = data => `${createHash('sha256').update(data).digest('hex')}.png`;
+    const item = (id, file) => ({id, title: `Title ${id}`, text: 'x', state: 'merged', number: 5, url: '', media: {kind: 'image', alt: id, file}, say: []});
+    const other = named(Buffer.from('another'));
+    const github = new GitHub(state({report: [{constellation: 'nightly', line: 'x', items: [item('good', named(png)), item('swapped', other), item('large', named(large))]}]}));
+    github.files = {[named(png)]: png, [other]: png, [named(large)]: large};
+    const page = await signed(t, {github});
+    await tab(page, 'report');
+    await page.js(`document.querySelectorAll('.report details').forEach(d => { d.open = true; }); 1`);
+    for (const [name, wanted] of [['good', 'here'], ['swapped', 'failed'], ['large', 'failed']]) {
+      await page.wait(`!!document.querySelector('img[alt=${name}]')`);
+      await page.js(`document.querySelector('img[alt=${name}]').scrollIntoView(); 1`);
+      await page.wait(`document.querySelector('img[alt=${name}]').parentElement.dataset.state === '${wanted}'`, 20);
+    }
+    // And only a picture or a video with a hash for a name is asked for at all.
+    const good = '0'.repeat(64);
+    const read = media => inPage(page, 'logic', `return m.read({v: 1, report: [{items: [{id: 'a', media: ${JSON.stringify(media)}}]}]}).report[0].items[0].media;`);
+    assert.equal((await read({kind: 'image', file: `${good}.png`})).file, `${good}.png`);
+    for (const file of [...['svg', 'html', 'mp4', 'constructor'].map(x => `${good}.${x}`), `../${good}.png`, 'a.png', `${good}.png?x`, good, 5, null]) {
+      assert.equal(await read({kind: 'image', file}), null, String(file));
+    }
+  });
+
+  it('what is read from the state has no hidden direction, no other version and no handler', async t => {
+    const page = await open(t);
+    assert.equal(await inPage(page, 'logic', `return m.read({v: 1, repo: 'a\\u202eb\\u0000c\\u2066d'}).repo;`), 'abcd');
+    for (const bad of ['null', '[]', '{v: 2}', `'x'`]) assert.equal(await inPage(page, 'logic', `try { m.read(${bad}); return 'read'; } catch (e) { return e.kind; }`), 'version', bad);
+    // What a runner says of its version: only one that is new enough gets the commit with an answer. 0.4.0-dev is one.
+    assert.deepEqual(await inPage(page, 'logic', `return ['0.4.0-dev', '0.3.17', '0.3.16', '<b>9.9.9', ''].map(v => 'head' in m.reply({id: 'x', head: 'h'}, 'no', v));`), [true, true, false, false, false]);
+    assert.deepEqual(await inPage(page, 'logic', `return ['__proto__', 'constructor', 'toString', 'a'].map(k => m.word({a: 1}, k) ?? null);`), [null, null, null, 1]);
+    assert.deepEqual(await inPage(page, 'dom', `const at = document.createElement('div'); m.show(at, m.h('a', {href: 'javascript:alert(1)'}, 'x'), m.h('a', {href: '#work/7'}, 'x'), m.h('b', {onclick: 'alert(1)'}, '<i>x</i>')); return [...at.children].map(e => e.outerHTML);`),
+      ['<a>x</a>', '<a href="#work/7">x</a>', '<b>&lt;i&gt;x&lt;/i&gt;</b>']);
+  });
+
+  it('nothing goes out before the last yes: an undo, a removal, a new order, a stop of a job', async t => {
+    const one = state().milestones[0], crew = [{id: 'builder', can: 'code', does: 'Build.'}, {id: 'reviewer', can: 'review', does: 'Decide.'}];
+    const job = {id: 'j0000000a', name: 'Train', issue: 5, place: 'attic', state: 'running', progress: [4, 10], hours: 4, most: 6, say: []};
+    const milestones = [[7, 'A'], [8, 'B'], [9, 'C']].map(([number, short]) => ({...one, number, short}));
+    // Slower than the other cases: the 5 seconds for an Undo must be long enough to press it.
+    const page = await signed(t, {speed: 5, github: new GitHub(state({crew, removed: [], jobs: [job], milestones}))}), {github} = page;
+    await page.press('Pause');
+    await page.press('Undo');
+    await tab(page, 'stars/edit');
+    await page.press('Remove Nightly');
+    await page.press('Cancel');
+    await tab(page, 'work');
+    await page.press('Change order');
+    await page.press('C: higher');
+    await page.press('Save the order');
+    await page.says('Use this order from now on?');
+    await tab(page, 'work/jobs');
+    await page.press('Stop Train');
+    await pause(page, 15e3);
+    assert.deepEqual(github.requests, []);
+    await page.press('Yes, stop it');
+    assert.deepEqual(await sent(page), {do: 'job-stop', job: job.id});
+  });
+}
+
+describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
   before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), seal(`${TOKEN} 2099-01-01`)]); });
   after(async () => { site?.close(); await chrome?.close(); });
 
@@ -226,6 +580,8 @@ describe('the control page', {concurrency: 4, timeout: 120e3}, () => {
     await page.says('May we?');
   });
 
+  moreLocks();
+
   it('markup in the fields of the state stays text, and no script of it runs', t => hostileText(t, site));
   it('a link to another host than GitHub is no link', t => hostileLinks(t, site));
 
@@ -236,4 +592,7 @@ describe('the control page', {concurrency: 4, timeout: 120e3}, () => {
   ], hostileText, /markup became an element/));
   it('without the check in safe(), the case on links fails', t => without(t, [['js/dom.js', `return u.protocol === 'https:' && u.hostname === 'github.com' && !u.username && !u.port ? u.href : '';`, 'return u.href;']], hostileLinks, /a link leads away from GitHub/));
   it('without the count of wrong passwords, the case on ten tries fails', t => without(t, [['js/vault.js', 'localStorage.setItem(COUNT, String(n));', '']], tenTries, /the words after wrong password 2/));
+  it('without the check of what a token opens, the case on a wide token fails', t => without(t, [['js/github.js', `throw new Problem('wide');`, ';']], wideToken, /never came: .*opens other private/));
+  it('without the lock after 15 minutes, the case on it fails', t => without(t, [['js/main.js', 'Date.now() - used > IDLE &&', 'false &&']], idleLock, /never came: .*Welcome back/));
+  it('without the refusal of a merge, the case on it fails', t => without(t, [['js/logic.js', `throw new Error('a merge happens on GitHub');`, ';']], notNow, /the page made .* to a merge/));
 });

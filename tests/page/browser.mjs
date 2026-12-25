@@ -12,7 +12,9 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
 // Serves the files of `folder` at /. Gives its address, and `close`.
 export async function serve(folder) {
   const server = createServer(async (request, answer) => {
-    const path = normalize(join(folder, decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/\/$/, '/index.html')));
+    // /sub/path/ is an address that other pages can share, and /frame is another page with the page inside it.
+    if (request.url === '/frame') return void answer.writeHead(200, {'Content-Type': 'text/html'}).end('<h1>Another page</h1><iframe src="/index.html"></iframe>');
+    const path = normalize(join(folder, decodeURIComponent(new URL(request.url, 'http://x').pathname).replace('/sub/path/', '/').replace(/\/$/, '/index.html')));
     const data = path.startsWith(folder + sep) && await readFile(path).catch(() => null);
     answer.writeHead(data ? 200 : 404, {'Content-Type': TYPES[extname(path)] ?? 'text/plain'});
     answer.end(data || '');
@@ -82,8 +84,12 @@ export class Browser {
   }
 }
 
-// Timers run 20 times as fast: no case waits for real minutes.
-const CLOCK = `{const later = setTimeout.bind(window); window.setTimeout = (f, ms, ...a) => later(f, (ms || 0) / 20, ...a);}`;
+// Timers run `speed` times as fast, 20 when a case names none, and time can jump (`skip`): no case waits for real minutes. `away` hides the page, and
+// `asking` counts the requests with no answer yet.
+const CLOCK = speed => `{const now = Date.now.bind(Date), later = setTimeout.bind(window), ask = fetch.bind(window);
+window.skip = 0; window.asking = 0; Date.now = () => now() + window.skip; window.setTimeout = (f, ms, ...a) => later(f, (ms || 0) / ${speed}, ...a);
+window.fetch = (...a) => { window.asking++; return ask(...a).finally(() => { window.asking--; }); };
+Object.defineProperty(document, 'hidden', {get: () => !!window.away});}`;
 const FIND = `words => [...document.querySelectorAll('button, a, summary, [role=button]')].find(e => (e.getAttribute('aria-label') || (e.querySelector('strong') || e).textContent).trim() === words)`;
 // Where a click on the element goes, and what lies over it there, if anything.
 const POINT = `e => {
@@ -96,18 +102,20 @@ const POINT = `e => {
 export class Page {
   errors = []; asked = [];
 
-  static async open(browser, address, github) {
+  // `beside`: a second tab in the profile of that page.
+  static async open(browser, address, github, beside, speed = 20) {
     const page = new Page();
-    Object.assign(page, {browser, github});
-    page.profile = (await browser.call('Target.createBrowserContext')).browserContextId;
+    Object.assign(page, {browser, github, beside});
+    page.profile = beside?.profile ?? (await browser.call('Target.createBrowserContext')).browserContextId;
     const {targetId} = await browser.call('Target.createTarget', {url: 'about:blank', browserContextId: page.profile});
+    page.target = targetId;
     page.session = (await browser.call('Target.attachToTarget', {targetId, flatten: true})).sessionId;
     browser.pages.set(page.session, page);
     for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await page.call(`${domain}.enable`);
     await page.call('Fetch.enable', {patterns: [{urlPattern: 'https://*'}]});
     await page.call('Emulation.setFocusEmulationEnabled', {enabled: true});  // several tabs at once, and each has the focus
     await page.call('Emulation.setDeviceMetricsOverride', {width: 400, height: 900, deviceScaleFactor: 1, mobile: true});
-    await page.call('Page.addScriptToEvaluateOnNewDocument', {source: CLOCK});
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {source: CLOCK(speed)});
     await page.go(address);
     return page;
   }
@@ -138,8 +146,8 @@ export class Page {
   }
 
   // Gives the first value of `code` that is not empty.
-  async wait(code) {
-    for (const end = Date.now() + 10e3; Date.now() < end; await pause(30)) {
+  async wait(code, seconds = 10) {
+    for (const end = Date.now() + seconds * 1e3; Date.now() < end; await pause(30)) {
       try { const got = await this.js(code); if (got) return got; } catch (error) { if (!/context/i.test(error.message)) throw error; }  // a new document came in between
     }
     throw new Error(`never came: ${code}\nThe page says: ${(await this.text()).slice(0, 600)}`);
@@ -166,6 +174,7 @@ export class Page {
 
   async close() {
     this.browser.pages.delete(this.session);
-    await this.browser.call('Target.disposeBrowserContext', {browserContextId: this.profile});
+    if (this.beside) await this.browser.call('Target.closeTarget', {targetId: this.target});
+    else await this.browser.call('Target.disposeBrowserContext', {browserContextId: this.profile});
   }
 }
