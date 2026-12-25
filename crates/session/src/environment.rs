@@ -43,29 +43,66 @@ fn is_key_of_a_tool(name: &str) -> bool {
     NAME.is_match(name)
 }
 
-/// Take out each setting of git that has a key. Git wants its settings numbered with no gap, so the others move up.
+/// Whether a setting of git names a program that logs in. Its value can be a shell text with a password in it.
+fn is_login(name: &str) -> bool {
+    static LOGIN: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?is)^(credential(\..*)?\.helper|core\.(askpass|sshcommand))$"));
+    LOGIN.is_match(name)
+}
+
+/// A program by its name or its path alone: no words after it, and no sign that a shell reads.
+fn is_plain_program(value: &str) -> bool {
+    value.chars().all(|c| c.is_ascii_alphanumeric() || "_-./~+@".contains(c))
+}
+
+/// Whether `GIT_CONFIG_PARAMETERS`, which holds quoted settings, has a login that is no plain program. A text that cannot be
+/// looked through, such as one with a quote in a value, counts when it names such a setting at all.
+fn has_login_text(all: &str) -> bool {
+    // `'name=value'`, or `'name'='value'`.
+    static ONE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^'(?:([^'=]*)=([^']*)'|([^']*)'(?:='([^']*)')?)(?:\s+|$)"));
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| pattern("(?i)helper|askpass|sshcommand"));
+    let mut rest = all.trim_start();
+    while !rest.is_empty() {
+        let Some(found) = ONE.captures(rest) else { return NAMED.is_match(all) };
+        let part = |one, other| found.get(one).or_else(|| found.get(other)).map_or("", |part| part.as_str());
+        if is_login(part(1, 3)) && !is_plain_program(part(2, 4)) {
+            return true;
+        }
+        rest = &rest[found[0].len()..];
+    }
+    false
+}
+
+/// Take out each setting of git that has a key, or that can have one in the text of a login program. Of the numbered
+/// settings, only those below a plain count can stay. Git wants them numbered with no gap, so the others move up.
 fn without_keys_of_git(variables: &mut BTreeMap<OsString, OsString>) {
     let text = |variables: &BTreeMap<OsString, OsString>, name: &str| {
         variables.get(OsStr::new(name)).map(|value| value.to_string_lossy().into_owned())
     };
-    if text(variables, "GIT_CONFIG_PARAMETERS").is_some_and(|all| has_key(&all)) {
+    if text(variables, "GIT_CONFIG_PARAMETERS").is_some_and(|all| has_key(&all) || has_login_text(&all)) {
         variables.remove(OsStr::new("GIT_CONFIG_PARAMETERS"));
     }
-    let Some(count) = text(variables, "GIT_CONFIG_COUNT").and_then(|count| count.parse::<usize>().ok()) else { return };
-    // No more than there are variables: the count is a text of anybody, and can name any number.
-    let pairs: Vec<_> = (0..count.min(variables.len()))
-        .map(|at| ["KEY", "VALUE"].map(|part| variables.remove(OsStr::new(&format!("GIT_CONFIG_{part}_{at}")))))
-        .collect();
+    let is_numbered =
+        |name: &OsStr| name.to_str().is_some_and(|name| name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_"));
+    let mut numbered: BTreeMap<OsString, OsString> =
+        variables.iter().filter(|(name, _)| is_numbered(name)).map(|(name, value)| (name.clone(), value.clone())).collect();
+    variables.retain(|name, _| !is_numbered(name));
+    let count = text(variables, "GIT_CONFIG_COUNT");
+    variables.remove(OsStr::new("GIT_CONFIG_COUNT"));
+    // Git also reads a count such as ` 1` or `+1`. What is not digits alone is not looked through, so nothing of it stays.
+    let plain = count.filter(|count| count.bytes().all(|b| b.is_ascii_digit()));
+    let Some(count) = plain.and_then(|count| count.parse::<usize>().ok()) else { return };
     let mut kept = 0;
-    for pair in pairs {
-        if let [Some(key), Some(value)] = pair
-            && !has_key(&key.to_string_lossy())
-            && !has_key(&value.to_string_lossy())
-        {
-            variables.insert(format!("GIT_CONFIG_KEY_{kept}").into(), key);
-            variables.insert(format!("GIT_CONFIG_VALUE_{kept}").into(), value);
-            kept += 1;
+    // No more than there are variables: the count is a text of anybody, and can name any number.
+    for at in 0..count.min(numbered.len()) {
+        let [key, value] = ["KEY", "VALUE"].map(|part| numbered.remove(OsStr::new(&format!("GIT_CONFIG_{part}_{at}"))));
+        let (Some(key), Some(value)) = (key, value) else { continue };
+        let (name, said) = (key.to_string_lossy(), value.to_string_lossy());
+        if has_key(&name) || has_key(&said) || (is_login(&name) && !is_plain_program(&said)) {
+            continue;
         }
+        variables.insert(format!("GIT_CONFIG_KEY_{kept}").into(), key);
+        variables.insert(format!("GIT_CONFIG_VALUE_{kept}").into(), value);
+        kept += 1;
     }
     variables.insert("GIT_CONFIG_COUNT".into(), kept.to_string().into());
 }
@@ -154,7 +191,9 @@ mod tests {
     fn no_secret_and_no_login_of_the_person_reaches_a_session() {
         let secrets = "GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GH_CONFIG_DIR NPM_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY MY_PASSWORD \
                        db_passwd AWS_PROFILE SSH_AUTH_SOCK SENTRY_DSN DATABASE_URL BW_SESSION OAUTH_CREDENTIALS PULSAR_HUMAN";
-        let plain = "PATH HOME LANG PULSAR_HOME GIT_CONFIG_KEY_0 KEYBOARD PASSENGER";
+        // A numbered setting of git stays only below its count, which other cases look at. Its `KEY` is no secret.
+        assert!(!is_secret("GIT_CONFIG_KEY_0"));
+        let plain = "PATH HOME LANG PULSAR_HOME KEYBOARD PASSENGER";
         let both = secrets.split(' ').chain(plain.split(' ')).filter(|name| !name.is_empty());
         let env = Environment::clean(both.map(|name| (name.into(), "x".into())));
         let there: Vec<String> = env.iter().map(|(name, _)| name.to_string_lossy().into_owned()).collect();
@@ -255,6 +294,52 @@ mod tests {
         let harmless = [("GIT_CONFIG_PARAMETERS", "'core.pager=cat'")];
         let env = Environment::clean(harmless.map(|(name, value)| (name.into(), value.into())));
         assert_eq!(env.iter().count(), 1);
+    }
+
+    fn cleaned(given: &[(&str, &str)]) -> Vec<String> {
+        let env = Environment::clean(given.iter().map(|(name, value)| (name.into(), value.into())));
+        env.iter().map(|(name, value)| format!("{}={}", name.to_string_lossy(), value.to_string_lossy())).collect()
+    }
+
+    /// Git reads a count such as ` 1` too, so a count that is not looked through takes all numbered settings with it.
+    #[test]
+    fn a_count_of_git_that_is_no_plain_number_leaves_no_numbered_setting() {
+        for count in [" 1", "+1", "1 ", "one", "", "-1", "99999999999999999999999"] {
+            let given = [("GIT_CONFIG_COUNT", count), ("GIT_CONFIG_KEY_0", "a.b"), ("GIT_CONFIG_VALUE_0", "c")];
+            assert_eq!(cleaned(&given), Vec::<String>::new(), "{count:?}");
+        }
+    }
+
+    #[test]
+    fn a_setting_of_git_above_the_count_never_stays() {
+        let pairs = [("GIT_CONFIG_KEY_0", "a.b"), ("GIT_CONFIG_VALUE_0", "c"), ("GIT_CONFIG_KEY_1", "d.e"), ("GIT_CONFIG_VALUE_1", "f")];
+        assert_eq!(cleaned(&pairs), Vec::<String>::new());
+        let given: Vec<_> = pairs.into_iter().chain([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_VALUE_07", "g")]).collect();
+        assert_eq!(cleaned(&given), ["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=a.b", "GIT_CONFIG_VALUE_0=c"]);
+    }
+
+    #[test]
+    fn a_login_program_of_git_stays_only_as_a_plain_name() {
+        let logins = ["credential.helper", "credential.https://example.org.helper", "Credential.Helper", "core.askPass", "core.sshcommand"];
+        let shell = ["!f() { echo password=x; }; f", "!pass", "cache --timeout=60", "sshpass -px ssh", "a;b", "$HOME/x", "a\nb"];
+        for (key, value) in logins.iter().flat_map(|key| shell.iter().map(move |value| (*key, *value))) {
+            let numbered = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", key), ("GIT_CONFIG_VALUE_0", value)];
+            assert_eq!(cleaned(&numbered), ["GIT_CONFIG_COUNT=0"], "{key}={value}");
+            for parameters in [format!("'{key}'='{value}'"), format!("'core.pager=cat' '{key}={value}'")] {
+                assert_eq!(cleaned(&[("GIT_CONFIG_PARAMETERS", &parameters)]), Vec::<String>::new(), "{parameters}");
+            }
+        }
+        // As git writes a value with a quote in it: it cannot be looked through.
+        let quoted = r"'credential.helper'='!echo '\''x'\'''";
+        assert_eq!(cleaned(&[("GIT_CONFIG_PARAMETERS", quoted)]), Vec::<String>::new());
+        for value in ["store", "osxkeychain", "", "/usr/lib/git-core/git-credential-libsecret", "~/bin/my_helper.sh"] {
+            let numbered = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "credential.helper"), ("GIT_CONFIG_VALUE_0", value)];
+            assert_eq!(cleaned(&numbered).len(), 3, "{value}");
+            let parameters = format!("'credential.helper'='{value}' 'core.pager=less -R'");
+            assert_eq!(cleaned(&[("GIT_CONFIG_PARAMETERS", &parameters)]).len(), 1, "{parameters}");
+        }
+        let harmless = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.pager"), ("GIT_CONFIG_VALUE_0", "less -R")];
+        assert_eq!(cleaned(&harmless).len(), 3);
     }
 
     #[test]
