@@ -243,15 +243,15 @@ fn a_place_that_one_program_tested_is_ready_for_the_other() {
     let theirs = world.python_at_terminal(&add("theirs"), "");
     assert_eq!(theirs.code, Some(0), "{}", theirs.out);
 
-    let list = |ready: usize| {
-        let (ours, theirs) = (world.pulsar(&["place", "list"]), python(&world, &["place", "list"]));
+    let list = |world: &World, ready: usize| {
+        let (ours, theirs) = (world.pulsar(&["place", "list"]), python(world, &["place", "list"]));
         assert_eq!((ours.lines_with(&[" ready ", "podman", "acme/demo"]).len(), ours.code), (ready, Some(0)), "{ours:?}");
         assert_eq!(ours.out, theirs.out);
         for private in ["caf\u{e9}", "busybox", "zofia", "big", &world.path("").display().to_string()] {
             assert!(!ours.out.contains(private), "the list names {private}: {}", ours.out);
         }
     };
-    list(2);
+    list(&world, 2);
     let keys = |path: &std::path::Path| json_file(path).as_object().expect("a table").keys().cloned().collect::<Vec<_>>();
     let facts = |name: &str| keys(&world.path(&format!("state/jobs/places/{name}.json")));
     assert_eq!(facts("ours"), facts("theirs"), "the facts of the places differ");
@@ -267,7 +267,7 @@ fn a_place_that_one_program_tested_is_ready_for_the_other() {
     world.set("CLAUDECODE", "1");
     acts.iter().for_each(|act| refused(world.at_terminal(act, "")));
     world.set("CLAUDECODE", "");
-    list(2);
+    list(&world, 2);
 
     // Who opens the network in the file makes another box, for both programs.
     for name in ["ours", "theirs"] {
@@ -275,7 +275,7 @@ fn a_place_that_one_program_tested_is_ready_for_the_other() {
         let text = std::fs::read_to_string(world.path(&file)).expect("the file of the place");
         world.write(&file, &text.replace("network = false", "network = true"));
     }
-    list(0);
+    list(&world, 0);
 
     // Each one forgets what the other added.
     assert_eq!(world.python_at_terminal(&["place", "remove", "ours"], "").code, Some(0));
