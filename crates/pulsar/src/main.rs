@@ -237,6 +237,8 @@ enum Command {
     LoginGuard { work: PathBuf },
     /// Checks each command of a session; the coding agent runs it
     SessionGuard { work: PathBuf },
+    /// Holds a talk's session to the files of its own folder; the coding agent runs it
+    TalkGuard { work: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -304,6 +306,7 @@ fn main() -> ExitCode {
         Command::RoleGuard { work } => return guards::answer(guards::Which::Role, &work),
         Command::LoginGuard { work } => return guards::answer(guards::Which::Login, &work),
         Command::SessionGuard { work } => return guards::answer(guards::Which::Session, &work),
+        Command::TalkGuard { work } => return guards::answer(guards::Which::Talk, &work),
         Command::Hook { hook } => return hook::run(&hook), // before all that can fail
         command => command,
     };
@@ -449,7 +452,11 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         }
         Command::JobLook => jobs::watcher::watch(computer)?,
         Command::OnGithub(command) => on_github::run(computer, command)?,
-        Command::Hook { .. } | Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => {
+        Command::Hook { .. }
+        | Command::RoleGuard { .. }
+        | Command::LoginGuard { .. }
+        | Command::SessionGuard { .. }
+        | Command::TalkGuard { .. } => {
             unreachable!("main answers for a guard and a hook")
         }
     }

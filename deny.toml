@@ -33,6 +33,7 @@ allow = [
   "run",
   "session",
   "setup",
+  "talk",
   # What those bring on the two targets.
   "adler2", "aho-corasick", "anstream", "anstyle", "anstyle-parse", "anstyle-query", "base64", "bitflags", "bytes", "cc", "cfg-if",
   "clap_builder", "clap_derive", "clap_lex", "colorchoice", "crc32fast", "errno", "fastrand", "filetime", "find-msvc-tools", "getrandom",

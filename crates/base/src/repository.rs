@@ -56,6 +56,12 @@ impl Clone {
         Ok(Clone { repo: repo.into(), folder, default })
     }
 
+    /// The clone as the last fetch left it, without a look at GitHub.
+    pub fn as_fetched(computer: &Computer, repo: &str) -> Result<Clone> {
+        let folder = computer.state.join("repos").join(repo).join("base");
+        Ok(Clone { default: default_branch(&folder)?, repo: repo.into(), folder })
+    }
+
     /// The clone of the repository that a checkout belongs to, as the last fetch left it. The checkout itself where there is none.
     pub fn of_checkout(computer: &Computer, checkout: &Path) -> Result<Clone> {
         let url = address_in(checkout).ok_or_else(|| Fault::new("not inside a git repository with an origin"))?;
