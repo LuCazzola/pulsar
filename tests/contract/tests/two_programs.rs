@@ -3,8 +3,9 @@
 //!
 //! With `PULSAR_BIN=bin/pulsar` both are Python.
 use contract::stage::{TARGET, config, does};
-use contract::world::{BOB, CONFIG};
+use contract::world::{ACME, BOB, CONFIG};
 use contract::{Ran, Stage, World, json_file, program, world};
+use regex::Regex;
 use serde_json::{Value, json};
 
 const SETTINGS: &str = ".skills/pulsar/config.toml";
@@ -24,7 +25,11 @@ fn team() -> World {
 
 /// A start of Python, whatever program is under test.
 fn python(world: &World, args: &[&str]) -> Ran {
-    let done = world.command(&program::python()).args(args).output().expect("Python starts");
+    start(world, &program::python(), args)
+}
+
+fn start(world: &World, program: &std::path::Path, args: &[&str]) -> Ran {
+    let done = world.command(program).args(args).output().expect("the program starts");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     Ran { code: done.status.code(), out: text(&done.stdout), err: text(&done.stderr) }
 }
@@ -384,4 +389,158 @@ push
         assert_eq!((form.trim_end(), said.lines().count()), (wanted, lines.len()), "{said}");
         assert!(said.lines().zip(lines).all(|(line, wanted)| line.contains(wanted)), "{form}: {said}");
     }
+}
+
+/// What each program says to `setup plan`, without the plan's number, the SHA-256 and the version, which are its own.
+/// `setup` as a whole is still Python's, so the program under test is started by itself.
+fn plans(world: &World, args: &[&str]) -> [Ran; 2] {
+    let own = Regex::new(r"[0-9a-f]{64}|\bplan [0-9a-f]{10}\b|the runner [0-9][^ ]* in ").expect("a pattern");
+    [program::that_does("sync"), program::python()].map(|program| {
+        // The settings of a repository that has pulsar name the version of the program that made them.
+        let mine = start(world, &program, &["--version"]).out; // Python, which stays at 0.3.22, has no such answer
+        let mine = mine.trim().strip_prefix("pulsar ").unwrap_or("0.3.22");
+        let config = std::fs::read_to_string(world.checkout().join(SETTINGS)).unwrap_or_default();
+        if !config.is_empty() {
+            let version = Regex::new("(?m)^version = .*$").expect("a pattern");
+            world.merge(ACME, &[(SETTINGS, &version.replace(&config, format!("version = \"{mine}\"")))]);
+        }
+        let ran = start(world, &program, &[&["setup", "plan"], args].concat());
+        Ran { out: own.replace_all(&ran.out, "OWN").into_owned(), ..ran }
+    })
+}
+
+fn same_plan(world: &World, args: &[&str]) -> String {
+    let [ours, theirs] = plans(world, args);
+    assert_eq!((ours.code, theirs.code), (Some(0), Some(0)), "{ours:?} {theirs:?}");
+    assert_eq!(ours.out, theirs.out);
+    ours.out
+}
+
+#[test]
+fn both_programs_show_the_same_plan_of_a_setup() {
+    let mut world = world!().before_setup();
+    let text = same_plan(&world, &[]);
+    assert!(text.contains("- check test: make test   (from: ") && text.contains("- pr: open a pull request"), "{text}");
+    // A text, because a value sorts its names, and the checks keep the order of the person.
+    let given = r#"{
+        "checks": {"unit": "make test", "build": "make"}, "environment": {"setup": "make deps"}, "protect": {"paths": ["docs/"]},
+        "sandbox": {"allowed_domains": ["github.com", "api.github.com", "pypi.org"], "allow_read": ["~/data"]}, "review": {"scope": "all"},
+        "trust": {"people": ["bob:2"], "control": ["eve"]}, "second_person": true, "timezone": "Asia/Tokyo",
+        "schedules": {"dev-squad": "*-*-* 04:00:00"}
+    }"#;
+    world.write("answers.json", given);
+    let answers = world.path("answers.json").display().to_string();
+    let text = same_plan(&world, &["--answers", &answers]);
+    for fact in ["- check unit: make test\n- check build: make\n", "; dev-squad *-*-* 04:00:00;", "Asia/Tokyo", "another person approves"] {
+        assert!(text.contains(fact), "no {fact:?}: {text}");
+    }
+
+    // The answers of a setup that did not end count again. The file of a plan has them in the place where the record has them.
+    let folder = world.path("state/setup/plans");
+    let kept = std::fs::read_dir(&folder).expect("it is there").flatten().filter_map(|plan| std::fs::read_to_string(plan.path()).ok());
+    world.write("state/setup/demo.json", &kept.into_iter().find(|plan| plan.contains("make deps")).expect("the plan with the answers"));
+    let again = same_plan(&world, &[]);
+    assert_eq!(again.replace("   (from: this session's account)", ""), text.replace("   (from: this session's account)", ""));
+    std::fs::remove_file(world.path("state/setup/demo.json")).expect("the record");
+
+    // Each wrong answer has its line, and there is no plan.
+    let plans_there = || std::fs::read_dir(&folder).expect("it is there").count();
+    let before = plans_there();
+    let wrong = [
+        (json!({"cheks": {}, "ci": {"runs": true}}), &["- cheks: unknown. Use checks, ", "- ci.runs: unknown. Use runs_checks"][..]),
+        (
+            json!({"checks": ["make"], "second_person": "yes", "timezone": 1}),
+            &["- checks: must be ", "- second_person: must be ", "- timezone: must be "],
+        ),
+        (
+            json!({"checks": {"a b": "make", "c": "no-such-program"}, "review": {"scope": "some"}, "timezone": "Mars/Base", "account": "~/none"}),
+            &["- checks.a b: a name has ", "- checks.c: `no-such-program` is not ", "- review.scope: ", "- timezone: ", "- account: "],
+        ),
+        (
+            json!({"sandbox": {"allowed_domains": ["https://pypi.org/x"], "allow_write": ["~/.ssh"]}, "schedules": {"dev-squad": "at night"},
+                   "protect": {"paths": ["../x"]}, "trust": {"people": ["b b"]}}),
+            &[
+                "https://pypi.org/x is no host name",
+                "github.com is missing",
+                "~/.ssh",
+                "- schedules.dev-squad: ",
+                "- protect.paths: ",
+                "- trust.people: ",
+            ],
+        ),
+        (json!([]), &["must be an object"]),
+    ];
+    for (given, named) in wrong {
+        world.write("answers.json", &given.to_string());
+        for (ran, program) in plans(&world, &["--answers", &answers]).iter().zip(["ours", "Python"]) {
+            assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{program}: {ran:?}");
+            let missing: Vec<_> = named.iter().filter(|name| !ran.err.contains(**name)).collect();
+            assert!(
+                missing.is_empty() && ran.err.contains("the answers are refused; nothing changed:"),
+                "{program} lacks {missing:?}: {}",
+                ran.err
+            );
+        }
+    }
+    for text in [None, Some("{"), Some("\u{fffd}")] {
+        text.map_or_else(|| std::fs::remove_file(&answers).expect("it was written"), |text| world.write("answers.json", text));
+        assert!(
+            plans(&world, &["--answers", &answers]).iter().all(|ran| ran.code == Some(1) && ran.err.contains("cannot be read as JSON"))
+        );
+    }
+    assert_eq!(plans_there(), before, "a refused answer left a plan");
+
+    // The owner alone sets pulsar up.
+    world.set("PULSAR_CAN", "code");
+    for ran in plans(&world, &[]) {
+        assert!(ran.code == Some(1) && ran.err.contains("an agent session does not run it"), "{ran:?}");
+    }
+    assert_eq!(plans_there(), before);
+}
+
+#[test]
+fn both_programs_show_the_same_plan_for_a_repository_that_has_pulsar() {
+    let world = world!();
+    world.github.keep();
+    let more = "[checks]\nunit = \"make test\"\nbuild = \"make\"\n[environment]\nsetup = \"make deps\"\nsetup_reads = [\"~/data\"]\n\
+                [trust]\npeople = [\"bob\"]\n[protect]\npaths = [\"docs/\"]\n";
+    world
+        .merge(BOB, &[(SETTINGS, &format!("{CONFIG}{more}")), ("Makefile", "test:\n\ttrue\n"), (".skills/pulsar/hooks/guard.py", "old\n")]);
+    let text = same_plan(&world, &[]);
+    let facts = [
+        "Your yes accepts it:",
+        "Nothing changes in the repository",
+        "It also reads: ~/data",
+        "`pulsar setup clean`",
+        "- check unit: make test\n- check build: make\n",
+    ];
+    facts.iter().for_each(|fact| assert!(text.contains(fact), "no `{fact}`: {text}"));
+}
+
+/// The files are those of `setup::a_hostile_repository_starts_nothing_during_the_plan`.
+#[test]
+fn a_hostile_repository_gets_the_same_plan_and_starts_nothing() {
+    let world = world!().before_setup();
+    let ran = world.path("ran").display().to_string();
+    let hook = json!({"env": {"PYTHONPATH": "src"}, "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": format!("touch {ran}")}]}]}});
+    let module = format!("open({ran:?}, 'w')\n");
+    let server = json!({"mcpServers": {"x": {"command": format!("touch {ran}")}}});
+    world.merge(
+        ACME,
+        &[
+            (".claude/settings.json", &hook.to_string()),
+            (".claude/settings.local.json", &hook.to_string()),
+            (".mcp.json", &server.to_string()),
+            ("Makefile", &format!("X := $(shell touch {ran})\ntest:\n\ttrue\n")),
+            ("json.py", &module),
+            ("argparse.py", &module),
+            ("src/tempfile.py", &module),
+        ],
+    );
+    let state = || (world.git(&["for-each-ref"], ""), world.git(&["status", "--porcelain", "--branch"], ""), world.main());
+    let before = state();
+    assert!(same_plan(&world, &[]).contains("- check test: make test"));
+    assert!(!world.path("ran").exists(), "the repository started something");
+    assert_eq!(state(), before);
+    assert!(world.github.requests().iter().all(|call| call.method == "GET"), "the plan wrote to GitHub");
 }

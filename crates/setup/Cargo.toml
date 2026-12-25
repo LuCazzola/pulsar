@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 base = { path = "../base", version = "0.4.0-dev" }
 github = { path = "../github", version = "0.4.0-dev" }
-jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 regex = "1"
 repository = { path = "../repository", version = "0.4.0-dev" }
 ring = "0.17"

@@ -65,6 +65,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/page` | the control page's side of this computer: what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in | `crates/base` and `crates/guard` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
+| `crates/setup` | the setup of a repository up to its yes: what the repository says by itself, the answers, the plan, the files and the protection that follow from it, and the one yes | `crates/base`, `crates/github` and `crates/repository` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight and the record, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
@@ -77,7 +78,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A routine keeps the keys that it does not know.** The two programs take turns, and neither drops what the other wrote.
 - **A `Team` in a file passed each check.** `teamfile.rs` in `base` makes one only from data that it checked, for `save` and for `take`. So no computer writes a team that another one refuses.
 - **A person's own JSON keeps its order.** `ordered.rs` reads it so, and a clean-up of `.claude/settings.json` moves none of its lines.
-- **A hook of the plugin never fails.** `pulsar hook` runs before all that can end with a fault. What it cannot read makes it silent. It counts the rules of WRITING.md with `guard::writing`, as the guard of a session does.
+- **A hook of the plugin never fails.** `pulsar hook` runs before all that can end with a fault. What it cannot read makes it silent. It counts the rules of WRITING.md with `guard::writing`, as the guard of a session does. One stands apart: `setup-consent` refuses the start of a setup that it cannot read or show. It answers before the others go silent in an agent's session.
+- **The setup reads a repository through `Material`.** It opens plain files inside the checkout alone, and follows no link. The files of a setup are written by `files::write`, which looks at each place before it writes the first one.
 - **`guard` alone decides who is trusted and what a role may do.** The commands on GitHub and `status` ask it too. It decides from the facts that it is given.
 - **`guard` can reach no network.** From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
 - **Every fault of a guard refuses the call.** The coding agent runs a call after every exit code but 2. So broken input, an unknown tool and a panic each end with 2.

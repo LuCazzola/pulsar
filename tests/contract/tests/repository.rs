@@ -280,3 +280,91 @@ fn the_age_hook_names_an_old_runner_where_pulsar_is_used() {
     world.write("state/bin/pulsar", "# pulsar\nVERSION = \"99.0.0\"\n");
     assert_eq!(hook(&[]), "", "a new runner");
 }
+
+/// Only the person's yes to the plan that they see starts a setup from a session. The word of the yes is good for the program too.
+#[test]
+fn the_consent_hook_starts_a_setup_only_after_the_yes_of_the_person() {
+    let mut world = world!().before_setup();
+    let shown = world.pulsar(&["setup", "plan"]);
+    let (text, start_it) = shown.out.trim_end().split_once("\n\nTo start: ").expect("a plan");
+    let number = start_it.rsplit(' ').next().expect("a number").to_string();
+    let send = |input: &str, env: &[(&str, &str)]| {
+        let ran = start(&world, &program::start_of("hook setup-consent"), &[], input, env);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        ran.out
+    };
+    let event = |command: &str, mode: &str| {
+        json!({"tool_name": "Bash", "permission_mode": mode, "tool_input": {"command": command, "description": "set it up"}}).to_string()
+    };
+    let answer = |command: &str, mode: &str, env: &[(&str, &str)]| -> Value {
+        let said: Value = serde_json::from_str(&send(&event(command, mode), env)).unwrap_or_else(|_| panic!("no answer to {command:?}"));
+        assert_eq!(said["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        said["hookSpecificOutput"].clone()
+    };
+    let refused = |command: &str, mode: &str, env: &[(&str, &str)]| {
+        let said = answer(command, mode, env);
+        assert!(said["permissionDecision"] == "deny" && said.get("updatedInput").is_none(), "{command:?} {mode} {env:?}: {said}");
+    };
+
+    for other in ["ls", "pulsar setup plan", "pulsar setup apply", "git commit -m 'the setup'"] {
+        assert_eq!(send(&event(other, "default"), &[]), "", "{other}");
+    }
+    refused(&format!("pulsar setup apply --yes 0123 --plan {number}"), "default", &[]);
+    refused(&format!("pulsar setup apply --plan {number} --yes=0123"), "default", &[("PULSAR_HUMAN", "1")]);
+    for beside in [
+        "START && touch x",
+        "touch x; START",
+        "START\ntouch x",
+        "START | cat",
+        "START &",
+        "$(START)",
+        "X=1 START",
+        "START > x",
+        "START --path /x",
+    ] {
+        refused(&beside.replace("START", start_it), "default", &[]);
+    }
+    for mode in ["bypassPermissions", "dontAsk"] {
+        refused(start_it, mode, &[]);
+    }
+    refused(start_it, "default", &[("PULSAR_CAN", "code")]);
+    refused(start_it, "default", &[("PULSAR_CAN", "code"), ("PULSAR_HUMAN", "1")]);
+    refused("pulsar setup apply --plan 0123456789", "default", &[]);
+    refused("pulsar setup apply --plan ../../../x", "default", &[]);
+    // Broken input gives no word, and without one the program starts nothing.
+    let whole = event(start_it, "default");
+    for broken in [&whole[..whole.len() - 1], &format!("{{\"tool_input\": {{\"command\": [\"{start_it}\"]}}}}"), "", "[]", "\0"] {
+        let said = send(broken, &[]);
+        assert!(!said.contains("updatedInput") && !said.contains("\"ask\"") && !said.contains("\"allow\""), "{broken}: {said}");
+    }
+    let asked = world.path(&format!("state/setup/plans/{number}.asked"));
+    assert!(!asked.exists(), "a refused command left a question");
+
+    let by_word = answer(start_it, "bypassPermissions", &[("PULSAR_HUMAN", "1")]);
+    assert_eq!(by_word["permissionDecision"], "allow");
+    let said = answer(start_it, "default", &[]);
+    assert_eq!(said["permissionDecision"], "ask");
+    assert_eq!(said["permissionDecisionReason"], format!("{text}\n\nSay yes to start this setup."));
+    assert_eq!(said["updatedInput"]["description"], "set it up");
+    let command = said["updatedInput"]["command"].as_str().expect("a command").to_string();
+    let words: Vec<&str> = command.split(' ').collect();
+    assert_eq!([&words[..4], &words[5..]].concat(), ["pulsar", "setup", "apply", "--yes", "--plan", &number]);
+
+    world.set("CLAUDECODE", "1");
+    let accepted = |world: &World| fs::read_to_string(world.path("state/setup/demo.json")).is_ok_and(|record| record.contains(&number));
+    let earlier = by_word["updatedInput"]["command"].as_str().expect("a command").to_string();
+    for wrong in [format!("pulsar setup apply --plan {number}"), earlier] {
+        // Each try takes the question away, so the person is asked again.
+        let ran = world.pulsar(&wrong.split(' ').skip(1).collect::<Vec<_>>());
+        assert!(ran.code == Some(1) && ran.err.contains("the person was not asked about this plan") && !accepted(&world), "{ran:?}");
+    }
+    let ran = world.pulsar(&words[1..]);
+    assert!(ran.code == Some(1) && !accepted(&world), "a question counts after a wrong answer: {ran:?}");
+    let event = event(start_it, "default");
+    let again = start(&world, &program::start_of("hook setup-consent"), &[], &event, &[]).out;
+    let again: Value = serde_json::from_str(&again).expect("one JSON object");
+    let command = again["hookSpecificOutput"]["updatedInput"]["command"].as_str().expect("a command");
+    let ran = world.pulsar(&command.split(' ').skip(1).collect::<Vec<_>>());
+    assert!(accepted(&world), "the yes of the person does not count: {ran:?}");
+    assert!(!asked.exists(), "the question stays after its answer");
+}
