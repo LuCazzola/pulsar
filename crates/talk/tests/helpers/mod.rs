@@ -20,6 +20,14 @@ pub const JOB: &str = "j0123abcd";
 pub const KEY: &str = "SERVICE_KEY = 'abcd-efgh-ijkl-mnop'";
 const PLACE: &str = "PULSAR_TEST_PLACE";
 const CONFIG: &str = "version = \"0.3.22\"\n[limits]\nfree_gb = 0\n[budget]\ndaily_usd = 100\n";
+/// The line of a script that starts a stand-in, which Cargo builds with the tests, for a test in `home`.
+fn stand_in(name: &str, home: &std::path::Path) -> String {
+    let tests = std::env::current_exe().expect("this program");
+    let program = tests.ancestors().map(|folder| folder.join("examples").join(name)).find(|program| program.is_file());
+    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
+    format!("STAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
+}
+
 /// `gh` of the person works, and one that is sent to a folder without a login does not.
 const GH: &str = "#!/bin/sh\n[ -z \"${GH_CONFIG_DIR+x}\" ] || [ -d \"$GH_CONFIG_DIR\" ] || { echo 'no login' >&2; exit 4; }\n";
 
@@ -104,9 +112,8 @@ impl Place {
         self.write("home/.claude/.credentials.json", "{}");
         self.write("config/demo.app.pem", "the key of the app");
         self.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
-        self.program("bin/claude", include_str!("claude.py"));
-        self.program("bin/github.py", include_str!("../../../github/tests/gh.py"));
-        self.program("bin/gh", &format!("{GH}exec {} \"$@\"\n", self.path("bin/github.py").display()));
+        self.program("bin/claude", &format!("#!/bin/sh\n{}", stand_in("claude-of-talk", &self.path(""))));
+        self.program("bin/gh", &format!("{GH}{}", stand_in("gh-of-talk", &self.path(""))));
         self.write("theirs/.skills/pulsar/config.toml", CONFIG);
         self.write("theirs/keys/live.env", &format!("MODE=x\n{KEY}\n"));
         // The repository has links that lead to the person's files.
