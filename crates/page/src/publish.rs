@@ -234,6 +234,9 @@ impl Look<'_> {
     }
 
     /// Note a commit of this computer. The page's loop goes on from here, with the requests that came meanwhile.
+    ///
+    /// `written` and `more` are about all repositories of this computer, and this wrote one. So `written` stays, and `more`
+    /// never goes: the loop then writes the others when they are due.
     fn wrote(&mut self, repo: &str, tree: &Tree, commit: &str, mark: String, left: bool) -> Result<()> {
         let waits = tree.files.keys().any(|path| self.places.values().any(|place| path.starts_with(&format!("{place}/requests/"))));
         if waits && self.memory.get("again") != Some(&Value::Bool(true)) {
@@ -242,7 +245,7 @@ impl Look<'_> {
         let mut marks = tables::table(&self.memory, "marks").clone();
         marks.insert(repo.into(), mark.into());
         let news = json!({
-            "head": commit, "blobs_at": commit, "marks": marks, "written": known::seconds(), "more": left, "again": waits,
+            "head": commit, "blobs_at": commit, "marks": marks, "more": left || tables::says(self.memory.get("more")), "again": waits,
             "etag": "", // it was of the commit that is gone
         });
         self.memory.extend(news.as_object().cloned().unwrap_or_default());

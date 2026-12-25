@@ -56,7 +56,8 @@ pub fn page(computer: &Computer, asked: &Setup) -> Result<()> {
             if is_there { ask(&question).unwrap_or_default() } else { String::new() }
         },
     };
-    let connected = connect::connect(computer, &Connect { repo: &repo, address: asked.address.as_deref(), name: &asked.name }, &person)?;
+    let wish = Connect { repo: &repo, address: asked.address.as_deref(), name: &asked.name, state_repo: &asked.create };
+    let connected = connect::connect(computer, &wish, &person)?;
     let setup = connect::after_connect(computer)?;
     let site = asked.site.clone().unwrap_or_else(|| tables::text(&setup.0, "site").into());
     if !site.is_empty() && asked.address.is_none() {

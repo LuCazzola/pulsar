@@ -45,6 +45,8 @@ pub struct Wish<'a> {
     pub address: Option<&'a str>,
     /// The name of this computer on the page, "" to be asked.
     pub name: &'a str,
+    /// The state repository that they expect, "" when they named none.
+    pub state_repo: &'a str,
 }
 
 pub struct Connected {
@@ -89,7 +91,11 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     })?;
     person.passed(may, "");
 
-    if ask(&format!("repos/{full}"))?.status == 404 {
+    let is_there = ask(&format!("repos/{full}"))?.status != 404;
+    if is_there && !["", &full].contains(&wish.state_repo) {
+        return fail(format!("the state repository is {full}, not {}", wish.state_repo));
+    }
+    if !is_there {
         if !(person.lets_make)(&full) {
             return fail(format!(
                 "nothing was made. The page needs one private repository, {full}, for what it shows. Pulsar makes it after your yes: \

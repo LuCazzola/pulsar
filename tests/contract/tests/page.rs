@@ -300,6 +300,67 @@ fn two_computers_write_and_answer_only_their_own() {
     assert_eq!((one.state()["paused"].clone(), two.state()["paused"].clone()), (json!(true), json!(false)));
 }
 
+/// Both programs keep one memory, `look.json`. What one of them wrote for one project must not tell the other that all is written.
+#[test]
+fn a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due() {
+    let mut world = world!();
+    let page = world.with_page();
+    let other = page.place.replace("/demo", "/other");
+    for name in ["spare", "builder"] {
+        let mut routine = contract::json_file(&page.home(&format!("routines/demo-{name}.json")));
+        (routine["id"], routine["repo"]) = (json!(format!("other-{name}")), json!("other"));
+        routine["url"] = json!("https://github.com/acme/other.git");
+        page.world.write(&format!("state/routines/other-{name}.json"), &routine.to_string());
+    }
+    page.world.write("config/page.json", &json!({"state_repo": STATE_REPOSITORY, "repos": ["demo", "other"]}).to_string());
+    page.look();
+    let state = || page.git(&["rev-parse", &format!("main:{other}/state.json")], "");
+    let memory = page.home("page/acme-pulsar-state/look.json");
+    // The last whole write is old, or pictures of the other project wait for the next look.
+    for (key, value) in [("written", json!(contract::page::now() - 500)), ("more", json!(true))] {
+        let before = state();
+        let mut known = contract::json_file(&memory);
+        known[key] = value;
+        std::fs::write(&memory, known.to_string()).expect("the memory of the last look");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // the state has its time in seconds
+        let ran = page.publish();
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        page.look();
+        assert_ne!(state(), before, "`{key}` of the other project was lost");
+    }
+}
+
+/// The page shows the end of a run, and a page that cannot be written fails none.
+#[test]
+fn a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run() {
+    let mut world = world!();
+    let page = world.with_page();
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let state = page.state();
+    assert_eq!(entry(&state["constellations"], "id", "nightly")["running"], Value::Null);
+    assert_eq!((state["runs"].as_array().map(Vec::len), &state["runs"][0]["outcome"]), (Some(1), &json!("ok")));
+    let commit = page.git(&["rev-parse", "main"], "");
+    page.world.github.hosted(|page| page.about = Some(json!({"id": 20, "full_name": STATE_REPOSITORY, "private": false})));
+    let ran = page.pulsar(&["run", "demo-nightly"]);
+    assert_eq!((ran.code, page.world.runs("demo-nightly").len()), (Some(0), 2), "{ran:?}");
+    assert_eq!(page.git(&["rev-parse", "main"], ""), commit);
+}
+
+#[test]
+fn a_new_state_repository_with_another_name_is_refused() {
+    let mut world = world!();
+    let page = world.with_page();
+    let set_up = || std::fs::read_to_string(page.world.path("config/page.json")).expect("the setup");
+    let before = set_up();
+    let ran = page.pulsar(&["page", "--create", "acme/something-else"]);
+    assert_eq!(ran.code, Some(1), "{ran:?}");
+    assert!(ran.err.contains("the state repository is acme/pulsar-state, not acme/something-else"), "{ran:?}");
+    assert_eq!(set_up(), before);
+    let ran = page.pulsar(&["page", "--create", STATE_REPOSITORY]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+}
+
 #[test]
 fn github_that_does_not_answer_leaves_the_last_state() {
     let mut world = world!();
