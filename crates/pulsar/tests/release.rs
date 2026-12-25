@@ -47,7 +47,7 @@ impl Here {
         }
         program(&here.path("bin/claude"), b"#!/bin/sh\nexit 0\n");
         // All that the installer may use, and no `python3`, `cargo` or `rustc`.
-        for name in ["sh", "uname", "mktemp", "rm", "chmod", "curl", "sha256sum", "git"] {
+        for name in ["sh", "bash", "uname", "mktemp", "rm", "chmod", "curl", "sha256sum", "git", "tr", "wc"] {
             let found = ["/usr/bin", "/bin"].iter().map(|folder| Path::new(folder).join(name)).find(|path| path.exists());
             symlink(found.unwrap_or_else(|| panic!("{name} is not here")), here.path("box").join(name)).expect("a link");
         }
@@ -299,6 +299,11 @@ fn the_installer_and_an_update_refuse_the_same_release_files() {
         format!("{good}{}\n", "0".repeat(64)),
         format!("{good}{} pulsar-other\n", "A".repeat(64)),
         format!("version 9.0.0\n{}\n", digest.to_uppercase()),
+        // White space that only one of the two readers knows as such, after a second digest for this processor.
+        format!("{good}{other}\u{c}\n"),
+        format!("{good}{other}\u{b}\n"),
+        format!("{good}{other}\u{a0}\n"),
+        format!("version 9.0.0\0\n{digest}\n"),
         digest.to_string(),
         "version 9.0.0\n".to_string(),
         String::new(),
@@ -310,10 +315,13 @@ fn the_installer_and_an_update_refuse_the_same_release_files() {
 
         here.site.put("/digests", bad.as_bytes(), false);
         let fresh = computer.path().join(".local/share/pulsar/bin/pulsar");
-        let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
-        let installer = command.env("HOME", computer.path()).arg(INSTALLER).output().expect("sh starts");
-        assert!(!installer.status.success(), "the installer takes {bad:?}: {}", text(&installer));
-        assert!(!fresh.exists(), "{bad:?}");
+        // `sh` is dash on the systems of a release. A person can start it with bash too, which reads other bytes.
+        for shell in ["box/sh", "box/bash"] {
+            let mut command = here.command(&here.path(shell), &here.path("box").display().to_string());
+            let installer = command.env("HOME", computer.path()).arg(INSTALLER).output().expect("a shell starts");
+            assert!(!installer.status.success(), "the installer in {shell} takes {bad:?}: {}", text(&installer));
+            assert!(!fresh.exists(), "{shell} {bad:?}");
+        }
     }
 
     // A comment, a blank line, another processor's digest, Windows line ends and no end of the last line: both take those.

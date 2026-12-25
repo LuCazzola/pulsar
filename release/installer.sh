@@ -13,7 +13,7 @@ main() {
         "Linux aarch64" | "Linux arm64") cpu=aarch64 ;;
         *) stop "pulsar has no program for $(uname -s) on the processor $(uname -m): it runs on Linux, on x86_64 and aarch64" ;;
     esac
-    for program in curl sha256sum git; do
+    for program in curl sha256sum git tr wc; do
         command -v "$program" >/dev/null 2>&1 || stop "$program is missing: install it, then run this again"
     done
     site="${PULSAR_SITE:-https://github.com/LuCazzola/pulsar}"
@@ -32,6 +32,9 @@ main() {
     version="" sum="" first=""
     spaces="$(printf ' \t\r')"
     bad() { stop "$digests has a line that is no version and no digest, or one twice"; }
+    # `pulsar update` also splits at a form feed or a no-break space, and a shell's `read` can drop a NUL. No release has
+    # such a byte, so a file with one that is no printable ASCII, tab or line end is refused whole.
+    [ "$(LC_ALL=C tr -d '\t\r\n -~' <"$new/release" | wc -c)" -eq 0 ] || bad
     # `\r` is no white space for `IFS` in every shell, so a line can have words and no first one. No such line passes, also
     # not the last one without a line end.
     while IFS="$spaces" read -r first second rest || [ -n "$first$second$rest" ]; do
