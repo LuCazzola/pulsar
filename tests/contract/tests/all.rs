@@ -5,6 +5,7 @@
 
 mod alarms;
 mod commands;
+mod compare;
 mod coverage;
 mod desk_path;
 mod github;
