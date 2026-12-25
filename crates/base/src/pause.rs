@@ -71,3 +71,22 @@ pub fn known(computer: &Computer, name: &str) -> Result<String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::systemd::Systemd;
+
+    #[test]
+    fn a_later_pause_of_a_person_does_not_hide_pulsars_own_stop() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| folder.path().join(name);
+        let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, Vec::new());
+        stop(&computer, "demo", "the agents' app changed `main` itself").expect("a stop");
+        put(&computer, "demo").expect("a person's pause");
+        assert_eq!(why(&computer, "demo"), Ok("the agents' app changed `main` itself".into()));
+        assert!(lift(&computer, "demo", false).is_err(), "nobody but a person at a terminal ends it");
+        lift(&computer, "demo", true).expect("that person");
+        assert!(!on(&computer, "demo"));
+    }
+}

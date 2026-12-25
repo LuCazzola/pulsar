@@ -3,7 +3,7 @@
 mod helpers;
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -528,4 +528,39 @@ fn the_resume_file_has_the_form_of_the_version_before() {
             }
         }
     }
+}
+
+/// Git's settings are written back after the session. A link in their place must not take that write elsewhere.
+#[test]
+fn a_link_in_place_of_git_s_settings_is_not_written_through() {
+    let started = started();
+    let settings = fs::read(started.work().join(".git/config")).expect("git's settings");
+    started.sh("echo mine > ../../../out/theirs && rm .git/config && ln -s ../../../../out/theirs .git/config");
+    started.take_up().expect("it goes on");
+    assert_eq!(fs::read_to_string(started.place.path("out/theirs")).expect("the target"), "mine\n");
+    let now = started.work().join(".git/config");
+    assert!(fs::symlink_metadata(&now).expect("it is there").is_file(), "the link stays");
+    assert_eq!(fs::read(now).expect("git's settings"), settings);
+}
+
+#[test]
+fn a_copy_without_its_folder_of_hooks_ends_the_session() {
+    let started = started();
+    started.take_up().expect("with the folder it goes on");
+    started.sh("rm -r .git/hooks");
+    let why = started.refusal("the hooks are gone");
+    assert!(why.contains("hooks"), "{why}");
+}
+
+/// The sandbox of a program that outlives its session holds these very files. A new file under the name would be outside it.
+#[test]
+fn git_s_settings_are_put_back_into_the_files_that_are_there() {
+    let started = started();
+    let held = ["config", "commondir", "hooks"].map(|name| started.work().join(".git").join(name));
+    let inodes = || held.each_ref().map(|path| fs::symlink_metadata(path).expect("it is there").ino());
+    let (before, settings) = (inodes(), fs::read(&held[0]).expect("git's settings"));
+    started.sh("printf '[x]\\n\\ty = 1\\n' >> .git/config");
+    started.take_up().expect("it goes on");
+    assert_eq!(inodes(), before);
+    assert_eq!(fs::read(&held[0]).expect("git's settings"), settings);
 }

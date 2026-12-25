@@ -141,25 +141,31 @@ fn version(config: &Table, report: &mut Report) {
     report.note(same, format!("they are of {theirs}, and this pulsar is {mine}. `/pulsar:init` updates them"));
 }
 
-/// The entries of one list in `[trust]`. What is no text is shown as it is, and names nobody.
-fn entries(trust: &Table, key: &str) -> Vec<String> {
-    let all = match trust.get(key) {
-        None => return Vec::new(),
-        Some(Value::Array(all)) => all.clone(),
-        Some(other) => vec![other.clone()],
-    };
-    all.iter().map(|one| one.as_str().map_or_else(|| one.to_string(), str::to_string)).collect()
+/// The entries of one list in `[trust]`: the text that can name somebody, or else what stands there. A number has the form
+/// of a login once it is text, and a text in place of the list looks like its one entry. Neither names anybody.
+fn entries(trust: &Table, key: &str) -> Vec<std::result::Result<String, String>> {
+    match trust.get(key) {
+        None => Vec::new(),
+        Some(Value::Array(all)) => all.iter().map(|one| one.as_str().map(str::to_string).ok_or_else(|| one.to_string())).collect(),
+        Some(other) => vec![Err(other.as_str().map_or_else(|| other.to_string(), str::to_string))],
+    }
 }
 
 /// The names in `[trust]`: whether each one counts, who is trusted by them, and which could become somebody else.
 fn trust(clone: &Clone, config: &Table, report: &mut Report) {
     let trust = tables::table(config, "trust");
     let mut good = |key: &str, form: &str, counts: fn(&str) -> bool| -> Vec<String> {
-        let (good, bad): (Vec<String>, _) = entries(trust, key).into_iter().partition(|one| counts(one));
+        let (mut good, mut bad) = (Vec::new(), Vec::new());
+        for entry in entries(trust, key) {
+            match entry {
+                Ok(one) if counts(&one) => good.push(one.to_lowercase()),
+                Ok(one) | Err(one) => bad.push(one),
+            }
+        }
         for one in bad {
             report.wrong("the names in `[trust]`", format!("`{key}` takes {form}, not `{}`, which trusts nobody", plain_line(&one)));
         }
-        good.iter().map(|one| one.to_lowercase()).collect()
+        good
     };
     let logins = "GitHub logins, `login` or `login:id`";
     let (people, control) = (good("people", logins, names_a_person), good("control", logins, names_a_person));

@@ -455,4 +455,27 @@ mod tests {
         assert!(hidden(&computer).contains(&"/srv/jobs".to_string()));
         assert!(keys(&computer).contains(&PathBuf::from("/srv/jobs")));
     }
+
+    #[test]
+    fn a_setting_opens_no_start_file_no_socket_and_writes_no_program_of_the_person() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let home = folder.path().join("home");
+        for name in ["data", ".config/git", ".local/share/uv/python", ".nvm"] {
+            fs::create_dir_all(home.join(name)).expect("a folder");
+        }
+        let timer = Systemd { units: home.join("units"), live: false };
+        let computer = Computer::at(&home, home.join("state"), home.join("keys"), timer, Vec::new());
+        let ask = |key: &str, path: &str| problems(&computer, json!({key: [path]}).as_object().expect("it"));
+        let closed = ["~/.netrc", "~/.gnupg", "~/.zshenv", "~/.config/autostart", "/run", "//run", "~/.claude", "~/.local/share"];
+        for key in ["allow_read", "allow_write"] {
+            assert_eq!(ask(key, "~/data"), [""; 0], "{key}");
+            for path in closed {
+                assert_eq!(ask(key, path).len(), 1, "{key} {path}");
+            }
+        }
+        for path in ["~/.gitconfig", "~/.config/git", "~/.local/share/uv/python", "~/.nvm"] {
+            assert_eq!(ask("allow_read", path), [""; 0], "{path}");
+            assert_eq!(ask("allow_write", path).len(), 1, "{path}");
+        }
+    }
 }
