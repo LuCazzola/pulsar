@@ -57,6 +57,8 @@ struct Read {
     prints: bool,
     /// A word in front of the script can be anything, `-s` among it.
     anything: bool,
+    /// The name that `find` or `xargs` puts in for `{}` stands in front of the script, so it can be the script.
+    placed: bool,
 }
 
 impl Read {
@@ -71,7 +73,7 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
     // Bash takes a long option with one `-` only in front of the first short one.
     let mut leading = true;
     let mut at = 0;
-    while let Some(arg) = args.get(at) {
+    'words: while let Some(arg) = args.get(at) {
         at += 1;
         // Behind `-c`, a word that is no option is the text, whatever signs it has.
         if !read.command && (is_open(arg) || arg.starts_with(['-', '+']) && arg.contains('$')) {
@@ -80,6 +82,7 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
                 break;
             }
             read.anything = true;
+            read.placed |= arg.contains("{}") && !arg.starts_with(['-', '+']);
             continue;
         }
         // The `;` and `+` end `find -exec`, also with an empty variable on them, and are no script.
@@ -102,6 +105,11 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
             continue;
         }
         if arg.starts_with("--") {
+            // `bash {} --quick`: an option that bash does not have is one of the script.
+            if read.placed {
+                at -= 1; // the script
+                break;
+            }
             return Err(Unsure::Option);
         }
         leading = false;
@@ -122,6 +130,10 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
                     }
                 }
                 _ if LETTERS.contains(letter) => {}
+                _ if read.placed => {
+                    at -= 1; // as above
+                    break 'words;
+                }
                 _ => return Err(Unsure::Option),
             }
         }
@@ -171,6 +183,9 @@ mod tests {
         }
         for args in ["-c ls*", "-c [a]", "-ec {}", "-c $x"] {
             assert_eq!(read(args), Ok((Some(1), false, false)), "{args}");
+        }
+        for args in ["{} --quick", "{} --dry-run", "{} -y", "./{} -y a", "{} quick"] {
+            assert_eq!(read(args), Ok((None, true, false)), "{args}");
         }
         assert_eq!(read("-s -- -c ls"), Ok((Some(3), true, false)));
         assert_eq!(read("-in"), Ok((None, true, false))); // an interactive shell ignores `-n`

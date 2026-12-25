@@ -2676,6 +2676,15 @@ mod tests {
             "ls *.gz | parallel gunzip",
             "ls *.gz | parallel -j 4 gunzip",
             "ls | xargs -I{} sh -c 'wc -l {}'",
+            "find . -name '*.sh' -exec bash {} --quick \\;",
+            "find . -name '*.sh' -exec sh {} --dry-run \\;",
+            "find . -name '*.sh' -exec bash {} --stats -y quick \\;",
+            "ls *.sh | xargs -I{} bash {} --quick",
+            "ls *.sh | xargs -I{} bash {} quick",
+            "ls *.sh | xargs -I{} bash {} --stats",
+            "ls *.sh | xargs -I{} sh {} --dry-run",
+            "ls *.sh | parallel bash {} --quick",
+            "ls *.gz | parallel --trim lr gzip",
         ] {
             assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
         }
@@ -2715,6 +2724,11 @@ mod tests {
             "cat f | parallel --pipe env bash",
             "cat f | parallel 'echo {} | sh'",
             "cat f | parallel 'sh -c {}'",
+            "echo 'g\"h\" a' | parallel 'bash <<< {}'",
+            "echo 'g\"h\" a' | parallel 'sh <<< {}'",
+            "echo 'g\"h\" a' | parallel --trim lr",
+            "echo 'g\"h\" a' | parallel --trim n",
+            "echo 'g\"h\" a' | find /dev/stdin -exec bash {} --quick \\;",
         ] {
             assert_eq!(seen(text), (true, true), "{text:?}");
         }

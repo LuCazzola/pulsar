@@ -149,7 +149,7 @@ The Rust program starts no session with a rule in `[merge] owner_merges` that no
     - `find . -name '*.sh' \| xargs -I{} sh -c 'bash -n {}'`: the same, and the text starts a shell.
     - `printf '%s\n' tests/*.sh \| xargs -n1 bash`: the call writes the words, so they can be options such as `-c`.
     - `ENV=$e bash -c 'echo hi'`: `sh` reads the file in `ENV`, and hands it on to a shell that its text starts.
-  - **The options of a shell are read as bash reads them**, such as `-login`, `-oe pipefail` and `-c -e <text>`. A shell with an option that the guard does not know is refused.
+  - **The options of a shell are read as bash reads them**, such as `-login`, `-oe pipefail` and `-c -e <text>`. A shell with an option that the guard does not know is refused. Where the script is the name that `find` or `xargs` puts in for `{}`, such an option behind it is one of the script, as in `bash {} --quick`.
   - **The end of `$(...)` is sure.** A word that is split over two lines, a `)` in an open index or a `#` behind a `)` makes it doubtful, and the call is refused.
   - **The name of a program is no pattern.** `?h`, `*` and `@(gh)` are refused.
 

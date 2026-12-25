@@ -144,7 +144,7 @@ enum Made {
 }
 
 /// The options of `parallel` that take no value, and those that do. An option that is not here can take the next word.
-const PARALLEL_FLAGS: [&str; 42] = [
+const PARALLEL_FLAGS: [&str; 41] = [
     "--keep-order",
     "--keeporder",
     "--null",
@@ -172,7 +172,6 @@ const PARALLEL_FLAGS: [&str; 42] = [
     "--pipe-part",
     "--spreadstdin",
     "--spread-stdin",
-    "--trim",
     "--files",
     "--cleanup",
     "--transfer",
@@ -188,7 +187,8 @@ const PARALLEL_FLAGS: [&str; 42] = [
     "--interactive",
     "--exit",
 ];
-const PARALLEL_VALUES: [&str; 36] = [
+const PARALLEL_VALUES: [&str; 37] = [
+    "--trim",
     "--jobs",
     "--max-args",
     "--max-replace-args",
@@ -283,9 +283,11 @@ fn runs_its_input(text: &str, piped: bool) -> bool {
             let text = arguments(args).ok().and_then(|shell| shell.text);
             text.is_some_and(|text| args.get(text).is_none_or(has_place))
         };
+        // `bash <<< {}` reads the place as commands.
+        let fed = piped || place > 0 || part.input.iter().any(has_place);
         ["eval", "source", "."].contains(&base(name))
             || has_place(name)
-            || shell.is_some_and(|at| text_of_shell(at) || (piped || place > 0) && takes_commands(part, 1))
+            || shell.is_some_and(|at| text_of_shell(at) || fed && takes_commands(part, 1))
     };
     script.lines.iter().any(|line| line.iter().enumerate().any(runs))
 }
@@ -331,12 +333,18 @@ fn makes_commands(words: &[String]) -> Made {
                 _ => Made::Commands,
             },
             // Words of the input come behind the shell. With no file in front of them, they are its options, such as `-c`.
-            // `bash -n` runs nothing, so there the words are files that it only reads. `-s` reads the input itself.
-            None if !shell.runs_nothing && args.iter().all(|arg| arg.starts_with(['-', '+']) || has_place(arg)) => {
-                let reads = args.iter().any(|arg| arg.starts_with('-') && arg.contains('s'));
-                if reads { Made::Commands } else { Made::Words }
+            // `bash -n` runs nothing, so there the words are files that it only reads. `-s` reads the input itself. What
+            // stands behind the first word of the input goes to the script: `bash {} --quick`.
+            None => {
+                let front = &args[..args.iter().position(has_place).unwrap_or(args.len())];
+                if shell.runs_nothing || !front.iter().all(|arg| arg.starts_with(['-', '+'])) {
+                    commands(shell.from_input)
+                } else if front.iter().any(|arg| arg.starts_with('-') && arg.contains('s')) {
+                    Made::Commands
+                } else {
+                    Made::Words
+                }
             }
-            None => commands(shell.from_input),
         }
     };
     let all: Vec<Made> = (from + 1..end).filter(|at| is_shell(&words[*at])).map(made).collect();
