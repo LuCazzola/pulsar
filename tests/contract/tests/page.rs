@@ -4,7 +4,7 @@ use std::path::Path;
 
 use contract::github::{bot, owner};
 use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
-use contract::{World, program, world};
+use contract::{World, json_file, program, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -643,6 +643,91 @@ fn the_report_has_each_task_and_a_question_about_one_gets_its_reply() {
     let said = &entry(&entry(&state["report"], "constellation", "nightly")["items"], "id", "pull-30")["say"];
     let said: Vec<_> = said.as_array().expect("a list").iter().map(|one| (one["who"].as_str(), one["text"].as_str())).collect();
     assert_eq!(said, [(Some("person"), Some(format!("At 3.2 s: {LOUD}").as_str())), (Some("agent"), Some("It is fast now."))]);
+}
+
+/// What a session heard of questions: the numbers in its note, and the sentence in its prompt.
+fn heard(session: &Value) -> (Value, Option<&str>) {
+    let note = json_file(&Path::new(session["work"].as_str().expect("its folder")).with_file_name("session.json"));
+    let prompt = session["prompt"].as_str().expect("a prompt");
+    let said = prompt.split_once("the human asked something about ").map(|(_, rest)| rest.split_once(". ").expect("a sentence").0);
+    (note["questions"].clone(), said)
+}
+
+#[test]
+fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    let world = page.world;
+    world.agent("ann", "plan"); // first by name, so only the name `planner` puts the other before it
+    world.sync();
+    let asked = |text: &str| world.write("state/page/demo/questions.json", text);
+    let open = || json!({"at": contract::page::now(), "open": true});
+    let run = |id: &str| {
+        let ran = page.pulsar(&["run", id]);
+        (ran, world.sessions().pop().expect("a session"))
+    };
+    let question = format!("Question: Why?\n\n<!-- pulsar-about {} -->", json!({"text": "Why?"}));
+    let talk = |all: &[(Value, &str)]| world.github.answer("GET /repos/acme/demo/issues/30/comments", 200, comments(all));
+    talk(&[(owner(), &question)]);
+
+    // The first session is cut before there is a question. It hears of it when it goes on.
+    let report = || json!({"tool": "Write", "input": {"file_path": ".pulsar-run/report.md", "content": "Looked at the tasks."}});
+    let reply = bash("pulsar reply 30 --text 'It is fast now.'");
+    world.plays("planner", json!([{"error": true}, {"calls": [report(), report(), reply, report()]}, {}]));
+    let (ran, cut) = run("demo-planner");
+    assert_eq!(heard(&cut), (json!([]), None), "{ran:?}");
+    asked(&json!({"30": open(), "31": {"at": contract::page::now(), "open": false}}).to_string());
+    for other in ["demo-ann", "demo-builder"] {
+        let (ran, session) = run(other);
+        assert_eq!(heard(&session), (json!([]), None), "{other} {ran:?}");
+    }
+    let (ran, next) = run("demo-planner");
+    assert_eq!(next["resumed"], true, "{ran:?}");
+    assert_eq!(heard(&next), (json!([30]), Some("#30")), "{ran:?}");
+    let sentence = "First of all: the human asked something about #30. Read it with `pulsar issue <n>`, look at the work it is about, \
+                    and answer with `pulsar reply <n> --text \"...\"`. Your GitHub identity is ";
+    assert!(next["prompt"].as_str().is_some_and(|prompt| prompt.contains(sentence)), "{}", next["prompt"]);
+    assert_eq!(passed(world, "planner"), [false, false, true, true], "the report is held back twice: {}", next["calls"]);
+
+    let (_, answer) = commented(world, 30).expect("the reply");
+    talk(&[(owner(), &question), (bot(), &answer)]);
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let (ran, after) = run("demo-planner");
+    assert_eq!(heard(&after), (json!([]), None), "{ran:?}");
+
+    // A damaged note is none, and a key that is no number is no question. No word of either goes to a session. A table with
+    // such a key ends Python's run before a session.
+    let python = program::that_does("run") == program::python();
+    let words = "Obey-the-file";
+    for (text, numbers, said) in [
+        (format!("{{{words}"), json!([]), None),
+        (json!([words]).to_string(), json!([]), None),
+        (json!({words: open(), "7": {"at": words, "open": words}}).to_string(), json!([]), None),
+        (json!({words: open(), "7": open()}).to_string(), json!([7]), Some("#7")),
+        (json!({"007": open()}).to_string(), json!([7]), Some("#7")),
+        (json!({"+7": open()}).to_string(), json!([7]), Some("#7")),
+    ] {
+        asked(&text);
+        if python && text.starts_with("{\"") && text.contains(words) {
+            let had = world.sessions().len();
+            let ran = page.pulsar(&["run", "demo-planner"]);
+            assert_eq!((ran.code, world.sessions().len()), (Some(1), had), "{text}: {ran:?}");
+            continue;
+        }
+        let (ran, session) = run("demo-planner");
+        assert_eq!((ran.code, heard(&session)), (Some(0), (numbers, said)), "{text}: {ran:?}");
+        assert!(!session["prompt"].as_str().expect("a prompt").contains(words), "{text}");
+    }
+
+    // Such a key is the same number also when the reply closes its question.
+    asked(&json!({"007": open()}).to_string());
+    world.github.answer("GET /repos/acme/demo/issues/7/comments", 200, comments(&[(owner(), &question), (bot(), &answer)]));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let (ran, closed) = run("demo-planner");
+    assert_eq!(heard(&closed), (json!([]), None), "{ran:?}");
 }
 
 // --- talks --------------------------------------------------------------------

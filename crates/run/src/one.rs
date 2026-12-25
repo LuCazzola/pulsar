@@ -236,6 +236,9 @@ impl Attempt<'_> {
         if role == Role::Plan {
             waiting::make_labels(computer, repo, &clone)?;
         }
+        // Only the planner hears what the person asked. A session that goes on hears it too: it can be newer than its start.
+        let is_planner = routines::planner_of(computer, repo).is_some_and(|planner| planner.id() == routine.id());
+        let questions = if is_planner { page::open_questions(computer, repo) } else { Vec::new() };
         let program = computer.program()?;
         let me = base::github::me(&clone.folder);
         let hands = Box::new(|| Hands::open(computer, repo, url));
@@ -253,7 +256,7 @@ impl Attempt<'_> {
             routine,
             tag: self.tag,
             me,
-            questions: &[],
+            questions: &questions,
         }
         .grant(computer, work)?;
         login::act_as_the_app(work.folder(), url)?;
@@ -280,6 +283,7 @@ impl Attempt<'_> {
             tag: self.tag,
             program: &program,
             settings: &settings,
+            questions: &questions,
             command_minutes,
             ends: &ends.map_err(|error| Fault::new(format!("this computer's clock: {error}")))?,
             ranking: &if self.start.preference.instead { String::new() } else { goals.ranking() },
