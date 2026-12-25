@@ -1,0 +1,27 @@
+[package]
+name = "setup"
+description = "Whether a repository's install is whole, and what repairs it."
+version = "0.4.0-dev"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base = { path = "../base", version = "0.4.0-dev" }
+desk = { path = "../desk", version = "0.4.0-dev" }
+github = { path = "../github", version = "0.4.0-dev" }
+guard = { path = "../guard", version = "0.4.0-dev" }
+jobs = { path = "../jobs", version = "0.4.0-dev" }
+regex = "1"
+repository = { path = "../repository", version = "0.4.0-dev" }
+ring = "0.17"
+run = { path = "../run", version = "0.4.0-dev" }
+serde_json = "1"
+session = { path = "../session", version = "0.4.0-dev" }
+tempfile = "3"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

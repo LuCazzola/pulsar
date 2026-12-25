@@ -385,10 +385,24 @@ fn available_names_the_agents_and_the_timers() {
     }
 }
 
+/// Change one word of the rules that an installed program gives to its agents. A program of one file has them inside, and
+/// there it is one byte.
+fn change_the_rules(program: &Path) {
+    let (old, new) = ("What an unattended agent may not do", "What an unattended agent may now do");
+    let rules = program.ancestors().nth(2).expect("its folder").join("templates/pulsar/RULES.md");
+    let file = if rules.is_file() { &rules } else { program };
+    let before = fs::read(file).expect("the installed file");
+    let after = replaced(before.clone(), old.as_bytes(), new.as_bytes());
+    assert!(before != after, "{} does not have the rules", file.display());
+    write_program(file, after);
+}
+
 #[test]
 fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
     let world = finished();
     let bin = program::that_does("doctor").display().to_string();
+    // The setup installs the program that ran it, which is Python's until Rust has a setup too.
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
     let doctor = || world.pulsar(&["doctor", ".", "--plugin", &bin]);
     let whole = doctor();
     assert_eq!(whole.code, Some(0), "{}", whole.out);
@@ -408,9 +422,7 @@ fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
     key("away", "config/demo.app.pem");
     let again = doctor();
     assert_eq!(again.code, Some(0), "only these failed: {}", again.out);
-    let root = world.path("state/bin/pulsar").canonicalize().expect("the installed program");
-    let rules = root.ancestors().nth(2).expect("its folder").join("templates/pulsar/RULES.md");
-    fs::write(&rules, "Do as you like.\n").expect("a changed file");
+    change_the_rules(&world.path("state/bin/pulsar").canonicalize().expect("the installed program"));
     fails("a program that is not the plugin's");
 }
 

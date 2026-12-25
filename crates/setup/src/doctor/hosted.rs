@@ -1,0 +1,439 @@
+//! What GitHub holds: the locks on the branches, what a workflow may do, the locks of tasks, the labels.
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use base::lines::WORK_STATES;
+use base::repository::{COLLECT, Clone, collection};
+use base::text::{pattern, plain_line, quoted};
+use base::{Fault, Result, Table, consent, github as asked, routines, tables};
+use desk::{Hands, locks};
+use github::api::Api;
+use github::app::{About, App};
+use github::milestones::{BUCKET, is_bucket};
+use github::reviews::REVIEW;
+use regex::Regex;
+use serde_json::{Value, json};
+
+use super::project::AZIMUTH;
+use super::{Found, Install, Report, not_known};
+
+const WORKFLOWS: &str = ".github/workflows/";
+/// It passes the owner's own pull requests, on this event of GitHub.
+const OWNERS: &str = ".github/workflows/pulsar-owner.yml";
+const EVENT: &str = "pull_request_target";
+
+/// `sessions_held`: GitHub showed that no token of a session writes code.
+pub fn look(install: &Install, clone: &Clone, config: &Table, sessions_held: bool, report: &mut Report) {
+    let hub = Hub { clone, full_name: &install.full_name, sessions_held };
+    let main = &clone.default;
+    let protection = hub.protection(main);
+    hub.lock(main, &protection, report);
+    hub.workflows(config, protection.as_ref().is_ok_and(Option::is_some), report);
+    trial(install, report);
+    match &protection {
+        Ok(Some(protection)) => hub.default_branch(main, protection, report),
+        Ok(None) => {}
+        Err(fault) => report.wrong(format!("{main} requires the status {REVIEW}"), not_known(fault)),
+    }
+
+    let app = App::of(install.computer, install.repo).and_then(|app| app.about(&Api::here()));
+    knows_the_app(config, &app, report);
+    let all = routines::of(install.computer, install.repo);
+    let mut targets: BTreeSet<&str> = all.iter().map(|routine| routine.text("target")).filter(|target| collection(target)).collect();
+    if targets.is_empty() {
+        targets.insert(COLLECT);
+    }
+    for target in targets {
+        hub.target(target, &app, report);
+    }
+    owners_pulls(clone, config, report);
+    hub.plan(report);
+
+    let readable = "the settings that this computer accepted can be read";
+    match consent::accepted_config(install.computer, clone) {
+        Err(fault) => report.wrong(readable, fault.to_string()),
+        Ok(accepted) => {
+            report.good(readable, "");
+            for name in tables::get::<Vec<String>>(tables::table(&accepted, "merge"), "owner_branches") {
+                let there = clone.has(&format!("refs/remotes/origin/{name}"));
+                let repair = "make it on GitHub, or take it out of `[merge] owner_branches`";
+                report.check(format!("owner branch {} exists", plain_line(&name)), there, repair);
+            }
+        }
+    }
+}
+
+/// One lock, taken and freed for real.
+fn trial(install: &Install, report: &mut Report) {
+    let hands = || Hands::open(install.computer, install.repo, install.url);
+    let found = match locks::trial(install.computer, install.repo, hands) {
+        Ok(true) => Found::Good("GitHub keeps a lock for each task".into()),
+        Ok(false) => Found::Wrong("GitHub takes no locks here, so let one computer alone work on this repository".into()),
+        Err(why) => Found::Wrong(format!("a lock could not be taken: {}", not_known(&Fault::new(why.to_string())))),
+    };
+    report.say("two computers never take one task", found);
+}
+
+fn knows_the_app(config: &Table, app: &Result<About>, report: &mut Report) {
+    let knows = "the owner's workflow knows the agents' app";
+    let named = tables::text(tables::table(config, "identity"), "github_app");
+    match app {
+        Err(fault) => report.wrong(knows, not_known(fault)),
+        Ok(app) if app.slug == named => report.good(knows, format!("`[identity] github_app = \"{named}\"`")),
+        Ok(app) => report.wrong(
+            knows,
+            format!(
+                "the default branch on GitHub has no `[identity] github_app = \"{}\"` in .skills/pulsar/config.toml yet. `/pulsar:init` \
+                 writes it in a pull request, and this line passes once that merges. Until then the workflow passes a pull request of the \
+                 agents on a branch outside agents/pulsar/",
+                plain_line(&app.slug)
+            ),
+        ),
+    }
+}
+
+fn owners_pulls(clone: &Clone, config: &Table, report: &mut Report) {
+    if tables::text(tables::table(config, "review"), "scope") == "all" {
+        return report.note("the reviewer decides every pull request, the owner's too", "`[review] scope = \"all\"`");
+    }
+    report.check(
+        "the owner's pull requests merge without the reviewer",
+        clone.has(&format!("{}:{OWNERS}", clone.main())),
+        format!(
+            "{OWNERS} is not on the default branch, so the owner's pull requests wait for a status nobody posts: `/pulsar:init` installs \
+             it, or set `[review] scope = \"all\"`"
+        ),
+    );
+}
+
+/// The repository on GitHub.
+struct Hub<'a> {
+    clone: &'a Clone,
+    full_name: &'a str,
+    sessions_held: bool,
+}
+
+/// None for a branch without one. A fault when GitHub did not say.
+type Protection = Result<Option<Value>>;
+
+impl Hub<'_> {
+    fn ask(&self, path: &str) -> Result<Value> {
+        asked::ask(&self.clone.folder, format!("repos/{{owner}}/{{repo}}/{path}").trim_end_matches('/'))
+    }
+
+    fn protection(&self, branch: &str) -> Protection {
+        said_of_protection(self.ask(&format!("branches/{}/protection", asked::in_address(branch))))
+    }
+
+    /// Whose lock keeps a session from changing a branch.
+    fn lock(&self, branch: &str, protection: &Protection, report: &mut Report) {
+        let item = format!("a lock on {branch}");
+        let github = matches!(protection, Ok(Some(_))).then_some("GitHub's branch protection");
+        let ours = self.sessions_held.then_some("pulsar's: no session token writes code");
+        let locks: Vec<&str> = github.into_iter().chain(ours).collect();
+        match protection {
+            _ if !locks.is_empty() => report.good(item, locks.join(" and ")),
+            Err(fault) => report.wrong(item, not_known(fault)),
+            Ok(_) => report.wrong(
+                item,
+                "none. GitHub does not protect it, and nothing shows that a session's token cannot write code: `pulsar app` checks the app",
+            ),
+        }
+    }
+
+    /// A workflow runs with a login of its own. The agents' work starts workflows, so that login may not write by default.
+    fn workflows(&self, config: &Table, protected: bool, report: &mut Report) {
+        let item = "a workflow gets no login that writes by itself";
+        match self.ask("actions/permissions/workflow").unwrap_or_default()["default_workflow_permissions"].as_str() {
+            Some("read") => report.good(item, ""),
+            None => report.note(item, "GitHub did not say what a workflow may do"),
+            Some(_) => {
+                let open = if protected { String::new() } else { format!(", and nothing protects {}", self.clone.default) };
+                let text = format!(
+                    "GitHub gives each workflow a login that writes code, statuses and releases{open}. A protected branch does not stop a \
+                     status that such a login posts. Run: gh api -X PUT repos/{}/actions/permissions/workflow -f \
+                     default_workflow_permissions=read",
+                    self.full_name
+                );
+                report.wrong(item, text);
+            }
+        }
+        let scope = tables::text(tables::table(config, "review"), "scope");
+        if (scope.is_empty() || scope == "agents") && self.clone.has(&format!("{}:{OWNERS}", self.clone.main())) {
+            let item = "GitHub starts the workflow that passes your own pull requests";
+            match owners_workflow_starts(|path| self.ask(path)) {
+                Ok(true) => report.good(item, ""),
+                Ok(false) => report.wrong(
+                    item,
+                    format!(
+                        "no policy of this public repository allows `{EVENT}` for it. When a pull request of yours gets no status {REVIEW}: \
+                         `pulsar setup`"
+                    ),
+                ),
+                Err(fault) => report.note(item, not_known(&fault)),
+            }
+        }
+        let item = "workflows that ask for a login that writes";
+        match self.writing_workflows() {
+            Err(fault) => report.wrong(item, fault.to_string()),
+            Ok(asking) if asking.is_empty() => report.note(item, "none but pulsar's own"),
+            Ok(asking) => report.note(
+                item,
+                format!(
+                    "{}. When one runs on the agents' branches, it runs their code with that login: start it on your own branches only",
+                    asking.join(", ")
+                ),
+            ),
+        }
+    }
+
+    /// The workflows of the default branch that ask for a login that writes code or statuses, but pulsar's own.
+    fn writing_workflows(&self) -> Result<Vec<String>> {
+        let main = self.clone.main();
+        let listed = self.clone.listed(&main)?;
+        let others = listed.iter().map(|(_, path)| path).filter(|path| path.starts_with(WORKFLOWS) && *path != OWNERS);
+        let text = |path: &str| String::from_utf8_lossy(&self.clone.show(&main, path).unwrap_or_default()).into_owned();
+        Ok(others.filter(|path| asks_to_write(&text(path))).map(|path| plain_line(&path[WORKFLOWS.len()..])).collect())
+    }
+
+    fn default_branch(&self, main: &str, protection: &Value, report: &mut Report) {
+        let reviewed = needs_review(protection);
+        let set = "`pulsar setup` offers the protection that asks for it";
+        report.check(format!("{main} requires the status {REVIEW}"), reviewed, set);
+        if reviewed {
+            // The owner's workflow, `pulsar approve` and the reviewer post it here: three sources.
+            let found = match review_source(protection) {
+                None => Found::Good(String::new()),
+                Some(source) => Found::Wrong(format!(
+                    "it takes it from app {source} only, so GitHub refuses the merge when the owner's workflow, `pulsar approve` or the \
+                     reviewer posted it. Run: {}",
+                    self.source_fix(main, protection, ANY_SOURCE)
+                )),
+            };
+            report.say(format!("{main} takes {REVIEW} from any source"), found);
+        }
+        let asks = &protection["required_pull_request_reviews"];
+        let pulls = !asks.is_null() || tables::says(protection.get("required_status_checks"));
+        report.check(format!("{main} takes changes through pull requests"), pulls, set);
+        let binds = protection["enforce_admins"]["enabled"] == true;
+        report.check(format!("protection of {main} binds administrators too"), binds, set);
+
+        // Only somebody who may see the list can say it. For the others GitHub has no answer.
+        let pushers = self.ask("collaborators?per_page=100").map_or(0, |all| all.as_array().map_or(0, |all| who_push(all)));
+        if pushers > 1 {
+            let lacks = if asks["required_approving_review_count"].as_u64().unwrap_or(0) == 0 {
+                format!(
+                    "{pushers} people can push, and GitHub asks for no approval: each of them alone can change what runs on your computer"
+                )
+            } else if asks["dismiss_stale_reviews"] != true {
+                "an approval stays when a new commit comes after it".into()
+            } else if asks["require_last_push_approval"] != true {
+                "who pushes the last commit can approve it too".into()
+            } else {
+                String::new()
+            };
+            report.check(format!("no single person changes {main}"), lacks.is_empty(), format!("{lacks}. {set}"));
+        }
+    }
+
+    /// The collection branch takes the agents' work only through a reviewed pull request. Administrators stay free of it, because
+    /// the runner brings the default branch in with the owner's login at each sync.
+    fn target(&self, target: &str, app: &Result<About>, report: &mut Report) {
+        let protection = self.protection(target);
+        self.lock(target, &protection, report);
+        let item = format!("{target} takes the agents' work only through a reviewed pull request");
+        let protection = match protection {
+            Err(fault) => return report.wrong(item, not_known(&fault)),
+            // No session changes it, and the runner merges only what the reviewer approved.
+            Ok(None) if self.sessions_held => return,
+            Ok(protection) => protection.unwrap_or_default(),
+        };
+        let reviewed = needs_review(&protection);
+        let repair = format!(
+            "protect it: a pull request and the status {REVIEW} required, administrators not bound (`/pulsar:init` applies it after your yes)"
+        );
+        report.check(item, reviewed && !protection["required_pull_request_reviews"].is_null(), repair);
+        if !reviewed {
+            return;
+        }
+        let item = format!("{target} takes {REVIEW} from the agents' app");
+        let app = match app {
+            Ok(app) => app.id,
+            Err(fault) => return report.wrong(item, format!("the app's id could not be read: {}", not_known(fault))),
+        };
+        let fix = || self.source_fix(target, &protection, app);
+        match review_source(&protection) {
+            None => report.note(item, format!("it takes it from any source: merges work. To take it from app {app} alone, run: {}", fix())),
+            Some(source) if source == app => report.good(item, format!("app {app}")),
+            Some(source) => report.wrong(
+                item,
+                format!(
+                    "it takes it from app {source}, and the agents' app is {app}: GitHub refuses every merge (HTTP 405). Run: {}",
+                    fix()
+                ),
+            ),
+        }
+    }
+
+    /// The command that makes a branch take the review from `source`, its other required checks as they are.
+    fn source_fix(&self, branch: &str, protection: &Value, source: impl Into<Value>) -> String {
+        let now = &protection["required_status_checks"];
+        let others = now["checks"].as_array().into_iter().flatten().filter(|check| check["context"] != REVIEW);
+        let mut checks: Vec<Value> = others
+            .map(|check| json!({"context": check["context"], "app_id": source_of(check).map_or(json!(ANY_SOURCE), Value::from)}))
+            .collect();
+        checks.push(json!({"context": REVIEW, "app_id": source.into()}));
+        let body = json!({"strict": now["strict"] == true, "checks": checks}).to_string();
+        format!(
+            "echo {} | gh api -X PATCH repos/{}/branches/{branch}/protection/required_status_checks --input -",
+            quoted(&body),
+            self.full_name
+        )
+    }
+
+    /// The labels of the states of a task, and the milestone for what no other one holds.
+    fn plan(&self, report: &mut Report) {
+        // Azimuth makes those of the states itself, with the names that the repository gave them.
+        let azimuth = self.clone.has(&format!("{}:{AZIMUTH}", self.clone.main()));
+        let states = if azimuth { &[][..] } else { &WORK_STATES[..] };
+        let found = match asked::all(&self.clone.folder, "repos/{owner}/{repo}/labels") {
+            Err(fault) => Found::Wrong(not_known(&fault)),
+            Ok(there) => {
+                let mut missing: Vec<&str> = states.iter().copied().chain(["ci"]).collect();
+                missing.retain(|name| !there.iter().any(|label| label["name"] == *name));
+                missing.sort_unstable();
+                if missing.is_empty() {
+                    Found::Good(String::new())
+                } else {
+                    Found::Wrong(format!("missing: {}. `pulsar setup` makes them", missing.join(", ")))
+                }
+            }
+        };
+        report.say("labels", found);
+        let found = match asked::all(&self.clone.folder, "repos/{owner}/{repo}/milestones?state=open") {
+            Err(fault) => Found::Wrong(not_known(&fault)),
+            Ok(all) if all.iter().any(|one| one["title"].as_str().is_some_and(is_bucket)) => Found::Good(String::new()),
+            Ok(_) => Found::Wrong("missing: `pulsar setup` makes it".into()),
+        };
+        report.say(format!("the milestone {BUCKET}"), found);
+    }
+}
+
+/// How GitHub takes "any source" for a required check. It answers with this one, or with null.
+const ANY_SOURCE: i64 = -1;
+
+fn said_of_protection(said: Result<Value>) -> Protection {
+    match said {
+        Ok(found) if found.is_object() => Ok(Some(found)),
+        Ok(_) => Err(Fault::new("GitHub's answer about the protection has another form")),
+        // Without protection, and on a free plan, which has none for a private repository.
+        Err(fault) if ["(HTTP 404)", "Upgrade to GitHub"].iter().any(|sign| fault.to_string().contains(sign)) => Ok(None),
+        Err(fault) => Err(fault),
+    }
+}
+
+/// Whether a protected branch takes no merge without the review.
+fn needs_review(protection: &Value) -> bool {
+    let checks = &protection["required_status_checks"];
+    let list = |key: &str| checks[key].as_array().into_iter().flatten();
+    list("contexts").any(|context| context == REVIEW) || list("checks").any(|check| check["context"] == REVIEW)
+}
+
+/// The app whose status a branch takes for the review, None for any source. GitHub's old `contexts` picks the app that posted the
+/// status last, so it can be wrong.
+fn review_source(protection: &Value) -> Option<u64> {
+    let checks = protection["required_status_checks"]["checks"].as_array()?;
+    source_of(checks.iter().find(|check| check["context"] == REVIEW)?)
+}
+
+fn source_of(check: &Value) -> Option<u64> {
+    check["app_id"].as_u64() // -1 is any source too
+}
+
+/// How many people of this list can push.
+fn who_push(all: &[Value]) -> usize {
+    all.iter().filter(|one| one["permissions"]["push"] == true && one["type"] != "Bot").count()
+}
+
+/// Whether a workflow asks for a login that writes code, statuses or pull requests.
+fn asks_to_write(text: &str) -> bool {
+    static REMARK: LazyLock<Regex> = LazyLock::new(|| pattern("(?m)#.*$"));
+    static WRITES: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r#"\b(contents|statuses|pull-requests)["']?\s*:\s*["']?write\b|\bpermissions\s*:\s*["']?write-all\b"#));
+    WRITES.is_match(&REMARK.replace_all(text, ""))
+}
+
+/// Whether GitHub starts the workflow that passes the owner's pull requests. By default a public repository starts none on
+/// [`EVENT`], until a policy of its own allows it. `ask` reads a path of the repository.
+fn owners_workflow_starts(ask: impl Fn(&str) -> Result<Value>) -> Result<bool> {
+    let strange = |what: &str| Fault::new(format!("GitHub did not say {what}"));
+    if ask("")?["private"].as_bool().ok_or_else(|| strange("whether the repository is private"))? {
+        return Ok(true);
+    }
+    let found = ask("actions/policies?per_page=100&has_parents=true")?;
+    for one in found["policies"].as_array().ok_or_else(|| strange("which policies there are"))? {
+        let whole = if one.get("rules").is_some() {
+            one.clone()
+        } else {
+            let id = one["id"].as_u64().ok_or_else(|| strange("the number of a policy"))?;
+            ask(&format!("actions/policies/{id}"))?
+        };
+        // Seen on GitHub, not in its docs: one that names another workflow ends the default for all of them.
+        let mut rules = whole["rules"].as_array().into_iter().flatten();
+        let allows = |rule: &Value| rule["parameters"]["allowed_events"].as_array().is_some_and(|all| all.iter().any(|one| one == EVENT));
+        if whole["enforcement"] == "active" && rules.any(allows) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use base::fail;
+
+    use super::*;
+
+    #[test]
+    fn only_a_clear_answer_says_that_nothing_protects_a_branch() {
+        let of = |text: &str| said_of_protection(fail(text));
+        for none in ["gh: Branch not protected (HTTP 404)", "gh: Upgrade to GitHub Pro or make this repository public (HTTP 403)"] {
+            assert_eq!(of(none), Ok(None), "{none}");
+        }
+        for silent in ["gh: Bad gateway (HTTP 502)", "gh: Resource not accessible (HTTP 403)", "error connecting to github.com"] {
+            assert!(of(silent).is_err(), "{silent}");
+        }
+        assert!(said_of_protection(Ok(Value::Null)).is_err());
+        assert!(said_of_protection(Ok(json!({}))).is_ok_and(|found| found.is_some()));
+    }
+
+    #[test]
+    fn a_workflow_that_asks_to_write_is_found() {
+        for asks in ["permissions:\n  contents: write\n", "permissions: write-all", "  \"statuses\": 'write'", "pull-requests : write # x"]
+        {
+            assert!(asks_to_write(asks), "{asks}");
+        }
+        for not in ["permissions:\n  contents: read\n", "# contents: write", "issues: write", "contents: writer"] {
+            assert!(!asks_to_write(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn the_owners_workflow_starts_only_by_a_policy_that_allows_it() {
+        let rules = json!([{"type": "restrict_action_events", "parameters": {"allowed_events": [EVENT]}}]);
+        let starts = |private: Value, policies: Value| {
+            owners_workflow_starts(|path| match path {
+                "" => Ok(json!({ "private": private })),
+                "actions/policies/7" => Ok(json!({"enforcement": "active", "rules": rules})),
+                _ => Ok(json!({ "policies": policies })),
+            })
+        };
+        assert_eq!(starts(json!(true), json!([])), Ok(true));
+        assert_eq!(starts(json!(false), json!([])), Ok(false));
+        assert_eq!(starts(json!(false), json!([{"id": 7}])), Ok(true));
+        assert_eq!(starts(json!(false), json!([{"rules": rules, "enforcement": "disabled"}])), Ok(false));
+        for (private, policies) in [(Value::Null, json!([])), (json!(false), Value::Null), (json!(false), json!([{}]))] {
+            assert!(starts(private, policies).is_err());
+        }
+    }
+}

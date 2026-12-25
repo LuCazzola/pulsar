@@ -20,7 +20,7 @@ allow = [
   # Agreed, in the milestone "A Rust pulsar runs an agent's session safely". Another one needs the owner's yes.
   "clap", "flate2", "jiff", "regex", "ring", "rustix", "rustls", "serde", "serde_json", "tar", "tempfile", "toml", "ureq",
   # This repository's own.
-  "base", "contract", "desk", "github", "guard", "jobs", "page", "pulsar", "repository", "run", "session",
+  "base", "contract", "desk", "github", "guard", "jobs", "page", "pulsar", "repository", "run", "session", "setup",
   # What those bring on the two targets.
   "adler2", "aho-corasick", "anstream", "anstyle", "anstyle-parse", "anstyle-query", "base64", "bitflags", "bytes", "cc", "cfg-if",
   "clap_builder", "clap_derive", "clap_lex", "colorchoice", "crc32fast", "errno", "fastrand", "filetime", "find-msvc-tools", "getrandom",

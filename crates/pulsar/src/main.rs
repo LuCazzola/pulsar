@@ -2,6 +2,7 @@
 mod accept;
 mod agents;
 mod app;
+mod doctor;
 mod guards;
 mod hook;
 mod login_test;
@@ -144,6 +145,14 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Check the install of a repository, item by item: `pass`, `FAIL` with the repair, or `note`
+    Doctor {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The program of the plugin, which the installed one must be
+        #[arg(long)]
+        plugin: Option<PathBuf>,
+    },
     /// Compare what a repository has of pulsar with this version. Changes nothing unless asked
     Compare(update::Compare),
     /// Show a person a picture, a video or a chart with a task (for an agent session)
@@ -277,6 +286,11 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Verify { path } => {
             if !verify::verify(computer, &path)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Doctor { path, plugin } => {
+            if !doctor::doctor(computer, &path, plugin.as_deref())? {
                 return Ok(ExitCode::FAILURE);
             }
         }

@@ -149,6 +149,37 @@ pub fn put(computer: &Computer, program: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The installed program, when its file is still the one that was installed: the name of its folder has the hash of then.
+pub fn whole(computer: &Computer) -> Result<PathBuf> {
+    let link = computer.installed();
+    let file = link.canonicalize().map_err(|_| Fault::at(&link, "is not there. Run `pulsar install` from the plugin"))?;
+    let hash = mark(&fs::read(&file).map_err(|error| Fault::at(&file, error))?);
+    let name = file.ancestors().nth(2).and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+    // `<version>-<hash>`, or `<version>-<hash>.<count>`.
+    if name.rsplit_once('-').and_then(|(_, end)| end.split('.').next()) == Some(&hash) {
+        return Ok(link);
+    }
+    Err(Fault::at(
+        &file,
+        "is not as this program installs it: somebody changed it, or it is the program in Python. Run `pulsar install` from the plugin. A \
+         local change is lost then",
+    ))
+}
+
+/// A fault when the installed program is another one than `plugin`.
+pub fn is_the_plugins(computer: &Computer, plugin: &Path) -> Result<()> {
+    let theirs = fs::read(plugin).map_err(|error| Fault::at(plugin, error))?;
+    if holds(&computer.installed(), &theirs) {
+        return Ok(());
+    }
+    fail("the installed program differs from the plugin's: `pulsar install` from the plugin replaces it, and a local change is lost")
+}
+
+/// The start of the hash of a program, which is in the name of its folder.
+fn mark(program: &[u8]) -> String {
+    digest(&SHA256, program).as_ref().iter().take(6).map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Whether the file is this program, byte for byte.
 fn holds(file: &Path, program: &[u8]) -> bool {
     fs::read(file).is_ok_and(|there| there == program)
@@ -168,7 +199,7 @@ fn place(versions: &Path, part: &Path, program: &[u8]) -> Result<PathBuf> {
     });
     written.map_err(|error| Fault::at(&file, error))?;
     let version = Program::at(&file)?.version;
-    let hash: String = digest(&SHA256, program).as_ref().iter().take(6).map(|byte| format!("{byte:02x}")).collect();
+    let hash = mark(program);
     // A place whose file was changed after its install stays, and is not used: a session may run it.
     for count in 1.. {
         let place = versions.join(if count == 1 { format!("{version}-{hash}") } else { format!("{version}-{hash}.{count}") });
@@ -201,11 +232,22 @@ fn forget_old(versions: &Path, place: &Path) {
     }
 }
 
+/// The folder of the person's PATH that has the link for a terminal.
+fn folder_for_terminal(computer: &Computer) -> PathBuf {
+    variable("PULSAR_LINK_DIR").map_or_else(|| computer.home.join(".local/bin"), PathBuf::from)
+}
+
+/// The link through which a terminal finds the installed program. None when it is not there, or leads elsewhere.
+pub fn in_terminal(computer: &Computer) -> Option<PathBuf> {
+    let link = folder_for_terminal(computer).join("pulsar");
+    (link.is_symlink() && claude_code::same(&link, &computer.installed())).then_some(link)
+}
+
 /// Only a session of a coding agent has the plugin's folder on its PATH. A terminal finds the command through a link in a
 /// folder of the person's PATH.
 fn link_for_terminal(computer: &Computer) -> Result<()> {
     let installed = computer.installed();
-    let folder = variable("PULSAR_LINK_DIR").map_or_else(|| computer.home.join(".local/bin"), PathBuf::from);
+    let folder = folder_for_terminal(computer);
     let link = folder.join("pulsar");
     if link.is_symlink() && claude_code::same(&link, &installed) {
         computer.tell(format!("the command `pulsar` in a terminal is {}", link.display()));

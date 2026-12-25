@@ -78,7 +78,7 @@ fn settings(config: &Table) -> Result<()> {
 }
 
 /// A fault when the project's files come from a later pulsar: this one can read a setting that they do not use any more.
-pub(crate) fn is_new_enough(config: &Table) -> Result<()> {
+pub fn is_new_enough(config: &Table) -> Result<()> {
     let Some(theirs) = config.get("version") else { return Ok(()) };
     let needed = theirs.as_str().and_then(Version::of);
     let needed = needed.ok_or_else(|| Fault::new("`version` in the settings of the repository is no version"))?;
@@ -122,7 +122,7 @@ pub(crate) fn app(computer: &Computer, repo: &str, url: &str) -> Result<(App, Bo
 }
 
 /// A fault when a session could read the private repository of the control page: a request there counts as the person's.
-fn page_is_closed(computer: &Computer, repo: &str, url: &str) -> Result<()> {
+pub fn page_is_closed(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     let file = computer.config.join("page.json");
     let strange = || {
         let why = "cannot be read, so it is not known where the control page's requests are: set up the page again with `pulsar page`, or \
