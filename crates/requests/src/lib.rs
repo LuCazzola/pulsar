@@ -8,17 +8,21 @@
 //!   trusted person, a protected file, an account or a token.
 //! - Was it done already? [`book`] writes each one down before it runs.
 //!
-//! Then [`acts`] calls the function of the command that a person would type. [`handle`] is one look at all that waits.
+//! Then [`acts`] calls the function of the command that a person would type. What a person wrote goes out in [`person`], which
+//! also starts the planner for it. [`handle`] is one look at all that waits.
 use std::fmt;
 
 mod acts;
 mod book;
 mod handle;
 pub mod inbox;
+mod person;
 pub mod shape;
 
 pub use acts::Offer;
 pub use handle::{Desk, Handled};
+pub use page::PageLock;
+pub use person::planner_soon;
 pub use shape::{Act, Request};
 
 /// Why a request is not done, in words for the person who sent it.
