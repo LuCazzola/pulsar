@@ -1,6 +1,8 @@
 //! The timers on Linux: user units of systemd. All that pulsar knows of systemd is here.
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::programs::{Said, command, end_of};
 use crate::{Fault, Result, State, fail, files};
@@ -9,6 +11,14 @@ use crate::{Fault, Result, State, fail, files};
 const MEMORY: [&str; 2] = ["OOMPolicy=continue", "MemoryMax=80%"];
 /// Who writes there starts programs at the next login.
 pub const START_FOLDERS: [&str; 2] = ["~/.config/systemd", "~/.local/share/systemd"];
+
+/// A control character would make more lines of a unit.
+fn one_line_each<'a>(name: &'a str, words: impl IntoIterator<Item = &'a str>) -> Result<()> {
+    match [name].into_iter().chain(words).find(|text| text.contains(|c| c < ' ')) {
+        Some(wrong) => fail(format!("the timer of '{name}' was not written: {wrong:?} has a control character")),
+        None => Ok(()),
+    }
+}
 
 pub struct Systemd {
     /// The folder of the units.
@@ -76,41 +86,75 @@ impl Systemd {
         schedule: &str,
         enabled: bool,
     ) -> Result<()> {
+        one_line_each(name, [schedule])?;
+        self.write_service(name, program, args, env, "")?;
+        if schedule.is_empty() {
+            files::remove(&self.unit(name, "timer"))?;
+            return self.must(&["daemon-reload"]);
+        }
+        self.write_timer(name, schedule, "Persistent=true")?;
+        self.must(&["daemon-reload"])?;
+        self.must(&[if enabled { "enable" } else { "disable" }, "--now", &format!("pulsar-{name}.timer")])
+    }
+
+    /// Start a program at each minute, on the second. One start may take `hours`.
+    pub fn install_each_minute(&self, name: &str, program: &Path, args: &[&str], env: &[(String, String)], hours: u32) -> Result<()> {
+        self.write_service(name, program, args, env, &format!("TimeoutStartSec={hours}h\n"))?;
+        self.write_timer(name, "*-*-* *:*:00", "AccuracySec=5s")?;
+        self.must(&["daemon-reload"])?;
+        self.must(&["enable", "--now", &format!("pulsar-{name}.timer")])
+    }
+
+    fn write_service(&self, name: &str, program: &Path, args: &[&str], env: &[(String, String)], limit: &str) -> Result<()> {
         let program = program.display().to_string();
         let words = [&[program.as_str()], args].concat();
-        let env_words = env.iter().flat_map(|(key, value)| [key.as_str(), value.as_str()]);
-        if let Some(wrong) =
-            [name, schedule].into_iter().chain(words.iter().copied()).chain(env_words).find(|text| text.contains(|c| c < ' '))
-        {
-            return fail(format!("the timer of '{name}' was not written: {wrong:?} has a control character"));
-        }
+        one_line_each(name, words.iter().copied().chain(env.iter().flat_map(|(key, value)| [key.as_str(), value.as_str()])))?;
         fs::create_dir_all(&self.units).map_err(|error| Fault::at(&self.units, error))?;
         let env: String = env.iter().map(|(key, value)| format!("Environment=\"{key}={value}\"\n")).collect();
         files::write_whole(
             &self.unit(name, "service"),
             &format!(
-                "[Unit]\nDescription=pulsar routine {name}\n\n[Service]\nType=oneshot\n{}\n{env}ExecStart={}\n",
+                "[Unit]\nDescription=pulsar routine {name}\n\n[Service]\nType=oneshot\n{limit}{}\n{env}ExecStart={}\n",
                 MEMORY.join("\n"),
                 words.join(" ")
             ),
-        )?;
-        let timer = self.unit(name, "timer");
-        if schedule.is_empty() {
-            files::remove(&timer)?;
-            return self.must(&["daemon-reload"]);
-        }
+        )
+    }
+
+    fn write_timer(&self, name: &str, schedule: &str, how: &str) -> Result<()> {
         files::write_whole(
-            &timer,
+            &self.unit(name, "timer"),
             &format!(
-                "[Unit]\nDescription=pulsar timer {name}\n\n[Timer]\nOnCalendar={schedule}\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+                "[Unit]\nDescription=pulsar timer {name}\n\n[Timer]\nOnCalendar={schedule}\n{how}\n\n[Install]\nWantedBy=timers.target\n"
             ),
-        )?;
-        self.must(&["daemon-reload"])?;
-        self.must(&[if enabled { "enable" } else { "disable" }, "--now", &format!("pulsar-{name}.timer")])
+        )
+    }
+
+    /// Whether there is a timer of this name.
+    pub fn has(&self, name: &str) -> bool {
+        self.unit(name, "timer").is_file()
+    }
+
+    /// Start a program as a unit of its own, which outlives this one: what a timer's program starts ends with that program.
+    pub fn start_detached(&self, name: &str, program: &str, args: &[&str], env: &[(String, String)]) -> Result<()> {
+        if !self.live {
+            let mut alone = Command::new(program);
+            alone.args(args).envs(env.iter().map(|(key, value)| (key, value))).process_group(0);
+            alone.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            return alone.spawn().map(drop).map_err(|error| Fault::new(format!("{program} did not start: {error}")));
+        }
+        let mut unit: Vec<String> = ["--user", "--collect", "--quiet"].map(String::from).into();
+        unit.push(format!("--unit=pulsar-{name}"));
+        unit.extend(MEMORY.iter().map(|one| format!("--property={one}")));
+        unit.extend(env.iter().map(|(key, value)| format!("--setenv={key}={value}")));
+        // systemd puts its own variables in the place of `$NAME`.
+        unit.extend([&program].into_iter().chain(args).map(|word| word.replace('$', "$$")));
+        let said = end_of(command("systemd-run", &unit.iter().map(String::as_str).collect::<Vec<_>>(), None), None);
+        if said.ok { Ok(()) } else { fail(format!("systemd did not start {name}: {}", said.err)) }
     }
 
     pub fn remove(&self, name: &str) -> Result<()> {
-        if self.unit(name, "timer").is_file() {
+        if self.has(name) {
             self.tell(&["disable", "--now", &format!("pulsar-{name}.timer")]); // one that systemd forgot is off already
         }
         files::remove(&self.unit(name, "timer"))?;

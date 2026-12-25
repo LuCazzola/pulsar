@@ -23,6 +23,11 @@ pub fn plain_line(text: &str) -> String {
     UNSEEN.replace_all(text, "?").into_owned()
 }
 
+/// Whether a terminal shows each sign as it is, on one line.
+pub fn printable(text: &str) -> bool {
+    !text.contains('\t') && plain_line(text) == text
+}
+
 /// The last line that a program said: git and gh give the reason there.
 pub fn last_line(said: &str) -> String {
     said.trim().lines().next_back().unwrap_or("no answer").chars().take(200).collect()
@@ -103,6 +108,18 @@ pub fn json(value: &impl Serialize) -> String {
     String::from_utf8(out).expect("JSON is text")
 }
 
+/// The same with each sign outside ASCII escaped, as Python writes it: a digest of the text is then the same in both programs.
+pub fn ascii_json(value: &impl Serialize) -> String {
+    let mut out = String::new();
+    for sign in json(value).chars() {
+        match sign {
+            ' '..='~' => out.push(sign),
+            _ => sign.encode_utf16(&mut [0; 2]).iter().for_each(|unit| out.push_str(&format!("\\u{unit:04x}"))),
+        }
+    }
+    out
+}
+
 struct Spaced;
 
 impl Formatter for Spaced {
@@ -132,6 +149,8 @@ mod tests {
         assert_eq!(line_of("\n- **Bold** `code` a_b [name](https://x.y) more", 200), "Bold code a_b name more");
         assert_eq!(line_of("one two, three", 10), "one two...");
         assert_eq!(json(&serde_json::json!({"a": [1, "é"], "b": null})), r#"{"a": [1, "é"], "b": null}"#);
+        assert_eq!(ascii_json(&serde_json::json!(["é\u{1f600}"])), r#"["\u00e9\ud83d\ude00"]"#);
+        assert!(printable("a b é") && !printable("a\tb") && !printable("a\u{a0}b") && !printable("\u{1b}[2J"));
     }
 
     #[test]

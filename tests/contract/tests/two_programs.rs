@@ -213,6 +213,77 @@ fn a_file_with_a_wrong_form_is_named() {
     let (synced, listed) = (world.pulsar(&["sync"]), world.pulsar(&["list"]));
     assert_eq!(synced.code == Some(0) && listed.out.contains("demo-squad"), strict, "{synced:?}");
 }
+
+/// `ssh` to another computer, which is the folder `far/` of the case.
+const SSH: &str = r#"
+for last; do case $last in -G | -N) exit 0 ;; -O) exit 1 ;; esac; done
+cd AT/far && HOME=AT/far sh -c "$last""#;
+/// A container program that makes no box, and answers to the test of a place as a closed box does.
+const ENGINE: &str = r#"
+[ "$1" = kill ] && exit 0
+for word; do case $word in type=bind,source=*,target=/work/out) out=${word#type=bind,source=}; out=${out%,target=/work/out} ;; esac; done
+echo result >"$out/result"
+printf '%s\n' 'home 0' 'jobs 0' 'socket 0' 'system 0' 'variables 0' 'network 0' 'code 1' 'results 1' 'gpus 0'"#;
+
+/// The file of a place, what is known of it and the record of its test have one form. So a place that one program added and
+/// tested is ready for the other, until its box changes.
+#[test]
+fn a_place_that_one_program_tested_is_ready_for_the_other() {
+    let mut world = world!();
+    world.program("ssh", &SSH.replace("AT/", &format!("{}/", world.path("").display().to_string().trim_end_matches('/'))));
+    world.program("podman", ENGINE);
+    world.write("far/a file", "of the other computer");
+    let image = format!("small=busybox@sha256:{}", "0".repeat(64));
+    let add = |name| {
+        let usual = ["place", "add", name, "--project", "acme/demo", "--hide", "caf\u{e9}", "--box", "podman", "--image", &image];
+        [&usual[..], &["--ssh", "zofia@big", "--folder", "~/jobs"]].concat()
+    };
+    let ours = world.at_terminal(&add("ours"), "");
+    assert_eq!(ours.code, Some(0), "{}", ours.out);
+    let theirs = world.python_at_terminal(&add("theirs"), "");
+    assert_eq!(theirs.code, Some(0), "{}", theirs.out);
+
+    let list = |world: &World, ready: usize| {
+        let (ours, theirs) = (world.pulsar(&["place", "list"]), python(world, &["place", "list"]));
+        assert_eq!((ours.lines_with(&[" ready ", "podman", "acme/demo"]).len(), ours.code), (ready, Some(0)), "{ours:?}");
+        assert_eq!(ours.out, theirs.out);
+        for private in ["caf\u{e9}", "busybox", "zofia", "big", &world.path("").display().to_string()] {
+            assert!(!ours.out.contains(private), "the list names {private}: {}", ours.out);
+        }
+    };
+    list(&world, 2);
+    let keys = |path: &std::path::Path| json_file(path).as_object().expect("a table").keys().cloned().collect::<Vec<_>>();
+    let facts = |name: &str| keys(&world.path(&format!("state/jobs/places/{name}.json")));
+    assert_eq!(facts("ours"), facts("theirs"), "the facts of the places differ");
+    let all = std::fs::read_dir(world.path("state/jobs")).expect("it is there").flatten().map(|entry| entry.path().join("job.json"));
+    let tests: Vec<_> = all.filter(|path| path.is_file()).map(|path| keys(&path)).collect();
+    assert!(tests.len() == 2 && tests[0] == tests[1], "the records of the tests differ: {tests:?}");
+
+    // Without a person at a terminal nothing changes, and a session of a coding agent has no person.
+    let acts = [&add("mine")[..], &["place", "test", "ours"], &["place", "login", "ours"], &["place", "remove", "ours"]];
+    let refused =
+        |ran: Ran| assert!(ran.code == Some(1) && format!("{}{}", ran.out, ran.err).contains("for a person at a terminal"), "{ran:?}");
+    acts.iter().for_each(|act| refused(world.pulsar(act)));
+    world.set("CLAUDECODE", "1");
+    acts.iter().for_each(|act| refused(world.at_terminal(act, "")));
+    world.set("CLAUDECODE", "");
+    list(&world, 2);
+
+    // Who opens the network in the file makes another box, for both programs.
+    for name in ["ours", "theirs"] {
+        let file = format!("config/places/{name}.toml");
+        let text = std::fs::read_to_string(world.path(&file)).expect("the file of the place");
+        world.write(&file, &text.replace("network = false", "network = true"));
+    }
+    list(&world, 0);
+
+    // Each one forgets what the other added.
+    assert_eq!(world.python_at_terminal(&["place", "remove", "ours"], "").code, Some(0));
+    assert_eq!(world.at_terminal(&["place", "remove", "theirs"], "").code, Some(0));
+    assert!(world.pulsar(&["place", "list"]).out.starts_with("no place yet"));
+    assert!(!world.path("units/pulsar-jobs.timer").exists(), "the timer of the jobs stays without a job");
+}
+
 /// Neither program wrote this state folder: its files are as 0.3.22 left them on a computer that was in use.
 #[test]
 fn both_programs_read_a_state_folder_of_0_3_22() {
