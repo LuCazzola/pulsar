@@ -80,8 +80,10 @@ fn guard(group: Pid) -> Result<Child> {
 
 /// The session is over, so its guard has nothing left to wait for.
 fn end_guard(mut guard: Child) {
+    // A session can end before `setsid` gave its guard the group, so the guard is ended by itself first. Then it can start
+    // nothing more, and the group takes what it had started.
+    let _ = guard.kill();
     let _ = kill_process_group(Pid::from_child(&guard), Signal::KILL);
-    let _ = guard.kill(); // a session can end before `setsid` gave its guard the group
     let _ = guard.wait();
 }
 
@@ -103,4 +105,18 @@ fn stop_marked(mark: &str) -> bool {
 /// The exit code as a shell says it: 128 and the number of the signal that ended the program.
 pub fn code(status: ExitStatus) -> Option<i32> {
     status.code().or_else(|| status.signal().map(|signal| 128 + signal))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_guard_that_has_no_group_yet_is_ended_too() {
+        // As a guard whose `setsid` has not run yet: its number names no group.
+        let late = Command::new("sleep").arg("60").spawn().expect("it starts");
+        let start = Instant::now();
+        end_guard(late);
+        assert!(start.elapsed() < Duration::from_secs(30), "the runner waited for its guard");
+    }
 }

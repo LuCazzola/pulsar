@@ -642,4 +642,22 @@ mod tests {
             assert!(why(&|seen| seen.user = "far".into()).contains("nickname holds a private word"));
         });
     }
+
+    /// A job on this computer reads nothing of pulsar's own folders: the logins of the sessions are there.
+    #[test]
+    fn a_job_here_reads_no_folder_of_pulsar_itself() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let text = "kind = \"here\"\n[private]\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n[data]\ncorpus = \"/data/corpus\"\n";
+        let (computer, place) = (computer(folder.path()), crate::place::tests::place("own", text).expect("a place"));
+        let there = There::through(Way::through(&computer, &place, &["false"]));
+        let why = |data: &Path| {
+            let mut seen = seen_in(GOOD.as_bytes()).expect("an answer");
+            seen.real[2] = data.display().to_string();
+            there.unfit(&seen).expect("a pattern").unwrap_or_default()
+        };
+        assert_eq!(why(Path::new("/data/other")), "");
+        for data in [computer.state.join("sessions"), computer.config.clone()] {
+            assert!(why(&data).contains("opens a home folder or a login"), "{data:?}");
+        }
+    }
 }
