@@ -242,3 +242,17 @@ impl Boxed<'_> {
         Ok(lines.join("\n"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_reads_back_each_word_of_a_command_as_it_was() {
+        let words = ["a b", "'", "\"$(echo x)\"", "`echo x`", "a\nb", "a\n", "", "-n", "--bind", "a=b", "~", "*", "\\", "x';echo y;'", "é"];
+        let script = format!("printf '%s\\0' {}", join(&words));
+        let said = std::process::Command::new("sh").args(["-c", &script]).output().expect("sh starts");
+        let read: Vec<&[u8]> = said.stdout.split(|byte| *byte == 0).collect();
+        assert_eq!(read[..words.len()], words.map(str::as_bytes));
+    }
+}

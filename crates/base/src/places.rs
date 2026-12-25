@@ -430,6 +430,10 @@ mod tests {
         for path in ["~/code", "~/code/thing", "~/code/thing/.git/hooks", "~/.cargo/bin"] {
             assert_eq!(ask("allow_write", path.into()).len(), 1, "{path}");
         }
+        for way in ["/proc/self/root", "/proc/thread-self/root"] {
+            let path = format!("{way}{}/.ssh", home.display());
+            assert_eq!(ask("allow_read", path.clone().into()).len(), 1, "{path}");
+        }
         assert_eq!(ask("allow_read", json!(7)).len(), 1);
         fs::write(home.join(".config/git/credentials"), "x").expect("a key");
         assert_eq!(ask("allow_read", "~/.config/git".into()).len(), 1, "it holds a login now");

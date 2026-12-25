@@ -62,6 +62,14 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 - **The people who run a cluster** see each job and each file there.
 - **A program of the session** can leave a request for a job by itself, as it can for a push. The runner checks it the same way.
 
+## A session and a setup
+
+**What this does not cover**
+
+- **A variable with a key under an unusual name** reaches a session and a setup. Pulsar takes keys out by the names of variables, by the form of git's settings and by the form of addresses. A token in the path or the query of an address, or in an address with no `://`, stays.
+- **The password of a proxy** stays in the variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `FTP_PROXY`, also in small letters and as `npm_config_…`. Without it, a session behind that proxy reaches nothing.
+- **`deny_read = ["/"]`** does not hide the system from the setup command, which needs its programs.
+
 ## Strangers wait
 
 Anyone can open an issue, comment, or send a pull request from a fork on a public repo. Pulsar asks GitHub who wrote each text, and never trusts what the text says.
