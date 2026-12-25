@@ -941,9 +941,12 @@ fn two_loops_at_one_time_do_a_request_once() {
         let ran = one.end();
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
-    // Both can find the lock taken: another case of this program holds its file open for a moment. The next minute's look
+    // Both can find the lock taken: another case of this program holds its file open for a moment. A later minute's look
     // takes the request then.
-    page.look();
+    page.world.wait_for("a look that takes the request", || {
+        page.look();
+        page.result(&id).is_some()
+    });
     let result = page.result(&id);
     assert!(matches!(result, Some((true, _))), "{result:?}");
     assert_eq!(due(), 1);
