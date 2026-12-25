@@ -132,7 +132,7 @@ impl Place {
 
     /// The clone is there before the first talk, as the loop of the page leaves it.
     pub fn talks(&self) -> Talks {
-        let computer = Computer::here().expect("this computer");
+        let computer = Arc::new(Computer::here().expect("this computer"));
         base::repository::Clone::open(&computer, "demo", URL).expect("a clone");
         Talks::of(&computer, "demo", URL)
     }

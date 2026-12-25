@@ -20,7 +20,6 @@ fn one_line_each<'a>(name: &'a str, words: impl IntoIterator<Item = &'a str>) ->
     }
 }
 
-#[derive(Clone)]
 pub struct Systemd {
     /// The folder of the units.
     pub units: PathBuf,

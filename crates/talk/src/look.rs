@@ -132,7 +132,7 @@ mod tests {
 
     fn talks(at: &Path) -> (Talks, Arc<dyn Jobs>) {
         let timer = Systemd { units: at.join("units"), live: false };
-        let computer = Computer::at(at, at.join("state"), at.join("config"), timer, vec![]);
+        let computer = Arc::new(Computer::at(at, at.join("state"), at.join("config"), timer, vec![]));
         (Talks::of(&computer, "demo", "https://github.com/acme/demo"), Arc::new(NoJobs))
     }
 

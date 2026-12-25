@@ -16,6 +16,7 @@ mod record;
 mod turn;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use base::repository::Clone;
 use base::{Computer, Result, consent, fail, pause};
@@ -34,15 +35,16 @@ const OPEN_MOST: usize = 3;
 /// The talks about one repository on this computer.
 #[derive(Clone)]
 pub struct Talks {
-    computer: Computer,
+    /// The turns are threads, and each of them has it too.
+    computer: Arc<Computer>,
     repo: String,
     url: String,
     store: Store,
 }
 
 impl Talks {
-    pub fn of(computer: &Computer, repo: &str, url: &str) -> Talks {
-        Talks { computer: computer.clone(), repo: repo.into(), url: url.into(), store: Store::of(computer, repo) }
+    pub fn of(computer: &Arc<Computer>, repo: &str, url: &str) -> Talks {
+        Talks { computer: Arc::clone(computer), repo: repo.into(), url: url.into(), store: Store::of(computer, repo) }
     }
 
     /// Take the talk away, with its copy of the project.
