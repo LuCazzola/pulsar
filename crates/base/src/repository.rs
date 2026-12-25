@@ -193,6 +193,10 @@ fn fetch(computer: &Computer, folder: &Path) -> Result<()> {
 }
 
 fn default_branch(folder: &Path) -> Result<String> {
+    // Git keeps it in one small file, and each look at a clone asks. Where the file says nothing clear, git answers.
+    if let Some(name) = fs::read_to_string(folder.join(".git/refs/remotes/origin/HEAD")).ok().as_deref().and_then(named) {
+        return Ok(name);
+    }
     let ask = || git(folder, &["symbolic-ref", "refs/remotes/origin/HEAD"]);
     let mut said = ask();
     if !said.ok {
@@ -202,4 +206,11 @@ fn default_branch(folder: &Path) -> Result<String> {
     }
     let name = must(said, "git symbolic-ref refs/remotes/origin/HEAD")?;
     Ok(name.strip_prefix("refs/remotes/origin/").unwrap_or(&name).to_string())
+}
+
+/// The branch in a symbolic ref such as `ref: refs/remotes/origin/main`, when it is nothing but that one line.
+fn named(file: &str) -> Option<String> {
+    let name = file.strip_prefix("ref: refs/remotes/origin/")?.strip_suffix('\n')?;
+    let plain = !name.is_empty() && !name.chars().any(|one| one.is_whitespace() || one.is_control());
+    plain.then(|| name.to_string())
 }

@@ -147,18 +147,24 @@ pub fn accepted_config(computer: &Computer, clone: &Clone) -> Result<Table> {
 /// The same with its commit: a session works on that one, whatever was merged since.
 pub fn accepted_state(computer: &Computer, clone: &Clone) -> Result<(String, Table)> {
     let commit = kept(computer, &clone.repo)?.map_or_else(|| clone.main(), |table| tables::text(&table, "commit").to_string());
-    if !clone.has(&format!("{commit}^{{commit}}")) {
+    // One start of git answers for both: it reads the file only of a commit that is here.
+    let found = clone.show(&format!("{commit}^{{commit}}"), CONFIG);
+    if found.is_none() && !clone.has(&format!("{commit}^{{commit}}")) {
         return fail(format!(
             "commit {commit}, whose settings were accepted here, is not on this computer. Run in a terminal: pulsar accept"
         ));
     }
-    let config = tables::parse(&text_at(clone, &commit)?);
+    let config = tables::parse(&utf8(found.unwrap_or_default())?);
     let config = config.map_err(|error| Fault::new(format!("{CONFIG} is not valid TOML: {error}")))?;
     Ok((commit, config))
 }
 
 fn text_at(clone: &Clone, commit: &str) -> Result<String> {
-    String::from_utf8(clone.show(commit, CONFIG).unwrap_or_default()).map_err(|_| Fault::new(format!("{CONFIG} is no text in UTF-8")))
+    utf8(clone.show(commit, CONFIG).unwrap_or_default())
+}
+
+fn utf8(bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).map_err(|_| Fault::new(format!("{CONFIG} is no text in UTF-8")))
 }
 
 /// One line for each setting that is not as it was.
