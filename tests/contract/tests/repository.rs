@@ -331,11 +331,17 @@ fn the_consent_hook_starts_a_setup_only_after_the_yes_of_the_person() {
     refused(start_it, "default", &[("PULSAR_CAN", "code"), ("PULSAR_HUMAN", "1")]);
     refused("pulsar setup apply --plan 0123456789", "default", &[]);
     refused("pulsar setup apply --plan ../../../x", "default", &[]);
+    let in_rust = world.pulsar(&["--version"]).out.starts_with("pulsar ");
     // Broken input gives no word, and without one the program starts nothing.
     let whole = event(start_it, "default");
     for broken in [&whole[..whole.len() - 1], &format!("{{\"tool_input\": {{\"command\": [\"{start_it}\"]}}}}"), "", "[]", "\0"] {
         let said = send(broken, &[]);
         assert!(!said.contains("updatedInput") && !said.contains("\"ask\"") && !said.contains("\"allow\""), "{broken}: {said}");
+        // Python's hook is silent here, and the program then refuses the call. The Rust one refuses it by itself.
+        if in_rust && broken.contains(start_it) {
+            let said: Value = serde_json::from_str(&said).expect("one JSON object");
+            assert_eq!(said["hookSpecificOutput"]["permissionDecision"], "deny", "{broken}");
+        }
     }
     let asked = world.path(&format!("state/setup/plans/{number}.asked"));
     assert!(!asked.exists(), "a refused command left a question");

@@ -575,4 +575,68 @@ fn both_programs_find_the_same_in_each_kind_of_project() {
         let text = same_plan(&world, &[]);
         assert!(text.contains(fact), "no `{fact}`: {text}");
     }
+
+    // The CI has its tools on the PATH. Here the setup command puts them into an environment, and the checks take them from there.
+    let world = world!().before_setup();
+    let workflow = "on: push\njobs:\n  a:\n    steps:\n      - run: pytest -q\n";
+    world.merge(ACME, &[("requirements.txt", "pytest\n"), (".github/workflows/ci.yml", workflow)]);
+    let text = same_plan(&world, &[]);
+    assert!(text.contains(": .venv/bin/pytest -q   (from: the CI: ci.yml)"), "{text}");
+}
+
+const OUTSIDE: &str = "outside any sandbox and with your logins";
+const INSIDE: &str = "in a sandbox of its own";
+
+/// The yes rests on this line: a command outside the sandbox has the logins of the person.
+#[test]
+fn both_programs_say_where_the_setup_command_runs() {
+    for (value, says, not) in [("true", INSIDE, OUTSIDE), ("false", OUTSIDE, INSIDE)] {
+        let world = world!();
+        let more = format!("[checks]\ntest = \"make test\"\n[environment]\nsetup = \"make deps\"\nsetup_sandbox = {value}\n");
+        world.merge(BOB, &[(SETTINGS, &format!("{CONFIG}{more}"))]);
+        let text = same_plan(&world, &[]);
+        assert!(text.contains(says) && !text.contains(not), "setup_sandbox = {value}: {text}");
+    }
+}
+
+/// The setup goes on with a `pulsar-init` that it finds, whoever made it.
+#[test]
+fn both_programs_tell_of_the_settings_on_a_branch_that_is_here_already() {
+    let world = world!().before_setup();
+    world.write("answers.json", r#"{"environment": {"setup": "true"}}"#);
+    let answers = world.path("answers.json").display().to_string();
+    let plan = || same_plan(&world, &["--answers", &answers]);
+    assert!(plan().contains(INSIDE));
+    let home = world.git(&["symbolic-ref", "--short", "HEAD"], "");
+    world.git(&["switch", "-q", "-c", "pulsar-init"], "");
+    world.write(&format!("demo/{SETTINGS}"), "[environment]\nsetup = \"true\"\nsetup_sandbox = false\n");
+    world.git(&["add", "-A"], "");
+    world.git(&["commit", "-q", "-m", "planted"], ""); // Here only: the default branch does not have it.
+    for branch in ["pulsar-init", &home] {
+        world.git(&["switch", "-q", branch], "");
+        let text = plan();
+        assert!(text.contains(OUTSIDE) && !text.contains(INSIDE), "with {branch} checked out: {text}");
+    }
+}
+
+/// An install of another version is an update, and the setup makes no plan for it.
+#[test]
+fn both_programs_refuse_the_setup_of_another_version() {
+    let refused = |world: &World, reason: &str| {
+        for program in [program::that_does("sync"), program::python()] {
+            let ran = start(world, &program, &["setup", "plan"]);
+            assert!(ran.code == Some(1) && ran.out.is_empty() && ran.err.contains(reason), "no {reason:?}: {ran:?}");
+        }
+    };
+    let world = world!();
+    let version = Regex::new("(?m)^version = .*$").expect("a pattern");
+    for (have, reason) in [("99.0.0", "update the plugin"), ("0.1.0", "`/pulsar:init` updates it"), ("new", "new")] {
+        let config = version.replace(CONFIG, format!("version = \"{have}\"")).into_owned();
+        assert!(config.contains(have), "CONFIG names no version");
+        world.merge(ACME, &[(SETTINGS, &config)]);
+        refused(&world, reason);
+    }
+    let world = world!().before_setup();
+    world.write("demo/.pulsar/config.toml", "");
+    refused(&world, "old `.pulsar/` folder");
 }
