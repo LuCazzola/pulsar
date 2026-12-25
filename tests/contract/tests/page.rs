@@ -935,7 +935,8 @@ fn two_loops_at_one_time_do_a_request_once() {
     lock.lock().expect("this case holds it");
     page.look();
     assert_eq!((due(), page.files().contains(&page.place_of(&id))), (0, true));
-    drop(lock);
+    // Not by closing the file alone: a program that another case just started can hold a copy of it for a moment.
+    lock.unlock().expect("this case lets it go");
     let loops = [page.start(&["page-look"]), page.start(&["page-look"])];
     for one in loops {
         let ran = one.end();
