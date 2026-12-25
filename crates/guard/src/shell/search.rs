@@ -146,6 +146,43 @@ const SIGNS: [&str; 112] = [
 /// Ends of what was begun, so that more of the texts are ones that bash can read.
 const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi", "; esac", "\nE\n", "\n${x}\n"];
 
+/// What runs a quoted text: a builtin, the index of an array, or a variable that the shell expands once more. The call stands
+/// between the two. No trap waits for the end of a program, because the call would set it off for ever.
+const HOLDERS: [(&str, &str); 30] = [
+    ("trap '", "' EXIT"),
+    ("trap -- \"", "\" 0"),
+    ("trap '", "' DEBUG; :"),
+    ("shopt -s expand_aliases\nalias a='", "'\na"),
+    ("mapfile -C '", "' -c 1 a <<<1"),
+    ("readarray -tc1 -C\"", "\" a <<<1"),
+    ("compgen -C '", "' a"),
+    ("compgen -W '$(", ")' a"),
+    (". /dev/stdin <<<'", "'"),
+    ("command . /dev/stdin <<<\"", "\""),
+    ("source /dev/stdin <<'E'\n", "\nE\n"),
+    ("printf -v 'a[$(", ")]' x"),
+    ("printf -v 'a[`", "`]' x"),
+    ("printf -v \"a[\\$(", ")]\" x"),
+    ("test -v 'a[$(", ")]'"),
+    ("[ -v a'[$('\"", ")]\" ]"),
+    ("[[ 'a[$(", ")]' -eq 0 ]]"),
+    ("read 'a[$(", ")]' <<<1"),
+    ("read x <<<'a[$(", ")]'; ((x))"),
+    ("declare 'a[$(", ")]=1'"),
+    ("let 'a[$(", ")]=1'"),
+    ("let a[\\$\\(\"", "\"\\)]=1"),
+    ("x='a[$(", ")]'; ((x))"),
+    ("x='a[`", "`]'; echo $((x))"),
+    ("PS4='$(", ")'; set -x; :"),
+    ("PS4=\"\\`", "\\`\"; set -x; :"),
+    ("x='$(", ")'; echo ${x@P}"),
+    ("x='`", "`'; echo \"${x@P}\""),
+    ("coproc ", ""),
+    ("", ""),
+];
+/// The same call with a range of letters, which is one word when both its ends are the same.
+const RANGES: [&str; 4] = ["g{h..h} pr list", "{g..g}h pr list", "{g..f}h pr list", "{g..g}{h..h..2} pr list"];
+
 /// Made-up texts, always the same ones for one seed.
 struct Texts(u64);
 
@@ -163,7 +200,14 @@ impl Texts {
         loop {
             let (before, after) = (self.below(8), self.below(5));
             let mut text: String = (0..before).map(|_| self.one_of(&SIGNS)).collect();
-            text += self.one_of(&CALLS);
+            if self.below(4) == 0 {
+                let (start, end) = HOLDERS[self.below(HOLDERS.len())];
+                let call = if self.below(4) == 0 { self.one_of(&RANGES) } else { self.one_of(&CALLS) };
+                let call = call.trim_matches('\''); // more of these quotes would end those of the holder
+                text += &[start, call, end].concat();
+            } else {
+                text += self.one_of(&CALLS);
+            }
             (0..after).for_each(|_| text += self.one_of(&SIGNS));
             text += self.one_of(&ENDS);
             if !defines(&text) {

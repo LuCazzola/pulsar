@@ -27,7 +27,7 @@ const PRINTS: [&str; 38] = [
 /// Those of them whose output has the text of their input.
 const PASSES_ON: [&str; 14] = ["cat", "tee", "head", "tail", "grep", "egrep", "fgrep", "rg", "sort", "uniq", "tr", "cut", "nl", "jq"];
 /// What can stand before the program.
-const LEADS: [&str; 15] =
+pub const LEADS: [&str; 15] =
     ["command", "time", "nohup", "exec", "builtin", "setsid", "if", "then", "elif", "else", "while", "until", "do", "!", "{"];
 
 /// What of a command runs. One that cannot be read counts as a whole, with its texts, and in each way to write a word.
@@ -221,6 +221,9 @@ fn one(part: &Part, reach: bool, called: &Called, level: usize, out: &mut Vec<Ru
             out.push(Run::Text(joined.split_once('=').map_or_else(|| joined.clone(), |(_, value)| value.into())));
         }
         return Ok(false);
+    }
+    for text in shell::run_by_builtin(part) {
+        out.extend(walk(&text, level + 1)?);
     }
     out.push(Run::Text(joined));
     out.extend(part.input.iter().cloned().map(Run::Text));

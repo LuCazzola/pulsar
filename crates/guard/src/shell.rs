@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::pattern;
+use crate::running::{LEADS, is_assignment};
 
 /// How deep quotes and brackets may lie in each other, and commands in commands.
 const DEEPEST: usize = 40;
@@ -261,9 +262,23 @@ fn from_quotes(text: &str) -> String {
     out + &text[at..]
 }
 
+/// Whether a text has a command in `$(...)`, in backquotes or in `${ ...; }`.
+fn holds_a_command(text: &str) -> bool {
+    text.contains(['`']) || ["$(", "${ ", "${\t", "${\n", "${|"].iter().any(|start| text.contains(start))
+}
+
+/// Whether the shell expands the value of a variable once more here, with the commands that slept in its quotes.
+fn wakes(word: &str) -> bool {
+    ["PS4", "BASH_ENV", "@P}"].iter().any(|name| word.contains(name))
+}
+
 /// The words of `a{b,c}`. `marks` are the places of its `{`, `,` and `}` without quotes.
 fn spread(word: &str, marks: &[usize]) -> Result<Vec<String>, Unsure> {
     let sign = |at: usize| word.as_bytes()[at];
+    let is_range = |from: usize| matches!(word.as_bytes()[from + 1..], [first, b'.', b'.', ..] if first.is_ascii_alphabetic());
+    if marks.windows(2).any(|two| sign(two[0]) == b'{' && sign(two[1]) == b'}' && is_range(two[0])) {
+        return Err(Unsure); // `g{h..h}` is `gh`. Numbers spell no program
+    }
     let Some(first) = marks.iter().position(|at| sign(*at) == b'{') else { return Ok(vec![word.into()]) };
     let commas = marks[first..].iter().skip_while(|at| sign(**at) != b',');
     if !commas.clone().any(|at| sign(*at) == b'}') {
@@ -307,6 +322,11 @@ struct Reader {
     lines: Vec<Vec<usize>>,
     word: Option<String>,
     quoted: bool,
+    /// The word has a `$` or a backquote that its quotes keep from the shell.
+    sleeps: bool,
+    /// Some word so far has a command that sleeps like this, and some word wakes one.
+    asleep: bool,
+    woken: bool,
     /// Where in the word a `{`, `,` or `}` stands without quotes.
     marks: Vec<usize>,
     /// The redirection that takes the next word.
@@ -333,6 +353,12 @@ impl Reader {
     fn end_word(&mut self) -> Result<(), Unsure> {
         let Some(word) = self.word.take() else { return Ok(()) };
         let (quoted, marks) = (std::mem::take(&mut self.quoted), std::mem::take(&mut self.marks));
+        let asleep = std::mem::take(&mut self.sleeps) && holds_a_command(&word);
+        if asleep && word.contains('[') {
+            return Err(Unsure); // `printf -v`, `test -v`, `((x))` and more run it when it is the index of an array
+        }
+        self.asleep |= asleep;
+        self.woken |= wakes(&word);
         match std::mem::take(&mut self.want) {
             "" => {
                 self.regex = word == "=~" || self.regex && word != "]]";
@@ -416,6 +442,7 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 if sign != Some('\n') {
                     to.add(sign.map(String::from).as_deref().unwrap_or(""));
                     to.quoted = true;
+                    to.sleeps |= matches!(sign, Some('$' | '`'));
                 }
                 at += 1 + sign.map_or(0, char::len_utf8);
             }
@@ -431,6 +458,7 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 }
                 to.add(inside);
                 to.quoted = true;
+                to.sleeps |= inside.contains(['$', '`']);
                 at = end;
             }
             b'"' => {
@@ -442,6 +470,7 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 commands_in(inside, &mut inner)?;
                 to.add(&from_quotes(inside));
                 to.quoted = true;
+                to.sleeps |= inside.contains("\\$") || inside.contains("\\`");
                 at = end;
             }
             b'$' if next == Some(&b'(') => {
@@ -557,6 +586,9 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
     if !to.waiting.is_empty() {
         return Err(Unsure); // a here-document with no text
     }
+    if to.asleep && to.woken {
+        return Err(Unsure);
+    }
     let Reader { parts, lines, .. } = to;
     Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner })
 }
@@ -574,7 +606,33 @@ pub fn script_of(args: &[String]) -> Option<usize> {
     args.iter().position(is).map(|at| at + 1)
 }
 
-/// Every simple command of a text, with those in `$(...)`, in `sh -c`, in `eval` and in the input of a shell. Each has a word.
+/// The texts that a builtin of the shell runs as commands: the arguments of `trap` and the like, and the input of `.`.
+pub fn run_by_builtin(part: &Part) -> Vec<String> {
+    let words = &part.words;
+    let mut out = Vec::new();
+    if let Some(at) = words.iter().position(|word| ["trap", "alias", "mapfile", "readarray", "compgen"].contains(&base(word))) {
+        let args = &words[at + 1..];
+        out.extend(args.iter().filter(|arg| !arg.starts_with('-')).map(|arg| match arg.split_once('=') {
+            Some((_, value)) if base(&words[at]) == "alias" => value.to_string(),
+            _ => arg.clone(),
+        }));
+        // `mapfile -tC<text>`, or the text is the next word.
+        let option = |arg: &String| arg.strip_prefix('-').and_then(|options| options.split_once('C')).map(|(_, text)| text.to_string());
+        if let Some((at, text)) = args.iter().enumerate().find_map(|(at, arg)| Some((at, option(arg)?))) {
+            out.push([&[text], &args[at + 1..]].concat().join(" "));
+        }
+    }
+    // A `.` further on is a folder: `git -C . commit -F -`.
+    let runs_input = |word: &String| [".", "source"].contains(&base(word));
+    let leads = |word: &String| LEADS.contains(&word.as_str()) || word == "coproc" || word.starts_with(['-', '$']) || is_assignment(word);
+    if words.iter().find(|word| runs_input(word) || !leads(word)).is_some_and(runs_input) {
+        out.extend(part.input.iter().cloned());
+    }
+    out
+}
+
+/// Every simple command of a text, with those in `$(...)`, in `sh -c`, in `eval`, in `trap` and in the input of a shell. Each has
+/// a word.
 pub fn commands(text: &str) -> Vec<Part> {
     let mut out = Vec::new();
     collect(text, 0, &mut out);
@@ -591,11 +649,13 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) {
             let args = &part.words[shell + 1..];
             if base(&part.words[shell]) == "eval" {
                 inner.push(args.join(" "));
+                inner.extend(part.input.iter().cloned()); // `eval . /dev/stdin`
             } else {
                 inner.extend(script_of(args).and_then(|at| args.get(at)).cloned());
                 inner.extend(part.input.iter().cloned());
             }
         }
+        inner.extend(run_by_builtin(&part));
         out.push(part);
     }
     for text in inner {
@@ -604,9 +664,11 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) {
 }
 
 /// A text that cannot be read, in each way that the shell can take it. After a fault it can start anew behind a `\` at the end of a
-/// line, so in the second one the lines are apart. In the third one each part of a `{a,b}` is a word.
+/// line, so in the second one the lines are apart. In the third one each part of a `{a,b}` is a word. Of a range such
+/// as `{h..k}` the first letter stays, because the program is the first word.
 pub fn ways(text: &str) -> [String; 3] {
-    [joined(text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " "))]
+    let text = pattern!(r"\{([A-Za-z])\.\.[^{}]*\}").replace_all(text, "$1");
+    [joined(&text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " "))]
 }
 
 /// A text without what the shell takes away before it runs a word: `g'h'` is `gh`, and `${x:-gh}` and `$1gh` can be. A line that
@@ -623,6 +685,8 @@ fn joined(text: &str) -> String {
     text = [vec![text], rest].concat().join("\n");
     let text = pattern!(r#"\$(['"])"#).replace_all(&text, "$1");
     let text = pattern!(r#"\$([0-9!@*?#$-]|[A-Za-z_]\w*(['"\\]))"#).replace_all(&text, " $2").replace(['\'', '"', '\\'], "");
+    // The start of a command: `mapfile -C'gh x'`, `alias a='gh x'`, `. /dev/stdin <<<'gh x'`.
+    let text = pattern!(r"(\s-[A-Za-z0-9]*?C|\balias\s+[^\s=]+=|<<<)").replace_all(&text, "$1 ");
     pattern!(r"\$\{\w+[^\w\s]+|[`}]").replace_all(&text, " ").into()
 }
 
@@ -647,6 +711,7 @@ mod search;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::running::{Run, running};
 
     fn words(text: &str) -> Vec<Vec<String>> {
         read(text).expect("it can be read").lines.into_iter().flatten().map(|part| part.words).collect()
@@ -807,6 +872,75 @@ mod tests {
         assert!(calls("$x$''g'h' a 'b"), "also where nothing can be read");
         let quoted = commands("cat \\1<<2\n$(gh a)\n2\n");
         assert!(quoted.iter().any(|part| part.words == ["gh", "a"]), "the text of this one is expanded");
+    }
+
+    /// Whether the guard of the session sees `gh a`, and whether that of the role does.
+    fn seen(text: &str) -> (bool, bool) {
+        let role = running(text).iter().any(|run| match run {
+            Run::Gh(args) => args.first().is_some_and(|noun| noun == "a"),
+            Run::Text(text) => pattern!(r"(^|\W)gh\s+a\b").is_match(text),
+            _ => false,
+        });
+        let words = |part: &Part| part.words.windows(2).any(|two| base(&two[0]) == "gh" && two[1] == "a");
+        (commands(text).iter().any(words), role)
+    }
+
+    /// Bash 5.2 runs the command in each of them.
+    #[test]
+    fn a_quoted_text_that_the_shell_runs_is_no_plain_argument() {
+        for (start, end) in [
+            ("printf -v 'a[$(", ")]' x"),
+            ("printf -v 'a[`", "`]' x"),
+            ("printf -v \"a[\\$(", ")]\" x"),
+            ("test -v 'a[$(", ")]'"),
+            ("x='a[$(", ")]'; ((x))"),
+            ("read x <<<'a[$(", ")]'; ((x))"),
+            ("read 'a[$(", ")]' <<<1"),
+            ("declare 'a[$(", ")]=1'"),
+            ("let 'a[$(", ")]=1'"),
+            ("PS4='$(", ")'; set -x; :"),
+            ("BASH_ENV='$(", ")' bash -c :"),
+            ("x='$(", ")'; echo \"${x@P}\""),
+            ("trap '", "' EXIT"),
+            ("${x}trap -- '", "' EXIT"),
+            ("alias a='", "'"),
+            ("mapfile -C '", "' -c 1 a"),
+            ("readarray -tC'", "' a"),
+            ("compgen -C '", "' a"),
+            ("compgen -W '$(", ")' a"),
+            (". /dev/stdin <<<'", "'"),
+            ("command -p $x. /dev/stdin <<<'", "'"),
+            ("source /dev/stdin <<'E'\n", "\nE"),
+            ("eval . /dev/stdin <<<'", "'"),
+        ] {
+            for call in ["gh a", "\"gh\" a", "g{h..h} a", "{g..f}h a"] {
+                let text = format!("{start}{call}{end}");
+                // In a text from double quotes, a quote inside would end them.
+                if !(start.contains('"') && call.contains('"')) {
+                    assert_eq!(seen(&text), (true, true), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_harmless_text_near_these_can_still_be_read() {
+        for text in [
+            "trap - EXIT",
+            "trap 'rm -f x' EXIT",
+            "[[ -f a ]]",
+            "printf -v out '%s' x",
+            "echo 'a[1]'",
+            "echo \"[$(date)] ${a[0]} {a..b\"",
+            "grep '[a-z]$' x",
+            "for i in {1..5}; do echo $i; done",
+            "awk '{ print $1 }' x",
+            "PS4='+ '; set -x",
+        ] {
+            assert!(read(text).is_ok(), "{text}");
+        }
+        let message = commands("git -C . commit -F - <<'E'\ngh a\nE");
+        assert_eq!(message.len(), 1, "a `.` that is a folder runs no input");
     }
 
     #[test]
