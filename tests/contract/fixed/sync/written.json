@@ -1,0 +1,487 @@
+[
+  [
+    "demo-bug-squad.json",
+    {
+      "agents": [
+        "builder",
+        "reviewer"
+      ],
+      "constellation": "bug-squad",
+      "description": "Build and review now, without planning. Runs by hand only.",
+      "enabled": true,
+      "id": "demo-bug-squad",
+      "loop": [
+        "builder",
+        "reviewer"
+      ],
+      "max_rounds": 3,
+      "prefer": [],
+      "repo": "demo",
+      "runs": 1,
+      "schedule": "",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-builder.json",
+    {
+      "about": "You implement one issue per pull request.",
+      "agent": "builder",
+      "can": "code",
+      "effort": "high",
+      "enabled": true,
+      "id": "demo-builder",
+      "max_minutes": 120,
+      "max_tasks": 3,
+      "method": "lion",
+      "model": "claude-opus-5-5",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-code-gardeners.json",
+    {
+      "agents": [
+        "gardener",
+        "reviewer"
+      ],
+      "constellation": "code-gardeners",
+      "description": "Keep the repository healthy: stale branches, unverified tickets, the ideas table.",
+      "enabled": true,
+      "id": "demo-code-gardeners",
+      "loop": [],
+      "max_rounds": 1,
+      "prefer": [],
+      "repo": "demo",
+      "runs": 1,
+      "schedule": "",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-dev-squad.json",
+    {
+      "agents": [
+        "planner",
+        "builder",
+        "reviewer"
+      ],
+      "constellation": "dev-squad",
+      "description": "Turn milestones into merged pull requests.",
+      "enabled": true,
+      "first": [
+        "planner"
+      ],
+      "id": "demo-dev-squad",
+      "lines": [
+        {
+          "agents": [
+            "builder",
+            "reviewer"
+          ],
+          "mark": "",
+          "name": "build"
+        }
+      ],
+      "loop": [],
+      "max_rounds": 3,
+      "prefer": [],
+      "repo": "demo",
+      "runs": 1,
+      "schedule": "",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-dream-team.json",
+    {
+      "agents": [
+        "planner",
+        "builder",
+        "reviewer",
+        "scientist",
+        "reviewer-2"
+      ],
+      "constellation": "dream-team",
+      "description": "Plan, then build what is clear and research what is open.",
+      "enabled": true,
+      "first": [
+        "planner"
+      ],
+      "id": "demo-dream-team",
+      "lines": [
+        {
+          "agents": [
+            "builder",
+            "reviewer"
+          ],
+          "mark": "",
+          "name": "build"
+        },
+        {
+          "agents": [
+            "scientist",
+            "reviewer-2"
+          ],
+          "mark": "explore",
+          "name": "research"
+        }
+      ],
+      "loop": [],
+      "max_rounds": 3,
+      "prefer": [],
+      "repo": "demo",
+      "runs": 1,
+      "schedule": "",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-duo.json",
+    {
+      "agents": [
+        "zoe",
+        "max"
+      ],
+      "constellation": "duo",
+      "description": "",
+      "enabled": true,
+      "id": "demo-duo",
+      "loop": [
+        "zoe",
+        "max"
+      ],
+      "max_rounds": 3,
+      "own": true,
+      "prefer": [],
+      "repo": "demo",
+      "runs": 1,
+      "schedule": "",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-gardener.json",
+    {
+      "about": "You keep the repository healthy.",
+      "agent": "gardener",
+      "can": "code",
+      "effort": "high",
+      "enabled": true,
+      "id": "demo-gardener",
+      "max_minutes": 90,
+      "max_tasks": 2,
+      "method": "",
+      "model": "claude-opus-5-5",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-max.json",
+    {
+      "about": "Do the work of max.",
+      "agent": "max",
+      "can": "review",
+      "effort": "",
+      "enabled": true,
+      "id": "demo-max",
+      "max_minutes": 5,
+      "max_tasks": 1,
+      "method": "",
+      "model": "opus",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-planner.json",
+    {
+      "about": "You turn milestones into tasks.",
+      "agent": "planner",
+      "can": "plan",
+      "effort": "high",
+      "enabled": true,
+      "id": "demo-planner",
+      "max_minutes": 45,
+      "max_tasks": 8,
+      "method": "",
+      "model": "claude-opus-5-5",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-research-lab.json",
+    {
+      "agents": [
+        "planner",
+        "scientist",
+        "reviewer-2"
+      ],
+      "constellation": "research-lab",
+      "description": "Answer open questions with experiments. Tasks without the label wait for another constellation.",
+      "enabled": true,
+      "first": [
+        "planner"
+      ],
+      "id": "demo-research-lab",
+      "lines": [
+        {
+          "agents": [
+            "scientist",
+            "reviewer-2"
+          ],
+          "mark": "explore",
+          "name": "research"
+        }
+      ],
+      "loop": [],
+      "max_rounds": 3,
+      "prefer": [],
+      "repo": "demo",
+      "runs": 1,
+      "schedule": "",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-reviewer-2.json",
+    {
+      "about": "You try to break a result before anybody believes it.",
+      "agent": "reviewer-2",
+      "can": "challenge",
+      "effort": "high",
+      "enabled": true,
+      "id": "demo-reviewer-2",
+      "max_minutes": 60,
+      "max_tasks": 1,
+      "method": "",
+      "model": "claude-opus-5-5",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-reviewer.json",
+    {
+      "about": "You decide whether a pull request merges.",
+      "agent": "reviewer",
+      "can": "review",
+      "effort": "high",
+      "enabled": true,
+      "id": "demo-reviewer",
+      "max_minutes": 60,
+      "max_tasks": 6,
+      "method": "",
+      "model": "claude-opus-5-5",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-scientist.json",
+    {
+      "about": "You answer one open question with experiments.",
+      "agent": "scientist",
+      "can": "research",
+      "effort": "high",
+      "enabled": true,
+      "id": "demo-scientist",
+      "max_minutes": 120,
+      "max_tasks": 1,
+      "max_tries": 3,
+      "method": "",
+      "model": "claude-opus-5-5",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-squad.json",
+    {
+      "agents": [
+        "zoe:tiger",
+        "max",
+        "zoe"
+      ],
+      "constellation": "squad",
+      "description": "Work.",
+      "enabled": true,
+      "first": [],
+      "id": "demo-squad",
+      "lines": [
+        {
+          "agents": [
+            "zoe:tiger",
+            "max"
+          ],
+          "mark": "",
+          "name": "late"
+        },
+        {
+          "agents": [
+            "zoe"
+          ],
+          "mark": "deep",
+          "name": "deep"
+        }
+      ],
+      "local": {
+        "runs": 1
+      },
+      "loop": [],
+      "max_rounds": 3,
+      "prefer": [
+        "One"
+      ],
+      "repo": "demo",
+      "runs": 2,
+      "schedule": "*-*-* 02:00:00 Europe/Rome",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-task-radar.json",
+    {
+      "agents": [
+        "planner"
+      ],
+      "constellation": "task-radar",
+      "description": "Read the human's answers and queue the next tasks, so the night starts with work ready.",
+      "enabled": true,
+      "id": "demo-task-radar",
+      "loop": [],
+      "max_rounds": 1,
+      "prefer": [],
+      "repo": "demo",
+      "runs": 1,
+      "schedule": "",
+      "target": "agents/pulsar/main",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "demo-zoe.json",
+    {
+      "about": "Do the work of zoe.",
+      "agent": "zoe",
+      "can": "code",
+      "effort": "",
+      "enabled": true,
+      "id": "demo-zoe",
+      "local": {
+        "model": "opus"
+      },
+      "max_minutes": 5,
+      "max_tasks": 1,
+      "method": "",
+      "model": "haiku",
+      "repo": "demo",
+      "schedule": "",
+      "url": "https://github.com/acme/demo.git"
+    }
+  ],
+  [
+    "pulsar-demo-bug-squad.service",
+    "[Unit]\nDescription=pulsar routine demo-bug-squad\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-bug-squad\n"
+  ],
+  [
+    "pulsar-demo-builder.service",
+    "[Unit]\nDescription=pulsar routine demo-builder\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-builder\n"
+  ],
+  [
+    "pulsar-demo-code-gardeners.service",
+    "[Unit]\nDescription=pulsar routine demo-code-gardeners\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-code-gardeners\n"
+  ],
+  [
+    "pulsar-demo-dev-squad.service",
+    "[Unit]\nDescription=pulsar routine demo-dev-squad\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-dev-squad\n"
+  ],
+  [
+    "pulsar-demo-dream-team.service",
+    "[Unit]\nDescription=pulsar routine demo-dream-team\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-dream-team\n"
+  ],
+  [
+    "pulsar-demo-duo.service",
+    "[Unit]\nDescription=pulsar routine demo-duo\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-duo\n"
+  ],
+  [
+    "pulsar-demo-gardener.service",
+    "[Unit]\nDescription=pulsar routine demo-gardener\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-gardener\n"
+  ],
+  [
+    "pulsar-demo-max.service",
+    "[Unit]\nDescription=pulsar routine demo-max\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-max\n"
+  ],
+  [
+    "pulsar-demo-planner.service",
+    "[Unit]\nDescription=pulsar routine demo-planner\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-planner\n"
+  ],
+  [
+    "pulsar-demo-research-lab.service",
+    "[Unit]\nDescription=pulsar routine demo-research-lab\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-research-lab\n"
+  ],
+  [
+    "pulsar-demo-reviewer-2.service",
+    "[Unit]\nDescription=pulsar routine demo-reviewer-2\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-reviewer-2\n"
+  ],
+  [
+    "pulsar-demo-reviewer.service",
+    "[Unit]\nDescription=pulsar routine demo-reviewer\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-reviewer\n"
+  ],
+  [
+    "pulsar-demo-scientist.service",
+    "[Unit]\nDescription=pulsar routine demo-scientist\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-scientist\n"
+  ],
+  [
+    "pulsar-demo-squad.service",
+    "[Unit]\nDescription=pulsar routine demo-squad\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-squad\n"
+  ],
+  [
+    "pulsar-demo-squad.timer",
+    "[Unit]\nDescription=pulsar timer demo-squad\n\n[Timer]\nOnCalendar=*-*-* 02:00:00 Europe/Rome\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+  ],
+  [
+    "pulsar-demo-task-radar.service",
+    "[Unit]\nDescription=pulsar routine demo-task-radar\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-task-radar\n"
+  ],
+  [
+    "pulsar-demo-zoe.service",
+    "[Unit]\nDescription=pulsar routine demo-zoe\n\n[Service]\nType=oneshot\nOOMPolicy=continue\nMemoryMax=80%\nEnvironment=\"PATH=<case>/state/bin:/usr/bin\"\nExecStart=<case>/state/bin/pulsar run demo-zoe\n"
+  ],
+  [
+    "accepted",
+    {
+      "commit": "OWN",
+      "settings": {
+        "identity.github_app": "pulsar-acme-demo",
+        "limits.free_gb": 0,
+        "sandbox.allowed_domains": [
+          "github.com",
+          "api.github.com"
+        ],
+        "sandbox.bash_sandbox": true,
+        "sandbox.deny_read": [
+          "~"
+        ]
+      },
+      "timezone": "Europe/Rome"
+    }
+  ]
+]

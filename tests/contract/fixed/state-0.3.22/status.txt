@@ -1,0 +1,13 @@
+demo: paused. Your team, with the settings of `main`:
+
+squad: on, *-*-* 02:00:00 Europe/Rome, 2 run(s), 3 round(s), last error at 2026-12-23T02:00:01
+  zoe:tiger                haiku, effort low, 5 min, 1 task(s)
+  max                      opus, effort default, 9 min, 1 task(s)
+
+set on this machine only, in <case>/config/demo.toml:
+  squad.runs: 2 (else: 1)
+  squad.zoe.model: "haiku" (else: "opus")
+  squad.zoe.effort: "low" (else: "")
+  squad.max.max_minutes: 9 (else: 5)
+
+no setting waits in an open pull request

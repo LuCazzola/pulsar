@@ -1,0 +1,53 @@
+Pulsar setup for acme/demo, OWN
+
+Scheduled agents will work on this repository. Their work waits on `agents/pulsar/main` until you take it.
+
+What the agents get
+- check test: make test
+- setup of a fresh copy: make deps
+    It runs before each session, outside any sandbox and with your logins (`setup_sandbox = false`)
+- network: only github.com, api.github.com
+- hidden files: ~; open to read: nothing
+- writes outside their copy: none
+- files only you change: pulsar's own
+- people they listen to: you
+
+This is in the repository already, and this computer did not accept it yet. It decides what runs here. Your yes accepts it:
+    environment.setup: "make deps"
+    environment.setup_sandbox: false
+    checks.test: "make test"
+    sandbox.bash_sandbox: true
+    sandbox.allowed_domains: ["github.com", "api.github.com"]
+    sandbox.deny_read: ["~"]
+    identity.github_app: "pulsar-acme-demo"
+    limits.free_gb: 0
+    schedule.timezone: "Europe/Rome"
+
+- your agents, and what each may do: builder code, gardener code, planner plan, reviewer review, reviewer-2 challenge, scientist research
+- your own pull requests: no review; a small workflow passes them
+- starts, Europe/Rome: code-gardeners Sun *-*-* 05:00:00; dream-team *-*-* 01:00:00; task-radar Mon..Fri *-*-* 13:00:00
+- by hand only: bug-squad, dev-squad, research-lab
+- Claude account: <case>/home/.claude
+- GitHub identity: their own GitHub App
+
+On this computer
+- install the runner <version> in <case>/state/bin/pulsar. The SHA-256 of its files: OWN
+- run the checks once in the sandbox, on your Claude Code plan; then make 3 timers
+- let the timers run while you are logged out (linger)
+- add pulsar's skills to Claude Code
+
+Nothing changes in the repository: it has pulsar already
+
+On GitHub
+- labels: create the labels ci, ready-for-agent, in-progress, in-review, changes-requested, blocked, ready-for-human, and the milestone Issueless
+- push: make the branch `agents/pulsar/main` when it is missing
+- protect: set branch protection, after your merge. You then change `main` only through pull requests, administrators too
+    now  main: no protection
+    then main: {"required_status_checks": {"strict": false, "checks": [{"context": "pulsar/review", "app_id": -1}]}, "enforce_admins": true, "required_pull_request_reviews": {"required_approving_review_count": 0}, "restrictions": null}
+    now  agents/pulsar/main: no protection
+    then agents/pulsar/main: {"required_status_checks": {"strict": false, "checks": [{"context": "pulsar/review", "app_id": "<the agents' app>"}]}, "enforce_admins": false, "required_pull_request_reviews": {"required_approving_review_count": 0}, "restrictions": null}
+
+Your part after the yes
+- nothing
+
+To start: pulsar setup apply --OWN
