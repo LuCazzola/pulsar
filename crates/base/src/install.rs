@@ -241,8 +241,9 @@ fn before_folder(computer: &Computer) -> Option<PathBuf> {
 pub fn back(computer: &Computer) -> Result<()> {
     let _alone = files::lock(computer, "install.lock", true)?;
     let versions = versions(computer);
-    let (now, before) = (installed_folder(computer), before_folder(computer));
-    let (Some(now), Some(before)) = (now, before.filter(|before| Some(before) != installed_folder(computer).as_ref())) else {
+    let now = installed_folder(computer);
+    let before = before_folder(computer).filter(|before| Some(before) != now.as_ref());
+    let (Some(now), Some(before)) = (now, before) else {
         return fail("there is no version before this one on this computer, so nothing changes");
     };
     // `--help`, not `--version`: the program in Python knows no other.
