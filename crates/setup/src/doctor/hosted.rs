@@ -191,9 +191,14 @@ impl Hub<'_> {
     fn writing_workflows(&self) -> Result<Vec<String>> {
         let main = self.clone.main();
         let listed = self.clone.listed(&main)?;
-        let others = listed.iter().map(|(_, path)| path).filter(|path| path.starts_with(WORKFLOWS) && *path != OWNERS);
-        let text = |path: &str| String::from_utf8_lossy(&self.clone.show(&main, path).unwrap_or_default()).into_owned();
-        Ok(others.filter(|path| asks_to_write(&text(path))).map(|path| plain_line(&path[WORKFLOWS.len()..])).collect())
+        let mut asking = Vec::new();
+        for (_, path) in listed.iter().filter(|(_, path)| path.starts_with(WORKFLOWS) && path != OWNERS) {
+            let text = self.clone.show(&main, path).ok_or_else(|| Fault::new(format!("{} could not be read", plain_line(path))))?;
+            if asks_to_write(&String::from_utf8_lossy(&text)) {
+                asking.push(plain_line(&path[WORKFLOWS.len()..]));
+            }
+        }
+        Ok(asking)
     }
 
     fn default_branch(&self, main: &str, protection: &Value, report: &mut Report) {

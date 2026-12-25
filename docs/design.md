@@ -67,6 +67,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight and the record, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard` and `crates/session` |
+| `crates/setup` | an install against what this program expects: this computer, the files on the default branch, and what GitHub holds | every other crate of ours but `crates/page` and `crates/pulsar` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
@@ -78,8 +79,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A `Team` in a file passed each check.** `teamfile.rs` in `base` makes one only from data that it checked, for `save` and for `take`. So no computer writes a team that another one refuses.
 - **A person's own JSON keeps its order.** `ordered.rs` reads it so, and a clean-up of `.claude/settings.json` moves none of its lines.
 - **A hook of the plugin never fails.** `pulsar hook` runs before all that can end with a fault. What it cannot read makes it silent. It counts the rules of WRITING.md with `guard::writing`, as the guard of a session does.
-- **`guard` alone decides who is trusted and what a role may do.** The commands on GitHub and `status` ask it too. It decides from the facts that it is given.
-- **`guard` can reach no network.** From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
+- **`guard` alone decides who is trusted and what a role may do.** The commands on GitHub and `status` ask it too. It decides from the facts that it is given, and it can reach no network. From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
 - **Every fault of a guard refuses the call.** The coding agent runs a call after every exit code but 2. So broken input, an unknown tool and a panic each end with 2.
 - **Real bash tests the reader of a command.** `shell/search.rs` in `guard` makes short texts from the signs that bash treats in a special way. Bash runs each one with a stand-in for `gh`. Where the stand-in starts, both guards must see the call. A text that the reader does not know is `Unsure`, and then all of it counts as something that runs.
 - **A guard starts in less than 10 ms.** The median of 20 starts on one command was 4.4 to 6.9 ms for `session-guard`, 7.1 to 7.9 ms for `role-guard`, and 5.1 to 5.7 ms for `login-guard`. That was on 2026-12-25, in three rounds on 20 processors with a load of 67. No test asserts it, because a slow computer would fail by chance.
@@ -97,20 +97,18 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A fault before a session is a refused start.** `one::session` in `run` goes through one function whose fault means that nothing started. It is recorded as `preflight-failed`, with its reason.
 - **A thread of the runner stands beside each session.** It renews the login every 45 minutes, by the clock on the wall, and it answers each request of the session. It ends with the session, also in a panic.
 - **What holds a run back is a fault.** `Budget::allows` and `has_room` in `run` answer `Ok` or the reason. A ledger that cannot be read is a reason too, so no caller can take it for "nothing spent".
-- **A stop is one file, and one step moves it.** The run renames it, and an undo deletes it. Only one of the two finds it.
-- **`runs.rs` in `base` alone knows the files of a run**: the records, the note of the agent at work, and the planned stop. It writes a record too, because who finds a run that died records it.
+- **`runs.rs` in `base` alone knows the files of a run**: the records, the note of the agent at work, and the planned stop. It writes a record too, because who finds a run that died records it. A stop is one file: the run renames it, an undo deletes it, and only one of the two finds it.
 - **`github` reads for a session, and writes little.** A session's commands go through its own `gh`, and the runner's pull request of the collected work through the person's. What the session may not do itself is a request to the runner.
 - **One function asks the runner.** `asking::ask` in `github` writes each request and waits for its answer, for a command and for the session guard. It says apart whether the runner said no, never heard of it, or gave no answer. Git writes the commits of a push into a file that is open already, so no link leads them elsewhere.
 - **A task counts before the runner is asked.** So two calls at the same moment cannot take two with `max_tasks = 1`. A clear no of the runner gives the place back. Without an answer the task stays counted, because the runner may have given it. Python's guard counts a refused task too.
 - **The page that takes the app's key hands on, and decides nothing.** `newapp` in `github` listens on `127.0.0.1` during this one step. Each answer goes to the one loop that uses the code, so a code is used once. The form is at a secret address, because it holds the `state`.
-- **A check of the app has three ends.** It passed, it is wrong with its repair, or GitHub did not say. `app_checks` gives these as data, and "not known" is never a pass.
 - **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.
 - **A session's login ends with a value too.** `github::login::Login` writes the token beside the working copy, for the session's `gh` alone. When it goes, the file goes, and then the token. `act_as_the_app` stops when the person's git settings send a push elsewhere.
 - **The runner's token is a type of its own.** `App::runner_token` makes a `RunnerToken`, and nothing for a session takes one. Git gets it by a file that only this user reads, for GitHub alone, and the file goes after each call.
 - **GitHub's record of a branch is read in one place**, `base::github::record`. GitHub pages it by a cursor and takes no notice of `page`. The accepted settings, the watch and the word on the collected work all use it.
 - **The word on the collected work is a type.** `collection.rs` in `github` gives a `Word`, or a reason that names the commit or the file. No answer of GitHub is no word. Each write there looks for the pause first.
 - **A look at the default branch gives one answer.** `watch::look` says whether something may start, also after three looks with no answer of GitHub. An entry of GitHub's record that names nobody raises the alarm too.
-- **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason.
+- **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason. A check of the app passed, is wrong with its repair, or is "not known", and `app_checks` gives these as data. `doctor` goes on with the next item, and "not known" is never a `pass`.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
 
