@@ -480,6 +480,7 @@ dependencies = [
  "regex",
  "repository",
  "requests",
+ "ring",
  "run",
  "rustix",
  "serde",

@@ -94,9 +94,14 @@ pub fn account_mismatch(computer: &Computer, repo: &str) -> Result<Option<String
     }))
 }
 
-/// The programs of pulsar that its plugin brought to the account of this terminal, one for each version of the plugin. Only
-/// those of pulsar's own marketplace: anybody can give a marketplace that name, so its recorded address counts.
+/// The programs of pulsar that its plugin brought to the account of this terminal. From 0.4.0 on a plugin has none.
 pub fn plugin_copies(computer: &Computer) -> Vec<PathBuf> {
+    plugin_folders(computer).into_iter().map(|folder| folder.join("bin/pulsar")).filter(|program| program.is_file()).collect()
+}
+
+/// The versions of pulsar's plugin that the account of this terminal has, each as its folder. Only
+/// those of pulsar's own marketplace: anybody can give a marketplace that name, so its recorded address counts.
+pub fn plugin_folders(computer: &Computer) -> Vec<PathBuf> {
     static OWN: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"(?i)^((https://|ssh://git@|git@)github\.com[:/])?LuCazzola/skills(\.git)?/?$"));
     let plugins = session_account(computer).join("plugins");
@@ -107,7 +112,7 @@ pub fn plugin_copies(computer: &Computer) -> Vec<PathBuf> {
         return Vec::new();
     }
     let there = std::fs::read_dir(plugins.join("cache/lucazzola/pulsar")).into_iter().flatten().flatten();
-    there.map(|entry| entry.path().join("bin/pulsar")).filter(|program| program.is_file()).collect()
+    there.map(|entry| entry.path()).filter(|folder| folder.is_dir()).collect()
 }
 
 /// The version that the folder of one of them names.
