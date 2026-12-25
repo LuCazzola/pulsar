@@ -206,6 +206,14 @@ pub fn of(computer: &Computer, repo: &str) -> Vec<Routine> {
     all(computer).into_iter().filter(|routine| routine.repo() == repo).collect()
 }
 
+/// The one planner of a repository, which hears what the person asked: the agent `planner`, else the first that may plan.
+pub fn planner_of(computer: &Computer, repo: &str) -> Option<Routine> {
+    let mut plans = of(computer, repo);
+    plans.retain(|routine| routine.agent().is_some() && routine.text("can") == "plan");
+    let named = plans.iter().position(|routine| routine.agent() == Some("planner"));
+    plans.into_iter().nth(named.unwrap_or(0))
+}
+
 /// The same by their ids. A fault when there are none.
 pub fn by_id(computer: &Computer, repo: &str) -> Result<BTreeMap<String, Routine>> {
     let found: BTreeMap<String, Routine> = of(computer, repo).into_iter().map(|routine| (routine.id().to_string(), routine)).collect();
@@ -302,4 +310,32 @@ pub fn in_constellation(computer: &Computer, step: &Routine, constellation: &str
     let here = given.constellations.get(&slug(constellation)).and_then(|table| table.agents.get(&name));
     now.extend(here.cloned().unwrap_or_default());
     Routine(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::systemd::Systemd;
+
+    #[test]
+    fn the_planner_is_the_agent_of_that_name_else_the_first_that_may_plan() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let here = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![]);
+        let add = |agent: &str, can: &str| {
+            let about = json!({"id": format!("demo-{agent}"), "repo": "demo", "url": "u", "agent": agent, "can": can});
+            files::write_whole(&path_of(&here, &format!("demo-{agent}")), &about.to_string()).expect("a routine");
+        };
+        let found = || planner_of(&here, "demo").map(|routine| routine.id().to_string());
+        add("abe", "code");
+        assert_eq!(found(), None);
+        add("zoe", "plan");
+        add("max", "plan");
+        assert_eq!(found().as_deref(), Some("demo-max"));
+        add("planner", "plan");
+        assert_eq!(found().as_deref(), Some("demo-planner"));
+        assert!(planner_of(&here, "other").is_none());
+    }
 }

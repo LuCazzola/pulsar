@@ -3,7 +3,7 @@
 //! GitHub's author data says who wrote it, and the agents decide by it as for any comment.
 use base::repository::Clone as Cached;
 use base::text::json;
-use base::{Computer, Result, Routine, consent, files, pause, routines};
+use base::{Computer, Result, consent, files, pause, routines};
 use github::data::{self, Issue, Pull};
 use github::labels::Labels;
 use github::trust::Whose;
@@ -151,7 +151,7 @@ pub fn planner_soon(computer: &Computer, repo: &str) -> Result<bool> {
     if (Timestamp::now().as_microsecond() as f64 / 1e6) - since < quiet || pause::on(computer, repo) {
         return Ok(false);
     }
-    let Some(planner) = planner_of(computer, repo) else { return Ok(false) };
+    let Some(planner) = routines::planner_of(computer, repo) else { return Ok(false) };
     let clone = Cached::of_checkout(computer, &computer.state.join("repos").join(repo).join("base"))?;
     if Budget::of(&consent::accepted_config(computer, &clone)?)?.allows(&Ledger::of(computer, repo), None).is_err() {
         return Ok(false);
@@ -163,12 +163,4 @@ pub fn planner_soon(computer: &Computer, repo: &str) -> Result<bool> {
     routines::start_apart(computer, &format!("answered-{id}"), &["run", id])?;
     files::remove(&note)?; // only now: a start that failed is tried again at the next look
     Ok(true)
-}
-
-/// The planner as the page's settings have it.
-fn planner_of(computer: &Computer, repo: &str) -> Option<Routine> {
-    let mut plans = routines::of(computer, repo);
-    plans.retain(|routine| routine.agent().is_some() && routine.text("can") == "plan");
-    let at = plans.iter().position(|routine| routine.agent() == Some("planner")).unwrap_or(0);
-    (at < plans.len()).then(|| plans.swap_remove(at))
 }

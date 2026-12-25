@@ -4,7 +4,7 @@ use std::path::Path;
 
 use contract::github::OWNER;
 use contract::world::{ACME, BOB, CONFIG};
-use contract::{World, json_file, world};
+use contract::{World, json_file, program, world};
 use serde_json::{Value, json};
 
 const RUN: &[&str] = &["run", "demo-squad"];
@@ -366,6 +366,45 @@ fn a_run_over_its_limit_on_the_disk_may_only_delete_and_save_its_work() {
     }
     world.merge(ACME, &[("large", &bytes)]);
     assert_eq!(allowed(), [false, true, true, true], "a run over its limit");
+}
+
+/// It goes on with what it held, but another computer plans now. So it starts no session, and all stays for the next run.
+#[test]
+fn a_cut_planner_that_finds_the_round_taken_keeps_its_note_and_its_locks() {
+    let world = squad(CONFIG);
+    world.agent("ann", "plan");
+    world.constellation("plans", "agents = [\"ann\"]\n");
+    world.sync();
+    world.write("state/page/computer.json", &json!({"id": "0123456789abcdef", "name": "attic"}).to_string());
+    world.plays("ann", json!([{"error": true}, {"report": "Did it."}]));
+    assert_ne!(world.pulsar(&["run", "demo-ann"]).code, Some(0), "a failed session is a failure");
+    let hub = world.path("demo.git").display().to_string();
+    let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+    let lock = |name: &str, owner: &str| {
+        let text = json!({"owner": owner, "computer": "attic", "sign": "a"}).to_string();
+        let commit = world.git(&["-C", &hub, "commit-tree", "-m", &text, &empty], "");
+        world.git(&["-C", &hub, "update-ref", &format!("refs/pulsar/locks/{name}"), &commit], "");
+        commit
+    };
+    // The cut session held an issue. The round went to another computer in the meantime.
+    let held = lock("issue-5", "0123456789abcdef/demo-ann");
+    lock("plan-round", "fedcba9876543210/demo-ann");
+    let file = world.path("state/resume/demo-ann.json");
+    let mut note = json_file(&file);
+    note["locks"] = json!({"issue-5": held});
+    world.write("state/resume/demo-ann.json", &note.to_string());
+    let ran = world.pulsar(&["run", "demo-ann"]);
+    assert_eq!((last(&world, "demo-ann")["outcome"].clone(), world.sessions().len()), (json!("busy"), 1), "{ran:?}");
+    if program::that_does("run") == program::python() {
+        // Python gives the cut session up here, and its work with it.
+        assert!(!file.exists() && !locks_at(&world).contains("issue-5 "), "{}", locks_at(&world));
+        return;
+    }
+    assert_eq!(json_file(&file), note, "the note of the cut session");
+    assert!(locks_at(&world).contains("issue-5 "), "its lock is gone: {}", locks_at(&world));
+    world.git(&["-C", &hub, "update-ref", "-d", "refs/pulsar/locks/plan-round"], "");
+    assert_eq!(world.pulsar(&["run", "demo-ann"]).code, Some(0));
+    assert_eq!(world.sessions()[1]["resumed"], true, "{}", last(&world, "demo-ann"));
 }
 
 /// All that a repository can bring to start a program, in each role.
