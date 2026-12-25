@@ -115,6 +115,30 @@ fn the_login_of_the_app_is_the_one_that_github_names() {
 }
 
 #[test]
+fn the_bot_has_the_address_that_github_shows_and_is_asked_for_once() {
+    let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
+    let here = computer(folder.path(), CLIENT_ID, &key().0);
+    let app = App::of(&here, "demo").expect("the app");
+    let token = app.token(Api::at(&github.url()), URL, Role::Code).expect("a token");
+    let bot = app.bot(&here, "demo", &token).expect("the bot");
+    assert_eq!(bot.login, format!("{APP}[bot]"));
+    assert!(bot.email.ends_with(&format!("+{APP}[bot]@users.noreply.github.com")), "{bot:?}");
+    let calls = github.requests().len();
+    assert_eq!((app.bot(&here, "demo", &token), github.requests().len()), (Ok(bot), calls), "it is kept, as Python keeps it");
+}
+
+/// The repository of the control page is not for an agent, so a doubt about it is no no.
+#[test]
+fn a_token_says_which_repository_it_reads() {
+    let github = GitHub::start();
+    let made = token(&github.url(), &key().0, URL, Role::Code).expect("a token");
+    assert_eq!(made.reads("acme/demo"), Ok(true));
+    assert_eq!(made.reads("acme/page"), Ok(false));
+    github.answer("GET /repos/acme/page", 500, json!({}));
+    assert!(made.reads("acme/page").is_err());
+}
+
+#[test]
 fn a_computer_without_the_app_says_how_to_get_it() {
     let folder = tempfile::tempdir().expect("a folder");
     let whole = computer(folder.path(), "", &key().0);
