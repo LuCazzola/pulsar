@@ -7,6 +7,7 @@ use base::{Computer, Fault, Result, Routine, pause, routines};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
 use github::data::{Issue, Label, Pull};
+use github::lines::marks;
 use github::reviews::{Checks, review_of};
 use github::{Gh, Policy};
 use serde_json::json;
@@ -75,11 +76,6 @@ fn target_is_red(clone: &Clone, routine: &Routine, gh: &Gh, policy: &Policy) -> 
     let target = Some(routine.text("target")).filter(|target| !target.is_empty()).unwrap_or(COLLECT);
     let sha = clone.git(&["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{target}")]).text();
     Ok(!sha.is_empty() && review_of(gh, &sha, policy)?.1 == Checks::Failure)
-}
-
-/// The labels of the lines of these constellations. A line leaves a task with the label of another one alone.
-fn marks<'a>(all: impl IntoIterator<Item = &'a Routine>) -> BTreeSet<String> {
-    all.into_iter().flat_map(Routine::lines).map(|line| line.mark).filter(|mark| !mark.is_empty()).collect()
 }
 
 /// Make the label of each line that starts here, so that it is there before a planner puts it on an issue.

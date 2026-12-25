@@ -145,6 +145,16 @@ Of the control page the Rust program has the command `show`. `crates/page` also 
 - The runner's side of `show`, which takes the files after a session. Python's `run` does it until the Rust one takes them. `crates/page/tests/python.rs` compares what both keep of one session.
 - The check of a phone's token, the seal and the QR code. The command `page` stays Python's, with its questions at the terminal. The tests of the crate try the check on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
 
+The requests of the page are in `crates/requests`, and no command calls them until #49. So the outside cases of `page` and `requests` still show Python there. `crates/requests/tests/shape.rs` sends one table of requests through both programs, and both take and refuse the same. `crates/requests/tests/handle.rs` tries what each request does, a stop in the middle, a panic and a thousand refused files. Both programs work there on the same `seen.json`, `results.json` and `requests.log`.
+
+The kinds `answer`, `ask-about`, `job-stop`, `job-ask` and the four of a talk have their form in Rust. They are refused with that reason until #49.
+
+Known differences of the requests:
+
+- A damaged `seen.json` stops the requests in Rust, and the fault names the file. Python takes a damaged one for an empty one, so a request could run twice.
+- A commit that GitHub does not name, with a time more than 15 minutes ahead, is refused in Rust. In Python it waits.
+- Both refuse a time without a zone. Rust also takes no other form of ISO 8601 than that of the page.
+
 Known difference: the runner's side in Rust reads no more notes of a session after 100 wrong ones. It also tells when its index was damaged, where Python starts a new one in silence.
 
 Known difference: Python's check of a phone's token takes each answer that it does not know for a missing permission, also a 502 of GitHub's server (#105). So a token that is too wide can pass. The Rust check takes only 403 and 404 for that. After another answer it takes no token, and says that the token was not checked.
