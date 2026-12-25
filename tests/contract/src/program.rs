@@ -20,6 +20,7 @@ const IN_RUST: &[&str] = &[
     "accept",
     "account",
     "agent",
+    "app",
     "available",
     "compare",
     "constellation",

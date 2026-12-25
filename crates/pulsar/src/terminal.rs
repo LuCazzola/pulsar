@@ -1,8 +1,12 @@
-//! The person at this terminal, and their answer.
+//! The person at this terminal, their answer, and their browser.
 use std::io::{Read, Write, stdin, stdout};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use base::computer::{in_session_of_an_agent, variable};
+use base::programs::find;
 use base::{Fault, Result, fail};
 use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 
@@ -112,13 +116,53 @@ impl Drop for Screen {
     }
 }
 
-/// Open a page in the person's browser on this computer. Nothing happens where they see none, such as in a remote shell.
-pub fn open_here(address: &str) {
-    let is_far = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|name| variable(name).is_some());
-    let has_screen = variable("DISPLAY").or(variable("WAYLAND_DISPLAY")).is_some();
-    if is_far || !has_screen || in_session_of_an_agent() {
-        return;
+/// What the person types from now on, line by line. A thread reads it for the rest of the program, because no wait for a line
+/// can be ended. So nothing else may read the terminal afterwards.
+pub fn typed() -> Receiver<String> {
+    let (send, typed) = channel();
+    std::thread::spawn(move || stdin().lines().map_while(Result::ok).try_for_each(|line| send.send(line)));
+    typed
+}
+
+/// The program that opens a page where the person sees it, with its words. None in a remote shell and in an agent's session.
+pub fn browser() -> Option<Vec<String>> {
+    let far = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|name| variable(name).is_some());
+    let screen = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|name| variable(name).is_some());
+    if far || !screen || in_session_of_an_agent() {
+        return None;
     }
-    let mut open = Command::new("xdg-open");
-    let _ = open.arg(address).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn(); // the address is on the screen too
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let named = variable("BROWSER").unwrap_or_default();
+    let usual = ["xdg-open", "x-www-browser", "firefox", "chromium", "google-chrome"];
+    let words = |line: &str| line.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    named.split(':').chain(usual).map(words).find(|words| words.first().is_some_and(|program| find(program, &path).is_some()))
+}
+
+/// Open a page in it. Whether it did: a browser that goes on is one that opened.
+pub fn open(browser: &[String], address: &str) -> bool {
+    let Some((program, words)) = browser.split_first() else { return false };
+    let mut command = Command::new(program);
+    command.args(words.iter().map(|word| word.replace("%s", address)));
+    if !words.iter().any(|word| word.contains("%s")) {
+        command.arg(address);
+    }
+    // In a group of its own, Ctrl-C ends this program and not the browser.
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    let Ok(mut started) = command.spawn() else { return false };
+    let end = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < end {
+        match started.try_wait() {
+            Ok(Some(done)) => return done.success(),
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+/// Open a page where the person sees it, if they can see one here. The address is on the screen too, so it may fail.
+pub fn open_here(address: &str) {
+    if let Some(browser) = browser() {
+        open(&browser, address);
+    }
 }

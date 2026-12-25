@@ -17,15 +17,25 @@ pub fn write_whole(path: &Path, content: &str) -> Result<()> {
 
 /// The same for a file that is no text.
 pub fn write_bytes(path: &Path, content: &[u8]) -> Result<()> {
+    let mode = fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file).map(|about| about.permissions().mode() & 0o7777);
+    replace(path, content, 0o666, mode)
+}
+
+/// The same for a key: only its owner reads it, from its first byte, whatever the umask is and the old file was.
+pub fn write_private(path: &Path, content: &str) -> Result<()> {
+    replace(path, content.as_bytes(), 0o600, Some(0o600))
+}
+
+/// The new file starts with the mode `first`, and takes the mode `mode` before it has its name.
+fn replace(path: &Path, content: &[u8], first: u32, mode: Option<u32>) -> Result<()> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let folder = path.parent().ok_or_else(|| Fault::at(path, "is no file"))?;
     fs::create_dir_all(folder).map_err(|error| Fault::at(folder, error))?;
-    let mode = fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file).map(|about| about.permissions().mode() & 0o7777);
     let name = path.file_name().map(|name| name.to_string_lossy().chars().take(40).collect::<String>()).unwrap_or_default();
     // A new name, never one that is there: `create_new` follows no link.
     let (part, mut file) = loop {
         let part = folder.join(format!(".{name}.{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
-        match OpenOptions::new().write(true).create_new(true).mode(0o666).open(&part) {
+        match OpenOptions::new().write(true).create_new(true).mode(first).open(&part) {
             Ok(file) => break (part, file),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(Fault::at(path, error)),
