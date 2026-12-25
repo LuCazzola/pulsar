@@ -385,7 +385,7 @@ fn both_programs_write_the_same_note_and_say_no_to_the_same() {
         let hooks = Command::new("ls").args(["-AR", "git-hooks"]).current_dir(started.work().with_file_name("")).output().expect("ls");
         (read("guarded.json").parse::<Value>().expect("JSON"), read("git-config"), hooks.stdout)
     };
-    for (script, rust, python) in [
+    let cases = [
         ("true", false, false),
         ("echo x > half && git config core.pager x", false, false),
         ("echo x >> rules/in/a.md", true, true),
@@ -411,7 +411,8 @@ fn both_programs_write_the_same_note_and_say_no_to_the_same() {
         ("mkdir ../o && echo \"$PWD/../o\" > .git/objects/info/alternates", true, false),
         ("mkdir .git/rebase-merge", true, false),
         ("mkdir .git/hooks/__pycache__ && echo x > .git/hooks/__pycache__/x", true, false),
-    ] {
+    ];
+    let one = &|script: &str, rust: bool, python: bool| {
         let mut started = started();
         let given = || json!({"work": started.work(), "base": started.base.folder, "settings": settings});
         let protected = started.python("protected", given());
@@ -428,7 +429,12 @@ fn both_programs_write_the_same_note_and_say_no_to_the_same() {
         let given = json!({"work": started.work(), "base": started.base.folder});
         let said = started.python("left", given);
         assert_eq!((ours.is_err(), said != ""), (rust, python), "{script}: {ours:?}, {said}");
-    }
+    };
+    std::thread::scope(|all| {
+        for (script, rust, python) in cases {
+            all.spawn(move || one(script, rust, python));
+        }
+    });
 }
 
 #[test]

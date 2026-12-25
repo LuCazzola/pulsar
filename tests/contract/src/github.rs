@@ -112,7 +112,7 @@ impl GitHub {
     }
 
     /// From now on, `call` gets this answer: `"GET /repos/acme/demo/pulls"`, or the same with one exact query. A
-    /// list is one page long. What a token may not write stays refused.
+    /// list is one page long, but for an `activity`, which has a cursor. What a token may not write stays refused.
     pub fn answer(&self, call: &str, status: u16, body: Value) {
         self.state().answers.insert(call.to_string(), (status, body));
     }
@@ -197,9 +197,12 @@ fn serve(stream: TcpStream, state: &Mutex<State>) -> Option<()> {
         state.requests.push(request);
         (status, answer)
     };
+    let (answer, link) = if is_activity(path) { by_cursor(answer, path, query) } else { (answer, String::new()) };
     let text = if status == 204 { String::new() } else { answer.to_string() };
-    let head =
-        format!("HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len());
+    let head = format!(
+        "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\n{link}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        text.len()
+    );
     reader.into_inner().write_all((head + &text).as_bytes()).ok()
 }
 
@@ -266,7 +269,7 @@ impl State {
             }
             _ => {}
         }
-        let page = value_in(&request.query, "page").and_then(|page| page.parse().ok()).unwrap_or(1);
+        let page = value_in(&request.query, "page").filter(|_| !is_activity(path)).and_then(|page| page.parse().ok()).unwrap_or(1);
         let whole = format!("{method} {path}?{}", request.query);
         if let Some((status, answer)) = self.answers.get(&whole).or_else(|| self.answers.get(&format!("{method} {path}"))) {
             return (*status, one_page(answer, page, value_in(&request.query, "state")));
@@ -371,6 +374,21 @@ fn untouched(id: &Value) -> Value {
 
 fn value_in<'a>(query: &'a str, name: &str) -> Option<&'a str> {
     query.split('&').find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+}
+
+/// GitHub's record of who changed a branch. It takes no notice of `page` there.
+fn is_activity(path: &str) -> bool {
+    path.starts_with("/repos/") && path.ends_with("/activity")
+}
+
+/// The part of a list that the cursor in the query asks for, and the header with the cursor of the next part.
+fn by_cursor(answer: Value, path: &str, query: &str) -> (Value, String) {
+    let Value::Array(all) = answer else { return (answer, String::new()) };
+    let size = value_in(query, "per_page").and_then(|size| size.parse().ok()).unwrap_or(30);
+    let start: usize = value_in(query, "after").and_then(|cursor| cursor.strip_prefix('Y')?.parse().ok()).unwrap_or(0);
+    let link = format!("Link: <https://github.example{path}?per_page={size}&after=Y{}>; rel=\"next\"\r\n", start + size);
+    let link = if all.len() > start + size { link } else { String::new() };
+    (all.into_iter().skip(start).take(size).collect(), link)
 }
 
 /// A list as GitHub gives it: only what has the state that was asked for, and nothing after the first page.
