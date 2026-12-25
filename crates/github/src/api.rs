@@ -76,7 +76,7 @@ impl Api {
         Err(if status.is_server_error() { Missed::Unknown(fault) } else { Missed::Refused(fault) })
     }
 
-    /// What GitHub said, also when it refused.
+    /// What GitHub said, also when it refused. Without a `secret` nobody asks.
     pub(crate) fn answer(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<(StatusCode, Value), Missed> {
         let mut answer = self.ask(&method, path, secret, body)?;
         let text = answer.body_mut().read_to_string().map_err(silent)?;
@@ -95,12 +95,15 @@ impl Api {
     }
 
     fn ask(&self, method: &Method, path: &str, secret: &str, body: Option<&Value>) -> Result<Response<Body>, Missed> {
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method(method.clone())
             .uri(format!("{}{path}", self.address))
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("Authorization", format!("Bearer {secret}"))
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if !secret.is_empty() {
+            request = request.header("Authorization", format!("Bearer {secret}"));
+        }
+        let request = request
             .body(body.map(Value::to_string).unwrap_or_default())
             .map_err(|_| Missed::Refused(Fault::new(format!("{method} {path} is no call to GitHub"))))?; // the error could name a header
         self.agent.run(request).map_err(silent)

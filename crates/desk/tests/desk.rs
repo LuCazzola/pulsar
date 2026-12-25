@@ -1180,3 +1180,30 @@ fn the_desk_serves_until_the_session_ends() {
     assert_eq!(session.answer("00000000-0000-4000-a000-000000000001"), Some(Ok("{}".into())));
     assert_eq!(session.answer(&left), None, "what a cut session left is not done now");
 }
+
+#[test]
+fn a_draft_and_a_list_of_files_that_github_cut_short_do_not_merge() {
+    let mut stage = Stage::new();
+    stage.settings = base::tables::parse("[ci]\nruns_checks = true\n[merge]\nowner_merges = [\"deploy/\"]\n").expect("TOML");
+    let good = approved(&stage, 9);
+    stage.pulls(&[&good]);
+    let session = stage.session("reviewer", "review");
+    let merge = json!({"do": "merge", "number": 9});
+    let there = |draft: bool, files: u64| {
+        stage.answers(
+            "/pulls/9",
+            json!({"number": 9, "node_id": "P_9", "title": "x", "user": bot(), "state": "open", "draft": draft,
+            "mergeable": true, "changed_files": files, "merged": false,
+            "head": {"ref": good.branch, "sha": good.sha, "repo": {"id": 10}}, "base": {"ref": TARGET, "repo": {"id": 10}}}),
+        );
+        session.types("merge", 9, false, &[]);
+    };
+    for (draft, files, words) in [(true, 1, "is not merged"), (false, 2, "did not list all files")] {
+        there(draft, files);
+        session.refused(&merge, words);
+        after::merge_approved(&session.project());
+        assert!(stage.sent("PUT", "/pulls/9/merge").is_empty(), "{words}");
+    }
+    there(false, 1);
+    assert!(session.does(&merge).contains("#9 merged"), "the honest one");
+}

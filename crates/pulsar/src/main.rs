@@ -1,6 +1,7 @@
 //! The program `pulsar`: its commands. What they do is in the crates below, and what they show is in `show.rs`.
 mod accept;
 mod agents;
+mod app;
 mod guards;
 mod hook;
 mod login_test;
@@ -122,6 +123,14 @@ enum Command {
         details: bool,
         #[arg(long, default_value = "")]
         repo: String,
+    },
+    /// The agents' own GitHub identity: make their app with two buttons on GitHub, then check it
+    App {
+        #[arg(default_value = "")]
+        repo: String,
+        /// A new key of the app that exists already: the .pem file from the app's page
+        #[arg(long)]
+        key: Option<PathBuf>,
     },
     /// What is wrong with an agent's file, before it is used
     Agent { file: PathBuf },
@@ -313,6 +322,11 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             }
         }
         Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?,
+        Command::App { repo, key } => {
+            if !app::app(computer, &repo, key.as_deref())? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::Agent { file } => {
             let problems = constellations::agent_problems(&file)?;
             if !problems.is_empty() {
