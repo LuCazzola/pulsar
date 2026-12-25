@@ -1,7 +1,7 @@
 //! Whether a place takes a job: it may, it is large enough, and it has room now.
-use base::Result;
+use base::{Computer, Result};
 
-use crate::place::{Kind, Place};
+use crate::place::{self, Kind, Nickname, Place};
 use crate::store::{self, Gpu, Job, hours_since};
 use crate::there::{Seen, There};
 
@@ -9,6 +9,32 @@ use crate::there::{Seen, There};
 const FREE_SHARE: f64 = 0.1;
 /// The days of the limit `gpu_hours_week`.
 const WEEK_HOURS: f64 = 7.0 * 24.0;
+
+/// The places that the agent's word allows, in the person's order. A cluster has a queue, so no session waits for one.
+pub fn candidates(computer: &Computer, job: &Job) -> Result<Vec<Place>> {
+    if !job.test.is_empty() {
+        return Ok(vec![Place::read(computer, &Nickname::new(&job.wanted)?)?]);
+    }
+    let (mut found, _) = place::every(computer);
+    found.retain(|place| {
+        let named = job.wanted == "any" || job.wanted == place.name().as_str();
+        named && place.serves(&job.project) && !(job.waited_for && place.kind() == Kind::Slurm)
+    });
+    Ok(found)
+}
+
+/// Each place that the job could go to, with the reason why it never fits there, from what is known without a question.
+pub fn reasons(computer: &Computer, job: &Job) -> Result<Vec<(Nickname, Option<String>)>> {
+    let reason = |place: Place| {
+        let there = There::new(computer, &place);
+        let why = match there.facts().seen {
+            Some(seen) => too_small(&there, job, &seen)?,
+            None => there.clear(job)?.err(),
+        };
+        Ok((place.name().clone(), why))
+    };
+    candidates(computer, job)?.into_iter().map(reason).collect()
+}
 
 /// Why this job never fits there. None when it does. Agents read it.
 pub fn too_small(there: &There, job: &Job, seen: &Seen) -> Result<Option<String>> {

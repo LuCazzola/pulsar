@@ -49,7 +49,7 @@ const LAST: Duration = Duration::from_secs(2);
 const NO: i32 = 7;
 
 /// Why a place did not do what it was asked.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Trouble {
     /// It did not answer.
     Away(Away),

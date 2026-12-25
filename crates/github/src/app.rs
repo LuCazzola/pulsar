@@ -12,6 +12,7 @@ use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use rustls::pki_types::PrivateKeyDer;
 use rustls::pki_types::pem::PemObject;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::http::Method;
 
@@ -166,6 +167,11 @@ impl RunnerToken {
     /// The token itself, for the one file from which the runner's git reads it.
     pub fn secret(&self) -> &str {
         self.0.secret()
+    }
+
+    /// One call to GitHub's API with it.
+    pub(crate) fn call<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T> {
+        self.0.api.call(method, path, &self.0.secret, body)
     }
 }
 

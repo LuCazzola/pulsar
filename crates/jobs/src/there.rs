@@ -1,6 +1,6 @@
 //! What pulsar asks of a place, and what it remembers of one: the facts that the place told, whether it answers, and whether
 //! its box passed the test. Each answer has a fixed form and is read as data; all other text leaves here without private words.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -311,22 +311,24 @@ impl<'a> There<'a> {
         ((3600.0 * hours) as u64).max(1)
     }
 
-    /// The word of the cluster on a job, "" when it has none.
-    pub fn word_of(&self, job: &Job) -> Answer<String> {
+    /// The word of the cluster on each of these jobs, by the number that it gave them. One question for all of them.
+    pub fn words_of(&self, jobs: &[Job]) -> Answer<BTreeMap<String, String>> {
         static WORD: LazyLock<Regex> = LazyLock::new(|| pattern("^[A-Z_]*"));
-        if self.place().kind() != Kind::Slurm || job.number.is_empty() {
-            return Ok(String::new());
+        let numbers: Vec<&str> = jobs.iter().map(|job| job.number.as_str()).filter(|number| !number.is_empty()).collect();
+        let mut words = BTreeMap::new();
+        if self.place().kind() != Kind::Slurm || numbers.is_empty() {
+            return Ok(words);
         }
-        let said = self.ask("queue", &[&job.number], ANSWER, LOOK)?;
+        let said = self.ask("queue", &[&numbers.join(",")], ANSWER, LOOK)?;
         let said = String::from_utf8_lossy(&said);
-        let words = |kind: &str| {
-            let mut row = said.lines().filter_map(|line| {
-                let cells: Vec<&str> = line.split('|').collect();
-                (cells.len() == 3 && cells[0] == kind && cells[1] == job.number).then_some(cells[2])
-            });
-            row.next_back().and_then(|word| WORD.find(word)).map(|word| word.as_str().to_string())
-        };
-        Ok(words("queue").or_else(|| words("past")).unwrap_or_default()) // what waits or runs now is newer than the records
+        let rows: Vec<Vec<&str>> = said.lines().map(|line| line.split('|').collect()).collect();
+        for kind in ["past", "queue"] {
+            // What waits or runs now is newer than the records.
+            for row in rows.iter().filter(|row| row.len() == 3 && row[0] == kind && numbers.contains(&row[1])) {
+                words.insert(row[1].to_string(), WORD.find(row[2]).map_or("", |word| word.as_str()).to_string());
+            }
+        }
+        Ok(words)
     }
 
     /// What the job does. `word`: what the cluster says of it. `whole`: all of its log that is kept.

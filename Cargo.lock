@@ -363,6 +363,7 @@ name = "jobs"
 version = "0.4.0-dev"
 dependencies = [
  "base",
+ "github",
  "jiff",
  "regex",
  "ring",
@@ -471,6 +472,7 @@ dependencies = [
  "repository",
  "ring",
  "run",
+ "serde",
  "serde_json",
  "session",
  "tempfile",

@@ -1,4 +1,5 @@
 //! The labels that a repository uses for the states of a task.
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use base::lines::{AZIMUTH, WORK_STATES};
@@ -11,6 +12,12 @@ impl Labels {
     pub fn of(checkout: &Path) -> Result<Labels> {
         let text = files::text(&checkout.join(".skills/azimuth/azimuth.toml"))?;
         Ok(Labels(text.map(|text| tables::table(&tables::parse(&text).unwrap_or_default(), "labels").clone())))
+    }
+
+    /// Those that a note of the runner holds: the label of each state. With none in it, a state is its own label.
+    pub fn noted(labels: &BTreeMap<String, String>) -> Labels {
+        let table: Table = labels.iter().map(|(state, label)| (state.clone(), label.as_str().into())).collect();
+        Labels(Some(table).filter(|table| !table.is_empty()))
     }
 
     /// The label of a state: the name that the repository gives it, else that of azimuth, else that of the state.
@@ -38,6 +45,10 @@ mod tests {
 
     #[test]
     fn a_repository_names_its_own_labels() {
+        let noted =
+            |all: &[(&str, &str)]| Labels::noted(&all.iter().map(|(state, label)| (state.to_string(), label.to_string())).collect());
+        assert_eq!(noted(&[]).name("ready-for-human"), "ready-for-human");
+        assert_eq!(noted(&[("blocked", "waits")]).moved(&["bug", "waits"], "in-progress"), ["bug", "in-progress"]);
         assert_eq!(Labels(None).moved(&["bug", "blocked"], "ready-for-human"), ["bug", "ready-for-human"]);
         let named = Labels(Some(tables::parse("blocked = 'waits'").expect("TOML")));
         assert_eq!(named.moved(&["waits", "blocked", "bug"], "ready-for-human"), ["bug", "needs-human"]);
