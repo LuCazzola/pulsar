@@ -416,7 +416,7 @@ fn both_programs_write_the_same_note_and_say_no_to_the_same() {
         let mut started = started();
         let given = || json!({"work": started.work(), "base": started.base.folder, "settings": settings});
         let protected = started.python("protected", given());
-        // Links and names that are no UTF-8 have a mark too.
+        // A link, an empty file, a cache of Python, and a name outside ASCII.
         started.sh("ln -s ../CLAUDE.md rules/link && : > rules/empty && mkdir rules/__pycache__ && echo x > rules/__pycache__/x && echo é > rules/é");
         started.python("note", given());
         let theirs = beside(&started);
