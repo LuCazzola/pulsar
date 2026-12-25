@@ -160,7 +160,7 @@ GitHub names you as the sender, so the runner cannot tell the thief from you. Th
 - Read parts of your project. An interview for a milestone reads the whole repository, and its questions and its draft go to the page. The limits below make this slow. They do not stop it.
 - Answer the agents and ask them in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
 - Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents. A pause that the runner made itself stays.
-- Switch a constellation on or off, and plan or undo its stop. Change its schedule. Change the model, the effort, the method, and the time and task limits of each agent.
+- Switch a constellation on or off, and plan or undo its stop. Change its schedule. Change the model, the effort, the method, and the time and task limits of each agent. Change its coding agent too, but only to one that is ready on this computer.
 - Rank milestones, change their due dates, move a task to another line, and turn down a question about a merge.
 - Put large files into the state repository. Your computer downloads them before it removes them.
 - Stop jobs, and ask about them. The answers can tell what the log holds, some sentences at a time. No request starts a job, or names a place or a command.
