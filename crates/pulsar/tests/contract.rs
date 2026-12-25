@@ -10,7 +10,8 @@ use std::process::Command;
 const NO_CASE: &str = "no case is named here";
 
 /// The cases that `folder` names, as `<subject>::<case>`. The file `<subject>.txt` has one case of its subject on each line.
-/// No list names the files, so two branches that each add a subject change no line in common.
+/// No list names the files, so two branches that each add a subject change no line in common. A line that begins with `#` is a
+/// remark, such as why a case is in that folder.
 fn cases(folder: &Path) -> Result<BTreeSet<String>, String> {
     let fault = |path: &Path, why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
     let mut cases = BTreeSet::new();
@@ -22,7 +23,7 @@ fn cases(folder: &Path) -> Result<BTreeSet<String>, String> {
         if text.is_empty() {
             return Err(fault(&path, &NO_CASE));
         }
-        for case in text.lines() {
+        for case in text.lines().filter(|line| !line.starts_with('#')) {
             if !cases.insert(format!("{subject}::{case}")) {
                 return Err(fault(&path, &format!("`{case}` is named twice")));
             }
@@ -75,6 +76,12 @@ fn cases_of(files: &[(&str, &str)]) -> Result<BTreeSet<String>, String> {
 fn each_file_of_the_folder_adds_its_cases() {
     let found = cases_of(&[("desk.txt", "one\ntwo\n"), ("page.txt", "one\n")]).expect("cases");
     assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), ["desk::one", "desk::two", "page::one"]);
+}
+
+#[test]
+fn a_line_that_begins_with_a_sharp_is_a_remark() {
+    let found = cases_of(&[("desk.txt", "# why\none\n")]).expect("cases");
+    assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), ["desk::one"]);
 }
 
 #[test]

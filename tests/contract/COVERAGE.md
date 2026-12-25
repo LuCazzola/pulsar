@@ -15,8 +15,8 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `list` | `commands::list_shows_each_routine_with_its_time_and_its_last_result` |
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
-| `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
-| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
+| `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything`. An alarm during a run: `passes::a_run_looks_at_the_default_branch_after_its_last_session`, `alarms::an_alarm_whose_pause_cannot_be_written_merges_nothing`, `alarms::an_agent_alone_ends_with_an_error_after_an_alarm` |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`, `held::the_session_of_verify_pushes_nothing`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world`, `page::a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due`, `page::a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
@@ -97,7 +97,13 @@ What the Rust `run` does not do yet:
 - Its planner does not hear on which issue a person asked something.
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
-One case still needs Python's `run`: `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not` sets a clock on the wall, which Rust does not read (#147). `crates/desk/tests/locks.rs` shows such a takeover by Rust. `crates/pulsar/tests/cases_with_pythons_run/` names it. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's.
+One case still needs Python's `run`: `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not` makes 31 minutes pass by the clock on the wall. `crates/pulsar/tests/cases_with_pythons_run/` names it. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's.
+
+Known difference: Python times the lock of another computer by the clock on the wall, and the Rust program by the time since its own start, which never jumps (#147). `clock::an_older_time_in_the_note_of_a_lock_ends_it_for_python_only` shows both. That Rust takes over a lock after 30 minutes, not after 29, and counts anew after a new sign, is in `rust_takes_over_a_lock_of_python_that_is_over_and_no_other` of `crates/desk/tests/locks.rs`.
+
+Known difference: after an alarm whose pause cannot be written, the Rust run says who changed the default branch and why there is no pause. Python ends with the fault of the file alone.
+
+Known difference: outside a pause, the session of Python's `verify` can push for real. The one of the Rust program can only try the way. `held::the_session_of_verify_pushes_nothing` shows both.
 
 Known difference: the Rust run also records a pause that ends it in the middle, the deadline of a restless run, and a stop between two passes. Python only prints these. The tests in `crates/run/src/passes.rs` and `restless.rs` show each record. A fault in one pass ends no restless run of the Rust program: it waits and tries again. Python ends there.
 

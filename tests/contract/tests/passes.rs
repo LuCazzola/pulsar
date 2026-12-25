@@ -248,7 +248,7 @@ fn review_starts_the_reviewer_on_one_pull_request_and_on_no_fork() {
 }
 
 /// What happens on GitHub while the only session of a run works, which `while_it_works` brings about.
-fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
+pub(crate) fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
     let world = &stage.world;
     world.plays("gardener", json!([held(world, "nothing to do")]));
     let _ = std::fs::remove_file(world.path("go"));
@@ -261,7 +261,7 @@ fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
 }
 
 /// A project whose builder has one approved pull request that GitHub could not merge then, and one that ended.
-fn with_approved_work() -> (Stage, Pull, String) {
+pub(crate) fn with_approved_work() -> (Stage, Pull, String) {
     let stage = Stage::new(world!(&config()));
     stage.world.constellation("short", "agents = [\"gardener\"]\n");
     stage.world.sync();
