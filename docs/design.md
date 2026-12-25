@@ -29,7 +29,7 @@ The last three versions stay. A session keeps the version that it started with. 
 
 **One session, in order:**
 
-1. The preflight: the app's key, the tools, the logins, the budget, the disk, and whether the app changed the default branch. A fault starts no session, and is recorded. One agent that is started by itself passes it too (`run_alone`). Just before the session, the pause is looked at again.
+1. The preflight: the app's key, the tools, the logins, the budget, the disk, and whether the app changed the default branch. A fault starts no session, and is recorded. One agent that is started by itself passes it too. Just before the session, the pause is looked at again.
 2. A fresh clone, from a cache clone that nothing else needs afterwards (`--dissociate`). It is put on the commit whose settings are accepted here, so a push in that moment changes nothing.
 3. `[environment] setup`, in a sandbox of the runner's own (`session::setup`). It starts what the dependencies bring, so it sees no key, no login and no socket that is a file. It shares the network, so `localhost` and abstract sockets are open to it. A `plan` session skips it.
 4. The session, with the sandbox, the role in `PULSAR_CAN`, a login of its own, and no `ANTHROPIC_API_KEY`. So it bills the plan.
