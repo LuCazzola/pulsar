@@ -1,0 +1,3 @@
+a_rule_that_can_keep_nothing_starts_no_session_in_rust_only
+runs_checks_in_quotes_waits_for_a_check
+the_files_of_another_commit_decide_no_merge_in_rust
