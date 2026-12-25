@@ -215,7 +215,7 @@ pub fn by_id(computer: &Computer, repo: &str) -> Result<BTreeMap<String, Routine
 /// The PATH that a timer gets: the folder of the program, then the present PATH without the folders that belong to one
 /// session or one version of a program. An update or a cleanup removes those. A folder that is not named from the top would
 /// be one of the working copy of a session, and one that every user can write holds anybody's programs: neither is kept.
-fn unit_path(computer: &Computer) -> String {
+pub fn unit_path(computer: &Computer) -> String {
     let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
     let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
     let temporary: Vec<PathBuf> =

@@ -1,0 +1,86 @@
+//! Whether a place takes a job: it may, it is large enough, and it has room now.
+use base::Result;
+
+use crate::place::{Kind, Place};
+use crate::store::{self, Gpu, Job, hours_since};
+use crate::there::{Seen, There};
+
+/// A GPU with less of its memory in use is free, when the agent did not say how much it needs.
+const FREE_SHARE: f64 = 0.1;
+/// The days of the limit `gpu_hours_week`.
+const WEEK_HOURS: f64 = 7.0 * 24.0;
+
+/// Why this job never fits there. None when it does. Agents read it.
+pub fn too_small(there: &There, job: &Job, seen: &Seen) -> Result<Option<String>> {
+    if let Err(why) = there.clear(job)? {
+        return Ok(Some(why));
+    }
+    let place = there.place();
+    let names: Vec<&str> = place.images().keys().map(String::as_str).collect();
+    if names.is_empty() && !job.image.is_empty() {
+        return Ok(Some("has no images: leave `--image` out".into()));
+    }
+    if !names.is_empty() && !names.contains(&job.image.as_str()) {
+        return Ok(Some(format!("needs `--image`, one of {}", names.join(", "))));
+    }
+    let missing: Vec<&str> = job.data.iter().filter(|name| !place.data().contains_key(*name)).map(String::as_str).collect();
+    if !missing.is_empty() {
+        return Ok(Some(format!("does not have the data {}", missing.join(", "))));
+    }
+    let limits = place.limits();
+    for (limit, asked, what) in [
+        (limits.gpus, job.gpus as f64, "GPUs"),
+        (limits.cpus, job.cpus, "CPUs"),
+        (limits.memory_gb, job.memory_gb, "GB of memory"),
+        (limits.hours, job.hours, "hours"),
+    ] {
+        if limit > 0.0 && asked > limit {
+            return Ok(Some(format!("allows {limit} {what} for a job")));
+        }
+    }
+    if place.kind() != Kind::Slurm && seen.gpus.iter().filter(|gpu| gpu.gb >= job.gpu_gb).count() < job.gpus {
+        let largest = seen.gpus.iter().map(|gpu| gpu.gb).reduce(f64::max);
+        return Ok(Some(format!("has {} GPUs{}", seen.gpus.len(), largest.map_or_else(String::new, |gb| format!(" of {gb} GB")))));
+    }
+    Ok(None)
+}
+
+/// What the jobs of a place used in the last 7 days. One that did not end counts with all the time that it may take, also
+/// before it runs.
+fn gpu_hours(there: &There, place: &Place) -> f64 {
+    let jobs = store::every(there.computer()).into_iter().filter(|job| job.place == place.name().as_str());
+    let hours = jobs.filter(|job| job.ended.is_empty() || hours_since(&job.ended) < WEEK_HOURS).map(|job| {
+        let ran = job.ran_hours();
+        job.gpus as f64 * if job.ended.is_empty() { ran.max(there.allowed_seconds(&job) as f64 / 3600.0) } else { ran }
+    });
+    hours.sum()
+}
+
+/// The GPUs for the job, or why there is no room for it now.
+pub fn room(there: &There, job: &Job, seen: &Seen) -> std::result::Result<Vec<Gpu>, String> {
+    let (place, limits) = (there.place(), there.place().limits());
+    let busy = store::active_at(there.computer(), place.name().as_str());
+    if limits.jobs > 0.0 && busy.len() as f64 >= limits.jobs {
+        return Err(format!("runs {} jobs, its limit", busy.len()));
+    }
+    if limits.gpu_hours_week > 0.0 {
+        let used = gpu_hours(there, place);
+        if used + there.allowed_seconds(job) as f64 / 3600.0 * job.gpus as f64 > limits.gpu_hours_week {
+            return Err(format!("has used {used:.0} of its {} GPU hours in 7 days", limits.gpu_hours_week));
+        }
+    }
+    if limits.disk_gb > 0.0 && place.kind() != Kind::Slurm && (seen.free_kb as f64) / 1e6 < limits.disk_gb {
+        return Err("has too little room on its disk".into());
+    }
+    if place.kind() == Kind::Slurm || job.gpus == 0 {
+        return Ok(Vec::new());
+    }
+    let taken = |gpu: &Gpu| busy.iter().any(|other| other.gpu.iter().any(|its| its.uuid == gpu.uuid));
+    let room = |gpu: &Gpu| if job.gpu_gb > 0.0 { gpu.gb - gpu.used_gb >= job.gpu_gb } else { gpu.used_gb <= FREE_SHARE * gpu.gb };
+    let mut free: Vec<Gpu> = seen.gpus.iter().filter(|gpu| !taken(gpu) && room(gpu)).cloned().collect();
+    if free.len() < job.gpus {
+        return Err(format!("has {} free GPUs of {}", free.len(), seen.gpus.len()));
+    }
+    free.truncate(job.gpus);
+    Ok(free)
+}

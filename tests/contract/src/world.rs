@@ -396,14 +396,23 @@ impl World {
         self.start_at_terminal(args, typed).end()
     }
 
+    /// The same with the program of today, in Python, whatever program is under test.
+    pub fn python_at_terminal(&self, args: &[&str], typed: &str) -> Ran {
+        self.at_terminal_of(&program::python(), args, typed).end()
+    }
+
     /// The same, and do not wait.
     pub fn start_at_terminal(&self, args: &[&str], typed: &str) -> Running {
+        self.at_terminal_of(&program::under_test(), args, typed)
+    }
+
+    fn at_terminal_of(&self, program: &Path, args: &[&str], typed: &str) -> Running {
         let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a terminal");
         grantpt(&ours).and_then(|()| unlockpt(&ours)).expect("the terminal opens");
         let name = ptsname(&ours, Vec::new()).expect("its name").into_string().expect("a path");
         let theirs = File::options().read(true).write(true).open(name).expect("the other end of the terminal");
         let give = || Stdio::from(theirs.try_clone().expect("the same terminal"));
-        let mut command = self.command(&program::under_test());
+        let mut command = self.command(program);
         let child = command.args(args).stdin(give()).stdout(give()).stderr(give()).spawn().expect("PULSAR_BIN can start");
         drop((command, theirs)); // the terminal ends when the program has closed it
         let mut ours = File::from(ours);
