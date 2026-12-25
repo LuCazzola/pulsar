@@ -292,10 +292,16 @@ fn merged(closed: &[Pull]) -> Vec<Value> {
     merged.iter().take(MERGED_SHOWN).map(shown).collect()
 }
 
+/// The issues and pull requests where a question of the person has no reply yet, the lowest number first.
+pub fn open_questions(computer: &Computer, repo: &str) -> Vec<u64> {
+    let asked = Asked::of(computer, repo);
+    asked.notes.iter().filter(|(_, note)| note["open"] == true).map(|(number, _)| *number).collect()
+}
+
 /// Note that the person asked about an issue or a pull request, and that the question waits for a reply.
 pub fn note_question(computer: &Computer, repo: &str, number: u64) -> Result<()> {
     let mut asked = Asked::of(computer, repo);
-    asked.notes.insert(number.to_string(), json!({"at": seconds(), "open": true}));
+    asked.notes.insert(number, json!({"at": seconds(), "open": true}));
     asked.write()
 }
 
@@ -303,28 +309,31 @@ pub fn note_question(computer: &Computer, repo: &str, number: u64) -> Result<()>
 /// question still waits.
 struct Asked {
     file: PathBuf,
-    notes: Table,
+    /// By number, not by the key in the file: `"007"` and `"7"` are one question. A key that is no number is none.
+    notes: BTreeMap<u64, Value>,
 }
 
 impl Asked {
     fn of(computer: &Computer, repo: &str) -> Asked {
         let file = computer.state.join("page").join(repo).join("questions.json");
-        let mut notes = files::note(&file);
-        notes.retain(|_, note| seconds() - note["at"].as_f64().unwrap_or(0.0) < ASKED_SECONDS);
+        let fresh = |note: &Value| seconds() - note["at"].as_f64().unwrap_or(0.0) < ASKED_SECONDS;
+        let notes = files::note(&file).into_iter().filter(|(_, note)| fresh(note));
+        let notes = notes.filter_map(|(key, note)| Some((key.parse().ok()?, note))).collect();
         Asked { file, notes }
     }
 
     fn numbers(&self) -> Vec<u64> {
-        self.notes.keys().filter_map(|number| number.parse().ok()).collect()
+        self.notes.keys().copied().collect()
     }
 
     fn close(&mut self, number: u64) {
-        if let Some(note) = self.notes.get_mut(&number.to_string()) {
+        if let Some(note) = self.notes.get_mut(&number) {
             note["open"] = false.into();
         }
     }
 
     fn write(&self) -> Result<()> {
-        if self.notes == files::note(&self.file) { Ok(()) } else { files::write_whole(&self.file, &json(&self.notes)) }
+        let notes: Table = self.notes.iter().map(|(number, note)| (number.to_string(), note.clone())).collect();
+        if notes == files::note(&self.file) { Ok(()) } else { files::write_whole(&self.file, &json(&notes)) }
     }
 }

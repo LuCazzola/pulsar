@@ -179,6 +179,9 @@ enum Command {
         /// Test only the GitHub login inside a session
         #[arg(long)]
         login: bool,
+        /// What `pulsar setup` adds: the number of the plan whose yes it carries out
+        #[arg(long, default_value = "", hide = true)]
+        plan: String,
     },
     /// Check the install of a repository, item by item: `pass`, `FAIL` with the repair, or `note`
     Doctor {
@@ -202,10 +205,12 @@ enum Command {
         #[arg(default_value = "")]
         repo: String,
     },
-    /// Link a repository
+    /// Link a repository. With no step: show the plan, ask for one yes, and do it to the end
     Setup {
         #[command(subcommand)]
-        step: Setup,
+        step: Option<Setup>,
+        #[arg(long, global = true, default_value = ".")]
+        path: PathBuf,
     },
     /// The hooks of the plugin
     #[command(hide = true)]
@@ -261,11 +266,12 @@ enum Team {
 enum Setup {
     /// Show the exact changes, and the number of the plan. Nothing starts
     Plan(setup::Plan),
+    /// Do the plan that was shown, after your yes; without a number, go on where it stopped
+    Apply(setup::Apply),
+    /// Measure every gate; changes nothing in the repository or on GitHub
+    Status,
     /// Open a pull request that takes the files of an older pulsar out of the repository
-    Clean {
-        #[arg(long, default_value = ".")]
-        path: PathBuf,
-    },
+    Clean,
 }
 
 #[derive(Subcommand)]
@@ -357,7 +363,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
         Command::Show(asked) => page::show(computer, &asked)?,
-        Command::Setup { step: Setup::Plan(asked) } => setup::plan(computer, &asked.path, asked.answers.as_deref())?,
+        Command::Setup { step: Some(Setup::Plan(asked)), path } => setup::plan(computer, &path, asked.answers.as_deref())?,
         Command::Page(asked) => page::page(computer, &asked)?,
         Command::PageLook => requests::page_look(computer)?,
         Command::Publish { repo } => {
@@ -365,9 +371,12 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
-        Command::Verify { path, login } => {
-            if !verify::verify(computer, &path, login)? {
+        Command::Setup { step: Some(Setup::Clean), path } => update::clean(computer, &path)?,
+        Command::Setup { step: Some(Setup::Status), path } => return setup::status(computer, &path),
+        Command::Setup { step: Some(Setup::Apply(asked)), path } => return setup::apply(computer, &path, Some(&asked)),
+        Command::Setup { step: None, path } => return setup::apply(computer, &path, None),
+        Command::Verify { path, login, plan } => {
+            if !verify::verify(computer, &path, login, &plan)? {
                 return Ok(ExitCode::FAILURE);
             }
         }

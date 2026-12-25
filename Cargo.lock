@@ -724,6 +724,7 @@ dependencies = [
  "repository",
  "ring",
  "run",
+ "rustix",
  "serde",
  "serde_json",
  "session",

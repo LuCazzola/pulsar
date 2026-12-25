@@ -126,6 +126,24 @@ fn no_key_and_no_login_of_the_person_reaches_claude_code() {
 struct Lame(ClaudeCode, &'static [Guarantee]);
 
 impl CodingAgent for Lame {
+    fn program(&self) -> &'static str {
+        "lame"
+    }
+    fn sandbox_tools(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+    fn sandbox_problem(&self, _: &Environment) -> Option<String> {
+        None
+    }
+    fn install_command(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn login_command(&self, _: &Computer, _: &Path) -> Vec<String> {
+        Vec::new()
+    }
+    fn skill_commands(&self) -> &'static [&'static [&'static str]] {
+        &[]
+    }
     fn id(&self) -> &'static str {
         "lame"
     }

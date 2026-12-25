@@ -233,9 +233,6 @@ fn the_copy_goes_away_also_after_a_fault() {
 const RUST_LACKS: &[(&str, u32)] = &[
     ("login-guard --harness", 150), // a hook's option: brought, or named as dropped
     ("session-guard --harness", 150),
-    ("setup --plan", 48),
-    ("setup apply", 48),
-    ("setup status", 48),
     ("talk-guard --harness", 150),
 ];
 

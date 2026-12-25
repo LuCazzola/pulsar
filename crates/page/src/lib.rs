@@ -45,7 +45,7 @@ pub mod token;
 mod words;
 
 pub use jobs_view::facts_of as job_facts;
-pub use known::note_question;
+pub use known::{note_question, open_questions};
 pub use publish::{PageLock, PageLoop, Work};
 pub use state::available;
 
