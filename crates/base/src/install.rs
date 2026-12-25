@@ -197,7 +197,8 @@ fn install_bytes(computer: &Computer, program: &[u8], expected: Option<&Version>
     let _ = fs::remove_dir_all(&part); // it is there only after a fault, or beside a place that was good already
     let place = made?;
     let name = PathBuf::from(place.file_name().unwrap_or_default());
-    let before = installed_folder(computer).filter(|before| *before != name).or_else(|| before_folder(computer));
+    // The same version again, such as the repair of a changed file, is no step to go back from: the note keeps its name.
+    let before = installed_folder(computer).filter(|before| version_of(before) != version_of(&name)).or_else(|| before_folder(computer));
     if let Some(before) = &before {
         files::write_whole(&note_before(computer), &format!("{}\n", before.display()))?;
     }
@@ -216,6 +217,17 @@ fn point_to(computer: &Computer, name: &Path) -> Result<()> {
     symlink(to, &new).and_then(|()| fs::rename(&new, &link)).map_err(|error| Fault::at(&link, error))?;
     let _ = File::open(versions.join(name)).and_then(|folder| folder.set_modified(SystemTime::now())); // the order of use
     Ok(())
+}
+
+/// The version in the name of a folder, `<version>-<hash>` or `<version>-<hash>.<count>`.
+fn version_of(folder: &Path) -> String {
+    folder.to_string_lossy().rsplit_once('-').map_or_else(String::new, |(version, _)| version.to_string())
+}
+
+/// Whether the program still has the hash that the name of its folder has from its install.
+fn as_installed(folder: &Path, program: &[u8]) -> bool {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    name.rsplit_once('-').and_then(|(_, end)| end.split('.').next()) == Some(&mark(program))
 }
 
 /// The folder of the installed program, by its name in the versions. None without one.
@@ -246,8 +258,15 @@ pub fn back(computer: &Computer) -> Result<()> {
     let (Some(now), Some(before)) = (now, before) else {
         return fail("there is no version before this one on this computer, so nothing changes");
     };
+    let folder = versions.join(&before);
+    let program = folder.join("bin/pulsar");
+    // The name of a folder in Python has the hash of all its files, `pulsar_core/` too, and not that of this one file. So
+    // only its start is asked for.
+    let python = folder.join("pulsar_core").is_dir();
+    if !python && !as_installed(&folder, &fs::read(&program).map_err(|error| Fault::at(&program, error))?) {
+        return Err(Fault::at(&program, "was changed after its install, so nothing changes"));
+    }
     // `--help`, not `--version`: the program in Python knows no other.
-    let program = versions.join(&before).join("bin/pulsar");
     let mut ask = Command::new(&program);
     ask.arg("--help").env_remove("PULSAR_SESSION").env_remove("PULSAR_STARTED_AGAIN"); // with these Python starts as another one
     let said = end_of(ask, Some(START_SECONDS));
@@ -256,13 +275,12 @@ pub fn back(computer: &Computer) -> Result<()> {
     }
     files::write_whole(&note_before(computer), &format!("{}\n", now.display()))?;
     point_to(computer, &before)?;
-    let version = |folder: &Path| folder.to_string_lossy().rsplit_once('-').map_or_else(String::new, |(version, _)| version.to_string());
     computer.tell(format!(
         "{} is version {} again, in place of {}. To take {} again: {} update --back",
         computer.installed().display(),
-        version(&before),
-        version(&now),
-        version(&now),
+        version_of(&before),
+        version_of(&now),
+        version_of(&now),
         versions.join(&now).join("bin/pulsar").display()
     ));
     Ok(())
@@ -274,10 +292,8 @@ pub fn whole(computer: &Computer) -> Result<PathBuf> {
     let file = link
         .canonicalize()
         .map_err(|_| Fault::at(&link, "is not there. Run `pulsar update`, or `pulsar install` with a downloaded program"))?;
-    let hash = mark(&fs::read(&file).map_err(|error| Fault::at(&file, error))?);
-    let name = file.ancestors().nth(2).and_then(Path::file_name).unwrap_or_default().to_string_lossy();
-    // `<version>-<hash>`, or `<version>-<hash>.<count>`.
-    if name.rsplit_once('-').and_then(|(_, end)| end.split('.').next()) == Some(&hash) {
+    let program = fs::read(&file).map_err(|error| Fault::at(&file, error))?;
+    if file.ancestors().nth(2).is_some_and(|folder| as_installed(folder, &program)) {
         return Ok(link);
     }
     Err(Fault::at(

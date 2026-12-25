@@ -263,6 +263,8 @@ fn the_way_back_starts_the_version_before_first() {
 
     let old = here.path("home/.local/share/pulsar/bin/versions/0.3.22-0123456789ab/bin/pulsar");
     program(&old, OLD);
+    // What marks a version in Python: its name has a hash of all its files.
+    fs::create_dir_all(old.ancestors().nth(2).expect("its folder").join("pulsar_core")).expect("its modules");
     symlink(&old, here.link()).expect("the link of an install in Python");
     assert!(here.start(Path::new(MINE), &["install"]).status.success());
     let new = here.installed();
@@ -281,6 +283,35 @@ fn the_way_back_starts_the_version_before_first() {
     let again = here.start(&new, &["update", "--back"]);
     assert!(again.status.success() && text(&again).contains(&format!("version {} again", env!("CARGO_PKG_VERSION"))), "{}", text(&again));
     assert_eq!(here.installed(), new);
+}
+
+#[test]
+fn a_repair_keeps_the_way_back_and_a_changed_program_is_no_way_back() {
+    let here = Here::new();
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    let first = here.installed();
+    let new = says("9.0.0");
+    here.plugin("9.0.0", &release("9.0.0", &new));
+    here.site.put(&download("9.0.0"), &new, false);
+    assert!(here.update(&[]).status.success());
+
+    // The installed program is changed, and an update repairs it.
+    program(&here.installed(), b"#!/bin/sh\necho 'pulsar 9.0.0' # changed\n");
+    let repair = here.start(Path::new(MINE), &["update"]);
+    assert!(repair.status.success(), "{}", text(&repair));
+    assert_eq!(fs::read(here.installed()).expect("it"), new);
+    let back = here.start(Path::new(MINE), &["update", "--back"]);
+    assert!(back.status.success(), "{}", text(&back));
+    assert_eq!(here.installed(), first);
+
+    // The version before is changed: it starts, and it still does not take the place.
+    let other = here.start(&first, &["update", "--back"]);
+    assert!(other.status.success(), "{}", text(&other));
+    let now = here.installed();
+    program(&first, b"#!/bin/sh\nexit 0\n");
+    let refused = here.start(Path::new(MINE), &["update", "--back"]);
+    assert!(!refused.status.success() && text(&refused).contains("was changed after its install"), "{}", text(&refused));
+    assert_eq!(here.installed(), now);
 }
 
 #[test]
@@ -347,7 +378,7 @@ fn stand_in() -> String {
 /// The step from 0.3.22, with the real program in Python on a linked repository with a team, settings, timers and a run.
 #[test]
 fn a_computer_of_0_3_22_keeps_its_state_and_can_go_back() {
-    let world = World::new(&stand_in(), CONFIG).with_reporter();
+    let world = World::new(&stand_in(), CONFIG).with_reporter().before_setup();
     let site = Site::start();
     let run = |program: &Path, args: &[&str]| world.command(program).args(args).stdin(Stdio::null()).output().expect("it starts");
     let done = |program: &Path, args: &[&str]| {
@@ -355,7 +386,12 @@ fn a_computer_of_0_3_22_keeps_its_state_and_can_go_back() {
         assert!(done.status.success(), "{args:?}: {}", text(&done));
         text(&done)
     };
+    // Its setup, to the last gate: one yes, the person's merge, and the rest.
     done(Path::new(PYTHON), &["install"]);
+    let planned = world.python_at_terminal(&["setup"], "y\n");
+    assert_eq!(planned.code, Some(3), "{}", planned.out);
+    world.merge_setup();
+    done(Path::new(PYTHON), &["setup", "apply"]);
     let link = world.path("state/bin/pulsar");
     done(&link, &["sync"]);
     done(&link, &["set", "reporter.model", "haiku"]);
@@ -365,7 +401,12 @@ fn a_computer_of_0_3_22_keeps_its_state_and_can_go_back() {
     );
     let python = link.canonicalize().expect("the program in Python");
     let faults_before = faults(&text(&run(&link, &["doctor", "."])));
-    let setup_before = faults(&text(&run(&link, &["setup", "status"])));
+    // Each gate is measured, and none asks for anything.
+    let asks_nothing = || {
+        let said = done(&link, &["setup", "status"]);
+        assert!(said.contains("pass  health") && said.contains("All gates pass"), "{said}");
+    };
+    asks_nothing();
     let before = kept(&world);
     assert!(before.keys().any(|path| path.extension().is_some_and(|end| end == "timer")), "no timer is in the case");
 
@@ -390,12 +431,18 @@ fn a_computer_of_0_3_22_keeps_its_state_and_can_go_back() {
     assert_eq!(changed, Vec::<&PathBuf>::new());
     let faults_after = faults(&text(&run(&link, &["doctor", "."])));
     assert!(faults_after.is_subset(&faults_before), "new faults: {:?}", faults_after.difference(&faults_before));
-    let setup_after = faults(&text(&run(&link, &["setup", "status"])));
-    assert!(setup_after.is_subset(&setup_before), "the setup asks anew: {:?}", setup_after.difference(&setup_before));
+    asks_nothing();
 
     let back = done(&link, &["update", "--back"]);
     assert!(back.contains("is version 0.3.22 again"), "{back}");
     assert_eq!(link.canonicalize().expect("a program"), python);
     done(&link, &["sync"]);
     assert!(done(&link, &["list"]).contains("demo-morning"));
+
+    // The time of the timer comes: the command of its service, through the installed link.
+    let runs = || fs::read_dir(world.path("state/runs/demo-morning")).expect("the runs").count();
+    let earlier = runs();
+    let words = world.timer_command("demo-morning");
+    let fired = done(&link, &words.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(runs(), earlier + 1, "no run began: {fired}");
 }

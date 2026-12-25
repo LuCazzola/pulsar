@@ -333,6 +333,12 @@ impl World {
     /// Do what systemd does when the time of a timer comes: start the command of its service. The timer must be
     /// there and switched on. The program under test takes the place of the installed one, which this case has not.
     pub fn timer_fires(&self, id: &str) -> Ran {
+        let words = self.timer_command(id);
+        self.pulsar(&words.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    /// What the service of a timer gives to the installed program. The timer must be there and switched on.
+    pub fn timer_command(&self, id: &str) -> Vec<String> {
         let told = self.systemctl();
         let last = told.iter().rfind(|call| call.contains(&format!("pulsar-{id}.timer")));
         assert!(last.is_some_and(|call| call.contains("enable")), "systemd has no timer for {id}: {told:?}");
@@ -341,7 +347,7 @@ impl World {
         let start = service.lines().find_map(|line| line.strip_prefix("ExecStart=")).expect("a command in the service");
         let mut words = start.split_whitespace();
         assert_eq!(words.next().map(PathBuf::from), Some(self.path("state/bin/pulsar")), "a timer starts the installed program");
-        self.pulsar(&words.collect::<Vec<_>>())
+        words.map(String::from).collect()
     }
 
     /// Set a variable for the program.
