@@ -562,7 +562,8 @@ mod tests {
         let theirs = PathBuf::from(format!("/tmp/claude-{}", rustix::process::getuid()));
         assert!(agent.shared_temp().contains(&theirs));
         let settings = agent.settings(&Policy::default(), "/own");
-        let hidden = settings["sandbox"]["filesystem"]["denyRead"].as_array().expect("what is hidden");
+        // With nothing to hide, the settings have no list.
+        let hidden = settings["sandbox"]["filesystem"]["denyRead"].as_array().cloned().unwrap_or_default();
         assert_eq!(hidden.contains(&json!(theirs)), theirs.is_dir(), "{hidden:?}");
     }
 
