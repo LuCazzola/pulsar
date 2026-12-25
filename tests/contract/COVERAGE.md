@@ -158,8 +158,6 @@ Of the requests, Rust does not do `job-ask` and the four requests of a talk yet 
 
 Known difference: words from the page open and end no HTML comment in a Rust comment. So they hold no block that a program reads. Python keeps them as they are.
 
-The kinds `answer`, `ask-about`, `job-stop`, `job-ask` and the four of a talk have their form in Rust. They are refused with that reason until #49.
-
 Known differences of the requests:
 
 - A damaged `seen.json` stops the requests in Rust, and the fault names the file. Python takes a damaged one for an empty one, so a request could run twice.
