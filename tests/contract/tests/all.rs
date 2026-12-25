@@ -54,5 +54,7 @@ mod run;
 mod team_save;
 #[path = "../attacks/trust.rs"]
 mod trust;
+#[path = "../found/unasked.rs"]
+mod unasked;
 #[path = "../found/verify.rs"]
 mod verify;

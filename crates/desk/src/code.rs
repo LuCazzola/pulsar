@@ -279,6 +279,21 @@ mod tests {
     }
 
     #[test]
+    fn the_line_for_the_person_is_short_and_holds_no_code() {
+        let of = |line: &str| shows_its_effect(&format!("Fixes #5: x\n\n{line}\n\nNo effect claimed: docs."));
+        let long = format!("For the person:{}.", " word".repeat(21));
+        for (line, why) in [
+            (long.as_str(), "21 words"),
+            ("For the person: See src/app/list.py for it.", "no code"),
+            ("For the person: Closes #5.", "no code"),
+        ] {
+            let said = of(line);
+            assert!(said.as_ref().is_err_and(|fault| fault.to_string().contains(why)), "{line}: {said:?}");
+        }
+        assert_eq!(of("for the person: Search and/or filter in 1.5 s, not 4."), Ok(()));
+    }
+
+    #[test]
     fn a_pull_request_says_what_it_changes() {
         let good = "Fixes #5: x\n\n- **For the person:** The list opens faster.\r\n\n## Before and after";
         assert_eq!(shows_its_effect(good), Ok(()));

@@ -10,7 +10,7 @@ use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::set::{self, Change, CodingAgents};
 use base::systemd::Systemd;
-use base::{Computer, Result, consent, local, sync};
+use base::{Computer, Result, consent, github, local, sync};
 use serde_json::{Value, json};
 
 const CONFIG: &str = ".skills/pulsar/config.toml";
@@ -238,4 +238,23 @@ fn a_timer_keeps_only_folders_named_from_the_top_that_not_everybody_writes() {
     let computer = computer(&at);
     let wanted = format!("{}:{}", computer.state.join("bin").display(), at.join("good").display());
     assert_eq!(routines::unit_path(&computer), wanted);
+}
+
+/// GitHub's answer about a list that lies under a key, such as `check_runs`. Without the key nothing is known.
+#[test]
+fn an_answer_without_its_list_is_no_empty_list() {
+    let name = "an_answer_without_its_list_is_no_empty_list";
+    let Some(at) = child() else {
+        let folder = tempfile::tempdir().expect("a folder");
+        program(&folder.path().join("bin/gh"), r#"cat "$CHILD/answer""#);
+        let path = format!("{}:{}", folder.path().join("bin").display(), std::env::var("PATH").expect("a PATH"));
+        return again(name, folder.path(), &[("PATH", path)]);
+    };
+    for answer in [json!({}), json!([]), Value::Null, json!({"message": "odd"}), json!({"check_runs": null})] {
+        write(&at.join("answer"), &answer.to_string());
+        let said = github::all_under(&at, "x", "check_runs");
+        assert!(said.is_err(), "{answer}: {said:?}");
+    }
+    write(&at.join("answer"), r#"{"check_runs": []}"#);
+    assert_eq!(github::all_under(&at, "x", "check_runs").expect("a list"), Vec::<Value>::new());
 }

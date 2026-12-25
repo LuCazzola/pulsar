@@ -377,3 +377,16 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
     );
     assert!(!Path::new("/tmp/session-box-test").exists(), "it wrote in the /tmp of the person");
 }
+
+/// The box of the setup has a terminal session of its own, so the command cannot type into the person's terminal. The stand-in
+/// for the box writes down how it was started.
+#[test]
+fn the_box_of_the_setup_has_a_terminal_session_of_its_own() {
+    let place = Place::new();
+    let started = place.path("record/bwrap");
+    place.program("bwrap", &format!("echo \"$*\" >> {}", started.display()));
+    setup(&place, &json!({"environment": {"setup": "echo built"}}), &[]).expect("the stand-in ends well");
+    let started = fs::read_to_string(started).expect("the box was started");
+    let of_the_command: Vec<&str> = started.lines().filter(|line| line.contains("echo built")).collect();
+    assert!(!of_the_command.is_empty() && of_the_command.iter().all(|line| line.contains("--new-session")), "{started}");
+}
