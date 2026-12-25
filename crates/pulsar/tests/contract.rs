@@ -43,6 +43,7 @@ const CASES: &[&str] = &[
     "setup::available_names_the_agents_and_the_timers",
     "setup::install_moves_to_a_new_version_in_one_step",
     "setup::update_brings_the_plugin_and_then_the_program",
+    "setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted",
     "stops::a_merge_before_the_yes_is_not_accepted_with_it",
     "stops::a_session_changes_no_setting_of_this_computer",
     "stops::accept_takes_a_yes_at_a_terminal_only",

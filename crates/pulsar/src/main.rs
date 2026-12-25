@@ -3,6 +3,7 @@ mod accept;
 mod agents;
 mod guards;
 mod hook;
+mod login_test;
 mod on_github;
 mod show;
 mod team;

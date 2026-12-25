@@ -85,6 +85,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
 - **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
 - **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.
+- **A session's login ends with a value too.** `github::login::Login` writes the token beside the working copy, for the session's `gh` alone. When it goes, the file goes, and then the token. `act_as_the_app` stops when the person's git settings send a push elsewhere.
 - **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.

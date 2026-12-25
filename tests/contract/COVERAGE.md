@@ -121,7 +121,9 @@ Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out i
 
 `verify` of the Rust program differs in more, and `crates/pulsar/tests/reach.rs` compares its lists with Python's:
 
-- It does not test the login inside a session yet, so `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted` does not pass on it. It has no `--login` and no `--plan`.
+- Its login test leaves out the push of a work branch, and says so. No Rust runner takes a push from a session yet.
+- Its login test has a copy of its own, because the checks can write in theirs. A limit of the sandbox does not count as held when the program that tries it is missing.
+- It has no `--login` and no `--plan`.
 - It needs a remote on GitHub.
 - Its copy has the staged files too, which Python misses.
 - It reads the result of a check from a file of that check, and never from the words of a session.

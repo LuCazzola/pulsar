@@ -21,6 +21,10 @@ fn a_refused_folder_and_the_error_of_a_failed_check_are_shown() {
     assert_eq!(ran.code, Some(1), "{ran:?}");
     assert_eq!((ran.lines_with(&["FAIL", "sh check.sh", "exit 3"]).len(), ran.lines_with(&["pass  true"]).len()), (1, 1), "{ran:?}");
     assert_ne!(ran.out.contains("uvx: not found"), python, "{ran:?}");
+    // The login test runs after a failed check too, and its token is worth nothing afterwards.
+    assert_eq!(ran.lines_with(&["pass  in a session, "]).len(), 9 + usize::from(python), "{ran:?}");
+    assert_ne!(ran.out.contains("not tested: the runner pushes a work branch"), python, "{ran:?}");
+    assert!(world.github.open_tokens().is_empty(), "{ran:?}");
 
     // Settings that this computer accepted, with two folders that no session gets.
     world.merge(ACME, &[(".skills/pulsar/config.toml", &config("allow_read = [\"~/.local/bin\"]\nallow_write = [\"~/.ssh\"]"))]);

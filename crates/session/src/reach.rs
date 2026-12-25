@@ -15,7 +15,7 @@ use crate::WorkingCopy;
 use crate::agent::{self, CodingAgent, Guard, Kind, Policy};
 
 /// Beside the working copy: what the guards know of the session, and what its file tools may read.
-const NOTE: &str = "session.json";
+pub const NOTE: &str = "session.json";
 const READS: &str = "reads.json";
 /// Also there: the login of the session on GitHub, the answers of the runner, the texts, and the package caches.
 pub const LOGIN: &str = "gh";

@@ -1,7 +1,10 @@
 //! `pulsar verify`: the checks of a checkout as an agent would run them, in a copy, with the setup and the sandbox of a run.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ::github::api::Api;
+use ::github::app::{App, Role};
+use ::github::login::{self, Login};
 use base::consent::Shown;
 use base::programs::{git, must};
 use base::repository::Clone;
@@ -13,14 +16,17 @@ use session::agent::{self, CodingAgent, Conversation, End, Fit};
 use session::checks::{self, Checks, Outcome};
 use session::reach::{self, Reach};
 use session::setup::Setup;
-use session::{Environment, Session, WorkingCopy};
+use session::{Environment, Policy, Session, WorkingCopy};
 
+use crate::login_test::{Line, LoginTest, NOT_TESTED};
 use crate::terminal::says_yes;
 
 /// The shortest time that one check gets, in minutes: nobody knows yet how long it takes.
 const LEAST: u64 = 60;
+/// How long the test of the login may take, in minutes.
+const LOGIN: u64 = 10;
 
-/// Whether every check passed.
+/// Whether every check passed, and the login of a session works.
 pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
     let top = must(git(path, &["rev-parse", "--show-toplevel"]), "git rev-parse --show-toplevel")?;
     let checkout = Path::new(&top);
@@ -42,8 +48,32 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
     }
     let checks = Checks::new(commands, &folder.path().join(reach::CACHE))?;
     let log = around.join(format!("{repo}.setup.log")); // it stays, so that a person can read it
-    let trial = Trial { computer, repo: &repo, url: &url, settings: &settings, folder: folder.path(), work: &work, log: &log };
-    trial.run(&checks)
+    let routine = json!({"id": "verify", "agent": "verify", "can": "code", "repo": repo, "url": url});
+    let trial = Trial {
+        computer,
+        repo: &repo,
+        url: &url,
+        settings: &settings,
+        protected: reach::protected(&settings, &PROTECTED)?,
+        program: computer.program()?,
+        routine: Routine(routine.as_object().cloned().unwrap_or_default()),
+        agent: coding_agent(computer, &repo)?,
+        me: github::ask(checkout, "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0),
+    };
+    let passed = trial.checks(&checks, &work, folder.path(), &log)?;
+    computer.tell("testing the GitHub login inside a short session, with the settings of a run");
+    let lines = match trial.login(checkout, &folder.path().join("login")) {
+        Ok(lines) => lines,
+        Err(fault) => vec![("the login works", Err(fault.to_string()))],
+    };
+    for (item, end) in &lines {
+        match end {
+            Ok(()) => computer.tell(format!("pass  in a session, {item}")),
+            Err(why) => computer.tell(format!("FAIL  in a session, {item}: {why}")),
+        }
+    }
+    computer.tell(NOT_TESTED);
+    Ok(passed && lines.iter().all(|(_, end)| end.is_ok()))
 }
 
 /// The text of `config.toml` in the copy, once this computer accepted what it says. The setup command and the checks of the
@@ -69,69 +99,102 @@ fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy) -> Result<Strin
     shown.text(&copy).map_err(nothing)
 }
 
-/// One copy of a checkout whose settings are accepted.
+/// A checkout whose settings are accepted.
 struct Trial<'a> {
     computer: &'a Computer,
     repo: &'a str,
     url: &'a str,
     settings: &'a Table,
-    folder: &'a Path,
-    work: &'a WorkingCopy,
-    log: &'a Path,
+    protected: Vec<String>,
+    program: PathBuf,
+    routine: Routine,
+    agent: Box<dyn CodingAgent>,
+    /// The account of the person's own `gh`, 0 when GitHub did not say.
+    me: u64,
 }
 
 impl Trial<'_> {
-    fn run(&self, checks: &Checks) -> Result<bool> {
-        let computer = self.computer;
-        let routine = json!({"id": "verify", "agent": "verify", "can": "code", "repo": self.repo, "url": self.url});
-        let routine = Routine(routine.as_object().cloned().unwrap_or_default());
-        let agent = coding_agent(computer, self.repo)?;
-        let protected = reach::protected(self.settings, &PROTECTED)?;
+    /// What a session in this copy may reach.
+    fn grant(&self, work: &WorkingCopy) -> Result<Policy> {
         let reach = Reach {
-            agent: agent.as_ref(),
+            agent: self.agent.as_ref(),
             settings: self.settings,
-            protected: &protected,
-            program: &computer.program()?,
-            routine: &routine,
+            protected: &self.protected,
+            program: &self.program,
+            routine: &self.routine,
             tag: "verify",
-            me: github::ask(self.work.folder(), "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0),
+            me: self.me,
             questions: &[],
         };
-        reach.grant(computer, self.work)?; // what no session may get is said before a long setup, and not after it
-        let mut env = Environment::here().for_session(&routine);
-        let setup = Setup { repo: self.repo, settings: self.settings, protected: &protected, log: self.log };
-        if let Err(fault) = setup.run(computer, self.work, &env) {
+        reach.grant(self.computer, work)
+    }
+
+    /// A short, new session in this copy, with the policy and the environment of a run. `folder` holds all that is beside the copy.
+    fn session<'w>(&self, prompt: String, work: &'w WorkingCopy, env: Environment, folder: &Path) -> Result<Session<'w>> {
+        Ok(Session {
+            prompt,
+            work,
+            env,
+            account: self.agent.account(self.computer, self.repo)?,
+            login: folder.join(reach::LOGIN),
+            conversation: Conversation::New(crate::guards::name().map_err(|refused| Fault::new(refused.to_string()))?),
+            name: format!("pulsar/{}-verify", self.repo),
+            model: self.agent.small_model().into(),
+            effort: String::new(),
+            policy: self.grant(work)?,
+            limit: Duration::from_secs(LOGIN * 60),
+            command_minutes: LOGIN,
+            record: folder.into(),
+        })
+    }
+
+    /// Whether the setup and every check passed. This session has no login, and the person's is not used in its place.
+    fn checks(&self, checks: &Checks, work: &WorkingCopy, folder: &Path, log: &Path) -> Result<bool> {
+        let computer = self.computer;
+        self.grant(work)?; // what no session may get is said before a long setup, and not after it
+        let mut env = Environment::here().for_session(&self.routine);
+        let setup = Setup { repo: self.repo, settings: self.settings, protected: &self.protected, log };
+        if let Err(fault) = setup.run(computer, work, &env) {
             computer.tell(format!("FAIL  setup: {}\n{fault}", tables::text(tables::table(self.settings, "environment"), "setup")));
-            let said = files::text(self.log).ok().flatten().unwrap_or_default();
+            let said = files::text(log).ok().flatten().unwrap_or_default();
             show(computer, &checks::last_lines(&said));
             return Ok(false);
         }
-        base::places::caches_in(&self.folder.join(reach::CACHE)).into_iter().for_each(|(name, value)| env.set(name, value));
+        base::places::caches_in(&folder.join(reach::CACHE)).into_iter().for_each(|(name, value)| env.set(name, value));
         let minutes = checks::command_minutes(self.settings, LEAST);
         let count = checks.outcomes().len() as u64;
         let limit = Duration::from_secs((count * minutes + 10) * 60);
         computer.tell(format!("running {count} check(s) in the sandbox of a run; a slow check takes its time"));
-        let session = Session {
-            prompt: checks.prompt(),
-            work: self.work,
-            env,
-            account: agent.account(computer, self.repo)?,
-            login: self.folder.join(reach::LOGIN), // there is none, and the person's is not used in its place
-            conversation: Conversation::New(crate::guards::name().map_err(|refused| Fault::new(refused.to_string()))?),
-            name: format!("pulsar/{}-verify", self.repo),
-            model: agent.small_model().into(),
-            effort: String::new(),
-            policy: reach.grant(computer, self.work)?, // the setup made files, and some of them can be protected
-            limit,
-            command_minutes: minutes,
-            record: self.folder.into(),
-        };
-        let said = match Fit::of(agent.as_ref())?.run(computer, &session)? {
+        // The setup made files, and some of them can be protected: the policy is made now.
+        let session = Session { limit, command_minutes: minutes, ..self.session(checks.prompt(), work, env, folder)? };
+        let said = match Fit::of(self.agent.as_ref())?.run(computer, &session)? {
             End::NotStarted { why, .. } => return fail(format!("the session did not start: {}", last_line(&why))),
             End::TimedOut => return fail(format!("the checks did not end in {} minutes", limit.as_secs() / 60)),
             End::Ended(answer) => answer.text,
         };
         Ok(self.tell(&checks.outcomes(), minutes, &said))
+    }
+
+    /// What a session does with a login of the agents' app. It has a copy of its own: the checks could write in the other one.
+    fn login(&self, checkout: &Path, folder: &Path) -> Result<Vec<Line>> {
+        std::fs::create_dir(folder).map_err(|error| Fault::at(folder, error))?;
+        let work = WorkingCopy::of_checkout(checkout, &folder.join("work"))?;
+        let test = LoginTest::new(self.computer, self.repo, &routines::full_name(self.url), &self.program, &folder.join(reach::CACHE))?;
+        login::act_as_the_app(work.folder(), self.url)?;
+        let user = format!("{}[bot]", tables::text(tables::table(self.settings, "identity"), "github_app"));
+        let token = App::of(self.computer, self.repo)?.token(Api::here(), self.url, Role::Code)?;
+        let _login = Login::write(token, &user, &folder.join(reach::LOGIN))?; // the token ends with this function
+        let mut env = Environment::here().for_session(&self.routine).without(login::is_the_persons);
+        env.set("PULSAR_SESSION", folder.join(reach::NOTE));
+        let session = self.session(test.prompt(&work)?, &work, env, folder)?;
+        let end = Fit::of(self.agent.as_ref())?.run(self.computer, &session);
+        let lines = test.lines(); // first of all: it takes a file out of the home folder
+        let said = match end? {
+            End::NotStarted { why, .. } => return fail(format!("the session did not start: {}", last_line(&why))),
+            End::TimedOut => return fail(format!("the test did not end in {LOGIN} minutes")),
+            End::Ended(answer) => answer.text,
+        };
+        lines.ok_or_else(|| Fault::new(format!("the session did not run the test: {}", plain_line(&last_line(&said)))))
     }
 
     /// One line for each result, and the end of what a failed check said.
