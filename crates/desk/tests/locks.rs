@@ -410,6 +410,76 @@ fn no_clock_that_jumps_ends_a_lock_early() {
 }
 
 #[test]
+fn a_stop_between_two_writes_and_a_clock_that_jumps_end_no_lock_early() {
+    let world = World::new();
+    let (a, b) = (world.computer("a"), world.computer("b"));
+    assert_eq!(a.takes(FIVE), "");
+    assert!(b.takes(FIVE).contains("is taken"));
+    // The stop comes before the write of either file.
+    for file in ["locks/demo.clock.json", "locks/demo.seen.json"] {
+        let file = b.computer.state.join(file);
+        let old = fs::read_to_string(&file).expect("a file of the clock");
+        b.jumps(-40.0);
+        assert!(b.takes(FIVE).contains("is taken"));
+        fs::write(&file, old).expect("the file as it was");
+        b.jumps(40.0);
+        assert!(b.takes(FIVE).contains("is taken"), "a stop before {}", file.display());
+    }
+    b.passes(31.0);
+    assert_eq!(b.takes(FIVE), "", "and it ends");
+}
+
+#[test]
+fn python_that_looks_between_two_jumps_on_one_computer_ends_no_lock_early() {
+    let world = World::new();
+    let (a, b) = (world.computer("a"), world.computer("b"));
+    assert!(b.held().is_empty());
+    assert_eq!(a.takes(FIVE), "");
+    let mut there = Python::start(&world, "b"); // on the same computer, and its clock is 40 minutes back
+    assert!(there.takes(FIVE, -40.0).contains("is taken"));
+    assert!(b.takes(FIVE).contains("is taken"));
+    // Python goes on with the time that Rust saw.
+    b.passes(20.0);
+    assert!(b.takes(FIVE).contains("is taken"));
+    assert!(there.takes(FIVE, 40.0 + 29.0).contains("is taken"));
+    assert_eq!(there.takes(FIVE, 2.0), "");
+}
+
+#[test]
+fn a_lock_that_cannot_be_deleted_keeps_no_other() {
+    let world = World::new();
+    world.git_is(&format!(
+        "case \" $* \" in *' push '*/issue-1' ') [ -f {} ] && {{ echo 'fatal: the remote end hung up unexpectedly' >&2; exit 128; }};; esac",
+        world.path("cut-first").display()
+    ));
+    let (a, b) = (world.computer("a"), world.computer("b"));
+    let take_three = || {
+        let (mut locks, hands) = (a.locks(), a.hands().expect("a token"));
+        for number in 1..=3 {
+            assert_eq!(told(locks.take(Name::Issue(number), &hands)), "");
+        }
+        locks
+    };
+    let mut mine = take_three();
+    world.cut("cut-first");
+    let fault = mine.free(|| a.hands()).expect_err("one stays").to_string();
+    assert!(fault.contains("hung up"), "{fault}");
+    assert_eq!(world.locks(), ["issue-1"]);
+    world.mend("cut-first");
+
+    // GitHub never lets go of the first one.
+    take_three();
+    assert_eq!(b.held().len(), 3);
+    b.passes(3.0 * 1440.0 + 1.0);
+    let hook = world.bare().join("hooks/update");
+    fs::create_dir_all(hook.parent().expect("a folder")).expect("a folder");
+    program(&hook, "[ \"$1\" != refs/pulsar/locks/issue-1 ] || { echo 'hidden ref' >&2; exit 1; }");
+    let fault = b.locks().sweep(&b.hands().expect("a token")).expect_err("one stays").to_string();
+    assert!(fault.contains("GitHub refused"), "{fault}");
+    assert_eq!(world.locks(), ["issue-1"]);
+}
+
+#[test]
 fn a_hostile_lock_is_shown_in_plain_words() {
     let world = World::new();
     let here = world.computer("a");

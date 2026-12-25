@@ -82,7 +82,10 @@ pub fn look(computer: &Computer, repo: &str, url: &str) -> Result<Look> {
         let bots = tables::table(&config, "trust").get("bots").and_then(Value::as_array);
         let changers = Changers::new(&app, bots.into_iter().flatten().filter_map(Value::as_str));
         let of = format!("repos/{owner}/{name}/activity?ref=refs/heads/{}&per_page=100", in_address(&clone.default));
-        let (entries, whole) = since(last, |page| base::github::ask(&clone.folder, &format!("{of}&page={page}")))?;
+        let (entries, whole) = since(last, |next| {
+            let path = next.map_or_else(|| of.clone(), |next| format!("{of}&{next}"));
+            base::github::page(&clone.folder, &path)
+        })?;
         Ok(Record { branch: clone.default, changers, entries, whole })
     })
 }
@@ -148,16 +151,19 @@ fn keep(file: &Path, note: Note) -> Result<()> {
     files::write_whole(file, &base::text::json(&said))
 }
 
-/// What GitHub recorded after the entry `last`, and whether that is all of it. Without a last one, its newest page.
-fn since(last: Option<i64>, ask: impl Fn(usize) -> Result<Value>) -> Result<(Vec<Entry>, bool)> {
-    let mut found: Vec<Entry> = Vec::new();
-    for page in 1..=PAGES_MOST {
-        let entries: Vec<Entry> = github::data::read(ask(page)?, "the record of the default branch")?;
-        let end = entries.len() < 100 || last.is_none_or(|last| entries.iter().any(|entry| entry.id <= last));
+/// What GitHub recorded after the entry `last`, and whether that is all of it. Without a last one, its newest page. `ask` gives
+/// one page and the cursor of the next, and gets the cursor of the page before.
+fn since(last: Option<i64>, ask: impl Fn(Option<&str>) -> Result<(Value, Option<String>)>) -> Result<(Vec<Entry>, bool)> {
+    let (mut found, mut next): (Vec<Entry>, _) = (Vec::new(), None);
+    for _ in 0..PAGES_MOST {
+        let (page, more) = ask(next.as_deref())?;
+        let entries: Vec<Entry> = github::data::read(page, "the record of the default branch")?;
+        let end = more.is_none() || last.is_none_or(|last| entries.iter().any(|entry| entry.id <= last));
         found.extend(entries);
         if end {
             return Ok((found, true));
         }
+        next = more;
     }
     Ok((found, false))
 }
@@ -222,7 +228,7 @@ mod tests {
 
         fn look_with(&self, bots: &[&str], entries: Value) -> Result<Look> {
             judge(&self.computer, "demo", |last| {
-                let (entries, whole) = since(last, |_| Ok(entries.clone()))?;
+                let (entries, whole) = since(last, |_| Ok((entries.clone(), None)))?;
                 Ok(Record { branch: "main".into(), changers: Changers::new("pulsar-x[bot]", bots.iter().copied()), entries, whole })
             })
         }
@@ -372,7 +378,12 @@ mod tests {
     #[test]
     fn the_record_is_read_back_to_the_last_look() {
         let page = |newest: i64| -> Value { (0..100).map(|at| entry(newest - at, "own", "User")).collect() };
-        let read = |last: Option<i64>| since(last, |number| Ok(page(5000 - 100 * (number as i64 - 1)))).expect("an answer");
+        // The cursor is the newest entry of its page.
+        let answer = |next: Option<&str>| {
+            let newest = next.map_or(5000, |next| next.parse().expect("a cursor of this test"));
+            Ok((page(newest), Some((newest - 100).to_string())))
+        };
+        let read = |last: Option<i64>| since(last, answer).expect("an answer");
         let (found, whole) = read(Some(4750));
         assert_eq!((found.len(), whole), (300, true));
         assert_eq!(read(None).0.len(), 100, "the first look needs no more");

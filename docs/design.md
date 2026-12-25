@@ -254,7 +254,7 @@ A lock is a reference on the project, `refs/pulsar/locks/issue-<n>`, `pull-<n>` 
 
 - Each change is a `git push` with a lease on the value it replaces, so it is one atomic step. GitHub's REST calls take no expected value.
 - No clocks are compared. The holder gives a sign each 5 minutes. A lock is over when a computer saw the same sign for 30 minutes on its own clock.
-- A clock that jumps ends no lock early in the Rust program. It notes in `locks/<repo>.clock.json` how the wall clock stands to the time since the start of the computer. After a restart the 30 minutes begin again. The Python program counts a jump forward as time that passed.
+- A clock that jumps ends no lock early in the Rust program. It counts the time since the start of the computer, and notes it for each sign in `locks/<repo>.clock.json`. After a restart the 30 minutes begin again. For Python on the same computer it also writes `locks/<repo>.seen.json`, and never reads that file. The Python program counts a jump forward as time that passed.
 - The runner takes locks, never the session. A session that lost one sends nothing more. A cut session keeps its locks until another computer takes them.
 - GitHub's documents neither promise nor forbid such references. When GitHub refuses them, the work goes on without locks, and the page and `pulsar doctor` say so.
 

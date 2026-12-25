@@ -1,12 +1,12 @@
 //! For how long this computer sees a thing. The clocks of two computers are never compared, and a jump of this one's clock
 //! makes no time longer.
 //!
-//! `locks/<repo>.seen.json` holds since when each sign is seen, in the time of the wall clock. Python 0.3.22 reads and writes it
-//! too. Rust notes beside it how the wall clock stood to the time since the start of the computer, which never jumps. So the
-//! next look knows by how much the wall clock was moved.
-use base::{Computer, Fault, Result, files, tables};
+//! `locks/<repo>.clock.json` holds since when each sign is seen, in the time since the start of the computer, which never jumps.
+//! It is one file with one write, so a stop leaves the old times or the new ones. `locks/<repo>.seen.json` has the same in the
+//! time of the wall clock, for Python 0.3.22 on this computer. Rust only writes that one.
+use base::{Computer, Fault, Result, Table, files, tables};
 use rustix::time::{ClockId, clock_gettime};
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// One look at the clocks of this computer, in seconds.
 #[derive(Debug, Clone)]
@@ -29,34 +29,28 @@ impl Moment {
         let start = start.ok_or_else(|| Fault::new("this computer does not say when it started, so no lock can be timed"))?;
         Ok(Moment { wall: seconds(ClockId::Realtime), running: seconds(ClockId::Boottime), start })
     }
-
-    /// How the wall clock stands to the time since the start.
-    fn offset(&self) -> f64 {
-        self.wall - self.running
-    }
 }
 
 /// For how many seconds this computer sees each of these with the same sign, in their order. A doubt makes a time shorter, and
 /// never longer: a lock that ends late costs a wait, and one that ends early gives a task to two.
 pub fn ages(computer: &Computer, repo: &str, look: impl Fn() -> Result<Moment>, signs: &[(&str, &str)]) -> Result<Vec<f64>> {
     let folder = computer.state.join("locks");
-    let (seen, clock) = (folder.join(format!("{repo}.seen.json")), folder.join(format!("{repo}.clock.json")));
     let _alone = files::lock(computer, &format!("{repo}.seen.lock"), true)?;
-    let (now, before, times) = (look()?, files::note(&clock), files::note(&seen));
-    // By how much the wall clock went forward by itself. After another start of the computer nobody knows it.
-    let moved = before
-        .get("offset")
-        .and_then(Value::as_f64)
-        .filter(|_| tables::text(&before, "start") == now.start)
-        .map(|offset| (now.offset() - offset).max(0.0));
+    let (now, clock) = (look()?, folder.join(format!("{repo}.clock.json")));
+    let before = files::note(&clock);
+    // The times of another start of the computer say nothing: nobody knows how long it was off.
+    let (same_start, times) = (tables::text(&before, "start") == now.start, tables::table(&before, "signs"));
     let since = |(name, sign): &(&str, &str)| {
-        let one = times.get(*name).filter(|one| one[0] == *sign)?;
-        Some(one[1].as_f64()? + moved?).filter(|since| *since <= now.wall)
+        let one = times.get(*name).filter(|one| same_start && one[0] == *sign)?;
+        one[1].as_f64().filter(|since| (0.0..=now.running).contains(since))
     };
-    let since: Vec<f64> = signs.iter().map(|one| since(one).unwrap_or(now.wall)).collect();
-    let kept: tables::Table = signs.iter().zip(&since).map(|((name, sign), since)| (name.to_string(), json!([sign, since]))).collect();
-    files::write_whole(&seen, &base::text::json(&Value::Object(kept)))?;
-    // After the times: a stop between the two moves them once more, and that makes them shorter.
-    files::write_whole(&clock, &base::text::json(&json!({"start": now.start, "offset": now.offset()})))?;
-    Ok(since.iter().map(|since| now.wall - since).collect())
+    let since: Vec<f64> = signs.iter().map(|one| since(one).unwrap_or(now.running)).collect();
+    // Each sign with a time, on the clock that reads `at` now.
+    let noted = |at: f64| -> Table {
+        let one = |((name, sign), since): (&(&str, &str), &f64)| (name.to_string(), json!([sign, at - (now.running - since)]));
+        signs.iter().zip(&since).map(one).collect()
+    };
+    files::write_whole(&clock, &base::text::json(&json!({"start": now.start, "signs": noted(now.running)})))?;
+    files::write_whole(&folder.join(format!("{repo}.seen.json")), &base::text::json(&noted(now.wall)))?;
+    Ok(since.iter().map(|since| now.running - since).collect())
 }

@@ -242,22 +242,15 @@ impl<'a> Locks<'a> {
         let hands = hands()?;
         let tray = hands.tray()?;
         let there = self.listed(&tray)?;
-        for name in names.iter().map(Name::to_string) {
-            // With the sign that GitHub has: the answer to our last push can be lost.
-            if let Some(lock) = there.get(&name).filter(|lock| lock.owner == self.owner) {
-                delete(&tray, &name, lock)?;
-            }
-        }
-        Ok(())
+        // With the sign that GitHub has: the answer to our last push can be lost.
+        let ours = there.iter().filter(|(name, lock)| lock.owner == self.owner && name.parse().is_ok_and(|name| names.contains(&name)));
+        delete(&tray, ours)
     }
 
     /// Take away what a computer that never came back left.
     pub fn sweep(&self, hands: &Hands) -> Result<()> {
         let tray = hands.tray()?;
-        for (name, lock) in self.listed(&tray)?.iter().filter(|(_, lock)| lock.age > LEFT) {
-            delete(&tray, name, lock)?;
-        }
-        Ok(())
+        delete(&tray, self.listed(&tray)?.iter().filter(|(_, lock)| lock.age > LEFT))
     }
 
     /// Each lock on GitHub, by its name.
@@ -327,13 +320,18 @@ impl<'a> Locks<'a> {
     }
 }
 
-/// Take a lock away. One that changed at this moment stays.
-fn delete(tray: &Tray, name: &str, lock: &Lock) -> Result<()> {
-    match tray.push("", &format!("{PLACE}{name}"), &lock.sign) {
-        Ok(()) | Err(NotPushed::Moved) => Ok(()),
-        Err(NotPushed::Declined(why)) => Err(Fault::new(why)),
-        Err(NotPushed::Failed(fault)) => Err(fault),
+/// Take locks away. One that changed at this moment stays. One that cannot go keeps no other, and the first fault is told.
+fn delete<'l>(tray: &Tray, locks: impl Iterator<Item = (&'l String, &'l Lock)>) -> Result<()> {
+    let mut first = Ok(());
+    for (name, lock) in locks {
+        let done = match tray.push("", &format!("{PLACE}{name}"), &lock.sign) {
+            Ok(()) | Err(NotPushed::Moved) => Ok(()),
+            Err(NotPushed::Declined(why)) => Err(Fault::new(why)),
+            Err(NotPushed::Failed(fault)) => Err(fault),
+        };
+        first = first.and(done);
     }
+    first
 }
 
 /// Whether a name of a computer can be shown as it is.
