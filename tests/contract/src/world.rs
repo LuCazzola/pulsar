@@ -140,12 +140,6 @@ impl World {
         }
         let world = World { env: environment(&at, &github), folder, github, activity: Mutex::default() };
         world.write("github", &world.github.url());
-        // Python puts its own folder first on the PATH of a session. For a program that has only some commands, a `pulsar`
-        // that the session types must still find the program under test.
-        let typed = program::under_test();
-        if typed != program::that_does("run") {
-            world.write("typed", &format!("{}:", typed.parent().expect("its folder").display()));
-        }
         // Each is a link to the one compiled program, which reads from the link what it stands in for and in which case.
         // No shell starts before it. All cases share the program, so nobody may write to it through a link.
         // A test outside this package has no such program, and names a command instead, such as `true`.
@@ -333,6 +327,12 @@ impl World {
     /// Do what systemd does when the time of a timer comes: start the command of its service. The timer must be
     /// there and switched on. The program under test takes the place of the installed one, which this case has not.
     pub fn timer_fires(&self, id: &str) -> Ran {
+        let words = self.timer_command(id);
+        self.pulsar(&words.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    /// What the service of a timer gives to the installed program. The timer must be there and switched on.
+    pub fn timer_command(&self, id: &str) -> Vec<String> {
         let told = self.systemctl();
         let last = told.iter().rfind(|call| call.contains(&format!("pulsar-{id}.timer")));
         assert!(last.is_some_and(|call| call.contains("enable")), "systemd has no timer for {id}: {told:?}");
@@ -341,7 +341,7 @@ impl World {
         let start = service.lines().find_map(|line| line.strip_prefix("ExecStart=")).expect("a command in the service");
         let mut words = start.split_whitespace();
         assert_eq!(words.next().map(PathBuf::from), Some(self.path("state/bin/pulsar")), "a timer starts the installed program");
-        self.pulsar(&words.collect::<Vec<_>>())
+        words.map(String::from).collect()
     }
 
     /// Set a variable for the program.
@@ -406,7 +406,7 @@ impl World {
     }
 
     pub(crate) fn start_with(&self, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {
-        self.start_program(&program::under_test(), args, env, input)
+        self.start_program(&program::starts(args), args, env, input)
     }
 
     fn start_program(&self, program: &Path, args: &[&str], env: &[(&str, &Path)], input: Stdio) -> Running {

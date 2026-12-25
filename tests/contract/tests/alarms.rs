@@ -36,7 +36,7 @@ fn an_alarm_whose_pause_cannot_be_written_merges_nothing() {
     assert_eq!(done, (0, 0, false), "work went on after the alarm: {ran:?}");
     assert_ne!(ran.code, Some(0), "{ran:?}");
     // Python ends with the fault of the file, and does not say who.
-    if program::that_does("run") != program::python() {
+    if !program::is_python() {
         let summary = stage.world.runs("demo-short").last().map(|run| run["summary"].to_string()).unwrap_or_default();
         for said in [&summary, &format!("{}{}", ran.out, ran.err)] {
             assert!(said.contains("the agents' app changed `main`") && said.contains("state/paused"), "{said}");

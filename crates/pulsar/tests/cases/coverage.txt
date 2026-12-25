@@ -1,2 +1,0 @@
-each_command_and_each_lock_has_a_line
-each_line_names_a_case_that_is_there_or_says_why_not

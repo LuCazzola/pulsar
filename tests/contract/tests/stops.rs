@@ -395,7 +395,7 @@ fn a_cut_planner_that_finds_the_round_taken_keeps_its_note_and_its_locks() {
     world.write("state/resume/demo-ann.json", &note.to_string());
     let ran = world.pulsar(&["run", "demo-ann"]);
     assert_eq!((last(&world, "demo-ann")["outcome"].clone(), world.sessions().len()), (json!("busy"), 1), "{ran:?}");
-    if program::that_does("run") == program::python() {
+    if program::is_python() {
         // Python gives the cut session up here, and its work with it.
         assert!(!file.exists() && !locks_at(&world).contains("issue-5 "), "{}", locks_at(&world));
         return;

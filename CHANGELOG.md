@@ -2,13 +2,59 @@
 
 What changed in each release, newest first. `/pulsar:init` reads this file when it updates a repository where pulsar is already installed.
 
-## Unreleased
+## 0.4.0 (not released yet)
+
+Pulsar is one program, written in Rust. It needs no Python and no `openssl`.
+
+**Do this after the update**
+
+1. On each computer, run the install command of the README again. `pulsar update` of 0.3 cannot bring 0.4.0. Your settings, keys, timers and run history stay.
+2. A repository that still has its agents in it, from before 0.3.19: update to 0.3.22 first. 0.4.0 cannot move your team to your computer, and `pulsar setup clean` stops.
 
 **Changed**
 
 - The site is at https://lucazzola.github.io/pulsar/, from the branch `gh-pages` of this repository.
 - `LuCazzola/skills` keeps only the marketplace's entry of pulsar. Its releases `pulsar-v<version>`, up to 0.3.20, are gone; the tags `v<version>` here have those versions.
 - The installer's old address in `LuCazzola/skills` is gone too. Use `https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh`.
+- The plugin holds the skills and the hooks. The program holds the texts, the agents and the control page's files.
+
+**What is different from 0.3.22**
+
+Stricter:
+
+- A constellation's name from before 0.3.19, such as `dev-cycle`, is an unknown name. Your own file of that name no longer takes the place of `dev-squad`.
+- A cut session starts anew, where 0.3.22 went on with it, in these cases: a changed protected file such as `CLAUDE.md`; a link, `alternates` or a file with a second name in git's folder; a cut rebase; a `__pycache__` among git's hooks; a changed list of protected files.
+- The guards refuse a command whose name is no plain word, such as `g${x}h`, and a call that they cannot read.
+- A wrong value in `[budget]` or `[limits]`, such as `daily_usd = "5"`, holds sessions back and is named. So does a damaged line of the cost ledger.
+- `verify` names each refused folder of `[sandbox]` and starts no session. It shows the last 20 lines of a failed check. Its session cannot push for real.
+- An account whose `settings.json` cannot be read starts no session.
+- `doctor` fails, and no longer passes, what GitHub gives no answer on. It finds a changed program without `--plugin`.
+- `page` takes no token of a phone when GitHub cannot say what it may do.
+- A damaged `seen.json` stops the requests of the page. A request with a time more than 15 minutes ahead is refused.
+- A damaged note of a run or of a planned stop ends `status` and `stop`, and names the file.
+- `notebook --answer` needs `--text`. `record`, `ask` and `notebook` also refuse an `@name` right behind a code span.
+- `app` keeps no file that is not the private key of an app. When GitHub does not tell the app's permissions or repositories, its check fails.
+
+Other behaviour:
+
+- A lock of another computer ends by this computer's time since its start. A jump of the clock ends none early.
+- A restless run goes on after a fault in one pass. A cut session that the usage limit holds back is tried again.
+- The run record also has a pause, a deadline and a stop between passes, and the reason why each cut session did not go on.
+- A cut planner that finds the planning round taken goes on with its note at the next run.
+- A task that another agent has no longer counts against `max_tasks`.
+- `update` also compares the plugin with the installed program, so an old plugin takes no newer program away.
+- `sync` writes a damaged routine file again.
+- `team save` writes nothing when an agent lacks `model` or `effort`.
+- `setup plan` changes nothing on this computer. It ends with the reason when `config.toml` on the default branch is not valid TOML.
+- The setup looks for a program on `PATH` only. After an install into `~/.local/bin`, a new terminal can be needed.
+- `publish` writes one repository, and does no request of the page.
+- The page's loop says when it cannot build the state of one repository, and writes the others.
+- The default branch watch reads more than the newest 100 changes.
+- `issue` shows a line break in a file name as `?`.
+- Words from the page open and end no HTML comment on GitHub.
+- `waiting` ends with the reason when GitHub gives no answer. It shows no title of a stranger.
+- `app` no longer names personal tokens from before 0.3.
+- A milestone that was opened again is called that, and not "closed".
 
 ## 0.3.22 (2026-12-24)
 

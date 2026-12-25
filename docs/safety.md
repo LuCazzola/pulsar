@@ -13,7 +13,7 @@ The short version: an agent can waste your plan and write a bad change on its ow
 | The Bash sandbox | Shell writes outside the working copy, network beyond `allowed_domains`, and every socket of the computer. It hides the app's key, the runner's state, `~/.ssh`, your `gh` login and the login of the coding agent. Each session has a temp folder of its own, and the others are hidden. |
 | The setup sandbox | What `[environment] setup` installs: it writes in the working copy and its cache only, and sees no key and no login. It has the whole network. |
 | No settings from the repository | A session loads no hook, variable, MCP server or permission that lies in the repository. The runner brings pulsar's own guard to a place where the session cannot write. Without it no session starts. |
-| Your own team | A merge that changes who works on your computer. The agents, their models, rights and texts, the constellations and the methods come from the program and from `~/.config/pulsar`. A repository's are read once, when a computer goes over from a version before 0.3.19: the settings that it had accepted, and no text without your yes. A session can neither read nor write that folder. |
+| Your own team | A merge that changes who works on your computer. The agents, their models, rights and texts, the constellations and the methods come from the program and from `~/.config/pulsar`. A session can neither read nor write that folder. |
 | A fixed list of tools | A session has no web tool, no cloud schedule, no message to other sessions, and no MCP server. A subagent works in the same copy, never in a cloud session. A tool that the guards do not know is refused. |
 | Permission rules | The same secrets, for the coding agent's own file tools, which run outside the Bash sandbox. The hook `login-guard` holds `[sandbox] deny_read` for these tools, and no permission rule does. |
 | The guard | What a role may not do, and edits of protected files: pulsar's own, all of `.claude/`, each `CLAUDE.md` and `AGENTS.md`, those of azimuth and parallax that decide what passes, and your `[protect] paths`. |
@@ -110,6 +110,10 @@ Whoever can merge into your default branch changes what runs on your computer. `
 
 This does not cover the files that your setup command starts, such as a `Makefile` or a package's install script. A person who can merge can change those with no new question. Put them in `[protect] paths` against the agents, and let a second person approve against a teammate.
 
+`[ci]` is not among the settings that need your yes. A person who can merge can set `runs_checks = false` there, and then the reviewer's approval no longer waits for a check that never started. A check that failed or still runs holds the merge as before.
+
+The Rust program starts no session with a rule in `[merge] owner_merges` that no file of the repository can fit, such as `/src` or `src/**`: it would keep nothing, and you would not know. The same holds for a rule in `[merge] owner_branches` that names no branch, such as `agents/*` or `refs/heads/main`. In `[protect] paths` it refuses `src/**` and `./src` for the same reason, at the setup too. There `/src` stays a place of your computer, outside the repository, so it protects no file of it.
+
 ## Updates of pulsar
 
 - `install.sh` takes the newest release tag. When the release has a digest file, it checks the files against it.
@@ -138,11 +142,34 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - **Git that the coding agent runs itself**, outside the sandbox. Pulsar keeps git's settings from the session, and refuses a command in `.git` or in a repository that the session made. A disguised `cd`, or a second working tree that is changed after the check, gets past that. Whether the coding agent then starts a program from there is not known.
 - **Filters of a submodule.** A filter that a session sets in a submodule can run at `git add`. It runs inside that session's sandbox only.
 - **Instructions that a session writes for itself.** A new instruction file can guide the rest of that one session. The runner does not push it, and a cut session that wrote one is not resumed.
-  - The Python program compares only the protected files whose pattern names a folder. So a changed `CLAUDE.md` does not stop it.
-  - The Rust program compares each protected file. It cannot tell who wrote a new one in a folder that the accepted commit does not have, such as `node_modules`. So it lets that one pass while git does not list it.
+  - A cut session compares each protected file. It cannot tell who wrote a new one in a folder that the accepted commit does not have, such as `node_modules`. So it lets that one pass while git does not list it.
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The rules of an open question are guidance.** The plan before the numbers, the count of failed tries and the one look of `reviewer-2` stop mistakes. They are no lock against an agent that wants around them. It can write comments with a script, or call a failed try a good one. What holds is the token: such an agent still puts no code on GitHub outside its own branch.
-- **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The Rust guard refuses a command whose name is no plain word, such as `g${x}h`. A name that comes whole from a variable still gets past it, and so does a script. Two more forms stay open, because a variable has the text: `x='$(gh pr list)'; test -v "a[$x]"`, and `read x <<'E'` with the line `a[$(gh pr list)]`, then `((x))`. Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
+- **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The Rust guard allows what it can read and refuses the rest, by three rules for a shell:
+  - **What a shell reads is written in the call.** A shell that can take commands from a pipe, a group or another file number runs only when all of them stand in the call, with no variable, no pattern and no file in them. A word behind the shell that can be empty counts as no file. So do a `~`, a `{}`, and a name that ends in `stdin`, `stdout`, `stderr` or a number, because a `cd` can have gone into `/dev`. One quoted variable, as in `bash "$s"`, is one word, so it counts as a file. The same rule holds for these:
+    - A start file: `--rcfile`, `--init-file`, `BASH_ENV`, and `ENV` for a shell that is interactive or has a `-c` text.
+    - The error output in a pipe, as with `2>&1` and `|&`: beside it, only `echo` and `printf` may stand in front of the shell.
+    - What `env -S` splits, and what `xargs` hands on as commands or options. A quote or a `\` in such an input is refused. When a shell behind `xargs` gets the words only for a script or for data, as in `ls \| xargs bash`, and the call writes none of them, they are file names.
+    - A shell that puts its output into another shell is refused.
+    - `parallel` with no program of its own, with an option that the guard does not know, or with a program that makes commands of the input, such as `eval {}` or `--pipe bash`.
+  - **Some everyday calls stay refused**, because the guard cannot tell that their input is only data:
+    - `seq 5 \| xargs -I{} bash -c 'cargo test {}'`: a word of the input stands in the text that bash runs.
+    - `find . -name '*.sh' \| xargs -I{} sh -c 'bash -n {}'`: the same, and the text starts a shell.
+    - `printf '%s\n' tests/*.sh \| xargs -n1 bash`: the call writes the words, so they can be options such as `-c`.
+    - `ENV=$e bash -c 'echo hi'`: `sh` reads the file in `ENV`, and hands it on to a shell that its text starts.
+  - **The options of a shell are read as bash reads them**, such as `-login`, `-oe pipefail` and `-c -e <text>`. A shell with an option that the guard does not know is refused. Where the script is the name that `find` or `xargs` puts in for `{}`, such an option behind it is one of the script, as in `bash {} --quick`.
+  - **The end of `$(...)` is sure.** A word that is split over two lines, a `)` in an open index or a `#` behind a `)` makes it doubtful, and the call is refused.
+  - **The name of a program is no pattern.** `?h`, `*` and `@(gh)` are refused.
+
+  What stays open, each for a reason:
+  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
+  - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
+  - What a command puts out, given to a shell as its text: `echo 'gh pr list' | bash -c "$(cat)"`.
+  - A shell by a way that the guard does not know: `echo 'gh pr list' | $0`, or `| script -qc bash /dev/null`.
+  - A variable that has the text of a command: `eval "$x"`, `x='$(gh pr list)'; test -v "a[$x]"`, and `read x <<'E'` with the line `a[$(gh pr list)]`, then `((x))`.
+  - `bash -n $x` passes, because it checks a script and runs nothing. It runs its input when `x` is `+n`. So does `xargs bash -n`, when its input begins with `+n`.
+
+  Such a command still cannot put code on GitHub. It can change issues, labels and milestones.
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
@@ -163,13 +190,16 @@ GitHub names you as the sender, so the runner cannot tell the thief from you. Th
 - Change the state, so that your page shows something false for a short time. Your computer sees that it did not write it. It writes its own again within a minute, and tells you on the page for 3 days.
 - Show a computer that does not exist. The page does not know that it is false.
 - Read parts of your project. An interview for a milestone reads the whole repository, and its questions and its draft go to the page. The limits below make this slow. They do not stop it.
-- Answer the agents in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
-- Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents, change models and times. A pause that the runner made itself stays.
+- Answer the agents and ask them in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
+- Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents. A pause that the runner made itself stays.
+- Switch a constellation on or off, and plan or undo its stop. Change its schedule. Change the model, the effort, the method, and the time and task limits of each agent. Change its coding agent too, but only to one that is ready on this computer.
+- Rank milestones, change their due dates, move a task to another line, and turn down a question about a merge.
+- Put large files into the state repository. Your computer downloads them before it removes them.
 - Stop jobs, and ask about them. The answers can tell what the log holds, some sentences at a time. No request starts a job, or names a place or a command.
 - Send more than 1000 valid requests, and so push the oldest ones out of your computer's own list. Files that are no request push nothing out.
-- Remove a constellation from a computer, or make one from the agents that this computer has. No request makes an agent, or changes what one may do or reads: that is a file on your computer.
+- Remove a constellation from a computer, bring it back, change its agents, or make one from the agents that this computer has. No request makes an agent, changes what one may do, or writes a text that one reads: that is a file on your computer. A request can only choose among the methods there.
 
-The token opens no other repository, so the thief cannot fetch or change code with it. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
+The token opens no other repository, so the thief cannot fetch or change code with it. The sign-in checks that, but it cannot try every permission, such as Workflows. So give the token Contents alone. No request merges into your default branch. No request changes trust, the sandbox, protected files, accounts or tokens. So bad code must still pass the reviewer, the checks and your own merge.
 
 The thief can also change the words of a question about a merge, until your computer writes them again. So read the pull request on GitHub before you merge: GitHub shows what is really in it.
 

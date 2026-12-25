@@ -50,7 +50,7 @@ Quote a `~` as above, so that it means the home folder there and not the one her
 
 | `--box` | Where | A job uses |
 |---|---|---|
-| `bwrap` | the default for this computer and for SSH | the programs of that computer. `--programs <folder>` opens one more, such as a Python installation |
+| `bwrap` | the default for this computer and for SSH | the programs of that computer. `--programs <folder>` opens one more, such as a toolchain |
 | `docker`, `podman` | this computer and SSH | an image that you named: `--image small=busybox@sha256:<digest>` |
 | `apptainer` | a cluster | an image file that you named, with its hash |
 

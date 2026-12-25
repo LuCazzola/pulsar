@@ -1,0 +1,215 @@
+//! What a person or a skill reads about pulsar is held against the program: each command and option that `README.md`, `docs/`
+//! and `skills/` name exists, each link leads somewhere, and nothing asks for the Python program.
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The lines that may name Python: the file, and words of the line. Each is about the version before, or about the project of
+/// somebody else.
+const ABOUT_PYTHON: &[(&str, &str)] =
+    &[("docs/control-page.md", "in Python, whose standard library"), ("docs/safety.md", "azimuth's `open_ticket.py`")];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Each text by its path from the top of the repository.
+fn texts() -> Vec<(String, String)> {
+    let mut paths = vec!["README.md".to_string()];
+    for folder in ["docs", "skills"] {
+        for entry in fs::read_dir(root().join(folder)).expect("the folder") {
+            let entry = entry.expect("an entry");
+            let name = entry.file_name().into_string().expect("a plain name");
+            if folder == "skills" {
+                paths.push(format!("{folder}/{name}/SKILL.md"));
+            } else if name.ends_with(".md") {
+                paths.push(format!("{folder}/{name}"));
+            }
+        }
+    }
+    paths.sort();
+    paths.into_iter().map(|path| (path.clone(), fs::read_to_string(root().join(&path)).expect("a text"))).collect()
+}
+
+/// The code of a text: each line of a block, with the lines that a `\` joins, and each span between backticks.
+fn code(text: &str) -> Vec<String> {
+    let (mut found, mut prose, mut joined, mut block) = (Vec::new(), String::new(), String::new(), false);
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            block = !block;
+        } else if block {
+            match line.strip_suffix('\\') {
+                Some(start) => joined.push_str(start),
+                None => found.push(std::mem::take(&mut joined) + line),
+            }
+        } else {
+            prose.push_str(line);
+            prose.push(' ');
+        }
+    }
+    found.extend(prose.split('`').skip(1).step_by(2).map(str::to_string));
+    found
+}
+
+/// What `pulsar <path> --help` prints, or None when there is no such command.
+fn help<'a>(known: &'a mut BTreeMap<Vec<String>, Option<String>>, path: &[String]) -> Option<&'a str> {
+    known
+        .entry(path.to_vec())
+        .or_insert_with(|| {
+            let said = Command::new(env!("CARGO_BIN_EXE_pulsar")).args(path).arg("--help").env_clear().output().expect("the program");
+            said.status.success().then(|| String::from_utf8_lossy(&said.stdout).into_owned())
+        })
+        .as_deref()
+}
+
+/// The words after each `pulsar` in a piece of code, up to the end of that command.
+fn calls(code: &str) -> Vec<Vec<&str>> {
+    let words: Vec<&str> = code.split_whitespace().collect();
+    let is_pulsar = |word: &str| word == "pulsar" || word.ends_with("/bin/pulsar");
+    let ends = |word: &str| ["--", "|", "&&", ";", "#"].contains(&word);
+    words
+        .iter()
+        .enumerate()
+        .filter(|(_, word)| is_pulsar(word))
+        .map(|(at, _)| words[at + 1..].iter().copied().take_while(|word| !ends(word)).collect())
+        .collect()
+}
+
+/// What is wrong with one call of the program.
+fn wrong(known: &mut BTreeMap<Vec<String>, Option<String>>, words: &[&str]) -> Option<String> {
+    let plain =
+        |word: &str| !word.is_empty() && word.chars().all(|sign| sign.is_ascii_lowercase() || sign == '-') && !word.starts_with('-');
+    let mut path: Vec<String> = Vec::new();
+    for word in words {
+        let word = word.trim_end_matches([',', '.', ':', ')']);
+        let takes_commands = path.is_empty() || help(known, &path).is_some_and(|text| text.contains("\nCommands:"));
+        if !takes_commands || !plain(word) {
+            break;
+        }
+        path.push(word.to_string());
+        if help(known, &path).is_none() {
+            return Some(format!("there is no command `pulsar {}`", path.join(" ")));
+        }
+    }
+    let text = help(known, &path).expect("a command that was just found").to_string();
+    let has: BTreeSet<&str> = text.split(|sign: char| !(sign.is_ascii_alphanumeric() || sign == '-')).collect();
+    words
+        .iter()
+        .map(|word| word.trim_matches(['[', ']', '(', ')', ',', '.']))
+        .filter_map(|word| word.split('=').next())
+        .find(|word| word.starts_with('-') && word.len() > 1 && !has.contains(word))
+        .map(|option| format!("`pulsar {}` has no option `{option}`", path.join(" ")))
+}
+
+#[test]
+fn each_command_and_option_in_the_texts_exists() {
+    let mut known = BTreeMap::new();
+    let mut faults = Vec::new();
+    let mut seen = 0;
+    for (path, text) in texts() {
+        for piece in code(&text) {
+            for words in calls(&piece) {
+                seen += 1;
+                faults.extend(wrong(&mut known, &words).map(|fault| format!("{path}: {fault}")));
+            }
+        }
+    }
+    assert!(seen > 50, "the texts name the program only {seen} times: the reader of code is broken");
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn a_command_and_an_option_that_do_not_exist_are_found() {
+    let mut known = BTreeMap::new();
+    for (code, fault) in [
+        ("pulsar frobnicate", "no command `pulsar frobnicate`"),
+        ("~/.local/share/pulsar/bin/pulsar place frobnicate x", "no command `pulsar place frobnicate`"),
+        ("pulsar stop <constellation> [--soon]", "`pulsar stop` has no option `--soon`"),
+    ] {
+        let said = wrong(&mut known, &calls(code)[0]);
+        assert!(said.as_deref().is_some_and(|said| said.contains(fault)), "{code}: {said:?}");
+    }
+    for code in ["pulsar stop <constellation> --round", "pulsar job start --issue 12 --hours 6 -- python train.py --epochs 3"] {
+        assert_eq!(wrong(&mut known, &calls(code)[0]), None, "{code}");
+    }
+}
+
+/// The name of a heading in a link, as GitHub makes it.
+fn anchors(text: &str) -> BTreeSet<String> {
+    let mut block = false;
+    let mut found = BTreeSet::new();
+    for line in text.lines() {
+        block ^= line.starts_with("```");
+        let Some(heading) = line.strip_prefix('#').filter(|_| !block) else { continue };
+        let name: String = heading
+            .trim_start_matches('#')
+            .trim()
+            .to_lowercase()
+            .chars()
+            .filter(|sign| sign.is_alphanumeric() || [' ', '-', '_'].contains(sign))
+            .map(|sign| if sign == ' ' { '-' } else { sign })
+            .collect();
+        let again = (1..).map(|number| format!("{name}-{number}"));
+        let free = std::iter::once(name.clone()).chain(again).find(|one| !found.contains(one)).expect("a free name");
+        found.insert(free);
+    }
+    found
+}
+
+#[test]
+fn each_link_inside_the_repository_leads_somewhere() {
+    let mut faults = Vec::new();
+    for (path, text) in texts() {
+        let after = |mark: &str, end: char| {
+            text.split(mark).skip(1).filter_map(|rest| rest.split_once(end).map(|(target, _)| target.to_string())).collect::<Vec<_>>()
+        };
+        for target in [after("](", ')'), after("src=\"", '"'), after("href=\"", '"')].concat() {
+            if target.contains("://") || target.starts_with("mailto:") {
+                continue;
+            }
+            let (file, anchor) = target.split_once('#').unwrap_or((&target, ""));
+            let at = if file.is_empty() { root().join(&path) } else { root().join(&path).parent().expect("a folder").join(file) };
+            if !at.exists() {
+                faults.push(format!("{path}: {target} leads to no file"));
+            } else if !anchor.is_empty() && !fs::read_to_string(&at).is_ok_and(|text| anchors(&text).contains(anchor)) {
+                faults.push(format!("{path}: {target} leads to no heading"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn the_texts_ask_for_no_python() {
+    let mut faults = Vec::new();
+    let mut used = BTreeSet::new();
+    for (path, text) in texts() {
+        for (number, line) in text.lines().enumerate() {
+            let low = line.to_lowercase();
+            let names = ["python", "openssl", "pulsar_core"].iter().any(|word| low.contains(word))
+                || low.split(|sign: char| !(sign.is_alphanumeric() || sign == '.')).any(|word| word.trim_end_matches('.').ends_with(".py"));
+            if !names {
+                continue;
+            }
+            match ABOUT_PYTHON.iter().position(|(file, words)| *file == path && line.contains(words)) {
+                Some(at) => {
+                    used.insert(at);
+                }
+                None => faults.push(format!("{path}:{}: {line}", number + 1)),
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    assert_eq!(used.len(), ABOUT_PYTHON.len(), "an exception in this test names a line that is gone");
+}
+
+/// The plugin of 0.4.0 holds its skills and its hooks. The program has all else inside.
+#[test]
+fn a_skill_needs_no_other_file_of_the_plugin() {
+    for (path, text) in texts() {
+        for rest in text.split("CLAUDE_PLUGIN_ROOT}/").skip(1) {
+            assert!(rest.starts_with("skills/") || rest.starts_with("hooks/"), "{path} needs {}", &rest[..rest.len().min(40)]);
+        }
+    }
+}

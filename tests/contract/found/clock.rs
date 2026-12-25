@@ -30,7 +30,7 @@ fn an_older_time_in_the_note_of_a_lock_ends_it_for_python_only() {
     let file = stage.world.path("state/locks/demo.seen.json").display().to_string();
     let note = json!({"issue-5": [sign, since]});
     let older = does(stage.script(&format!("grep -q {sign} {file} || exit 99\nprintf '%s' '{note}' > {file}\n")));
-    let python = program::that_does("run") == program::python();
+    let python = program::is_python();
     let then: Step = if python { does(claim("builder")) } else { refused(claim("builder")) };
     stage.session("builder", vec![refused(claim("builder")), older, then]);
     assert_eq!(!stage.tip("agents/pulsar/builder/issue-5").is_empty(), python);

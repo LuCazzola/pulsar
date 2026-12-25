@@ -23,6 +23,7 @@ pub mod ordered;
 pub mod pause;
 pub mod places;
 pub mod programs;
+pub mod release;
 pub mod repository;
 pub mod routines;
 pub mod runs;

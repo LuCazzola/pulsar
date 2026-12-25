@@ -3,7 +3,7 @@ name: sync
 description: Use in a repo with .skills/pulsar/ right after a file in ~/.config/pulsar changed (an agent, a constellation, a method) or a pull request that changes .skills/pulsar/ merged, or when the user asks why a timer still has its old time.
 ---
 
-What you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`.
+What you say to the user is short and plain: the conclusion first, one fact in each sentence, a list for parallel things, and no fact lost.
 
 Run `~/.local/share/pulsar/bin/pulsar sync .` in the repository root. It makes the timers on this computer match the person's team in `~/.config/pulsar`, and `.skills/pulsar/` on the default branch, as pushed to GitHub.
 
