@@ -31,6 +31,8 @@ pub struct Prompt<'a> {
     pub tag: &'a str,
     pub program: &'a Path,
     pub settings: &'a Table,
+    /// The issues about which the person asked something, for the planner alone.
+    pub questions: &'a [u64],
     /// How long one shell command may take.
     pub command_minutes: u64,
     pub ends: &'a Zoned,
@@ -45,10 +47,11 @@ impl Prompt<'_> {
         if !self.extra.is_empty() {
             out += &format!("\n\n{}", self.extra);
         }
+        let project = if self.goes_on { "" } else { self.project };
         out += &format!(
-            "{}\n\n Your GitHub identity is `{}`. This session is `{}`: write it in the header line of each record (`{texts}/RECORD.md`). The \
+            "{project}\n\n{} Your GitHub identity is `{}`. This session is `{}`: write it in the header line of each record (`{texts}/RECORD.md`). The \
              command `pulsar` is {}, when the shell does not find it.",
-            if self.goes_on { "" } else { self.project },
+            asked(self.questions),
             self.identity,
             self.tag,
             self.program.display()
@@ -81,6 +84,19 @@ impl Prompt<'_> {
         }
         out + &of_lines(self.routine, &routines::of(computer, self.routine.repo()))
     }
+}
+
+/// The sentence about the questions of the person, "" without one.
+fn asked(questions: &[u64]) -> String {
+    if questions.is_empty() {
+        return String::new();
+    }
+    let numbers: Vec<String> = questions.iter().map(|number| format!("#{number}")).collect();
+    format!(
+        " First of all: the human asked something about {}. Read it with `pulsar issue <n>`, look at the work it is about, and answer \
+         with `pulsar reply <n> --text \"...\"`.",
+        numbers.join(", ")
+    )
 }
 
 /// What a session hears of the lines of its repository. Without a mark there is nothing to say.

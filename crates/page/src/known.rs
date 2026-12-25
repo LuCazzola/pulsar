@@ -247,6 +247,15 @@ fn merged(closed: &[Pull]) -> Vec<Value> {
     merged.iter().take(MERGED_SHOWN).map(shown).collect()
 }
 
+/// The issues and pull requests where a question of the person has no reply yet, the lowest number first.
+pub fn open_questions(computer: &Computer, repo: &str) -> Vec<u64> {
+    let asked = Asked::of(computer, repo);
+    let mut numbers = asked.numbers();
+    numbers.retain(|number| asked.notes[&number.to_string()]["open"] == true);
+    numbers.sort_unstable();
+    numbers
+}
+
 /// `questions.json`: the issues and pull requests that the person asked about on the page, with the time and whether the
 /// question still waits.
 struct Asked {
