@@ -447,8 +447,6 @@ fn a_lock_holds_between_the_two_programs() {
 fn both_programs_read_a_state_folder_of_0_3_22() {
     let world = world!();
     contract::earlier::state_of_0_3_22(&world);
-    let accepted = world.path("state/setup/demo.accepted.json");
-    let before = json_file(&accepted);
     let listed = [
         "pau demo-squad *-*-* 02:00:00 Europe/Rome last: error at 2026-12-23T02:00:01",
         "pau demo-zoe (manual) last: success at 2026-12-22T09:30:00",
@@ -464,21 +462,30 @@ fn both_programs_read_a_state_folder_of_0_3_22() {
         "zoe:tiger haiku, effort low, 5 min, 1 task(s)",
         "max opus, effort default, 9 min, 1 task(s)",
     ];
-    for (args, facts) in [
-        (&["list"][..], &listed[..]),
-        (&["logs", "demo-squad"], &squad),
-        (&["logs", "demo-squad", "-n", "1"], &[open]),
-        (&["logs", "demo-zoe"], &zoe),
-        (&["status"], &status),
-    ] {
-        let (ours, theirs) = (done(world.pulsar(args)), done(python(&world, args)));
-        assert_eq!(lines(&ours), lines(&theirs), "{args:?}");
-        let said: Vec<String> = ours.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    // The code of the command that the owner runs on a real folder, `compare-state`.
+    let [state, settings] = ["state", "config"].map(|folder| world.path(folder));
+    let (old, new) = (program::python(), program::that_does("status"));
+    let report = contract::compare::compare(&state, &settings, &old, &new, contract::compare::KNOWN);
+    let report = report.expect("both are compared");
+    assert_eq!(report.count(), 0, "{}", report.text());
+    for (command, facts) in
+        [("list", &listed[..]), ("logs demo-squad -n 1000000", &squad), ("logs demo-zoe -n 1000000", &zoe), ("status demo", &status)]
+    {
+        let one = report.compared.iter().find(|one| one.command == command).expect("it was compared");
+        let said: Vec<String> = one.rust.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         for fact in facts {
-            assert!(said.iter().any(|line| line == fact), "{args:?} does not say `{fact}`: {ours}");
+            assert!(said.iter().any(|line| line == fact), "{command} does not say `{fact}`: {said:?}");
         }
     }
-    assert_eq!(json_file(&accepted), before, "a command that only shows took other settings");
+    let last = ["logs", "demo-squad", "-n", "1"];
+    let (ours, theirs) = (done(world.pulsar(&last)), done(python(&world, &last)));
+    assert_eq!(lines(&ours), lines(&theirs));
+    assert!(ours.contains("20261224-020001 ") && !ours.contains("20261223-020001 "), "{ours}");
+    // A command that only shows takes no other settings.
+    let accepted = world.path("state/setup/demo.accepted.json");
+    let before = json_file(&accepted);
+    done(world.pulsar(&["status"]));
+    assert_eq!(json_file(&accepted), before);
 }
 
 /// What `doctor` says of each item: `pass`, `FAIL` or `note`, and what comes after the item.
