@@ -80,6 +80,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **`guard` can reach no network.** From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
 - **Every fault of a guard refuses the call.** The coding agent runs a call after every exit code but 2. So broken input, an unknown tool and a panic each end with 2.
 - **`session` gets what a session may reach as data.** A `Policy` has the paths, the hosts and the command line of each guard. So the crate needs no line of the guards, and it does not decide who may do what.
+- **One place makes that policy.** `session::reach` turns the settings into the policy and the files that the guards read. A refused folder, or a Bash sandbox that is off, is a fault there. So a check and a run cannot get two sandboxes, and none opens less than its person thinks in silence.
+- **A check's result is a file.** `session::checks` gives each check a file for its output and one for its exit code. No word of an output is read as a result. A check that writes the file of another check on purpose is not stopped: both run in one sandbox.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
 - **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.
@@ -87,6 +89,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
 - **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
 - **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.
+- **A session's login ends with a value too.** `github::login::Login` writes the token beside the working copy, for the session's `gh` alone. When it goes, the file goes, and then the token. `act_as_the_app` stops when the person's git settings send a push elsewhere.
 - **The runner's token is a type of its own.** `App::runner_token` makes a `RunnerToken`, and nothing for a session takes one. Git gets it by a file that only this user reads, for GitHub alone, and the file goes after each call.
 - **A look at the default branch gives one answer.** `watch::look` says whether something may start, also after three looks with no answer of GitHub. An entry of GitHub's record that names nobody raises the alarm too.
 - **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason.

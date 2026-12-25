@@ -11,6 +11,7 @@ use base::{Computer, Fault, Result, Table, fail, files, tables};
 use serde_json::Value;
 
 use crate::held::{self, Held};
+use crate::reach::list;
 use crate::{Environment, WorkingCopy, bwrap};
 
 /// What leads to the person's desktop and to their other programs.
@@ -26,12 +27,6 @@ pub struct Setup<'a> {
     pub protected: &'a [String],
     /// The file for what the command says.
     pub log: &'a Path,
-}
-
-/// The texts of a list in the settings. None when it is not there, and a fault when it is something else.
-fn list(of: &Table, name: &str) -> Result<Option<Vec<String>>> {
-    let texts = |value: &Value| serde_json::from_value(value.clone()).map_err(|_| Fault::new(format!("`{name}` must be a list of texts")));
-    of.get(name).map(texts).transpose()
 }
 
 impl Setup<'_> {

@@ -1,16 +1,18 @@
 //! One session of a coding agent, from its account to its end: the environment that it gets, the texts that it reads, the
 //! setup command in a box of its own, and the locked start.
 //!
-//! What a session may reach comes in as data, a [`Policy`]. Who decides it, the login on GitHub and the order of a run are
-//! not here.
+//! What a session may reach is a [`Policy`], and [`reach`] makes it from the settings. The login on GitHub and the order of a
+//! run are not here.
 pub mod agent;
 pub mod briefing;
 mod bwrap;
+pub mod checks;
 pub mod claude_code;
 pub mod copy;
 pub mod environment;
 mod group;
 mod held;
+pub mod reach;
 pub mod setup;
 
 pub use agent::{CodingAgent, End, Fit, Policy, Session};

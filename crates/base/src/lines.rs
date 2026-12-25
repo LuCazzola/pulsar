@@ -32,6 +32,17 @@ pub fn state_labels(azimuth: Option<&str>) -> Vec<String> {
     out
 }
 
+/// The label of each state of a task, from the text of `azimuth.toml`. Without that file it is the name of the state.
+pub fn labels(azimuth: Option<&str>) -> BTreeMap<String, String> {
+    let named = azimuth.map(|text| tables::parse(text).unwrap_or_default());
+    let label = |state: &str| {
+        let Some(named) = &named else { return state.to_string() };
+        let usual = if state == AZIMUTH.0 { AZIMUTH.1 } else { state };
+        Some(tables::text(tables::table(named, "labels"), state)).filter(|label| !label.is_empty()).unwrap_or(usual).to_string()
+    };
+    WORK_STATES.iter().map(|state| (state.to_string(), label(state))).collect()
+}
+
 /// The `first` agents and the lines of a constellation's table. `order` has the names of the lines as the file has them,
 /// and `taken` the labels that are no mark. Without `[branches]` all agents are `first`.
 pub fn read(spec: &Table, order: &[String], taken: &[String]) -> Result<(Vec<String>, Vec<Line>), String> {
