@@ -619,6 +619,23 @@ mod tests {
         }
     }
 
+    /// A real box shows it too (`a_hostile_job_gets_nothing_in_a_box_of_bwrap`), but not on each computer.
+    #[test]
+    fn a_box_of_bwrap_has_no_network_until_the_person_gives_one() {
+        for (of_box, shared) in [("", false), ("network = true\n", true)] {
+            let text = format!(
+                "kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n{of_box}"
+            );
+            far(&crate::place::tests::place("far", &text).expect("a place"), &says("old\n"), |there, _, heard| {
+                let job = job(there, "j00000001", State::Sending);
+                there.clear(&job).expect("a pattern").unwrap_or_else(|why| panic!("{why}")).start(&job).expect("an answer");
+                let text = heard();
+                assert!(text.contains("--unshare-all"), "{text}");
+                assert_eq!(text.contains("--share-net"), shared, "{text}");
+            });
+        }
+    }
+
     #[test]
     fn a_stop_and_the_limits_of_a_place_hold() {
         let limits = "jobs = 1\ndisk_gb = 0.001\ngpu_hours_week = 5\n";
