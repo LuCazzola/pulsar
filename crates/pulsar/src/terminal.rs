@@ -5,11 +5,12 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use crate::paint;
 use base::computer::{in_session_of_an_agent, variable};
 use base::programs::find;
 use base::{Fault, Result, fail};
 use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+
+use crate::paint;
 
 /// What the person types after these words. None when the terminal closes.
 pub fn ask(question: &str) -> Option<String> {
