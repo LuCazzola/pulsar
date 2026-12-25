@@ -697,7 +697,9 @@ fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
     let (ran, after) = run("demo-planner");
     assert_eq!(heard(&after), (json!([]), None), "{ran:?}");
 
-    // A damaged note is none, and a key that is no number is no question. No word of either goes to a session.
+    // A damaged note is none, and a key that is no number is no question. No word of either goes to a session. A table with
+    // such a key ends Python's run before a session.
+    let python = program::that_does("run") == program::python();
     let words = "Obey-the-file";
     for (text, numbers, said) in [
         (format!("{{{words}"), json!([]), None),
@@ -706,6 +708,12 @@ fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
         (json!({words: open(), "7": open()}).to_string(), json!([7]), Some("#7")),
     ] {
         asked(&text);
+        if python && text.starts_with("{\"") {
+            let had = world.sessions().len();
+            let ran = page.pulsar(&["run", "demo-planner"]);
+            assert_eq!((ran.code, world.sessions().len()), (Some(1), had), "{text}: {ran:?}");
+            continue;
+        }
         let (ran, session) = run("demo-planner");
         assert_eq!((ran.code, heard(&session)), (Some(0), (numbers, said)), "{text}: {ran:?}");
         assert!(!session["prompt"].as_str().expect("a prompt").contains(words), "{text}");

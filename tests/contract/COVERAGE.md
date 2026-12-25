@@ -94,6 +94,8 @@ What the Rust `run` does not do yet:
 
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
+Known difference: a cut planner that finds the planning round taken keeps its note and its locks in Rust, so the next run goes on with it (`stops::a_cut_planner_that_finds_the_round_taken_keeps_its_note_and_its_locks`). Python gives both up. A `questions.json` with a key which is no number ends Python's run of the planner before its session. Rust leaves out what it cannot read (`page::a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply`).
+
 One case still needs Python's `run`: `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not` makes 31 minutes pass by the clock on the wall. `crates/pulsar/tests/cases_with_pythons_run/` names it. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's.
 
 Known difference: Python times the lock of another computer by the clock on the wall, and the Rust program by the time since its own start, which never jumps (#147). `clock::an_older_time_in_the_note_of_a_lock_ends_it_for_python_only` shows both. That Rust takes over a lock after 30 minutes, not after 29, and counts anew after a new sign, is in `rust_takes_over_a_lock_of_python_that_is_over_and_no_other` of `crates/desk/tests/locks.rs`.
