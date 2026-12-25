@@ -2,7 +2,7 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
-use crate::text::{self, line_of};
+use crate::text::{self, line_of, plain_line};
 use crate::{Computer, Result, files, tables};
 
 /// GitHub's form of a time, which the page reads.
@@ -38,11 +38,12 @@ pub fn noted(computer: &Computer, repo: &str) -> Vec<(String, String)> {
     all.values().filter(holds).map(|one| (text(one, "text"), text(one, "since"))).collect()
 }
 
-/// What the page's loop said last of the live page, and the last requests from the page.
+/// What the page's loop said last of the live page, and the last requests from the page. Both are for a terminal, and a line
+/// of an older version or of the Python program may hold what a terminal obeys.
 pub fn from_the_page(computer: &Computer, repo: &str) -> (String, Vec<String>) {
     let page = computer.state.join("page");
     let said = tables::text(&files::note(&page.join("live.json")), "said").to_string();
     let log = files::text(&page.join(repo).join("requests.log")).ok().flatten().unwrap_or_default();
     let lines: Vec<&str> = log.lines().collect();
-    (said, lines[lines.len().saturating_sub(10)..].iter().map(ToString::to_string).collect())
+    (plain_line(&said), lines[lines.len().saturating_sub(10)..].iter().map(|line| plain_line(line)).collect())
 }

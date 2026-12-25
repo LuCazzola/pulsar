@@ -162,6 +162,8 @@ Known differences of the requests:
 - A commit that GitHub does not name, with a time more than 15 minutes ahead, is refused in Rust. In Python it waits.
 - Both refuse a time without a zone. Rust also takes no other form of ISO 8601 than that of the page.
 
+Known difference: a refusal names a wrong key of a request. Python's `status` prints it as it is, so a request could write control sequences to the terminal. The Rust program puts `?` for each such sign. `page_words::a_request_cannot_write_to_the_persons_terminal` and `page_words::a_line_that_was_written_before_is_shown_harmless` show it.
+
 Known difference: the runner's side in Rust reads no more notes of a session after 100 wrong ones. It also tells when its index was damaged, where Python starts a new one in silence.
 
 Known difference: Python's check of a phone's token takes each answer that it does not know for a missing permission, also a 502 of GitHub's server (#105). So a token that is too wide can pass. The Rust check takes only 403 and 404 for that. After another answer it takes no token, and says that the token was not checked.
