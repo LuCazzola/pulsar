@@ -2,8 +2,7 @@
 //! folder in it can name programs. The runner reads it, writes in it and asks git about it in the ways of this file only.
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
@@ -11,12 +10,14 @@ use std::time::{Duration, SystemTime};
 
 use base::programs::{ASK, CLONE, Said, command, end_of, git, must};
 use base::{Fault, Result, fail};
-use rustix::fs::{CWD, Mode, OFlags, openat, renameat};
+
+use crate::folder::{Folder, Stands};
 
 /// The most bytes of a file that names something, such as git's `HEAD`, and of git's list of files.
 const SMALL: u64 = 10_000;
 const INDEX: u64 = 500_000_000;
 
+#[derive(Debug)]
 pub struct WorkingCopy(PathBuf);
 
 impl WorkingCopy {
@@ -82,41 +83,22 @@ impl WorkingCopy {
         &self.0
     }
 
-    /// Open the folder above `name`, one name after the other, and give it with the last name. A link on the way is an error.
-    fn above<'a>(&self, name: &'a Path) -> io::Result<(OwnedFd, &'a Path)> {
-        let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let mut at = openat(CWD, &self.0, folder, Mode::empty())?;
-        let mut parts = name.components().peekable();
-        while let Some(part) = parts.next() {
-            let Component::Normal(part) = part else { break };
-            if parts.peek().is_none() {
-                return Ok((at, Path::new(part)));
-            }
-            at = openat(&at, part, folder, Mode::empty())?;
-        }
-        Err(io::Error::new(io::ErrorKind::InvalidInput, "no path inside the working copy"))
-    }
-
-    /// Open a file to read it, and follow no link.
-    pub(crate) fn open(&self, name: &Path) -> io::Result<File> {
-        let (above, last) = self.above(name)?;
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        Ok(openat(&above, last, flags, Mode::empty())?.into())
+    /// The folder by its handle.
+    pub(crate) fn top(&self) -> io::Result<Folder> {
+        Folder::at(&self.0)
     }
 
     /// The bytes of a plain file, None when there is none, it is larger than `most`, or a link is on the way. A file with a
     /// second name counts as none: that name could be the one of a file of the person.
     pub fn read(&self, name: &str, most: u64) -> Option<Vec<u8>> {
-        let mut file = self.open(Path::new(name)).ok()?;
-        let about = file.metadata().ok().filter(|about| about.is_file() && about.nlink() == 1 && about.len() <= most)?;
-        let mut bytes = Vec::with_capacity(about.len().try_into().ok()?);
-        (&mut file).take(most).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
+        let (above, last) = self.top().ok()?.above(Path::new(name)).ok()?;
+        above.read(last, most)
     }
 
     /// The end of a plain file, `most` bytes of it. None as for [`WorkingCopy::read`], but not for its size.
     pub fn tail(&self, name: &str, most: u64) -> Option<Vec<u8>> {
-        let mut file = self.open(Path::new(name)).ok()?;
+        let (above, last) = self.top().ok()?.above(Path::new(name)).ok()?;
+        let mut file = above.open(last).ok()?;
         let about = file.metadata().ok().filter(|about| about.is_file() && about.nlink() == 1)?;
         file.seek(SeekFrom::Start(about.len().saturating_sub(most))).ok()?;
         let mut bytes = Vec::new();
@@ -127,25 +109,11 @@ impl WorkingCopy {
     /// Write a file, and follow no link. It writes into the file that is there: the sandbox of a program that is left over
     /// holds this very file, and a new one under the name would be free of that. What is no plain file is replaced.
     pub fn write(&self, name: &str, content: &[u8]) -> Result<()> {
-        let full = self.0.join(name);
-        self.put(Path::new(name), content).map_err(|error| Fault::at(&full, error))
-    }
-
-    fn put(&self, name: &Path, content: &[u8]) -> io::Result<()> {
-        let (above, last) = self.above(name)?;
-        let quiet = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        if let Ok(there) = openat(&above, last, quiet | OFlags::NONBLOCK, Mode::empty()) {
-            let mut there = File::from(there);
-            let about = there.metadata()?;
-            if about.is_file() && about.nlink() == 1 {
-                there.set_len(0)?;
-                return there.write_all(content);
-            }
-        }
-        let part = format!(".pulsar-{}", std::process::id());
-        let new = openat(&above, &part, quiet | OFlags::CREATE | OFlags::EXCL, Mode::from_raw_mode(0o600))?;
-        File::from(new).write_all(content)?;
-        Ok(renameat(&above, &part, &above, last)?)
+        let put = || {
+            let (above, last) = self.top()?.above(Path::new(name))?;
+            above.write(last, content)
+        };
+        put().map_err(|error| Fault::at(&self.0.join(name), error))
     }
 
     /// Hold git's folder: `.git/commondir` names the folder that git takes its settings from, and the coding agent runs git
@@ -181,13 +149,11 @@ impl WorkingCopy {
     /// the link goes.
     pub fn remove_folder(&self, name: &Path) -> Result<()> {
         let remove = || {
-            let (above, last) = self.above(name)?;
-            // By the open folder above it: nobody can put a link in its way any more.
-            let at = Path::new("/proc/self/fd").join(above.as_raw_fd().to_string()).join(last);
-            if !fs::symlink_metadata(&at)?.is_dir() {
+            let (above, last) = self.top()?.above(name)?;
+            if above.stands(last)? != Stands::Folder {
                 return Err(io::Error::from(io::ErrorKind::NotADirectory));
             }
-            fs::remove_dir_all(&at)
+            above.remove(last)
         };
         remove().map_err(|error| Fault::at(&self.0.join(name), error))
     }
@@ -200,10 +166,8 @@ impl WorkingCopy {
         if fs::symlink_metadata(own.join("commondir")).is_ok() && common.as_deref() != Some(b".\n") {
             return None;
         }
-        let made = tempfile::Builder::new().prefix("pulsar-git-").tempdir().ok()?;
+        let made = git_folder(&head, index.as_deref())?;
         let at = made.path();
-        fs::write(at.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n").ok()?;
-        fs::write(at.join("HEAD"), head).ok()?;
         for name in ["objects", "refs", "packed-refs", "logs", "shallow"] {
             match fs::symlink_metadata(own.join(name)) {
                 Ok(about) if about.is_symlink() => return None,
@@ -213,24 +177,58 @@ impl WorkingCopy {
         }
         fs::create_dir(at.join("info")).ok()?;
         fs::write(at.join("info/exclude"), self.read(".git/info/exclude", SMALL * 100).unwrap_or_default()).ok()?;
-        if let Some(index) = index {
-            // Git trusts the size and the time of a file that is older than its list. A new list would hide a change made in
-            // the same moment, and with one this old git reads each file.
-            fs::write(at.join("index"), index).ok()?;
-            File::options().write(true).open(at.join("index")).ok()?.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1)).ok()?;
-        }
-        let (first, rest) = args.split_first()?;
-        // A repository inside the folder has settings of its own, which git would read there.
-        let quiet: &[&str] = if ["status", "diff"].contains(first) { &["--ignore-submodules=all"] } else { &[] };
-        let mut git = command("git", &[&[*first], quiet, rest].concat(), Some(top));
-        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
-            git.env_remove(name);
-        }
-        git.env("GIT_DIR", at).env("GIT_WORK_TREE", top).env("GIT_CONFIG_GLOBAL", "/dev/null");
-        let on = ["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_NO_LAZY_FETCH"].map(|name| (name, "1"));
-        git.envs(on).envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat")]);
-        Some(end_of(git, Some(ASK)))
+        Some(ask(at, top, args))
     }
+}
+
+/// Git's list of files, with the mode of each. The question needs nothing else of the copy, so nothing else is looked at. None
+/// when git would not take this folder for its own: it would look for another one, such as the copy itself.
+pub(crate) fn listed(git: &Folder) -> Option<Vec<(String, PathBuf)>> {
+    let name = OsStr::new;
+    let folder = |of: &str| git.stands(name(of)).ok() == Some(Stands::Folder);
+    let index = git.read(name("index"), INDEX);
+    if !folder("objects") || !folder("refs") || index.is_none() && git.stands(name("index")).ok() != Some(Stands::Nothing) {
+        return None;
+    }
+    let made = git_folder(&git.read(name("HEAD"), SMALL)?, index.as_deref())?;
+    ["objects", "refs"].iter().try_for_each(|name| fs::create_dir(made.path().join(name))).ok()?;
+    let said = ask(made.path(), made.path(), &["ls-files", "-s", "-z"]);
+    let entry = |entry: &[u8]| {
+        let tab = entry.iter().position(|byte| *byte == b'\t')?;
+        let mode = String::from_utf8_lossy(&entry[..tab]).split(' ').next()?.to_string();
+        Some((mode, PathBuf::from(OsStr::from_bytes(&entry[tab + 1..]))))
+    };
+    if said.ok { said.out.split(|byte| *byte == 0).filter(|line| !line.is_empty()).map(entry).collect() } else { None }
+}
+
+/// A folder for one question to git, with no settings of the copy in it.
+fn git_folder(head: &[u8], index: Option<&[u8]>) -> Option<tempfile::TempDir> {
+    let made = tempfile::Builder::new().prefix("pulsar-git-").tempdir().ok()?;
+    let at = made.path();
+    fs::write(at.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n").ok()?;
+    fs::write(at.join("HEAD"), head).ok()?;
+    if let Some(index) = index {
+        // Git trusts the size and the time of a file that is older than its list. A new list would hide a change made in
+        // the same moment, and with one this old git reads each file.
+        fs::write(at.join("index"), index).ok()?;
+        File::options().write(true).open(at.join("index")).ok()?.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1)).ok()?;
+    }
+    Some(made)
+}
+
+/// Ask git with this folder as its own, and nothing from the environment or the settings of this computer.
+fn ask(at: &Path, top: &Path, args: &[&str]) -> Said {
+    let Some((first, rest)) = args.split_first() else { return unsafe_git() };
+    // A repository inside the folder has settings of its own, which git would read there.
+    let quiet: &[&str] = if ["status", "diff"].contains(first) { &["--ignore-submodules=all"] } else { &[] };
+    let mut git = command("git", &[&[*first], quiet, rest].concat(), Some(top));
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+        git.env_remove(name);
+    }
+    git.env("GIT_DIR", at).env("GIT_WORK_TREE", top).env("GIT_CONFIG_GLOBAL", "/dev/null");
+    let on = ["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_NO_LAZY_FETCH"].map(|name| (name, "1"));
+    git.envs(on).envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat")]);
+    end_of(git, Some(ASK))
 }
 
 fn unsafe_git() -> Said {
