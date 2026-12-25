@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -52,7 +52,7 @@ pub(crate) const LIMIT: Duration = Duration::from_secs(50);
 /// The seconds that [`World::wait_for`] waits instead, for a program that is known to bring nothing about.
 pub const PATIENCE: &str = "CONTRACT_PATIENCE";
 /// Where the real programs are. A case never uses the PATH of the person.
-pub(crate) const SYSTEM: &str = "/usr/bin:/bin";
+pub const SYSTEM: &str = "/usr/bin:/bin";
 /// Programs that act outside the case. The stand-in for `claude`, `gh`, `systemctl`, `systemd-run` and `loginctl`
 /// answers; it refuses the others, so a case that needs one sees that it has none.
 const STAND_INS: &[&str] = &[
@@ -146,8 +146,11 @@ impl World {
         if typed != program::that_does("run") {
             world.write("typed", &format!("{}:", typed.parent().expect("its folder").display()));
         }
+        // Each is a link to the one compiled program, which reads from the link what it stands in for and in which case.
+        // No shell starts before it. All cases share the program, so nobody may write to it through a link.
+        fs::set_permissions(stand_in, fs::Permissions::from_mode(0o555)).expect("the stand-in that cargo built");
         for name in STAND_INS {
-            world.program(name, &format!("CONTRACT_WORLD='{}' exec '{stand_in}' {name} \"$@\"", at.display()));
+            symlink(stand_in, world.path("bin").join(name)).expect("a stand-in on the PATH");
         }
         // The preflight asks for the smallest box, which an agent's sandbox refuses. This answers that question alone.
         world.program(
@@ -232,6 +235,7 @@ impl World {
     }
 
     fn program_at(&self, path: &Path, script: &str) {
+        let _ = fs::remove_file(path); // a stand-in there is a link: the script takes its place, and is not written into it
         write_program(path, format!("#!/bin/sh\n{script}\n"));
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("a program can start");
     }

@@ -34,7 +34,6 @@ fn session(world: &Path, args: &[String]) -> i32 {
     let given = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).map_or("", String::as_str);
     let settings: Value = serde_json::from_str(given("--settings")).unwrap_or_default();
     let env: BTreeMap<String, String> = std::env::vars_os()
-        .filter(|(name, _)| name != "CONTRACT_WORLD") // the case set it for this program alone
         .map(|(name, value)| (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned()))
         .collect();
     let agent = env.get("PULSAR_AGENT").cloned().unwrap_or_default();
@@ -173,8 +172,7 @@ fn refusal(settings: &Value, tool: &str, input: &Value, work: &Path) -> Option<S
 }
 
 fn shell(command: &str, input: &str) -> std::io::Result<Output> {
-    let world = std::env::var_os("CONTRACT_WORLD").expect("a script of the case starts this");
-    let mut path = fs::read_to_string(Path::new(&world).join("typed")).unwrap_or_default(); // where a typed `pulsar` is
+    let mut path = fs::read_to_string(crate::WORLD.get().expect("main set it").join("typed")).unwrap_or_default(); // where a typed `pulsar` is
     path += &std::env::var("PATH").unwrap_or_default();
     let mut child = Command::new("sh")
         .env("PATH", path)
@@ -182,7 +180,6 @@ fn shell(command: &str, input: &str) -> std::io::Result<Output> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env_remove("CONTRACT_WORLD")
         .spawn()?;
     let _ = child.stdin.take().map(|mut pipe| pipe.write_all(input.as_bytes())); // a command need not read it
     child.wait_with_output()
