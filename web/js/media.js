@@ -45,12 +45,16 @@ function ready(el) {
   play(el);
 }
 
-const near = new IntersectionObserver(list => list.forEach(({target: el, isIntersecting}) => {
+// A slow machine hands over several reports of an element in one delivery. Only the newest says where it is: an older
+// one must not free a file that the newer one has just asked for.
+const watch = (on, options) => new IntersectionObserver(list => new Map(list.map(e => [e.target, e])).forEach(on), options);
+
+const near = watch(({target: el, isIntersecting}) => {
   if (isIntersecting) return load(el);
   const it = known.get(el);
   if (it && el.tagName === 'VIDEO' && it.url) { it.plays = !el.paused; el.pause(); }
-}));
-const far = new IntersectionObserver(list => list.forEach(e => { if (!e.isIntersecting) free(e.target); }), {rootMargin: '100% 0px'});
+});
+const far = watch(e => { if (!e.isIntersecting) free(e.target); }, {rootMargin: '100% 0px'});
 
 // After each drawing: takes care of what is new on the page, and lets go of what has left it.
 export function tend(root, get) {
