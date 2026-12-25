@@ -2,7 +2,7 @@
 
 `web/` is the page you open on your phone or computer. It shows what needs you, and it sends your answers. It is plain files: no build, no server, no project data in them.
 
-Look at it first: `python3 -m http.server -d web`, then open <http://localhost:8000/?demo>. The example speaks with nobody.
+Look at it first: <https://lucazzola-pulsar.github.io/?demo>. The example speaks with nobody.
 
 ## Where it is
 
@@ -120,7 +120,7 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 - All data becomes text nodes. Trusted Types makes the browser refuse markup from a string (in browsers that have it).
 - A link from the data must lead to `https://github.com/`. The page makes the address of a merge itself.
 - A file is shown only if its name is a hash with the ending of a picture or a video. The page opens no SVG and no HTML from the data.
-- The sign-in in the QR code is encrypted with the 12 characters (60 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys. One is for an HMAC-SHA-256 stream over the token, the other signs the result. It is not AES, because Python's standard library has none.
+- The sign-in in the QR code is encrypted with the 12 characters (60 bits). PBKDF2-SHA-256, with a million rounds and a new salt, makes two keys. One is for an HMAC-SHA-256 stream over the token, the other signs the result. It is not AES: the format comes from the version before, in Python, whose standard library has none.
 - The page takes the sign-in out of the address and the tab's history before anything else loads. What follows the `#` never goes to a server.
 - What waits to be sent is kept encrypted too.
 - Inside another page, it shows nothing and takes no sign-in. A static host cannot send the header `frame-ancestors`, so the check is in the page.

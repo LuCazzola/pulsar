@@ -13,6 +13,7 @@ use github::api::Api;
 use github::app::Role;
 use github::login::{self, Login};
 use github::milestones::Preference;
+use github::reviews::MergeRules;
 use guard::role::PROTECTED;
 use jiff::{SignedDuration, Zoned};
 use page::store::Store;
@@ -210,6 +211,7 @@ impl Attempt<'_> {
         let limits = Limits::of(&settings)?;
         has_room(computer, limits)?;
         let protected = reach::protected(&settings, &PROTECTED)?;
+        MergeRules::of(&settings)?; // a list that keeps nothing for the person starts no session
         let (app, bot) = preflight::app(computer, repo, url)?; // before the setup, which can take long
 
         // A cut session brings its locks along, and the desk goes on with them.

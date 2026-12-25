@@ -1,19 +1,28 @@
-//! One program that stands in for those that act outside a case. Its first argument says for which. A script in `bin/` of
-//! the case starts it, and names the folder of the case in `CONTRACT_WORLD`.
+//! One program that stands in for those that act outside a case. `bin/` of the case has a link to it under each name, so
+//! the path that started it says which one it is, and the folder of the case.
 mod claude;
 mod gh;
 
+use std::ffi::OsStr;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// The folder of the case.
+static WORLD: OnceLock<PathBuf> = OnceLock::new();
 
 fn main() {
-    let world = PathBuf::from(std::env::var_os("CONTRACT_WORLD").expect("a script of the case starts this"));
+    // As Linux was asked to start it. The first argument is only the name, where the PATH was searched.
+    let link = Path::new(OsStr::from_bytes(rustix::param::linux_execfn().to_bytes()));
+    let name = link.file_name().and_then(OsStr::to_str).expect("a link of the case starts this");
+    let case = link.parent().and_then(Path::parent).expect("the link is in bin/ of the case");
+    let world = WORLD.get_or_init(|| std::path::absolute(case).expect("the folder of the case"));
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (name, args) = args.split_first().expect("the program that this stands in for");
-    std::process::exit(match name.as_str() {
-        "claude" => claude::main(&world, args),
-        "gh" => gh::main(&world, args),
-        "systemctl" | "systemd-run" | "loginctl" => systemd(&world, name, args),
+    std::process::exit(match name {
+        "claude" => claude::main(world, &args),
+        "gh" => gh::main(world, &args),
+        "systemctl" | "systemd-run" | "loginctl" => systemd(world, name, &args),
         _ => {
             eprintln!("this case has no stand-in for {name}: World::program gives it one");
             97

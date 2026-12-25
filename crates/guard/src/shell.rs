@@ -1509,7 +1509,8 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) -> Result<(), Unsure> 
             if base(&part.words[shell]) == "eval" {
                 texts.push(args.join(" "));
             } else {
-                match options::arguments(args) {
+                // `bash "$s" --flag` runs a script file. The text of a `-c` is the word as it stands.
+                match options::arguments(&input::as_read(&part)[shell + 1..]) {
                     Ok(shell) => texts.extend(shell.text.and_then(|at| args.get(at)).cloned()),
                     // `grep bash --color` starts no shell.
                     Err(why) if names(&part.words).0.contains(&shell) => return Err(why),
@@ -2659,6 +2660,19 @@ mod tests {
             "ENV=\"$e\" sh deploy.sh",
             "find . -name '*.sh' | xargs -n1 bash",
             "find . -name '*.sh' | xargs -I{} bash {}",
+            "bash \"$S\" --flag",
+            "bash \"$S\" --json",
+            "bash \"$S\" --out x",
+            "bash \"$S\" -y",
+            "sh \"$S\" --dry-run 2>&1 | tail",
+            "for f in tests/*.sh; do bash \"$f\" --quick || exit 1; done",
+            "ls *.sh | parallel bash",
+            "ls *.gz | parallel -j4 -k gunzip",
+            "ls *.gz | parallel --jobs=4 --bar gzip {}",
+            "ls *.gz | parallel 'gzip -9 {}'",
+            "cat f | parallel --pipe wc -l",
+            "ls *.gz | parallel -i{} gzip {}",
+            "ls *.gz | parallel --env X --linebuffer -E END gzip",
             "ls *.gz | parallel gunzip",
             "ls *.gz | parallel -j 4 gunzip",
             "ls | xargs -I{} sh -c 'wc -l {}'",
@@ -2688,6 +2702,18 @@ mod tests {
             "cat f | xargs -I{} sh -c 'echo {} | sh'",
             "echo 'gh a' | parallel",
             "echo 'gh a' | parallel -j 4",
+            "echo 'g\"h\" a' | parallel --jobs 4",
+            "echo 'g\"h\" a' | parallel --delay 1",
+            "echo 'g\"h\" a' | parallel --tagstring x",
+            "echo 'g\"h\" a' | parallel --colsep x",
+            "echo 'g\"h\" a' | parallel --no-such-option x",
+            "echo 'g\"h\" a' | parallel 'eval {}'",
+            "echo 'g\"h\" a' | parallel eval",
+            "cat f | parallel --pipe bash",
+            "cat f | parallel --pipe sh",
+            "cat f | parallel --pipe 'bash -s'",
+            "cat f | parallel 'echo {} | sh'",
+            "cat f | parallel 'sh -c {}'",
         ] {
             assert_eq!(seen(text), (true, true), "{text:?}");
         }

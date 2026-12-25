@@ -143,17 +143,149 @@ enum Made {
     Words,
 }
 
-/// Whether `parallel` has a program in its words, so that its input is no command.
+/// The options of `parallel` that take no value, and those that do. An option that is not here can take the next word.
+const PARALLEL_FLAGS: [&str; 42] = [
+    "--keep-order",
+    "--keeporder",
+    "--null",
+    "--quote",
+    "--verbose",
+    "--ungroup",
+    "--group",
+    "--line-buffer",
+    "--linebuffer",
+    "--lb",
+    "--no-run-if-empty",
+    "--bar",
+    "--progress",
+    "--eta",
+    "--dry-run",
+    "--dryrun",
+    "--will-cite",
+    "--no-notice",
+    "--gnu",
+    "--tag",
+    "--shuf",
+    "--xargs",
+    "--pipe",
+    "--pipepart",
+    "--pipe-part",
+    "--spreadstdin",
+    "--spread-stdin",
+    "--trim",
+    "--files",
+    "--cleanup",
+    "--transfer",
+    "--wait",
+    "--semaphore",
+    "--tty",
+    "--nonall",
+    "--onall",
+    "--resume",
+    "--resume-failed",
+    "--retry-failed",
+    "--noswap",
+    "--interactive",
+    "--exit",
+];
+const PARALLEL_VALUES: [&str; 36] = [
+    "--jobs",
+    "--max-args",
+    "--max-replace-args",
+    "--max-procs",
+    "--max-lines",
+    "--max-chars",
+    "--delimiter",
+    "--arg-file",
+    "--arg-sep",
+    "--delay",
+    "--timeout",
+    "--retries",
+    "--halt",
+    "--joblog",
+    "--tagstring",
+    "--colsep",
+    "--results",
+    "--workdir",
+    "--wd",
+    "--block",
+    "--tmpdir",
+    "--nice",
+    "--load",
+    "--sshlogin",
+    "--sshloginfile",
+    "--slf",
+    "--sshdelay",
+    "--env",
+    "--return",
+    "--transferfile",
+    "--basefile",
+    "--id",
+    "--header",
+    "--memfree",
+    "--profile",
+    "--eof",
+];
+/// The letters that take no value, those that take one, and those whose value can only be joined to them: `-i{}`.
+const PARALLEL_LETTERS: (&str, &str, &str) = ("k0qtvuXmrxp", "jnNPLdaISECsJ", "ile");
+/// With one of these, the program reads the input itself.
+const PARALLEL_PIPES: [&str; 5] = ["--pipe", "--pipepart", "--pipe-part", "--spreadstdin", "--spread-stdin"];
+
+/// Whether `parallel` has a program in its words, so that its input is no command. An option that is not known leaves that
+/// open, and so does a program that runs its words or reads commands from them.
 pub(crate) fn has_a_program(words: &[String]) -> bool {
-    let mut words = words.iter();
-    while let Some(word) = words.next() {
-        if ["-j", "-n", "-N", "-P", "-L", "-d", "-a", "-I"].contains(&word.as_str()) {
-            words.next();
-        } else if !word.starts_with('-') {
-            return !word.starts_with([':', '{', '$']);
+    let (mut at, mut piped) = (0, false);
+    while let Some(word) = words.get(at).filter(|word| word.len() > 1 && word.starts_with('-')) {
+        at += 1;
+        if word == "--" {
+            break;
+        }
+        if word.starts_with("--") {
+            let (name, value) = word.split_once('=').map_or((word.as_str(), false), |(name, _)| (name, true));
+            piped |= PARALLEL_PIPES.contains(&name);
+            if PARALLEL_VALUES.contains(&name) {
+                at += usize::from(!value);
+            } else if !PARALLEL_FLAGS.contains(&name) {
+                return false;
+            }
+            continue;
+        }
+        for (place, letter) in word.char_indices().skip(1) {
+            if PARALLEL_LETTERS.1.contains(letter) {
+                at += usize::from(place + 1 == word.len()); // `-j4` holds its value
+                break;
+            }
+            if PARALLEL_LETTERS.2.contains(letter) {
+                break;
+            }
+            if !PARALLEL_LETTERS.0.contains(letter) {
+                return false;
+            }
         }
     }
-    false
+    let program = words.get(at..).unwrap_or_default();
+    let program = program.split(|word| word.starts_with(":::")).next().unwrap_or_default();
+    program.first().is_some_and(|word| !word.starts_with(['{', '$'])) && !runs_its_input(&program.join(" "), piped)
+}
+
+/// Whether the program of `parallel`, which a shell reads as one text, makes commands of the input: `eval`, a place as a name
+/// or as the text of a `-c`, or a shell that reads a pipe.
+fn runs_its_input(text: &str, piped: bool) -> bool {
+    let Ok(script) = read_at(text, 1) else { return true };
+    let has_place = |word: &String| word.contains('{');
+    let runs = |(place, part): (usize, &Part)| {
+        let Some(at) = program(&part.words) else { return false };
+        let name = &part.words[at];
+        let text_of_shell = || {
+            let args = &part.words[at + 1..];
+            let text = arguments(args).ok().and_then(|shell| shell.text);
+            text.is_some_and(|text| args.get(text).is_none_or(has_place))
+        };
+        ["eval", "source", "."].contains(&base(name))
+            || has_place(name)
+            || is_shell(name) && (text_of_shell() || (piped || place > 0) && takes_commands(part, 1))
+    };
+    script.lines.iter().any(|line| line.iter().enumerate().any(runs))
 }
 
 /// Whether a place of an input word is only data in this `-c` text: it stands behind a program that only prints or works on
@@ -170,9 +302,7 @@ fn is_only_data(text: &str, has_place: &impl Fn(&String) -> bool) -> bool {
 
 fn makes_commands(words: &[String]) -> Made {
     let names = names(words).0;
-    if let Some(last) = names.last().filter(|last| base(&words[**last]) == "parallel")
-        && !has_a_program(&words[last + 1..])
-    {
+    if names.iter().any(|at| base(&words[*at]) == "parallel" && !has_a_program(&words[at + 1..])) {
         return Made::Commands;
     }
     let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else {
