@@ -59,6 +59,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | Crate | For | May import |
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
+| `crates/desk` | what the runner does on GitHub with its own token: the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github` and `crates/guard` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, and the tokens of the app | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
@@ -90,6 +91,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **`runs.rs` in `base` alone knows the files of a run**: the records, the note of the agent at work, and the planned stop. It writes a record too, because who finds a run that died records it.
 - **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
 - **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.
+- **The runner's token is a type of its own.** `App::runner_token` makes a `RunnerToken`, and nothing for a session takes one. Git gets it by a file that only this user reads, for GitHub alone, and the file goes after each call.
+- **A look at the default branch gives one answer.** `watch::look` says whether something may start, also after three looks with no answer of GitHub. An entry of GitHub's record that names nobody raises the alarm too.
 - **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
@@ -255,6 +258,7 @@ A lock is a reference on the project, `refs/pulsar/locks/issue-<n>`, `pull-<n>` 
 
 - Each change is a `git push` with a lease on the value it replaces, so it is one atomic step. GitHub's REST calls take no expected value.
 - No clocks are compared. The holder gives a sign each 5 minutes. A lock is over when a computer saw the same sign for 30 minutes on its own clock.
+- A clock that jumps ends no lock early in the Rust program. It counts the time since the start of the computer, and notes it for each sign in `locks/<repo>.clock.json`. After a restart the 30 minutes begin again. For Python on the same computer it also writes `locks/<repo>.seen.json`, and never reads that file. The Python program counts a jump forward as time that passed.
 - The runner takes locks, never the session. A session that lost one sends nothing more. A cut session keeps its locks until another computer takes them.
 - GitHub's documents neither promise nor forbid such references. When GitHub refuses them, the work goes on without locks, and the page and `pulsar doctor` say so.
 

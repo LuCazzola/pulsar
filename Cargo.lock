@@ -167,6 +167,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "desk"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "contract",
+ "github",
+ "guard",
+ "jiff",
+ "regex",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
