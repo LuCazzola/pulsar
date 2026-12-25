@@ -7,7 +7,7 @@ use contract::{World, json_file, program, world};
 use serde_json::{Value, json};
 
 fn python() -> bool {
-    program::that_does("run") == program::python()
+    program::is_python()
 }
 
 fn squad() -> World {

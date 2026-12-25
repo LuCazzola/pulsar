@@ -56,6 +56,20 @@ fn files_below(folder: &Path) -> BTreeMap<String, (Vec<u8>, u32)> {
 }
 
 #[test]
+fn a_program_that_an_offered_command_put_in_local_bin_is_found() {
+    let world = world!().before_setup();
+    let claude = world.path("bin").join("claude");
+    let stand_in = fs::read_link(&claude).expect("the stand-in");
+    fs::remove_file(&claude).expect("the coding agent is not installed");
+    // The installer of the coding agent, as far as this case needs it: each other command of `bash` stays as it was.
+    let put = format!("mkdir -p \"$HOME/.local/bin\" && ln -s '{}' \"$HOME/.local/bin/claude\"", stand_in.display());
+    world.program("bash", &format!("case \"$*\" in *claude.ai/install.sh*) {put} ;; *) exec /bin/bash \"$@\" ;; esac"));
+    let asked = [("Start?", "y"), ("Run it now?", "y")];
+    let ran = at_terminal_meanwhile(&world, &["setup"], &asked, || {});
+    assert!(!ran.lines_with(&["PASS", " tools: "]).is_empty(), "{}", ran.out);
+}
+
+#[test]
 fn a_fresh_repository_reaches_all_gates_with_one_yes() {
     let world = world!().before_setup();
     let first = world.at_terminal(&["setup"], "y\n");
@@ -310,7 +324,7 @@ fn a_second_computer_gets_a_key_and_no_second_app() {
 /// A whole copy of the program under test, with another version. The answer is that version: `wanted`, or for a program of one
 /// file its own one with a 9 in the first place, because a text in it can change and not grow.
 fn copy_of_program(world: &World, to: &str, wanted: &str) -> String {
-    let (from, to) = (program::that_does("install").canonicalize().expect("the program"), world.path(to));
+    let (from, to) = (program::under_test().canonicalize().expect("the program"), world.path(to));
     fs::create_dir_all(to.join("bin")).expect("a folder");
     let bytes = fs::read(&from).expect("the program");
     if bytes.starts_with(b"\x7fELF") {
@@ -436,10 +450,21 @@ fn change_the_rules(program: &Path) {
 }
 
 #[test]
+fn doctor_takes_a_short_address_that_git_makes_one_of_github() {
+    let world = finished();
+    // The case's own `git` gives the address as it is written. This one question needs what real git makes of it.
+    world.program("git", r#"exec /usr/bin/git "$@""#);
+    let known = std::fs::read_to_string(world.path("home/.gitconfig")).expect("the settings of git");
+    world.write("home/.gitconfig", &format!("{known}[url \"https://github.com/\"]\n\tinsteadOf = gh:\n"));
+    world.git(&["remote", "set-url", "origin", "gh:acme/demo.git"], "");
+    let ran = world.pulsar(&["doctor", "."]);
+    assert_eq!(ran.lines_with(&["pass  `git` on the PATH"]).len(), 1, "{ran:?}");
+}
+
+#[test]
 fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
     let world = finished();
-    let bin = program::that_does("doctor").display().to_string();
-    // The setup installs the program that ran it, which is Python's until Rust has a setup too.
+    let bin = program::under_test().display().to_string();
     assert_eq!(world.pulsar(&["install"]).code, Some(0));
     let doctor = || world.pulsar(&["doctor", ".", "--plugin", &bin]);
     let whole = doctor();

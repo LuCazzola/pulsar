@@ -30,12 +30,32 @@ fn names(rows: &[(String, String)]) -> BTreeSet<String> {
     names
 }
 
+/// The commands that a `--help` text lists. What Python has as a script of its own, and `help` itself, are none.
+fn listed(help: &str) -> BTreeSet<String> {
+    // argparse writes them as `{a,b}`, and clap one in each line under `Commands:`.
+    if let Some((names, _)) = help.split_once('{').and_then(|(_, rest)| rest.split_once('}')) {
+        return names.split(',').map(|name| name.split_whitespace().collect()).collect();
+    }
+    let below = help.split_once("\nCommands:\n").map_or("", |(_, rest)| rest);
+    let lines = below.lines().take_while(|line| !line.is_empty());
+    let names = lines.filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next());
+    names.filter(|name| !["compare", "help", "role-guard"].contains(name)).map(str::to_string).collect()
+}
+
 #[test]
 fn each_command_and_each_lock_has_a_line() {
-    let help = world!().pulsar(&["--help"]);
-    let listed = help.out.split_once('{').and_then(|(_, rest)| rest.split_once('}')).expect("the commands in `--help`").0;
-    let commands: BTreeSet<String> = listed.split(',').map(|name| name.split_whitespace().collect()).collect();
-    assert_eq!(names(&rows(TABLE, |heading| heading == "Commands")), commands);
+    let world = world!();
+    let help = world.pulsar(&["--help"]).out;
+    let rows_of_commands = names(&rows(TABLE, |heading| heading == "Commands"));
+    let listed = listed(&help);
+    assert!(listed.len() > 30, "the commands in `--help`: {listed:?}");
+    let missing: Vec<&String> = listed.difference(&rows_of_commands).collect();
+    assert!(missing.is_empty(), "no line for: {missing:?}");
+    // A hook or a timer's command is not in the `--help` of each program, and its line must name one that is there.
+    for command in &rows_of_commands {
+        let ran = world.pulsar(&[command, "--help"]);
+        assert_eq!(ran.code, Some(0), "there is no command `{command}`: {ran:?}");
+    }
 
     let safety = std::fs::read_to_string(program::repository().join("docs/safety.md")).expect("docs/safety.md");
     for heading in ["The locks", "A job in its box"] {

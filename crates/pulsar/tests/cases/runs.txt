@@ -1,3 +1,0 @@
-a_constellation_runs_from_the_sync_to_the_end_of_its_session
-a_paused_repository_starts_no_session
-the_setup_command_runs_in_a_box

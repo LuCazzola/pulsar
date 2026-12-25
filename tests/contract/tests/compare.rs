@@ -120,7 +120,7 @@ fn only_the_listed_files_are_copied_and_no_link_is_followed() {
         assert!(!ran.lines_with(&["left out, it is a link: ", link]).is_empty(), "{link}: {}", ran.out);
     }
     // And with the two programs themselves.
-    let ran = run(&world, [&program::python(), &program::that_does("status")]);
+    let ran = run(&world, [&program::python(), &program::under_test()]);
     assert!(!ran.out.contains(SECRET) && !ran.err.contains(SECRET), "{ran:?}");
 }
 
@@ -134,7 +134,7 @@ fn it_writes_in_no_given_folder_and_reaches_no_service() {
         world.program(name, &format!("echo {name} \"$@\" >> '{called}'; exit 1"));
     }
     let before = [all(&state), all(&settings)];
-    let ran = run(&world, [&program::python(), &program::that_does("status")]);
+    let ran = run(&world, [&program::python(), &program::under_test()]);
     assert_eq!((ran.code, ran.out.lines().last()), (Some(0), Some("the same")), "{ran:?}");
     assert!(ran.out.contains("compared: pulsar status demo\n"), "{}", ran.out);
     let part =
@@ -155,8 +155,8 @@ fn a_difference_shows_both_lines_side_by_side_and_counts() {
     let more = "\ndifference in `pulsar list`\n  Python: more\n  Rust:   (no line)\n";
     let end = "\ndifference in `pulsar status demo`\n  Python: (no line)\n  Rust:   (ends with code 3)\n";
     assert!([list, more, end].iter().all(|text| ran.out.contains(text)), "{}", ran.out);
-    // list: 2, status: 2, and each of the 3 routines: 1.
-    assert_eq!((ran.code, ran.out.lines().last()), (Some(1), Some("7 differences")), "{ran:?}");
+    // list: 2, status: 2, doctor: 1, and each of the 3 routines: 1.
+    assert_eq!((ran.code, ran.out.lines().last()), (Some(1), Some("8 differences")), "{ran:?}");
 
     // One that `COVERAGE.md` names is shown with its words, and does not count.
     const NAMED: &[Known] = &[
@@ -164,11 +164,26 @@ fn a_difference_shows_both_lines_side_by_side_and_counts() {
         Known { command: "list", line: "more", coverage: "other words" },
     ];
     let report = compare(&state, &settings, &old, &new, NAMED).expect("compared");
-    assert_eq!(report.count(), 5, "{}", report.text());
+    assert_eq!(report.count(), 6, "{}", report.text());
     let named = "\ndifference in `pulsar list` (known, COVERAGE.md: \"the words of the table\")\n  Python: old list\n";
     assert!(report.text().contains(named), "{}", report.text());
     let table = include_str!("../COVERAGE.md");
     KNOWN.iter().for_each(|known| assert!(table.contains(known.coverage), "COVERAGE.md has no `{}`", known.coverage));
+}
+
+#[test]
+fn of_doctor_the_word_of_each_item_of_this_computer_is_compared() {
+    let (world, state, settings) = computer();
+    let says = |lines: &str| format!(r#"[ "$1" != doctor ] || printf '%s\n' {lines}"#);
+    let old = fake(
+        &world,
+        "old",
+        &says("'pass  runner installed: here' 'note  constellation squad: on' 'FAIL  labels: none' '1 failed: labels'"),
+    );
+    let new = fake(&world, "new", &says("'pass  runner installed' 'FAIL  constellation squad: off' 'pass  labels' 'a fault'"));
+    let report = compare(&state, &settings, &old, &new, &[]).expect("compared");
+    let sides: Vec<_> = report.differences.iter().map(|one| (one.python.as_deref(), one.rust.as_deref())).collect();
+    assert_eq!(sides, [(Some("note  constellation squad"), Some("FAIL  constellation squad")), (None, Some("a fault"))]);
 }
 
 #[test]
@@ -203,7 +218,7 @@ fn a_long_output_takes_little_memory() {
 fn without_a_clone_status_is_not_called_the_same() {
     let (world, state, _) = computer();
     fs::remove_dir_all(state.join("repos")).expect("the clone");
-    let ran = run(&world, [&program::python(), &program::that_does("status")]);
+    let ran = run(&world, [&program::python(), &program::under_test()]);
     assert_eq!((ran.code, ran.out.lines().last()), (Some(1), Some("1 difference")), "{ran:?}");
     assert!(ran.out.contains("not compared: pulsar status demo: the state folder has no clone of it\n"), "{}", ran.out);
     assert!(!ran.out.contains("not in the comparison of `status`"), "{}", ran.out);
@@ -229,12 +244,8 @@ fn the_copy_goes_away_also_after_a_fault() {
     assert_eq!(all(&kept).len(), 0, "a copy stays");
 }
 
-/// What the Rust program does not have yet of Python's `--help`, each with the issue that brings it. #150 ends with none.
-const RUST_LACKS: &[(&str, u32)] = &[
-    ("login-guard --harness", 150), // a hook's option: brought, or named as dropped
-    ("session-guard --harness", 150),
-    ("talk-guard --harness", 150),
-];
+/// What Python's `--help` names and the Rust program dropped on purpose. `COVERAGE.md` gives the reason of each.
+const RUST_DROPPED: &[&str] = &["login-guard --harness", "session-guard --harness", "talk-guard --harness"];
 
 /// The `--help` text of a command, on wide lines.
 fn help(world: &World, program: &Path, words: &[String]) -> Option<String> {
@@ -253,12 +264,12 @@ fn options(text: &str) -> BTreeSet<String> {
 fn lacks(world: &World, words: &[String], text: &str, found: &mut Vec<String>) {
     // argparse writes the commands below one as `{a,b}` in the part of the arguments.
     let below = Regex::new(r"(?m)^positional arguments:\n(?: {2}\S.*\n)*? {2}\{([^}]*)\}").expect("a pattern");
-    let mut here = help(world, &program::that_does("sync"), words).expect("Rust has it");
+    let mut here = help(world, &program::under_test(), words).expect("Rust has it");
     let names = below.captures(text).map(|found| found[1].to_string()).unwrap_or_default();
     for name in names.split(',').filter(|name| !name.is_empty()) {
         let words: Vec<String> = words.iter().cloned().chain([name.to_string()]).collect();
         let theirs = help(world, &program::python(), &words).expect("Python has it");
-        let Some(ours) = help(world, &program::that_does("sync"), &words) else {
+        let Some(ours) = help(world, &program::under_test(), &words) else {
             found.push(words.join(" "));
             continue;
         };
@@ -276,15 +287,18 @@ fn lacks(world: &World, words: &[String], text: &str, found: &mut Vec<String>) {
 #[test]
 fn the_help_of_rust_lacks_only_what_is_listed_here() {
     let world = world!();
-    if program::that_does("sync") == program::python() {
+    if program::is_python() {
         return; // the program under test is Python: there is nothing to compare
     }
     let text = help(&world, &program::python(), &[]).expect("Python");
     let mut found = Vec::new();
     lacks(&world, &[], &text, &mut found);
     found.sort();
-    let listed: Vec<String> = RUST_LACKS.iter().map(|(what, _)| (*what).to_string()).collect();
-    assert_eq!(found, listed, "add what is new to RUST_LACKS with its issue, and take out what Rust has now");
+    assert_eq!(found, RUST_DROPPED, "bring what is new, or drop it here and in COVERAGE.md with its reason");
+    let table = include_str!("../COVERAGE.md");
+    for dropped in RUST_DROPPED {
+        assert!(table.contains(&format!("`{dropped}`")), "COVERAGE.md does not name `{dropped}` as dropped");
+    }
 }
 
 #[test]

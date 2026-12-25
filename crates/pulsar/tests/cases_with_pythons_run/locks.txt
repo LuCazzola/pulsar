@@ -1,2 +1,0 @@
-# It makes 31 minutes pass by the clock on the wall, which the Rust run does not read (#147).
-a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not

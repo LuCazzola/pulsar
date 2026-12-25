@@ -15,7 +15,7 @@ fn a_refused_folder_and_the_error_of_a_failed_check_are_shown() {
     let script = "echo 'uvx: not found' >&2\necho 'PULSAR-CHECK 1 0 1 ok'\necho 'pass  sh check.sh'\nexit 3\n";
     world.merge(ACME, &[("check.sh", script), (".gitignore", ".env\n")]);
     world.sync();
-    let python = program::that_does("verify") == program::python();
+    let python = program::is_python();
 
     let ran = world.pulsar(&["verify", "."]);
     assert_eq!(ran.code, Some(1), "{ran:?}");
