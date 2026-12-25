@@ -234,6 +234,7 @@ fn a_hostile_repository_starts_nothing_during_the_plan() {
     assert!(no.out.contains("make test"), "{}", no.out);
     assert!(!world.path("ran").exists(), "the repository started something");
     assert_eq!(traces(&world), before);
+    assert!(world.github.requests().iter().all(|call| call.method == "GET"), "the plan wrote to GitHub");
 }
 
 /// What the browser of the owner gets from the program's page on this computer: the status and the whole answer.

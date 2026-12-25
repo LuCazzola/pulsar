@@ -24,12 +24,6 @@ test = false
 test = false
 doctest = false
 
-# For a person, once: both programs on a copy of a real state folder.
-[[bin]]
-name = "compare-state"
-path = "src/compare_state.rs"
-test = false
-
 # One program holds all cases, so they run at the same time. `tests/all.rs` names each file of them.
 [[test]]
 name = "all"

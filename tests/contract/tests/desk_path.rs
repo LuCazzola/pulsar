@@ -53,3 +53,60 @@ fn an_issue_goes_from_its_claim_to_its_merge() {
     assert_eq!(merges.iter().map(|one| &one["sha"]).collect::<Vec<_>>(), [&json!(sha)], "one merge, of the commit that was read");
     assert_eq!(stage.tip(mine), "", "the merged branch is still there");
 }
+
+/// Each form of a push, in one session: what it says, what reaches GitHub, and what stays in the folder of the requests.
+#[test]
+fn each_form_of_a_push_says_and_does_what_it_should() {
+    let stage = Stage::new(world!(&config()));
+    let branch = "agents/pulsar/builder/first";
+    let forms = stage.script(&format!(
+        r#"push() {{
+  echo "== push $*"
+  pulsar push "$@" 2>&1 && echo passed || echo refused
+  known=$(git rev-parse -q --verify origin/{branch})
+  there=$(git ls-remote origin refs/heads/{branch} | cut -f1)
+  [ "$known" = "$there" ] && echo 'origin is known as it is'
+  [ "$there" = "$(git rev-parse -q --verify {branch})" ] && echo 'origin has the branch'
+  ls .pulsar-run/asks
+}}
+git switch -q --no-track -c {branch} origin/{TARGET}
+push --dry-run
+push
+echo 1 > first.txt && git add first.txt && git commit -q -m one
+push --dry-run
+push
+push {branch}
+git commit -q --amend -m another
+push
+push --force
+push agents/pulsar/builder/nowhere
+push --dry-run agents/pulsar/builder/nowhere
+git switch -q --detach
+push
+"#
+    ));
+    let said = stage.session("builder", vec![does(forms)]);
+    let commit = regex::Regex::new("[0-9a-f]{10,40}").expect("a pattern");
+    let said = commit.replace_all(&said[0].replace("first", "<name>"), "<commit>").into_owned();
+
+    let went: Vec<(&str, &str)> = said.split("== ").skip(1).filter_map(|one| one.split_once('\n')).collect();
+    let (known, whole) = ("origin is known as it is", "origin has the branch");
+    let wanted: [(&str, &[&str]); 10] = [
+        ("push --dry-run", &["could go to GitHub", "passed", known]),
+        ("push", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push --dry-run", &["could go to GitHub", "passed", known]),
+        ("push", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push agents/pulsar/builder/<name>", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push", &["use `pulsar push --force`", "refused", known]),
+        ("push --force", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push agents/pulsar/builder/nowhere", &["there is no branch agents/pulsar/builder/nowhere here", "refused", known, whole]),
+        ("push --dry-run agents/pulsar/builder/nowhere", &["could go to GitHub", "passed", known, whole]),
+        ("push", &["no branch is checked out here: write `pulsar push <branch>`", "refused", known, whole]),
+    ];
+    assert_eq!(went.len(), wanted.len(), "{said}");
+    for ((form, said), (wanted, lines)) in went.iter().zip(wanted) {
+        // One line for each, so nothing is left in the folder of the requests.
+        assert_eq!((form.trim_end(), said.lines().count()), (wanted, lines.len()), "{said}");
+        assert!(said.lines().zip(lines).all(|(line, wanted)| line.contains(wanted)), "{form}: {said}");
+    }
+}

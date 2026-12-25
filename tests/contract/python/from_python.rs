@@ -1,5 +1,4 @@
-//! The step from 0.3.22 to this program and back, with the real program in Python. `two_programs.rs` holds this file, so both
-//! go with the Python program.
+//! The step from 0.3.22 to this program and back, with the real program in Python. It goes with the Python program.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};

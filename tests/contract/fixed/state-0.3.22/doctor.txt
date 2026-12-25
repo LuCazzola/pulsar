@@ -1,0 +1,54 @@
+FAIL  runner installed: <case>/state/bin/pulsar: is not there. Run `pulsar update`, or `pulsar install` with a downloaded program
+pass  `git` on the PATH
+pass  `gh` on the PATH
+pass  Claude Code is ready: its account is <case>/home/.claude; `pulsar account <folder>` changes it
+pass  Claude Code holds every rule that pulsar needs
+note  `pulsar` in a terminal: not linked: in a terminal, run <case>/state/bin/pulsar
+pass  the gh login can push a workflow file
+pass  timers outlive the login
+pass  the key signs: <case>/config/demo.app.pem
+pass  the app: pulsar-acme-demo, id 6001, acting as pulsar-acme-demo[bot]
+pass  the app cannot change workflow files or settings
+pass  installed on acme/demo alone or with others that you chose
+pass  a token for code sessions cannot write code
+pass  a token for code sessions cannot post a commit status
+pass  a token for review sessions cannot write code
+pass  a token for review sessions cannot post a commit status
+pass  a token for plan sessions cannot write code
+pass  a token for plan sessions cannot post a commit status
+pass  a token for research sessions cannot write code
+pass  a token for research sessions cannot post a commit status
+pass  a token for challenge sessions cannot write code
+pass  a token for challenge sessions cannot post a commit status
+pass  the runner's own token may write code
+pass  the runner's own token may post a commit status
+pass  the agents push over https, as the app
+note  the login inside a session: not tested here, because it costs a short session: `pulsar verify` tests it
+pass  runner is as new as the repository's files
+note  sandbox verified: 2026-12-24, by the repository's word. This computer ran no test of it: `pulsar verify` does
+pass  bash sandbox on
+pass  network allows GitHub: github.com, api.github.com
+pass  home folder hidden from sessions: ~
+pass  no session gets a place with tools, keys or start-up files
+note  roles that run the setup: code, review
+pass  the project's standards are short
+note  the repository's pulsar files are of this version: they are of 0.3.22, and this pulsar is <version>. `/pulsar:init` updates them
+pass  whose issues and answers the agents take: the owner, the agents
+pass  who controls pulsar from the page: the owner
+pass  pulsar's own files are no links
+pass  the repository has no files of an older pulsar
+pass  a lock on main: pulsar's: no session token writes code
+pass  a workflow gets no login that writes by itself
+note  workflows that ask for a login that writes: none but pulsar's own
+pass  two computers never take one task: GitHub keeps a lock for each task
+pass  the owner's workflow knows the agents' app: `[identity] github_app = "pulsar-acme-demo"`
+pass  a lock on agents/pulsar/main: pulsar's: no session token writes code
+FAIL  the owner's pull requests merge without the reviewer: .github/workflows/pulsar-owner.yml is not on the default branch, so the owner's pull requests wait for a status nobody posts: `/pulsar:init` installs it, or set `[review] scope = "all"`
+FAIL  labels: missing: blocked, changes-requested, ci, in-progress, in-review, ready-for-agent, ready-for-human. `pulsar setup` makes them
+FAIL  the milestone Issueless: missing: `pulsar setup` makes it
+pass  the settings that this computer accepted can be read
+FAIL  timers in step with the default branch: pulsar's own constellations/bug-squad.toml: target branch 'agents/pulsar/main' does not exist on the remote
+note  constellation squad: on, *-*-* 02:00:00 Europe/Rome
+note  the control page: not set up here: `pulsar page`
+
+5 failed: runner installed, the owner's pull requests merge without the reviewer, labels, the milestone Issueless, timers in step with the default branch
