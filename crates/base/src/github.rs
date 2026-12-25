@@ -13,7 +13,7 @@ pub fn ask(folder: &Path, path: &str) -> Result<Value> {
 
 /// One page of a list, and what to add to `path` for the next one, None at the end. It is for the lists that GitHub pages by a
 /// cursor: they take no notice of `page`, and would give the newest entries again.
-pub fn page(folder: &Path, path: &str) -> Result<(Value, Option<String>)> {
+pub fn page(folder: &Path, path: &str) -> Page {
     let mut said = end_of(command("gh", &["api", "-X", "GET", "--include", path], Some(folder)), Some(ASK));
     let mut next = None;
     if said.ok {
@@ -24,6 +24,79 @@ pub fn page(folder: &Path, path: &str) -> Result<(Value, Option<String>)> {
         said.out = body;
     }
     Ok((read(said, path)?, next))
+}
+
+/// One page, and what leads to the next one: see [`page`].
+type Page = Result<(Value, Option<String>)>;
+/// Gives one page, and gets what the page before said of the next.
+type Ask<'a> = Box<dyn Fn(Option<&str>) -> Page + 'a>;
+
+/// The pages of a list that GitHub pages by a cursor. It asks for a page only when somebody takes it. It ends after
+/// [`PAGES_MOST`] pages, and [`Pages::is_whole`] says whether that was the end.
+pub struct Pages<'a> {
+    ask: Ask<'a>,
+    left: usize,
+    next: Next,
+}
+
+enum Next {
+    First,
+    After(String),
+    Nothing,
+}
+
+/// Of 100 entries each.
+const PAGES_MOST: usize = 10;
+
+/// GitHub's record of who changed a branch, the newest change first. `repository` can be `{owner}/{repo}`, and `only` is a filter
+/// of GitHub such as `&activity_type=push`, or empty.
+pub fn record<'a>(folder: &'a Path, repository: &str, branch: &str, only: &str) -> Pages<'a> {
+    let path = format!("repos/{repository}/activity?ref=refs/heads/{}{only}&per_page=100", in_address(branch));
+    Pages::of(move |after| page(folder, &after.map_or_else(|| path.clone(), |after| format!("{path}&{after}"))))
+}
+
+impl<'a> Pages<'a> {
+    pub fn of(ask: impl Fn(Option<&str>) -> Page + 'a) -> Pages<'a> {
+        Pages { ask: Box::new(ask), left: PAGES_MOST, next: Next::First }
+    }
+
+    /// Whether GitHub has nothing older than what was taken.
+    pub fn is_whole(&self) -> bool {
+        matches!(self.next, Next::Nothing)
+    }
+}
+
+impl Iterator for Pages<'_> {
+    type Item = Result<Vec<Value>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.left = self.left.checked_sub(1)?;
+        let after = match &self.next {
+            Next::First => None,
+            Next::After(cursor) => Some(cursor.as_str()),
+            Next::Nothing => return None,
+        };
+        let page = (self.ask)(after).and_then(|(page, more)| match page {
+            Value::Array(entries) => Ok((entries, more)),
+            _ => fail("GitHub's answer is no list"),
+        });
+        match page {
+            Ok((entries, more)) => {
+                self.next = more.map_or(Next::Nothing, Next::After);
+                Some(Ok(entries))
+            }
+            Err(fault) => {
+                self.left = 0; // nothing after a page that is missing
+                Some(Err(fault))
+            }
+        }
+    }
+}
+
+/// A branch in the address of a question. With a sign such as `&` as it is, GitHub would answer about another branch.
+pub fn in_address(branch: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte);
+    branch.bytes().map(|byte| if plain(byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
 /// The cursor of the next page, as `after=...`, from the head of an answer. An error for a next page without a plain one.
@@ -80,7 +153,39 @@ fn pages(folder: &Path, path: &str, list: impl Fn(Value) -> Value) -> Result<Vec
 
 #[cfg(test)]
 mod tests {
-    use super::cursor;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn pages_are_read_by_their_cursors_and_to_a_limit() {
+        // Each page has its own cursor in it, and names the next one.
+        let answer = |after: Option<&str>| {
+            let at: usize = after.map_or(0, |after| after.parse().expect("a cursor of this test"));
+            Ok((json!([at]), (at < 20).then(|| (at + 1).to_string())))
+        };
+        let mut pages = Pages::of(answer);
+        let found: Vec<Vec<Value>> = pages.by_ref().map(|page| page.expect("a page")).collect();
+        assert_eq!((json!(found), pages.is_whole()), (json!((0..PAGES_MOST).map(|at| [at]).collect::<Vec<_>>()), false));
+
+        let mut pages = Pages::of(|after| Ok((json!([]), after.is_none().then(|| "x".into()))));
+        assert_eq!((pages.by_ref().count(), pages.is_whole()), (2, true));
+    }
+
+    #[test]
+    fn pages_end_at_one_that_is_missing() {
+        for bad in [json!({"message": "x"}), Value::Null] {
+            let mut pages = Pages::of(|after| Ok((if after.is_none() { json!([1]) } else { bad.clone() }, Some("x".into()))));
+            let good: Vec<bool> = pages.by_ref().map(|page| page.is_ok()).collect();
+            assert_eq!((good, pages.is_whole()), (vec![true, false], false), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_branch_with_signs_is_asked_for_by_its_name() {
+        assert_eq!(in_address("release/1.0_a-b"), "release/1.0_a-b");
+        assert_eq!(in_address("a&ref=x#%é"), "a%26ref%3Dx%23%25%C3%A9");
+    }
 
     #[test]
     fn the_next_page_is_the_one_that_github_names() {

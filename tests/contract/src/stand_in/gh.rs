@@ -57,7 +57,7 @@ fn ask(world: &Path, args: &[String]) -> Result<(), String> {
     let path = path.ok_or("no path")?;
     let (status, head, answer) = send(world, &method, path.trim_start_matches('/'), &body)?;
     if heads {
-        println!("{}\n", head.replace("HTTP/1.1", "HTTP/2.0"));
+        print!("{}\r\n\r\n", head.replace("HTTP/1.1", "HTTP/2.0")); // as `gh` ends the headers
     }
     let said: Value = serde_json::from_str(&answer).unwrap_or_default();
     match wanted.filter(|_| status < 400) {

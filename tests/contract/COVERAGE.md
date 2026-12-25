@@ -92,6 +92,8 @@ What its commands leave out, until the crate that they need is there:
 
 `crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. No command starts them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
+The pull request of the agents' collected work, and the runner's word on it, have no command: Python does both inside `run`. In Rust they are in `crates/github/src/collection.rs`, and nothing calls them until #37. `crates/github/tests/collection.rs` asks both programs about the same branches.
+
 `install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
 
 Known difference: Python's `update` compares the plugin with the program that runs the command. The Rust one compares it with the installed program too, so an older plugin takes no newer program away.
@@ -122,6 +124,8 @@ Known difference: Python's session guard counts a task that the runner then refu
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
 Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
+
+Known difference: Python reads only the newest 100 changes of the default branch, because GitHub takes no notice of `page` there. After more changes than that it asks for a yes to the person's own settings. The Rust program follows GitHub's cursor. `record::a_change_of_settings_behind_a_hundred_others_is_found` shows both.
 
 Known difference: a wrong value in `[budget]` or `[limits]`, such as `daily_usd = "5"`, holds a session back in Rust, and the reason names the setting. Python takes the usual value for `[limits]`, and calls the ledger damaged for `[budget]`.
 
