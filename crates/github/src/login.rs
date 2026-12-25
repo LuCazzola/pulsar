@@ -44,24 +44,26 @@ impl Login {
         }
         DirBuilder::new().mode(0o700).create(folder).map_err(|error| Fault::at(folder, error))?;
         let login = Login { folder: folder.into(), user: user.into(), tokens: [token].into() }; // from here on a fault takes both away
-        login.put()?;
+        login.put(&login.tokens[0])?;
         Ok(login)
     }
 
-    /// Go on with a new token: GitHub ends each one after an hour.
+    /// Go on with a new token: GitHub ends each one after an hour. One that cannot be written ends at once, and the login goes on
+    /// with the one that it has.
     pub fn renew(&mut self, token: Token) -> Result<()> {
+        self.put(&token)?;
         self.tokens.push_back(token);
         if self.tokens.len() > 2
             && let Some(oldest) = self.tokens.pop_front()
         {
             oldest.over(); // two renewals later its hour is over
         }
-        self.put()
+        Ok(())
     }
 
     /// Write the files anew, each in one step: a call of the session at this moment finds the old token or the new one.
-    fn put(&self) -> Result<()> {
-        let (user, secret) = (&self.user, self.tokens.back().map_or("", Token::secret));
+    fn put(&self, token: &Token) -> Result<()> {
+        let (user, secret) = (&self.user, token.secret());
         let hosts = format!(
             "github.com:\n    users:\n        {user}:\n            oauth_token: {secret}\n    oauth_token: {secret}\n    \
              git_protocol: https\n    user: {user}\n"
