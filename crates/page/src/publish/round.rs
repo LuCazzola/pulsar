@@ -3,15 +3,13 @@
 use std::collections::BTreeSet;
 
 use base::routines::{self, full_name};
-use base::text::json;
-use base::{Computer, Result, tables, trouble};
+use base::{Computer, Fault, Result, tables, trouble};
 use serde_json::{Value, json};
 
-use super::{Look, PageLock, STRANGE_DAYS, places_of};
-use crate::known;
+use super::{Draft, Look, PageLock, STRANGE_DAYS, places_of};
 use crate::setup::Setup;
 use crate::statebox::{StateBox, Tree};
-use crate::store::Store;
+use crate::{known, state};
 
 /// The state is written again after this time, changed or not: the page shows the last sign of life.
 const ALIVE_SECONDS: f64 = 8.0 * 60.0;
@@ -123,31 +121,22 @@ impl Look<'_> {
         let due = more || known::seconds() - written > ALIVE_SECONDS;
         let mut marks = tables::table(&self.memory, "marks").clone();
         let mut drafts = Vec::new();
+        let mut failed = None;
         for repo in self.places.keys() {
-            let drafted = || {
-                if due {
-                    Store::of(self.computer, repo).prune()?;
-                }
-                let url = routines::address_of(self.computer, repo)?;
-                let known = known::kept(self.computer, repo, &url, fresh.contains(repo))?;
-                self.draft(repo, self.build(repo, &known)?)
-            };
-            match drafted() {
+            match self.drafted(repo, due, fresh.contains(repo)) {
                 Ok(draft) => {
                     if due || marks.get(repo).and_then(Value::as_str) != Some(&draft.mark) {
                         marks.insert(repo.clone(), draft.mark.clone().into());
                         drafts.push(draft);
                     }
                 }
-                Err(fault) => {
-                    let said = format!("This page is not brought up to date: {}", fault.first_line());
-                    trouble::note(self.computer, repo, "build", &said, Some(STRANGE_DAYS))?;
-                }
+                // Not even the small state: the others still go out, and then the look ends with this.
+                Err(fault) => failed = Some(Fault::new(format!("{repo}: the page cannot be told of a fault: {}", fault.first_line()))),
             }
         }
         let gone: BTreeSet<String> = tables::get(&self.memory, "delete");
         if drafts.is_empty() && gone.is_empty() {
-            return Ok(());
+            return failed.map_or(Ok(()), Err);
         }
         let sent = self.push(drafts, &gone, true)?;
         self.waits(self.left(&sent.tree));
@@ -158,6 +147,23 @@ impl Look<'_> {
         if let Some(news) = news.as_object() {
             self.memory.extend(news.clone());
         }
-        base::files::write_whole(&self.here.memory(), &json(&self.memory))
+        self.keep()?;
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// The state of one repository. When it cannot be built, a small one that says why, so that the page does not just get old.
+    fn drafted(&self, repo: &str, due: bool, fresh: bool) -> Result<Draft> {
+        if due {
+            self.prune(repo)?;
+        }
+        let url = routines::address_of(self.computer, repo)?;
+        let whole = || self.draft(repo, self.build(repo, &known::kept(self.computer, repo, &url, fresh)?)?);
+        whole().or_else(|fault| {
+            let said = format!("This page is not brought up to date: {}", fault.first_line());
+            // A record of troubles that cannot be written leaves the line in the small state all the same.
+            let noted = trouble::note(self.computer, repo, "build", &said, Some(STRANGE_DAYS));
+            let said = noted.err().map_or(said.clone(), |second| format!("{said}. And {}", second.first_line()));
+            self.draft(repo, state::small(self.computer, repo, &full_name(&url), &said)?)
+        })
     }
 }

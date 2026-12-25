@@ -76,6 +76,25 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     }))
 }
 
+/// What goes out when the state cannot be built: who writes, and why the rest is missing. `said` is that reason, and the other
+/// noted troubles go along. Nothing here reads a file that a session or a constellation can damage.
+pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<Value> {
+    let here = Identity::here(computer)?;
+    let mut troubles: Vec<Value> =
+        trouble::noted(computer, repo).into_iter().map(|(text, since)| json!({"text": text, "since": since})).collect();
+    if !troubles.iter().any(|one| one["text"].as_str().is_some_and(|text| said.starts_with(text))) {
+        troubles.push(json!({"text": said, "since": ""}));
+    }
+    Ok(json!({
+        "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
+        "computers": [{"id": here.id, "name": here.name, "serves": true}],
+        "troubles": troubles,
+        "available": {"agents": [], "accounts": []},
+        "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
+        "report": [], "talks": [], "results": [], "jobs": [], "places": [],
+    }))
+}
+
 /// What does not run, and why. That of a run goes away when the next run works.
 fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec<Value>> {
     let mut found = trouble::noted(computer, repo);

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use contract::github::{bot, owner};
 use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
-use contract::{World, program, world};
+use contract::{Ran, World, program, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -916,6 +916,58 @@ fn a_fault_with_one_repository_does_not_stop_the_others() {
     let state: Value = serde_json::from_str(&page.git(&["show", &format!("main:{other}/state.json")], "")).expect("its state");
     let said = state["troubles"].to_string();
     assert!(said.contains("Your requests for acme/aaa wait"), "{said}");
+}
+
+/// The loop writes what is due, whatever its age was. What it says of the state is what GitHub has then.
+fn look_when_due(page: &Page) -> (Ran, Value) {
+    let memory = page.home("page/acme-pulsar-state/look.json");
+    let mut known = noted(&memory);
+    known["written"] = json!(0);
+    std::fs::write(&memory, known.to_string()).expect("the memory");
+    let ran = page.pulsar(&["page-look"]);
+    (ran, page.state())
+}
+
+/// A damaged index of the pictures takes the pictures away, and nothing else: the state stays young.
+#[test]
+fn a_damaged_picture_index_does_not_hold_the_state_back() {
+    let mut world = world!();
+    let page = world.with_page();
+    page.look();
+    for damaged in ["{damaged", "[1]"] {
+        page.world.write("state/page/demo/media/index.json", damaged);
+        let before = contract::page::now();
+        let (ran, state) = look_when_due(&page);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        let written = noted(&page.home("page/acme-pulsar-state/look.json"))["written"].as_f64();
+        assert!(written.is_some_and(|written| written >= before as f64 - 1.0), "{written:?}");
+        // Python takes a damaged index for an empty one, so it has nothing to tell.
+        if program::that_does("page-look") != program::python() {
+            let said = state["troubles"].to_string();
+            assert!(said.contains("index.json: is damaged"), "{said}");
+        }
+    }
+}
+
+/// A file that no state can be built without is a folder.
+#[test]
+fn a_state_that_cannot_be_built_says_so_on_the_page() {
+    let mut world = world!();
+    let page = world.with_page();
+    page.look();
+    let file = page.home("page/demo/available.json");
+    std::fs::remove_file(&file).expect("what was measured");
+    std::fs::create_dir(&file).expect("a folder in its place");
+    let (ran, state) = look_when_due(&page);
+    // Known difference: Python ends with the fault and leaves the old state. Rust sends a small one that says why.
+    if program::that_does("page-look") == program::python() {
+        assert!(ran.code == Some(1) && ran.err.contains("available.json"), "{ran:?}");
+        return;
+    }
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let said = state["troubles"].to_string();
+    assert!(said.contains("This page is not brought up to date") && said.contains("available.json"), "{said}");
+    assert_eq!(misfits(&state, &contract(), "state", &mut Vec::new()), Vec::<String>::new());
 }
 
 #[test]

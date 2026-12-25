@@ -159,7 +159,7 @@ impl Look<'_> {
 
     fn write(&mut self, repo: &str) -> Result<()> {
         self.here.private()?; // before the work, and again at each push
-        Store::of(self.computer, repo).prune()?;
+        self.prune(repo)?;
         let tree = self.here.fetch(&self.blobs())?;
         self.tell(&tree)?; // first, so that the state itself says it
         let url = routines::address_of(self.computer, repo)?;
@@ -169,6 +169,16 @@ impl Look<'_> {
         let sent = self.push(vec![draft], &BTreeSet::new(), false)?;
         self.set_blobs_all(&sent.blobs);
         self.wrote(repo, &sent.tree, &sent.commit, mark, sent.left)
+    }
+
+    /// Clear away the pictures that are over their days or their room. A fault there never holds the state back: the page
+    /// tells of it instead.
+    fn prune(&self, repo: &str) -> Result<()> {
+        let store = Store::of(self.computer, repo);
+        // An index that cannot be read is told by the build, which then misses the pictures.
+        let pruned = store.prune().err().filter(|_| store.items().is_ok());
+        let said = pruned.map_or_else(String::new, |fault| format!("Old pictures are not cleared away: {}", fault.first_line()));
+        trouble::note(self.computer, repo, "media", &said, None)
     }
 
     fn place(&self, repo: &str) -> Result<&String> {
