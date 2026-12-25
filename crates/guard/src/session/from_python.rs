@@ -36,6 +36,11 @@ fn a_state_moves_by_the_script_alone() {
 }
 
 #[test]
+fn a_strangers_comment_releases_no_blocked_issue() {
+    expects("test_a_strangers_comment_releases_no_blocked_issue");
+}
+
+#[test]
 fn a_strangers_issue_is_refused_every_way() {
     expects("test_a_strangers_issue_is_refused_every_way");
 }
@@ -93,4 +98,9 @@ fn the_owners_commands_are_refused() {
 #[test]
 fn what_the_planner_queues_says_all() {
     expects("test_what_the_planner_queues_says_all");
+}
+
+#[test]
+fn who_wrote_the_present_text_of_an_issue() {
+    expects("test_who_wrote_the_present_text_of_an_issue");
 }

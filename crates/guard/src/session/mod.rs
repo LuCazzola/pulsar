@@ -2,6 +2,8 @@
 pub mod api;
 #[cfg(test)]
 mod from_python;
+#[cfg(test)]
+mod from_python_turns;
 mod github;
 mod memory;
 pub mod runner;
