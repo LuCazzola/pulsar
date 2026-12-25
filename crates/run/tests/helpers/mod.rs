@@ -40,13 +40,9 @@ impl Place {
         fs::write(path, text).expect("a file");
     }
 
+    #[allow(dead_code)] // one test program uses it
     pub fn squad(&self) -> Routine {
         let routine = json!({"id": ID, "repo": "demo", "constellation": "squad", "url": "https://github.com/acme/demo", "agents": ["zoe"]});
         Routine(routine.as_object().expect("a table").clone())
     }
-}
-
-#[allow(dead_code)] // one test program uses it
-pub fn repository() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the top of the repository")
 }

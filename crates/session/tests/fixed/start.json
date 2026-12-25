@@ -1,0 +1,344 @@
+[
+ {
+  "args": [
+   "-p",
+   "Do it; then \"rest\".",
+   "--permission-mode",
+   "auto",
+   "--permission-prompts",
+   "none",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "user",
+   "--tools",
+   "Bash,Read,Edit,Write,NotebookEdit,Glob,Grep,Agent,SubagentHandback,Skill,ToolSearch,TaskCreate,TaskGet,TaskList,TaskUpdate,TaskStop,TodoWrite",
+   "--strict-mcp-config",
+   "--name",
+   "pulsar/demo-ann",
+   "--settings",
+   {
+    "permissions": {
+     "deny": [
+      "Read(//srv/keys/**)",
+      "Edit(//srv/keys/**)",
+      "Read(~/.config/gh/**)",
+      "Edit(~/.config/gh/**)",
+      "Read(~/.git-credentials)",
+      "Edit(~/.git-credentials)"
+     ]
+    },
+    "crossSessionInbound": "refuse",
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash|.*",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "timeout 120.0 '/opt/my programs/pulsar' login-guard 'it'\"'\"'s' || exit 2",
+         "timeout": 240.0,
+         "onFailure": "block"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Write|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "timeout 120.0 /opt/pulsar session-guard || exit 2",
+         "timeout": 240.0,
+         "onFailure": "block"
+        }
+       ]
+      }
+     ]
+    },
+    "sandbox": {
+     "enabled": true,
+     "failIfUnavailable": true,
+     "allowUnsandboxedCommands": false,
+     "autoAllowBashIfSandboxed": true,
+     "network": {
+      "allowedDomains": [
+       "github.com",
+       "api.github.com"
+      ],
+      "strictAllowlist": true,
+      "allowAllUnixSockets": false
+     },
+     "filesystem": {
+      "allowWrite": [
+       "~/data",
+       "/srv/cache",
+       "OWN"
+      ],
+      "denyRead": [
+       "~",
+       "/srv/keys",
+       "/tmp/claude-@UID@",
+       "@ROOT@/temp/pulsar-@UID@"
+      ],
+      "allowRead": [
+       "~/.gitconfig",
+       "OWN"
+      ],
+      "denyWrite": [
+       "/srv/work/.claude"
+      ]
+     }
+    }
+   },
+   "--session-id",
+   "11111111-1111-4111-8111-111111111111",
+   "--model",
+   "opus",
+   "--effort",
+   "high"
+  ],
+  "env": {
+   "BASH_DEFAULT_TIMEOUT_MS": "720000",
+   "BASH_MAX_TIMEOUT_MS": "720000",
+   "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+   "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
+   "CLAUDE_CODE_TMPDIR": "OWN",
+   "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+   "GH_CONFIG_DIR": "@ROOT@/login",
+   "HOME": "@ROOT@/home",
+   "LANG": "C",
+   "PATH": "@ROOT@/bin:/usr/bin:/bin",
+   "PULSAR_CAN": "code",
+   "TMPDIR": "OWN"
+  }
+ },
+ {
+  "args": [
+   "-p",
+   "Do it; then \"rest\".",
+   "--permission-mode",
+   "auto",
+   "--permission-prompts",
+   "none",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "user",
+   "--tools",
+   "Bash,Read,Edit,Write,NotebookEdit,Glob,Grep,Agent,SubagentHandback,Skill,ToolSearch,TaskCreate,TaskGet,TaskList,TaskUpdate,TaskStop,TodoWrite",
+   "--strict-mcp-config",
+   "--name",
+   "pulsar/demo-ann",
+   "--settings",
+   {
+    "permissions": {
+     "deny": [
+      "Read(//srv/keys/**)",
+      "Edit(//srv/keys/**)",
+      "Read(~/.config/gh/**)",
+      "Edit(~/.config/gh/**)",
+      "Read(~/.git-credentials)",
+      "Edit(~/.git-credentials)"
+     ]
+    },
+    "crossSessionInbound": "refuse",
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash|.*",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "timeout 120.0 '/opt/my programs/pulsar' login-guard 'it'\"'\"'s' || exit 2",
+         "timeout": 240.0,
+         "onFailure": "block"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Write|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "timeout 120.0 /opt/pulsar session-guard || exit 2",
+         "timeout": 240.0,
+         "onFailure": "block"
+        }
+       ]
+      }
+     ]
+    },
+    "sandbox": {
+     "enabled": true,
+     "failIfUnavailable": true,
+     "allowUnsandboxedCommands": false,
+     "autoAllowBashIfSandboxed": true,
+     "network": {
+      "allowedDomains": [
+       "github.com",
+       "api.github.com"
+      ],
+      "strictAllowlist": true,
+      "allowAllUnixSockets": false
+     },
+     "filesystem": {
+      "allowWrite": [
+       "~/data",
+       "/srv/cache",
+       "OWN"
+      ],
+      "denyRead": [
+       "~",
+       "/srv/keys",
+       "/tmp/claude-@UID@",
+       "@ROOT@/temp/pulsar-@UID@"
+      ],
+      "allowRead": [
+       "~/.gitconfig",
+       "OWN"
+      ],
+      "denyWrite": [
+       "/srv/work/.claude"
+      ]
+     }
+    }
+   },
+   "--resume",
+   "22222222-2222-4222-8222-222222222222",
+   "--model",
+   "opus",
+   "--effort",
+   "high"
+  ],
+  "env": {
+   "BASH_DEFAULT_TIMEOUT_MS": "720000",
+   "BASH_MAX_TIMEOUT_MS": "720000",
+   "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+   "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
+   "CLAUDE_CODE_TMPDIR": "OWN",
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude-work",
+   "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+   "GH_CONFIG_DIR": "@ROOT@/login",
+   "HOME": "@ROOT@/home",
+   "LANG": "C",
+   "PATH": "@ROOT@/bin:/usr/bin:/bin",
+   "PULSAR_CAN": "code",
+   "TMPDIR": "OWN"
+  }
+ },
+ {
+  "args": [
+   "-p",
+   "Do it; then \"rest\".",
+   "--permission-mode",
+   "dontAsk",
+   "--permission-prompts",
+   "none",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "",
+   "--tools",
+   "Read,Grep,Glob",
+   "--strict-mcp-config",
+   "--disable-slash-commands",
+   "--name",
+   "pulsar/demo-ann",
+   "--settings",
+   {
+    "permissions": {
+     "deny": [
+      "Read(//srv/keys/**)",
+      "Edit(//srv/keys/**)",
+      "Read(~/.config/gh/**)",
+      "Edit(~/.config/gh/**)",
+      "Read(~/.git-credentials)",
+      "Edit(~/.git-credentials)"
+     ],
+     "blockReadsOutsideWorkingDirectories": true
+    },
+    "crossSessionInbound": "refuse",
+    "hooks": {
+     "PreToolUse": [
+      {
+       "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash|.*",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "timeout 120.0 '/opt/my programs/pulsar' login-guard 'it'\"'\"'s' || exit 2",
+         "timeout": 240.0,
+         "onFailure": "block"
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|Write|Agent|Task",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "timeout 120.0 /opt/pulsar session-guard || exit 2",
+         "timeout": 240.0,
+         "onFailure": "block"
+        }
+       ]
+      }
+     ]
+    },
+    "sandbox": {
+     "enabled": true,
+     "failIfUnavailable": true,
+     "allowUnsandboxedCommands": false,
+     "autoAllowBashIfSandboxed": true,
+     "network": {
+      "allowedDomains": [
+       "github.com",
+       "api.github.com"
+      ],
+      "strictAllowlist": true,
+      "allowAllUnixSockets": false
+     },
+     "filesystem": {
+      "allowWrite": [
+       "~/data",
+       "/srv/cache",
+       "OWN"
+      ],
+      "denyRead": [
+       "~",
+       "/srv/keys",
+       "/tmp/claude-@UID@",
+       "@ROOT@/temp/pulsar-@UID@"
+      ],
+      "allowRead": [
+       "~/.gitconfig",
+       "OWN"
+      ],
+      "denyWrite": [
+       "/srv/work/.claude"
+      ]
+     }
+    }
+   },
+   "--resume",
+   "22222222-2222-4222-8222-222222222222",
+   "--model",
+   "opus",
+   "--effort",
+   "high"
+  ],
+  "env": {
+   "BASH_DEFAULT_TIMEOUT_MS": "720000",
+   "BASH_MAX_TIMEOUT_MS": "720000",
+   "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+   "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
+   "CLAUDE_CODE_TMPDIR": "OWN",
+   "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+   "GH_CONFIG_DIR": "@ROOT@/login",
+   "HOME": "@ROOT@/home",
+   "LANG": "C",
+   "PATH": "@ROOT@/bin:/usr/bin:/bin",
+   "PULSAR_CAN": "code",
+   "TMPDIR": "OWN"
+  }
+ }
+]

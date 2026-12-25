@@ -15,6 +15,9 @@ use crate::{Computer, Fault, Result, Table, fail, files, github, routines, table
 const SECTIONS: [&str; 10] = ["environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review"];
 /// It moves each start.
 const ZONE: &str = "schedule.timezone";
+/// Whether a merge waits for the CI. The kept file does not name it: its value is the one of the accepted commit, so an
+/// acceptance from before 0.4.0 holds, and the Python program reads the file as it always did.
+const WAITS: &str = "ci.runs_checks";
 /// Pulsar's own folder in a repository.
 const OWN: &str = ".skills/pulsar/";
 /// The keys of the two notes for the page, and for how many days it shows what this computer took.
@@ -63,6 +66,9 @@ pub fn binding(clone: &Clone, commit: &str) -> Result<Table> {
     if let Some(zone) = tables::table(&whole, "schedule").get("timezone").filter(|zone| tables::says(Some(zone))) {
         out.insert(ZONE.into(), zone.clone());
     }
+    if let Some(waits) = tables::table(&whole, "ci").get("runs_checks").filter(|waits| tables::says(Some(waits))) {
+        out.insert(WAITS.into(), waits.clone());
+    }
     Ok(out)
 }
 
@@ -92,7 +98,7 @@ pub fn no_links(clone: &Clone) -> Result<()> {
 
 /// Whether a setting still binds. An acceptance from before 0.3.19 also names agents, constellations and the guard.
 fn binds(name: &str) -> bool {
-    name == CONFIG || name == ZONE || SECTIONS.contains(&name.split('.').next().unwrap_or(""))
+    name == CONFIG || name == ZONE || name == WAITS || SECTIONS.contains(&name.split('.').next().unwrap_or(""))
 }
 
 /// The file with what was accepted here, None when nothing was yet.
@@ -111,9 +117,13 @@ pub fn kept(computer: &Computer, repo: &str) -> Result<Option<Table>> {
 fn accepted(computer: &Computer, clone: &Clone) -> Result<Option<Accepted>> {
     let Some(table) = kept(computer, &clone.repo)? else { return Ok(None) };
     let (commit, mut settings) = (tables::text(&table, "commit").to_string(), tables::table(&table, "settings").clone());
+    let mut then = binding(clone, &commit).ok().unwrap_or_default();
+    if let Some(waits) = then.remove(WAITS) {
+        settings.insert(WAITS.into(), waits);
+    }
     let zone = match table.get("timezone") {
         Some(zone) if !zone.is_null() => Some(zone.clone()),
-        _ => binding(clone, &commit).ok().and_then(|mut then| then.remove(ZONE)),
+        _ => then.remove(ZONE),
     };
     if let Some(zone) = zone.filter(|zone| tables::says(Some(zone))) {
         settings.insert(ZONE.into(), zone);
@@ -131,6 +141,7 @@ fn keep(computer: &Computer, repo: &str, commit: &str, now: &Table) -> Result<()
         out.insert("agents_at".into(), before.get("agents_at").filter(|at| tables::says(Some(at))).unwrap_or(&before["commit"]).clone());
     }
     settings.extend(now.clone());
+    settings.remove(WAITS); // the commit says it
     // The time zone stands beside the settings: an older runner would take a new line among them for a change.
     out.insert("timezone".into(), settings.remove(ZONE).unwrap_or_else(|| "".into()));
     out.insert("commit".into(), commit.into());

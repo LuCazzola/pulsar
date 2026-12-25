@@ -1,9 +1,8 @@
-//! The files that a setup writes, and the protections that it sends to GitHub, are those of the Python program.
+//! The files that a setup writes, and the protections that it sends to GitHub, are those of the version before. Its answers, from
+//! the Python program at commit 76a505a, are in `fixed/`.
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 use setup::answers::Answers;
@@ -24,70 +23,74 @@ fn answers() -> Answers {
     serde_json::from_str(ANSWERS).expect("answers")
 }
 
-fn python(mut given: Value) -> Value {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/setup is two folders down");
-    given["repository"] = json!(repository);
-    let mut child = Command::new("python3")
-        .args(["-B", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/like_python.py")])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("Python starts");
-    child.stdin.take().expect("its input").write_all(given.to_string().as_bytes()).expect("it reads");
-    let done = child.wait_with_output().expect("it ends");
-    assert!(done.status.success(), "Python failed");
-    serde_json::from_slice(&done.stdout).expect("JSON")
+/// The settings of a repository that has none yet, as they were in the version before. Version 0.3.22 reads each file that
+/// comes out of them.
+const BEFORE: &str = include_str!("fixed/config-before.toml");
+const SECTION: &str = include_str!("../../../templates/CLAUDE.section.md");
+
+fn put(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+    std::fs::write(path, text).expect("a file");
+}
+
+fn texts(root: &Path, app: Option<&str>) -> BTreeMap<String, String> {
+    let found = changes(root, &answers(), app).expect("changes");
+    found.iter().map(|change| (change.path.to_string(), change.text.clone())).collect()
 }
 
 #[test]
-fn a_repository_gets_the_same_files_from_both_programs() {
+fn a_repository_gets_the_same_files_as_from_the_version_before() {
     let person = "[checks]\nold = \"true\" # mine\ntest = \"make test\"\n\n# a note\n[sandbox]\n\
                   allowed_domains = [\"github.com\"] # with a note\n[mine]\nx = 1\n";
-    let cases: [(&str, &[(&str, &str)]); 6] = [
-        ("an empty one", &[]),
-        ("a text of the person", &[("CLAUDE.md", "# Mine\n\nRead this.\n\n\n"), ("PROJECT_RULES.md", "ours\n")]),
-        ("a file with no text", &[("CLAUDE.md", " \n")]),
-        ("a section that is there", &[("CLAUDE.md", "# Mine\n\n## pulsar\n\nmy own words\n")]),
-        ("settings of the person", &[(CONFIG, person)]),
-        ("empty settings", &[(CONFIG, "")]),
+    let new = [include_str!("fixed/config-new.toml"), include_str!("fixed/config-new-app.toml")];
+    let theirs = [include_str!("fixed/config-person.toml"), include_str!("fixed/config-person-app.toml")];
+    let empty = [include_str!("fixed/config-empty.toml"), include_str!("fixed/config-empty-app.toml")];
+    let mine = "# Mine\n\nRead this.\n\n\n";
+    // Each case: the settings and `CLAUDE.md` that are there, the settings that come, and the `CLAUDE.md` that comes.
+    let cases = [
+        ("an empty one", BEFORE, None, new, Some(SECTION.to_string())),
+        ("a text of the person", BEFORE, Some(mine), new, Some(format!("{}\n\n{SECTION}", mine.trim_end()))),
+        ("a file with no text", BEFORE, Some(" \n"), new, Some(SECTION.to_string())),
+        ("a section that is there", BEFORE, Some("# Mine\n\n## pulsar\n\nmy own words\n"), new, None),
+        ("settings of the person", person, None, theirs, Some(SECTION.to_string())),
+        ("empty settings", "", None, empty, Some(SECTION.to_string())),
     ];
-    let ours = answers();
-    for (case, there) in cases {
-        for app in ["", "pulsar-acme-demo"] {
+    for (case, config, claude, configs, section) in cases {
+        for (app, expected) in [None, Some("pulsar-acme-demo")].into_iter().zip(configs) {
             let folder = tempfile::tempdir().expect("a folder");
             let root = folder.path();
-            for (path, text) in there {
-                let path = root.join(path);
-                std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-                std::fs::write(path, text).expect("a file");
+            put(root, CONFIG, config);
+            if let Some(text) = claude {
+                put(root, "CLAUDE.md", text);
+                put(root, "PROJECT_RULES.md", "ours\n");
             }
-            let theirs = python(json!({"part": "files", "root": root, "app": app, "answers": ANSWERS}));
-            let theirs: BTreeMap<String, String> = serde_json::from_value(theirs).expect("texts");
-            let app = Some(app).filter(|app| !app.is_empty());
-            let found = changes(root, &ours, app).expect("changes");
-            let mine: BTreeMap<String, String> = found.iter().map(|change| (change.path.to_string(), change.text.clone())).collect();
-            assert_eq!(mine, theirs, "{case}, app {app:?}");
-            write(root, &found).expect("they are written");
-            assert!(theirs.iter().all(|(path, text)| std::fs::read_to_string(root.join(path)).ok().as_ref() == Some(text)), "{case}");
-            assert_eq!(changes(root, &ours, app).expect("changes"), [], "{case}: a second time changes more");
+            let mut fixed = BTreeMap::from([
+                (CONFIG.to_string(), expected.to_string()),
+                (".github/workflows/pulsar-owner.yml".into(), include_str!("../../../templates/github/workflows/pulsar-owner.yml").into()),
+                (".skills/pulsar/RULES.md".into(), include_str!("../../../templates/PROJECT_RULES.md").into()),
+            ]);
+            fixed.extend(section.clone().map(|text| ("CLAUDE.md".to_string(), text)));
+            assert_eq!(texts(root, app), fixed, "{case}, app {app:?}");
+            write(root, &changes(root, &answers(), app).expect("changes")).expect("they are written");
+            assert_eq!(changes(root, &answers(), app).expect("changes"), [], "{case}: a second time changes more");
         }
     }
+    // With no settings at all, those of this version's template are filled in.
+    let (bare, template) = (tempfile::tempdir().expect("a folder"), tempfile::tempdir().expect("a folder"));
+    put(template.path(), CONFIG, include_str!("../../../templates/pulsar/config.toml"));
+    assert_eq!(texts(bare.path(), None)[CONFIG], texts(template.path(), None)[CONFIG]);
 }
 
 #[test]
-fn a_line_that_no_program_can_set_is_named_by_both() {
+fn a_line_that_no_program_can_set_is_named() {
     let folder = tempfile::tempdir().expect("a folder");
-    let config = folder.path().join(CONFIG);
-    std::fs::create_dir_all(config.parent().expect("a folder")).expect("a folder");
-    std::fs::write(config, "[sandbox]\nallowed_domains = [\n  \"github.com\", # with a note\n]\n").expect("a file");
-    let theirs = python(json!({"part": "files", "root": folder.path(), "app": "", "answers": ANSWERS}));
+    put(folder.path(), CONFIG, "[sandbox]\nallowed_domains = [\n  \"github.com\", # with a note\n]\n");
     let ours = changes(folder.path(), &answers(), None).expect_err("a list on more than one line").to_string();
-    for said in [theirs.as_str().expect("a refusal"), &ours] {
-        assert!(
-            said.starts_with("`allowed_domains` under `[sandbox]` ") && said.contains("Write by hand: allowed_domains = [\"github.com\", "),
-            "{said}"
-        );
-    }
+    assert!(
+        ours.starts_with("`allowed_domains` under `[sandbox]` ") && ours.contains("Write by hand: allowed_domains = [\"github.com\", "),
+        "{ours}"
+    );
 }
 
 #[test]
@@ -129,7 +132,7 @@ fn a_link_leads_no_write_out_of_the_repository() {
 }
 
 #[test]
-fn github_gets_the_same_protection_from_both_programs() {
+fn github_gets_the_same_protection_as_from_the_version_before() {
     let on = json!({"enabled": true, "url": "x"});
     let now = [
         Value::Null,
@@ -149,10 +152,12 @@ fn github_gets_the_same_protection_from_both_programs() {
         }),
         json!({"required_pull_request_reviews": {"required_approving_review_count": 0}, "required_conversation_resolution": on}),
     ];
-    let theirs = python(json!({"part": "bodies", "now": now}));
-    for (now, theirs) in now.iter().zip(theirs.as_array().expect("a list")) {
+    let fixed: Value = serde_json::from_str(include_str!("fixed/protection.json")).expect("JSON");
+    let fixed = fixed.as_array().expect("a list");
+    assert_eq!(fixed.len(), now.len());
+    for (now, fixed) in now.iter().zip(fixed) {
         let default = |second_person| Body::as_needed(now, Branch::Default { second_person });
         let ours = [Body::as_it_is(now), default(false), default(true), Body::as_needed(now, Branch::Agents(App::Id(7)))];
-        assert_eq!(&json!(ours), theirs, "{now}");
+        assert_eq!(&json!(ours), fixed, "{now}");
     }
 }

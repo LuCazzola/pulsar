@@ -25,9 +25,12 @@ fn program(at: &Path, text: &str) {
     fs::set_permissions(at.join("bin/gh"), fs::Permissions::from_mode(0o755)).expect("a program can start");
 }
 
-/// The stand-in of the collection tests, with these answers.
+/// The stand-in of the collection tests, with these answers. Cargo builds it with the tests.
 fn answers(at: &Path, answers: Value) {
-    program(at, include_str!("gh.py"));
+    let tests = std::env::current_exe().expect("this program");
+    let stand_in = tests.ancestors().map(|folder| folder.join("examples/gh-of-github")).find(|program| program.is_file());
+    let stand_in = stand_in.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
+    program(at, &format!("#!/bin/sh\nSTAND_IN_HOME='{}' exec '{}' \"$@\"\n", at.display(), stand_in.display()));
     fs::write(at.join("answers.json"), answers.to_string()).expect("a file");
 }
 
@@ -148,7 +151,7 @@ fn a_milestone_of_pulsar_or_a_gone_one_is_not_edited() {
     assert!(refused.contains("never edited"), "{refused}");
     let log = calls(&at);
     assert_eq!(log.matches("\"PATCH\"").count(), 1, "{log}");
-    assert!(log.contains("\"PATCH\", \"repos/acme/demo/milestones/3\""), "{log}");
+    assert!(log.contains("\"PATCH\",\"repos/acme/demo/milestones/3\""), "{log}");
 }
 
 /// The second page of the check runs counts too.

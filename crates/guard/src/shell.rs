@@ -658,28 +658,141 @@ impl Shape {
     }
 }
 
-/// Programs that run another one, and their options that take the next word.
+/// Programs that run another one, and their options that take the next word. A long option whose value is optional, such as
+/// `xargs --max-lines`, takes none: the word behind it is the program.
 const WRAPPERS: [(&str, &[&str]); 20] = [
     ("flock", &["-w", "--timeout", "-E", "--conflict-exit-code"]),
     ("doas", &["-u", "-C", "-a"]),
     ("taskset", &[]),
     ("chronic", &[]),
     ("unbuffer", &[]),
-    ("parallel", &["-j", "--jobs", "-n", "-N", "-L", "-P", "-I", "-a", "-S"]),
+    (
+        "parallel",
+        &[
+            "-j",
+            "--jobs",
+            "-n",
+            "--max-args",
+            "-N",
+            "--max-replace-args",
+            "-L",
+            "-P",
+            "--max-procs",
+            "-I",
+            "-a",
+            "--arg-file",
+            "-S",
+            "--sshlogin",
+            "--delimiter",
+            "--colsep",
+            "--joblog",
+            "--results",
+            "--tmpdir",
+            "--workdir",
+            "--delay",
+            "--timeout",
+            "--retries",
+        ],
+    ),
     ("coproc", &[]),
     ("command", &[]),
     ("exec", &["-a"]),
-    ("time", &["-f", "-o"]),
-    ("env", &["-u", "--unset", "-C", "--chdir"]),
-    ("nice", &["-n"]),
-    ("ionice", &["-c", "-n"]),
-    ("stdbuf", &["-i", "-o", "-e"]),
-    ("sudo", &["-u", "-g"]),
+    ("time", &["-f", "--format", "-o", "--output"]),
+    ("env", &["-u", "--unset", "-C", "--chdir", "-a", "--argv0"]),
+    ("nice", &["-n", "--adjustment"]),
+    ("ionice", &["-c", "--class", "-n", "--classdata", "--pid", "--pgid", "--uid"]),
+    ("stdbuf", &["-i", "--input", "-o", "--output", "-e", "--error"]),
+    (
+        "sudo",
+        &[
+            "-u",
+            "--user",
+            "-g",
+            "--group",
+            "--chdir",
+            "--chroot",
+            "--close-from",
+            "--command-timeout",
+            "--host",
+            "--other-user",
+            "--prompt",
+            "--role",
+            "--type",
+        ],
+    ),
     ("timeout", &["-s", "--signal", "-k", "--kill-after"]),
-    ("xargs", &["-I", "-n", "-P", "-L", "-d", "-a", "-s", "-E"]),
-    ("run", &["--with", "--python", "-p", "--project", "--directory", "--extra", "--group"]), // `uv run`
-    ("strace", &["-e", "-o"]),
-    ("watch", &["-n"]),
+    (
+        "xargs",
+        &[
+            "-I",
+            "-n",
+            "--max-args",
+            "-P",
+            "--max-procs",
+            "-L",
+            "-d",
+            "--delimiter",
+            "-a",
+            "--arg-file",
+            "-s",
+            "--max-chars",
+            "-E",
+            "--process-slot-var",
+        ],
+    ),
+    // `uv run`
+    (
+        "run",
+        &[
+            "--with",
+            "--with-editable",
+            "--with-requirements",
+            "--python",
+            "-p",
+            "--project",
+            "--directory",
+            "--env-file",
+            "--package",
+            "--extra",
+            "--group",
+            "--only-group",
+            "--no-group",
+        ],
+    ),
+    (
+        "strace",
+        &[
+            "-e",
+            "--trace",
+            "--signal",
+            "--status",
+            "--trace-fds",
+            "--abbrev",
+            "--verbose",
+            "--raw",
+            "--read",
+            "--write",
+            "--kvm",
+            "--fault",
+            "--inject",
+            "-o",
+            "--output",
+            "--env",
+            "--attach",
+            "--user",
+            "--detach-on",
+            "--interruptible",
+            "--trace-path",
+            "--columns",
+            "--string-limit",
+            "--const-print-style",
+            "--summary-syscall-overhead",
+            "--summary-sort-by",
+            "--summary-columns",
+            "--syscall-limit",
+        ],
+    ),
+    ("watch", &["-n", "--interval", "--equexit"]),
 ];
 
 /// The places of the words that name a program: the first one, and each one behind a program that runs another. The second value
@@ -1563,6 +1676,43 @@ mod tests {
 
     fn words(text: &str) -> Vec<Vec<String>> {
         read(text).expect("it can be read").lines.into_iter().flatten().map(|part| part.words).collect()
+    }
+
+    #[test]
+    fn the_value_of_a_long_option_is_not_the_program() {
+        let rows = [
+            ("flock", "--timeout --conflict-exit-code"),
+            ("parallel", "--jobs --max-args --max-replace-args --max-procs --arg-file --sshlogin --delimiter --colsep --joblog"),
+            ("parallel", "--results --tmpdir --workdir --delay --timeout --retries"),
+            ("time", "--format --output"),
+            ("env", "--unset --chdir --argv0"),
+            ("nice", "--adjustment"),
+            ("ionice", "--class --classdata --pid --pgid --uid"),
+            ("stdbuf", "--input --output --error"),
+            ("sudo", "--user --group --chdir --chroot --close-from --command-timeout --host --other-user --prompt --role --type"),
+            ("timeout", "--signal --kill-after"),
+            ("xargs", "--max-args --max-procs --delimiter --arg-file --max-chars --process-slot-var"),
+            ("uv run", "--with --with-editable --with-requirements --python --project --directory --env-file --package --extra"),
+            ("uv run", "--group --only-group --no-group"),
+            ("strace", "--trace --signal --status --trace-fds --abbrev --verbose --raw --read --write --kvm --fault --inject --output"),
+            ("strace", "--env --attach --user --detach-on --interruptible --trace-path --columns --string-limit --const-print-style"),
+            ("strace", "--summary-syscall-overhead --summary-sort-by --summary-columns --syscall-limit"),
+            ("watch", "--interval --equexit"),
+        ];
+        for (program, options) in rows {
+            for option in options.split(' ') {
+                // A lock names its file in front of the program.
+                let file = if program == "flock" { "file " } else { "" };
+                let words: Vec<String> = format!("{program} {option} value {file}git status").split(' ').map(str::to_string).collect();
+                let found = names(&words).0;
+                assert!(found.iter().any(|at| words[*at] == "git"), "{program} {option}: {found:?}");
+            }
+        }
+        // The value of these is optional and stands in the same word, so the next word runs.
+        for option in ["--max-lines", "--replace", "--eof"] {
+            let words = ["xargs", option, "git"].map(str::to_string);
+            assert!(names(&words).0.contains(&2), "{option}");
+        }
     }
 
     #[test]
