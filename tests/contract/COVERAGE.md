@@ -88,6 +88,9 @@ What its commands leave out, until the crate that they need is there:
 - `ask` hands on what `show` made without another check of it. The runner checks it.
 - `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
+- `stop` does not write the state of the control page anew. The page shows the plan when Python's loop writes its state the next time.
+
+`crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. No command starts them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
 `install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
 
@@ -119,6 +122,12 @@ Known difference: Python's session guard counts a task that the runner then refu
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
 Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
+
+Known difference: a wrong value in `[budget]` or `[limits]`, such as `daily_usd = "5"`, holds a session back in Rust, and the reason names the setting. Python takes the usual value for `[limits]`, and calls the ledger damaged for `[budget]`.
+
+Known difference: a line of the ledger with a wrong time or a cost below 0 makes the ledger damaged for Rust. Python counts such a line, or leaves it out.
+
+Known difference: a note of a run, or a planned stop, with a wrong form ends `status` and `stop` of the Rust program with the name of the file. For Python nothing runs when the note is damaged.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
 

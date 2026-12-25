@@ -12,6 +12,7 @@ github = { path = "../github", version = "0.4.0-dev" }
 guard = { path = "../guard", version = "0.4.0-dev" }
 jobs = { path = "../jobs", version = "0.4.0-dev" }
 page = { path = "../page", version = "0.4.0-dev" }
+run = { path = "../run", version = "0.4.0-dev" }
 session = { path = "../session", version = "0.4.0-dev" }
 clap = { version = "4", features = ["derive"] }
 regex = "1"
