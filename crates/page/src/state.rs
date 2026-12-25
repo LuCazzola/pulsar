@@ -7,6 +7,7 @@ use base::text::{cut, json, line_of, pattern, plain_text, slug};
 use base::version::Version;
 use base::{Computer, Result, Routine, Table, claude_code, files, local, pause, routines, runs, tables, trouble};
 use desk::identity::Identity;
+use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -80,15 +81,15 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
 /// noted troubles go along. Nothing here reads a file that a session or a constellation can damage.
 pub fn small(computer: &Computer, repo: &str, full: &str, said: &str) -> Result<Value> {
     let here = Identity::here(computer)?;
-    let mut troubles: Vec<Value> =
-        trouble::noted(computer, repo).into_iter().map(|(text, since)| json!({"text": text, "since": since})).collect();
-    if !troubles.iter().any(|one| one["text"].as_str().is_some_and(|text| said.starts_with(text))) {
-        troubles.push(json!({"text": said, "since": ""}));
+    let mut found = trouble::noted(computer, repo);
+    let kept = trouble::as_kept(said);
+    if !found.iter().any(|(text, _)| !text.is_empty() && kept.starts_with(text.as_str())) {
+        found.push((said.into(), String::new()));
     }
     Ok(json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
-        "troubles": troubles,
+        "troubles": timed(computer, repo, found),
         "available": {"agents": [], "accounts": []},
         "asks": [], "constellations": [], "crew": [], "removed": [], "milestones": [], "tasks": [], "merged": [], "runs": [],
         "report": [], "talks": [], "results": [], "jobs": [], "places": [],
@@ -110,11 +111,38 @@ fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec
         };
         if runs::active(computer, routine)?.is_none() {
             let name = name.split('-').map(capital).collect::<Vec<_>>().join("-");
-            found.push((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), iso_or_empty(last.text("started"))));
+            found.push((format!("{name} {what}: {}", run_line(last.table(), TROUBLE)), last.text("started").into()));
         }
     }
+    Ok(timed(computer, repo, found))
+}
+
+/// The troubles as the page gets them, the oldest first, and each with a time. One whose start is not known has the time
+/// when it was first seen here, which a note keeps: else each look would give the state a new time.
+fn timed(computer: &Computer, repo: &str, found: Vec<(String, String)>) -> Vec<Value> {
+    let file = computer.state.join("page").join(repo).join("first_seen.json");
+    let before = files::note(&file);
+    let now = trouble::time(Timestamp::now());
+    let mut seen = Table::new();
+    let mut found: Vec<(String, String)> = found
+        .into_iter()
+        .map(|(text, since)| {
+            let since = iso(&since).unwrap_or_else(|| {
+                let first = before.get(&text).and_then(Value::as_str).and_then(iso).unwrap_or_else(|| now.clone());
+                seen.insert(text.clone(), first.clone().into());
+                first
+            });
+            (text, since)
+        })
+        .collect();
+    if seen != before
+        && let Err(fault) = files::write_whole(&file, &json(&seen))
+    {
+        // The state still goes out, with the time of this look.
+        computer.warn(format!("the first sight of a trouble is not kept: {}", fault.first_line()));
+    }
     found.sort_by(|(_, one), (_, other)| one.cmp(other));
-    Ok(found.into_iter().map(|(text, since)| json!({"text": text, "since": since})).collect())
+    found.into_iter().map(|(text, since)| json!({"text": text, "since": since})).collect()
 }
 
 /// What this computer offers, as the page has it. It is measured again after some minutes: that starts programs.
@@ -361,6 +389,49 @@ mod tests {
         assert_eq!(doing("code", &tasks, "", "Vega"), ("Works on #5: The list".into(), "u5".into()));
         assert_eq!(doing("review", &tasks, "", "Vega"), ("Looks for work to review.".into(), String::new()));
         assert_eq!(doing("code", &tasks, "x", "Vega").0, "Looks for its next task.");
+    }
+
+    fn computer(folder: &std::path::Path) -> Computer {
+        let timer = base::systemd::Systemd { units: folder.join("units"), live: false };
+        Computer::at(folder, folder.join("state"), folder.join("config"), timer, vec![])
+    }
+
+    fn told(state: &Value) -> Vec<(String, String)> {
+        let text = |one: &Value, key: &str| one[key].as_str().unwrap_or("").to_string();
+        state["troubles"].as_array().into_iter().flatten().map(|one| (text(one, "text"), text(one, "since"))).collect()
+    }
+
+    fn is_time(text: &str) -> bool {
+        text.len() == 20 && crate::times::iso(text).as_deref() == Some(text)
+    }
+
+    /// The note drops a `_` that opens or closes a word, and cuts a long text. Each once made the fault show twice, one time
+    /// without a time.
+    #[test]
+    fn a_noted_fault_shows_once_with_its_time_however_the_note_changed_its_text() {
+        let long = format!("This page is not brought up to date: {}", "word ".repeat(100));
+        for said in ["Damaged: /tmp/s-_abc/x", "Damaged: /tmp/s-abc_/x", "`a` **b**", &long] {
+            let made = tempfile::tempdir().expect("a folder");
+            let computer = computer(made.path());
+            trouble::note(&computer, "demo", "build", said, None).expect("a note");
+            let found = told(&small(&computer, "demo", "acme/demo", said).expect("a state"));
+            assert!(found.len() == 1 && is_time(&found[0].1), "{said}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_trouble_with_no_known_start_keeps_the_time_when_it_was_first_seen() {
+        let made = tempfile::tempdir().expect("a folder");
+        let computer = computer(made.path());
+        let file = computer.state.join("page/demo/trouble.json");
+        files::write_whole(&file, r#"{"a": {"text": "No start."}, "b": {"text": "No time.", "since": "soon"}}"#).expect("a note");
+        let small = || told(&small(&computer, "demo", "acme/demo", "Not noted.").expect("a state"));
+        let first = small();
+        assert!(first.len() == 3 && first.iter().all(|(_, since)| is_time(since)), "{first:?}");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(small(), first);
+        let whole = troubles(&computer, "demo", &[]).expect("the troubles");
+        assert!(whole.len() == 2 && whole.iter().all(|one| one["since"] == first[0].1.as_str()), "{whole:?}");
     }
 
     #[test]

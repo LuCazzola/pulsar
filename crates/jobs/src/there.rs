@@ -511,7 +511,11 @@ fn seen_in(said: &[u8]) -> Option<Seen> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::time::{Duration, Instant};
+
     use base::systemd::Systemd;
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 
     use super::*;
 
@@ -602,6 +606,41 @@ mod tests {
         // A login that warns at length is no flood.
         let warns = format!("yes warning | head -c 100000 >&2; {}", says(GOOD));
         with_ssh(&warns, |there| drop(there.look().expect("an answer")));
+    }
+
+    /// Start `program` in the background of a question, then end the question's own program. Whether it goes on a while later.
+    /// One that does is ended here, so that no test leaves it behind.
+    fn goes_on(before: &str, program: &str) -> bool {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join("pid");
+        let script = format!("{before}{program} & echo $! >'{}'; sleep 0.05", file.display());
+        with_ssh(&script, |there| drop(there.look()));
+        let number = fs::read_to_string(&file).expect("its number").trim().parse().expect("a number");
+        let pid = Pid::from_raw(number).expect("a process");
+        let soon = Instant::now() + Duration::from_secs(1);
+        while test_kill_process(pid).is_ok() && Instant::now() < soon {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let still = test_kill_process(pid).is_ok();
+        if still {
+            let _ = kill_process(pid, Signal::KILL);
+        }
+        still
+    }
+
+    /// What goes on would write into a file that no folder shows, and fill the disk.
+    #[test]
+    fn a_question_that_ended_leaves_no_program_running() {
+        for program in ["yes >&2", "sleep 30 >/dev/null 2>&1"] {
+            assert!(!goes_on("", program), "{program}");
+        }
+    }
+
+    /// A shared connection outlives its question, and what carries it, such as a jump host, is in the question's group.
+    #[test]
+    fn what_serves_a_shared_connection_goes_on() {
+        let socket = "for a; do case $a in ControlPath=*) : >\"${a#ControlPath=}\" ;; esac; done\n";
+        assert!(goes_on(socket, "sleep 30 >/dev/null 2>&1"));
     }
 
     /// Also a program that goes on in the background, and holds the line open, holds up nobody.

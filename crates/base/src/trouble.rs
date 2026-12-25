@@ -10,6 +10,12 @@ pub fn time(moment: Timestamp) -> String {
     moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+/// A trouble's text in the form in which [`note`] keeps it. Ask here whether a text is noted: the note drops signs of
+/// Markdown, such as a `_` at the edge of a word, and cuts a long one.
+pub fn as_kept(said: &str) -> String {
+    line_of(said, 400)
+}
+
 /// Keep a trouble under its key, or take it away with no text. Its time is that of its first sign. One that nothing here can
 /// take away goes after some days.
 pub fn note(computer: &Computer, repo: &str, key: &str, said: &str, days: Option<i64>) -> Result<()> {
@@ -20,7 +26,7 @@ pub fn note(computer: &Computer, repo: &str, key: &str, said: &str, days: Option
     kept.retain(|_, one| one["until"].as_str().unwrap_or("9") > time(now).as_str());
     let since = kept.remove(key).and_then(|one| one["since"].as_str().map(str::to_string));
     if !said.is_empty() {
-        let mut one = json!({"text": line_of(said, 400), "since": since.unwrap_or_else(|| time(now))});
+        let mut one = json!({"text": as_kept(said), "since": since.unwrap_or_else(|| time(now))});
         if let Some(days) = days {
             one["until"] = Value::from(time(now + SignedDuration::from_hours(24 * days)));
         }
