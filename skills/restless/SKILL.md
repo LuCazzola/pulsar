@@ -5,7 +5,7 @@ argument-hint: '<constellation> <hours> ["what you want from this run"]'
 disable-model-invocation: true
 ---
 
-What you say to the user follows `${CLAUDE_PLUGIN_ROOT}/templates/pulsar/WRITING.md`.
+What you say to the user is short and plain: the conclusion first, one fact in each sentence, a list for parallel things, and no fact lost.
 
 One constellation runs pass after pass, with no idle time, until the hours are over.
 
