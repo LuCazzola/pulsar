@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use ureq::Agent;
 use ureq::config::RedirectAuthHeaders;
-use ureq::http::{Method, Request};
+use ureq::http::{Method, Request, StatusCode};
 use ureq::tls::TlsConfig;
 
 use crate::data;
@@ -43,23 +43,30 @@ impl Api {
 
     /// The answer to one call. `secret` is a token or a proof.
     pub(crate) fn call<T: DeserializeOwned>(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<T> {
-        let request = Request::builder()
-            .method(method.clone())
-            .uri(format!("{}{path}", self.address))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("Authorization", format!("Bearer {secret}"))
-            .body(body.map(Value::to_string).unwrap_or_default())
-            .map_err(|_| Fault::new(format!("{method} {path} is no call to GitHub")))?; // the error could name a header
-        let silent = |error: ureq::Error| Fault::new(format!("GitHub could not be reached: {error}"));
-        let mut answer = self.agent.run(request).map_err(silent)?;
-        let text = answer.body_mut().read_to_string().map_err(silent)?;
-        let status = answer.status();
-        let said: Value = serde_json::from_str(&text).unwrap_or_default();
+        let (status, said) = self.answer(method.clone(), path, secret, body)?;
         if !status.is_success() {
             let why = said["message"].as_str().map(|why| format!(": {}", base::text::cut(why, 160))).unwrap_or_default();
             return fail(format!("GitHub answered {} to {method} {path}{why}", status.as_u16()));
         }
         data::read(said, path)
+    }
+
+    /// What GitHub said, also when it refused. Without a `secret` nobody asks.
+    pub(crate) fn answer(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<(StatusCode, Value)> {
+        let mut request = Request::builder()
+            .method(method.clone())
+            .uri(format!("{}{path}", self.address))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if !secret.is_empty() {
+            request = request.header("Authorization", format!("Bearer {secret}"));
+        }
+        let request = request
+            .body(body.map(Value::to_string).unwrap_or_default())
+            .map_err(|_| Fault::new(format!("{method} {path} is no call to GitHub")))?; // the error could name a header
+        let silent = |error: ureq::Error| Fault::new(format!("GitHub could not be reached: {error}"));
+        let mut answer = self.agent.run(request).map_err(silent)?;
+        let text = answer.body_mut().read_to_string().map_err(silent)?;
+        Ok((answer.status(), serde_json::from_str(&text).unwrap_or_default()))
     }
 }

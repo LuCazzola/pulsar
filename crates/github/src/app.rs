@@ -4,6 +4,7 @@
 //! GitHub ends it after an hour. Pulsar ends it earlier: when the [`Token`] is dropped.
 use std::fmt;
 use std::io::Write;
+use std::path::PathBuf;
 
 use base::{Computer, Fault, Result, fail, files, routines, tables};
 use jiff::Timestamp;
@@ -28,12 +29,40 @@ pub enum Role {
 }
 
 impl Role {
+    pub const ALL: [Role; 5] = [Role::Code, Role::Review, Role::Plan, Role::Research, Role::Challenge];
+
+    /// As in `can = "<name>"` of an agent's file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Code => "code",
+            Role::Review => "review",
+            Role::Plan => "plan",
+            Role::Research => "research",
+            Role::Challenge => "challenge",
+        }
+    }
+
     /// A pull request is read-only too: GitHub lets who may write one merge a base into its branch, and that writes code.
     /// With no write of a status, no review passes but through the runner.
     fn permissions(self) -> Value {
         let issues = if self == Role::Challenge { "read" } else { "write" };
         json!({"contents": "read", "issues": issues, "pull_requests": "read", "statuses": "read", "checks": "read", "actions": "read"})
     }
+}
+
+/// What the app may do in its repository, and so the most that a token of it may. Workflow files and settings are not in it.
+pub(crate) fn permissions() -> Value {
+    json!({"contents": "write", "issues": "write", "pull_requests": "write", "statuses": "write", "checks": "read", "actions": "read"})
+}
+
+/// Where its client ID is, and its key.
+pub fn files_of(computer: &Computer, repo: &str) -> [PathBuf; 2] {
+    ["env", "pem"].map(|kind| computer.config.join(format!("{repo}.app.{kind}")))
+}
+
+/// Whether this computer has both.
+pub fn is_here(computer: &Computer, repo: &str) -> bool {
+    files_of(computer, repo).iter().all(|file| file.is_file())
 }
 
 /// The app of one repository, with its key. Nothing shows the key.
@@ -45,7 +74,7 @@ pub struct App {
 impl App {
     /// From the two files that `pulsar app` wrote.
     pub fn of(computer: &Computer, repo: &str) -> Result<App> {
-        let [about, key] = ["env", "pem"].map(|kind| computer.config.join(format!("{repo}.app.{kind}")));
+        let [about, key] = files_of(computer, repo);
         let (Some(said), Some(pem)) = (files::text(&about)?, files::text(&key)?) else {
             return fail("the agents' app is not on this computer, and no agent runs without it: run `pulsar app`");
         };
@@ -57,7 +86,7 @@ impl App {
     }
 
     /// What proves to GitHub for ten minutes that the app asks.
-    fn proof(&self) -> Result<String> {
+    pub(crate) fn proof(&self) -> Result<String> {
         let now = Timestamp::now().as_second();
         let part = |value: Value| base64url(value.to_string().as_bytes());
         // GitHub's clock can be a little behind.
@@ -93,8 +122,7 @@ impl App {
 
     /// A token for one act of the runner in the repository at `url`: it writes code.
     pub fn runner_token(&self, api: Api, url: &str) -> Result<RunnerToken> {
-        let may = json!({"contents": "write", "issues": "write", "pull_requests": "write", "statuses": "write", "checks": "read", "actions": "read"});
-        self.token_that_may(api, url, &may).map(RunnerToken)
+        self.token_that_may(api, url, &permissions()).map(RunnerToken)
     }
 
     fn token_that_may(&self, api: Api, url: &str, permissions: &Value) -> Result<Token> {
@@ -123,7 +151,7 @@ impl App {
 }
 
 /// GitHub gives a key in the older of the two forms, and other tools write the newer one.
-fn key_in(pem: &str) -> Option<RsaKeyPair> {
+pub(crate) fn key_in(pem: &str) -> Option<RsaKeyPair> {
     match PrivateKeyDer::from_pem_slice(pem.as_bytes()).ok()? {
         PrivateKeyDer::Pkcs1(key) => RsaKeyPair::from_der(key.secret_pkcs1_der()).ok(),
         PrivateKeyDer::Pkcs8(key) => RsaKeyPair::from_pkcs8(key.secret_pkcs8_der()).ok(),
@@ -141,6 +169,17 @@ impl Token {
     /// The token itself, for the one file from which the session's `gh` reads it.
     pub fn secret(&self) -> &str {
         &self.secret
+    }
+
+    /// Whether it may write at `path`. `body` names a commit that does not exist, so nothing changes: GitHub answers 422 to who
+    /// may, and 403 or 404 to who may not. Each other answer is a fault.
+    pub(crate) fn may_post(&self, path: &str, body: &Value) -> Result<bool> {
+        let (status, _) = self.api.answer(Method::POST, path, &self.secret, Some(body))?;
+        match status.as_u16() {
+            200..300 | 422 => Ok(true),
+            403 | 404 => Ok(false),
+            other => fail(format!("GitHub answered {other} to POST {path}")),
+        }
     }
 }
 
@@ -163,6 +202,10 @@ impl fmt::Debug for Token {
 pub struct RunnerToken(Token);
 
 impl RunnerToken {
+    pub(crate) fn may_post(&self, path: &str, body: &Value) -> Result<bool> {
+        self.0.may_post(path, body)
+    }
+
     /// The token itself, for the one file from which the runner's git reads it.
     pub fn secret(&self) -> &str {
         self.0.secret()
@@ -170,7 +213,7 @@ impl RunnerToken {
 }
 
 /// Base64 as a JWT has it: with `-` and `_`, and no `=` at the end.
-fn base64url(bytes: &[u8]) -> String {
+pub(crate) fn base64url(bytes: &[u8]) -> String {
     const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for three in bytes.chunks(3) {
@@ -194,7 +237,7 @@ mod tests {
 
     #[test]
     fn no_role_writes_code_or_a_status() {
-        for role in [Role::Code, Role::Review, Role::Plan, Role::Research, Role::Challenge] {
+        for role in Role::ALL {
             let may = role.permissions();
             let writes: Vec<&String> =
                 may.as_object().expect("a table").iter().filter(|(_, right)| *right != "read").map(|(name, _)| name).collect();
