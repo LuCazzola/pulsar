@@ -19,6 +19,7 @@ use crate::spend::Budget;
 /// All that is against a start of this constellation, or of this agent alone. Nothing starts unless it is empty.
 pub fn problems(computer: &Computer, routine: &Routine) -> Vec<String> {
     let mut found = Vec::new();
+    let mut budget = Budget::default(); // one that cannot be read is a fault of the settings below
     let mut look = |done: Result<()>| {
         if let Err(fault) = done
             && !found.contains(&fault.to_string())
@@ -30,13 +31,17 @@ pub fn problems(computer: &Computer, routine: &Routine) -> Vec<String> {
     match Clone::open(computer, repo, url) {
         Err(fault) => look(Err(fault)),
         Ok(clone) => {
-            look(clone.config().and_then(|config| settings(computer, &config.unwrap_or_default())));
+            look(clone.config().and_then(|config| {
+                let config = config.unwrap_or_default();
+                budget = Budget::of(&config).unwrap_or_default();
+                settings(computer, &config)
+            }));
             look(no_workflow_writes(&clone, url));
         }
     }
     match steps(computer, routine) {
         Err(fault) => look(Err(fault)),
-        Ok(steps) => steps.iter().for_each(|step| look(agent(computer, step))),
+        Ok(steps) => steps.iter().for_each(|step| look(agent(computer, step, &budget))),
     }
     if find("gh", &std::env::var_os("PATH").unwrap_or_default()).is_none() {
         look(fail("`gh` is not on the PATH of this run"));
@@ -95,11 +100,12 @@ pub fn is_new_enough(config: &Table) -> Result<()> {
     fail(format!("this project needs pulsar {needed}, and this computer has {}: run `pulsar update` in a terminal on it", Version::mine()))
 }
 
-/// The coding agent of a step, once it may run it: it holds each guarantee, and it knows the model and the effort.
-pub fn fit(step: &Routine) -> Result<Box<dyn CodingAgent>> {
+/// The coding agent of a step, once it may run it: it holds each guarantee, it tells what `budget` needs, and it knows the
+/// model and the effort.
+pub fn fit(step: &Routine, budget: &Budget) -> Result<Box<dyn CodingAgent>> {
     let who = step.agent().unwrap_or(step.id());
     let agent = agent::named(step.text("harness")).map_err(|fault| fault.after(who))?;
-    Fit::of(agent.as_ref()).map_err(|fault| fault.after(who))?;
+    Fit::of(agent.as_ref()).and_then(|fit| fit.within(budget.is_set())).map_err(|fault| fault.after(who))?;
     let (model, effort) = (step.text("model"), step.text("effort"));
     if !model.is_empty() && !claude_code::knows_model(model) {
         return fail(format!("{who}: {} has no model '{}'", agent.name(), plain_line(model)));
@@ -110,8 +116,8 @@ pub fn fit(step: &Routine) -> Result<Box<dyn CodingAgent>> {
     Ok(agent)
 }
 
-fn agent(computer: &Computer, step: &Routine) -> Result<()> {
-    let agent = fit(step)?;
+fn agent(computer: &Computer, step: &Routine, budget: &Budget) -> Result<()> {
+    let agent = fit(step, budget)?;
     let env = Environment::here().for_session(step);
     let state = agent.state(computer, &env, &agent.account(computer, step.repo())?);
     if state.ready() { Ok(()) } else { fail(format!("{}: {}", agent.name(), state.reason())) }
@@ -178,12 +184,24 @@ mod tests {
         assert!(refused(json!({"version": 1})).contains("no version"));
     }
 
+    /// What a coding agent that tells no cost is refused under.
+    #[test]
+    fn a_budget_is_set_by_a_limit_and_by_nothing_else() {
+        let is_set = |budget: Value| Budget::of(&table(json!({"budget": budget}))).expect("a budget").is_set();
+        for none in [json!({}), json!({"daily_usd": 0, "run_usd": ""})] {
+            assert!(!is_set(none.clone()), "{none}");
+        }
+        for limit in [json!({"daily_usd": 5}), json!({"run_usd": 0.5})] {
+            assert!(is_set(limit.clone()), "{limit}");
+        }
+    }
+
     #[test]
     fn an_agent_starts_with_a_connector_a_model_and_an_effort_that_are_known() {
         let step = |more: Value| {
             let mut step = table(json!({"id": "demo-max", "agent": "max", "model": "opus", "effort": "high"}));
             step.extend(table(more));
-            fit(&Routine(step)).err().map(|fault| fault.to_string()).unwrap_or_default()
+            fit(&Routine(step), &Budget::default()).err().map(|fault| fault.to_string()).unwrap_or_default()
         };
         assert_eq!(step(json!({})), "");
         assert_eq!(step(json!({"model": "", "effort": "", "harness": "claude-code"})), "");

@@ -89,7 +89,10 @@ impl Stage {
     fn write(&self, name: &str, text: &str) {
         let path = self.work().join(name);
         fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-        fs::write(path, text).expect("a file");
+        // Whole under its name, as a session writes a request: a desk that looks now sees all of it or nothing.
+        let part = path.with_added_extension("part");
+        fs::write(&part, text).expect("a file");
+        fs::rename(part, path).expect("its name");
     }
 
     /// Git in a folder of the stage, as the session's app.
@@ -1301,20 +1304,22 @@ fn the_desk_serves_until_the_session_ends() {
     let over = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let (over, stage) = (&over, &stage);
-        scope.spawn(move || {
-            let session = stage.session("builder", "code");
-            let name = "00000000-0000-4000-a000-000000000001";
-            std::thread::sleep(Duration::from_millis(300));
-            stage.write(&format!(".pulsar-run/asks/{name}.json"), r#"{"do": "held"}"#);
-            for _ in 0..1000 {
-                if session.answer(name).is_some() {
-                    break;
+        session.with_desk(|desk| {
+            // The desk is open, so this request is one of its session.
+            scope.spawn(move || {
+                let session = stage.session("builder", "code");
+                let name = "00000000-0000-4000-a000-000000000001";
+                stage.write(&format!(".pulsar-run/asks/{name}.json"), r#"{"do": "held"}"#);
+                for _ in 0..1000 {
+                    if session.answer(name).is_some() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
                 }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            over.store(true, Ordering::Relaxed);
+                over.store(true, Ordering::Relaxed);
+            });
+            desk.serve(over);
         });
-        session.with_desk(|desk| desk.serve(over));
     });
     assert_eq!(session.answer("00000000-0000-4000-a000-000000000001"), Some(Ok("{}".into())));
     assert_eq!(session.answer(&left), None, "what a cut session left is not done now");

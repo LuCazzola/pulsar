@@ -64,6 +64,8 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 
 ## A session and a setup
 
+A session and the setup command get none of your tokens, and no variable that leads to your login, such as `SSH_AUTH_SOCK`, `GIT_ASKPASS`, `GIT_SSH_COMMAND` or the bus of your desktop. The same holds for `pulsar verify`. A session logs in as the agents' app.
+
 **What this does not cover**
 
 - **A variable with a key under an unusual name** reaches a session and a setup. Pulsar takes keys out by the names of variables, by the form of git's settings and by the form of addresses. A token in the path or the query of an address, or in an address with no `://`, stays.

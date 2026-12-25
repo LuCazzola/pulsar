@@ -328,6 +328,10 @@ impl CodingAgent for ClaudeCode {
         &Guarantee::ALL
     }
 
+    fn tells_cost(&self) -> bool {
+        true
+    }
+
     fn state(&self, computer: &Computer, env: &Environment, account: &Path) -> State {
         static NUMBERS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(\d+)\.(\d+)(?:\.(\d+))?"));
         if find(PROGRAM, env.path()).is_none() {

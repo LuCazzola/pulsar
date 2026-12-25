@@ -16,7 +16,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports`, `state::a_person_reads_a_state_folder_of_0_3_22` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything`. An alarm during a run: `passes::a_run_looks_at_the_default_branch_after_its_last_session`, `alarms::an_alarm_whose_pause_cannot_be_written_merges_nothing`, `alarms::an_agent_alone_ends_with_an_error_after_an_alarm` |
-| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`, `setup::verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accepted_plan`, `setup::verify_takes_no_number_of_a_plan_once_settings_were_accepted`, `held::the_session_of_verify_pushes_nothing`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`, `setup::verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accepted_plan`, `setup::verify_takes_no_number_of_a_plan_once_settings_were_accepted`, `held::the_session_of_verify_pushes_nothing`. Known differences: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown`, `logins::the_setup_and_the_checks_of_verify_get_no_login_of_the_person` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world`, `page::a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due`, `page::a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
@@ -222,6 +222,8 @@ Known difference: when the input of `hook setup-consent` cannot be read and name
 Known difference: an account whose `settings.json` cannot be read is ready in Python's `available`. The Rust program names the file, and starts no session with that account.
 
 Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out in silence, and shows the last line of a failed check alone. The Rust program names each refused folder and starts no session. It shows the last 20 lines of a failed check. `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` shows both.
+
+Known difference: Python's `verify` hands `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` and the desktop's bus to the setup command and to the session of its checks. The Rust program hands them none. `logins::the_setup_and_the_checks_of_verify_get_no_login_of_the_person` shows both.
 
 `verify` of the Rust program differs in more, and `crates/pulsar/tests/reach.rs` compares its lists with Python's:
 
