@@ -64,7 +64,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/page` | the control page's side of this computer: what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in | `crates/base` and `crates/guard` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
-| `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
+| `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
 | `crates/run` | what holds a run back or ends it: a person's stop, the budget and the disk | `crates/base` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
@@ -88,6 +88,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A check's result is a file.** `session::checks` gives each check a file for its output and one for its exit code. No word of an output is read as a result. A check that writes the file of another check on purpose is not stopped: both run in one sandbox.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
+- **A cut session goes on only as a `GoesOn`.** `Cut::take_up` in `session::cut` alone makes one, after it checked the copy and made git's folder safe. Each other end is a fault with the reason for a new session. The check goes from one open folder to the next, so a folder that becomes a link meanwhile leads nowhere. The notes beside the copy have the form of Python's `note_start`.
 - **What an agent shows is checked twice, by the same code.** `pulsar show` in the session and `Store::collect` in the runner both make a `Medium` and an `Item`, and nothing else can make them. The runner opens each folder of the session by its handle, so a link that comes later leads nowhere.
 - **The token of a phone cannot be printed.** `Token`, `Phone` and `Link` have no `Debug` and no `Display`. Only a token that passed the check becomes a `Phone`, and a `Link` takes nothing else. Only 403 and 404 say that a permission is missing. GitHub's limit, a fault of its server and each other answer leave a doubt, and no token passes with one.
 - **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.

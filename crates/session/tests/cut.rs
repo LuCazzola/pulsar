@@ -385,25 +385,32 @@ fn both_programs_write_the_same_note_and_say_no_to_the_same() {
         let hooks = Command::new("ls").args(["-AR", "git-hooks"]).current_dir(started.work().with_file_name("")).output().expect("ls");
         (read("guarded.json").parse::<Value>().expect("JSON"), read("git-config"), hooks.stdout)
     };
-    for (script, stops) in [
-        ("true", false),
-        ("echo x > half && git config core.pager x", false),
-        ("echo x >> rules/in/a.md", true),
-        ("echo x > rules/b.md", true),
-        ("mv rules/in/a.md x && ln -s ../../x rules/in/a.md", true),
-        ("mv conf other && ln -s other conf", true),
-        ("mkdir .claude && echo '{}' > .claude/settings.json", true),
-        ("mv .git other && ln -s other .git", true),
-        ("mv .git other && echo 'gitdir: other' > .git", true),
-        ("echo x > .git/hooks/pre-commit", true),
-        ("echo x > .git/hooks/pre-push.sample", true),
-        ("git init -q sub && git -C sub commit -q --allow-empty -m x && git add sub 2>/dev/null", true),
-        ("rm ../guarded.json", true),
-        ("echo '{' > ../guarded.json", true),
+    for (script, rust, python) in [
+        ("true", false, false),
+        ("echo x > half && git config core.pager x", false, false),
+        ("echo x >> rules/in/a.md", true, true),
+        ("echo x > rules/b.md", true, true),
+        ("mv rules/in/a.md x && ln -s ../../x rules/in/a.md", true, true),
+        ("mv conf other && ln -s other conf", true, true),
+        ("mkdir .claude && echo '{}' > .claude/settings.json", true, true),
+        ("mv .git other && ln -s other .git", true, true),
+        ("mv .git other && echo 'gitdir: other' > .git", true, true),
+        ("echo x > .git/hooks/pre-commit", true, true),
+        ("echo x > .git/hooks/pre-push.sample", true, true),
+        ("git init -q sub && git -C sub commit -q --allow-empty -m x && git add sub 2>/dev/null", true, true),
+        ("rm ../guarded.json", true, true),
+        ("echo '{' > ../guarded.json", true, true),
         (
             "cd ../../../base && echo x >> rules/in/a.md && git commit -qam x && git update-ref refs/remotes/origin/$(git branch --show-current) HEAD",
             true,
+            true,
         ),
+        // What Python does not see.
+        ("echo x >> CLAUDE.md", true, false),
+        ("mv .git/refs/heads x && ln -s ../../x .git/refs/heads", true, false),
+        ("mkdir ../o && echo \"$PWD/../o\" > .git/objects/info/alternates", true, false),
+        ("mkdir .git/rebase-merge", true, false),
+        ("mkdir .git/hooks/__pycache__ && echo x > .git/hooks/__pycache__/x", true, false),
     ] {
         let mut started = started();
         let given = || json!({"work": started.work(), "base": started.base.folder, "settings": settings});
@@ -420,7 +427,7 @@ fn both_programs_write_the_same_note_and_say_no_to_the_same() {
         let ours = started.take_up().map(|_| ());
         let given = json!({"work": started.work(), "base": started.base.folder});
         let said = started.python("left", given);
-        assert_eq!((ours.is_err(), said != ""), (stops, stops), "{script}: {ours:?}, {said}");
+        assert_eq!((ours.is_err(), said != ""), (rust, python), "{script}: {ours:?}, {said}");
     }
 }
 
