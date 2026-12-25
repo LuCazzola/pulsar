@@ -9,7 +9,8 @@ use github::ask::{Draft, Kind};
 use github::milestones::{Due, Milestone};
 use github::notebook::{self, Page};
 use github::records::Record;
-use github::{Gh, Policy, Session, ask, milestones, reading, reviews, unblock};
+use github::{Gh, Policy, Session, ask, milestones, pushing, reading, reviews, unblock};
+use serde_json::json;
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -100,6 +101,46 @@ pub enum Command {
         #[arg(long, value_name = "FILE")]
         text: PathBuf,
     },
+    /// Put a branch of this session on GitHub: the runner checks it and pushes it (for an agent session)
+    Push {
+        /// The one that is checked out, when left out
+        branch: Option<String>,
+        /// After a rebase of your own branch
+        #[arg(long)]
+        force: bool,
+        /// Check everything, change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Open the pull request of a pushed branch into the target branch, or give an open one a new text (for an agent session)
+    Pull {
+        /// The one that is checked out, when left out
+        branch: Option<String>,
+        #[arg(long)]
+        title: String,
+        /// Its text
+        #[arg(long, value_name = "FILE")]
+        body: PathBuf,
+    },
+    /// Decide a pull request: the comment, the status, and the merge or the way back (for a review session)
+    #[command(group = ArgGroup::new("decision").required(true).args(["approve", "send_back"]))]
+    Verdict {
+        number: u64,
+        #[arg(long)]
+        approve: bool,
+        #[arg(long)]
+        send_back: bool,
+        /// What you checked, or the numbered list of what must change
+        #[arg(long, value_name = "FILE")]
+        text: PathBuf,
+        /// The commit you read, when it is not the one checked out here
+        #[arg(long, value_name = "SHA", default_value = "")]
+        commit: String,
+    },
+    /// Merge a pull request that has the reviewer's approval (for a review session)
+    Merge { number: u64 },
+    /// Delete a work branch that is yours, finished or empty (for an agent session)
+    Drop { branch: String },
     /// The pull requests that only you or the reviewer can move
     Waiting {
         #[arg(default_value = "")]
@@ -187,7 +228,8 @@ fn text_of(file: &Path) -> Result<String> {
 }
 
 pub fn run(computer: &Computer, command: Command) -> Result<()> {
-    let gh = Gh::at(".");
+    let here = Path::new(".");
+    let gh = Gh::at(here);
     let after = |what: String| move |fault: Fault| fault.after(what);
     // Without GitHub's word on who is trusted, nothing is shown and nothing is done.
     let policy = |session: Option<&Session>| Policy::here(computer, &gh, session);
@@ -254,9 +296,26 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
         }
         Command::Challenge { number, text } => {
             let session = Session::needed("challenge")?;
-            let given = serde_json::json!({"number": number, "body": text_of(&text)?.trim()});
+            let given = json!({"number": number, "body": text_of(&text)?.trim()});
             computer.tell(session.ask("challenge", given)?);
         }
+        Command::Push { branch, force, dry_run } => {
+            let session = Session::needed("push")?;
+            let branch = pushing::branch_or_here(here, branch, "push")?;
+            computer.tell(pushing::push(&session, here, &branch, force, dry_run)?);
+        }
+        Command::Pull { branch, title, body } => {
+            let session = Session::needed("pull")?;
+            let branch = pushing::branch_or_here(here, branch, "pull")?;
+            computer.tell(session.ask("pull", json!({"branch": branch, "title": title, "body": text_of(&body)?.trim()}))?);
+        }
+        Command::Verdict { number, approve, send_back: _, text, commit } => {
+            let session = Session::needed("verdict")?;
+            let given = json!({"number": number, "sha": commit, "approve": approve, "body": text_of(&text)?.trim()});
+            computer.tell(session.ask("verdict", given)?);
+        }
+        Command::Merge { number } => computer.tell(Session::needed("merge")?.ask("merge", json!({"number": number}))?),
+        Command::Drop { branch } => computer.tell(Session::needed("drop")?.ask("drop", json!({"branch": branch}))?),
         Command::Waiting { repo } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let all = routines::of(computer, &repo);
