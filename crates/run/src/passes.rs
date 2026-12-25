@@ -8,13 +8,13 @@ use base::repository::Clone;
 use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, files, pause, routines, sync, trouble};
-use desk::watch;
+use desk::watch::{self, Look};
 use github::milestones::Preference;
 use jiff::Zoned;
 
 use crate::one::{self, Start};
 use crate::spend::{Budget, Ledger};
-use crate::{preflight, stop, waiting};
+use crate::{after, preflight, stop, waiting};
 
 /// Between two looks whether an agent is free.
 const TURN: Duration = Duration::from_secs(5);
@@ -62,7 +62,7 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
     };
     if routine.constellation().is_none() {
         let preference = Preference::default();
-        let start = Start { routine: &routine, of: None, preference: &preference, deadline: None, in_a_pause: false };
+        let start = Start { routine: &routine, of: None, preference: &preference, deadline: None, asked_for: None };
         let (how, _) = alone(computer, &start)?;
         computer.tell(format!("{id}: {how}"));
         return Ok(matches!(how, How::Success | How::Paused | How::Blocked));
@@ -125,7 +125,11 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
         preflight::refuse_as(computer, routine, &[spent.to_string()], Outcome::Budget)?;
         return Ok((How::Budget, spent.to_string()));
     }
-    one::session(computer, start).map(|session| (session.how, session.summary))
+    let session = one::session(computer, start)?;
+    if let Look::Broken(why) = watch::look(computer, routine.repo(), routine.text("url"))? {
+        return Ok((How::Error, why));
+    }
+    Ok((session.how, session.summary))
 }
 
 /// `[budget]` of the settings that this computer accepted.
@@ -250,9 +254,33 @@ impl Pass<'_> {
             }
             after_the_first = part.line.is_none();
         }
+        // A pause that came before any session is no pass, so nothing follows it.
+        if log.passed.over != Some(Over::Paused) || !log.sessions.is_empty() {
+            self.look_back(&mut log);
+            for line in after::a_pass(computer, &clone, routine) {
+                self.tell("merge", &line, "");
+                log.lines.push(format!("merge: {line}"));
+            }
+        }
         self.record(&log)?;
         self.note(None)?;
         Ok(log.passed)
+    }
+
+    /// Who changed the default branch during the last session. The answer comes after the sessions, so a fault of the look is
+    /// recorded with them.
+    fn look_back(&self, log: &mut Log) {
+        let (computer, routine) = (self.computer, self.routine);
+        let looked = watch::look(computer, routine.repo(), routine.text("url")).unwrap_or_else(|fault| Look::Broken(fault.to_string()));
+        match looked {
+            Look::Clean => {}
+            Look::Unknown(why) | Look::Blind(why) => log.lines.push(format!("watch: {why}")),
+            Look::Broken(why) => {
+                self.tell("watch", &why, "");
+                log.lines.insert(0, format!("watch: {why}"));
+                log.passed.failed = true;
+            }
+        }
     }
 
     fn parts(&self) -> Result<Vec<Part>> {
@@ -308,7 +336,7 @@ impl Pass<'_> {
                 let agent = step.agent().unwrap_or_default();
                 self.note(Some((&step, false)))?;
                 let of = Some((routine.id(), self.tag(round)));
-                let start = Start { routine: &step, of, preference: &self.preference, deadline: self.deadline, in_a_pause: false };
+                let start = Start { routine: &step, of, preference: &self.preference, deadline: self.deadline, asked_for: None };
                 let session = one::session(computer, &start)?;
                 let line = first_line(&session.summary);
                 self.tell(agent, session.how, &line);

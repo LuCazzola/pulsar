@@ -42,8 +42,8 @@ fn the_program_passes_its_outside_cases() {
     passes("tests/cases", &[]);
 }
 
-/// Cases of other commands that also need the desk of a run. The Rust run has none yet, so `run` is Python's here. Whoever
-/// connects it moves its cases to `cases/`.
+/// Cases that the Rust run cannot pass yet, so `run` is Python's here. The one of `locks` sets a clock on the wall that
+/// Rust does not read (#147).
 #[test]
 fn the_program_passes_its_outside_cases_around_a_run_of_python() {
     passes("tests/cases_with_pythons_run", &[("CONTRACT_PYTHONS_RUN", "1")]);

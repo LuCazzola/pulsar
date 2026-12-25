@@ -1,12 +1,12 @@
 //! The locks of several computers on one project. A computer is a folder, GitHub is a bare repository and the outside suite's
 //! API, and the clock of each computer is the test's. Some of the computers run the Python program.
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use base::systemd::Systemd;
@@ -126,7 +126,31 @@ impl World {
         }
         let timer = Systemd { units: at.join("units"), live: false };
         let computer = Computer::at(&at, at.join("state"), at.join("config"), timer, vec![]);
-        Here { world: self, name: name.into(), computer, wall: Cell::new(0.0), passed: Cell::new(0.0), start: RefCell::new("first".into()) }
+        Here {
+            world: self,
+            name: name.into(),
+            computer,
+            wall: Shared::new(0.0),
+            passed: Shared::new(0.0),
+            start: Shared::new("first".into()),
+        }
+    }
+}
+
+/// What a test changes while a clock reads it.
+struct Shared<T>(Mutex<T>);
+
+impl<T: Clone> Shared<T> {
+    fn new(value: T) -> Shared<T> {
+        Shared(Mutex::new(value))
+    }
+
+    fn get(&self) -> T {
+        self.0.lock().expect("no panic held it").clone()
+    }
+
+    fn set(&self, value: T) {
+        *self.0.lock().expect("no panic held it") = value;
     }
 }
 
@@ -136,10 +160,10 @@ struct Here<'w> {
     name: String,
     computer: Computer,
     /// By how much its wall clock is moved.
-    wall: Cell<f64>,
+    wall: Shared<f64>,
     /// How much time the test let pass.
-    passed: Cell<f64>,
-    start: RefCell<String>,
+    passed: Shared<f64>,
+    start: Shared<String>,
 }
 
 impl Here<'_> {
@@ -155,7 +179,7 @@ impl Here<'_> {
     fn locks_of(&self, agent: &str) -> Locks<'_> {
         let clock = || {
             let now = Moment::now()?;
-            let start = self.start.borrow().clone();
+            let start = self.start.get();
             Ok(Moment { wall: now.wall + self.passed.get() + self.wall.get(), running: now.running + self.passed.get(), start })
         };
         Locks::with_clock(&self.computer, "demo", agent, clock).expect("the locks")
@@ -392,7 +416,7 @@ fn no_clock_that_jumps_ends_a_lock_early() {
     b.passes(29.0);
     b.jumps(40.0);
     assert!(b.takes(FIVE).contains("is taken"), "29 minutes and a jump");
-    b.start.replace("second".into());
+    b.start.set("second".into());
     b.jumps(40.0);
     assert!(b.takes(FIVE).contains("is taken"), "nobody knows how long the computer was off");
     b.passes(29.0);

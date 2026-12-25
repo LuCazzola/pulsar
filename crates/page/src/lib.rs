@@ -10,6 +10,15 @@
 //!
 //! A phone gets a token that opens the state repository and nothing else. [`token`] finds that out. Only a token that passed
 //! goes into a [`seal::Link`], which [`qr`] draws.
+//!
+//! ## Decisions
+//!
+//! - **What an agent shows is checked twice, by the same code.** `pulsar show` in the session and `Store::collect` in the
+//!   runner both make a `Medium` and an `Item`, and nothing else can make them. The runner opens each folder of the session
+//!   by its handle, so a link that comes later leads nowhere.
+//! - **The token of a phone cannot be printed.** `Token`, `Phone` and `Link` have no `Debug` and no `Display`. Only a token
+//!   that passed the check becomes a `Phone`, and a `Link` takes nothing else. Only 403 and 404 say that a permission is
+//!   missing. GitHub's limit, a fault of its server and each other answer leave a doubt, and no token passes with one.
 pub mod chart;
 pub mod connect;
 mod github_api;

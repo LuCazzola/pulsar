@@ -239,8 +239,21 @@ impl<'a> Actions<'a> {
     /// `pulsar set`. The answer has what changed beside it.
     fn write(&self, setting: &str, value: &str) -> Result<base::Table> {
         let change = set::Change { repo: self.desk.repo, setting, value: Some(value), unset: false };
-        let answer = set::set(self.desk.computer, &change)?;
+        let answer = set::set(self.desk.computer, &change, &Offered(self.desk))?;
         Ok(answer.as_object().map(|answer| tables::table(answer, "also").clone()).unwrap_or_default())
+    }
+}
+
+/// What `pulsar set` asks about a coding agent, from the offers of this computer.
+struct Offered<'a>(&'a Desk<'a>);
+
+impl set::CodingAgents for Offered<'_> {
+    fn is_ready(&self, repo: &str, harness: &str) -> Result<()> {
+        self.models(repo, harness).map(drop)
+    }
+
+    fn models(&self, _: &str, harness: &str) -> Result<Vec<String>> {
+        (self.0.offers)(harness).map(|offer| offer.models)
     }
 }
 

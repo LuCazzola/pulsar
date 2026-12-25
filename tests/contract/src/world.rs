@@ -480,6 +480,15 @@ impl World {
         self.github.answer(&format!("GET /repos/{REPOSITORY}/activity"), 200, Value::Array(all.clone()));
     }
 
+    /// Another computer of somebody works on `name`, such as `issue-5`: its lock lies on GitHub.
+    pub fn lock_elsewhere(&self, name: &str) {
+        let hub = self.path("demo.git").display().to_string();
+        let empty = self.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+        let note = json!({"owner": "0123456789abcdef/max", "computer": "attic", "sign": "a"}).to_string();
+        let lock = self.git(&["-C", &hub, "commit-tree", "-m", &note, &empty], "");
+        self.git(&["-C", &hub, "update-ref", &format!("refs/pulsar/locks/{name}"), &lock], "");
+    }
+
     /// An agent of the person's own team, that may do what the role `can` may.
     pub fn agent(&self, name: &str, can: &str) {
         let text = format!("---\nname: {name}\ncan: {can}\nmodel: opus\nmax_minutes: 5\n---\nDo the work of {name}.\n");

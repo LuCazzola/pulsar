@@ -101,6 +101,11 @@ pub struct Stage {
 }
 
 impl Stage {
+    /// The same acts on GitHub, for a world with a team of its own.
+    pub fn on(world: World) -> Stage {
+        Stage { world, scripts: AtomicUsize::new(0) }
+    }
+
     /// Use a world with [`config`].
     pub fn new(world: World) -> Stage {
         for (name, can) in TEAM {
@@ -111,7 +116,7 @@ impl Stage {
         let night = format!("description = \"Work.\"\nagents = {}\nschedule = \"*-*-* 01:00:00\"\n", json!(agents));
         world.write("config/demo/constellations/night.toml", &night);
         world.write("ask.sh", ASK);
-        let stage = Stage { world, scripts: AtomicUsize::new(0) };
+        let stage = Stage::on(world);
         stage.commit("main", "main", "GOALS.md", "the owner's goals\n");
         let ran = stage.world.pulsar(&["sync"]);
         assert_eq!(ran.code, Some(0), "{ran:?}");

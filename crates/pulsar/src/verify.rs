@@ -11,7 +11,9 @@ use base::programs::{git, must};
 use base::repository::Clone;
 use base::text::{last_line, plain_line};
 use base::{Computer, Fault, Result, Routine, Table, fail, files, github, routines, tables};
+use desk::{Desk, Hands, Locks, Project};
 use guard::role::PROTECTED;
+use run::beside::{RENEWAL, while_it_works};
 use serde_json::json;
 use session::agent::{self, CodingAgent, Conversation, End, Fit};
 use session::checks::{self, Checks, Outcome};
@@ -19,7 +21,7 @@ use session::reach::{self, Reach};
 use session::setup::Setup;
 use session::{Environment, Policy, Session, WorkingCopy};
 
-use crate::login_test::{Line, LoginTest, NOT_TESTED};
+use crate::login_test::{Line, LoginTest};
 use crate::terminal::says_yes;
 
 /// The shortest time that one check gets, in minutes: nobody knows yet how long it takes.
@@ -27,8 +29,8 @@ const LEAST: u64 = 60;
 /// How long the test of the login may take, in minutes.
 const LOGIN: u64 = 10;
 
-/// Whether every check passed, and the login of a session works.
-pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
+/// Whether every check passed, and the login of a session works. `login_only` runs no setup and no check.
+pub fn verify(computer: &Computer, path: &Path, login_only: bool) -> Result<bool> {
     let top = must(git(path, &["rev-parse", "--show-toplevel"]), "git rev-parse --show-toplevel")?;
     let checkout = Path::new(&top);
     let url = routines::address_in(checkout).ok_or_else(|| Fault::at(checkout, "is a repository without `origin`"))?;
@@ -41,14 +43,18 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
     let folder = tempfile::Builder::new().prefix("pulsar-verify-").tempdir_in(&around).map_err(|error| Fault::at(&around, error))?;
     let work = WorkingCopy::of_checkout(checkout, &folder.path().join("work"))?;
 
-    let text = accepted(computer, &repo, &work)?;
+    let question = if login_only { "Start a short session with them here?" } else { "Run its setup command and its checks here?" };
+    let text = accepted(computer, &repo, &work, question)?;
     let settings = tables::parse(&text).map_err(|error| Fault::new(format!("the settings are not valid TOML: {error}")))?;
-    let commands = checks::commands(&work, &text)?;
-    if commands.is_empty() {
-        return fail("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth");
-    }
-    let checks = Checks::new(commands, &folder.path().join(reach::CACHE))?;
-    let log = around.join(format!("{repo}.setup.log")); // it stays, so that a person can read it
+    let checks = if login_only {
+        None
+    } else {
+        let commands = checks::commands(&work, &text)?;
+        if commands.is_empty() {
+            return fail("no check command: set `[checks]` in .skills/pulsar/config.toml, or set up azimuth");
+        }
+        Some(Checks::new(commands, &folder.path().join(reach::CACHE))?)
+    };
     let routine = json!({"id": "verify", "agent": "verify", "can": "code", "repo": repo, "url": url});
     let trial = Trial {
         computer,
@@ -59,9 +65,10 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
         program: computer.program()?,
         routine: Routine(routine.as_object().cloned().unwrap_or_default()),
         agent: coding_agent(computer, &repo)?,
-        me: github::ask(checkout, "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0),
+        me: github::me(checkout),
     };
-    let passed = trial.checks(&checks, &work, folder.path(), &log)?;
+    let log = around.join(format!("{repo}.setup.log")); // it stays, so that a person can read it
+    let passed = checks.map_or(Ok(true), |checks| trial.checks(&checks, &work, folder.path(), &log))?;
     computer.tell("testing the GitHub login inside a short session, with the settings of a run");
     let lines = match trial.login(checkout, &folder.path().join("login")) {
         Ok(lines) => lines,
@@ -73,13 +80,12 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
             Err(why) => computer.tell(format!("FAIL  in a session, {item}: {why}")),
         }
     }
-    computer.tell(NOT_TESTED);
     Ok(passed && lines.iter().all(|(_, end)| end.is_ok()))
 }
 
 /// The text of `config.toml` in the copy, once this computer accepted what it says. The setup command and the checks of the
 /// checkout run here, so a person says yes to each difference.
-fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy) -> Result<String> {
+fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy, question: &str) -> Result<String> {
     let nothing = |fault: Fault| Fault::new(format!("nothing ran: {fault}"));
     let copy = Clone { repo: repo.into(), folder: work.folder().into(), default: String::new() };
     let shown = Shown::of_files(computer, &copy).map_err(nothing)?;
@@ -93,7 +99,7 @@ fn accepted(computer: &Computer, repo: &str, work: &WorkingCopy) -> Result<Strin
                 "nothing ran: these settings decide what runs on this computer, so say yes to them yourself. Run in a terminal: pulsar verify",
             );
         }
-        if !says_yes("Run its setup command and its checks here?") {
+        if !says_yes(question) {
             return fail("nothing ran");
         }
     }
@@ -182,13 +188,26 @@ impl Trial<'_> {
         let work = WorkingCopy::of_checkout(checkout, &folder.join("work"))?;
         let test = LoginTest::new(self.computer, self.repo, &routines::full_name(self.url), &self.program, &folder.join(reach::CACHE))?;
         login::act_as_the_app(work.folder(), self.url)?;
-        let user = format!("{}[bot]", tables::text(tables::table(self.settings, "identity"), "github_app"));
-        let token = App::of(self.computer, self.repo)?.token(Api::here(), self.url, Role::Code)?;
-        let _login = Login::write(token, &user, &folder.join(reach::LOGIN))?; // the token ends with this function
+        let (computer, app) = (self.computer, App::of(self.computer, self.repo)?);
+        let token = || app.token(Api::here(), self.url, Role::Code);
+        let first = token()?;
+        let project = Project {
+            computer,
+            routine: &self.routine,
+            settings: self.settings,
+            protected: &self.protected,
+            bot: app.bot(computer, self.repo, &first)?,
+            me: self.me,
+            hands: Box::new(|| Hands::open(computer, self.repo, self.url)),
+        };
+        let locks = Locks::of(computer, self.repo, self.routine.id())?;
+        let mut desk = Desk::open(&project, work.folder(), locks)?.trial();
+        let mut login = Login::write(first, &project.bot.login, &folder.join(reach::LOGIN))?; // the token ends with this function
         let mut env = Environment::here().for_session(&self.routine).without(login::is_the_persons);
         env.set("PULSAR_SESSION", folder.join(reach::NOTE));
         let session = self.session(test.prompt(&work)?, &work, env, folder)?;
-        let end = Fit::of(self.agent.as_ref())?.run(self.computer, &session);
+        let fit = Fit::of(self.agent.as_ref())?;
+        let end = while_it_works(&mut login, RENEWAL, token, &mut desk, || fit.run(computer, &session));
         let lines = test.lines(); // first of all: it takes a file out of the home folder
         let said = match end? {
             End::NotStarted { why, .. } => return fail(format!("the session did not start: {}", last_line(&why))),

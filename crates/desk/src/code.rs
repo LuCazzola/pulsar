@@ -110,7 +110,7 @@ impl Desk<'_> {
     }
 
     /// Note whether the session has the task that a push counted.
-    fn settled(&self, counted: Option<(u64, bool)>, has: bool) -> Result<()> {
+    pub(crate) fn settled(&self, counted: Option<(u64, bool)>, has: bool) -> Result<()> {
         match counted {
             Some((issue, true)) => settle(self.work, &[(&issue.to_string(), has)]).map_err(crate::desk::no),
             _ => Ok(()),

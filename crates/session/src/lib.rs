@@ -3,6 +3,12 @@
 //!
 //! What a session may reach is a [`Policy`], and [`reach`] makes it from the settings. The login on GitHub and the order of a
 //! run are not here.
+//!
+//! ## Decisions
+//!
+//! - **A check's result is a file.** `session::checks` gives each check a file for its output and one for its exit code. No
+//!   word of an output is read as a result. A check that writes the file of another check on purpose is not stopped: both
+//!   run in one sandbox.
 pub mod agent;
 pub mod briefing;
 mod bwrap;
