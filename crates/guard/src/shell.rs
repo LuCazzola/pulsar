@@ -1214,7 +1214,9 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                         commands_in(inside, &mut inner)?;
                     }
                     to.parts[one.part].hidden_input |= !one.plain && has_expansion(inside);
-                    to.parts[one.part].input.push(inside.into());
+                    // Without quotes at its name, the shell takes a `\` out of it first.
+                    let given = if one.plain { inside.into() } else { unescaped(inside, &['\\', '$', '`', '\n']) };
+                    to.parts[one.part].input.push(given);
                     at = after;
                 }
             }
@@ -1292,6 +1294,8 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                     }
                     b'*' | b'?' => to.glob = true,
                     b'{' | b',' | b'}' => to.marks.push(to.word.as_ref().map_or(0, String::len)),
+                    // The value of a variable: `HOME`, `PWD` or `OLDPWD`.
+                    b'~' => to.expands |= to.word.as_ref().is_none_or(|word| word.ends_with(['=', ':'])),
                     _ => {}
                 }
                 let long = text[at..].chars().next().map_or(1, char::len_utf8);
@@ -2388,6 +2392,38 @@ mod tests {
         }
     }
 
+    /// Bash runs `gh a` in each of them. Rule A, where a name, an expansion or an option hides what a shell reads.
+    #[test]
+    fn a_hidden_way_to_the_input_of_a_shell_is_found() {
+        for shell in ["bash", "sh"] {
+            for text in [
+                "echo 'g\"h\" a' | SH_ ./../../../../../../../../../../dev/stdin",
+                "echo 'g\"h\" a' | SH_ x/../../../../../../../../../../dev/stdin",
+                "cd /dev; echo 'g\"h\" a' | SH_ stdin",
+                "cd /dev/fd; echo 'g\"h\" a' | SH_ ./0",
+                "cd /dev; echo 'g\"h\" a' | SH_ std${x}in",
+                "HOME='g\"h\" a'; echo ~ | SH_",
+                "HOME='g\"h\" a'; printf '%s\\n' ~ | SH_",
+                "HOME='g\"h\" a'; SH_ <<< ~",
+                "HOME=/dev/stdin; echo 'g\"h\" a' | SH_ ~",
+                "SH_ <<E\necho \\\\' ; g\"h\" a; echo \\\\'\nE",
+                "cat <<E | SH_\necho \\\\' ; g\"h\" a; echo \\\\'\nE",
+                "SH_ $x <<<'g\"h\" a'",
+                "SH_ -e $x <<'E'\ng\"h\" a\nE",
+                "SH_ --norc $x <<'E'\ng\"h\" a\nE",
+                "echo 'g\"h\" a' | xargs -i% SH_ -c %",
+                "echo 'g\"h\" a' | xargs -tI% SH_ -c %",
+                "echo 'g\"h\" a' | xargs -tI % SH_ -c %",
+                "echo 'g\"h\" a' | xargs -0I% SH_ -c %",
+                "echo 'g\"h\" a' | xargs --repl=% SH_ -c %",
+                "mkdir 'x;g\"h\" a'; cd 'x;g\"h\" a'; cd ..; cd - | SH_",
+            ] {
+                let text = text.replace("SH_", shell);
+                assert_eq!(seen(&text), (true, true), "{text:?}");
+            }
+        }
+    }
+
     /// Bash runs `gh a` in each of them. Rule B: the end of `$(...)` is where bash has it, or the text is refused.
     #[test]
     fn an_end_of_a_substitution_that_is_in_doubt_is_refused() {
@@ -2460,6 +2496,9 @@ mod tests {
             "cat < f | wc -l",
             "f() { ls; }; cat x | f",
             "x=$(cat f); echo \"$x\" | wc -l",
+            "cat x | bash ~/y.sh",
+            "cat x | bash run-$n.sh",
+            "echo ~/x | wc -l",
         ] {
             assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
         }

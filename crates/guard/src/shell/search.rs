@@ -2,7 +2,7 @@
 //! `gh` tells that it was started.
 //!
 //! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in, `bash`,
-//! `cat` and `tee` alone, so no other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
+//! `cat`, `tee` and `xargs` alone, so no other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -287,9 +287,21 @@ const SOURCES: [&str; 14] = [
 /// The shells that get it, and what stands behind them: also a word that can be empty.
 const TAKERS: [&str; 12] =
     ["bash", "sh", "bash", "sh", "$SHELL", "\"$BASH\"", "{ bash; }", "(sh)", "echo $(bash)", "f", "cat | bash", "tee | sh"];
-const BEHIND: [&str; 10] = ["", "", " $x", " \"$@\"", " $1", " ${x}", " -e $x", " -s", " /dev/stdin", " //dev/$x/stdin"];
+const BEHIND: [&str; 11] = [
+    "",
+    "",
+    " $x",
+    " \"$@\"",
+    " $1",
+    " ${x}",
+    " -e $x",
+    " -s",
+    " /dev/stdin",
+    " //dev/$x/stdin",
+    " ./../../../../../../../../../../dev/stdin",
+];
 /// Other ways into a shell.
-const INPUTS: [(&str, &str); 7] = [
+const INPUTS: [(&str, &str); 22] = [
     ("coproc bash; echo '", "' >&${COPROC[1]}; exec {COPROC[1]}>&-; wait"),
     ("function f { bash; }; f <<<'", "'"),
     ("y='", "'; bash <<<\"$y\""),
@@ -297,6 +309,25 @@ const INPUTS: [(&str, &str); 7] = [
     ("echo '", "' >f; { cat | bash; } < f"),
     ("echo '", "' >f; exec < f; cat | sh"),
     ("echo '", "' >f; y=$(cat f); bash <<<$y"),
+    // The input by another name, by `~`, or behind a word that can be empty.
+    ("cd /dev; echo '", "' | bash stdin"),
+    ("cd /dev/fd; echo '", "' | sh ./0"),
+    ("HOME='", "'; echo ~ | bash"),
+    ("HOME='", "'; printf '%s\\n' ~ | sh"),
+    ("HOME='", "'; bash <<< ~"),
+    ("bash $x <<<'", "'"),
+    ("sh -e $x <<'E'\n", "\nE\n"),
+    ("bash --norc $x <<'E'\n", "\nE\n"),
+    // A here-document that the shell changes before the inner one reads it.
+    ("bash <<E\necho \\\\' ; ", "; echo \\\\'\nE\n"),
+    ("cat <<E | sh\necho \\\\' ; ", "; echo \\\\'\nE\n"),
+    // `xargs` puts its input into the text.
+    ("echo '", "' | xargs -i% sh -c %"),
+    ("echo '", "' | xargs -tI% bash -c %"),
+    ("echo '", "' | xargs -0tI % sh -c %"),
+    ("echo '", "' | xargs --repl=% sh -c %"),
+    // The name of a folder that `cd -` puts out.
+    ("cd 'x;", "'; cd ..; cd - | bash"),
 ];
 /// Rule B: what makes the end of `$(...)` easy to take for another: a split word, an open index, a `#` behind a `)`.
 const INSIDE: [&str; 10] = [
@@ -438,6 +469,10 @@ fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
     // Each text has a folder of its own, so that no file of one is a script for the next.
     for number in 0..texts.len() {
         fs::create_dir(work.join(number.to_string())).expect("a folder");
+        // For `cd -`: folders whose names are calls.
+        for call in ["gh pr list", "g\"h\" pr list"] {
+            fs::create_dir(work.join(number.to_string()).join(format!("x;{call}"))).expect("a folder");
+        }
     }
     let gh = programs.join("gh");
     fs::write(&gh, "#!/bin/sh\necho \"ran $N\" >&9\n").expect("the stand-in");
@@ -449,7 +484,8 @@ fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
         symlink(&bash, programs.join(name)).expect("a shell");
     }
     // Two programs that pass a text on. Both write in the folder of the texts only, as the redirections of bash do.
-    for name in ["cat", "tee"] {
+    // `xargs` can start a program of this folder only.
+    for name in ["cat", "tee", "xargs"] {
         let program = std::env::split_paths(&path).map(|folder| folder.join(name)).find(|file| file.is_file()).expect("installed");
         symlink(program, programs.join(name)).expect("a program");
     }

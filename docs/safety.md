@@ -135,13 +135,14 @@ This does not cover the files that your setup command starts, such as a `Makefil
 - **A fork's commit by its number.** A session can read a commit of a fork when it knows the whole hash.
 - **The rules of an open question are guidance.** The plan before the numbers, the count of failed tries and the one look of `reviewer-2` stop mistakes. They are no lock against an agent that wants around them. It can write comments with a script, or call a failed try a good one. What holds is the token: such an agent still puts no code on GitHub outside its own branch.
 - **The guard reads the text of a command.** It stops drift, not an agent that sets out to get around it. The Rust guard allows what it can read and refuses the rest, by three rules for a shell:
-  - **What a shell reads is written in the call.** A shell that can take commands from a pipe, a group or another file number runs only when all of them stand in the call, with no variable, no pattern and no file in them. A word behind the shell that can be empty counts as no file.
+  - **What a shell reads is written in the call.** A shell that can take commands from a pipe, a group or another file number runs only when all of them stand in the call, with no variable, no pattern and no file in them. A word behind the shell that can be empty counts as no file. So do a `~`, and a name that ends in `stdin`, `stdout`, `stderr` or a number, because a `cd` can have gone into `/dev`.
   - **The end of `$(...)` is sure.** A word that is split over two lines, a `)` in an open index or a `#` behind a `)` makes it doubtful, and the call is refused.
   - **The name of a program is no pattern.** `?h`, `*` and `@(gh)` are refused.
 
   What stays open, each for a reason:
   - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
   - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
+  - What a command puts out, given to a shell as its text: `echo 'gh pr list' | bash -c "$(cat)"`.
   - A variable that has the text of a command: `eval "$x"`, `x='$(gh pr list)'; test -v "a[$x]"`, and `read x <<'E'` with the line `a[$(gh pr list)]`, then `((x))`.
   - `bash -n $x` passes, because it checks a script and runs nothing. It runs its input when `x` is `+n`.
 

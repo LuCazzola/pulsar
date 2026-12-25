@@ -174,8 +174,7 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
             }
             out.push(Run::Text(args.get(at + 1..).unwrap_or_default().join(" ")));
         }
-        let script = args.iter().any(|arg| !arg.starts_with('-') && !arg.starts_with("/dev/"));
-        let hungry = inline.is_some() || !script || args.iter().any(|arg| arg == "-s");
+        let hungry = inline.is_some() || shell::input::reads_input(args);
         if hungry {
             for input in &part.input {
                 out.extend(walk(input, level + 1)?);

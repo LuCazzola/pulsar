@@ -2,7 +2,7 @@
 //!
 //! All of it must be written in the call, with no variable, no pattern and no file in it, and it is read as commands, so a guard
 //! sees it. Any other input is refused.
-use super::{CLOSERS, Part, Unsure, base, is_shell, lock_script, read_at, run_by_builtin, script_of};
+use super::{CLOSERS, Part, Unsure, base, is_shell, last_part, lock_script, read_at, run_by_builtin, script_of};
 use crate::running::{LEADS, PRINTS, is_assignment};
 use crate::shell::names;
 
@@ -13,8 +13,8 @@ pub(super) const OPENERS: [&str; 7] = ["{", "while", "until", "if", "for", "case
 const LOOKS_UP: [&str; 5] = ["pgrep", "pkill", "pidof", "which", "man"];
 
 /// Programs and words of the shell that put out nothing, or only what stands in their words and their written input.
-const SHOWS: [&str; 15] =
-    ["echo", "printf", "cat", "tee", ":", "true", "false", "cd", "read", "break", "continue", "set", "test", "for", "case"];
+/// `cd` is none of them: `cd -`, and `cd` with `CDPATH`, put out the name of a folder.
+const SHOWS: [&str; 14] = ["echo", "printf", "cat", "tee", ":", "true", "false", "read", "break", "continue", "set", "test", "for", "case"];
 
 /// The program of a part, behind the words of the shell's grammar. None for the end of a group, and for `exec <<<...`.
 fn program(words: &[String]) -> Option<usize> {
@@ -73,24 +73,39 @@ fn is_open(word: &str) -> bool {
     !word.is_empty() && (unexpanded(word).is_empty() || word.contains(['*', '?', '[']))
 }
 
-/// Whether a word surely names a file that is not an input of the process.
+/// Whether a word surely names a file that is not an input of the process. The folder says nothing, because a `cd` can have gone
+/// anywhere: `cd /dev; bash stdin`. So the last part of the name decides.
 fn is_file(word: &str) -> bool {
-    if is_open(word) {
+    let (part, letters) = last_part(word);
+    // `~`, `~+` and `~-` are the value of a variable.
+    if is_open(word) || part == word && word.starts_with('~') {
         return false;
     }
-    let written = unexpanded(word);
-    if !written.starts_with('/') && !written.starts_with("..") {
-        return true;
+    let number = letters.chars().all(|c| c.is_ascii_digit()); // a file number, in `/dev/fd`
+    let streams = ["stdin", "stdout", "stderr"];
+    if part.contains('$') {
+        let fits = |name: &&str| {
+            let mut rest = name.chars();
+            letters.chars().all(|letter| rest.any(|c| c == letter))
+        };
+        return !number && !streams.iter().any(fits);
     }
-    let mut folders = Vec::new();
-    for folder in written.split('/') {
-        match folder {
-            "" | "." => {}
-            ".." => _ = folders.pop(),
-            folder => folders.push(folder),
+    !streams.contains(&part) && (part.is_empty() || !number)
+}
+
+/// The signs that stand for a word of the input, as the options of `xargs` name them: `-I %`, `-tI%`, `-i%` and `--repl=%`.
+fn places(options: &[String]) -> Vec<&str> {
+    let place = |at: usize| {
+        let option = options[at].strip_prefix('-')?;
+        if let Some(long) = option.strip_prefix('-') {
+            return long.split_once('=').filter(|(name, _)| "replace".starts_with(name)).map(|(_, value)| value);
         }
-    }
-    !matches!(folders.first(), Some(&("dev" | "proc")))
+        let sign = option.find(['I', 'i'])?;
+        let joined = &option[sign + 1..];
+        let next = joined.is_empty() && option[sign..].starts_with('I');
+        if next { options.get(at + 1).map(String::as_str) } else { Some(joined) }
+    };
+    (0..options.len()).filter_map(place).filter(|place| !place.is_empty()).chain(["{}"]).collect()
 }
 
 /// Whether `xargs` or `parallel` makes commands of its input: `xargs sh -c`, or `parallel` with no program of its own.
@@ -100,15 +115,8 @@ fn makes_commands(words: &[String]) -> bool {
         return true;
     }
     let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else { return false };
-    // The sign for that place: `-I %`, `-I%` or `--replace=%`.
-    let places: Vec<&str> = (from + 1..words.len())
-        .filter_map(|at| match words[at].as_str() {
-            "-I" => words.get(at + 1).map(String::as_str),
-            option => option.strip_prefix("-I").or_else(|| option.strip_prefix("--replace=")),
-        })
-        .filter(|place| !place.is_empty())
-        .chain(["{}"])
-        .collect();
+    let shell = (from + 1..words.len()).find(|at| is_shell(&words[*at])).unwrap_or(words.len());
+    let places = places(&words[from + 1..shell]);
     (from + 1..words.len()).filter(|at| is_shell(&words[*at])).any(|at| {
         let args = &words[at + 1..];
         // With nothing behind `-c`, or with the place of a word in it, the text is the input.
@@ -123,6 +131,11 @@ fn takes_commands(words: &[String], level: usize) -> bool {
         let read = read_at(text, level + 1);
         read.map_or(true, |script| script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1)))
     };
+    // Most commands have none of these words, and each look for a name takes time.
+    let may = |word: &String| is_shell(word) || [".", "source", "flock", "xargs", "parallel", "trap"].contains(&base(word));
+    if !words.iter().any(may) {
+        return false;
+    }
     if let Some(text) = lock_script(words) {
         return hands_on(text);
     }
@@ -143,6 +156,11 @@ fn takes_commands(words: &[String], level: usize) -> bool {
     if let Some(text) = script_of(args) {
         return args.get(text).is_some_and(hands_on);
     }
+    reads_input(args)
+}
+
+/// Whether a shell with these arguments, and no `-c`, can read its commands from its input. Both guards ask here.
+pub(crate) fn reads_input(args: &[String]) -> bool {
     // With `-n` it runs nothing, so then an open word behind it is taken for the script.
     let mut no_exec = false;
     let mut args = args.iter();
