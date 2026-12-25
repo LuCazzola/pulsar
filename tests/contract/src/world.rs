@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -146,8 +146,18 @@ impl World {
         if typed != program::that_does("run") {
             world.write("typed", &format!("{}:", typed.parent().expect("its folder").display()));
         }
-        for name in STAND_INS {
-            world.program(name, &format!("CONTRACT_WORLD='{}' exec '{stand_in}' {name} \"$@\"", at.display()));
+        // Each is a link to the one compiled program, which reads from the link what it stands in for and in which case.
+        // No shell starts before it. All cases share the program, so nobody may write to it through a link.
+        // A test outside this package has no such program, and names a command instead, such as `true`.
+        if Path::new(stand_in).is_absolute() {
+            fs::set_permissions(stand_in, fs::Permissions::from_mode(0o555)).expect("the stand-in that cargo built");
+            for name in STAND_INS {
+                symlink(stand_in, world.path("bin").join(name)).expect("a stand-in on the PATH");
+            }
+        } else {
+            for name in STAND_INS {
+                world.program(name, &format!("exec '{stand_in}'"));
+            }
         }
         // The preflight asks for the smallest box, which an agent's sandbox refuses. This answers that question alone.
         world.program(
@@ -234,6 +244,7 @@ impl World {
     }
 
     fn program_at(&self, path: &Path, script: &str) {
+        let _ = fs::remove_file(path); // a stand-in there is a link: the script takes its place, and is not written into it
         write_program(path, format!("#!/bin/sh\n{script}\n"));
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("a program can start");
     }
