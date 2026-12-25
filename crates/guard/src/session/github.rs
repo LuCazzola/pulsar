@@ -37,6 +37,8 @@ const NO_MILESTONE: &str =
 const QUEUE: [&str; 2] = ["ready-for-agent", "in-progress"];
 /// Those to which a session moves its own task.
 const TAKE: [&str; 2] = ["in-progress", "in-review"];
+const HOW_TO_WRITE_OUT: &str = "on an issue that there is, write each label in the command, as `-f 'labels[]=<label>'`: the command \
+     can change a file or a variable before `gh` reads it. A text goes in with `-F body=@<file>`, not with `--input`";
 const HUMAN: &str = "ready-for-human";
 
 // --- the words of a command ----------------------------------------------------
@@ -553,30 +555,29 @@ impl Session<'_> {
         self.by_script(labels.iter().copied().chain(taken.as_deref()))?;
         let Some(number) = pattern!(r"^/([^/?]+)").captures(rest).map(|found| found[1].to_string()) else { return Ok(()) };
         self.trusted_issue(&number, Doing::Writing)?;
-        // By the field as it is written: the command can change a file before `gh` reads it.
-        let from_elsewhere = |value: &&str| value.starts_with(['@', '$']);
-        let unwritten = call.fields.iter().any(|(key, value)| key.starts_with("labels") && from_elsewhere(&value.as_str()));
-        if self.note.can == Role::Research
-            && (rest.contains("/comments")
-                || !call.input.is_empty()
-                || call.fields.iter().any(|(key, _)| key == "state")
-                || unwritten
-                || labels.iter().any(from_elsewhere))
+        // By the call as it is written: the command can change a file or a variable before `gh` reads it.
+        let unwritten = call.hidden
+            || !call.input.is_empty()
+            || call
+                .fields
+                .iter()
+                .any(|(key, value)| expands(key) || key.starts_with("labels") && (value.starts_with('@') || expands(value)));
+        if self.note.can == Role::Research && (rest.contains("/comments") || unwritten || call.fields.iter().any(|(key, _)| key == "state"))
         {
             return refuse(HOW_TO_NOTE);
         }
         if !moves {
             return Ok(());
         }
+        if unwritten {
+            return refuse(HOW_TO_WRITE_OUT);
+        }
         let queue = self.note.labels_of(&QUEUE);
         let says = |wanted: &std::collections::BTreeSet<&str>| {
             let mut values = call.fields.iter().map(|(_, value)| value.as_str()).chain(labels.iter().copied());
             values.any(|value| wanted.iter().any(|label| value.contains(label)))
         };
-        // A body that cannot be read here counts as one that queues: the author is then checked.
-        let unread = !call.input.is_empty() && (sent.is_empty() || queue.iter().any(|label| sent.contains(label)));
-        let (queues, readies) =
-            (says(&queue) || unwritten || labels.iter().any(from_elsewhere) || unread, says(&self.note.labels_of(&["ready-for-agent"])));
+        let (queues, readies) = (says(&queue), says(&self.note.labels_of(&["ready-for-agent"])));
         let (takes, reviews) = (says(&self.note.labels_of(&TAKE)), says(&self.note.labels_of(&["in-review"])));
         if queues {
             self.trusted_issue(&number, Doing::Queueing)?;
@@ -667,6 +668,9 @@ impl Session<'_> {
         }
         let Some(edit) = edit else { return Ok(()) };
         let added = names(Some(edit), &["--add-label"]);
+        if added.iter().any(|name| expands(name)) {
+            return refuse(HOW_TO_WRITE_OUT);
+        }
         let adds = |states: &[&str]| self.note.labels_of(states).iter().any(|label| added.iter().any(|name| name == label));
         let (queues, readies, takes, reviews) = (adds(&QUEUE), adds(&["ready-for-agent"]), adds(&TAKE), adds(&["in-review"]));
         let mut numbers: Vec<&str> = edit.iter().map(|word| word.trim_start_matches('#')).filter(|word| is_number(word)).collect();
@@ -790,6 +794,11 @@ impl Session<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether the shell writes a part of this word only when the command runs.
+fn expands(word: &str) -> bool {
+    word.contains(['$', '`'])
 }
 
 /// A text that calls a person by their name on GitHub is not sent.

@@ -9,6 +9,8 @@ pub struct Api {
     pub fields: Vec<(String, String)>,
     /// The file that it sends, "" for none.
     pub input: String,
+    /// An option has a variable as its value. Unquoted, it can give more options than the rules see.
+    pub hidden: bool,
 }
 
 /// The options with a value, by their short name and their long one.
@@ -53,6 +55,8 @@ impl Api {
             } else if api.path.is_empty() {
                 let bare = pattern!(r"^https?://api\.github\.com").replace(word, "");
                 api.path = bare.trim_start_matches('/').into();
+            } else if word.contains(['$', '`']) {
+                return refuse("`gh api` takes one path: write each option of it in the command, not in a variable");
             }
         }
         if api.method.is_empty() {
@@ -69,7 +73,7 @@ impl Api {
                 self.fields.push((key.into(), value.into()));
             }
             "input" => self.input = value,
-            _ => {}
+            _ => self.hidden |= value.starts_with(['$', '`']),
         }
     }
 

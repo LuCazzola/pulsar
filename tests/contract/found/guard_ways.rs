@@ -157,3 +157,42 @@ fn a_long_option_with_its_value_hides_no_program() {
         ],
     );
 }
+
+/// The review of #234: the command can change a file or a variable before `gh` reads it, so a label of an issue that there is
+/// already is written out. Python reads the file as it is when the guard looks.
+#[test]
+fn a_label_that_is_not_written_out_passes_no_rule() {
+    let labels = "gh api repos/acme/demo/issues/5/labels";
+    for role in ["code", "plan"] {
+        let world = world();
+        let session = Session::of(&world);
+        let python = program::is_python();
+        session.write("l", "note\n");
+        session.write("j", "{\"labels\": [\"note\"]}\n");
+        let change_l = "printf ready-for-human > l;";
+        let change_j = "printf '{\"labels\":[\"%s\"]}' ready-for-human > j;";
+        let cases = [
+            format!("{labels} -f 'labels[]=ready-for-human'"),
+            format!("{change_l} {labels} -F 'labels[]=@l'"),
+            format!("{change_j} {labels} --input j"),
+            format!("{change_j} gh api -X PATCH repos/acme/demo/issues/5 --input=j"),
+            format!("s=ready-for; {labels} -f \"labels[]=$s-human\""),
+            format!("{labels} -f \"labels[]=$(cat l)\""),
+            format!("f='labels[]=ready-for-human'; {labels} -f \"$f\""),
+            format!("f='-f labels[]=ready-for-human'; {labels} -f a=b $f"),
+            format!("f='-f labels[]=ready-for-human'; {labels} $f"),
+            format!("{labels} -f labels[]=ready-for-{{human,x}}"),
+            "gh issue edit 5 --add-label \"$s\"".to_string(),
+        ];
+        let mut table: Vec<(Answer, &str)> = cases.iter().map(|command| (rust_only(python), command.as_str())).collect();
+        table[0].0 = Refused;
+        table.extend([
+            (Passes, "gh api repos/acme/demo/issues/5/labels -f 'labels[]=note'"),
+            (Passes, "printf '{\"title\":\"t\"}' > j; gh api repos/acme/demo/issues --input j"),
+            (Passes, "gh api repos/acme/demo/issues/5/comments -F body=@l"),
+            (Passes, "gh api repos/acme/demo/issues/5/comments --input j"),
+            (Passes, "gh api repos/acme/demo/issues/5/labels > \"$TMPDIR/seen\""),
+        ]);
+        session.with_role(role).check_commands(&table);
+    }
+}
