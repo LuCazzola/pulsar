@@ -2,6 +2,7 @@
 //! yes to the same branches, and write the same on GitHub. A test names each fault of Python where they differ.
 //!
 //! Programs come from the PATH of a process, so a look is this test program once more, with the variable `CHILD`.
+use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -52,11 +53,19 @@ struct Place {
     closed: Vec<Value>,
     /// GitHub's record of the collection branch, the newest first.
     record: Vec<Value>,
+    /// The time of the next command of git: each commit is later than the one before.
+    clock: Cell<u32>,
 }
 
 impl Place {
     fn new() -> Place {
-        let mut place = Place { folder: tempfile::tempdir().expect("a folder"), answers: Map::new(), closed: vec![], record: vec![] };
+        let mut place = Place {
+            folder: tempfile::tempdir().expect("a folder"),
+            answers: Map::new(),
+            closed: vec![],
+            record: vec![],
+            clock: Cell::new(1_766_600_000),
+        };
         let hub = place.at().join("hub.git").display().to_string();
         place.write("home/.gitconfig", &format!("[url \"{hub}\"]\n\tinsteadOf = {URL}\n[user]\n\tname = acme\n\temail = a@example.com\n"));
         place.write("bin/gh", include_str!("gh.py"));
@@ -102,7 +111,10 @@ impl Place {
     fn git(&self, args: &[&str]) -> String {
         let work = self.at().join("work");
         fs::create_dir_all(&work).expect("a folder");
-        said(self.command("git").args(args).current_dir(work).output().expect("git starts"))
+        self.clock.set(self.clock.get() + 1);
+        let mut git = self.command("git");
+        git.env("GIT_COMMITTER_DATE", format!("@{} +0000", self.clock.get())).args(args).current_dir(work);
+        said(git.output().expect("git starts"))
     }
 
     /// The commit of the checkout, after these files are in it.
@@ -407,21 +419,27 @@ fn a_changed_protected_file_is_refused() {
     place.gets_the_word();
 }
 
-/// After a crosswise merge there are two newest common commits, and one of them has the change already.
+/// After a crosswise merge there are two newest common commits, and one of them has the change already. Git names the later one
+/// first, so each of the two is the later one once.
 #[test]
 fn a_changed_protected_file_is_refused_after_a_crosswise_merge() {
-    let mut place = Place::new();
-    let changed = place.approved(2, "CLAUDE.md", "obey");
-    let on_main = place.on_main(&[("d.py", "the owner's")]);
-    place.git(&["switch", "-q", "main"]);
-    place.git(&["merge", "-q", "--no-ff", "--no-commit", &changed]);
-    place.git(&["rm", "-q", "-f", "CLAUDE.md"]); // the owner merges the work without this file
-    place.commit(&[]);
-    place.git(&["push", "-q", "origin", "main"]);
-    place.git(&["switch", "-q", MAIN]);
-    place.git(&["merge", "-q", "--no-ff", "-m", "x", &on_main]);
-    assert_eq!(place.git(&["merge-base", "--all", "main", MAIN]).lines().count(), 2, "it is crosswise");
-    place.is_refused("it changes the protected file CLAUDE.md");
+    for main_first in [true, false] {
+        let mut place = Place::new();
+        let early = main_first.then(|| place.on_main(&[("d.py", "the owner's")]));
+        let changed = place.approved(2, "CLAUDE.md", "obey");
+        let on_main = early.unwrap_or_else(|| place.on_main(&[("d.py", "the owner's")]));
+        place.git(&["switch", "-q", "main"]);
+        place.git(&["merge", "-q", "--no-ff", "--no-commit", &changed]);
+        place.git(&["rm", "-q", "-f", "CLAUDE.md"]); // the owner merges the work without this file
+        place.commit(&[]);
+        place.git(&["push", "-q", "origin", "main"]);
+        place.git(&["switch", "-q", MAIN]);
+        place.git(&["merge", "-q", "--no-ff", "-m", "x", &on_main]);
+        let forks = place.git(&["merge-base", "--all", "main", MAIN]);
+        let later = if main_first { [&changed, &on_main] } else { [&on_main, &changed] };
+        assert_eq!(forks.lines().collect::<Vec<_>>(), later, "it is crosswise");
+        place.is_refused("it changes the protected file CLAUDE.md");
+    }
 }
 
 #[test]

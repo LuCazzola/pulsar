@@ -60,7 +60,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github` and `crates/guard` |
-| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, and the tokens of the app | `crates/base` and `crates/guard` |
+| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, and the tokens of the app | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
@@ -85,9 +85,11 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.
 - **What runs at a place stays a text for `sh`**, `crates/jobs/src/far.sh`, the same as Python's. So a place needs nothing installed, and either program can end a job that the other started. A test compares the two texts.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
-- **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
+- **`github` reads for a session, and writes little.** A session's commands go through its own `gh`, and the runner's pull request of the collected work through the person's. What the session may not do itself is a request to the runner.
 - **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.
 - **The runner's token is a type of its own.** `App::runner_token` makes a `RunnerToken`, and nothing for a session takes one. Git gets it by a file that only this user reads, for GitHub alone, and the file goes after each call.
+- **GitHub's record of a branch is read in one place**, `base::github::record`. GitHub pages it by a cursor and takes no notice of `page`. The accepted settings, the watch and the word on the collected work all use it.
+- **The word on the collected work is a type.** `collection.rs` in `github` gives a `Word`, or a reason that names the commit or the file. No answer of GitHub is no word. Each write there looks for the pause first.
 - **A look at the default branch gives one answer.** `watch::look` says whether something may start, also after three looks with no answer of GitHub. An entry of GitHub's record that names nobody raises the alarm too.
 - **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason.
 

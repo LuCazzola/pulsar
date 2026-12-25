@@ -89,6 +89,8 @@ What its commands leave out, until the crate that they need is there:
 - `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
 
+The pull request of the agents' collected work, and the runner's word on it, have no command: Python does both inside `run`. In Rust they are in `crates/github/src/collection.rs`, and nothing calls them until #37. `crates/github/tests/collection.rs` asks both programs about the same branches.
+
 `install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
 
 Known difference: Python's `update` compares the plugin with the program that runs the command. The Rust one compares it with the installed program too, so an older plugin takes no newer program away.
@@ -106,6 +108,8 @@ The Rust program has the role guard in itself, as the command `role-guard`. `src
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
 Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
+
+Known difference: Python reads only the newest 100 changes of the default branch, because GitHub takes no notice of `page` there. After more changes than that it asks for a yes to the person's own settings. The Rust program follows GitHub's cursor. `record::a_change_of_settings_behind_a_hundred_others_is_found` shows both.
 
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
 
