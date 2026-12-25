@@ -10,8 +10,8 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `install` | `setup::install_moves_to_a_new_version_in_one_step` |
 | `update` | `setup::update_brings_the_plugin_and_then_the_program` |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
-| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_constellation_that_runs_is_not_started_twice`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it` |
-| `restless` | `passes::a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle`, `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
+| `run` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session`, `runs::a_paused_repository_starts_no_session`, `runs::the_setup_command_runs_in_a_box`. Its order: `passes::agents_run_in_their_order_and_a_loop_goes_on_while_there_is_work`, `passes::only_a_line_with_a_ready_task_runs`, `passes::a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_waits`, `passes::a_planner_finds_the_labels_of_the_lines`, `passes::a_constellation_that_runs_is_not_started_twice`. What holds it back: `stops::a_spent_budget_starts_no_session`, `stops::a_damaged_record_of_costs_starts_no_session`, `stops::a_full_disk_starts_no_session`, `stops::a_pause_in_the_middle_of_a_run_starts_no_further_session`, `stops::the_preflight_stops_a_start_that_must_fail`. A session that was cut: `stops::a_cut_session_goes_on_and_its_git_settings_do_not`, `stops::a_cut_session_starts_new_after_a_change_of_what_binds_it` |
+| `restless` | `passes::a_restless_run_waits_after_a_failed_session_and_ends_when_all_are_idle`, `passes::a_restless_run_goes_on_as_the_program_that_replaced_it`, `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
 | `list` | `commands::list_shows_each_routine_with_its_time_and_its_last_result` |
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
@@ -92,17 +92,18 @@ What its commands leave out, until the crate that they need is there:
 
 What the Rust `run` does not do yet:
 
-- It holds no `[budget]` and runs no lines (`[branches]`). A repository with one of them starts nothing, and hears why (#38).
-- It does not look at the room on the disk or at the size of a run, and it does not take the wish of `pulsar stop` (#38).
-- A session that was cut does not go on. The next one starts new (#113 and #38).
-- A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37).
+- It does not measure the size of a run for `[limits] run_gb`, and it leaves the large folders of a finished run on the disk (#130).
+- A session that was cut does not go on. The next one starts new (#130). So the note of a session that Python cut starts no line.
+- A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37). It looks there before each session.
 - It does not write the state of the control page anew, and it does not take the files of `show` (#47). Its planner does not hear on which issue a person asked something.
 - It does not tell the person of a milestone that changed during a session, and it moves no issue to `Issueless` (#123).
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
 Some cases need a run that pushes, takes locks or writes the page's state: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `place`, `notebook`, `challenge`, `runs --log` and `show`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk or the page moves them to `cases/`.
 
-`crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. The run does not ask them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
+Known difference: the Rust run also records a pause that ends it in the middle, the deadline of a restless run, and a stop between two passes. Python only prints these. The tests in `crates/run/src/passes.rs` and `restless.rs` show each record. A fault in one pass ends no restless run of the Rust program: it waits and tries again. Python ends there.
+
+`crates/run` also has the size of a run, and what goes after it. The run does not ask them yet (#130). `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
 The pull request of the agents' collected work, and the runner's word on it, have no command: Python does both inside `run`. In Rust they are in `crates/github/src/collection.rs`, and nothing calls them until #37. `crates/github/tests/collection.rs` asks both programs about the same branches.
 

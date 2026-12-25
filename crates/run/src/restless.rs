@@ -249,7 +249,41 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
+    use base::files;
+    use base::systemd::Systemd;
+    use serde_json::json;
+
     use super::*;
+
+    /// The ends that come between two passes, so no pass can record them. Going on after an update asks for no preflight.
+    #[test]
+    fn an_end_between_two_passes_leaves_a_record_with_its_reason() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| folder.path().join(name);
+        let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, vec![]);
+        let squad = json!({"id": "demo-squad", "repo": "demo", "url": at("no-repository"), "constellation": "squad", "agents": ["zoe"]});
+        files::write_whole(&routines::path_of(&computer, "demo-squad"), &squad.to_string()).expect("a routine");
+        let ends_with = |minutes: i64, records: &[(&str, &str)]| {
+            let until = runs::time(&(&Zoned::now() + SignedDuration::from_mins(minutes)));
+            let going_on = Some(GoingOn { until, passes: 4 });
+            let asked =
+                Asked { repo: "demo".into(), constellation: "squad".into(), hours: None, goal: String::new(), prefer: vec![], going_on };
+            let before = runs::of(&computer, "demo-squad").len();
+            assert_eq!(restless(&computer, &asked), Ok(true));
+            let all: Vec<_> = runs::of(&computer, "demo-squad").iter().skip(before).map(|run| runs::record(run)).collect();
+            assert_eq!(all.len(), records.len());
+            for (record, (outcome, why)) in all.into_iter().zip(records) {
+                let record = record.expect("whole").expect("a record");
+                assert!(
+                    record.text("outcome") == *outcome && record.text("summary").contains(why),
+                    "{outcome}: {}",
+                    record.text("summary")
+                );
+            }
+        };
+        ends_with(-1, &[("success", "the restless run ended: its time is over")]);
+        ends_with(1, &[("preflight-failed", "sync failed"), ("success", "its last pass failed, and its time is over before the next try")]);
+    }
 
     #[test]
     fn a_time_that_is_none_starts_nothing() {

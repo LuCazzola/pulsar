@@ -101,7 +101,15 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
     if start.is_paused(computer) {
         return Ok((How::Paused, String::new()));
     }
-    let (problems, key) = (preflight::problems(computer, routine), format!("start-{}", routine.id()));
+    let (mut problems, key) = (preflight::problems(computer, routine), format!("start-{}", routine.id()));
+    let mut spent = None;
+    if problems.is_empty() {
+        let budget = Clone::open(computer, routine.repo(), routine.text("url")).and_then(|clone| budget(computer, &clone));
+        match budget {
+            Ok(budget) => spent = budget.allows(&Ledger::of(computer, routine.repo()), None).err(),
+            Err(fault) => problems.push(fault.to_string()),
+        }
+    }
     if !problems.is_empty() {
         let why = problems.join("; ");
         let said = format!("The {} did not start: {why}", routine.agent().unwrap_or(routine.id()));
@@ -110,8 +118,7 @@ pub(crate) fn alone(computer: &Computer, start: &Start) -> Result<(How, String)>
         return Ok((How::PreflightFailed, why));
     }
     trouble::note(computer, routine.repo(), &key, "", None)?;
-    let clone = Clone::open(computer, routine.repo(), routine.text("url"))?;
-    if let Err(spent) = budget(computer, &clone)?.allows(&Ledger::of(computer, routine.repo()), None) {
+    if let Some(spent) = spent {
         preflight::refuse_as(computer, routine, &[spent.to_string()], Outcome::Budget)?;
         return Ok((How::Budget, spent.to_string()));
     }
