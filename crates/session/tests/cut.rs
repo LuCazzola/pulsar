@@ -3,10 +3,9 @@
 mod helpers;
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -89,26 +88,6 @@ impl Started {
     fn refusal(&self, what: &str) -> String {
         self.take_up().map(|_| ()).expect_err(what).to_string()
     }
-
-    fn python(&self, part: &str, more: Value) -> Value {
-        python(&self.place, part, more)
-    }
-}
-
-fn python(place: &Place, part: &str, mut given: Value) -> Value {
-    given["part"] = json!(part);
-    let mut child = Command::new("python3")
-        .args(["-B", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cut_like_python.py")])
-        .envs([("HOME", place.path("home")), ("TMPDIR", place.path("temp")), ("PULSAR_HOME", place.path("state"))])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Python starts");
-    child.stdin.take().expect("a pipe").write_all(given.to_string().as_bytes()).expect("it reads");
-    let done = child.wait_with_output().expect("it ends");
-    assert!(done.status.success(), "{part}: {}", String::from_utf8_lossy(&done.stderr));
-    serde_json::from_slice(&done.stdout).expect("JSON")
 }
 
 #[test]
@@ -397,62 +376,62 @@ fn race(swapped: &str) {
     assert!(watch.saw(), "{swapped}: the watch sees nothing");
 }
 
+/// `fixed/` has the note of the start that the Python program wrote in such a copy, and the settings that it kept beside it, at
+/// commit 76a505a. Version 0.3.22 reads both.
 #[test]
-fn both_programs_write_the_same_note_and_say_no_to_the_same() {
-    let settings = json!({"protect": {"paths": ["rules/", "conf/deep/keys.toml", "keys.toml", "/etc/x", "~/x", "../x/y", ""]}});
+fn the_note_of_a_start_is_that_of_the_version_before_and_says_no_to_each_change() {
     let beside = |started: &Started| {
         let read = |name: &str| fs::read_to_string(started.work().with_file_name(name)).expect(name);
         let hooks = Command::new("ls").args(["-AR", "git-hooks"]).current_dir(started.work().with_file_name("")).output().expect("ls");
-        (read("guarded.json").parse::<Value>().expect("JSON"), read("git-config"), hooks.stdout)
+        (read("guarded.json"), read("git-config"), hooks.stdout)
     };
     let cases = [
-        ("true", false, false),
-        ("echo x > half && git config core.pager x", false, false),
-        ("echo x >> rules/in/a.md", true, true),
-        ("echo x > rules/b.md", true, true),
-        ("mv rules/in/a.md x && ln -s ../../x rules/in/a.md", true, true),
-        ("mv conf other && ln -s other conf", true, true),
-        ("mkdir .claude && echo '{}' > .claude/settings.json", true, true),
-        ("mv .git other && ln -s other .git", true, true),
-        ("mv .git other && echo 'gitdir: other' > .git", true, true),
-        ("echo x > .git/hooks/pre-commit", true, true),
-        ("echo x > .git/hooks/pre-push.sample", true, true),
-        ("git init -q sub && git -C sub commit -q --allow-empty -m x && git add sub 2>/dev/null", true, true),
-        ("rm ../guarded.json", true, true),
-        ("echo '{' > ../guarded.json", true, true),
+        ("true", false),
+        ("echo x > half && git config core.pager x", false),
+        ("echo x >> rules/in/a.md", true),
+        ("echo x > rules/b.md", true),
+        ("mv rules/in/a.md x && ln -s ../../x rules/in/a.md", true),
+        ("mv conf other && ln -s other conf", true),
+        ("mkdir .claude && echo '{}' > .claude/settings.json", true),
+        ("mv .git other && ln -s other .git", true),
+        ("mv .git other && echo 'gitdir: other' > .git", true),
+        ("echo x > .git/hooks/pre-commit", true),
+        ("echo x > .git/hooks/pre-push.sample", true),
+        ("git init -q sub && git -C sub commit -q --allow-empty -m x && git add sub 2>/dev/null", true),
+        ("rm ../guarded.json", true),
+        ("echo '{' > ../guarded.json", true),
         (
             "cd ../../../base && echo x >> rules/in/a.md && git commit -qam x && git update-ref refs/remotes/origin/$(git branch --show-current) HEAD",
             true,
-            true,
         ),
-        // What Python does not see.
-        ("echo x >> CLAUDE.md", true, false),
-        ("mv .git/refs/heads x && ln -s ../../x .git/refs/heads", true, false),
-        ("mkdir ../o && echo \"$PWD/../o\" > .git/objects/info/alternates", true, false),
-        ("mkdir .git/rebase-merge", true, false),
-        ("mkdir .git/hooks/__pycache__ && echo x > .git/hooks/__pycache__/x", true, false),
+        ("echo x >> CLAUDE.md", true),
+        ("mv .git/refs/heads x && ln -s ../../x .git/refs/heads", true),
+        ("mkdir ../o && echo \"$PWD/../o\" > .git/objects/info/alternates", true),
+        ("mkdir .git/rebase-merge", true),
+        ("mkdir .git/hooks/__pycache__ && echo x > .git/hooks/__pycache__/x", true),
     ];
-    let one = &|script: &str, rust: bool, python: bool| {
+    let one = &|script: &str, refused: bool| {
         let mut started = started();
-        let given = || json!({"work": started.work(), "base": started.base.folder, "settings": settings});
-        let protected = started.python("protected", given());
         // A link, an empty file, a cache of Python, and a name outside ASCII.
         started.sh("ln -s ../CLAUDE.md rules/link && : > rules/empty && mkdir rules/__pycache__ && echo x > rules/__pycache__/x && echo é > rules/é");
-        started.python("note", given());
-        let theirs = beside(&started);
-        started.protected = serde_json::from_value(protected).expect("patterns");
+        started.protected = serde_json::from_str(include_str!("fixed/protected.json")).expect("patterns");
         note_start(&started.place.work, &started.protected).expect("the start is noted");
-        assert_eq!(beside(&started), theirs);
+        let (note, config, hooks) = beside(&started);
+        let head = started.sh("git rev-parse HEAD");
+        let fixed = include_str!("fixed/guarded.json").trim_end().replace("@START@", head.trim());
+        assert_eq!(note.parse::<Value>().expect("JSON"), fixed.parse::<Value>().expect("JSON"));
+        assert_eq!(note.trim_end().len(), fixed.len(), "another form: {note}");
+        assert_eq!(config, include_str!("fixed/git-config"));
+        // The copy of git's hooks holds the same names as git's folder of them, which the git of this computer fills.
+        let of_git = Command::new("ls").arg("-A").arg(".git/hooks").current_dir(started.work()).output().expect("ls");
+        assert_eq!(hooks, [&b"git-hooks:\n"[..], &of_git.stdout].concat());
         started.sh(script);
-        // Rust first. What it refuses stays as it was, so Python sees the same copy.
         let ours = started.take_up().map(|_| ());
-        let given = json!({"work": started.work(), "base": started.base.folder});
-        let said = started.python("left", given);
-        assert_eq!((ours.is_err(), said != ""), (rust, python), "{script}: {ours:?}, {said}");
+        assert_eq!(ours.is_err(), refused, "{script}: {ours:?}");
     };
     std::thread::scope(|all| {
-        for (script, rust, python) in cases {
-            all.spawn(move || one(script, rust, python));
+        for (script, refused) in cases {
+            all.spawn(move || one(script, refused));
         }
     });
 }
@@ -522,26 +501,26 @@ fn a_resume_file_with_a_wrong_form_is_a_fault_that_names_the_file() {
     }
 }
 
+/// `fixed/resume.json` and `fixed/resume-harness.json` are the resume files that the Python program wrote. Version 0.3.22 reads
+/// them, so this crate writes them in the same form, and reads one of them.
 #[test]
-fn each_program_reads_the_resume_file_of_the_other() {
+fn the_resume_file_has_the_form_of_the_version_before() {
     let started = started();
     let (computer, file) = (&started.place.computer, Cut::file(&started.place.computer, ROUTINE));
     let locks = json!({"issue-7": "a sign", "plan-round": "é"});
     let table = locks.as_object().expect("a table");
-    let read = |harness: &str| started.python("read", json!({"work": started.work(), "harness": harness}));
-    for harness in ["", "other"] {
+    let forms = [("", include_str!("fixed/resume.json")), ("other", include_str!("fixed/resume-harness.json"))];
+    for (harness, form) in forms {
         let mut cut = Cut::first(&started.place.work, TALK, table.clone(), harness);
         for attempts in 0..=3 {
             cut.keep(computer, ROUTINE).expect("it is kept");
-            let ours: PathBuf = file.clone();
-            let ours: Value = fs::read_to_string(ours).expect("ours").parse().expect("JSON");
-            assert_eq!(read(harness), if attempts < 3 { json!(started.work()) } else { Value::Null }, "{harness} {attempts}");
-            assert_eq!(read("third"), Value::Null);
-            let given = json!({"work": started.work(), "session": TALK, "attempts": attempts, "locks": locks, "harness": harness});
-            started.python("keep", given);
-            let theirs: Value = fs::read_to_string(&file).expect("theirs").parse().expect("JSON");
-            assert_eq!(ours, theirs);
-            let kept = Cut::kept(computer, ROUTINE).expect("Python's note").expect("a cut session");
+            let ours = fs::read_to_string(&file).expect("ours");
+            let work = started.work().display().to_string();
+            let fixed = form.trim_end().replace("@WORK@", &work).replace("@ATTEMPTS@", &attempts.to_string());
+            assert_eq!(ours.parse::<Value>().expect("JSON"), fixed.parse::<Value>().expect("JSON"));
+            assert_eq!(ours.trim_end().len(), fixed.len(), "another form: {ours}");
+            fs::write(&file, &fixed).expect("theirs");
+            let kept = Cut::kept(computer, ROUTINE).expect("its note").expect("a cut session");
             assert_eq!(kept, cut);
             match kept.take_up(harness, &started.base, &started.protected, |locks| locks == table) {
                 Ok(goes_on) => cut = goes_on.cut_again(table.clone()),
