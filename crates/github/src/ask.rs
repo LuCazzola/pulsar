@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use base::programs::{command, end_of};
 use base::text::{last_line, pattern, plain_text};
 use base::{Fault, Result, fail, files};
-use guard::writing::{WORDS_MOST, faults};
+use guard::writing::{WORDS_MOST, count};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -96,7 +96,7 @@ impl Draft {
         if parts.iter().flat_map(|part| part.lines()).any(|line| MARKUP.is_match(line)) {
             found.push("the context is paragraphs of plain text: no list, no heading, no table, no code block".into());
         }
-        found.extend(faults(&self.context));
+        found.extend(count(&self.context).faults);
         if !found.is_empty() {
             let all: String = found.iter().map(|fault| format!("\n- {fault}")).collect();
             return fail(format!("nothing was asked. A person must be able to answer from the page alone, with one tap:{all}"));

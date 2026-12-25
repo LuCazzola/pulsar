@@ -214,7 +214,7 @@ impl Sync<'_> {
                 continue;
             }
             let Some(order) = table.order() else { continue };
-            let agent = |name: &String| wanted.get(&self.id(name)).filter(|routine| routine.agent().is_some());
+            let agent = |name: &str| wanted.get(&self.id(name)).filter(|routine| routine.agent().is_some());
             let problem = if there.is_some_and(|routine| routine.agent().is_some()) {
                 Some(format!("an agent has the name '{name}'"))
             } else if let Some(unknown) = order.iter().find(|name| agent(name).is_none()) {
@@ -241,16 +241,14 @@ impl Sync<'_> {
                 let (first, own_lines) = lines::reorder(&ours.names("first"), &own_lines, &order);
                 ours.0.insert("first".into(), json!(first));
                 ours.0.insert("lines".into(), json!(own_lines));
-            } else if again.is_empty() || !order.windows(again.len()).any(|part| part == again) {
-                // An author and the one who checks it, right after it, answer each other in the same run.
-                let can: Vec<&str> = order.iter().map(|name| agent(name).map_or("", |routine| routine.text("can"))).collect();
-                let pair = can.windows(2).position(|two| two == ["code", "review"] || two == ["research", "challenge"]);
-                ours.0.insert("loop".into(), json!(pair.map_or(&[][..], |at| &order[at..at + 2])));
-                ours.0.insert("max_rounds".into(), if pair.is_some() { 3 } else { 1 }.into());
+            } else {
+                let now = lines::loop_of(&again, &order, |name| agent(name).map_or("", |routine| routine.text("can")).to_string());
+                if again.is_empty() || now != again {
+                    ours.0.insert("max_rounds".into(), if now.is_empty() { 1 } else { 3 }.into());
+                    ours.0.insert("loop".into(), json!(now));
+                }
             }
-            // With the method that the constellation's file picks.
-            let named = |name: &String| before.iter().rfind(|member| agent_in(member) == name).unwrap_or(name).clone();
-            ours.0.insert("agents".into(), json!(order.iter().map(named).collect::<Vec<_>>()));
+            ours.0.insert("agents".into(), json!(lines::with_methods(&order, &before)));
             wanted.insert(id, ours);
         }
         Ok(())

@@ -11,6 +11,7 @@ pub mod files;
 pub mod github;
 pub mod lines;
 pub mod local;
+pub mod ordered;
 pub mod pause;
 pub mod places;
 pub mod programs;
@@ -23,6 +24,7 @@ pub mod sync;
 pub mod systemd;
 pub mod tables;
 pub mod team;
+pub mod teamfile;
 pub mod text;
 pub mod trouble;
 

@@ -23,14 +23,14 @@ pub const METHODS: (&str, &str) = ("methods", "md");
 /// What an agent may be: `can` in its file.
 pub const ROLES: [&str; 5] = ["code", "review", "plan", "research", "challenge"];
 
-macro_rules! own {
+macro_rules! files_of_the_program {
     ($($kind:literal: $($name:literal)*;)*) => {
         &[$($(($kind, $name, include_str!(concat!("../../../templates/pulsar/", $kind, "/", $name)))),*),*]
     };
 }
 
 /// The program's own team. It is built in, so an install is one file.
-const OWN: &[(&str, &str, &str)] = own! {
+const OWN: &[(&str, &str, &str)] = files_of_the_program! {
     "agents": "builder.md" "gardener.md" "planner.md" "reviewer-2.md" "reviewer.md" "scientist.md";
     "constellations": "bug-squad.toml" "code-gardeners.toml" "dev-squad.toml" "dream-team.toml" "research-lab.toml" "task-radar.toml";
     "methods": "elephant-goldfish.md" "lion.md";
@@ -102,7 +102,13 @@ pub fn methods(computer: &Computer, repo: &str) -> Result<Vec<String>> {
 
 /// The names of the program's own methods.
 pub fn own_methods() -> Vec<String> {
-    OWN.iter().filter(|(kind, ..)| *kind == METHODS.0).map(|(_, name, _)| name.trim_end_matches(".md").to_string()).collect()
+    own(METHODS).map(|(name, _)| name).collect()
+}
+
+/// The program's own files of a kind: the name and the text of each.
+pub fn own((kind, ending): (&'static str, &'static str)) -> impl Iterator<Item = (String, &'static str)> {
+    let stem = move |name: &str| name.strip_suffix(ending).and_then(|name| name.strip_suffix('.')).unwrap_or(name).to_string();
+    OWN.iter().filter(move |(its, ..)| *its == kind).map(move |(_, name, text)| (stem(name), *text))
 }
 
 /// An agent's file: its settings, flat `key: value` lines between two `---`, and its text.
@@ -142,7 +148,13 @@ impl Constellation {
             .map_err(|problem| Fault::new(format!("{place}: {problem}")))
     }
 
-    fn of(spec: &Table, order: &[String], known: &[String], methods: &[String], taken: &[String]) -> Result<Constellation, String> {
+    pub(crate) fn of(
+        spec: &Table,
+        order: &[String],
+        known: &[String],
+        methods: &[String],
+        taken: &[String],
+    ) -> Result<Constellation, String> {
         let (first, lines) = lines::read(spec, order, taken)?;
         let words = |key: &str| match spec.get(key) {
             None => Ok(String::new()),
