@@ -179,6 +179,8 @@ Known difference: Python's session guard counts a task that the runner then refu
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
+Known difference: Python's guards let a command run whose name is no plain word, such as `g${x}h pr merge 3` or `x=$(g${x}'h' pr merge 3)`, and a text that they cannot follow. The Rust ones refuse both, and say how to write it. `role_guard::a_name_that_is_no_plain_word_passes` shows both.
+
 Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
 
 Known difference: Python reads only the newest 100 changes of the default branch, because GitHub takes no notice of `page` there. After more changes than that it asks for a yes to the person's own settings. The Rust program follows GitHub's cursor. `record::a_change_of_settings_behind_a_hundred_others_is_found` shows both.

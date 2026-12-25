@@ -17,9 +17,9 @@ pub enum Run {
 }
 
 /// They run their arguments or their input.
-const RUNNERS: [&str; 6] = ["eval", "ssh", "su", "xargs", "parallel", "watch"];
+pub const RUNNERS: [&str; 6] = ["eval", "ssh", "su", "xargs", "parallel", "watch"];
 /// They run neither.
-const PRINTS: [&str; 38] = [
+pub const PRINTS: [&str; 38] = [
     "echo", "printf", "cat", "tee", "grep", "egrep", "fgrep", "rg", "head", "tail", "sort", "uniq", "wc", "tr", "cut", "diff", "cmp", "ls",
     "stat", "jq", "less", "nl", "mkdir", "touch", "rm", "cp", "mv", "ln", "chmod", "cd", "pwd", "true", "false", "test", "[", "[[",
     "sleep", "date",
@@ -27,13 +27,12 @@ const PRINTS: [&str; 38] = [
 /// Those of them whose output has the text of their input.
 const PASSES_ON: [&str; 14] = ["cat", "tee", "head", "tail", "grep", "egrep", "fgrep", "rg", "sort", "uniq", "tr", "cut", "nl", "jq"];
 /// What can stand before the program.
-const LEADS: [&str; 15] =
+pub const LEADS: [&str; 15] =
     ["command", "time", "nohup", "exec", "builtin", "setsid", "if", "then", "elif", "else", "while", "until", "do", "!", "{"];
 
-/// What of a command runs. One that cannot be read counts as a whole, with its texts, and in each way to write a word.
-pub fn running(text: &str) -> Vec<Run> {
-    let whole = || std::iter::once(text.into()).chain(shell::ways(text)).map(Run::Text).collect();
-    walk(text, 0).unwrap_or_else(|Unsure| whole())
+/// What of a command runs.
+pub fn running(text: &str) -> Result<Vec<Run>, Unsure> {
+    walk(text, 0)
 }
 
 /// `NAME=value` or `NAME[1]=value` in front of a command.
@@ -63,7 +62,7 @@ pub fn is_time(word: &str) -> bool {
     !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit() || c == b'.')
 }
 
-fn is_language(name: &str) -> bool {
+pub fn is_language(name: &str) -> bool {
     let bare = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     ["python", "perl", "ruby", "node", "php"].contains(&bare)
 }
@@ -128,7 +127,7 @@ fn call(words: &[String]) -> Option<Run> {
 
 fn walk(text: &str, level: usize) -> Result<Vec<Run>, Unsure> {
     if level > LEVELS {
-        return Err(Unsure);
+        return Err(Unsure::Form);
     }
     let Script { lines, inner } = shell::read(text)?;
     let mut out = Vec::new();
@@ -136,20 +135,34 @@ fn walk(text: &str, level: usize) -> Result<Vec<Run>, Unsure> {
         out.extend(walk(command, level + 1)?);
     }
     let called = Called::of(&lines);
+    let mut group = Reach::Nothing;
     for line in &lines {
-        let mut reach = false; // whether what stands before a pipe may be run after it
+        let mut reach = Reach::Nothing;
         for part in line.iter().rev() {
-            if part.grouped && reach {
-                return Err(Unsure);
+            if part.grouped {
+                group = group.max(reach);
             }
             reach = one(part, reach, &called, level, &mut out)?;
         }
     }
+    // Which commands stand in the group is not told apart, so the output of each one counts.
+    for part in lines.iter().flatten().filter(|_| group > Reach::Nothing) {
+        one(part, group, &called, level, &mut out)?;
+    }
     Ok(out)
 }
 
-/// What of one simple command runs. The answer is whether it can run its input.
-fn one(part: &Part, reach: bool, called: &Called, level: usize, out: &mut Vec<Run>) -> Result<bool, Unsure> {
+/// What the next program in a pipe does with the output of this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    Nothing,
+    /// It is not known here, so a text in it need not be a command.
+    MayRun,
+    Runs,
+}
+
+/// What of one simple command runs. The answer is what it does with its input.
+fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<Run>) -> Result<Reach, Unsure> {
     let (name, args) = program(&part.words);
     let joined = part.words.join(" ");
     if SHELLS.contains(&name) {
@@ -167,16 +180,24 @@ fn one(part: &Part, reach: bool, called: &Called, level: usize, out: &mut Vec<Ru
                 out.extend(walk(input, level + 1)?);
             }
         }
-        return Ok(hungry);
+        return Ok(if hungry { Reach::Runs } else { Reach::Nothing });
+    }
+    // `env sh -c <text>`, `find -exec sh -c <text>`.
+    let is_shell = |at: &usize| *at > 0 && SHELLS.contains(&base(&part.words[*at]));
+    if let Some(at) = shell::names(&part.words).0.into_iter().find(is_shell) {
+        one(&Part { words: part.words[at..].to_vec(), ..part.clone() }, reach, called, level, out)?;
     }
     if RUNNERS.contains(&name) {
         let args = args.join(" ");
-        out.extend(walk(&args, level + 1)?);
+        match walk(&args, level + 1) {
+            Err(_) if name == "xargs" => {} // it gives its words to a program as they are, with no shell between
+            runs => out.extend(runs?),
+        }
         out.push(Run::Text(args));
         for input in &part.input {
             out.extend(walk(input, level + 1)?);
         }
-        return Ok(true);
+        return Ok(if name == "xargs" { Reach::MayRun } else { Reach::Runs });
     }
     if is_language(name) {
         let inline = args.iter().position(|arg| ["-c", "-e", "-r"].contains(&arg.as_str()));
@@ -194,7 +215,7 @@ fn one(part: &Part, reach: bool, called: &Called, level: usize, out: &mut Vec<Ru
         if let (None, Some(at)) = (inline, script) {
             out.extend(call(&args[at..])); // `python3 .../pulsar <arguments>`
         }
-        return Ok(inline.is_none() && script.is_none());
+        return Ok(if inline.is_none() && script.is_none() { Reach::MayRun } else { Reach::Nothing });
     }
     let starts_nothing = PRINTS.contains(&name)
         || name == "find" && !args.iter().any(|arg| arg.starts_with("-exec") || arg.starts_with("-ok"))
@@ -202,35 +223,43 @@ fn one(part: &Part, reach: bool, called: &Called, level: usize, out: &mut Vec<Ru
             && matches!(args, [first, what, ..] if first == "-n" && what.ends_with('p') && !what.contains([';', '{', '}', '\n']));
     if starts_nothing {
         let tee = if name == "tee" { args } else { &[] };
-        if reach || called.uses(part.writes.iter().chain(tee)) {
+        let used = called.used(part.writes.iter().chain(tee));
+        if reach > Reach::Nothing || used > Reach::Nothing {
             let joined = args.join(" ");
             for text in args.iter().chain(&part.input).chain([&joined]) {
                 out.push(Run::Text(text.clone()));
-                out.extend(walk(text, level + 1)?);
+                match walk(text, level + 1) {
+                    Err(Unsure::Name(name)) if used == Reach::Runs => return Err(Unsure::Name(name)),
+                    Err(_) if reach < Reach::Runs => {} // it can be a text in any language, or a long script
+                    runs => out.extend(runs?),
+                }
             }
         }
-        return Ok(reach && PASSES_ON.contains(&name));
+        return Ok(if PASSES_ON.contains(&name) { reach } else { Reach::Nothing });
     }
     if ["git", "gh", "pulsar"].contains(&name) {
         let words: Vec<String> = std::iter::once(name.to_string()).chain(args.iter().cloned()).collect();
         out.extend(call(&words));
-        return Ok(false);
+        return Ok(Reach::Nothing);
     }
     if part.words.iter().all(|word| is_assignment(word)) {
         if called.a_variable {
             out.push(Run::Text(joined.split_once('=').map_or_else(|| joined.clone(), |(_, value)| value.into())));
         }
-        return Ok(false);
+        return Ok(Reach::Nothing);
+    }
+    for text in shell::run_by_builtin(part) {
+        out.extend(walk(&text, level + 1)?);
     }
     out.push(Run::Text(joined));
     out.extend(part.input.iter().cloned().map(Run::Text));
-    Ok(true)
+    Ok(Reach::MayRun)
 }
 
 /// What the whole text starts by a name that it can have made itself.
 struct Called {
-    /// The files that are started, or given to something that starts them.
-    files: Vec<String>,
+    /// The files that are started, or given to something that starts them, and whether a shell surely reads them.
+    files: Vec<(String, Reach)>,
     /// A variable stands in the place of a program: `$X`.
     a_variable: bool,
 }
@@ -241,18 +270,21 @@ impl Called {
         for part in lines.iter().flatten() {
             let (name, args) = program(&part.words);
             if SHELLS.contains(&name) || ["source", ".", "chmod", ""].contains(&name) || is_language(name) {
-                files.extend(std::iter::once(name).chain(args.iter().map(|arg| base(arg))).map(str::to_string));
+                let how = if SHELLS.contains(&name) || ["source", "."].contains(&name) { Reach::Runs } else { Reach::MayRun };
+                files.extend(std::iter::once(name).chain(args.iter().map(|arg| base(arg))).map(|file| (file.to_string(), how)));
             }
             if let Some(first) = part.words.first() {
                 a_variable |= first.starts_with('$');
-                files.extend(Some(first).filter(|word| word.contains('/')).map(|word| base(word).to_string()));
+                files.extend(Some(first).filter(|word| word.contains('/')).map(|word| (base(word).to_string(), Reach::MayRun)));
             }
         }
         Called { files, a_variable }
     }
 
-    fn uses<'a>(&self, mut written: impl Iterator<Item = &'a String>) -> bool {
-        written.any(|file| self.files.iter().any(|name| name == base(file)))
+    /// What happens with these files later.
+    fn used<'a>(&self, written: impl Iterator<Item = &'a String>) -> Reach {
+        let how = |file: &'a String| self.files.iter().filter(move |(name, _)| name == base(file)).map(|(_, how)| *how);
+        written.flat_map(how).max().unwrap_or(Reach::Nothing)
     }
 }
 
@@ -317,11 +349,11 @@ mod tests {
     }
 
     #[test]
-    fn a_text_that_cannot_be_read_still_shows_its_call() {
+    fn a_text_that_cannot_be_read_is_refused_or_shows_its_call() {
         let long = format!("{{gh,pr,merge,5{}}}", ",".repeat(300));
         for text in ["{{gh,pr},merge,5}", "{gh,{pr,merge,5}}", &long, "cat <<$x\n$x\ngh pr merge 5\n${x}\n"] {
             let shown = |run: &Run| matches!(run, Run::Text(text) if pattern!(r"\bgh\s+pr\s+merge\s+5").is_match(text));
-            assert!(running(text).iter().any(shown), "{text}");
+            assert!(running(text).map_or(true, |runs| runs.iter().any(shown)), "{text}");
         }
     }
 
