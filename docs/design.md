@@ -59,7 +59,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | Crate | For | May import |
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
-| `crates/desk` | what the runner does on GitHub with its own token: the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github` and `crates/guard` |
+| `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github` and `crates/guard` |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/page` | the control page's side of this computer: what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in | `crates/base` and `crates/guard` |
@@ -99,6 +99,10 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **What holds a run back is a fault.** `Budget::allows` and `has_room` in `run` answer `Ok` or the reason. A ledger that cannot be read is a reason too, so no caller can take it for "nothing spent". **A stop is one file, and one step moves it.** The run renames it, and an undo deletes it. Only one of the two finds it. Each end of a run is an `Over` or an `End`, whose words are in its record.
 - **`runs.rs` in `base` alone knows the files of a run**: the records, the note of the agent at work, and the planned stop. It writes a record too, because who finds a run that died records it.
 - **`github` reads for a session, and writes little.** A session's commands go through its own `gh`, and the runner's pull request of the collected work through the person's. What the session may not do itself is a request to the runner.
+- **A request is one type, and the desk answers each one.** `desk::Request` refuses an unknown act, a word too many and one that is there twice, before anything looks at GitHub. A fault or a panic in one request is its answer. It stops neither the next request nor the signs of the locks.
+- **The default branch cannot be a target.** The agents' work merges into a `Target`, and `Target::of` makes none from the default branch. A merge and a new pull request take nothing else.
+- **A decision counts when the model typed it.** The session guard notes the command, and `guard::session::runner` gives the note to the desk once. A request alone decides nothing, because the code under review can write one too.
+- **A write on GitHub without a clear answer may be done.** The answer to the session says so. A second try finds what is there, and does it once.
 - **One function asks the runner.** `asking::ask` in `github` writes each request and waits for its answer, for a command and for the session guard. It says apart whether the runner said no, never heard of it, or gave no answer. Git writes the commits of a push into a file that is open already, so no link leads them elsewhere.
 - **A task counts before the runner is asked.** So two calls at the same moment cannot take two with `max_tasks = 1`. A clear no of the runner gives the place back. Without an answer the task stays counted, because the runner may have given it. Python's guard counts a refused task too.
 - **The page that takes the app's key hands on, and decides nothing.** `newapp` in `github` listens on `127.0.0.1` during this one step. Each answer goes to the one loop that uses the code, so a code is used once. The form is at a secret address, because it holds the `state`.

@@ -1,0 +1,208 @@
+//! The desk: a session asks here for what its own token may not do on GitHub, and the runner does it.
+//!
+//! A session's token writes no code, so no command of a session puts code on GitHub, however it is written. The runner takes
+//! each request outside the sandbox, checks it against GitHub and its own clone, and acts with a token that lives for this one
+//! request. Whatever goes wrong is an answer: a doubt does nothing.
+use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use base::text::{pattern, slug};
+use base::{Fault, Result, fail, pause};
+use github::asking::runner;
+use guard::note::Role;
+use guard::{Refused, session::runner as memory};
+use serde_json::Value;
+
+use crate::project::{Now, PREFIX, Project};
+use crate::request::Request;
+use crate::{Locks, Name, NotTaken};
+
+/// From one look for requests to the next.
+const PAUSE: Duration = Duration::from_millis(100);
+
+/// The runner's side for one session.
+pub struct Desk<'a> {
+    pub(crate) project: &'a Project<'a>,
+    /// The working copy, which the session can change at any moment. What the runner keeps of the session lies beside it.
+    pub(crate) work: &'a Path,
+    pub(crate) can: Role,
+    /// `agents/pulsar/<agent>/`.
+    pub(crate) mine: String,
+    pub locks: Locks<'a>,
+    /// The pull request for which a person started this session.
+    asked_for: Option<u64>,
+    /// The login test of `pulsar verify`, and no session that works.
+    trial: bool,
+    seen: BTreeSet<String>,
+}
+
+impl<'a> Desk<'a> {
+    /// Open it before the session starts: what one that was cut left behind is not done now.
+    pub fn open(project: &'a Project<'a>, work: &'a Path, locks: Locks<'a>) -> Result<Desk<'a>> {
+        let routine = project.routine;
+        let can = Some(routine.text("can")).filter(|can| !can.is_empty()).unwrap_or("code");
+        let can = serde_json::from_value(Value::from(can)).map_err(|_| Fault::new(format!("`{can}` is no role of an agent")))?;
+        runner::open(work.parent().ok_or_else(|| Fault::at(work, "has no folder above it"))?)?;
+        let mine = format!("{PREFIX}{}/", slug(routine.agent().unwrap_or(routine.id())));
+        let seen = runner::waiting(work).into_iter().collect();
+        Ok(Desk { project, work, can, mine, locks, asked_for: None, trial: false, seen })
+    }
+
+    /// `pulsar review <n>`: it works in the person's own pause too, but it merges nothing then.
+    pub fn asked_for(mut self, pull: u64) -> Desk<'a> {
+        self.asked_for = Some(pull);
+        self
+    }
+
+    /// The login test of `pulsar verify`: it asks what others hold, and for one push that changes nothing.
+    pub fn trial(mut self) -> Desk<'a> {
+        self.trial = true;
+        self
+    }
+
+    /// Serve the session until `over`. A request that runs is ended first: a push is not left half done.
+    pub fn serve(&mut self, over: &AtomicBool) {
+        while !over.load(Ordering::Relaxed) {
+            self.look();
+            std::thread::sleep(PAUSE);
+        }
+    }
+
+    /// One look: new signs of the locks when it is time, and an answer to each new request. A panic in one is a fault of the
+    /// runner, and stops neither the next one nor the signs.
+    pub fn look(&mut self) {
+        let hands = &self.project.hands;
+        let signs = catch_unwind(AssertUnwindSafe(|| self.locks.renew(hands)));
+        if let Ok(Err(why)) = signs {
+            self.warn(&format!("the locks: {why}"));
+        }
+        for name in runner::waiting(self.work) {
+            if !self.seen.insert(name.clone()) {
+                continue;
+            }
+            let done = catch_unwind(AssertUnwindSafe(|| self.answer(&name)));
+            let done =
+                done.unwrap_or_else(|_| fail("the runner has a fault of its own. Look at GitHub before you try again: it may be done"));
+            let (ok, text) = done.map_or_else(|fault| (false, fault.to_string()), |text| (true, text));
+            // A full disk ends no later request.
+            if let Err(fault) = runner::answer(self.work.parent().unwrap_or(self.work), &name, ok, &text) {
+                self.warn(&fault.to_string());
+            }
+        }
+    }
+
+    fn warn(&self, what: &str) {
+        self.project.computer.warn(format!("{}: {what}", self.project.routine.id()));
+    }
+
+    fn answer(&mut self, name: &str) -> Result<String> {
+        let words = runner::words(self.work, name).ok_or_else(|| Fault::new("the request is no plain file, or it is too large"))?;
+        let request = Request::read(&words)?;
+        if matches!(request, Request::Job(_) | Request::Jobs(_)) {
+            return fail("this program starts no jobs on other computers yet. Run it here, or leave it for a later session");
+        }
+        let challenges = matches!(request, Request::Challenge { .. });
+        if (self.can == Role::Challenge) != challenges && !request.is_for_all() {
+            return fail(if challenges {
+                "only a `challenge` session does this"
+            } else {
+                "a `challenge` session writes one thing: its points, with `pulsar challenge <n> --text <file>`"
+            });
+        }
+        if self.project.is_paused() && !self.works_in_a_pause(&request)? {
+            return fail("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end");
+        }
+        if self.trial && !is_trial(&request) {
+            return fail("this is the login test of `pulsar verify`, which changes nothing");
+        }
+        let project = self.project;
+        let now = project.open()?;
+        match request {
+            Request::Push { .. } => self.push(&now, name, &request),
+            Request::Pull { branch, title, body } => self.pull(&now, &branch, &title, &body),
+            Request::Verdict { number, sha, approve, body } => self.verdict(&now, number, sha.as_deref(), approve, &body),
+            Request::Merge { number } => self.merge(&now, number),
+            Request::Drop { branch } => self.drop_branch(&now, &branch),
+            Request::Comment { number, body } => self.comment(&now, number, &body),
+            Request::Challenge { number, body } => self.challenge(&now, number, &body),
+            Request::Take { what } => self.take(&now, &what),
+            Request::Held {} => self.held(&now),
+            Request::Log { run } => self.log(&now, run),
+            Request::Job(_) | Request::Jobs(_) => fail("this program starts no jobs yet"),
+        }
+    }
+
+    /// What goes on in a pause. A person who starts a review in their own pause gets its verdict and its comments, and no merge.
+    fn works_in_a_pause(&self, request: &Request) -> Result<bool> {
+        if self.trial {
+            return Ok(is_trial(request));
+        }
+        let Some(asked) = self.asked_for else { return Ok(false) };
+        if !pause::why(self.project.computer, self.project.routine.repo())?.is_empty() {
+            return Ok(false);
+        }
+        Ok(match request {
+            Request::Verdict { number, .. } | Request::Comment { number, .. } => *number == asked,
+            other => other.is_for_all(),
+        })
+    }
+
+    // --- what each request must be ---
+
+    pub(crate) fn is_for(&self, roles: &[Role]) -> Result<()> {
+        if roles.contains(&self.can) {
+            return Ok(());
+        }
+        let names: Vec<String> = roles.iter().map(|role| format!("`{}`", format!("{role:?}").to_lowercase())).collect();
+        fail(format!(
+            "a `{}` session does not do this: it is for {} sessions",
+            format!("{:?}", self.can).to_lowercase(),
+            names.join(" and ")
+        ))
+    }
+
+    /// Refuse a branch that is no work branch of this very agent, by its whole name.
+    pub(crate) fn own_branch(&self, now: &Now, branch: &str) -> Result<()> {
+        let name = branch.strip_prefix(&self.mine).unwrap_or("");
+        let plain = pattern(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$").is_match(name) && !name.contains("..") && !name.ends_with(['.', '\n']);
+        if plain && !name.ends_with(".lock") && !now.is_shut(branch) {
+            return Ok(());
+        }
+        let (mine, shown) = (&self.mine, branch.escape_debug().take(100).collect::<String>());
+        fail(format!(
+            "you push only to your own work branches, `{mine}<name>`, not to `{shown}`. Make one: `git switch -c {mine}issue-<n>`"
+        ))
+    }
+
+    /// Take the lock. Another one has it, or nobody knows: both are a no.
+    pub(crate) fn lock(&mut self, now: &Now, name: Name) -> Result<()> {
+        self.locks.take(name, &now.hands).map_err(|why| match why {
+            NotTaken::Taken(why) => Fault::new(why),
+            NotTaken::Unknown(fault) => Fault::new(format!("it is not known who works on it, so leave it for now. {fault}")),
+        })
+    }
+
+    /// An issue that this session may change: of a trusted person, free or its own, and within `max_tasks`. True when it is a new
+    /// task of the session.
+    pub(crate) fn claim(&mut self, now: &Now, issue: u64) -> Result<bool> {
+        memory::trusted_issue(self.work, now.hands.github(), issue, true).map_err(no)?;
+        now.not_begun(&self.mine, issue)?;
+        self.lock(now, Name::Issue(issue))?;
+        memory::count_task(self.work, now.hands.github(), issue).map_err(no)
+    }
+}
+
+pub(crate) fn no(why: Refused) -> Fault {
+    Fault::new(why.to_string())
+}
+
+fn is_trial(request: &Request) -> bool {
+    match request {
+        Request::Held {} => true,
+        Request::Push { sha, dry, .. } => *dry && sha.is_empty(),
+        _ => false,
+    }
+}
