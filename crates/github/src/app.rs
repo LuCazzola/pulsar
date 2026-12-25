@@ -5,7 +5,7 @@
 use std::fmt;
 use std::io::Write;
 
-use base::{Computer, Fault, Result, fail, files, routines};
+use base::{Computer, Fault, Result, fail, files, routines, tables};
 use jiff::Timestamp;
 use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
@@ -70,8 +70,34 @@ impl App {
         Ok(format!("{unsigned}.{}", base64url(&signature)))
     }
 
+    /// The login under which GitHub names what the app does, such as `pulsar-demo[bot]`.
+    pub fn login(&self, computer: &Computer, repo: &str, api: &Api) -> Result<String> {
+        #[derive(Deserialize)]
+        struct About {
+            slug: String,
+        }
+        // Python keeps GitHub's answer there, and asks again after another app came.
+        let known = files::note(&computer.state.join("app").join(format!("{repo}.json")));
+        let (client, login) = (tables::text(&known, "client"), tables::text(&known, "login"));
+        if client == self.client && !login.is_empty() {
+            return Ok(login.into());
+        }
+        let about: About = api.call(Method::GET, "/app", &self.proof()?, None)?;
+        if about.slug.is_empty() { fail("GitHub did not say the name of the agents' app") } else { Ok(format!("{}[bot]", about.slug)) }
+    }
+
     /// A token for one session of `role` in the repository at `url`, and in no other.
     pub fn token(&self, api: Api, url: &str, role: Role) -> Result<Token> {
+        self.token_that_may(api, url, &role.permissions())
+    }
+
+    /// A token for one act of the runner in the repository at `url`: it writes code.
+    pub fn runner_token(&self, api: Api, url: &str) -> Result<RunnerToken> {
+        let may = json!({"contents": "write", "issues": "write", "pull_requests": "write", "statuses": "write", "checks": "read", "actions": "read"});
+        self.token_that_may(api, url, &may).map(RunnerToken)
+    }
+
+    fn token_that_may(&self, api: Api, url: &str, permissions: &Value) -> Result<Token> {
         #[derive(Deserialize)]
         struct Installation {
             id: u64,
@@ -85,7 +111,7 @@ impl App {
         };
         let proof = self.proof()?;
         let there: Installation = api.call(Method::GET, &format!("/repos/{owner}/{name}/installation"), &proof, None)?;
-        let wanted = json!({"repositories": [name], "permissions": role.permissions()});
+        let wanted = json!({"repositories": [name], "permissions": permissions});
         let path = format!("/app/installations/{}/access_tokens", there.id);
         let made: Made = api.call(Method::POST, &path, &proof, Some(&wanted))?;
         // It goes into a header and into the file of `gh`, so nothing else may come with it.
@@ -129,6 +155,17 @@ impl Drop for Token {
 impl fmt::Debug for Token {
     fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
         to.write_str("Token(hidden)")
+    }
+}
+
+/// The runner's own token, which writes code. It is no [`Token`], so no session can get it.
+#[derive(Debug)]
+pub struct RunnerToken(Token);
+
+impl RunnerToken {
+    /// The token itself, for the one file from which the runner's git reads it.
+    pub fn secret(&self) -> &str {
+        self.0.secret()
     }
 }
 

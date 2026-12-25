@@ -88,11 +88,7 @@ impl Policy {
     /// Why this account is trusted, or None. An organization writes nothing itself, so there only the people named are.
     pub fn standing(&self, who: &Account) -> Option<Standing> {
         let login = who.login.to_lowercase();
-        // A login can be given up, and somebody else can take it. An id cannot: an entry with one holds for that account alone.
-        let named = |entry: &String| match entry.split_once(':') {
-            None => *entry == login,
-            Some((name, number)) => name == login && who.id.is_some_and(|id| id.to_string() == number),
-        };
+        let named = |entry: &String| is_named(entry, &login, who.id);
         match who.kind.as_str() {
             _ if login.is_empty() => None,
             "Bot" => (!self.app.is_empty() && login == self.app).then_some(Standing::Agents),
@@ -168,6 +164,48 @@ impl Policy {
             stranger: hands.iter().find(|hand| self.standing(&hand.who).is_none()).map(|hand| hand.who.login.clone()),
             proposal: hands.iter().any(|hand| hand.last && self.standing(&hand.who) == Some(Standing::Agents)),
         }
+    }
+}
+
+/// Who may change the default branch: people, and the programs that the person named. Never the agents' app.
+#[derive(Debug)]
+pub struct Changers {
+    app: String,
+    programs: Vec<String>,
+}
+
+impl Changers {
+    /// `app` is the login of the agents' app. `programs` are the entries of `[trust] bots`: `name[bot]` or `name[bot]:id`.
+    /// One of another form lets nobody.
+    pub fn new<'a>(app: &str, programs: impl IntoIterator<Item = &'a str>) -> Changers {
+        let entry = pattern!(r"^[a-z0-9-]+\[bot\](:[1-9][0-9]{0,18})?$");
+        Changers {
+            app: app.to_lowercase(),
+            programs: programs.into_iter().map(str::to_lowercase).filter(|one| entry.is_match(one)).collect(),
+        }
+    }
+
+    pub fn is_app(&self, who: &Account) -> bool {
+        !self.app.is_empty() && who.login.to_lowercase() == self.app
+    }
+
+    /// Whether this account may change the default branch. One that GitHub names as no person needs an entry, and so does one
+    /// that it does not name at all.
+    pub fn may(&self, who: &Account) -> bool {
+        let login = who.login.to_lowercase();
+        if login.is_empty() || self.is_app(who) {
+            return false;
+        }
+        (who.kind == "User" && !who.is_program()) || self.programs.iter().any(|entry| is_named(entry, &login, who.id))
+    }
+}
+
+/// Whether an entry of `[trust]` is this account. A login can be given up, and somebody else can take it. An id cannot: an entry
+/// with one holds for that account alone.
+fn is_named(entry: &str, login: &str, id: Option<u64>) -> bool {
+    match entry.split_once(':') {
+        None => entry == login,
+        Some((name, number)) => name == login && id.is_some_and(|id| id.to_string() == number),
     }
 }
 
@@ -269,6 +307,27 @@ mod tests {
         assert_eq!(Policy::default().standing(&Account::of(&user("", 0, "Bot"))), None, "with no app named, no program is it");
         let organization = Policy::new(Account::of(&user("own", 1, "Organization")), "", [], None);
         assert_eq!(organization.standing(&Account::of(&user("own", 1, "User"))), None);
+    }
+
+    #[test]
+    fn only_people_and_named_programs_change_the_default_branch() {
+        let may = |login: &str, id: u64, kind: &str, programs: &[&str]| {
+            Changers::new("pulsar-x[bot]", programs.iter().copied()).may(&Account::of(&user(login, id, kind)))
+        };
+        assert!(may("own", 1, "User", &[]) && may("eve", 3, "User", &[]), "a person needs no entry");
+        for entry in ["merge-queue[bot]", "Merge-Queue[bot]", "merge-queue[bot]:9"] {
+            assert!(may("Merge-Queue[bot]", 9, "Bot", &[entry]), "{entry}");
+        }
+        for entry in ["merge-queue", "merge-queue[bot]:8", "merge-queue[bot]:", "merge-queue[bot]:0", "*", "other[bot]"] {
+            assert!(!may("merge-queue[bot]", 9, "Bot", &[entry]), "{entry}");
+        }
+        for (login, kind) in [("pulsar-x[bot]", "Bot"), ("Pulsar-X[bot]", "User")] {
+            assert!(!may(login, 7, kind, &["pulsar-x[bot]", "pulsar-x[bot]:7"]), "never the agents' app");
+        }
+        for (login, kind) in [("x[bot]", "User"), ("x", "Bot"), ("x", "Organization"), ("x", ""), ("", "User")] {
+            assert!(!may(login, 5, kind, &[]), "{login} {kind}");
+        }
+        assert!(!Changers::new("", []).may(&Account::of(&Value::Null)), "somebody whom GitHub does not name");
     }
 
     #[test]
