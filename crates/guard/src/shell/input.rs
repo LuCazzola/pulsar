@@ -160,7 +160,7 @@ fn is_only_data(text: &str, has_place: &impl Fn(&String) -> bool) -> bool {
             program(&part.words).is_some_and(|at| PRINTS.contains(&base(&part.words[at])) && !part.words[..=at].iter().any(has_place));
         !takes_commands(part, 1) && shell_at(&part.words).is_none() && (printed || !part.words.iter().any(has_place))
     };
-    script.lines.iter().flatten().all(holds) && !script.inner.iter().any(|text| has_place(text))
+    script.lines.iter().flatten().all(holds) && !script.inner.iter().any(has_place)
 }
 
 fn makes_commands(words: &[String]) -> Made {

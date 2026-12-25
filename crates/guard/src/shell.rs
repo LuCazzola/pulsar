@@ -2646,7 +2646,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn an_everyday_call_around_a_shell_is_read() {
         for text in [
             "git ls-files '*.sh' | xargs shellcheck -s bash",
