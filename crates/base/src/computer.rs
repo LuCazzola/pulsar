@@ -1,9 +1,9 @@
 //! This computer as the program finds it: where the files of pulsar are, and where its words go.
-use std::cell::Cell;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::fs::Mode;
 
@@ -20,9 +20,9 @@ pub struct Computer {
     /// Waits between two tries of a fetch, in seconds.
     pub fetch_retries: Vec<u64>,
     /// Whether the words for the person go to standard error, because standard output is for a program.
-    aside: Cell<bool>,
+    aside: AtomicBool,
     /// Whether nobody hears them.
-    hushed: Cell<bool>,
+    hushed: AtomicBool,
 }
 
 /// A variable of the environment that is set and not empty.
@@ -52,7 +52,7 @@ impl Computer {
     }
 
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
-        Computer { home: home.into(), state, config, timer, fetch_retries, aside: Cell::new(false), hushed: Cell::new(false) }
+        Computer { home: home.into(), state, config, timer, fetch_retries, aside: AtomicBool::new(false), hushed: AtomicBool::new(false) }
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
@@ -93,23 +93,23 @@ impl Computer {
 
     /// From now on standard output is for a program, and the words for the person go to standard error.
     pub fn talk_aside(&self) {
-        self.aside.set(true);
+        self.aside.store(true, Ordering::Relaxed);
     }
 
     /// Do something that the person hears nothing of but its fault.
     pub fn hushed<T>(&self, work: impl FnOnce() -> T) -> T {
-        let before = self.hushed.replace(true);
+        let before = self.hushed.swap(true, Ordering::Relaxed);
         let done = work();
-        self.hushed.set(before);
+        self.hushed.store(before, Ordering::Relaxed);
         done
     }
 
     /// A line for the person. Nobody may read it any more, as in `pulsar list | head`: that is no fault.
     pub fn tell(&self, line: impl AsRef<str>) {
-        if self.hushed.get() {
+        if self.hushed.load(Ordering::Relaxed) {
             return;
         }
-        let _ = if self.aside.get() {
+        let _ = if self.aside.load(Ordering::Relaxed) {
             writeln!(std::io::stderr(), "{}", line.as_ref())
         } else {
             writeln!(std::io::stdout(), "{}", line.as_ref())

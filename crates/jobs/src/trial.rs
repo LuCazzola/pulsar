@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use base::{Fault, Result};
-use serde_json::json;
 
 use crate::place::{Kind, Place, at_home};
 use crate::store::{self, Job, State};
@@ -48,14 +47,11 @@ pub fn begin(there: &There, seen: &Seen, gpus: usize, image: &str) -> Result<Job
         data,
         note: "waits to be sent".into(),
         told: true,
-        // What only the job of an agent has.
-        more: [("url", json!("")), ("agent", json!("")), ("sha", json!("")), ("was", json!("")), ("labels", json!({}))]
-            .into_iter()
-            .map(|(key, value)| (key.to_string(), value))
-            .collect(),
         ..Job::default()
     };
-    store::queue(there.computer(), &job, &code()?)?;
+    let code = code()?;
+    store::prepare(there.computer(), &job, |file| std::fs::write(file, code).map_err(|error| Fault::at(file, error)))?;
+    store::queue(there.computer(), &job)?;
     Ok(job)
 }
 
