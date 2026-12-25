@@ -21,6 +21,8 @@ mod setup;
 mod state;
 mod stops;
 
+#[path = "../found/attack_install.rs"]
+mod attack_install;
 #[path = "../found/boxes.rs"]
 mod boxes;
 #[path = "../found/claim.rs"]

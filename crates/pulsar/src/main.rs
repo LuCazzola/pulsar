@@ -362,6 +362,10 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         computer.keep_private();
     }
     match command {
+        // What a session downloaded or copied must not become the program of the timers and the hooks.
+        Command::Install | Command::Update { .. } if base::computer::in_session_of_an_agent() => {
+            return fail("`pulsar install` and `pulsar update` are the owner's; an agent session does not run them");
+        }
         Command::Install => install::install(computer)?,
         Command::Update { back: true } => install::back(computer)?,
         Command::Update { back: false } => install::update(computer, &download::file)?,

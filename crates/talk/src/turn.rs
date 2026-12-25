@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use base::repository::Clone;
-use base::text::line_of;
+use base::text::first_written;
 use base::{Computer, Fault, Result, Routine, computer, consent, routines};
 use github::asking::new_name;
 use github::login::is_the_persons;
@@ -69,7 +69,7 @@ impl Talks {
     /// person's yes to them, as a run does.
     pub(crate) fn accepted(&self) -> Result<(Clone, String), Stopped> {
         let clone = Clone::open(&self.computer, &self.repo, &self.url)?;
-        consent::check(&self.computer, &clone).map_err(|why| Stopped::Said(line_of(&why.to_string(), 300)))?;
+        consent::check(&self.computer, &clone).map_err(|why| Stopped::Said(first_written(&why.to_string(), 300)))?;
         let (commit, _) = consent::accepted_state(&self.computer, &clone)?;
         Ok((clone, commit))
     }
