@@ -6,7 +6,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 
 | Command | Cases |
 |---|---|
-| `setup` | `setup::a_fresh_repository_reaches_all_gates_with_one_yes`, `setup::without_a_yes_nothing_changes`, `setup::a_plan_that_no_longer_holds_is_refused`, `setup::a_setup_that_was_killed_goes_on`, `setup::a_link_in_the_repository_leads_no_write_out`, `setup::a_hostile_repository_starts_nothing_during_the_plan` |
+| `setup` | `setup::a_fresh_repository_reaches_all_gates_with_one_yes`, `setup::without_a_yes_nothing_changes`, `setup::a_plan_that_no_longer_holds_is_refused`, `setup::a_setup_that_was_killed_goes_on`, `setup::a_link_in_the_repository_leads_no_write_out`, `setup::a_hostile_repository_starts_nothing_during_the_plan`. `setup clean`: `repository::setup_clean_takes_old_files_out_in_one_pull_request_with_a_yes` |
 | `install` | `setup::install_moves_to_a_new_version_in_one_step` |
 | `update` | `setup::update_brings_the_plugin_and_then_the_program` |
 | `sync` | `commands::sync_makes_the_timers_that_the_team_asks_for` |
@@ -24,14 +24,14 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
 | `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
-| `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes` |
+| `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
 | `accept` | `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::a_merge_before_the_yes_is_not_accepted_with_it`, `stops::another_default_branch_is_taken_with_a_yes_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
-| `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person` |
+| `issue` | `trust::a_strangers_words_are_not_shown`, `trust::an_organization_is_no_person`. Known difference: `file_name::a_file_name_looks_like_no_comment` |
 | `issues` | `trust::a_strangers_words_are_not_shown` |
 | `pulls` | `trust::a_forks_pull_request_is_not_touched` |
 | `push` | `desk_path::an_issue_goes_from_its_claim_to_its_merge`, `desk::a_push_goes_to_a_branch_of_this_agent_only`, `desk::a_push_changes_no_protected_file`, `desk::a_push_names_nobody_else`, `desk::a_role_that_writes_no_code_pushes_nothing`, `desk::a_push_claims_no_issue_of_a_stranger`, `desk::a_push_drops_no_commit_that_is_on_github`, `desk::nothing_goes_to_github_in_a_pause`, `locks::one_computer_wins_each_race_for_an_issue`, `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not`, `locks::a_line_that_is_cut_leaves_no_issue_taken_twice` |
@@ -59,13 +59,23 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
 | `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
 
+## Scripts of the Python program
+
+In another program these are commands of `pulsar`, and no person types a hook. `start_of` in `src/program.rs` knows how each program starts them.
+
+| Command | Cases |
+|---|---|
+| `compare` | `repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named`, `repository::compare_writes_through_no_link`. None for `--clean`: it does the work of `setup clean` in the checkout itself |
+| `hook runner-age` | `repository::the_age_hook_names_an_old_runner_where_pulsar_is_used`, `repository::a_hook_with_broken_input_is_silent` |
+| `hook writing` | `repository::the_writing_hook_asks_for_one_rewrite`, `repository::a_hook_with_broken_input_is_silent` |
+
 ## A program that refuses nothing
 
 `refusals::each_attack_case_fails_with_a_program_that_does_nothing` starts each case in `attacks/` once more, with `/bin/true` as the program. It finds the cases by itself, and names each one that does not fail. A case that says `NOT RUN` is listed, and does not count as passed.
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. `crates/pulsar/tests/contract.rs` names the cases that run on it in the CI.
 
@@ -75,14 +85,35 @@ What its commands leave out, until the crate that they need is there:
 - `pause` does not say how many jobs go on, and no line has color.
 - `set <agent>.harness` does not ask whether the coding agent is ready.
 - `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
+- `ask` hands on what `show` made without another check of it. The runner checks it.
 - `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
+
+`install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
+
+Known difference: Python's `update` compares the plugin with the program that runs the command. The Rust one compares it with the installed program too, so an older plugin takes no newer program away.
+
+The Rust program is one file. For another version of it, the two cases of `install` and `update` change the version's own bytes in a copy. The start of such a copy, 4096 bytes, is the program that does not start. `crates/pulsar/tests/install.rs` and `crates/base/tests/install.rs` have more refusals.
+
+What they do in another way than Python, on purpose:
+
+- `waiting` ends with the reason where GitHub gives no answer. It shows no title of a stranger, and no stranger's pull request as one that waits for the reviewer.
+- `record`, `ask`, `notebook` and `session-guard` also refuse an `@name` right behind a code span, as in ``x`y`@name``. Python passes it.
+- `notebook --answer` needs `--text`.
 
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
 
+Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
+
 Known difference: Python's `sync` ends at a damaged file of a routine, although its own message says that `sync` writes it again. The Rust program writes it again.
+
+Known difference: Python's `team save` writes a file that `team take` refuses, when an agent names no `model` or no `effort`. The Rust program names what the agent lacks, and writes nothing.
+
+Known difference: `setup clean` of the Rust program stops where the agents of this computer still come from the repository. Python brings them over first, and that way over is not ported.
+
+`compare` of the Rust program has no `--record`. That option is for the makers of pulsar: a test in `crates/repository` fails when `templates.lock.json` lacks a template of today.
 
 Known difference: an account whose `settings.json` cannot be read is ready in Python's `available`. The Rust program names the file, and starts no session with that account.
 

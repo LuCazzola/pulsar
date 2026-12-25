@@ -11,6 +11,7 @@ mod isolation;
 mod page;
 mod passes;
 mod refusals;
+mod repository;
 mod runs;
 mod setup;
 mod stops;
@@ -18,6 +19,8 @@ mod two_programs;
 
 #[path = "../attacks/desk.rs"]
 mod desk;
+#[path = "../found/file_name.rs"]
+mod file_name;
 #[path = "../attacks/guards.rs"]
 mod guards;
 #[path = "../attacks/jobs.rs"]
@@ -28,5 +31,7 @@ mod locks;
 mod requests;
 #[path = "../found/role_guard.rs"]
 mod role_guard;
+#[path = "../found/team_save.rs"]
+mod team_save;
 #[path = "../attacks/trust.rs"]
 mod trust;

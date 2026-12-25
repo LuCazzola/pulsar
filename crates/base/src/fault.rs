@@ -17,6 +17,11 @@ impl Fault {
         Fault(format!("{}: {what}", path.display()))
     }
 
+    /// The same in one line, after the words that say what did not work.
+    pub fn after(self, what: impl fmt::Display) -> Fault {
+        Fault(format!("{what}: {}", self.first_line()))
+    }
+
     /// Its first line, for a message of one line.
     pub fn first_line(&self) -> &str {
         self.0.trim().lines().next().unwrap_or("no reason given")

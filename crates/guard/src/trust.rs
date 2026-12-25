@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::note::Note;
+use crate::writing::is_header;
 use crate::{GitHub, Refused, Result, pattern};
 
 /// Every branch of pulsar is under it.
@@ -34,7 +35,7 @@ impl Account {
     }
 
     /// The same from an answer in GraphQL, which writes the login of a program without `[bot]`. A person can have that very name.
-    fn in_graphql(who: &Value) -> Account {
+    pub fn in_graphql(who: &Value) -> Account {
         let kind = who["__typename"].as_str().unwrap_or("");
         let login = who["login"].as_str().unwrap_or("somebody");
         let login = if kind == "Bot" { format!("{}[bot]", login.trim_end_matches("[bot]")) } else { login.to_string() };
@@ -46,7 +47,7 @@ impl Account {
     }
 
     /// Whether both are one account, by login: an answer in GraphQL has no id of a program.
-    fn is(&self, other: &Account) -> bool {
+    pub fn is(&self, other: &Account) -> bool {
         let name = |account: &Account| account.login.to_lowercase().trim_end_matches("[bot]").to_string();
         name(self) == name(other) && self.is_program() == other.is_program()
     }
@@ -103,24 +104,70 @@ impl Policy {
 
     /// Why a pull request is of nobody here, or None. GitHub's data tells it, and never the name of its branch.
     pub fn strange(&self, pull: &Value) -> Option<&'static str> {
-        let (here, there) = (pull["base"]["repo"]["id"].as_u64(), pull["head"]["repo"]["id"].as_u64());
+        let repository = |side: &str| pull[side]["repo"]["id"].as_u64();
+        self.strange_between(repository("base"), repository("head"), &Account::of(&pull["user"]))
+    }
+
+    /// The same from what was read already: the repository it goes to, the one it comes from, and its author.
+    pub fn strange_between(&self, here: Option<u64>, there: Option<u64>, author: &Account) -> Option<&'static str> {
         if here.is_none() || here != there {
             return Some("comes from a fork or another repository, whatever its branch is called");
         }
         // In a public repository everybody can open one between two branches that are there already.
-        let author = Account::of(&pull["user"]);
-        let mine = author.id.is_some() && author.id == self.me;
-        (!mine && self.standing(&author).is_none()).then_some("was opened by somebody who is not trusted here")
+        (!self.is_me(author) && self.standing(author).is_none()).then_some("was opened by somebody who is not trusted here")
     }
 
-    /// Who wrote in an issue or a pull request besides its author. GitHub goes on to name the author after somebody else
-    /// changed the text. A later change of a trusted person can be one box: it does not make the rest theirs.
+    /// The owner of the repository, as GitHub says it.
+    pub fn owner(&self) -> &Account {
+        &self.owner
+    }
+
+    /// Whether this is the account of this computer's own `gh` login.
+    pub fn is_me(&self, who: &Account) -> bool {
+        who.id.is_some() && who.id == self.me
+    }
+
+    /// Whether the agents wrote this comment. A script of azimuth that the owner ran writes under the owner's login: there the
+    /// first line tells.
+    pub fn is_record(&self, who: &Account, text: &str) -> bool {
+        match self.standing(who) {
+            Some(Standing::Agents) => true,
+            Some(Standing::Owner) => is_header(text.trim_start()) || pattern!(r"^\s*(\*\*Verified:\*\*|Blocked by #\d)").is_match(text),
+            _ => false,
+        }
+    }
+
+    /// Who wrote in an issue or a pull request besides its author.
     pub fn changed_by(&self, github: &dyn GitHub, found: &Value) -> Result<Changed> {
-        let hands = hands_in(github, found)?;
-        Ok(Changed {
+        let author = Account::of(&found["user"]);
+        let one = Written { number: found["number"].as_u64().unwrap_or(0), id: found["node_id"].as_str().unwrap_or(""), author: &author };
+        let mut changed = self.each_changed_by(github, &[one]).map_err(Refused::unchecked)?;
+        changed.pop().ok_or_else(|| Refused::unchecked("GitHub did not say who wrote it"))
+    }
+
+    /// The same for many, in their order, with few questions to GitHub. The fault is a reason, and then nothing is known of any.
+    ///
+    /// GitHub goes on to name the author after somebody else changed the text. A later change of a trusted person can be one box:
+    /// it does not make the rest theirs.
+    pub fn each_changed_by(&self, github: &dyn GitHub, all: &[Written]) -> Result<Vec<Changed>, String> {
+        let mut out = Vec::new();
+        for part in all.chunks(AT_ONCE) {
+            let said = github.about(WRITERS, &part.iter().map(|one| one.id).collect::<Vec<_>>())?;
+            let nodes = said["data"]["nodes"].as_array().map_or(&[][..], Vec::as_slice);
+            for one in part {
+                let node = nodes.iter().find(|node| !one.id.is_empty() && node["id"] == one.id);
+                let node = node.ok_or_else(|| format!("GitHub did not say who wrote #{}", one.number))?;
+                out.push(self.changed(&hands_in(node, one.author)));
+            }
+        }
+        Ok(out)
+    }
+
+    fn changed(&self, hands: &[Hand]) -> Changed {
+        Changed {
             stranger: hands.iter().find(|hand| self.standing(&hand.who).is_none()).map(|hand| hand.who.login.clone()),
             proposal: hands.iter().any(|hand| hand.last && self.standing(&hand.who) == Some(Standing::Agents)),
-        })
+        }
     }
 }
 
@@ -130,6 +177,15 @@ pub fn is_work(branch: &str) -> bool {
     branch.starts_with("claude/") || branch.strip_prefix(PREFIX).is_some_and(|name| name.contains('/'))
 }
 
+/// An issue or a pull request, for the question who wrote in it.
+pub struct Written<'a> {
+    pub number: u64,
+    /// Its `node_id`.
+    pub id: &'a str,
+    pub author: &'a Account,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changed {
     /// Somebody who is not trusted wrote in it.
     pub stranger: Option<String>,
@@ -143,6 +199,9 @@ struct Hand {
     last: bool,
 }
 
+/// How many issues one question to GitHub names.
+const AT_ONCE: usize = 50;
+
 // `filteredCount`: for a pull request, `totalCount` counts the items of every type.
 const WRITERS: &str = "query($ids: [ID!]!) {nodes(ids: $ids) {... on Issue {id lastEditedAt editor {login __typename ... on User {databaseId}} \
     userContentEdits(first: 100) {totalCount nodes {editor {login __typename ... on User {databaseId}}}} \
@@ -151,11 +210,8 @@ const WRITERS: &str = "query($ids: [ID!]!) {nodes(ids: $ids) {... on Issue {id l
     userContentEdits(first: 100) {totalCount nodes {editor {login __typename ... on User {databaseId}}}} \
     timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT]) {filteredCount nodes {... on RenamedTitleEvent {actor {login __typename ... on User {databaseId}}}}}}}}";
 
-fn hands_in(github: &dyn GitHub, found: &Value) -> Result<Vec<Hand>> {
-    let unknown = || Refused::unchecked(format!("GitHub did not say who wrote #{}", found["number"]));
-    let id = found["node_id"].as_str().ok_or_else(unknown)?;
-    let said = github.about(WRITERS, &[id]).map_err(Refused::unchecked)?;
-    let one = said["data"]["nodes"].as_array().into_iter().flatten().find(|node| node["id"] == id).ok_or_else(unknown)?;
+/// Who wrote in this one besides its author, from GitHub's answer to `WRITERS`.
+fn hands_in(one: &Value, author: &Account) -> Vec<Hand> {
     let mut hands = Vec::new();
     if !one["lastEditedAt"].is_null() {
         hands.push(Hand { who: Account::in_graphql(&one["editor"]), last: true });
@@ -172,9 +228,8 @@ fn hands_in(github: &dyn GitHub, found: &Value) -> Result<Vec<Hand>> {
         // More changes than GitHub lists at once, or no count: one can be anybody's.
         hands.push(Hand { who: Account { login: "somebody".into(), ..Account::default() }, last: false });
     }
-    let author = Account::of(&found["user"]);
-    hands.retain(|hand| !hand.who.is(&author));
-    Ok(hands)
+    hands.retain(|hand| !hand.who.is(author));
+    hands
 }
 
 #[cfg(test)]
@@ -271,5 +326,50 @@ mod tests {
         assert_eq!(asked(more), Ok((Some("somebody".into()), false)), "GitHub lists 100");
         assert_eq!(asked(json!({"id": "I", "lastEditedAt": null})), Ok((Some("somebody".into()), false)), "an answer with no count");
         assert!(asked(json!({"id": "another"})).is_err());
+        let own = named("own", 1);
+        assert_eq!(asked(whole(json!({"login": "own", "__typename": "Bot"}), vec![own], vec![])), Ok((Some("own[bot]".into()), false)));
+    }
+
+    #[test]
+    fn many_are_asked_about_at_once_and_each_keeps_its_own_answer() {
+        struct Counts(std::cell::Cell<usize>);
+        impl GitHub for Counts {
+            fn get(&self, _: &str) -> Result<Value, String> {
+                Err("not asked here".into())
+            }
+
+            fn about(&self, _: &str, ids: &[&str]) -> Result<Value, String> {
+                self.0.set(self.0.get() + 1);
+                let none = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+                let eve = json!({"login": "eve", "__typename": "User", "databaseId": 3});
+                let node = |id: &&str| {
+                    let changed = id.ends_with('7');
+                    json!({"id": id, "lastEditedAt": changed.then_some("now"), "editor": changed.then_some(&eve), "userContentEdits": none, "timelineItems": none})
+                };
+                let known = ids.iter().filter(|id| **id != "gone").rev().map(node).collect::<Vec<_>>(); // in another order
+                Ok(json!({"data": {"nodes": known}}))
+            }
+        }
+        let (github, author) = (Counts(0.into()), Account::of(&user("own", 1, "User")));
+        let ids: Vec<String> = (1..=60).map(|number| format!("I{number}")).collect();
+        let all: Vec<Written> = ids.iter().zip(1..).map(|(id, number)| Written { number, id, author: &author }).collect();
+        let changed = policy().each_changed_by(&github, &all).expect("an answer");
+        let strange: Vec<usize> = (1..=60).filter(|at| changed[at - 1].stranger.is_some()).collect();
+        assert_eq!((changed.len(), strange, github.0.get()), (60, vec![7, 17, 27, 37, 47, 57], 2));
+        for id in ["gone", ""] {
+            let said = policy().each_changed_by(&github, &[Written { number: 5, id, author: &author }]);
+            assert_eq!(said, Err("GitHub did not say who wrote #5".into()));
+        }
+    }
+
+    #[test]
+    fn a_record_is_the_agents_by_its_author_or_the_owners_by_its_first_line() {
+        let record = |login: &str, id: u64, kind: &str, text: &str| policy().is_record(&Account::of(&user(login, id, kind)), text);
+        assert!(record("pulsar-x[bot]", 7, "Bot", "any words"));
+        for text in ["**x** · y", " **Verified:** yes", "Blocked by #4."] {
+            assert!(record("own", 1, "User", text), "{text}");
+            assert!(!record("ann", 9, "User", text) && !record("eve", 3, "User", text), "{text}");
+        }
+        assert!(!record("own", 1, "User", "Go on.\n**x** · y"));
     }
 }

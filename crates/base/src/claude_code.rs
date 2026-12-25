@@ -1,15 +1,19 @@
 //! The coding agent Claude Code: all that this crate knows of it. Another one gets a module with the same names.
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use crate::text::pattern;
-use crate::{Computer, Result, files};
+use crate::version::Version;
+use crate::{Computer, Result, files, tables};
 
 /// As in `harness = "<id>"` of an agent's file. One with no `harness` runs with this one.
 pub const ID: &str = "claude-code";
 pub const NAME: &str = "Claude Code";
+/// How a work branch begins that it names by itself.
+pub const BRANCHES: &str = "claude/";
 /// The variable that names its configuration folder.
 pub const ACCOUNT: &str = "CLAUDE_CONFIG_DIR";
 /// Lowest first.
@@ -72,6 +76,36 @@ pub fn account_mismatch(computer: &Computer, repo: &str) -> Result<Option<String
              Nothing changed. To move the runs: pulsar account {here}"
         )
     }))
+}
+
+/// The programs of pulsar that its plugin brought to the account of this terminal, one for each version of the plugin. Only
+/// those of pulsar's own marketplace: anybody can give a marketplace that name, so its recorded address counts.
+pub fn plugin_copies(computer: &Computer) -> Vec<PathBuf> {
+    static OWN: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"(?i)^((https://|ssh://git@|git@)github\.com[:/])?LuCazzola/skills(\.git)?/?$"));
+    let plugins = session_account(computer).join("plugins");
+    let markets = files::note(&plugins.join("known_marketplaces.json"));
+    let source = tables::table(tables::table(&markets, "lucazzola"), "source");
+    let named = ["repo", "url"].map(|key| tables::text(source, key).trim());
+    if named.iter().any(|address| !address.is_empty() && !OWN.is_match(address)) {
+        return Vec::new();
+    }
+    let there = std::fs::read_dir(plugins.join("cache/lucazzola/pulsar")).into_iter().flatten().flatten();
+    there.map(|entry| entry.path().join("bin/pulsar")).filter(|program| program.is_file()).collect()
+}
+
+/// The version that the folder of one of them names.
+pub fn version_of_copy(program: &Path) -> Option<Version> {
+    Version::of(program.ancestors().nth(2)?.file_name()?.to_str()?)
+}
+
+/// What brings the newest plugin to the account of this terminal.
+pub fn update_commands(computer: &Computer) -> [Command; 2] {
+    [["marketplace", "update", "lucazzola"].as_slice(), &["update", "pulsar@lucazzola"]].map(|args| {
+        let mut command = Command::new("claude");
+        command.arg("plugin").args(args).envs(account_env(computer, &session_account(computer)));
+        command
+    })
 }
 
 /// Every folder that can hold its logins: no setting opens one of them to a session.

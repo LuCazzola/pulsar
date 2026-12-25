@@ -14,13 +14,17 @@ pub fn repository() -> &'static Path {
 
 /// The commands that the Rust program has. Each other one still goes to `bin/pulsar`, so that a case can use both: the Rust
 /// program makes the timers, and Python runs the session. Each step of the move adds its own, and the last one deletes this table.
+/// One with two words is a part of a command, whose other parts are still Python's.
 const IN_RUST: &[&str] = &[
     "--version",
     "accept",
     "account",
     "agent",
     "available",
+    "compare",
     "constellation",
+    "hook",
+    "install",
     "list",
     "login-guard",
     "logs",
@@ -30,9 +34,29 @@ const IN_RUST: &[&str] = &[
     "role-guard",
     "session-guard",
     "set",
+    "setup clean",
     "status",
     "sync",
+    "team",
+    "update",
+    // What a session and a person read and write on GitHub.
+    "approve",
+    "ask",
+    "challenge",
+    "issue",
+    "issues",
+    "milestone",
+    "notebook",
+    "pulls",
+    "record",
+    "runs",
+    "unblock",
+    "waiting",
 ];
+
+/// What is a script of its own in the Python program, and a command of `pulsar` in another one.
+const SCRIPTS: &[(&str, &str)] =
+    &[("compare", "scripts/compare.py"), ("hook runner-age", "hooks/runner_age.py"), ("hook writing", "hooks/writing.py")];
 
 /// The program that `PULSAR_BIN` names, else `bin/pulsar` of this repository. Cargo starts a test in the folder of its
 /// package, so a relative path counts from the top of the repository.
@@ -66,6 +90,16 @@ pub fn that_does(command: &str) -> PathBuf {
     if is_partial(&named) && !IN_RUST.contains(&command) { python() } else { named }
 }
 
+/// The words that start `command`, one of [`SCRIPTS`], in the program under test.
+pub fn start_of(command: &str) -> Vec<String> {
+    let program = that_does(command.split(' ').next().unwrap_or(command));
+    let script = SCRIPTS.iter().find(|(name, _)| *name == command).expect("a line in SCRIPTS").1;
+    if program.canonicalize().ok() == python().canonicalize().ok() {
+        return vec!["python3".into(), repository().join(script).display().to_string()];
+    }
+    std::iter::once(program.display().to_string()).chain(command.split(' ').map(str::to_string)).collect()
+}
+
 /// The program under test, which takes each command. For one that has only some commands it is a script that hands the
 /// others to Python. Its folder holds nothing else, so it can stand first on a PATH.
 pub fn under_test() -> PathBuf {
@@ -78,9 +112,10 @@ pub fn under_test() -> PathBuf {
 }
 
 fn split(rust: &Path) -> PathBuf {
+    let pattern = |command: &&str| if command.contains(' ') { format!("'{command}'") } else { format!("{command}' '*") };
     let text = format!(
-        "#!/bin/sh\ncase \"$1\" in\n{}) exec '{}' \"$@\" ;;\n*) exec '{}' \"$@\" ;;\nesac\n",
-        IN_RUST.join("|"),
+        "#!/bin/sh\ncase \"$1 $2\" in\n{}) exec '{}' \"$@\" ;;\n*) exec '{}' \"$@\" ;;\nesac\n",
+        IN_RUST.iter().map(pattern).collect::<Vec<_>>().join("|"),
         rust.display(),
         python().display()
     );

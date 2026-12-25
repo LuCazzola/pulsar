@@ -36,6 +36,27 @@ pub fn write_whole(path: &Path, content: &str) -> Result<()> {
     })
 }
 
+/// The first link on the way from `folder` to `name` in it, the file itself too.
+pub fn link_in(folder: &Path, name: &str) -> Option<PathBuf> {
+    let mut at = folder.to_path_buf();
+    Path::new(name)
+        .components()
+        .map(|part| {
+            at.push(part);
+            at.clone()
+        })
+        .find(|at| at.is_symlink())
+}
+
+/// Replace the file `name` in a checkout. A repository can hold a link under any name, and a write through it would land
+/// wherever the link leads. So a link on the way is a fault, and nothing is written.
+pub fn write_inside(folder: &Path, name: &str, content: &str) -> Result<()> {
+    if let Some(link) = link_in(folder, name) {
+        return Err(Fault::at(&link, "is a link, so nothing was written: put a plain file or folder there"));
+    }
+    write_whole(&folder.join(name), content)
+}
+
 /// Take a file away. One that is not there is no fault.
 pub fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {

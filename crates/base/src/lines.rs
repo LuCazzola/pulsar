@@ -19,9 +19,10 @@ pub struct Line {
     pub agents: Vec<String>,
 }
 
-const WORK_STATES: [&str; 6] = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"];
+/// The states of a task, which are labels on its issue.
+pub const WORK_STATES: [&str; 6] = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"];
 /// The label that azimuth gives a state when its `[labels]` does not name one.
-const AZIMUTH: (&str, &str) = ("ready-for-human", "needs-human");
+pub const AZIMUTH: (&str, &str) = ("ready-for-human", "needs-human");
 
 /// The labels that a repository uses for the states of a task, from its `azimuth.toml`: none of them is a mark.
 pub fn state_labels(azimuth: Option<&str>) -> Vec<String> {
@@ -73,6 +74,21 @@ pub fn read(spec: &Table, order: &[String], taken: &[String]) -> Result<(Vec<Str
         lines.push(Line { name: name.clone(), mark: mark.into(), agents: own });
     }
     Ok((agents(spec, "first")?, lines))
+}
+
+/// Another order for agents, each with the method that the constellation's file picks for it.
+pub fn with_methods(order: &[String], before: &[String]) -> Vec<String> {
+    order.iter().map(|name| before.iter().rfind(|member| agent_in(member) == name).unwrap_or(name).clone()).collect()
+}
+
+/// The agents that go round in another order: the `again` of the file while they still stand together. Else an author and the
+/// one who checks it, right after it: they answer each other in the same run. `can` tells the role of an agent.
+pub fn loop_of(again: &[String], order: &[String], can: impl Fn(&str) -> String) -> Vec<String> {
+    if !again.is_empty() && order.windows(again.len()).any(|part| part == again) {
+        return again.to_vec();
+    }
+    let pair = |two: &&[String]| matches!((can(&two[0]).as_str(), can(&two[1]).as_str()), ("code", "review") | ("research", "challenge"));
+    order.windows(2).find(pair).unwrap_or_default().to_vec()
 }
 
 /// Each agent once, in order.

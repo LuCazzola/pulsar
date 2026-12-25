@@ -1,0 +1,21 @@
+[package]
+name = "repository"
+description = "What pulsar puts into a repository and takes out of it: its files against their templates, and the files of an older pulsar."
+version = "0.4.0-dev"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base = { path = "../base", version = "0.4.0-dev" }
+regex = "1"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true

@@ -124,7 +124,8 @@ mod tests {
         assert!(!said.ok && said.err.contains("no end") && begin.elapsed() < Duration::from_secs(10), "{said:?}");
         let said = end_of(command("sh", &["-c", "echo out; echo err >&2; exit 3"], None), Some(30));
         assert_eq!((said.ok, said.text().as_str(), said.err.as_str()), (false, "out", "err"));
-        assert_eq!(answer_to(command("cat", &[], None), "in", Some(30)).text(), "in");
+        let long = "words ".repeat(100_000);
+        assert_eq!(answer_to(command("cat", &[], None), &long, Some(30)).out, long.as_bytes());
         assert!(!end_of(command("no-such-program", &[], None), None).ok);
     }
 }
