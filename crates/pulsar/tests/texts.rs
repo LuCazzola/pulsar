@@ -7,7 +7,8 @@ use std::process::Command;
 
 /// The lines that may name Python: the file, and words of the line. Each is about the version before, or about the project of
 /// somebody else.
-const ABOUT_PYTHON: &[(&str, &str)] = &[];
+const ABOUT_PYTHON: &[(&str, &str)] =
+    &[("docs/control-page.md", "in Python, whose standard library"), ("docs/safety.md", "azimuth's `open_ticket.py`")];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -77,7 +78,8 @@ fn calls(code: &str) -> Vec<Vec<&str>> {
 
 /// What is wrong with one call of the program.
 fn wrong(known: &mut BTreeMap<Vec<String>, Option<String>>, words: &[&str]) -> Option<String> {
-    let plain = |word: &str| !word.is_empty() && word.chars().all(|sign| sign.is_ascii_lowercase() || sign == '-') && !word.starts_with('-');
+    let plain =
+        |word: &str| !word.is_empty() && word.chars().all(|sign| sign.is_ascii_lowercase() || sign == '-') && !word.starts_with('-');
     let mut path: Vec<String> = Vec::new();
     for word in words {
         let word = word.trim_end_matches([',', '.', ':', ')']);
