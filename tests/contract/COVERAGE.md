@@ -153,6 +153,16 @@ The Rust program has the role guard in itself, as the command `role-guard`. `src
 
 `push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and Python's runner answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
 
+`crates/desk` also has the runner's side of them, with no command yet: Python's runner answers until #37 connects the two. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. What it does in another way than Python, on purpose:
+
+- It refuses a request with a word that it does not know, or with one word twice. Python takes no notice of the first, and takes the last of the second.
+- It refuses the two requests about jobs, until #42 is there.
+- It refuses everything while GitHub's default branch is another one than here. Python does so for a verdict and a merge only.
+- An approval in the words from before 0.3.17, which name no pull request, merges nothing.
+- A push that GitHub took, but whose answer was lost, is told as done when the session asks again. Python says that the branch exists already.
+- A push that GitHub refused gives the task back. Python goes on to count it.
+- A bundle in git's newer form, which can leave objects out, is refused.
+
 Known difference: Python's session guard counts a task that the runner then refuses, because another agent or computer has it. With `max_tasks = 1` the session can take no other one. The Rust guard gives the place back. The tests are in `crates/pulsar/src/guards.rs`.
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
