@@ -213,3 +213,41 @@ fn a_file_with_a_wrong_form_is_named() {
     let (synced, listed) = (world.pulsar(&["sync"]), world.pulsar(&["list"]));
     assert_eq!(synced.code == Some(0) && listed.out.contains("demo-squad"), strict, "{synced:?}");
 }
+/// Neither program wrote this state folder: its files are as 0.3.22 left them on a computer that was in use.
+#[test]
+fn both_programs_read_a_state_folder_of_0_3_22() {
+    let world = world!();
+    contract::earlier::state_of_0_3_22(&world);
+    let accepted = world.path("state/setup/demo.accepted.json");
+    let before = json_file(&accepted);
+    let listed = [
+        "pau demo-squad *-*-* 02:00:00 Europe/Rome last: error at 2026-12-23T02:00:01",
+        "pau demo-zoe (manual) last: success at 2026-12-22T09:30:00",
+        "pau demo-max (manual) last: never ran",
+    ];
+    let open = "20261224-020001 (running or interrupted)";
+    let squad = ["20261222-020001 success session -", "zoe: success", "20261223-020001 error session -", open];
+    let session = "20261222-093000 success session 5a1f6c1e-0000-4000-8000-000000000001";
+    let zoe = [session, "#12: the parser reads an empty file.", "Left: nothing."];
+    let status = [
+        "demo: paused. Your team, with the settings of `main`:",
+        "squad: on, *-*-* 02:00:00 Europe/Rome, 2 run(s), 3 round(s), last error at 2026-12-23T02:00:01",
+        "zoe:tiger haiku, effort low, 5 min, 1 task(s)",
+        "max opus, effort default, 9 min, 1 task(s)",
+    ];
+    for (args, facts) in [
+        (&["list"][..], &listed[..]),
+        (&["logs", "demo-squad"], &squad),
+        (&["logs", "demo-squad", "-n", "1"], &[open]),
+        (&["logs", "demo-zoe"], &zoe),
+        (&["status"], &status),
+    ] {
+        let (ours, theirs) = (done(world.pulsar(args)), done(python(&world, args)));
+        assert_eq!(lines(&ours), lines(&theirs), "{args:?}");
+        let said: Vec<String> = ours.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+        for fact in facts {
+            assert!(said.iter().any(|line| line == fact), "{args:?} does not say `{fact}`: {ours}");
+        }
+    }
+    assert_eq!(json_file(&accepted), before, "a command that only shows took other settings");
+}

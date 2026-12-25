@@ -68,6 +68,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A `Computer` holds the places.** One value is made at the start from the environment, and each function gets it. Nothing else reads where the files are, so a test makes a computer in a temporary folder.
 - **A fault is a text for the person.** Each function that can fail gives a `Fault`, and the program ends with it. A file with a wrong form gives one that names the file.
 - **The team is built in.** `templates/pulsar/` is compiled into the program, so an install is one file. A test compares the list with the folder.
+- **The program installs itself.** It copies its own running file, starts the copy, and then moves the link. An install compares the whole file, so one that was changed later is not used. A version that a process runs stays on the disk.
 - **A routine keeps the keys that it does not know.** The two programs take turns, and neither drops what the other wrote.
 - **A `Team` in a file passed each check.** `teamfile.rs` in `base` makes one only from data that it checked, for `save` and for `take`. So no computer writes a team that another one refuses.
 - **A person's own JSON keeps its order.** `ordered.rs` reads it so, and a clean-up of `.claude/settings.json` moves none of its lines.
