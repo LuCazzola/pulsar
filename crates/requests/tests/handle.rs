@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 use requests::inbox::{Came, Letter, StateFiles};
 use requests::{Desk, Offer, PageLock};
 use serde_json::{Value, json};
+use talk::Talks;
 
 const URL: &str = "https://github.com/acme/demo.git";
 const CHILD: &str = "PULSAR_TEST_REQUESTS";
@@ -322,7 +324,9 @@ fn a_look_in_a_process_of_its_own() {
         "faulty" => panic!("a fault in pulsar"),
         other => Err(Fault::new(format!("{other} is not ready on this computer."))),
     };
-    let desk = Desk { computer: &computer, repo: "demo", policy: &policy, offers: &offers };
+    let computer = Arc::new(computer);
+    let talks = Talks::of(&computer, "demo", URL);
+    let desk = Desk { computer: &computer, repo: "demo", policy: &policy, offers: &offers, talks: &talks };
     let letters = Letters(wish["letters"].as_array().expect("letters").clone());
     let alone = PageLock::hold(&computer, false).expect("the lock").expect("nobody else looks");
     let end = match desk.handle(&alone, &letters, FOLDER) {
@@ -449,7 +453,6 @@ fn a_value_that_this_computer_does_not_have_is_refused() {
         ("stop", nightly(), "Nightly does not run now."),
         ("stop-round", nightly(), "Nightly does not run now."),
         ("stop-undo", nightly(), "It is too late"),
-        ("job-ask", json!({"job": "j0123abcd", "text": "Why?"}), "does not do that from the page yet"),
     ];
     let requests: Vec<Value> = table.iter().map(|(kind, keys, _)| request(kind, keys.clone())).collect();
     for ((ok, said), (kind, keys, why)) in place.does(&requests).iter().zip(&table) {

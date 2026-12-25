@@ -98,8 +98,8 @@ fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec
     Ok(found.into_iter().map(|(text, since)| json!({"text": text, "since": since})).collect())
 }
 
-/// What this computer offers.
-fn available(computer: &Computer, repo: &str) -> Result<Value> {
+/// What this computer offers, as the page has it. It is measured again after some minutes: that starts programs.
+pub fn available(computer: &Computer, repo: &str) -> Result<Value> {
     let file = computer.state.join("page").join(repo).join("available.json");
     let mut known = files::note(&file);
     let age = seconds() - known.get("at").and_then(Value::as_f64).unwrap_or(0.0);

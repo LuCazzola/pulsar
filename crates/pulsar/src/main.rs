@@ -22,6 +22,7 @@ mod verify;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use base::constellations::{self, Action};
 use base::runs::After;
@@ -193,6 +194,9 @@ enum Command {
     Show(page::Show),
     /// Set up the control page for a repository, and sign your phone in
     Page(page::Setup),
+    /// One look of the control page's loop: what its timer starts
+    #[command(hide = true)]
+    PageLook,
     /// Write what the control page shows, now
     Publish {
         #[arg(default_value = "")]
@@ -311,7 +315,7 @@ fn main() -> ExitCode {
         command => command,
     };
     let looks = paint::start(at_terminal() && !gives_data(&command));
-    let done = Computer::here().and_then(|computer| {
+    let done = Computer::here().map(Arc::new).and_then(|computer| {
         if looks {
             computer.dress(paint::text);
         }
@@ -341,7 +345,7 @@ fn gives_data(command: &Command) -> bool {
     }
 }
 
-fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
+fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
     // The files of a checkout get the rights that the person's shell gives them.
     if !matches!(command, Command::Compare(_)) {
         computer.keep_private();
@@ -355,6 +359,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Show(asked) => page::show(computer, &asked)?,
         Command::Setup { step: Setup::Plan(asked) } => setup::plan(computer, &asked.path, asked.answers.as_deref())?,
         Command::Page(asked) => page::page(computer, &asked)?,
+        Command::PageLook => requests::page_look(computer)?,
         Command::Publish { repo } => {
             if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
                 return Ok(ExitCode::FAILURE);

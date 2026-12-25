@@ -24,6 +24,7 @@ pub mod connect;
 mod github_api;
 pub mod item;
 mod jobs_view;
+pub mod keep;
 mod known;
 pub mod medium;
 mod merge_ask;
@@ -43,8 +44,10 @@ mod times;
 pub mod token;
 mod words;
 
+pub use jobs_view::facts_of as job_facts;
 pub use known::note_question;
-pub use publish::PageLock;
+pub use publish::{PageLock, PageLoop, Work};
+pub use state::available;
 
 /// The folder in a working copy that is the session's own, and the one in it with what the session shows.
 const SCRATCH: &str = ".pulsar-run";

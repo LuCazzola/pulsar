@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base::repository::Clone;
 use base::text::{cut, json};
-use base::{Computer, Fault, Result, Routine, Table, files, lines, routines, tables, team, trouble};
+use base::version::Version;
+use base::{Computer, Fault, Result, Routine, Table, files, lines, routines, runs, tables, team, trouble};
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
 use github::blocks::{a_question_waits, said};
@@ -30,6 +31,10 @@ const TASKS_SHOWN: usize = 100;
 const SAID_SHOWN: usize = 10;
 /// So long GitHub is asked again for the replies to a question about the report.
 const ASKED_SECONDS: f64 = 7.0 * 86400.0;
+/// What GitHub said last is read again after this time, changed or not.
+const OLD_SECONDS: f64 = 8.0 * 60.0;
+/// After a repository could not be read, the time to the next try.
+const AGAIN_SECONDS: f64 = 5.0 * 60.0;
 
 /// Both programs keep it in this form.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,8 +75,8 @@ pub fn now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     match read(computer, repo, url) {
         Ok(known) => {
             files::write_whole(&file, &json(&known))?;
-            // Without the mark of the runs that Python makes, its loop reads GitHub again at its next look.
-            files::write_whole(&note, &json(&json!({"at": seconds(), "runs": ""})))?;
+            // Python makes another mark of the runs, so its loop reads GitHub once more.
+            files::write_whole(&note, &json(&json!({"at": seconds(), "runs": runs_mark(computer, repo)})))?;
             trouble::note(computer, repo, "github", "", None)?;
             Ok(known)
         }
@@ -82,12 +87,52 @@ pub fn now(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
             let (full, why) = (routines::full_name(url), fault.first_line());
             let said = format!("This computer cannot read {full}, so the tasks and questions here can be old. {why}");
             trouble::note(computer, repo, "github", &said, None)?;
-            let mut known: Known = serde_json::from_value(Value::Object(files::note(&file))).unwrap_or_default();
-            // An older pulsar kept questions that no answer could name.
-            known.asks.retain(|ask| !tables::text(ask, "head").is_empty());
-            Ok(known)
+            Ok(last_said(&file))
         }
     }
+}
+
+fn last_said(file: &std::path::Path) -> Known {
+    let mut known: Known = serde_json::from_value(Value::Object(files::note(file))).unwrap_or_default();
+    // An older pulsar kept questions that no answer could name.
+    known.asks.retain(|ask| !tables::text(ask, "head").is_empty());
+    known
+}
+
+/// What GitHub said last, for the page's loop, which looks each minute: it asks again only when something changed or the
+/// answer is old, and `again` says that something did.
+pub(crate) fn kept(computer: &Computer, repo: &str, url: &str, again: bool) -> Result<Known> {
+    let folder = computer.state.join("page").join(repo);
+    let (file, note) = (folder.join("github.json"), files::note(&folder.join("github.note")));
+    let number = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let due = again
+        || !file.exists()
+        || tables::text(&note, "runs") != runs_mark(computer, repo)
+        || seconds() - number("at") > OLD_SECONDS
+        || answered_there(computer, repo, &last_said(&file));
+    if due && (again || seconds() - number("failed") > AGAIN_SECONDS) { now(computer, repo, url) } else { Ok(last_said(&file)) }
+}
+
+/// Changes when a session starts or ends, so GitHub is read again after each one. Also after an update.
+fn runs_mark(computer: &Computer, repo: &str) -> String {
+    let mark = |routine: &Routine| {
+        let last = runs::of(computer, routine.id()).pop().and_then(|run| run.file_name().map(|name| name.to_string_lossy().into_owned()));
+        let ended = runs::last(computer, routine.id()).ok().flatten().map(|run| run.text("ended").to_string());
+        format!("{}:{}:{}", routine.id(), last.unwrap_or_default(), ended.unwrap_or_default())
+    };
+    let all: Vec<String> = routines::of(computer, repo).iter().map(mark).collect();
+    crate::sha256(format!("{} {}", Version::mine(), all.join(" ")).as_bytes())
+}
+
+/// Whether a pull request that waits for the person's merge changed on GitHub: one call for each.
+fn answered_there(computer: &Computer, repo: &str, known: &Known) -> bool {
+    let gh = Gh::at(computer.state.join("repos").join(repo).join("base"));
+    let changed = |ask: &Table| {
+        let number = tables::text(ask, "id").strip_prefix("merge-")?.parse::<u64>().ok()?;
+        let pull: Pull = gh.get(&format!("/pulls/{number}")).ok()?; // the next look asks again
+        Some(pull.state != "open" || pull.head.sha != tables::text(ask, "head"))
+    };
+    known.asks.iter().filter(|ask| tables::text(ask, "kind") == "merge").any(|ask| changed(ask) == Some(true))
 }
 
 fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {

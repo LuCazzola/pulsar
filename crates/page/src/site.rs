@@ -2,6 +2,7 @@
 //! GitHub Pages sites of one account have one address. So another site there could read the page's token: it goes to an
 //! organization that holds nothing else, and never to a person's account.
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::time::{Duration, Instant};
 
 use base::text::pattern;
@@ -179,6 +180,53 @@ fn put(remote: &Remote, org: &str, name: &str, stamp: &str) -> Result<()> {
         NotWritten::Moved => Fault::new(format!("somebody else wrote into {full} at the same time: try again")),
         NotWritten::Failed(fault) => fault,
     })
+}
+
+/// The bytes at the address now, at most so many. None when the file is not there.
+fn served(address: &str, name: &str, most: u64) -> Result<Option<Vec<u8>>> {
+    let url = format!("{address}{name}");
+    let gone = |why: &dyn std::fmt::Display| Fault::new(format!("{url} could not be read: {why}"));
+    let asked = agent(url.starts_with("https:")).get(&url).header("Cache-Control", "no-cache").call();
+    let mut answer = asked.map_err(|why| gone(&why))?;
+    match answer.status().as_u16() {
+        404 | 410 => Ok(None),
+        200..300 => {
+            let mut bytes = Vec::new();
+            answer.body_mut().as_reader().take(most).read_to_end(&mut bytes).map_err(|why| gone(&why))?;
+            Ok(Some(bytes))
+        }
+        status => Err(gone(&format!("it answered {status}"))),
+    }
+}
+
+/// What differs between a page and the one of this version.
+pub enum Changed {
+    /// The files at the address that are not those of this version.
+    Files(Vec<&'static str>),
+    /// The page is of this other version, so it cannot be compared.
+    Version(String),
+}
+
+/// Compare the page at `address` with this version's. `org`: the organization whose site it is, "" for none.
+pub fn changed(address: &str, org: &str) -> Result<Changed> {
+    let mark = served(address, MARK, MARK_BYTES)?.unwrap_or_default();
+    let version = serde_json::from_slice::<Value>(&mark).ok().and_then(|mark| mark["version"].as_str().map(str::to_string));
+    if let Some(version) = version.filter(|version| *version != Version::mine().to_string()) {
+        return Ok(Changed::Version(base::text::plain_line(&version).chars().take(20).collect()));
+    }
+    let mut files = files_of(if org.is_empty() { "x" } else { org });
+    if org.is_empty()
+        && let Some((name, content)) = WEB.iter().find(|(name, _)| *name == "index.html")
+    {
+        files.insert(name, content.to_vec());
+    }
+    let mut other = Vec::new();
+    for (name, content) in files.into_iter().filter(|(name, _)| !name.starts_with('.')) {
+        if served(address, name, content.len() as u64 + 1)?.as_deref() != Some(content.as_slice()) {
+            other.push(name);
+        }
+    }
+    Ok(Changed::Files(other))
 }
 
 /// Whether the address shows these files now.
