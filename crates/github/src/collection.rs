@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::data::{self, Pull};
 use crate::gh::quoted;
-use crate::reviews::{Checks, REVIEW, approval, checks_of, last_review};
+use crate::reviews::{Checks, REVIEW, checks_of, is_approved, last_review};
 use crate::trust::Whose;
 use crate::{Gh, Policy};
 
@@ -282,10 +282,7 @@ impl Collected<'_> {
         if pull.base.branch != target || self.policy.whose(pull) != Whose::Agent {
             return Ok(false);
         }
-        let last = last_review(&self.gh, &Commit::try_from(pull.head.sha.clone())?.0)?.unwrap_or_default();
-        Ok(last.state == "success"
-            && self.policy.standing(last.creator.as_ref()) == Some(Standing::Agents)
-            && last.description == Some(approval(pull.number, target)))
+        is_approved(&self.gh, &self.policy, &Commit::try_from(pull.head.sha.clone())?.0, pull.number, target)
     }
 
     /// Take out each commit that the owner pushed.

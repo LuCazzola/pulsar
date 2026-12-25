@@ -1,0 +1,305 @@
+//! `pulsar restless`: a constellation pass after pass, with no idle time, until a moment.
+//!
+//! A failed pass does not end it, such as one with a spent usage limit or a cut line: it waits, longer each time, and goes on.
+//! It ends at its deadline, by a person, by the budget, and after a pass that found nothing to do. The record says which.
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use base::computer::variable;
+use base::runs::{self, After, Outcome, Way};
+use base::text::slug;
+use base::{Computer, Fault, Result, Routine, fail, routines};
+use github::milestones::Preference;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Zoned};
+
+use crate::passes::{Pass, Passed, Running, fresh};
+use crate::{preflight, stop};
+
+/// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.
+const WAITS: [u64; 3] = [300, 600, 900];
+/// Between two looks for a person's stop.
+const LOOK: Duration = Duration::from_secs(5);
+
+/// What a person asks for.
+pub struct Asked {
+    pub repo: String,
+    pub constellation: String,
+    pub hours: Option<f64>,
+    pub goal: String,
+    /// Milestones for this run alone. Without them those of the constellation hold.
+    pub prefer: Vec<String>,
+    pub going_on: Option<GoingOn>,
+}
+
+/// Where the program before an update stopped in the same run.
+pub struct GoingOn {
+    /// The deadline, as [`runs::time`] writes it.
+    pub until: String,
+    /// How many passes there were.
+    pub passes: u32,
+}
+
+/// Returns whether it ran.
+pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
+    let given = Given::of(asked)?;
+    let routine = routines::load(computer, &format!("{}-{}", asked.repo, slug(&asked.constellation)))?;
+    if routine.constellation().is_none() {
+        return fail(format!("'{}' is not a constellation of '{}'", asked.constellation, asked.repo));
+    }
+    let id = routine.id().to_string();
+    if asked.going_on.is_none() {
+        let problems = preflight::problems(computer, &routine);
+        if !problems.is_empty() {
+            preflight::refuse(computer, &routine, &problems)?;
+            return Ok(false);
+        }
+    }
+    // It holds the constellation to its end, so the timer's own pass is skipped meanwhile.
+    let _running = match Running::begin(computer, &id, false)? {
+        Some(running) => running,
+        None => {
+            computer.tell("a pass of this constellation is running: the restless run starts when it ends");
+            Running::begin(computer, &id, true)?.ok_or_else(|| Fault::new(format!("the lock of {id} was not given")))?
+        }
+    };
+    if asked.going_on.is_none() {
+        stop::forget(computer, &id)?; // the updated program goes on with what the person wished for this run
+    }
+    let run = Run { computer, asked, deadline: given.deadline()?, waits: waits() };
+    match run.to_its_end(routine) {
+        Ok(end) => {
+            if !end.recorded {
+                runs::write_stop(computer, &id, &[format!("the restless run ended: {}", end.why)], Outcome::Success)?;
+            }
+            computer.tell(format!("restless stopped: {}", end.why));
+            Ok(true)
+        }
+        Err(fault) => {
+            runs::write_stop(computer, &id, &[fault.first_line().to_string()], Outcome::Error)?;
+            Err(fault)
+        }
+    }
+}
+
+/// The time that it was given: from the moment when it begins, or to a moment that was set before.
+enum Given {
+    Hours(SignedDuration),
+    Until(Zoned),
+}
+
+impl Given {
+    fn of(asked: &Asked) -> Result<Given> {
+        if let Some(going_on) = &asked.going_on {
+            let until = going_on.until.parse::<DateTime>().and_then(|until| until.to_zoned(TimeZone::system()));
+            return until.map(Given::Until).map_err(|error| Fault::new(format!("--until is no time: {error}")));
+        }
+        let Some(hours) = asked.hours else { return fail("restless needs --hours") };
+        let time = SignedDuration::try_from_secs_f64(hours * 3600.0).ok().filter(|time| time.is_positive());
+        time.map(Given::Hours).ok_or_else(|| Fault::new(format!("--hours is a number above 0, not {hours}")))
+    }
+
+    fn deadline(self) -> Result<Zoned> {
+        match self {
+            Given::Until(deadline) => Ok(deadline),
+            Given::Hours(time) => {
+                Zoned::now().checked_add(time).map_err(|error| Fault::new(format!("--hours is more than this computer can count: {error}")))
+            }
+        }
+    }
+}
+
+/// `PULSAR_BACKOFF` has other waits, for a test.
+fn waits() -> Vec<u64> {
+    let given =
+        variable("PULSAR_BACKOFF").and_then(|text| text.split(',').map(|one| one.trim().parse().ok()).collect::<Option<Vec<u64>>>());
+    given.unwrap_or_else(|| WAITS.to_vec())
+}
+
+/// Why it is over, and whether the record of its last pass says so.
+struct End {
+    why: String,
+    recorded: bool,
+}
+
+struct Run<'a> {
+    computer: &'a Computer,
+    asked: &'a Asked,
+    deadline: Zoned,
+    waits: Vec<u64>,
+}
+
+impl Run<'_> {
+    fn to_its_end(&self, mut routine: Routine) -> Result<End> {
+        let end = |why: &str| Ok(End { why: why.into(), recorded: false });
+        let mut passes = self.asked.going_on.as_ref().map_or(0, |before| before.passes);
+        // In a row. Only the first of them is recorded as a fault of its own: a night without a line is one, and not forty.
+        let mut failures = 0;
+        while Zoned::now() < self.deadline {
+            passes = passes.saturating_add(1);
+            let passed = match fresh(self.computer, &routine) {
+                Ok(None) => return end("the constellation is gone from the default branch"),
+                Ok(Some(now)) => {
+                    routine = now;
+                    self.pass(&routine, passes).or_else(|fault| self.failed(&routine, &fault, Outcome::Error, failures))?
+                }
+                Err(fault) => self.failed(&routine, &fault, Outcome::PreflightFailed, failures)?,
+            };
+            if let Some(over) = passed.over {
+                return Ok(End { why: over.to_string(), recorded: true });
+            }
+            if stop::ends(self.computer, routine.id(), After::Round)? {
+                return end("stopped by the person");
+            }
+            if passed.worked {
+                failures = 0;
+            } else if passed.failed {
+                let wait = Duration::from_secs(self.waits[failures.min(self.waits.len() - 1)]);
+                failures += 1;
+                if Duration::try_from(self.deadline.duration_since(&Zoned::now())).unwrap_or_default() <= wait {
+                    return end("its last pass failed, and its time is over before the next try");
+                }
+                self.computer.tell(format!("pass {passes} had only failures: waiting {} min before the next", wait.as_secs() / 60));
+                if self.stopped_during(wait, &routine)? {
+                    return end("stopped by the person");
+                }
+            } else if passed.blocked.is_empty() {
+                return Ok(End { why: "every agent reports nothing to do".into(), recorded: true });
+            } else {
+                return Ok(End { why: passed.blocked.join("; "), recorded: true });
+            }
+            self.go_on_as_the_new_program(&routine, passes);
+        }
+        end("its time is over")
+    }
+
+    fn pass(&self, routine: &Routine, number: u32) -> Result<Passed> {
+        let way = Way::Restless { run: number, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
+        let preference = self.preference(routine);
+        Pass {
+            computer: self.computer,
+            routine,
+            started: Zoned::now(),
+            way,
+            label: format!("pass {number} "),
+            preference,
+            deadline: Some(&self.deadline),
+        }
+        .run()
+    }
+
+    fn preference(&self, routine: &Routine) -> Preference {
+        let mut preference =
+            Preference::of(&if self.asked.prefer.is_empty() { routine.names("prefer") } else { self.asked.prefer.clone() });
+        if !self.asked.goal.is_empty() {
+            let goal = format!("Goal of this run: {}. Prefer tasks that serve it. {}", self.asked.goal, preference.words);
+            preference.words = goal.trim_end().into();
+        }
+        preference
+    }
+
+    /// A pass that a fault ended is told, and it is a failed one.
+    fn failed(&self, routine: &Routine, fault: &Fault, outcome: Outcome, before: usize) -> Result<Passed> {
+        self.computer.warn(fault.to_string());
+        if before == 0 {
+            runs::write_stop(self.computer, routine.id(), &[fault.first_line().to_string()], outcome)?;
+        }
+        Ok(Passed { failed: true, ..Passed::default() })
+    }
+
+    /// Wait. A stop ends the wait, and returns true.
+    fn stopped_during(&self, wait: Duration, routine: &Routine) -> Result<bool> {
+        let end = Instant::now() + wait;
+        loop {
+            if stop::ends(self.computer, routine.id(), After::Round)? {
+                return Ok(true);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(false);
+            }
+            std::thread::sleep(left.min(LOOK));
+        }
+    }
+
+    /// A run of many hours does not keep the program that it started with. When an install moved the link away from this one,
+    /// the program there takes the place of this process, with the same deadline. It does so after a pass, so also a link that
+    /// always leads elsewhere holds up no work.
+    ///
+    /// Until the new one has the lock, nobody holds it. The note of the run stays there: when the new one does not get so far,
+    /// the next look at the constellation records that its run died.
+    fn go_on_as_the_new_program(&self, routine: &Routine, passes: u32) {
+        let installed = self.computer.installed();
+        let is_installed = self.computer.program().is_ok_and(|program| program == installed);
+        let same = || Some(installed.canonicalize().ok()? == std::env::current_exe().ok()?);
+        if !is_installed || same() != Some(false) {
+            return;
+        }
+        self.computer.tell("the program was updated: the restless run goes on with the new one");
+        let mut new = Command::new(&installed);
+        new.args(["restless", routine.constellation().unwrap_or_default(), "--repo", routine.repo()]);
+        new.args(["--until", &runs::time(&self.deadline), "--cycle", &passes.to_string()]);
+        new.arg(format!("--goal={}", self.asked.goal)).args(self.asked.prefer.iter().map(|one| format!("--prefer={one}")));
+        let fault = new.exec(); // it returns only when the new one did not start
+        self.computer.warn(format!("{} does not start, so this program goes on: {fault}", installed.display()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base::files;
+    use base::systemd::Systemd;
+    use serde_json::json;
+
+    use super::*;
+
+    /// The ends that come between two passes, so no pass can record them. Going on after an update asks for no preflight.
+    #[test]
+    fn an_end_between_two_passes_leaves_a_record_with_its_reason() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| folder.path().join(name);
+        let computer = Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, vec![]);
+        let squad = json!({"id": "demo-squad", "repo": "demo", "url": at("no-repository"), "constellation": "squad", "agents": ["zoe"]});
+        files::write_whole(&routines::path_of(&computer, "demo-squad"), &squad.to_string()).expect("a routine");
+        let ends_with = |minutes: i64, records: &[(&str, &str)]| {
+            let until = runs::time(&(&Zoned::now() + SignedDuration::from_mins(minutes)));
+            let going_on = Some(GoingOn { until, passes: 4 });
+            let asked =
+                Asked { repo: "demo".into(), constellation: "squad".into(), hours: None, goal: String::new(), prefer: vec![], going_on };
+            let before = runs::of(&computer, "demo-squad").len();
+            assert_eq!(restless(&computer, &asked), Ok(true));
+            let all: Vec<_> = runs::of(&computer, "demo-squad").iter().skip(before).map(|run| runs::record(run)).collect();
+            assert_eq!(all.len(), records.len());
+            for (record, (outcome, why)) in all.into_iter().zip(records) {
+                let record = record.expect("whole").expect("a record");
+                assert!(
+                    record.text("outcome") == *outcome && record.text("summary").contains(why),
+                    "{outcome}: {}",
+                    record.text("summary")
+                );
+            }
+        };
+        ends_with(-1, &[("success", "the restless run ended: its time is over")]);
+        ends_with(1, &[("preflight-failed", "sync failed"), ("success", "its last pass failed, and its time is over before the next try")]);
+    }
+
+    #[test]
+    fn a_time_that_is_none_starts_nothing() {
+        let given = |hours: Option<f64>, until: Option<&str>| {
+            let going_on = until.map(|until| GoingOn { until: until.into(), passes: 1 });
+            let asked = Asked { repo: "demo".into(), constellation: "squad".into(), hours, goal: String::new(), prefer: vec![], going_on };
+            Given::of(&asked).and_then(Given::deadline)
+        };
+        for hours in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY), Some(1e15)] {
+            assert!(given(hours, None).is_err_and(|fault| fault.to_string().contains("--hours")), "{hours:?}");
+        }
+        assert!(given(Some(0.5), None).is_ok_and(|deadline| deadline > Zoned::now()));
+        assert!(given(None, Some("tomorrow")).is_err());
+        // The second form is that of the program in Python.
+        for until in ["2026-12-25T07:30:00", "2026-12-25T07:30:00.524142"] {
+            assert_eq!(given(None, Some(until)).map(|deadline| runs::time(&deadline)), Ok("2026-12-25T07:30:00".into()));
+        }
+    }
+}

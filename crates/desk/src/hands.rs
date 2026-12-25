@@ -3,17 +3,19 @@
 //! Other programs of this user can read the arguments and the environment of each program. So the token goes to git by a file
 //! that only this user reads, and that is gone after the call.
 use std::ffi::OsString;
-use std::fs::DirBuilder;
+use std::fs::{self, DirBuilder, File};
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use base::programs::{ASK, Said, end_of};
+use base::programs::{ASK, Said, answer_to_file, end_of};
+use base::repository::Clone;
 use base::text::{cut, last_line, plain_line};
-use base::{Computer, Fault, Result, fail, routines};
+use base::{Computer, Fault, Result, fail};
+use github::Runner;
 use github::api::Api;
-use github::app::{App, RunnerToken};
+use github::app::App;
 use tempfile::{NamedTempFile, TempDir};
 
 const GITHUB: &str = "https://github.com/";
@@ -56,7 +58,7 @@ pub enum NotPushed {
 
 /// What the runner acts with on GitHub for one request.
 pub struct Hands {
-    token: RunnerToken,
+    github: Runner,
     address: String,
     env: Environment,
     /// In the runner's state, which no session reads.
@@ -70,13 +72,15 @@ impl Hands {
 
     /// The same with another GitHub and another environment.
     pub fn with(computer: &Computer, repo: &str, url: &str, api: Api, env: Environment) -> Result<Hands> {
-        let Some((owner, name)) = routines::github_name(url) else {
-            return fail(format!("the runner works on GitHub only, and this repository is at {url}"));
-        };
         let private = computer.state.join("desk");
         DirBuilder::new().recursive(true).mode(0o700).create(&private).map_err(|error| Fault::at(&private, error))?;
-        let token = App::of(computer, repo)?.runner_token(api, url)?;
-        Ok(Hands { token, address: format!("{GITHUB}{owner}/{name}.git"), env, private })
+        let github = Runner::new(&App::of(computer, repo)?, api, url)?;
+        Ok(Hands { address: format!("{GITHUB}{}.git", github.repository()), github, env, private })
+    }
+
+    /// The repository on GitHub, besides its commits.
+    pub fn github(&self) -> &Runner {
+        &self.github
     }
 
     /// An empty repository of the runner's own, which goes away with its value.
@@ -117,17 +121,50 @@ impl Tray<'_> {
         git
     }
 
-    /// What git answers in this folder. It reaches nobody.
-    pub fn git(&self, args: &[&str]) -> Result<String> {
+    pub fn folder(&self) -> &Path {
+        self.folder.path()
+    }
+
+    /// Give this folder the commits of the clone, and its branches of GitHub. What comes in here stays out of the clone.
+    pub fn borrow(&self, clone: &Clone) -> Result<()> {
+        let at = clone.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        let refs = clone.git(&["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin"]);
+        if !at.ok || !refs.ok {
+            return fail(format!("the clone {} cannot be read: {}{}", clone.folder.display(), at.err, refs.err));
+        }
+        let refs: String =
+            refs.text().lines().filter(|line| !line.ends_with(" refs/remotes/origin/HEAD")).map(|line| format!("{line}\n")).collect();
+        let info = self.folder().join("objects/info");
+        fs::create_dir_all(&info).map_err(|error| Fault::at(&info, error))?;
+        for (file, text) in [(info.join("alternates"), format!("{}/objects\n", at.text())), (self.folder().join("packed-refs"), refs)] {
+            fs::write(&file, text).map_err(|error| Fault::at(&file, error))?;
+        }
+        Ok(())
+    }
+
+    /// The same as [`Tray::git`], with what git printed as it is, also when it fails.
+    pub fn said(&self, args: &[&str]) -> Said {
         let mut git = self.command();
         git.args(args);
-        let said = end_of(git, Some(ASK));
+        end_of(git, Some(ASK))
+    }
+
+    /// The same with what is left of an open file as its input.
+    pub fn said_to(&self, args: &[&str], input: File) -> Said {
+        let mut git = self.command();
+        git.args(args);
+        answer_to_file(git, input, Some(ASK))
+    }
+
+    /// What git answers in this folder. It reaches nobody.
+    pub fn git(&self, args: &[&str]) -> Result<String> {
+        let said = self.said(args);
         if said.ok { Ok(said.text()) } else { fail(format!("git failed ({}): {}", args.join(" "), last_line(&said.err))) }
     }
 
     /// A call of git to GitHub.
     fn far(&self, args: &[&str], spec: &str) -> Result<Said> {
-        let (private, secret) = (&self.hands.private, self.hands.token.secret());
+        let (private, secret) = (&self.hands.private, self.hands.github.secret());
         let lost = |error: std::io::Error| Fault::at(private, error);
         let mut login = tempfile::Builder::new().prefix("login-").tempfile_in(private).map_err(lost)?;
         login.write_all(format!("username=x-access-token\npassword={secret}\n").as_bytes()).map_err(lost)?;
@@ -148,7 +185,17 @@ impl Tray<'_> {
 
     /// Put `commit` at the reference `to` on GitHub, only if it is still at `lease` there. "" is no commit, for both.
     pub fn push(&self, commit: &str, to: &str, lease: &str) -> Result<(), NotPushed> {
-        let said = self.far(&["push", "-q", &format!("--force-with-lease={to}:{lease}")], &format!("{commit}:{to}"));
+        self.pushed(commit, to, lease, &[])
+    }
+
+    /// Whether GitHub would take that push. It changes nothing there.
+    pub fn try_push(&self, commit: &str, to: &str, lease: &str) -> Result<(), NotPushed> {
+        self.pushed(commit, to, lease, &["--dry-run"])
+    }
+
+    fn pushed(&self, commit: &str, to: &str, lease: &str, more: &[&str]) -> Result<(), NotPushed> {
+        let lease = format!("--force-with-lease={to}:{lease}");
+        let said = self.far(&[&["push", "-q", &lease], more].concat(), &format!("{commit}:{to}"));
         let said = said.map_err(NotPushed::Failed)?;
         if said.ok { Ok(()) } else { Err(refusal(&said.err)) }
     }

@@ -108,6 +108,13 @@ pub struct Pull {
     pub draft: bool,
     #[serde(default)]
     pub html_url: String,
+    /// `open` or `closed`. "" is neither: nothing is done with such a one, and nothing is lost for it.
+    #[serde(default)]
+    pub state: String,
+    /// These three only for one that was asked for by its number.
+    pub merged: Option<bool>,
+    pub mergeable: Option<bool>,
+    pub changed_files: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
