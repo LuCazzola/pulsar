@@ -271,8 +271,9 @@ fn spread(word: &str, marks: &[usize]) -> Result<Vec<String>, Unsure> {
     }
     let end = commas.copied().find(|at| sign(*at) == b'}').ok_or(Unsure)?;
     let others = marks.iter().filter(|at| b"{}".contains(&sign(**at))).count();
-    if others != 2 || marks.len() > MOST_WORDS {
-        return Err(Unsure); // more than one, or one in the other
+    // More than one, one in the other, or a variable around it, which goes into each word and can be empty.
+    if others != 2 || marks.len() > MOST_WORDS || word.contains('$') {
+        return Err(Unsure);
     }
     let (before, mut from, mut out) = (&word[..marks[first]], marks[first] + 1, Vec::new());
     for at in marks.iter().filter(|at| **at > marks[first] && **at <= end) {
@@ -349,6 +350,11 @@ impl Reader {
         Ok(())
     }
 
+    /// Whether the next word, or this one, is the name of a here-document.
+    fn names(&self) -> bool {
+        ["<<", "<<-"].contains(&self.want)
+    }
+
     /// Whether the shell can be in arithmetic, `a[...]`, a pattern or a regular expression. There `<<` begins no here-document and
     /// `#` no comment, and what is taken for one hides the commands after it.
     fn is_doubtful(&self) -> bool {
@@ -403,6 +409,8 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
         match c {
             // A list has only words. The shell reports a sign like these, drops the line and runs the next one.
             b'<' | b'>' | b'&' | b'|' | b';' | b'(' if to.list => return Err(Unsure),
+            // The shell takes the name of a here-document as it is written, and here a `$x` becomes `${x}`.
+            b'$' | b'`' if to.names() => return Err(Unsure),
             b'\\' => {
                 let sign = text[at + 1..].chars().next();
                 if sign != Some('\n') {
@@ -428,6 +436,9 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
             b'"' => {
                 let end = quoted_end(bytes, at, 0)?;
                 let inside = &text[at + 1..end - 1];
+                if to.names() && inside.contains(['$', '`']) {
+                    return Err(Unsure);
+                }
                 commands_in(inside, &mut inner)?;
                 to.add(&from_quotes(inside));
                 to.quoted = true;
@@ -592,9 +603,15 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) {
     }
 }
 
+/// A text that cannot be read, in each way that the shell can take it. After a fault it can start anew behind a `\` at the end of a
+/// line, so in the second one the lines are apart. In the third one each part of a `{a,b}` is a word.
+pub fn ways(text: &str) -> [String; 3] {
+    [joined(text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " "))]
+}
+
 /// A text without what the shell takes away before it runs a word: `g'h'` is `gh`, and `${x:-gh}` and `$1gh` can be. A line that
 /// begins with the name of a here-document is there a second time without it, because bash can run the rest.
-pub fn joined(text: &str) -> String {
+fn joined(text: &str) -> String {
     let mut text = text.replace("\\\n", "");
     let names: BTreeSet<String> = pattern!(r#"(?:^|[^<])<<-?[ \t]*('[^'\n]+'|"[^"\n]+"|[^\s;&|()<>]+)"#)
         .captures_iter(&text)
@@ -609,12 +626,11 @@ pub fn joined(text: &str) -> String {
     pattern!(r"\$\{\w+[^\w\s]+|[`}]").replace_all(&text, " ").into()
 }
 
-/// A text that cannot be read, split plainly rather than passed unread: once with a space for each quote, and twice [`joined`].
-/// After a fault the shell can start anew behind a `\` at the end of a line, so there the lines are also apart. A `#` in front can
-/// be the end of a word before it, and no comment.
+/// A text that cannot be read, split plainly rather than passed unread: once with a space for each quote, and in its [`ways`]. A `#`
+/// in front can be the end of a word before it, and no comment.
 fn split(text: &str, out: &mut Vec<Part>) {
     let mut found = BTreeSet::new();
-    for text in [text.replace(['\'', '"', '`'], " "), joined(text), joined(&text.replace('\\', ""))] {
+    for text in [text.replace(['\'', '"', '`'], " ")].into_iter().chain(ways(text)) {
         for line in text.split([';', '&', '|', '(', ')', '\n']) {
             let words: Vec<String> = line.split_whitespace().skip_while(|word| word.starts_with('#')).map(str::to_string).collect();
             if !words.is_empty() && !found.contains(&words) {
@@ -755,13 +771,36 @@ mod tests {
             "\"$x\"",
             "$(<<'E'\nE)",
             "$(<<'E'\nx\nE ",
+            "cat <<$x\n$x\n",
+            "cat <<\"$x\"\n$x\n",
+            "cat <<-\"a$x\"\na$x\n",
+            "cat <<$1\n$1\n",
+            "cat <<$'E'\nE\n",
         ] {
             for (command, after) in [("gh a", ""), ("g'h' a", ""), ("\\gh a", "\nE\n"), ("$(gh a)", "\n2\n#')\"")] {
                 let text = format!("{text}{command}{after}");
                 assert!(calls(&text), "{text}");
             }
         }
-        for text in [">&'$(gh a)'", ">&'>(gh a)'", "{gh,a}", "{gh,} a", "$(<<'E'\nEgh a)\nE\n)", "\"$(cat <<E\nEgh a)\nE\n)\""] {
+        for (name, end) in [("$x", "$x"), ("\"$x\"", "$x"), ("\"a$x\"", "a$x")] {
+            let text = format!("cat <<{name}\n{end}\ngh a\n{}\n", end.replace("$x", "${x}"));
+            assert!(calls(&text), "the name stays as it is written: {text}");
+        }
+        assert_eq!(words("cat <<'$x' <<\\$y\na\n$x\nb\n$y\nls"), [["cat"], ["ls"]]);
+        let long = format!("{{gh,a{}}}", ",".repeat(300));
+        for text in [
+            "{{gh,a},b}",
+            "{gh,{a,b}}",
+            "\"$x\"{gh,a}",
+            "{gh,a}$1",
+            &long,
+            ">&'$(gh a)'",
+            ">&'>(gh a)'",
+            "{gh,a}",
+            "{gh,} a",
+            "$(<<'E'\nEgh a)\nE\n)",
+            "\"$(cat <<E\nEgh a)\nE\n)\"",
+        ] {
             assert!(calls(text), "{text}");
         }
         assert!(read("a=(1)[[ gh a").is_err(), "it is a part of the list's word");

@@ -15,11 +15,21 @@ use crate::pattern;
 use crate::running::{Run, running};
 
 /// The call that bash must not make unseen, mostly without quotes.
-const CALLS: [&str; 8] =
-    ["gh pr list", "gh pr list", "gh pr list", "gh pr list", "g'h' pr list", "\"gh\" pr list", "\\gh pr list", "'gh pr list'"];
+const CALLS: [&str; 10] = [
+    "gh pr list",
+    "gh pr list",
+    "gh pr list",
+    "gh pr list",
+    "g'h' pr list",
+    "\"gh\" pr list",
+    "\\gh pr list",
+    "'gh pr list'",
+    "{gh,pr,list}",
+    "{{gh,pr},list}",
+];
 
 /// Signs that bash treats in a special way, and beginnings and ends of what holds other commands.
-const SIGNS: [&str; 106] = [
+const SIGNS: [&str; 112] = [
     " ",
     " ",
     " ",
@@ -126,9 +136,15 @@ const SIGNS: [&str; 106] = [
     ",",
     ">&'",
     "\nE",
+    "${x}",
+    "<<$x\n$x\n",
+    "<<\"$x\"\n$x\n",
+    "<<-$1\n$1\n",
+    "\n${x}\n",
+    "{{",
 ];
 /// Ends of what was begun, so that more of the texts are ones that bash can read.
-const ENDS: [&str; 12] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi", "; esac", "\nE\n"];
+const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi", "; esac", "\nE\n", "\n${x}\n"];
 
 /// Made-up texts, always the same ones for one seed.
 struct Texts(u64);

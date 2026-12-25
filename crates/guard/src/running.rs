@@ -32,7 +32,7 @@ const LEADS: [&str; 15] =
 
 /// What of a command runs. One that cannot be read counts as a whole, with its texts, and in each way to write a word.
 pub fn running(text: &str) -> Vec<Run> {
-    let whole = || [text.into(), shell::joined(text), shell::joined(&text.replace('\\', ""))].map(Run::Text).into();
+    let whole = || std::iter::once(text.into()).chain(shell::ways(text)).map(Run::Text).collect();
     walk(text, 0).unwrap_or_else(|Unsure| whole())
 }
 
@@ -314,6 +314,15 @@ mod tests {
             assert_eq!(name(text), "git", "{text}");
         }
         assert_eq!([name("$X git"), name("-x git"), name("env git"), name("timeout -k git x")], ["", "", "env", "timeout"]);
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_read_still_shows_its_call() {
+        let long = format!("{{gh,pr,merge,5{}}}", ",".repeat(300));
+        for text in ["{{gh,pr},merge,5}", "{gh,{pr,merge,5}}", &long, "cat <<$x\n$x\ngh pr merge 5\n${x}\n"] {
+            let shown = |run: &Run| matches!(run, Run::Text(text) if pattern!(r"\bgh\s+pr\s+merge\s+5").is_match(text));
+            assert!(running(text).iter().any(shown), "{text}");
+        }
     }
 
     #[test]
