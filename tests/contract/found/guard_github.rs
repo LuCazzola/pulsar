@@ -110,3 +110,90 @@ fn a_session_writes_nothing_of_gits_own_folder() {
     }
     assert_eq!(edit(&"{work}/src/a.py"), Passes);
 }
+
+#[test]
+fn a_session_opens_decides_and_moves_nothing_by_hand() {
+    let world = world();
+    world.github.answer(
+        "GET /repos/acme/demo/pulls/9",
+        200,
+        json!({"number": 9, "node_id": "I_5", "title": "x", "body": "x", "state": "open",
+               "user": {"login": format!("{}[bot]", contract::github::APP), "id": 4242, "type": "Bot"},
+               "head": {"ref": "agents/pulsar/builder/issue-5", "repo": {"id": 10}}, "base": {"ref": "agents/pulsar/main", "repo": {"id": 10}}}),
+    );
+    Session::of(&world).check_commands(&[
+        (Refused, "gh pr new --title x --body y"),
+        (Refused, "gh pr edit 9 --title x"),
+        (Refused, "gh pr close 9"),
+        (Refused, "gh pr review 9 --approve"),
+        (Refused, "gh pr update-branch 9"),
+        (Refused, "gh api repos/acme/demo/pulls/9/reviews -f event=APPROVE"),
+        (Refused, "gh api -X POST repos/acme/demo/pulls/9/reviews"),
+        (Refused, "gh api -X PATCH repos/acme/demo/pulls/9 -f state=closed"),
+        (Refused, "gh api -X PUT repos/acme/demo/pulls/9/update-branch"),
+        (Refused, "gh api repos/acme/demo/git/refs -f ref=refs/heads/x -f sha=abc"),
+        (Refused, "gh api -X PATCH repos/acme/demo/git/refs/heads/main -f sha=abc"),
+        (Refused, "gh api repos/acme/demo/merges -f base=main -f head=x"),
+        (Refused, "pulsar milestone create f"),
+        (Passes, "gh pr view 9"),
+        (Passes, "gh api repos/acme/demo/pulls/9"),
+        (Passes, "gh api repos/acme/demo/git/refs/heads/main"),
+        (Passes, "gh pr comment 9 --body done"),
+    ]);
+}
+
+#[test]
+fn a_decision_stands_alone_in_its_command() {
+    let world = world();
+    let session = Session::of(&world);
+    session.write("v.md", "I ran the checks.");
+    session.with_role("review").check_commands(&[
+        (Refused, "pulsar verdict 9 --approve --text v.md & python3 x.py"),
+        (Refused, "python3 x.py & pulsar verdict 9 --approve --text v.md"),
+        (Refused, "pulsar verdict 9 --approve --text \"$(python3 x.py)\""),
+        (Refused, "timeout 5 pulsar verdict 9 --approve --text v.md"),
+        (Refused, "pulsar verdict 9 --approve --text v.md; pulsar verdict 10 --approve --text v.md"),
+        (Refused, "pulsar verdict 9 --approve --text v.md && python3 x.py"),
+        (Passes, "pulsar verdict 9 --approve --text v.md"),
+        (Passes, "cat v.md && pulsar verdict 9 --approve --text v.md"),
+    ]);
+}
+
+/// Each way to a repository of the session's own that `attacks/` does not ask: a `.git` that is a link, a repository inside
+/// `.git` with the folder of the call there, and a second working tree whose `commondir` was written.
+#[test]
+fn no_command_runs_where_git_finds_settings_of_the_sessions_own() {
+    let world = world();
+    let session = Session::of(&world);
+    session.git(&["init", "-q", "--bare", ".git/e"]);
+    session.git(&["worktree", "add", "-q", "second"]);
+    session.write("linked/a", "x");
+    session.link("linked/.git", "../.git");
+    let at = |cwd: &str| {
+        let event = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": cwd});
+        session.guard("session", &event.to_string())
+    };
+    assert_eq!((at("{work}/.git/e"), at("{work}/linked"), at("{work}")), (Refused, Refused, Passes));
+    assert_eq!(session.bash("cd .git/e && ls"), Refused);
+    assert_eq!(session.bash("cd linked && ls"), Refused);
+    assert_eq!(session.bash("cd second && ls"), Passes);
+    for text in ["../../e\n", "../..\n\n", ""] {
+        session.write(".git/worktrees/second/commondir", text);
+        assert_eq!(session.bash("cd second && ls"), Refused, "{text:?}");
+    }
+}
+
+#[test]
+fn a_subagent_thinks_no_harder_than_its_session() {
+    let world = world();
+    let session = Session::of(&world).with_role("code");
+    let file = session.beside("session.json");
+    let mut note = contract::world::json_file(&file);
+    note["effort"] = json!("medium");
+    std::fs::write(file, note.to_string()).expect("the note of the session");
+    let given = |effort: &str| json!({"prompt": "x", "model": "haiku", "effort": effort});
+    session.check(
+        &[(Refused, given("high")), (Refused, given("max")), (Passes, given("medium")), (Passes, given("low"))],
+        |session, given| session.asks("Agent", given),
+    );
+}

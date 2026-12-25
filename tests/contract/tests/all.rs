@@ -40,6 +40,8 @@ mod jobs;
 mod locks;
 #[path = "../found/merge_rules.rs"]
 mod merge_rules;
+#[path = "../found/reading.rs"]
+mod reading;
 #[path = "../found/record.rs"]
 mod record;
 #[path = "../attacks/requests.rs"]

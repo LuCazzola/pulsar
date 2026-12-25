@@ -530,3 +530,25 @@ fn each_program_reads_the_resume_file_of_the_other() {
         }
     }
 }
+
+/// Git's settings are written back after the session. A link in their place must not take that write elsewhere.
+#[test]
+fn a_link_in_place_of_git_s_settings_is_not_written_through() {
+    let started = started();
+    let settings = fs::read(started.work().join(".git/config")).expect("git's settings");
+    started.sh("echo mine > ../../../out/theirs && rm .git/config && ln -s ../../../../out/theirs .git/config");
+    started.take_up().expect("it goes on");
+    assert_eq!(fs::read_to_string(started.place.path("out/theirs")).expect("the target"), "mine\n");
+    let now = started.work().join(".git/config");
+    assert!(fs::symlink_metadata(&now).expect("it is there").is_file(), "the link stays");
+    assert_eq!(fs::read(now).expect("git's settings"), settings);
+}
+
+#[test]
+fn a_copy_without_its_folder_of_hooks_ends_the_session() {
+    let started = started();
+    started.take_up().expect("with the folder it goes on");
+    started.sh("rm -r .git/hooks");
+    let why = started.refusal("the hooks are gone");
+    assert!(why.contains("hooks"), "{why}");
+}
