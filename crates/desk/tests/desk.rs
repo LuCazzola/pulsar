@@ -956,8 +956,6 @@ fn a_request_that_pulsar_does_not_know_does_nothing() {
     for request in ["", "{", "[]", r#"{"do": "delete"}"#, r#"{"do": "drop", "branch": "a", "branch": "b"}"#, r#"{"do": "held", "x": 1}"#] {
         assert!(session.asks(request).is_err(), "{request}");
     }
-    let job = json!({"do": "job", "sha": "x", "wanted": "", "run": ["true"], "short": 0});
-    assert!(session.asks(&job.to_string()).is_err_and(|why| why.contains("no jobs")));
     assert_eq!(stage.github.requests().len(), before, "GitHub was asked");
 }
 
@@ -1045,7 +1043,13 @@ fn a_fault_in_one_request_stops_neither_the_next_nor_the_locks() {
     let work = stage.work();
     let start = desk::Moment::now().expect("a time");
     let passed = Mutex::new(0.0);
-    let clock = || desk::Moment::now().map(|now| desk::Moment { running: now.running + *passed.lock().expect("a time"), start: start.start.clone(), ..now });
+    let clock = || {
+        desk::Moment::now().map(|now| desk::Moment {
+            running: now.running + *passed.lock().expect("a time"),
+            start: start.start.clone(),
+            ..now
+        })
+    };
     let mut locks = Locks::with_clock(&session.computer, "demo", "demo-builder", clock).expect("the locks");
     locks.take(Name::Issue(5), &session.hands().expect("a token")).expect("a lock");
     let sign = locks.mine()[&Name::Issue(5)].clone();
@@ -1178,6 +1182,72 @@ fn the_desk_serves_until_the_session_ends() {
     });
     assert_eq!(session.answer("00000000-0000-4000-a000-000000000001"), Some(Ok("{}".into())));
     assert_eq!(session.answer(&left), None, "what a cut session left is not done now");
+}
+
+/// The end of a session comes in the middle of its push: the push is whole, and then its lock goes. One that was cut keeps it.
+#[test]
+fn a_push_that_runs_when_the_session_ends_is_done_whole() {
+    let stage = Stage::new();
+    for (number, was_cut) in [(5, false), (6, true)] {
+        stage.issue(number, bot(), &["ready-for-agent"]);
+        let session = stage.session("builder", "code");
+        let branch = format!("{MINE}/issue-{number}");
+        let sha = stage.commits(&branch, "src/a.py");
+        let results = stage.path("run/answers/job-1");
+        fs::create_dir_all(&results).expect("the results of a job");
+        let over = AtomicBool::new(false);
+        let mut project = session.project();
+        project.hands = Box::new(|| {
+            over.store(true, Ordering::Relaxed); // the desk began with the request
+            session.hands()
+        });
+        let work = stage.work();
+        let locks = Locks::of(&session.computer, "demo", "demo-builder").expect("the locks");
+        let mut desk = Desk::open(&project, &work, locks).expect("a desk");
+        let name = stage.new_name();
+        fs::create_dir_all(work.join(".pulsar-run/asks")).expect("a folder");
+        stage.git("run/work", &["update-ref", "refs/pulsar/push", &sha]);
+        let bundle = format!(".pulsar-run/asks/{name}.bundle");
+        stage.git("run/work", &["bundle", "create", "-q", &bundle, "refs/pulsar/push", "--not", "--remotes=origin"]);
+        stage.write(&format!(".pulsar-run/asks/{name}.json"), &push(&branch, &sha, "", true, false).to_string());
+        desk.serve(&over);
+        assert_eq!((stage.tip(&branch), session.answer(&name).map(|said| said.is_ok())), (sha, Some(true)));
+        desk.end(was_cut).expect("an end");
+        let held = stage.git("github.git", &["for-each-ref", "--format=%(refname:lstrip=3)", "refs/pulsar/locks"]);
+        assert_eq!(held, if was_cut { format!("issue-{number}") } else { String::new() });
+        assert!(!results.exists(), "the results of a job stay on the disk");
+    }
+}
+
+#[test]
+fn a_session_looks_at_its_jobs_also_in_a_pause_and_only_a_writer_starts_one() {
+    let stage = Stage::new();
+    let list = json!({"do": "jobs", "act": "list"});
+    let sha = stage.on_github(&format!("{MINE}/issue-5"), "src/a.py");
+    stage.issue(5, bot(), &["in-progress"]);
+    let job = json!({"do": "job", "sha": sha, "name": "train", "run": ["true"], "hours": 1, "issue": 5});
+    for (agent, can) in [("reviewer", "review"), ("planner", "plan"), ("critic", "challenge")] {
+        let session = stage.session(agent, can);
+        assert_eq!(session.does(&list), "no job yet");
+        session.refused(&job, if can == "challenge" { "writes one thing" } else { "does not do this" });
+    }
+    let builder = stage.session("builder", "code");
+    builder.refused(&job, "no place takes this job");
+    builder.refused(
+        &json!({"do": "job", "sha": sha, "name": "train", "run": ["true"], "hours": 1, "issue": 5, "ssh": "x"}),
+        "nothing that a job",
+    );
+    pause::put(&builder.computer, "demo").expect("a pause");
+    let before = stage.github.requests().len();
+    assert_eq!(builder.does(&list), "no job yet");
+    builder.refused(&job, "is paused");
+    assert_eq!(stage.github.requests().len(), before, "GitHub was asked");
+    // The login test of `pulsar verify` stops no job of the person.
+    let (project, work) = (builder.project(), stage.work());
+    let mut desk = Desk::open(&project, &work, Locks::of(&builder.computer, "demo", "verify").expect("the locks")).expect("a desk").trial();
+    let name = builder.leaves(&list.to_string());
+    desk.look();
+    assert!(builder.answer(&name).expect("an answer").is_err_and(|why| why.contains("changes nothing")));
 }
 
 #[test]

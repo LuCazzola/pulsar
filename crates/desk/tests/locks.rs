@@ -126,7 +126,14 @@ impl World {
         }
         let timer = Systemd { units: at.join("units"), live: false };
         let computer = Computer::at(&at, at.join("state"), at.join("config"), timer, vec![]);
-        Here { world: self, name: name.into(), computer, wall: Shared::new(0.0), passed: Shared::new(0.0), start: Shared::new("first".into()) }
+        Here {
+            world: self,
+            name: name.into(),
+            computer,
+            wall: Shared::new(0.0),
+            passed: Shared::new(0.0),
+            start: Shared::new("first".into()),
+        }
     }
 }
 

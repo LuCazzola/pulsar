@@ -139,7 +139,12 @@ impl<'a> Locks<'a> {
     }
 
     /// The same with another clock, for a test.
-    pub fn with_clock(computer: &'a Computer, repo: &str, agent: &str, clock: impl Fn() -> Result<Moment> + Send + 'a) -> Result<Locks<'a>> {
+    pub fn with_clock(
+        computer: &'a Computer,
+        repo: &str,
+        agent: &str,
+        clock: impl Fn() -> Result<Moment> + Send + 'a,
+    ) -> Result<Locks<'a>> {
         let here = Identity::here(computer)?;
         Ok(Locks {
             computer,

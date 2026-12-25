@@ -6,9 +6,9 @@ use base::text::cut;
 use github::Asks;
 use github::data::Pull;
 
-use crate::{Locks, Project};
 use crate::project::PREFIX;
 use crate::review::{Merging, merge_one};
+use crate::{Locks, Project};
 
 /// Merge what the reviewer approved and GitHub did not merge then: no reviewer looks at an approved commit again. One line for
 /// each pull request that it touched.

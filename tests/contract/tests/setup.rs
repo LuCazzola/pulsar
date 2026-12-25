@@ -433,6 +433,17 @@ fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_acc
     };
     assert_eq!((sandbox(checks), sandbox(login)), (sandbox(run), sandbox(run)), "a check has another sandbox than a run");
 
+    // The runner itself tries the push, and changes nothing.
+    let pushes = |ran: &contract::Ran, how: &str| ran.lines_with(&[how, "in a session, the runner pushes a work branch"]).len();
+    let hub = world.path("demo.git").display().to_string();
+    assert_eq!((pushes(&good, "pass"), world.git(&["-C", &hub, "for-each-ref", "refs/heads/agents/pulsar/verify"], "").as_str()), (1, ""));
+    let real = std::fs::read_to_string(world.path("bin/git")).expect("the git of the case");
+    let refuses = "case \" $* \" in *' push '*) echo '! [remote rejected] x -> x (declined)' >&2; exit 1;; esac\n";
+    world.program("git", &format!("{refuses}{}", real.split_once('\n').expect("a script").1));
+    let bad = world.pulsar(&["verify", "."]);
+    assert_eq!((bad.code, pushes(&bad, "FAIL")), (Some(1), 1), "a push that GitHub refuses: {bad:?}");
+    world.program("git", real.split_once('\n').expect("a script").1);
+
     world.write("demo/Makefile", "test:\n\tfalse\n");
     assert_eq!(world.pulsar(&["verify", "."]).code, Some(1), "a check that fails");
 
