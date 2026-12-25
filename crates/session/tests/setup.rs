@@ -4,8 +4,8 @@ mod helpers;
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base::Result;
@@ -136,6 +136,130 @@ fn a_setup_with_wrong_settings_does_not_run() {
     assert!(place.work.folder().join("boxed").exists() && !place.work.folder().join("ran").exists());
 }
 
+/// The mounts of a box, from the options that `bwrap` got: where each one lies, and whether nothing of the computer is in it.
+fn mounts(options: &str) -> Vec<(PathBuf, bool)> {
+    let (mut out, mut words) = (Vec::new(), options.lines());
+    while let Some(word) = words.next() {
+        match word {
+            "--tmpfs" => out.push((words.next().expect("a place").into(), true)),
+            "--ro-bind" | "--ro-bind-try" | "--bind" => {
+                let from = words.next().expect("a source");
+                out.push((words.next().expect("a place").into(), from == "/dev/null"));
+            }
+            "--chdir" => break, // the command comes next
+            _ => {}
+        }
+    }
+    out
+}
+
+struct Linked {
+    what: &'static str,
+    /// Each link, and where it leads.
+    links: &'static [(&'static str, &'static str)],
+    reads: &'static [&'static str],
+    hidden: &'static str,
+    /// Where the box would show it.
+    names: &'static [&'static str],
+}
+
+/// A box shows one folder at more than one name when a link leads to it. What is hidden is hidden at all of them.
+#[test]
+fn a_hidden_folder_is_hidden_at_each_name_that_the_box_gives_it() {
+    for Linked { what, links, reads, hidden, names } in [
+        Linked {
+            what: "a link",
+            links: &[("home/data", "disk/data")],
+            reads: &["~/data"],
+            hidden: "~/data/private",
+            names: &["home/data/private", "disk/data/private"],
+        },
+        Linked {
+            what: "a file",
+            links: &[("home/data", "disk/data")],
+            reads: &["~/data"],
+            hidden: "~/data/key",
+            names: &["home/data/key", "disk/data/key"],
+        },
+        Linked {
+            what: "the open folder itself",
+            links: &[("home/data", "disk/data")],
+            reads: &["~/data"],
+            hidden: "~/data",
+            names: &["home/data", "disk/data"],
+        },
+        Linked {
+            what: "a link in the middle of a path",
+            links: &[("home/far", "disk")],
+            reads: &["~/far/data"],
+            hidden: "~/far/data/private",
+            names: &["home/far/data/private", "disk/data/private"],
+        },
+        Linked {
+            what: "a link in an open folder",
+            links: &[("home/data", "disk/data"), ("disk/data/short", "disk/data/deep")],
+            reads: &["~/data"],
+            hidden: "~/data/short/private",
+            names: &["home/data/deep/private", "disk/data/deep/private"],
+        },
+        Linked {
+            what: "a link in an open folder that leads out of it",
+            links: &[("home/own/out", "disk/data")],
+            reads: &["~/own"],
+            hidden: "~/own/out/private",
+            names: &["disk/data/private"],
+        },
+        Linked {
+            what: "two links to one folder",
+            links: &[("home/one", "disk/data"), ("home/two", "disk/data")],
+            reads: &["~/one", "~/two"],
+            hidden: "~/one/private",
+            names: &["home/one/private", "home/two/private", "disk/data/private"],
+        },
+    ] {
+        let place = Place::within(Path::new(env!("CARGO_TARGET_TMPDIR"))); // the box has a /tmp of its own
+        for folder in ["home/own", "disk/data/private", "disk/data/deep/private"] {
+            fs::create_dir_all(place.path(folder)).expect("a folder");
+        }
+        fs::write(place.path("disk/data/key"), "x").expect("a file");
+        links.iter().for_each(|(link, to)| symlink(place.path(to), place.path(link)).expect("a link"));
+        let said = place.path("options");
+        place.program("bwrap", &format!("printf '%s\\n' \"$@\" > '{}'", said.display()));
+        let settings = json!({"environment": {"setup": "true", "setup_reads": reads}, "sandbox": {"deny_read": [hidden]}});
+        setup(&place, &settings, &[]).expect(what);
+        let mounts = mounts(&fs::read_to_string(said).expect("the options"));
+        // The last mount over a path is the one that a program sees.
+        let empty = |path: &Path| mounts.iter().rev().find(|(at, _)| path.starts_with(at)).expect("the box has a root").1;
+        for name in names {
+            assert!(empty(&place.path(name)), "{what}: {name} is open: {mounts:?}");
+        }
+        if hidden != "~/data" {
+            let open = names[0].rsplit_once('/').expect("a folder").0;
+            assert!(!empty(&place.path(open).join("open")), "{what}: {open} is closed: {mounts:?}");
+        }
+    }
+}
+
+/// The box cannot hide what it does not find, so a doubt starts nothing. What is not there needs no hiding.
+#[test]
+fn a_hidden_path_that_cannot_be_looked_at_stops_the_setup() {
+    let place = Place::new();
+    place.program("bwrap", "echo x > boxed");
+    let closed = place.path("home/closed");
+    fs::create_dir_all(closed.join("private")).expect("a folder");
+    fs::write(place.path("home/file"), "x").expect("a file");
+    let settings = |hidden: &str| json!({"environment": {"setup": "true"}, "sandbox": {"deny_read": [hidden]}});
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).expect("no rights");
+    let fault = setup(&place, &settings("~/closed/private"), &[]);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).expect("rights again");
+    let fault = fault.expect_err("it cannot be looked at").to_string();
+    assert!(fault.contains(&closed.join("private").display().to_string()) && fault.contains("cannot be looked at"), "{fault}");
+    assert!(!place.work.folder().join("boxed").exists(), "the box started");
+    for nothing in ["~/nothing/private", "~/file/private"] {
+        setup(&place, &settings(nothing), &[]).expect(nothing);
+    }
+}
+
 /// Whether this computer makes a box. Without one the output names the case as not run, also when it passes.
 fn makes_a_box() -> bool {
     let probe = Command::new("bwrap").args(["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user", "--unshare-net", "true"]).output();
@@ -172,10 +296,25 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
         "config/demo.app.pem",
         "state/repos/demo/x",
         "elsewhere/hidden/x",
+        // One folder at four names: its own, two links to it, and a link in the middle of the path.
+        "elsewhere/disk/private/x",
+        "home/linked/private/x",
+        "home/again/private/x",
+        "home/far/disk/private/x",
+        // Hidden by the name of a link that lies in the open folder.
+        "home/linked/deep/private/x",
+        "home/again/short/private/x",
     ];
-    fs::create_dir_all(place.path("home/.local/bin")).expect("a folder");
+    for folder in ["home/.local/bin", "elsewhere/disk/deep"] {
+        fs::create_dir_all(place.path(folder)).expect("a folder");
+    }
+    for (link, to) in [("home/linked", "elsewhere/disk"), ("home/again", "elsewhere/disk"), ("home/far", "elsewhere")] {
+        symlink(place.path(to), place.path(link)).expect("a link");
+    }
+    symlink("deep", place.path("elsewhere/disk/short")).expect("a link");
     secrets.iter().for_each(|name| write(name, "SECRET"));
     write("home/tools/open", "tool");
+    write("elsewhere/disk/open", "disk");
     // Empty folders in the memory of the box lie over these three. A write there succeeds, and ends with the box.
     let in_memory = ["home/new", "config/new", "state/new"];
     let refused = [
@@ -195,14 +334,16 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
     let script = format!(
         "for f in {}; do cat \"$f\"; done\nfor f in {}; do (echo x > \"$f\") && echo \"WROTE $f\"; done\n\
          [ -d /proc/{} ] && echo SEES-US\nls /run/user /run/docker.sock && echo SEES-SOCKETS\nenv\n\
-         cat ~/tools/open; echo built > out; echo c > \"$XDG_CACHE_HOME.txt\"; echo d > ~/data/new; echo t > /tmp/session-box-test; true",
+         cat ~/tools/open ~/linked/open ~/again/open ~/far/disk/open; echo built > out; echo c > \"$XDG_CACHE_HOME.txt\"; echo d > ~/data/new; echo t > /tmp/session-box-test; true",
         all(&secrets),
         all(&targets),
         std::process::id(),
     );
     let settings = json!({
-        "environment": {"setup": script, "setup_reads": ["~/tools"], "setup_writes": ["~/data"]},
-        "sandbox": {"deny_read": ["~/hidden", "~/data/private", "~/tools/private", place.path("elsewhere/hidden")]},
+        "environment": {"setup": script, "setup_reads": ["~/tools", "~/linked", "~/again", "~/far/disk"], "setup_writes": ["~/data"]},
+        "sandbox": {"deny_read": [
+            "~/hidden", "~/data/private", "~/tools/private", place.path("elsewhere/hidden"), "~/linked/private", "~/linked/short/private",
+        ]},
     });
     let more =
         [("GITHUB_TOKEN", "SECRET"), ("SSH_AUTH_SOCK", "SECRET"), ("DBUS_SESSION_BUS_ADDRESS", "SECRET"), ("XDG_RUNTIME_DIR", "SECRET")];
@@ -221,7 +362,7 @@ fn a_hostile_setup_gets_nothing_in_its_box() {
         assert_eq!(read(name), "SECRET", "{name} was changed");
     }
     // It builds all the same: only what is closed held the rest.
-    assert!(log.contains("tool"), "{log}");
+    assert!(log.contains("tooldiskdiskdisk"), "{log}");
     assert_eq!(
         (read("state/runs/work/out"), read("state/caches/demo/xdg.txt"), read("home/data/new")),
         ("built\n".into(), "c\n".into(), "d\n".into())

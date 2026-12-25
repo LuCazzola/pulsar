@@ -9,6 +9,7 @@ pub mod constellations;
 pub mod fault;
 pub mod files;
 pub mod github;
+pub mod install;
 pub mod lines;
 pub mod local;
 pub mod ordered;
@@ -27,6 +28,7 @@ pub mod team;
 pub mod teamfile;
 pub mod text;
 pub mod trouble;
+pub mod version;
 
 pub use computer::Computer;
 pub use fault::{Fault, Result, fail};

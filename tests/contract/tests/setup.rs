@@ -246,11 +246,23 @@ fn the_app_of_somebody_else_is_not_kept() {
     assert!(kept.keys().all(|name| !name.contains("demo.app.")), "{:?}", kept.keys());
 }
 
-/// A whole copy of the program under test, with another version.
-fn copy_of_program(world: &World, to: &str, version: &str) {
+/// A whole copy of the program under test, with another version. The answer is that version: `wanted`, or for a program of one
+/// file its own one with a 9 in the first place, because a text in it can change and not grow.
+fn copy_of_program(world: &World, to: &str, wanted: &str) -> String {
     let (from, to) = (program::that_does("install").canonicalize().expect("the program"), world.path(to));
+    fs::create_dir_all(to.join("bin")).expect("a folder");
+    let bytes = fs::read(&from).expect("the program");
+    if bytes.starts_with(b"\x7fELF") {
+        let (_, said) = start(world, &from, &["--version"]);
+        let old = said.trim().strip_prefix("pulsar ").expect("a version").to_string();
+        let new = format!("9{}", &old[1..]);
+        assert!(!old.starts_with('9') && old.find('.') == Some(1), "no newer version has the length of {old}");
+        write_program(&to.join("bin/pulsar"), replaced(bytes, old.as_bytes(), new.as_bytes()));
+        fs::set_permissions(to.join("bin/pulsar"), fs::Permissions::from_mode(0o755)).expect("a program can start");
+        assert_eq!(start(world, &to.join("bin/pulsar"), &["--version"]), (true, format!("pulsar {new}\n")));
+        return new;
+    }
     let root = from.ancestors().nth(2).expect("bin/ in a folder");
-    fs::create_dir_all(&to).expect("a folder");
     for part in ["bin", "pulsar_core", "scripts", "templates", "templates.lock.json", "web"] {
         let done = world.command(Path::new("cp")).arg("-r").arg(root.join(part)).arg(&to).status().expect("cp starts");
         assert!(done.success(), "{part} was not copied");
@@ -258,13 +270,40 @@ fn copy_of_program(world: &World, to: &str, version: &str) {
     let line = Regex::new(r#"(?m)^VERSION = "[^"]+""#).expect("a pattern");
     for name in ["bin/pulsar", "pulsar_core/__init__.py"] {
         let text = fs::read_to_string(to.join(name)).expect("a file with the version");
-        write_program(&to.join(name), &line.replace(&text, format!("VERSION = \"{version}\"")));
+        write_program(&to.join(name), line.replace(&text, format!("VERSION = \"{wanted}\"")).as_bytes());
     }
+    wanted.into()
+}
+
+/// The same bytes, with `new` in each place of `old`, which is as long.
+fn replaced(mut bytes: Vec<u8>, old: &[u8], new: &[u8]) -> Vec<u8> {
+    let places: Vec<usize> = bytes.windows(old.len()).enumerate().filter(|(_, part)| *part == old).map(|(at, _)| at).collect();
+    for at in places {
+        bytes[at..at + old.len()].copy_from_slice(new);
+    }
+    bytes
+}
+
+/// A part of a program: the rest is missing, and it does not start.
+fn broken_copy(world: &World, to: &str, version: &str) {
+    copy_of_program(world, to, version);
+    let program = world.path(to).join("bin/pulsar");
+    let bytes = fs::read(&program).expect("the copy");
+    if bytes.starts_with(b"\x7fELF") {
+        write_program(&program, &bytes[..4096]); // half of a debug build still has all that runs
+    } else {
+        fs::write(world.path(to).join("pulsar_core/common.py"), "import nothing_that_is_there\n").expect("a broken file");
+    }
+    assert!(!start(world, &program, &["list"]).0, "the broken program starts");
 }
 
 /// Start a program of the case that is not the one under test.
 fn start(world: &World, program: &Path, args: &[&str]) -> (bool, String) {
-    let done = world.command(program).args(args).output().expect("it starts");
+    let done = world.command(program).args(args).output();
+    let done = match done {
+        Ok(done) => done,
+        Err(error) => return (false, error.to_string()), // a part of a program can be one that Linux does not start
+    };
     (done.status.success(), String::from_utf8_lossy(&done.stdout).into_owned() + &String::from_utf8_lossy(&done.stderr))
 }
 
@@ -286,8 +325,7 @@ fn install_moves_to_a_new_version_in_one_step() {
     assert!(good && second != first && second.starts_with(&versions), "{said}");
     assert!(first.is_file(), "a session that runs lost its program");
     // Half a program is not installed, and what was there stays.
-    copy_of_program(&world, "broken", "99.0.1");
-    fs::write(world.path("broken/pulsar_core/common.py"), "import nothing_that_is_there\n").expect("a broken file");
+    broken_copy(&world, "broken", "99.0.1");
     let _ = start(&world, &world.path("broken/bin/pulsar"), &["install"]);
     assert_eq!(link.canonicalize().ok(), Some(second));
 }
@@ -298,16 +336,20 @@ fn update_brings_the_plugin_and_then_the_program() {
     assert_eq!(world.pulsar(&["install"]).code, Some(0));
     let link = world.path("state/bin/pulsar");
     let first = link.canonicalize().expect("the installed program");
-    copy_of_program(&world, "home/.claude/plugins/cache/lucazzola/pulsar/99.0.0", "99.0.0");
+    let version = copy_of_program(&world, "home/.claude/plugins/cache/lucazzola/pulsar/99.0.0", "99.0.0");
     world.agent_program(json!({"plugin fails": true}));
     assert_ne!(world.pulsar(&["update"]).code, Some(0));
     assert_eq!(link.canonicalize().ok(), Some(first.clone()), "the plugin's update failed, and the program changed");
     world.agent_program(json!({}));
     let ran = world.pulsar(&["update"]);
     let now = link.canonicalize().expect("the installed program");
-    assert!(ran.code == Some(0) && now != first && now.display().to_string().contains("99.0.0"), "{ran:?} {}", now.display());
+    assert!(ran.code == Some(0) && now != first && now.display().to_string().contains(&version), "{ran:?} {}", now.display());
     let told = fs::read_to_string(world.path("plugin")).expect("the coding agent was asked");
     assert!(told.lines().any(|line| line.contains("update pulsar@")), "{told}");
+    // The next plugin brings a part of a program: that is no success, and what was there stays.
+    broken_copy(&world, "home/.claude/plugins/cache/lucazzola/pulsar/99.0.1", "99.0.1");
+    let ran = world.pulsar(&["update"]);
+    assert!(ran.code != Some(0) && link.canonicalize().ok() == Some(now), "{ran:?}");
 }
 
 #[test]

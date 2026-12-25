@@ -24,6 +24,7 @@ const IN_RUST: &[&str] = &[
     "compare",
     "constellation",
     "hook",
+    "install",
     "list",
     "login-guard",
     "logs",
@@ -37,6 +38,7 @@ const IN_RUST: &[&str] = &[
     "sync",
     "team",
     "verify",
+    "update",
 ];
 
 /// What is a script of its own in the Python program, and a command of `pulsar` in another one.
