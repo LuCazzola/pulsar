@@ -5,6 +5,7 @@ mod guards;
 mod hook;
 mod on_github;
 mod page;
+mod place;
 mod show;
 mod team;
 mod terminal;
@@ -130,6 +131,11 @@ enum Command {
     Constellation {
         #[command(subcommand)]
         action: Constellation,
+    },
+    /// For a person: connect a computer or a cluster where agents may run jobs
+    Place {
+        #[command(subcommand)]
+        action: place::Action,
     },
     #[command(flatten)]
     OnGithub(on_github::Command),
@@ -274,6 +280,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             computer.tell("the agent's file is complete");
         }
         Command::Constellation { action } => constellation(computer, &action)?,
+        Command::Place { action } => place::place(computer, action)?,
         Command::OnGithub(command) => on_github::run(computer, command)?,
         Command::Hook { .. } | Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => {
             unreachable!("main answers for a guard and a hook")
