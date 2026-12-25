@@ -200,10 +200,7 @@ impl Collected<'_> {
         let mut rules = PROTECTED.map(str::to_string).to_vec();
         // Those of the default branch too: a list that somebody shortened there counts only after the person's yes.
         for settings in [settings, &self.clone.config()?.unwrap_or_default()] {
-            let paths = tables::table(settings, "protect").get("paths").cloned().unwrap_or_else(|| json!([]));
-            let paths: Vec<String> =
-                serde_json::from_value(paths).map_err(|_| Fault::new("`[protect] paths` in config.toml must be a list of texts"))?;
-            rules.extend(paths.into_iter().filter(|path| !path.is_empty()));
+            rules.extend(tables::rules(settings, "protect", "paths")?);
         }
         // Several, when the two branches were merged crosswise. One alone could hide a change that the other shows.
         let forks = self.git(&["merge-base", "--all", &self.clone.main(), &head.0])?;

@@ -101,13 +101,15 @@ pub struct MergeRules {
 }
 
 impl MergeRules {
-    pub fn of(config: &Table) -> MergeRules {
-        let merge = tables::table(config, "merge");
-        let list = |key: &str| -> Vec<String> {
-            let found = merge.get(key).and_then(Value::as_array).into_iter().flatten();
-            found.filter_map(Value::as_str).filter(|one| !one.is_empty()).map(str::to_string).collect()
-        };
-        MergeRules { branches: list("owner_branches"), paths: list("owner_merges") }
+    /// A fault when a list cannot be read: what the owner keeps for themself is then not known, so nothing merges.
+    pub fn of(config: &Table) -> Result<MergeRules> {
+        let branches = tables::texts(config, "merge", "owner_branches")?;
+        Ok(MergeRules { branches, paths: tables::rules(config, "merge", "owner_merges")? })
+    }
+
+    /// Whether only the owner merges a change of these files.
+    pub fn keeps<'a>(&self, files: impl IntoIterator<Item = &'a String>) -> bool {
+        files.into_iter().any(|name| self.paths.iter().any(|rule| touches(name, rule)))
     }
 
     /// Whether only the owner merges it.
@@ -127,15 +129,14 @@ impl MergeRules {
         if pull.changed_files.is_some_and(|all| files.len() < all) {
             return fail(format!("GitHub did not list all files of #{}", pull.number));
         }
-        let mut names = files.iter().flat_map(|file| std::iter::once(&file.filename).chain(&file.previous_filename));
-        Ok(names.any(|name| self.paths.iter().any(|rule| touches(name, rule))))
+        Ok(self.keeps(files.iter().flat_map(|file| std::iter::once(&file.filename).chain(&file.previous_filename))))
     }
 }
 
 /// One line for each open pull request that only a person or the reviewer can move, and one for each of a stranger.
 pub fn waiting(computer: &Computer, clone: &Cached) -> Result<Vec<String>> {
     let gh = Gh::at(&clone.folder);
-    let (policy, rules) = (Policy::accepted(computer, &gh, clone)?, MergeRules::of(&consent::accepted_config(computer, clone)?));
+    let (policy, rules) = (Policy::accepted(computer, &gh, clone)?, MergeRules::of(&consent::accepted_config(computer, clone)?)?);
     let (mut lines, mut strange, mut for_review) = (Vec::new(), Vec::new(), false);
     for pull in gh.all::<Pull>("/pulls?state=open")? {
         let whose = policy.whose(&pull);

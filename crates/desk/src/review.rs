@@ -235,7 +235,8 @@ impl Desk<'_> {
 
 /// Why the checks of a commit let nothing merge, None when they do.
 fn why_unchecked(now: &Now, sha: &str) -> Result<Option<&'static str>> {
-    let needed = base::tables::table(now.project.settings, "ci").get("runs_checks").is_some_and(|on| *on == Value::Bool(true));
+    // Any word there counts as yes, as the page and Python read it: `"true"` in quotes may not end the wait for a check.
+    let needed = base::tables::says(base::tables::table(now.project.settings, "ci").get("runs_checks"));
     Ok(match checks_of(now.hands.github(), sha)? {
         Checks::Failure => Some("a check failed"),
         Checks::Pending => Some("a check still runs"),
@@ -266,7 +267,9 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     if pull.changed_files.is_none() {
         return Err(Fault::new(format!("GitHub did not say how many files #{number} changes")));
     }
-    if now.merges.are_the_owners(github, &pull)? {
+    // GitHub lists the files of the branch as it is at that moment. The second look reads the very commit that merges.
+    let commits = Commits::with(now.hands.tray()?, &now.clone)?;
+    if now.merges.are_the_owners(github, &pull)? || now.merges.keeps(&commits.changed(sha, target.branch())?) {
         return Ok(Merging::Left); // the page and `pulsar waiting` say that it waits for the owner
     }
     if pull.mergeable == Some(false) {

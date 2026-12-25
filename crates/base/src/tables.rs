@@ -1,7 +1,10 @@
 //! Tables of settings: TOML as JSON has it, and what a key of one holds.
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use toml::de::{DeTable, DeValue};
+
+use crate::{Fault, Result};
 
 /// Name to value. The names are sorted.
 pub type Table = serde_json::Map<String, Value>;
@@ -65,6 +68,38 @@ pub fn get<T: DeserializeOwned + Default>(of: &Table, name: &str) -> T {
     of.get(name).and_then(|value| T::deserialize(value).ok()).unwrap_or_default()
 }
 
+/// The list of texts at `[section] key`, empty when it is not there. A fault when it is anything else: a list of what a
+/// person keeps from the agents that is read as empty keeps nothing.
+pub fn texts(settings: &Table, section: &str, key: &str) -> Result<Vec<String>> {
+    let wrong = || Fault::new(format!("`[{section}] {key}` in config.toml must be a list of texts"));
+    let found = match settings.get(section) {
+        Some(Value::Object(table)) => table.get(key),
+        Some(_) => return Err(wrong()),
+        None => None,
+    };
+    let mut all: Vec<String> = found.map(Vec::deserialize).transpose().map_err(|_| wrong())?.unwrap_or_default();
+    all.retain(|one| !one.is_empty());
+    Ok(all)
+}
+
+/// The same for a list of rules that name files. A fault for a rule that no file of the repository can fit, such as `/src` or
+/// `src/**`: it would keep nothing, and the person would not know.
+pub fn rules(settings: &Table, section: &str, key: &str) -> Result<Vec<String>> {
+    let all = texts(settings, section, key)?;
+    let fits_nothing = |rule: &&String| {
+        let mut names = rule.strip_suffix('/').unwrap_or(rule).split('/');
+        rule.trim() != rule.as_str() || rule.starts_with('~') || rule.contains('*') || names.any(|name| matches!(name, "" | "." | ".."))
+    };
+    match all.iter().find(fits_nothing) {
+        None => Ok(all),
+        Some(rule) => Err(Fault::new(format!(
+            "`[{section}] {key}` in config.toml has the rule `{}`, which names no file. Write a name (`GOALS.md`), a folder \
+             (`deploy/`) or a path from the top (`src/api`), with no `*`, `~`, `./` or `/` in front",
+            rule.escape_debug()
+        ))),
+    }
+}
+
 /// Whether a value says something, as Python sees it: not nothing, not empty, not 0.
 pub fn says(value: Option<&Value>) -> bool {
     match value {
@@ -89,5 +124,22 @@ mod tests {
         let table = parse(text).expect("TOML");
         assert_eq!((&table["when"], &table["day"]), (&Value::from("2026-12-24 07:00:00+00:00"), &Value::from("2026-12-24")));
         assert_eq!(table["branches"]["alpha"]["a"].to_string(), "2.0");
+    }
+
+    #[test]
+    fn a_rule_that_names_no_file_is_a_fault() {
+        let read = |text: &str| rules(&parse(text).expect("TOML"), "protect", "paths");
+        let good = ["GOALS.md", "deploy/", "src/api", ".github/x.yml", "a b/[id].tsx"];
+        let listed = format!("[protect]\npaths = {:?}", good);
+        assert_eq!(read(&listed).expect("the list"), good);
+        assert_eq!(read("[protect]\npaths = [\"\"]").expect("an empty one"), Vec::<String>::new());
+        assert_eq!(read("").expect("nothing there"), Vec::<String>::new());
+        for rule in ["/src", "./src", "src/**", "*.pem", "~/x", "a//b", "a/../b", "..", "/", " src", "src "] {
+            assert!(read(&format!("[protect]\npaths = [{rule:?}]")).is_err(), "{rule}");
+        }
+        for wrong in ["paths = \"src/\"", "paths = [1]", "paths = {}"] {
+            assert!(read(&format!("[protect]\n{wrong}")).is_err(), "{wrong}");
+        }
+        assert!(read("protect = [\"src/\"]").is_err());
     }
 }
