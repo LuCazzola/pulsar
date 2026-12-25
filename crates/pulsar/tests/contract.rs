@@ -5,7 +5,7 @@
 use std::process::Command;
 
 /// The last line of each test program in the output of Cargo, when nothing was left out.
-const ALL_RAN: &str = "0 ignored; 0 measured; 0 filtered out";
+const ALL_RAN: &str = "; 0 ignored; 0 measured; 0 filtered out";
 
 #[test]
 fn the_program_passes_every_outside_case() {
