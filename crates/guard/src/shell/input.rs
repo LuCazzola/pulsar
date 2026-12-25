@@ -115,8 +115,8 @@ fn makes_commands(words: &[String]) -> bool {
         return true;
     }
     let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else { return false };
-    let shell = (from + 1..words.len()).find(|at| is_shell(&words[*at])).unwrap_or(words.len());
-    let places = places(&words[from + 1..shell]);
+    // Also the words behind the shell: the sign of `-I` can be the name of one. A place too many only refuses more.
+    let places = places(&words[from + 1..]);
     (from + 1..words.len()).filter(|at| is_shell(&words[*at])).any(|at| {
         let args = &words[at + 1..];
         // With nothing behind `-c`, or with the place of a word in it, the text is the input.

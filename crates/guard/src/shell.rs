@@ -1295,7 +1295,7 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                     b'*' | b'?' => to.glob = true,
                     b'{' | b',' | b'}' => to.marks.push(to.word.as_ref().map_or(0, String::len)),
                     // The value of a variable: `HOME`, `PWD` or `OLDPWD`.
-                    b'~' => to.expands |= to.word.as_ref().is_none_or(|word| word.ends_with(['=', ':'])),
+                    b'~' => to.expands |= to.word.as_ref().is_none_or(|word| word.ends_with(['=', ':', '{', ','])),
                     _ => {}
                 }
                 let long = text[at..].chars().next().map_or(1, char::len_utf8);
@@ -2405,6 +2405,7 @@ mod tests {
                 "HOME='g\"h\" a'; echo ~ | SH_",
                 "HOME='g\"h\" a'; printf '%s\\n' ~ | SH_",
                 "HOME='g\"h\" a'; SH_ <<< ~",
+                "HOME='g\"h\" a'; echo {~,} | SH_",
                 "HOME=/dev/stdin; echo 'g\"h\" a' | SH_ ~",
                 "SH_ <<E\necho \\\\' ; g\"h\" a; echo \\\\'\nE",
                 "cat <<E | SH_\necho \\\\' ; g\"h\" a; echo \\\\'\nE",
