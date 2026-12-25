@@ -98,8 +98,8 @@ impl Talks {
     /// One session in `work`, which only reads there. Its cost is in the ledger.
     fn session(&self, id: &Id, work: &WorkingCopy, say: &str, conversation: Conversation) -> Result<Answer, Stopped> {
         let planner = self.planner();
-        let agent = fit(&planner)?;
-        self.may_pay().map_err(|why| Stopped::Said(why.to_string()))?;
+        let budget = self.may_pay().map_err(|why| Stopped::Said(why.to_string()))?;
+        let agent = fit(&planner, &budget)?;
         let around = self.store.around(id);
         let record = around.join("said");
         fs::create_dir_all(&record).map_err(|error| Fault::at(&record, error))?;

@@ -92,8 +92,8 @@ fn no_key_and_no_login_of_the_person_reaches_claude_code() {
     assert_eq!(env["GH_CONFIG_DIR"], place.path("login").display().to_string(), "without it `gh` takes the person's");
 }
 
-/// Claude Code, but it holds only these guarantees.
-struct Lame(ClaudeCode, &'static [Guarantee]);
+/// Claude Code, but it holds only these guarantees, and it may tell no cost.
+struct Lame(ClaudeCode, &'static [Guarantee], bool);
 
 impl CodingAgent for Lame {
     fn program(&self) -> &'static str {
@@ -122,6 +122,9 @@ impl CodingAgent for Lame {
     }
     fn holds(&self) -> &'static [Guarantee] {
         self.1
+    }
+    fn tells_cost(&self) -> bool {
+        self.2
     }
     fn run(&self, computer: &Computer, session: &Session, checked: Checked) -> Result<End> {
         self.0.run(computer, session, checked)
@@ -188,7 +191,7 @@ fn an_agent_that_lacks_a_guarantee_starts_no_session() {
     let at = place.path("seen");
     let session = place.session(place.env(&[("PULSAR_SEEN", at.to_str().expect("a path"))]));
     let start = |holds: &'static [Guarantee]| {
-        let agent = Lame(ClaudeCode::at(&place.path("temp")), holds);
+        let agent = Lame(ClaudeCode::at(&place.path("temp")), holds, true);
         Fit::of(&agent)?.run(&place.computer, &session)
     };
     for (lacks, holds) in [
@@ -202,6 +205,24 @@ fn an_agent_that_lacks_a_guarantee_starts_no_session() {
         assert!(!at.with_extension("args").exists(), "a session started without: {lacks}");
     }
     assert!(matches!(start(&Guarantee::ALL), Ok(End::Ended(_))), "only the guarantee held it");
+}
+
+#[test]
+fn an_agent_that_tells_no_cost_starts_no_session_under_a_budget() {
+    let place = Place::new();
+    place.program("claude", NOTES);
+    let at = place.path("seen");
+    let session = place.session(place.env(&[("PULSAR_SEEN", at.to_str().expect("a path"))]));
+    let start = |tells: bool, budget: bool| {
+        let agent = Lame(ClaudeCode::at(&place.path("temp")), &Guarantee::ALL, tells);
+        Fit::of(&agent)?.within(budget)?.run(&place.computer, &session)
+    };
+    let fault = start(false, true).expect_err("its sessions would never reach the budget").to_string();
+    assert_eq!(fault, "Lame Agent does not tell what a session costs, so the repository's `[budget]` cannot hold");
+    assert!(!at.with_extension("args").exists(), "a session started");
+    for (tells, budget) in [(false, false), (true, true)] {
+        assert!(matches!(start(tells, budget), Ok(End::Ended(_))), "{tells} {budget}");
+    }
 }
 
 #[test]

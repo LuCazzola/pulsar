@@ -142,6 +142,8 @@ pub trait CodingAgent {
     fn account_word(&self) -> &'static str;
     /// The guarantees that software holds, not a text.
     fn holds(&self) -> &'static [Guarantee];
+    /// Whether it tells what each session cost, in [`Answer::cost_usd`]. A `[budget]` counts by that.
+    fn tells_cost(&self) -> bool;
 
     /// What is here of it with this account. No call that costs.
     fn state(&self, computer: &Computer, env: &Environment, account: &Path) -> State;
@@ -206,6 +208,16 @@ impl<'a> Fit<'a> {
         } else {
             fail(format!("{} does not hold what pulsar needs: {}", agent.name(), lacks.join("; ")))
         }
+    }
+
+    /// `budget`: whether a `[budget]` holds the sessions. An agent that tells no cost would never reach it, so it starts
+    /// none under one.
+    pub fn within(self, budget: bool) -> Result<Fit<'a>> {
+        if budget && !self.0.tells_cost() {
+            let name = self.0.name();
+            return fail(format!("{name} does not tell what a session costs, so the repository's `[budget]` cannot hold"));
+        }
+        Ok(self)
     }
 
     pub fn run(&self, computer: &Computer, session: &Session) -> Result<End> {
