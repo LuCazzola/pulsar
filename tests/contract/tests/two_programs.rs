@@ -2,8 +2,9 @@
 //! a file with a wrong form, or of settings that somebody else changed.
 //!
 //! With `PULSAR_BIN=bin/pulsar` both are Python.
+use contract::stage::{TARGET, config, does};
 use contract::world::{BOB, CONFIG};
-use contract::{Ran, World, json_file, program, world};
+use contract::{Ran, Stage, World, json_file, program, world};
 use serde_json::{Value, json};
 
 const SETTINGS: &str = ".skills/pulsar/config.toml";
@@ -321,4 +322,66 @@ fn both_programs_read_a_state_folder_of_0_3_22() {
         }
     }
     assert_eq!(json_file(&accepted), before, "a command that only shows took other settings");
+}
+
+/// Each form of a push, once with each program, in one session. Python's runner answers both.
+#[test]
+fn a_push_says_and_does_the_same_in_both_programs() {
+    let stage = Stage::new(world!(&config()));
+    let forms = |program: &str, name: &str| {
+        let branch = format!("agents/pulsar/builder/{name}");
+        stage.script(&format!(
+            r#"push() {{
+  echo "== push $*"
+  {program} push "$@" 2>&1 && echo passed || echo refused
+  known=$(git rev-parse -q --verify origin/{branch})
+  there=$(git ls-remote origin refs/heads/{branch} | cut -f1)
+  [ "$known" = "$there" ] && echo 'origin is known as it is'
+  [ "$there" = "$(git rev-parse -q --verify {branch})" ] && echo 'origin has the branch'
+  ls .pulsar-run/asks
+}}
+git switch -q --no-track -c {branch} origin/{TARGET}
+push --dry-run
+push
+echo 1 > {name}.txt && git add {name}.txt && git commit -q -m one
+push --dry-run
+push
+push {branch}
+git commit -q --amend -m another
+push
+push --force
+push agents/pulsar/builder/nowhere
+push --dry-run agents/pulsar/builder/nowhere
+git switch -q --detach
+push
+"#
+        ))
+    };
+    let python = program::python().display().to_string();
+    let said = stage.session("builder", vec![does(forms(&python, "first")), does(forms("pulsar", "second"))]);
+    let commit = regex::Regex::new("[0-9a-f]{10,40}").expect("a pattern");
+    let same = |text: &str, name: &str| commit.replace_all(&text.replace(name, "<name>"), "<commit>").into_owned();
+    let (theirs, ours) = (same(&said[0], "first"), same(&said[1], "second"));
+    assert_eq!(ours, theirs);
+
+    let went: Vec<(&str, &str)> = ours.split("== ").skip(1).filter_map(|one| one.split_once('\n')).collect();
+    let (known, whole) = ("origin is known as it is", "origin has the branch");
+    let wanted: [(&str, &[&str]); 10] = [
+        ("push --dry-run", &["could go to GitHub", "passed", known]),
+        ("push", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push --dry-run", &["could go to GitHub", "passed", known]),
+        ("push", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push agents/pulsar/builder/<name>", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push", &["use `pulsar push --force`", "refused", known]),
+        ("push --force", &["is at <commit> on GitHub", "passed", known, whole]),
+        ("push agents/pulsar/builder/nowhere", &["there is no branch agents/pulsar/builder/nowhere here", "refused", known, whole]),
+        ("push --dry-run agents/pulsar/builder/nowhere", &["could go to GitHub", "passed", known, whole]),
+        ("push", &["no branch is checked out here: write `pulsar push <branch>`", "refused", known, whole]),
+    ];
+    assert_eq!(went.len(), wanted.len(), "{ours}");
+    for ((form, said), (wanted, lines)) in went.iter().zip(wanted) {
+        // One line for each, so nothing is left in the folder of the requests.
+        assert_eq!((form.trim_end(), said.lines().count()), (wanted, lines.len()), "{said}");
+        assert!(said.lines().zip(lines).all(|(line, wanted)| line.contains(wanted)), "{form}: {said}");
+    }
 }
