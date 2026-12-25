@@ -114,7 +114,8 @@ pub(super) fn from_outside(parts: &[Part], lines: &[Vec<usize>], into_group: boo
     let mut out = Vec::new();
     for (at, part) in parts.iter().enumerate() {
         // The input of a group goes to a command in it, and that of `exec` to each one after it.
-        let group = !part.input.is_empty() && program(&part.words).is_none_or(|at| part.words[at] == "exec");
+        // `exec` can stand behind a word that is empty when it runs: `$x exec 3<<<...`.
+        let group = !part.input.is_empty() && (program(&part.words).is_none() || part.words.iter().any(|word| word == "exec"));
         if (all || piped[at]) && !takes[at] {
             if !shows(part) {
                 return Err(Unsure::Input);

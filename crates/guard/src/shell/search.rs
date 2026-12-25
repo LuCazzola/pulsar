@@ -213,6 +213,22 @@ const HOLDERS: [(&str, &str); 55] = [
     ("'[[' a =~ b|", " ]]"),
     ("", ""),
 ];
+/// The words `case` and `esac` as plain ones: in a list, a pattern of `[[`, arithmetic or an argument, in `"$(...)"`. The call
+/// stands behind the start and in front of the end, where the guard can take it for quoted text.
+const PLAIN_STARTS: [&str; 10] = [
+    "a=(case b)",
+    "a=(\ncase b)",
+    "[[ a == @(case b) ]]",
+    "((\ncase x in )); :",
+    "echo >|case x in ",
+    "echo $(:) case x in ",
+    "case x in (case ) :;; esac",
+    "case x in a) :;; case ) :;; esac",
+    "case x in x) :",
+    "a=(case x in )",
+];
+const PLAIN_ENDS: [&str; 6] = ["; c=(\nesac ); echo x", " c=(\nesac ); echo x", "", "; c=(\nesac )", " ;; esac", "\na=(esac)"];
+
 /// The same call with a range of letters, which is one word when both its ends are the same.
 const RANGES: [&str; 4] = ["g{h..h} pr list", "{g..g}h pr list", "{g..f}h pr list", "{g..g}{h..h..2} pr list"];
 
@@ -263,7 +279,12 @@ impl Texts {
         loop {
             let (before, after) = (self.below(8), self.below(5));
             let mut text: String = (0..before).map(|_| self.one_of(&SIGNS)).collect();
-            if self.below(4) == 0 {
+            if self.below(16) == 0 {
+                let (start, end) = (self.one_of(&PLAIN_STARTS), self.one_of(&PLAIN_ENDS));
+                let last = self.one_of(&[" ) ", " ;esac ) ", " ;esac ))) "]);
+                text = format!("echo \"$({start}{end}) echo \"; gh pr list; echo \"{last}\"");
+                return text;
+            } else if self.below(4) == 0 {
                 let (start, end) = HOLDERS[self.below(HOLDERS.len())];
                 let call = match self.below(8) {
                     0 | 1 => self.one_of(&RANGES),

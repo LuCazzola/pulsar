@@ -164,19 +164,28 @@ fn brace_end(text: &[u8], at: usize, in_quotes: bool, depth: usize) -> Result<us
 
 /// The index after the `)` that closes the `(` at `at`. An end that is too late does no harm, because the text between is read
 /// as commands. One that is too early does, and so does one too late inside double quotes. So a `case` is followed only where its
-/// `case` and its `esac` are surely the words of the shell, and any other is refused.
+/// `case` and its `esac` are surely the words of the shell, and any other is refused. In a list, a `[[`, arithmetic or an index,
+/// `case` is a plain word behind a `(` or a new line, so a `$(...)` that has both is refused.
 fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> {
-    let (mut open, mut waiting) = (0_usize, Vec::new());
+    // Whether each open `(` is that of a `$(`.
+    let (mut open, mut waiting) = (Vec::new(), Vec::new());
     // How deep each open `case` lies, and what can begin here: a command, and behind `;` or a line, also `esac`.
     let (mut cases, mut begins) = (Vec::new(), Begins::Nothing);
+    // Whether a pattern of a `case` can begin here, whether a `case` was followed, and whether a `case` can be a plain word.
+    let (mut pattern, mut followed, mut plain_word) = (false, false, false);
     while let Some(c) = text.get(at) {
         let starts = at == 0 || b" \t\n;&|()".contains(&text[at - 1]);
         let is_word =
             |word: &[u8]| starts && text[at..].starts_with(word) && text.get(at + word.len()).is_none_or(|c| b" \t\n;&|()<>\\".contains(c));
         let before = std::mem::replace(&mut begins, Begins::Nothing);
+        let at_pattern = std::mem::take(&mut pattern);
         match c {
             b'\\' => {
                 begins = if text.get(at + 1) == Some(&b'\n') { before } else { Begins::Nothing };
+                if text.get(at + 1) == Some(&b'\n') {
+                    pattern = at_pattern;
+                    plain_word |= !b" \t".contains(&text[at - 1]); // it can split a word or an operator
+                }
                 at += 2;
             }
             b'\'' | b'"' | b'`' => at = quoted_end(text, at, depth + 1)?,
@@ -184,33 +193,43 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             b'$' if text.get(at + 1) == Some(&b'\'') => at = ansi_end(text, at + 1)?,
             b'$' if text.get(at + 1) == Some(&b'$') => at += 2, // `$$'...'` is no `$'...'`
             b'#' if starts => {
-                begins = before;
+                (begins, pattern) = (before, at_pattern);
                 at += line_long(&text[at..]);
             }
             b'c' if is_word(b"case") => {
-                if before == Begins::Nothing || !text.get(at + 4).is_some_and(|c| b" \t".contains(c)) {
+                if before == Begins::Nothing {
                     return Err(Case);
                 }
-                cases.push(open);
-                at += 4;
+                cases.push(open.len());
+                (pattern, followed) = (true, true);
+                at = case_in(text, at + 4, depth)?;
             }
             b'e' if !cases.is_empty() && is_word(b"esac") => {
-                if before != Begins::Esac {
+                if before != Begins::Esac || cases.pop() != Some(open.len()) {
                     return Err(Case);
                 }
-                cases.pop();
                 at += 4;
             }
+            b'[' => {
+                let index = text[at - 1].is_ascii_alphanumeric() || b"_$".contains(&text[at - 1]);
+                plain_word |= index || is_word(b"[[");
+                at += 1;
+            }
             b' ' | b'\t' => {
-                begins = before;
+                (begins, pattern) = (before, at_pattern);
                 at += 1;
             }
             b';' => {
-                begins = Begins::Esac;
+                (begins, pattern) = (Begins::Esac, text[at - 1] == b';'); // `;;`
                 at += 1;
             }
             b'&' | b'|' => {
-                begins = if before == Begins::Esac && text[at - 1] == b';' { before } else { Begins::Command };
+                begins = match text[at - 1] {
+                    b';' if before == Begins::Esac => before,
+                    b'<' | b'>' => Begins::Nothing, // `>|` and `>&` have a file behind them
+                    _ => Begins::Command,
+                };
+                pattern = *c == b'&' && text[at - 1] == b';'; // `;&` and `;;&`
                 at += 1;
             }
             b'<' if text[at..].starts_with(b"<<<") => at += 3,
@@ -220,7 +239,7 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
                 at = end;
             }
             b'\n' => {
-                begins = Begins::Esac;
+                (begins, pattern) = (Begins::Esac, at_pattern);
                 at += 1;
                 for (name, tabs, plain) in waiting.drain(..) {
                     let (end, after) = body(text, at, name, tabs, plain).ok_or(Open)?;
@@ -232,24 +251,54 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             }
             b'(' => {
                 begins = Begins::Command;
-                open += 1;
+                let substitution = text[at - 1] == b'$';
+                plain_word |= !substitution && !at_pattern && !open.is_empty();
+                open.push(substitution);
                 at += 1;
             }
             b')' => {
                 begins = Begins::Command;
                 at += 1;
-                if cases.last() == Some(&open) {
+                if cases.last() == Some(&open.len()) {
                     continue; // the end of a pattern
                 }
-                open = open.saturating_sub(1);
-                if open == 0 {
-                    return Ok(at);
+                if open.pop() == Some(true) {
+                    begins = Begins::Nothing; // the word goes on behind `$(...)`
+                }
+                if open.is_empty() {
+                    return if followed && plain_word { Err(Case) } else { Ok(at) };
                 }
             }
             _ => at += 1,
         }
     }
     Err(Open)
+}
+
+/// The index after the `in` of the `case` whose word begins behind `at`. Only a `case` with a word and `in` is one for sure:
+/// a pattern can be the word `case`, with `)` or `|` behind it.
+fn case_in(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> {
+    let blanks = |at: usize, all: &[u8]| at + text[at..].iter().take_while(|c| all.contains(c)).count();
+    let word = blanks(at, b" \t");
+    if word == at {
+        return Err(Case);
+    }
+    at = word;
+    while let Some(c) = text.get(at).filter(|c| !b" \t\n".contains(c)) {
+        at = match (c, text.get(at + 1)) {
+            (b'\\', _) => at + 2,
+            (b'\'' | b'"' | b'`', _) => quoted_end(text, at, depth + 1)?,
+            (b'$', Some(b'{')) => brace_end(text, at + 1, false, depth + 1)?,
+            (b'$', Some(b'$')) => at + 2, // `$$'...'` is no `$'...'`
+            (b'$', Some(b'\'')) => ansi_end(text, at + 1)?,
+            (b'$', Some(b'(')) => paren_end(text, at + 1, depth + 1)?,
+            (b';' | b'&' | b'|' | b'(' | b')' | b'<' | b'>', _) => return Err(Case),
+            _ => at + 1,
+        }
+    }
+    let at = blanks(at.min(text.len()), b" \t\n");
+    let is_in = text[at..].starts_with(b"in") && text.get(at + 2).is_some_and(|c| b" \t\n".contains(c));
+    if is_in { Ok(at + 2) } else { Err(Case) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2008,6 +2057,7 @@ mod tests {
                 texts.push(text.replace('S', dot));
             }
         }
+        texts.push("$x exec 3<<<'gh a'; . /dev/fd/3".into());
         for text in texts {
             assert_eq!(seen(&text), (true, true), "{text}");
         }
@@ -2113,6 +2163,27 @@ mod tests {
         }
         for text in ["x=$(case a in a) gh a;; esac)", "x=$(case a in a) b;; esac; gh a)", "x=\"$(case a in a) b;; esac)\"; gh a"] {
             assert!(commands(text).is_ok() && seen(text) == (true, true), "{text}");
+        }
+    }
+
+    /// Bash runs `gh a` in each of them, and the end of `$(...)` is easy to take for a later one.
+    #[test]
+    fn a_case_that_is_a_plain_word_hides_nothing() {
+        let behind = |start: &str, end: &str| format!("echo \"$({start}) echo \"; gh a; echo \"{end}\"");
+        for text in [
+            behind("a=(case b); c=(\nesac ); echo x", " ) "),
+            behind("a=(\ncase b); c=(\nesac ); echo x", " ) "),
+            behind("a=(case b) c=(\nesac ); echo x", " ) "),
+            behind("[[ a == @(case b) ]]; c=(\nesac ); echo x", " ) "),
+            behind("case x in (case ) :;; esac", " ;esac ) "),
+            behind("case x in a) :;; case ) :;; esac", " ;esac ) "),
+            behind("case x in x) a=(\nesac ) ;; esac", " ) "),
+            behind("((\ncase x in )); :", " ;esac ))) "),
+            behind("echo >|case x in ", " ;esac ) "),
+            behind("echo >&case x in ", " ;esac ) "),
+            behind("echo $(:) case x in ", " ;esac ) "),
+        ] {
+            assert!(seen(&text) == (true, true), "{text}");
         }
     }
 
