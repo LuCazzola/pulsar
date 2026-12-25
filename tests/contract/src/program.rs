@@ -36,6 +36,7 @@ const IN_RUST: &[&str] = &[
     "set",
     "setup clean",
     "status",
+    "stop",
     "sync",
     "team",
     "update",

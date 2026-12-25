@@ -38,6 +38,7 @@ const CASES: &[&str] = &[
     "jobs::a_place_takes_no_job_before_its_box_held",
     "page::a_milestone_is_written_from_a_whole_file_only",
     "page::a_question_goes_to_the_page_and_its_answer_comes_back",
+    "passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on",
     "repository::a_hook_with_broken_input_is_silent",
     "repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named",
     "repository::compare_writes_through_no_link",

@@ -15,9 +15,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use base::constellations::{self, Action};
+use base::runs::After;
 use base::set::{self, Change};
 use base::{Computer, Result, fail, install, pause, routines, sync};
 use clap::{Parser, Subcommand};
+use run::stop;
 use serde_json::json;
 
 /// Local routines for coding agents.
@@ -61,6 +63,18 @@ enum Command {
     /// Allow the runs again
     Resume {
         #[arg(default_value = "")]
+        repo: String,
+    },
+    /// End a run after its present session
+    Stop {
+        constellation: String,
+        /// Let the agents of this round finish first; a restless run then starts no new one
+        #[arg(long, conflicts_with = "undo")]
+        round: bool,
+        /// The run goes on, as long as it has not ended
+        #[arg(long)]
+        undo: bool,
+        #[arg(long, default_value = "")]
         repo: String,
     },
     /// Change a setting on this machine only
@@ -252,6 +266,15 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             let repo = pause::known(computer, &repo)?;
             pause::lift(computer, &repo, at_terminal())?;
             computer.tell(format!("{repo}: resumed"));
+        }
+        Command::Stop { constellation, round, undo, repo } => {
+            let repo = routines::named_or_here(computer, &repo)?;
+            let routine = routines::load(computer, &format!("{repo}-{}", base::text::slug(&constellation)))?;
+            if routine.constellation().is_none() {
+                return fail(format!("'{constellation}' is not a constellation of '{repo}'"));
+            }
+            let after = if round { After::Round } else { After::Session };
+            computer.tell(if undo { stop::undo(computer, &routine)? } else { stop::plan(computer, &routine, after)? });
         }
         Command::Set { setting, value, unset, json, repo } => {
             let change = Change { repo: &repo, setting: &setting, value: value.as_deref(), unset };

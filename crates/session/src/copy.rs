@@ -2,7 +2,7 @@
 //! folder in it can name programs. The runner reads it, writes in it and asks git about it in the ways of this file only.
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -99,10 +99,41 @@ impl WorkingCopy {
     /// person, outside the sandbox. So git gets a folder that is made for this one question, with no settings in it. Only the
     /// objects, the branches and the list of files are those of the copy. It asks, and it never writes, fetches or pushes.
     pub fn git(&self, args: &[&str]) -> Said {
-        self.ask_git(args).unwrap_or_else(|| Said { err: "no git repository that can be read safely".into(), ..Said::default() })
+        self.ask_git(".git", &self.0, args).unwrap_or_else(unsafe_git)
     }
 
-    fn ask_git(&self, args: &[&str]) -> Option<Said> {
+    /// The same about a second working tree, which `git worktree add` made from this copy. Its list of files and its `HEAD` are
+    /// in git's folder of this copy, and the file `.git` in the tree says where.
+    pub fn git_in_tree(&self, tree: &WorkingCopy, args: &[&str]) -> Said {
+        let ask = || {
+            let named = String::from_utf8(tree.read(".git", SMALL)?).ok()?;
+            let its = Path::new(named.strip_prefix("gitdir: ")?.trim_end_matches('\n')).strip_prefix(&self.0).ok()?;
+            // Exactly `.git/worktrees/<name>`: no other folder of the copy counts as git's.
+            let name = its.strip_prefix(".git/worktrees").ok()?;
+            let one = matches!(name.components().collect::<Vec<_>>()[..], [Component::Normal(_)]);
+            if one { self.ask_git(its.to_str()?, &tree.0, args) } else { None }
+        };
+        ask().unwrap_or_else(unsafe_git)
+    }
+
+    /// Delete a folder with all that is in it. A link in its place or on the way to it is a fault, and of a link inside it only
+    /// the link goes.
+    pub fn remove_folder(&self, name: &Path) -> Result<()> {
+        let remove = || {
+            let (above, last) = self.above(name)?;
+            // By the open folder above it: nobody can put a link in its way any more.
+            let at = Path::new("/proc/self/fd").join(above.as_raw_fd().to_string()).join(last);
+            if !fs::symlink_metadata(&at)?.is_dir() {
+                return Err(io::Error::from(io::ErrorKind::NotADirectory));
+            }
+            fs::remove_dir_all(&at)
+        };
+        remove().map_err(|error| Fault::at(&self.0.join(name), error))
+    }
+
+    /// `at` is the folder in this copy that has the `HEAD` and the list of files of the working tree `top`.
+    fn ask_git(&self, at: &str, top: &Path, args: &[&str]) -> Option<Said> {
+        let (head, index) = (self.read(&format!("{at}/HEAD"), SMALL)?, self.read(&format!("{at}/index"), INDEX));
         let own = self.0.join(".git");
         let common = self.read(".git/commondir", SMALL);
         if fs::symlink_metadata(own.join("commondir")).is_ok() && common.as_deref() != Some(b".\n") {
@@ -111,7 +142,7 @@ impl WorkingCopy {
         let made = tempfile::Builder::new().prefix("pulsar-git-").tempdir().ok()?;
         let at = made.path();
         fs::write(at.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n").ok()?;
-        fs::write(at.join("HEAD"), self.read(".git/HEAD", SMALL)?).ok()?;
+        fs::write(at.join("HEAD"), head).ok()?;
         for name in ["objects", "refs", "packed-refs", "logs", "shallow"] {
             match fs::symlink_metadata(own.join(name)) {
                 Ok(about) if about.is_symlink() => return None,
@@ -121,7 +152,7 @@ impl WorkingCopy {
         }
         fs::create_dir(at.join("info")).ok()?;
         fs::write(at.join("info/exclude"), self.read(".git/info/exclude", SMALL * 100).unwrap_or_default()).ok()?;
-        if let Some(index) = self.read(".git/index", INDEX) {
+        if let Some(index) = index {
             // Git trusts the size and the time of a file that is older than its list. A new list would hide a change made in
             // the same moment, and with one this old git reads each file.
             fs::write(at.join("index"), index).ok()?;
@@ -130,15 +161,19 @@ impl WorkingCopy {
         let (first, rest) = args.split_first()?;
         // A repository inside the folder has settings of its own, which git would read there.
         let quiet: &[&str] = if ["status", "diff"].contains(first) { &["--ignore-submodules=all"] } else { &[] };
-        let mut git = command("git", &[&[*first], quiet, rest].concat(), Some(&self.0));
+        let mut git = command("git", &[&[*first], quiet, rest].concat(), Some(top));
         for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
             git.env_remove(name);
         }
-        git.env("GIT_DIR", at).env("GIT_WORK_TREE", &self.0).env("GIT_CONFIG_GLOBAL", "/dev/null");
+        git.env("GIT_DIR", at).env("GIT_WORK_TREE", top).env("GIT_CONFIG_GLOBAL", "/dev/null");
         let on = ["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_NO_LAZY_FETCH"].map(|name| (name, "1"));
         git.envs(on).envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat")]);
         Some(end_of(git, Some(ASK)))
     }
+}
+
+fn unsafe_git() -> Said {
+    Said { err: "no git repository that can be read safely".into(), ..Said::default() }
 }
 
 #[cfg(test)]
@@ -214,6 +249,41 @@ mod tests {
         fs::rename(copy.folder().join(".git/objects"), folder.path().join("objects")).expect("moved");
         symlink(folder.path().join("objects"), copy.folder().join(".git/objects")).expect("a link");
         assert!(!copy.git(&["rev-parse", "HEAD"]).ok, "a link in git's folder");
+    }
+
+    #[test]
+    fn a_second_working_tree_is_asked_through_the_copy_that_made_it() {
+        let (folder, copy) = made();
+        let at = copy.folder().join("before");
+        let add = command("git", &["worktree", "add", "-q", "-b", "before", "before"], Some(copy.folder()));
+        assert!(end_of(add, None).ok);
+        let tree = WorkingCopy::at(&at).expect("a working tree");
+        assert_eq!(copy.git_in_tree(&tree, &["rev-parse", "--abbrev-ref", "HEAD"]).text(), "before");
+        fs::write(at.join("src/a"), "b").expect("a change");
+        assert_eq!(copy.git_in_tree(&tree, &["status", "--porcelain"]).text(), "M src/a");
+        assert_eq!(copy.git(&["status", "--porcelain", "-uno"]).text(), "", "the copy itself has no change");
+        let theirs = folder.path().join("other").display().to_string();
+        for named in [".git", ".git/worktrees", ".git/worktrees/../../src", ".git/worktrees/none", &theirs] {
+            fs::write(at.join(".git"), format!("gitdir: {}\n", copy.folder().join(named).display())).expect("another folder");
+            assert!(!copy.git_in_tree(&tree, &["rev-parse", "HEAD"]).ok, "{named}");
+        }
+    }
+
+    #[test]
+    fn a_folder_goes_and_what_a_link_names_stays() {
+        let (folder, copy) = made();
+        let theirs = folder.path().join("data");
+        fs::create_dir_all(theirs.join("in")).expect("a folder");
+        fs::write(theirs.join("in/file"), "theirs").expect("a file");
+        fs::create_dir_all(copy.folder().join("big/deep")).expect("a folder");
+        symlink(&theirs, copy.folder().join("big/deep/link")).expect("a link inside");
+        symlink(&theirs, copy.folder().join("link")).expect("a link in its place");
+        for name in ["link", "link/in", "big/deep/link/in", "../data", "src/a", "none", ""] {
+            assert!(copy.remove_folder(Path::new(name)).is_err(), "{name}");
+        }
+        copy.remove_folder(Path::new("big/")).expect("it goes");
+        assert!(!copy.folder().join("big").exists() && copy.folder().join("src/a").exists());
+        assert_eq!(fs::read_to_string(theirs.join("in/file")).expect("it"), "theirs");
     }
 
     #[test]
