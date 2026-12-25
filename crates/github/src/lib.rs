@@ -8,6 +8,7 @@ pub mod api;
 pub mod app;
 pub mod ask;
 pub mod blocks;
+pub mod collection;
 pub mod data;
 pub mod gh;
 pub mod labels;

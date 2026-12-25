@@ -12,7 +12,7 @@ use crate::{Result, pattern, refuse};
 
 /// Pulsar's own, and those of its neighbours that decide what passes. Not `mkdocs.yml`: agents add each new page to its nav. And
 /// what a coding agent loads as instructions by itself, in any folder: the reviewer would follow a file of the change that it judges.
-const PROTECTED: [&str; 25] = [
+pub const PROTECTED: [&str; 25] = [
     ".skills/pulsar/config.toml",
     ".skills/pulsar/RULES.md",
     ".skills/pulsar/STANDARDS.md",
@@ -65,7 +65,7 @@ fn folded(text: &str) -> String {
 /// Whether a changed file touches a protected one. A name with no `/` is that file at any depth. A single name that ends in `/`
 /// is that folder at any depth. Anything else is one path, or one folder, from the top. A file in the place of a folder above
 /// it counts too: a link does that.
-fn touches(path: &str, place: &str) -> bool {
+pub fn touches(path: &str, place: &str) -> bool {
     let (path, bare) = (folded(path), folded(place.trim_end_matches('/')));
     let within = |inner: &str, outer: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     let from_top = within(&path, &bare) || within(&bare, &path);
