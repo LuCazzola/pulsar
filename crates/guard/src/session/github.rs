@@ -5,7 +5,7 @@ use super::api::Api;
 use super::{Doing, Session, first_number, is_number};
 use crate::note::{Role, WORK_STATES};
 use crate::running::{GIT_VALUES, is_assignment, is_time};
-use crate::shell::base;
+use crate::shell::{base, names};
 use crate::{Result, pattern, refuse, writing};
 
 pub const HOW_TO_ASK: &str = "a person is asked with `pulsar ask <issue> --text \"<one short question>\" --context <file>` and one of `--yes-no \
@@ -160,7 +160,7 @@ fn is_commit(word: &str) -> bool {
 /// What `git switch`, `checkout` or `worktree add` in these words goes to. None for other commands, and for a checkout of files,
 /// which names them after `--`.
 fn checked_out(words: &[String]) -> Option<&str> {
-    let git = words.iter().position(|word| base(word) == "git").filter(|at| before_program(&words[..*at]))?;
+    let git = words.iter().position(|word| base(word) == "git").filter(|at| runs(words, *at))?;
     let mut rest = words[git + 1..].iter().map(String::as_str);
     let verb = loop {
         let word = rest.next()?;
@@ -197,13 +197,16 @@ fn checked_out(words: &[String]) -> Option<&str> {
     found.get(before).copied()
 }
 
-/// Whether what follows these words is the program that runs: only assignments, options and words that start it stand before.
-fn before_program(words: &[String]) -> bool {
+/// Whether the word at `at` can be the program that runs. `names` follows each wrapper that it knows. The second rule knows no
+/// option, so it also covers one that `names` does not know: only assignments, options, numbers and words that start a program
+/// stand in front.
+fn runs(words: &[String], at: usize) -> bool {
     const LEADING: [&str; 19] = [
         "env", "command", "exec", "nohup", "time", "timeout", "sudo", "xargs", "nice", "stdbuf", "if", "then", "elif", "else", "while",
         "until", "do", "!", "{",
     ];
-    words.iter().all(|word| is_assignment(word) || word.starts_with('-') || is_time(word) || LEADING.contains(&base(word)))
+    let leads = |word: &String| is_assignment(word) || word.starts_with('-') || is_time(word) || LEADING.contains(&base(word));
+    words[..at].iter().all(leads) || names(words).0.contains(&at)
 }
 
 /// What a session may call by name. `gh api` has rules of its own.
@@ -341,18 +344,39 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Whether `owner/name` is another repository. A variable can be the session's own.
+    /// Whether `owner/name` is another repository. A variable can be the session's own, and `gh` fills `{owner}` and `{repo}` in
+    /// with its own, each in its place only.
     fn is_foreign_name(&self, name: &str) -> bool {
-        let name = name.to_lowercase();
-        name.strip_suffix(".git").unwrap_or(&name) != self.note.repository.to_lowercase() && !name.contains(['$', '{'])
+        let (name, mine) = (name.to_lowercase(), self.note.repository.to_lowercase());
+        let name = name.strip_suffix(".git").unwrap_or(&name);
+        let is = |part: &str, mine: &str, filled: &str| part == mine || part == filled || part.contains('$');
+        match (name.split_once('/'), mine.split_once('/')) {
+            (Some((owner, repo)), Some((me, ours))) => !is(owner, me, "{owner}") || !is(repo, ours, "{repo}"),
+            _ => !name.contains('$'),
+        }
     }
 
     /// Text of another repository, or a page of github.com. `curl` can be written in many ways: this stops a slip, and is no lock.
     fn elsewhere(&self, words: &[String]) -> Result {
         let has = |names: &[&str]| words.iter().any(|word| names.contains(&base(word)));
+        let other_host = |host: &str| !host.eq_ignore_ascii_case("github.com") && !host.contains('$');
+        // `export GH_REPO=...` in a command of its own holds for each `gh` behind it.
+        let sets = words.first().is_some_and(|word| ["export", "declare", "typeset", "readonly"].contains(&word.as_str()))
+            || words.iter().all(|word| is_assignment(word));
+        if sets
+            && words.iter().any(|word| {
+                word.strip_prefix("GH_REPO=").is_some_and(|name| self.is_foreign_name(name))
+                    || word.strip_prefix("GH_HOST=").is_some_and(other_host)
+            })
+        {
+            return refuse(HOW_TO_STAY);
+        }
         if let Some(at) = words.iter().position(|word| base(word) == "gh") {
             let mut given = option(&words[at + 1..], &["-R", "--repo"]);
-            given.extend(words.iter().filter_map(|word| word.strip_prefix("GH_REPO=").or(word.strip_prefix("GH_HOST="))));
+            given.extend(words.iter().filter_map(|word| word.strip_prefix("GH_REPO=")));
+            if words.iter().filter_map(|word| word.strip_prefix("GH_HOST=")).any(other_host) {
+                return refuse(HOW_TO_STAY);
+            }
             for verb in ["view", "clone"] {
                 given.extend(gh(words, &["repo", verb]).and_then(|rest| named(rest).first().copied()));
             }
@@ -386,7 +410,8 @@ impl Session<'_> {
 
     /// What the session's token cannot do on GitHub, refused here with the way to do it.
     fn writes_code(&self, words: &[String], call: Option<&Api>) -> Result {
-        if ["push", "send-pack"].contains(&git_verb(words)) {
+        let subtree_push = git_verb(words) == "subtree" && words.iter().any(|word| word == "push");
+        if ["push", "send-pack"].contains(&git_verb(words)) || subtree_push {
             return refuse(HOW_TO_PUSH);
         }
         let ways: [(&str, &[&str], &str); 5] = [
@@ -426,7 +451,7 @@ impl Session<'_> {
             return refuse("agent sessions use GitHub's REST calls, which the rules can read: `gh api repos/...`, not `gh api graphql`");
         }
         let (name, rest) = call.below();
-        if !name.is_empty() && !name.eq_ignore_ascii_case(&self.note.repository) {
+        if !name.is_empty() && self.is_foreign_name(name) {
             return refuse(HOW_TO_STAY);
         }
         let tail = rest.unwrap_or(&call.path);
@@ -441,6 +466,9 @@ impl Session<'_> {
         self.strangers_refs(&plain_tail)?;
         for (key, value) in &call.fields {
             self.strangers_refs(&format!("{key}={value}"))?;
+            if let Some(file) = value.strip_prefix('@') {
+                self.strangers_refs(&format!("{key}={}", self.text(file)?.trim()))?;
+            }
         }
         if tail.starts_with("actions/") {
             return refuse(HOW_TO_RUNS);
@@ -457,10 +485,11 @@ impl Session<'_> {
         {
             return refuse(HOW_TO_READ);
         }
-        if let Some(found) = pattern!(r"^issues/([^/?]+)(\?|/labels\b|$)").captures(tail) {
+        // Whose it is, by the path as GitHub reads it: `%69ssues/5/` is `issues/5`.
+        if let Some(found) = pattern!(r"^issues/([^/?]+)(/?(\?|$)|/labels\b)").captures(&plain_tail) {
             self.trusted_issue(&found[1], Doing::Reading)?;
         }
-        if let Some(found) = pattern!(r"^pulls/([^/?]+)").captures(tail) {
+        if let Some(found) = pattern!(r"^pulls/([^/?]+)").captures(&plain_tail) {
             self.readable_pull(&found[1])?;
         }
         let bare = |path: &str| path.split('?').next().unwrap_or("").to_string();
@@ -479,7 +508,16 @@ impl Session<'_> {
             return refuse(NO_MILESTONE);
         }
         let sent = if call.input.is_empty() { String::new() } else { self.text(&call.input)? };
-        let labels: Vec<&str> = call.fields.iter().filter(|(key, _)| key.starts_with("labels")).map(|(_, value)| value.as_str()).collect();
+        let body: Value = serde_json::from_str(&sent).unwrap_or_default();
+        // Each label that the call sends, as GitHub gets it: from a field, from the file of a field, or from the body.
+        let mut given = Vec::new();
+        for (_, value) in call.fields.iter().filter(|(key, _)| key.starts_with("labels")) {
+            let file = value.strip_prefix('@').map(|file| self.text(file)).transpose()?.unwrap_or_default();
+            given.push(if file.is_empty() { value.clone() } else { file.trim().to_string() });
+        }
+        let in_body = body.as_array().or_else(|| body["labels"].as_array()).into_iter().flatten();
+        given.extend(in_body.filter_map(|one| one.as_str().or_else(|| one["name"].as_str())).map(str::to_string));
+        let labels: Vec<&str> = given.iter().map(String::as_str).collect();
         // `issues`, `issues/5` or `issues/5/labels`: what gives an issue its state.
         let moves = !call.deletes() && pattern!(r"^issues(/[^/?]+(/labels)?)?(\?|$)").is_match(tail);
         let human = self.note.labels_of(&[HUMAN]);
@@ -507,7 +545,6 @@ impl Session<'_> {
                 _ => no_mention(value)?,
             }
         }
-        let body: Value = serde_json::from_str(&sent).unwrap_or_default();
         for key in ["body", "title"] {
             no_mention(body[key].as_str().unwrap_or(""))?;
         }
@@ -530,7 +567,8 @@ impl Session<'_> {
         }
         let queue = self.note.labels_of(&QUEUE);
         let says = |wanted: &std::collections::BTreeSet<&str>| {
-            call.fields.iter().any(|(_, value)| wanted.iter().any(|label| value.contains(label)))
+            let mut values = call.fields.iter().map(|(_, value)| value.as_str()).chain(labels.iter().copied());
+            values.any(|value| wanted.iter().any(|label| value.contains(label)))
         };
         // A body that cannot be read here counts as one that queues: the author is then checked.
         let unread = !call.input.is_empty() && (sent.is_empty() || queue.iter().any(|label| sent.contains(label)));
@@ -584,7 +622,7 @@ impl Session<'_> {
         for noun in ["issue", "pr"] {
             let Some(view) = gh(words, &[noun, "view"]) else { continue };
             let fields = option(view, &["--json"]);
-            if view.iter().any(|word| word == "--comments" || word == "-c")
+            if view.iter().any(|word| ["--comments", "-c"].contains(&word.split('=').next().unwrap_or_default()))
                 || fields.iter().any(|fields| pattern!(r"\b(comments|reviews|latestReviews)\b").is_match(fields))
             {
                 return refuse(HOW_TO_READ);
@@ -651,7 +689,7 @@ impl Session<'_> {
 
     /// Only what a rule here reads: a new verb, an alias or an extension of `gh` would pass every rule by its name.
     fn gh_known(&self, words: &[String]) -> Result {
-        for at in (0..words.len()).filter(|at| base(&words[*at]) == "gh" && before_program(&words[..*at])) {
+        for at in (0..words.len()).filter(|at| base(&words[*at]) == "gh" && runs(words, *at)) {
             let mut places = noun_and_verb(words, at).into_iter().map(|at| words[at].as_str());
             let (noun, verb) = (places.next().unwrap_or(""), places.next().unwrap_or(""));
             if !noun.is_empty() && !words.iter().any(|word| word == "--help" || word == "-h") && !is_known(noun, verb) {
