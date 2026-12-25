@@ -336,3 +336,105 @@ fn the_lists_leave_out_what_others_hold() {
     assert!(line("#9").contains("NOT YOURS to review, another agent reviews it now"), "{said}");
     assert!(!line("#10").is_empty() && !line("#10").contains("NOT YOURS"), "{said}");
 }
+
+/// The login of a workflow may not write by itself: a protected branch does not stop a status that it posts.
+#[test]
+fn doctor_fails_a_workflow_that_may_write_with_a_protected_branch_too() {
+    let item = "a workflow gets no login that writes by itself";
+    let world = world!();
+    let rights = |level: &str| {
+        let answer = json!({ "default_workflow_permissions": level });
+        world.github.answer("GET /repos/acme/demo/actions/permissions/workflow", 200, answer);
+        doctor(&world, &[item])
+    };
+    assert!(rights("read")[0].starts_with("pass"));
+    assert!(rights("write")[0].starts_with("FAIL"));
+    world.github.answer("GET /repos/acme/demo/branches/main/protection", 200, json!({"enforce_admins": {"enabled": true}}));
+    let line = rights("write");
+    assert!(line.len() == 1 && line[0].starts_with("FAIL"), "{line:?}");
+}
+
+/// The file in which this computer keeps what it accepted.
+const ACCEPTED: &str = "state/setup/demo.accepted.json";
+
+/// That file as it is, with a commit that is not on this computer.
+fn of_a_commit_that_is_gone(kept: &str) -> String {
+    let mut kept: Value = serde_json::from_str(kept).expect("JSON");
+    kept["commit"] = json!("c".repeat(40));
+    kept.to_string()
+}
+
+#[test]
+fn doctor_tells_that_the_accepted_commit_is_gone() {
+    let item = "that this computer accepted can be read";
+    let world = world!();
+    world.sync();
+    assert!(doctor(&world, &[item])[0].starts_with("pass"));
+    let kept = std::fs::read_to_string(world.path(ACCEPTED)).expect("what was accepted");
+    world.write(ACCEPTED, &of_a_commit_that_is_gone(&kept));
+    let line = doctor(&world, &[item]);
+    assert!(line.len() == 1 && line[0].starts_with("FAIL") && line[0].contains("pulsar accept"), "{line:?}");
+}
+
+#[test]
+fn a_plain_doctor_starts_no_session() {
+    let world = world!();
+    let line = doctor(&world, &["the login inside a session"]);
+    assert!(line.len() == 1 && line[0].starts_with("note") && line[0].contains("not tested here"), "{line:?}");
+    assert_eq!(world.sessions(), Vec::<Value>::new());
+}
+
+/// One pass of a constellation of the builder alone, after which the runner looks at what is approved and what ended.
+/// While its session runs, the file of what was accepted becomes `given`. After the pass it is `kept` again, or nothing
+/// would start.
+fn pass_with_accepted(stage: &Stage, given: &str, kept: &str) {
+    let team = "description = \"Work.\"\nagents = [\"builder\"]\nschedule = \"*-*-* 02:00:00\"\n";
+    stage.world.write("config/demo/constellations/later.toml", team);
+    stage.world.sync();
+    stage.world.write("given.json", given);
+    let put = format!("cp '{}' '{}'", stage.world.path("given.json").display(), stage.world.path(ACCEPTED).display());
+    let call = json!({"tool": "Bash", "input": {"command": put}, "inside": true});
+    stage.world.plays("builder", json!([{"calls": [call], "report": "Done.\nLeft: nothing."}]));
+    let before = stage.world.sessions().len();
+    let ran = stage.world.pulsar(&["run", "demo-later"]);
+    assert_eq!(stage.world.sessions().len(), before + 1, "{ran:?}");
+    stage.world.write(ACCEPTED, kept);
+}
+
+/// A reviewer approved #9, and GitHub's stand-in leaves it open, so each later pass is asked to merge it.
+fn approved() -> (Stage, String) {
+    let (stage, pull) = reviewed();
+    let say = stage.file(".pulsar-run/say.md", "I ran the checks: 41 tests pass.");
+    let verdict = "pulsar verdict 9 --approve --text .pulsar-run/say.md";
+    stage.session("reviewer", vec![say, stage.reads(&pull.sha), does(verdict)]);
+    let mut status = stage.sent("POST", &format!("/statuses/{}", pull.sha)).remove(0);
+    status["creator"] = bot();
+    stage.world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", pull.sha), 200, json!([status]));
+    let kept = std::fs::read_to_string(stage.world.path(ACCEPTED)).expect("what was accepted");
+    (stage, kept)
+}
+
+#[test]
+fn a_damaged_file_of_accepted_settings_merges_nothing() {
+    let (stage, kept) = approved();
+    let merges = || stage.sent("PUT", "/pulls/9/merge").len();
+    let before = merges();
+    pass_with_accepted(&stage, "[]", &kept);
+    assert_eq!(merges(), before);
+    pass_with_accepted(&stage, &kept, &kept);
+    assert!(merges() > before, "with the file as it was, the pass merges");
+}
+
+#[test]
+fn a_pass_deletes_no_branch_when_the_accepted_commit_is_gone() {
+    let (stage, pull) = reviewed();
+    let kept = std::fs::read_to_string(stage.world.path(ACCEPTED)).expect("what was accepted");
+    let ended = json!({"number": pull.number, "node_id": "P_9", "title": "x", "user": bot(), "state": "closed",
+                       "head": {"ref": pull.branch, "sha": pull.sha, "repo": {"id": 10}}, "base": {"ref": TARGET, "repo": {"id": 10}}});
+    stage.world.github.answer("GET /repos/acme/demo/pulls", 200, json!([ended]));
+    stage.world.github.answer("GET /repos/acme/demo/pulls?state=open&per_page=100&page=1", 200, json!([]));
+    pass_with_accepted(&stage, &of_a_commit_that_is_gone(&kept), &kept);
+    assert_eq!(stage.tip(&pull.branch), pull.sha);
+    pass_with_accepted(&stage, &kept, &kept);
+    assert_eq!(stage.tip(&pull.branch), "", "with the commit that was accepted, the pass deletes it");
+}
