@@ -13,6 +13,7 @@ github = { path = "../github", version = "0.4.0-dev" }
 guard = { path = "../guard", version = "0.4.0-dev" }
 jobs = { path = "../jobs", version = "0.4.0-dev" }
 regex = "1"
+page = { path = "../page", version = "0.4.0-dev" }
 repository = { path = "../repository", version = "0.4.0-dev" }
 ring = "0.17"
 run = { path = "../run", version = "0.4.0-dev" }

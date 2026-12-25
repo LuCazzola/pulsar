@@ -4,20 +4,21 @@
 //! - [`computer`] is what is on this computer: the programs, the accounts, the places for jobs.
 //! - [`project`] is what the files on the default branch say.
 //! - [`hosted`] is what GitHub holds: the locks on the branches, the workflows, the labels.
+//! - [`page`] is the control page: its private repository, and who keeps it going.
 //!
 //! An item is good only when something said so. What gave no answer is a [`Found::Wrong`] or a [`Found::Note`].
 mod computer;
 mod hosted;
+mod page;
 mod project;
 
 use std::path::Path;
 
 use base::repository::Clone;
 use base::text::cut;
-use base::{Computer, Fault, Result, fail, files, routines, tables};
+use base::{Computer, Fault, Result, fail, routines, tables};
 use github::api::Api;
 use github::app_checks::{self, End};
-use run::preflight;
 
 /// One item of an install.
 pub struct Line {
@@ -103,15 +104,16 @@ pub fn look(computer: &Computer, checkout: &Path, plugin: Option<&Path>, hear: &
     report.done("the agents push over https, as the app", computer::pushes_as_the_app(&url));
     report.note("the login inside a session", "not tested here, because it costs a short session: `pulsar verify` tests it");
 
-    match Clone::open(computer, &repo, &url) {
+    let clone = Clone::open(computer, &repo, &url);
+    match &clone {
         Ok(clone) => {
-            let config = project::look(&install, &clone, &mut report);
-            hosted::look(&install, &clone, &config, sessions_held, &mut report);
+            let config = project::look(&install, clone, &mut report);
+            hosted::look(&install, clone, &config, sessions_held, &mut report);
         }
-        Err(fault) => report.wrong("the repository's files can be read", not_known(&fault)),
+        Err(fault) => report.wrong("the repository's files can be read", not_known(fault)),
     }
     timers(&install, &mut report);
-    page(&install, &mut report);
+    page::look(&install, clone.as_ref().ok(), &mut report);
     Ok(())
 }
 
@@ -131,24 +133,4 @@ fn timers(install: &Install, report: &mut Report) {
         };
         report.note(format!("constellation {name}"), state);
     }
-}
-
-/// Of the control page only what a session must never reach. The rest needs the page's state repository in Rust (#47).
-fn page(install: &Install, report: &mut Report) {
-    const PAGE: &str = "the control page";
-    let file = install.computer.config.join("page.json");
-    let page = match files::object(&file) {
-        Ok(page) => page.unwrap_or_default(),
-        Err(fault) => return report.wrong(PAGE, format!("{fault}. Set it up again with `pulsar page`")),
-    };
-    if !tables::get::<Vec<String>>(&page, "repos").iter().any(|repo| repo == install.repo) {
-        return report.note(PAGE, "not set up here: `pulsar page`");
-    }
-    let closed = preflight::page_is_closed(install.computer, install.repo, install.url);
-    report.done("no agent session reaches the state repository", closed);
-    report.note(
-        PAGE,
-        "this pulsar does not check yet that the state repository is private and holds pulsar's files only, that your login may control \
-         pulsar, that this computer looks for requests and writes its state, and that the page has the files of its version",
-    );
 }

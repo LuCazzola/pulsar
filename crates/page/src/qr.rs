@@ -48,6 +48,21 @@ pub fn encode(data: &[u8]) -> Result<Vec<Vec<bool>>> {
     Ok((0..8).map(drawn).min_by_key(|code| penalty(code)).unwrap_or_default())
 }
 
+/// The code for a terminal, with the quiet zone around it: two rows of modules in one line, black on white in any color scheme.
+pub fn lines(code: &[Vec<bool>]) -> Vec<String> {
+    const QUIET: usize = 4;
+    let size = code.len() + 2 * QUIET;
+    let is_dark = |row: usize, column: usize| {
+        let of = |at: usize| at.checked_sub(QUIET);
+        of(row).zip(of(column)).and_then(|(row, column)| code.get(row)?.get(column)).copied().unwrap_or(false)
+    };
+    // Both are of the fixed part of the 256 colors, which no theme changes.
+    let color = |row: usize, column: usize| if is_dark(row, column) { 16 } else { 231 };
+    let cell = |row: usize, column: usize| format!("\x1b[38;5;{};48;5;{}m▀", color(row, column), color(row + 1, column));
+    let line = |row: usize| (0..size).map(|column| cell(row, column)).collect::<String>() + "\x1b[0m";
+    (0..size).step_by(2).map(line).collect()
+}
+
 /// The bits that say how long the data is.
 fn length_bits(version: usize) -> usize {
     if version < 10 { 8 } else { 16 }

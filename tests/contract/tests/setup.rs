@@ -587,6 +587,49 @@ fn doctor_names_a_page_that_a_session_can_reach() {
 }
 
 #[test]
+fn doctor_names_what_is_wrong_with_the_page() {
+    let mut world = world!();
+    let page = world.with_page();
+    let world = page.world;
+    let (looks, written, on) = ("this computer looks for the page's requests", "the last state written", "this computer is on the page");
+    for item in [looks, written, on] {
+        assert!(line_on(world, item).starts_with("FAIL"), "nothing was set up or written yet: {item}");
+    }
+    assert_eq!(page.pulsar(&["page"]).code, Some(0));
+    page.look();
+    let private = "the state repository is private";
+    let may = "your login may control pulsar in this repository";
+    let files = "the state repository holds pulsar's files only";
+    for item in [looks, written, on, private, may, files] {
+        assert!(line_on(world, item).starts_with("pass"), "{item}");
+    }
+
+    let same = "the page has the files of this version";
+    assert_eq!(line_on(world, same), format!("note  {same}: not compared yet"));
+    let warning = "The page is not the one of pulsar: js/vault.js differs. Do not sign in there";
+    let live = json!({"address": "https://lucazzola-pulsar.github.io/", "version": "0.3.22", "sure": true, "said": warning});
+    world.write("state/page/live.json", &live.to_string());
+    assert_eq!(line_on(world, same), format!("FAIL  {same}: {warning}"));
+
+    let memory = files_below(&world.path("state/page")).into_keys().find(|path| path.ends_with("/look.json")).expect("what the loop knows");
+    let mut old: Value = serde_json::from_slice(&fs::read(&memory).expect("its note")).expect("JSON");
+    old["written"] = json!(old["written"].as_f64().expect("a time") - 3600.0);
+    fs::write(&memory, old.to_string()).expect("its note");
+    assert!(line_on(world, written).starts_with("FAIL"), "a state of an hour ago");
+
+    // An organization is no person, and the settings name nobody.
+    let owner = json!({"login": "acme", "id": 1, "type": "Organization"});
+    let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": false, "owner": owner, "default_branch": "main"});
+    world.github.answer("GET /repos/acme/demo", 200, about);
+    let refused = line_on(world, may);
+    assert!(refused.starts_with("FAIL") && refused.contains("[trust] control"), "{refused}");
+
+    world.github.hosted(|page| page.about.as_mut().expect("the state repository")["private"] = json!(false));
+    let open = line_on(world, "the state repository");
+    assert!(open.starts_with("FAIL") && open.contains("not private"), "{open}");
+}
+
+#[test]
 fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted() {
     let world = world!(&format!("{CONFIG}[checks]\ntest = \"make test\"\n")).with_reporter();
     world.program("socat", "exit 0");

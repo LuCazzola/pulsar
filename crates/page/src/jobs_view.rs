@@ -1,0 +1,56 @@
+//! What the page shows of jobs and places: nicknames, and no private word.
+use base::{Computer, Result};
+use jobs::names::{Names, words_here};
+use jobs::place::{Place, every};
+use jobs::store::{self, Job};
+use jobs::there::There;
+use serde_json::{Value, json};
+
+const SHOWN: usize = 50;
+const NOTE_CHARS: usize = 500;
+
+/// The last jobs of a repository, the newest first. `said` has what the person and the agent said about each one.
+pub fn jobs(computer: &Computer, repo: &str, said: impl Fn(&str) -> Value) -> Result<Vec<Value>> {
+    let places = every(computer).0;
+    let ours = store::every(computer).into_iter().rev().filter(|job| job.repo == repo).take(SHOWN);
+    let shown = |job: Job| {
+        let mut one = facts(computer, &job, places.iter().find(|place| place.name().as_str() == job.place))?;
+        for (key, value) in said(&job.id).as_object().into_iter().flatten() {
+            one[key] = value.clone();
+        }
+        Ok(one)
+    };
+    ours.map(shown).collect()
+}
+
+fn facts(computer: &Computer, job: &Job, place: Option<&Place>) -> Result<Value> {
+    let there = place.map(|place| There::new(computer, place));
+    let names = there.as_ref().map_or_else(|| Names::new(&words_here(computer)), |there| there.names(&[]))?;
+    // After so many hours it is stopped.
+    let most = there.map_or(1.5 * job.hours, |there| there.allowed_seconds(job) as f64 / 3600.0);
+    Ok(json!({
+        "id": job.id, "issue": job.issue, "place": job.place, "state": job.state.name(), "gpus": job.gpus, "progress": job.progress,
+        "asked": job.asked, "started": job.started, "ended": job.ended, "hours": job.hours, "files": job.files,
+        "name": names.clean(&job.name), "note": names.clean(&job.note).chars().take(NOTE_CHARS).collect::<String>(),
+        "stopping": store::stopping(computer, job).is_some(), "most": (100.0 * most).round() / 100.0,
+        "say": [], "thinking": false, "why": "",
+    }))
+}
+
+/// The places that the agents of a project, `owner/name`, may use.
+pub fn places(computer: &Computer, project: &str) -> Result<Vec<Value>> {
+    every(computer).0.iter().filter(|place| place.serves(project)).map(|place| about(computer, place)).collect()
+}
+
+fn about(computer: &Computer, place: &Place) -> Result<Value> {
+    let there = There::new(computer, place);
+    let (facts, names, busy) = (there.facts(), there.names(&[])?, store::active_at(computer, place.name().as_str()));
+    let is_taken = |uuid: &str| busy.iter().flat_map(|job| &job.gpu).any(|gpu| gpu.uuid == uuid);
+    let gpus = facts.seen.iter().flat_map(|seen| &seen.gpus);
+    let gpus: Vec<Value> = gpus.map(|gpu| json!({"name": names.clean(&gpu.name), "gb": gpu.gb, "taken": is_taken(&gpu.uuid)})).collect();
+    Ok(json!({
+        "name": place.name().as_str(), "kind": place.kind().name(), "about": names.clean(place.about()), "jobs": busy.len(),
+        "jobs_most": place.limits().jobs, "gpus": gpus, "away": facts.away.as_ref().map_or("", |away| &away.since),
+        "needs_login": facts.away.as_ref().is_some_and(|away| away.login), "ready": there.is_ready(),
+    }))
+}
