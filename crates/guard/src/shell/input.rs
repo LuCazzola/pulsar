@@ -44,7 +44,7 @@ fn shell_at(words: &[String]) -> Option<usize> {
 }
 
 /// A word without its expansions: what stands there whatever they give.
-fn unexpanded(word: &str) -> String {
+pub(super) fn unexpanded(word: &str) -> String {
     let (mut out, mut rest) = (String::new(), word.chars().peekable());
     while let Some(c) = rest.next() {
         if c != '$' {
@@ -128,12 +128,18 @@ fn makes_commands(words: &[String]) -> bool {
     // Also the words behind the shell: the sign of `-I` can be the name of one. A place too many only refuses more.
     let places = places(&words[from + 1..]);
     let has_place = |text: &String| places.iter().any(|place| text.contains(place));
-    (from + 1..words.len()).filter(|at| is_shell(&words[*at])).any(|at| {
+    // Behind a program that only prints or searches, the name of a shell is a mere word: `xargs grep bash`.
+    let only_reads = |at: &usize| {
+        let name = words[*at].as_str();
+        (PRINTS.contains(&base(name)) || LOOKS_UP.contains(&base(name))) && !places.contains(&name)
+    };
+    let end = names.iter().copied().find(|at| *at > from && only_reads(at)).unwrap_or(words.len());
+    (from + 1..end).filter(|at| is_shell(&words[*at])).any(|at| {
         let args = &words[at + 1..];
         let Ok(shell) = arguments(args) else { return may_read(words, at, has_place) };
         match shell.text {
             // With nothing behind `-c`, or with the place of a word in it, the text is the input.
-            Some(text) => args.get(text).is_none_or(has_place),
+            Some(text) => shell.from_input || args.get(text).is_none_or(has_place),
             // Words of the input come behind the shell. With no file in front of them, they are its options, such as `-c`.
             // `bash -n` runs nothing, so there the words are files that it only reads.
             None => shell.from_input || !shell.runs_nothing && args.iter().all(|arg| arg.starts_with(['-', '+']) || has_place(arg)),
@@ -200,10 +206,7 @@ fn takes_commands(words: &[String], level: usize) -> bool {
         return true; // `. /dev/stdin`
     }
     let Ok(shell) = arguments(args) else { return may_read(words, at, |_| false) };
-    match shell.text {
-        Some(text) => args.get(text).is_some_and(hands_on),
-        None => shell.from_input,
-    }
+    shell.from_input || shell.text.and_then(|text| args.get(text)).is_some_and(hands_on)
 }
 
 /// A text as `printf` or `echo -e` puts it out. A sign that is spelled by its number can be any, so it is refused.

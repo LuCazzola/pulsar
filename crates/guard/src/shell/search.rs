@@ -301,7 +301,7 @@ const BEHIND: [&str; 11] = [
     " ./../../../../../../../../../../dev/stdin",
 ];
 /// Other ways into a shell.
-const INPUTS: [(&str, &str); 51] = [
+const INPUTS: [(&str, &str); 54] = [
     ("coproc bash; echo '", "' >&${COPROC[1]}; exec {COPROC[1]}>&-; wait"),
     ("function f { bash; }; f <<<'", "'"),
     ("y='", "'; bash <<<\"$y\""),
@@ -362,6 +362,9 @@ const INPUTS: [(&str, &str); 51] = [
     ("echo '", "' | . -- /dev/stdin"),
     ("echo '", "' | BASH_ENV+=/dev/stdin bash -c :"),
     ("echo '", "' | env --split='bash -s'"),
+    ("bash -c 'ls *; ", "'"),
+    ("sh -ec '[ -d x ]; ", "'"),
+    ("echo '", "' | bash -s -- -c ls"),
     // A `#` that begins a comment behind a split line.
     ("echo \"$(echo \\\n# (\n) \"; ", "; echo \")\""),
 ];

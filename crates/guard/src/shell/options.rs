@@ -2,7 +2,7 @@
 //!
 //! Where a word can be anything, such as `$x`, the answer is the one that lets a shell read the most.
 use super::Unsure;
-use super::input::{is_file, is_open};
+use super::input::{is_file, is_open, unexpanded};
 
 /// The long options of bash, `--no-config` of fish and `--no-rcs` of zsh. Bash takes each also with one `-`, in front of the
 /// short options.
@@ -33,10 +33,10 @@ const LETTERS: &str = "abefhkmptuvxBCEHIPTVlr";
 
 #[derive(Debug, Default)]
 pub(crate) struct Arguments<'a> {
-    /// Where the text of `-c` stands, which can be behind the last argument. A `-c` behind a script counts too: the script can
-    /// run what it gets.
+    /// Where the text of `-c` stands, which can be behind the last argument. A `-c` behind a script, or behind `-s`, counts too:
+    /// what runs there can run what it gets.
     pub text: Option<usize>,
-    /// With no text, its commands can come from its input.
+    /// Its commands can come from its input. Never so with a `-c` of its own.
     pub from_input: bool,
     /// The file of `--rcfile` or `--init-file`.
     pub start_file: Option<&'a str>,
@@ -71,7 +71,8 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
     let mut at = 0;
     while let Some(arg) = args.get(at) {
         at += 1;
-        if is_open(arg) || arg.starts_with(['-', '+']) && arg.contains('$') {
+        // Behind `-c`, a word that is no option is the text, whatever signs it has.
+        if !read.command && (is_open(arg) || arg.starts_with(['-', '+']) && arg.contains('$')) {
             if read.runs_nothing() {
                 at -= 1; // the script
                 break;
@@ -79,8 +80,8 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
             read.anything = true;
             continue;
         }
-        // The `;` and `+` end `find -exec`, and are no script.
-        if ["-", "--", ";", "+"].contains(&arg.as_str()) {
+        // The `;` and `+` end `find -exec`, also with an empty variable on them, and are no script.
+        if arg == "-" || arg == "--" || [";", "+"].contains(&unexpanded(arg).as_str()) {
             break;
         }
         if !arg.starts_with(['-', '+']) {
@@ -128,12 +129,10 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
     let (text, from_input) = if read.command {
         (Some(at), false)
     } else {
-        match rest.first().filter(|_| !read.input) {
-            Some(script) => (behind_a_script(rest).map(|text| at + text), !is_file(script)),
-            None => (None, true),
-        }
+        let script = rest.first().filter(|_| !read.input);
+        (behind_a_script(rest).map(|text| at + text), read.anything || script.is_none_or(|file| !is_file(file)))
     };
-    Ok(Arguments { text, from_input: !runs_nothing && (from_input || read.anything), start_file, runs_nothing })
+    Ok(Arguments { text, from_input: !runs_nothing && from_input, start_file, runs_nothing })
 }
 
 /// Where the text of a `-c` stands that is an argument of a script.
@@ -162,6 +161,10 @@ mod tests {
         for args in ["y.sh", "-x y.sh --no-such-option", "-euo pipefail y.sh a", "-- y.sh", "-n $x", "--version", "--help", "-n y.sh"] {
             assert!(read(args).is_ok_and(|(text, input, _)| text.is_none() && !input), "{args}");
         }
+        for args in ["-c ls*", "-c [a]", "-ec {}", "-c $x"] {
+            assert_eq!(read(args), Ok((Some(1), false, false)), "{args}");
+        }
+        assert_eq!(read("-s -- -c ls"), Ok((Some(3), true, false)));
         assert_eq!(read("-in"), Ok((None, true, false))); // an interactive shell ignores `-n`
         for args in ["--no-such-option", "-y", "--rcfile=x", "-x -login"] {
             assert_eq!(read(args), Err(Unsure::Option), "{args}");
