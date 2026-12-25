@@ -14,16 +14,18 @@ fn synced_behind(who: Person, others: Person) -> Ran {
     let accepted = world.main();
     let settings = CONFIG.replace("allowed_domains = [", "allowed_domains = [\"example.org\", ");
     let changed = world.merge(who, &[(".skills/pulsar/config.toml", &settings)]);
-    let newest = world.merge(others, &[("later.txt", "x")]);
+    let later = world.merge(others, &[("later.txt", "x")]);
+    let newest = world.merge(others, &[("later.txt", "y")]);
     let entry = |id: usize, who: Person, before: &str, after: &str| {
         let actor = json!({"login": who.0, "id": who.1, "type": "User"});
         json!({"id": id, "activity_type": "push", "actor": actor, "before": before, "after": after})
     };
-    // The others push one commit, take it back, and so on. The last push leaves it there.
+    // The others push two commits, take both back, and so on. The last push leaves both there. With one commit, 100 changes would
+    // end where they began: Python, which gets the same page again, would then read it ten times and take a minute.
+    let turn = [&changed, &later, &newest];
     let mut record = vec![entry(1, who, &accepted, &changed)];
     for at in 0..101 {
-        let (before, after) = if at % 2 == 0 { (&changed, &newest) } else { (&newest, &changed) };
-        record.insert(0, entry(at + 2, others, before, after));
+        record.insert(0, entry(at + 2, others, turn[at % 3], turn[(at + 1) % 3]));
     }
     world.github.answer(&format!("GET /repos/{REPOSITORY}/activity"), 200, Value::Array(record));
     world.pulsar(&["sync"])
@@ -35,7 +37,7 @@ fn a_change_of_settings_behind_a_hundred_others_is_found() {
     let refused = |ran: &Ran| ran.code == Some(1) && ran.err.contains("you did not accept that");
     assert!(refused(&theirs), "{theirs:?}");
     if program::that_does("sync") == program::python() {
-        assert!(refused(&mine) && mine.err.contains("not known by whom (GitHub's record"), "Python does it too now: {mine:?}");
+        assert!(refused(&mine) && mine.err.contains("GitHub's record of `main` has a gap"), "Python does it too now: {mine:?}");
         return;
     }
     assert!(mine.code == Some(0) && mine.out.contains("took the settings that you changed"), "{mine:?}");
