@@ -171,7 +171,7 @@ impl ClaudeCode {
     }
 
     /// Whether the smallest sandbox can be made here, else why not.
-    fn sandbox_problem(env: &Environment) -> Option<String> {
+    fn bubblewrap_problem(env: &Environment) -> Option<String> {
         let mut probe = Command::new("bwrap");
         probe.args(["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user", "--unshare-net", "true"]).env_clear().envs(env.iter());
         let said = end_of(probe, Some(ASK));
@@ -370,7 +370,7 @@ impl CodingAgent for ClaudeCode {
         if let Some((tool, package)) = SANDBOX.iter().find(|(tool, _)| find(tool, env.path()).is_none()) {
             return state.lacks(format!("`{tool}` is not installed, and the sandbox needs it"), format!("Install the package {package}"));
         }
-        match Self::sandbox_problem(&env) {
+        match Self::bubblewrap_problem(&env) {
             Some(why) => {
                 state.lacks(format!("bubblewrap cannot make a sandbox: {why}"), "`pulsar setup` shows the command that repairs it")
             }
@@ -469,6 +469,31 @@ impl CodingAgent for ClaudeCode {
 
     fn skill_files(&self) -> &'static [&'static str] {
         &[".claude/skills/*/SKILL.md"]
+    }
+
+    fn program(&self) -> &'static str {
+        PROGRAM
+    }
+
+    fn sandbox_tools(&self) -> &'static [(&'static str, &'static str)] {
+        &SANDBOX
+    }
+
+    fn sandbox_problem(&self, env: &Environment) -> Option<String> {
+        Self::bubblewrap_problem(env)
+    }
+
+    fn install_command(&self) -> &'static [&'static str] {
+        &["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"]
+    }
+
+    fn login_command(&self, computer: &Computer, account: &Path) -> Vec<String> {
+        let named = known::account_env(computer, account).map(|(name, folder)| format!("{name}={folder}"));
+        std::iter::once("env".to_string()).chain(named).chain([PROGRAM, "auth", "login"].map(String::from)).collect()
+    }
+
+    fn skill_commands(&self) -> &'static [&'static [&'static str]] {
+        &[&[PROGRAM, "plugin", "marketplace", "add", "LuCazzola/skills"], &[PROGRAM, "plugin", "install", "pulsar@lucazzola"]]
     }
 
     fn run(&self, computer: &Computer, session: &Session, _: Checked) -> Result<End> {

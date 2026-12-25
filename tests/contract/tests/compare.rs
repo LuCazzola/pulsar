@@ -234,9 +234,6 @@ const RUST_LACKS: &[(&str, u32)] = &[
     ("login-guard --harness", 150), // a hook's option: brought, or named as dropped
     ("page-look", 49),
     ("session-guard --harness", 150),
-    ("setup --plan", 48),
-    ("setup apply", 48),
-    ("setup status", 48),
     ("talk-guard --harness", 150),
 ];
 
