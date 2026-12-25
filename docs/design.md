@@ -59,6 +59,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | Crate | For | May import |
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
+| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, and the tokens of the app | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
@@ -73,13 +74,16 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A `Team` in a file passed each check.** `teamfile.rs` in `base` makes one only from data that it checked, for `save` and for `take`. So no computer writes a team that another one refuses.
 - **A person's own JSON keeps its order.** `ordered.rs` reads it so, and a clean-up of `.claude/settings.json` moves none of its lines.
 - **A hook of the plugin never fails.** `pulsar hook` runs before all that can end with a fault. What it cannot read makes it silent. It counts the rules of WRITING.md with `guard::writing`, as the guard of a session does.
-- **`guard` alone decides who is trusted and what a role may do.** `status` asks it too. It decides from the facts that it is given.
+- **`guard` alone decides who is trusted and what a role may do.** The commands on GitHub and `status` ask it too. It decides from the facts that it is given.
 - **`guard` can reach no network.** From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
 - **Every fault of a guard refuses the call.** The coding agent runs a call after every exit code but 2. So broken input, an unknown tool and a panic each end with 2.
 - **`session` gets what a session may reach as data.** A `Policy` has the paths, the hosts and the command line of each guard. So the crate needs no line of the guards, and it does not decide who may do what.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
+- **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
+- **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.
+- **No answer is no yes.** Where GitHub gives no answer or one of another form, a command ends with the reason.
 
 `cargo test -p contract` tests the program that `PULSAR_BIN` names, from outside. `tests/contract/COVERAGE.md` says which commands Rust has.
 

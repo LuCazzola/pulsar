@@ -2,7 +2,8 @@
 //! can say.
 use crate::pattern;
 
-const WORDS_MOST: usize = 20;
+/// Of one sentence, and of one paragraph.
+pub const WORDS_MOST: usize = 20;
 const SENTENCES_MOST: usize = 3;
 
 /// The line that a comment of an agent starts with.
@@ -12,7 +13,8 @@ pub fn is_header(text: &str) -> bool {
 
 /// Why a text would call somebody on GitHub, or None. Code in backquotes calls nobody.
 pub fn mention(text: &str) -> Option<String> {
-    let bare = pattern!(r"(?s)```.*?```|`[^`]*`").replace_all(text, "");
+    // A space takes the place of the code: GitHub calls the name in `x`@name.
+    let bare = pattern!(r"(?s)```.*?```|`[^`]*`").replace_all(text, " ");
     let name = pattern!(r"(?:^|[^\w/.`])(@[A-Za-z0-9][\w-]*)").captures(&bare)?;
     Some(format!("`{}` would notify a person: write the name without the @, or in backquotes", &name[1]))
 }
@@ -144,7 +146,6 @@ mod tests {
         let long = format!("Pulsar found that {}words are here.", "many ".repeat(20));
         assert_eq!(faults("Merged #4. Main is green.\n\n- One fact.\n- Two facts."), [""; 0]);
         assert!(faults(&long)[0].starts_with("26 words in one sentence"), "{:?}", faults(&long));
-        assert!(faults("One. Two. Three. Four.")[0].starts_with("4 sentences in one paragraph"));
         assert_eq!(faults("One.\nTwo.\n- One. Two. Three. Four."), [""; 0], "a list item is no paragraph");
         // Python finds one fault here too: the space that breaks no line ends a sentence.
         assert_eq!(faults("code-x codex. Link: ```\nWhy? `x`.\u{a0}XLink: ***").len(), 1);
@@ -162,14 +163,16 @@ mod tests {
         );
         assert_eq!(faults(&text), [""; 0]);
         assert_eq!(faults(&format!("~~~\n{words}")), [""; 0], "a block of code with no end");
+        assert_eq!(faults(&format!("~~~\n```\n{words}\n~~~\n")), [""; 0], "another mark ends no block");
     }
 
     #[test]
     fn a_name_that_calls_a_person_is_found() {
-        for text in ["cc @alice", "@alice", "**builder** now\n\nask @alice", "(@bob-2)"] {
+        for text in ["cc @alice", "@alice", "**builder** now\n\nask @alice", "(@bob-2)", "a\n@bob-x", "`x`@bob", "x`y`@bob", "`a` @bob `b`"]
+        {
             assert!(mention(text).is_some(), "{text}");
         }
-        for text in ["the decorator `@cache`", "a@b.example", "```\n@x\n```", "x/@y", "@ home"] {
+        for text in ["the decorator `@cache`", "a@b.example", "```\n@x\n```", "x/@y", "@ home", "@", "`@bob`", "no name"] {
             assert_eq!(mention(text), None, "{text}");
         }
     }

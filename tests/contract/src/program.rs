@@ -38,6 +38,19 @@ const IN_RUST: &[&str] = &[
     "sync",
     "team",
     "update",
+    // What a session and a person read and write on GitHub.
+    "approve",
+    "ask",
+    "challenge",
+    "issue",
+    "issues",
+    "milestone",
+    "notebook",
+    "pulls",
+    "record",
+    "runs",
+    "unblock",
+    "waiting",
 ];
 
 /// What is a script of its own in the Python program, and a command of `pulsar` in another one.
