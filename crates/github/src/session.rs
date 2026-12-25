@@ -23,8 +23,8 @@ use crate::Gh;
 
 /// The session's own folder in the working copy. Git ignores it.
 pub const SCRATCH: &str = ".pulsar-run";
-const ASKS: &str = "asks";
-const ANSWERS: &str = "answers";
+pub const ASKS: &str = "asks";
+pub const ANSWERS: &str = "answers";
 /// The longest that the runner may take for an answer.
 const WAIT: Duration = Duration::from_secs(240);
 
@@ -175,7 +175,7 @@ fn wait_for(answer: &Path) -> Result<String> {
 }
 
 /// A name that nobody can guess, in the form of a UUID.
-fn new_name() -> Result<String> {
+pub fn new_name() -> Result<String> {
     let mut bytes = [0u8; 16];
     SystemRandom::new().fill(&mut bytes).map_err(|_| Fault::new("this computer gives no random numbers"))?;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();

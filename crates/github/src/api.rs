@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use ureq::Agent;
 use ureq::config::RedirectAuthHeaders;
-use ureq::http::{Method, Request};
+use ureq::http::{Method, Request, StatusCode};
 use ureq::tls::TlsConfig;
 
 use crate::data;
@@ -43,6 +43,16 @@ impl Api {
 
     /// The answer to one call. `secret` is a token or a proof.
     pub(crate) fn call<T: DeserializeOwned>(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<T> {
+        let (status, said) = self.answer(method.clone(), path, secret, body)?;
+        if !status.is_success() {
+            let why = said["message"].as_str().map(|why| format!(": {}", base::text::cut(why, 160))).unwrap_or_default();
+            return fail(format!("GitHub answered {} to {method} {path}{why}", status.as_u16()));
+        }
+        data::read(said, path)
+    }
+
+    /// What GitHub said, also when it refused.
+    pub(crate) fn answer(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<(StatusCode, Value)> {
         let request = Request::builder()
             .method(method.clone())
             .uri(format!("{}{path}", self.address))
@@ -54,12 +64,6 @@ impl Api {
         let silent = |error: ureq::Error| Fault::new(format!("GitHub could not be reached: {error}"));
         let mut answer = self.agent.run(request).map_err(silent)?;
         let text = answer.body_mut().read_to_string().map_err(silent)?;
-        let status = answer.status();
-        let said: Value = serde_json::from_str(&text).unwrap_or_default();
-        if !status.is_success() {
-            let why = said["message"].as_str().map(|why| format!(": {}", base::text::cut(why, 160))).unwrap_or_default();
-            return fail(format!("GitHub answered {} to {method} {path}{why}", status.as_u16()));
-        }
-        data::read(said, path)
+        Ok((answer.status(), serde_json::from_str(&text).unwrap_or_default()))
     }
 }

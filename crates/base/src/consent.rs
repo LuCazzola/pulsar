@@ -140,13 +140,20 @@ fn keep(computer: &Computer, repo: &str, commit: &str, now: &Table) -> Result<()
 
 /// `config.toml` as this computer accepted it. Where nothing was accepted yet, it is that of the default branch, and nothing starts.
 pub fn accepted_config(computer: &Computer, clone: &Clone) -> Result<Table> {
+    accepted_state(computer, clone).map(|(_, config)| config)
+}
+
+/// The same with its commit: a session works on that one, whatever was merged since.
+pub fn accepted_state(computer: &Computer, clone: &Clone) -> Result<(String, Table)> {
     let commit = kept(computer, &clone.repo)?.map_or_else(|| clone.main(), |table| tables::text(&table, "commit").to_string());
     if !clone.has(&format!("{commit}^{{commit}}")) {
         return fail(format!(
             "commit {commit}, whose settings were accepted here, is not on this computer. Run in a terminal: pulsar accept"
         ));
     }
-    tables::parse(&text_at(clone, &commit)?).map_err(|error| Fault::new(format!("{CONFIG} is not valid TOML: {error}")))
+    let config = tables::parse(&text_at(clone, &commit)?);
+    let config = config.map_err(|error| Fault::new(format!("{CONFIG} is not valid TOML: {error}")))?;
+    Ok((commit, config))
 }
 
 fn text_at(clone: &Clone, commit: &str) -> Result<String> {

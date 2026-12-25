@@ -38,6 +38,29 @@ fn a_login_is_for_this_person_alone_and_ends_with_its_use() {
     assert!(!at.exists() && github.open_tokens().is_empty(), "the login goes on after its use");
 }
 
+/// A session is longer than the hour of a token.
+#[test]
+fn a_renewed_login_has_the_new_token_and_all_of_them_end_with_it() {
+    let (github, folder) = (GitHub::start(), tempfile::tempdir().expect("a folder"));
+    let at = folder.path().join("gh");
+    let mut login = Login::write(token(&github), "demo-app[bot]", &at).expect("a login");
+    for open in [2, 3] {
+        let next = token(&github);
+        let secret = next.secret().to_string();
+        login.renew(next).expect("a renewal");
+        assert_eq!(github.open_tokens().len(), open, "a call that has the token before it still works");
+        let files: Vec<_> = at.read_dir().expect("the folder").map(|entry| entry.expect("a file").path()).collect();
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert!(files.iter().all(|file| file.metadata().expect("it").permissions().mode() & 0o777 == 0o600));
+        let holds = |file: &std::path::PathBuf| std::fs::read_to_string(file).expect("a text").matches(&secret).count();
+        assert_eq!(files.iter().map(holds).sum::<usize>(), 2);
+    }
+    drop(login);
+    assert!(!at.exists());
+    // GitHub ended the oldest by its hour, which the stand-in does not know.
+    assert_eq!(github.open_tokens().len(), 1);
+}
+
 #[test]
 fn a_login_that_cannot_be_written_ends_its_token() {
     let (github, folder) = (GitHub::start(), tempfile::tempdir().expect("a folder"));
