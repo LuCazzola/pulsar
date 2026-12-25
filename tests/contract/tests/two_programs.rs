@@ -377,6 +377,62 @@ fn taken_over(python_first: bool) {
     assert_eq!(moves.last().map(|call| &call.body["labels"]), Some(&json!(["bug", "in-progress"])));
     assert!(said.last().is_some_and(|call| call.body["body"].to_string().contains("zebra")), "{said:?}");
     assert_eq!(done(world.pulsar(&["job", "list"])), done(python(&world, &["job", "list"])), "the lists differ");
+
+    // A later session reads the result beside its working copy, and no copy of it stays there.
+    let reads = format!("{bin} job result {id} && cat ../answers/job-{id}/made", id = job["id"].as_str().expect("its id"));
+    world.plays("reporter", json!([{"calls": [{"tool": "Bash", "input": {"command": reads}}]}]));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    let sessions = world.sessions();
+    let read = &sessions.last().expect("a session")["calls"][0]["result"];
+    assert!(read["ok"] == true && read["out"].as_str().is_some_and(|out| out.ends_with("code\n")), "{read}: {ran:?}");
+    for run in std::fs::read_dir(world.path("state/runs/demo-reporter")).expect("its runs").flatten() {
+        let left = std::fs::read_dir(run.path().join("answers")).into_iter().flatten().flatten();
+        let left: Vec<_> = left.map(|entry| entry.file_name()).filter(|name| name.to_string_lossy().starts_with("job-")).collect();
+        assert!(left.is_empty(), "the results stay with the run: {left:?}");
+    }
+}
+
+/// The gardener's computer runs Python, and the builder's the program under test. Each round both push a claim of one issue.
+#[test]
+fn a_lock_holds_between_the_two_programs() {
+    let stage = Stage::new(world!(&config()));
+    (5..=9).for_each(|number| drop(stage.issue(number, contract::github::bot(), &["ready-for-agent"])));
+    done(stage.world.pulsar_on("b", &["sync"]));
+    let place = stage.world.path("race").display().to_string();
+    std::fs::create_dir_all(&place).expect("a folder of the case");
+    // Both wait for each other before a round, and at the end: a session that ends frees its locks. The builder has #9 before
+    // the gardener asks. So a program that refuses each push does not pass as the loser of each race.
+    let claims = |me: &str, other: &str| {
+        let branch = format!("agents/pulsar/{me}/issue-$n");
+        stage.script(&format!(
+            "meet() {{\n  touch {place}/{me}-$1\n  for _ in $(seq 2000); do [ -f {place}/{other}-$1 ] && return; sleep 0.005; done\n  \
+             exit 99\n}}\nclaim() {{ pulsar push {branch} >&2 && echo \"won $n\"; }}\nfor n in 5 6 7 8 9; do\n  \
+             git branch -q --no-track {branch} origin/{TARGET} || exit 99\n  [ {me}$n = builder9 ] && claim\n  meet $n\n  \
+             [ {me}$n = builder9 ] || claim\ndone\nmeet end\n"
+        ))
+    };
+    let theirs = json!([{"calls": [{"tool": "Bash", "input": {"command": claims("gardener", "builder").command}, "inside": true}]}]);
+    stage.world.plays("gardener", theirs);
+    let (ours, ran) = std::thread::scope(|scope| {
+        let there = scope.spawn(|| {
+            let mut command = stage.world.command(&program::python());
+            command.env("PULSAR_HOME", stage.world.path("state-b")).env("PULSAR_UNIT_DIR", stage.world.path("units-b"));
+            command.args(["run", "demo-gardener"]).output().expect("Python starts")
+        });
+        let ours = stage.session("builder", vec![does(claims("builder", "gardener"))]).remove(0);
+        (ours, there.join().expect("the session ends"))
+    });
+    let sessions = stage.world.sessions();
+    let theirs = sessions.iter().find(|session| session["agent"] == "gardener").expect("its session");
+    let theirs = theirs["calls"][0]["result"]["out"].as_str().expect("what it said");
+    for number in 5..=9 {
+        let won = |said: &str| said.lines().any(|line| line == format!("won {number}"));
+        assert!(number != 9 || won(&ours), "nobody else had #9: `{ours}`: {ran:?}");
+        assert!(won(&ours) != won(theirs), "#{number}: `{ours}` and `{theirs}`: {ran:?}");
+        let there = |agent: &str| !stage.tip(&format!("agents/pulsar/{agent}/issue-{number}")).is_empty();
+        assert_eq!((there("builder"), there("gardener")), (won(&ours), won(theirs)), "#{number}");
+    }
+    assert!(stage.locks().is_empty(), "a session that ended keeps no lock: {:?}", stage.locks());
 }
 
 /// Neither program wrote this state folder: its files are as 0.3.22 left them on a computer that was in use.
@@ -418,7 +474,7 @@ fn both_programs_read_a_state_folder_of_0_3_22() {
     assert_eq!(json_file(&accepted), before, "a command that only shows took other settings");
 }
 
-/// Each form of a push, once with each program, in one session. Python's runner answers both.
+/// Each form of a push, once with each program, in one session. The runner under test answers both.
 #[test]
 fn a_push_says_and_does_the_same_in_both_programs() {
     let stage = Stage::new(world!(&config()));

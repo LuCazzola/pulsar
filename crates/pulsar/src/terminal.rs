@@ -10,9 +10,11 @@ use base::programs::find;
 use base::{Fault, Result, fail};
 use rustix::termios::{LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 
+use crate::paint;
+
 /// What the person types after these words. None when the terminal closes.
 pub fn ask(question: &str) -> Option<String> {
-    say(question);
+    say(&paint::text(question));
     let mut answer = String::new();
     (stdin().read_line(&mut answer).unwrap_or(0) > 0).then(|| answer.trim().to_string())
 }
@@ -59,7 +61,7 @@ pub fn line(question: &str, shown: bool) -> Result<String> {
     const CTRL_D: u8 = 4;
     const BACK: [u8; 2] = [8, 127];
     let _quiet = Quiet::new()?; // before the question, so no answer comes too early
-    say(question);
+    say(&paint::text(question));
     let mut typed = Vec::new();
     for key in stdin().lock().bytes() {
         match key.unwrap_or(CTRL_D) {

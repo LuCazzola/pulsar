@@ -1,8 +1,9 @@
 //! This computer as the program finds it: where the files of pulsar are, and where its words go.
 use std::fs;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::fs::Mode;
@@ -23,6 +24,8 @@ pub struct Computer {
     aside: AtomicBool,
     /// Whether nobody hears them.
     hushed: AtomicBool,
+    /// How a line looks at a terminal. Without it, and everywhere else, a line goes out as it is.
+    look: OnceLock<fn(&str) -> String>,
 }
 
 /// A variable of the environment that is set and not empty.
@@ -52,7 +55,8 @@ impl Computer {
     }
 
     pub fn at(home: &Path, state: PathBuf, config: PathBuf, timer: Systemd, fetch_retries: Vec<u64>) -> Computer {
-        Computer { home: home.into(), state, config, timer, fetch_retries, aside: AtomicBool::new(false), hushed: AtomicBool::new(false) }
+        let (aside, hushed) = (AtomicBool::new(false), AtomicBool::new(false));
+        Computer { home: home.into(), state, config, timer, fetch_retries, aside, hushed, look: OnceLock::new() }
     }
 
     /// The state and the keys are this person's alone, whatever umask the shell or the timer has.
@@ -96,6 +100,19 @@ impl Computer {
         self.aside.store(true, Ordering::Relaxed);
     }
 
+    /// From now on each line has this look where a terminal shows it. The first look stays.
+    pub fn dress(&self, look: fn(&str) -> String) {
+        let _ = self.look.set(look);
+    }
+
+    /// Nobody may read it any more, as in `pulsar list | head`: that is no fault.
+    fn say(&self, mut to: impl Write + IsTerminal, line: &str) {
+        let _ = match self.look.get().filter(|_| to.is_terminal()) {
+            Some(look) => writeln!(to, "{}", look(line)),
+            None => writeln!(to, "{line}"),
+        };
+    }
+
     /// Do something that the person hears nothing of but its fault.
     pub fn hushed<T>(&self, work: impl FnOnce() -> T) -> T {
         let before = self.hushed.swap(true, Ordering::Relaxed);
@@ -104,20 +121,20 @@ impl Computer {
         done
     }
 
-    /// A line for the person. Nobody may read it any more, as in `pulsar list | head`: that is no fault.
+    /// A line for the person.
     pub fn tell(&self, line: impl AsRef<str>) {
         if self.hushed.load(Ordering::Relaxed) {
             return;
         }
-        let _ = if self.aside.load(Ordering::Relaxed) {
-            writeln!(std::io::stderr(), "{}", line.as_ref())
+        if self.aside.load(Ordering::Relaxed) {
+            self.say(std::io::stderr(), line.as_ref());
         } else {
-            writeln!(std::io::stdout(), "{}", line.as_ref())
-        };
+            self.say(std::io::stdout(), line.as_ref());
+        }
     }
 
     /// A line that tells of a fault, and goes to standard error.
     pub fn warn(&self, line: impl AsRef<str>) {
-        let _ = writeln!(std::io::stderr(), "{}", line.as_ref());
+        self.say(std::io::stderr(), line.as_ref());
     }
 }

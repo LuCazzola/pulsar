@@ -24,7 +24,8 @@ pub fn has_work(computer: &Computer, clone: &Clone, routine: &Routine, line: &Li
     let looked = || -> Result<bool> {
         let gh = Gh::at(&clone.folder);
         let policy = Policy::accepted(computer, &gh, clone)?;
-        Ok(a_task_waits(computer, clone, routine, line, &gh, &policy)?
+        let tasks = Tasks { computer, clone, repo: routine.repo(), url: routine.text("url"), gh: &gh, policy: &policy };
+        Ok(tasks.waiting(|mark| mark == line.mark)?.contains_key(&line.mark)
             || line.mark.is_empty() && (a_pull_waits(&gh, &policy)? || target_is_red(clone, routine, &gh, &policy)?))
     };
     pause::on(computer, routine.repo())
@@ -34,31 +35,46 @@ pub fn has_work(computer: &Computer, clone: &Clone, routine: &Routine, line: &Li
         })
 }
 
-/// Whether an open issue of a trusted person or of the agents is this line's, and no person and no other computer works on it.
-fn a_task_waits(computer: &Computer, clone: &Clone, routine: &Routine, line: &Line, gh: &Gh, policy: &Policy) -> Result<bool> {
-    let labels = lines::labels(clone.text(AZIMUTH)?.as_deref());
-    let known = marks(&routines::of(computer, routine.repo()));
-    let mut found: Vec<Issue> = gh.all("/issues?state=open")?;
-    found.retain(|issue| {
-        issue.pull_request.is_none()
-            && !issue.is_assigned()
-            && policy.trusts(issue.user.as_ref())
-            && waits_for(line, issue, &known, &labels)
-    });
-    if found.is_empty() {
-        return Ok(false);
-    }
-    let hands = Hands::open(computer, routine.repo(), routine.text("url"))?;
-    let held = Locks::of(computer, routine.repo(), "")?.held(&hands)?;
-    let elsewhere = |issue: &Issue| held.iter().any(|lock| !lock.here && lock.name == Some(Name::Issue(issue.number)));
-    Ok(!found.iter().all(elsewhere))
+/// The tasks of one repository on GitHub.
+pub struct Tasks<'a> {
+    pub computer: &'a Computer,
+    pub clone: &'a Clone,
+    pub repo: &'a str,
+    pub url: &'a str,
+    pub gh: &'a Gh,
+    pub policy: &'a Policy,
 }
 
-fn waits_for(line: &Line, issue: &Issue, known: &BTreeSet<String>, labels: &BTreeMap<String, String>) -> bool {
+impl Tasks<'_> {
+    /// How many tasks an agent can take now, by the mark of their line: "" is the line that takes every other task. A task is an
+    /// open issue of a trusted person or of the agents, and no person and no other computer works on it. `wanted` picks the marks.
+    pub fn waiting(&self, wanted: impl Fn(&str) -> bool) -> Result<BTreeMap<String, usize>> {
+        let labels = lines::labels(self.clone.text(AZIMUTH)?.as_deref());
+        let known = marks(&routines::of(self.computer, self.repo));
+        let issues: Vec<Issue> = self.gh.all("/issues?state=open")?;
+        let free = |issue: &&Issue| issue.pull_request.is_none() && !issue.is_assigned() && self.policy.trusts(issue.user.as_ref());
+        let waits = |issue: &Issue| Some((issue.number, waits_with(issue, &known, &labels)?));
+        let found: Vec<(u64, &str)> = issues.iter().filter(free).filter_map(waits).filter(|(_, mark)| wanted(mark)).collect();
+        let mut count = BTreeMap::new();
+        if found.is_empty() {
+            return Ok(count);
+        }
+        let hands = Hands::open(self.computer, self.repo, self.url)?;
+        let held = Locks::of(self.computer, self.repo, "")?.held(&hands)?;
+        let elsewhere = |number: u64| held.iter().any(|lock| !lock.here && lock.name == Some(Name::Issue(number)));
+        for (_, mark) in found.into_iter().filter(|(number, _)| !elsewhere(*number)) {
+            *count.entry(mark.to_string()).or_default() += 1;
+        }
+        Ok(count)
+    }
+}
+
+/// The mark of an issue that waits for an agent of its line. None for one that does not wait.
+fn waits_with<'a>(issue: &Issue, known: &'a BTreeSet<String>, labels: &BTreeMap<String, String>) -> Option<&'a str> {
     let names = issue.label_names();
-    let mark = names.iter().find(|name| known.contains(**name)).copied().unwrap_or("");
-    let mut states = WAITS.iter().chain((!line.mark.is_empty()).then_some(&REVIEWED));
-    mark == line.mark && states.any(|state| labels.get(*state).is_some_and(|label| names.contains(&label.as_str())))
+    let mark = names.iter().find_map(|name| known.get(*name)).map_or("", String::as_str);
+    let mut states = WAITS.iter().chain((!mark.is_empty()).then_some(&REVIEWED));
+    states.any(|state| labels.get(*state).is_some_and(|label| names.contains(&label.as_str()))).then_some(mark)
 }
 
 /// Whether a pull request waits for the reviewer or for its author: nobody approved it, or a check failed.
@@ -103,13 +119,12 @@ mod tests {
 
     #[test]
     fn a_task_waits_for_the_line_of_its_label_in_a_state_that_an_agent_moves_on() {
-        let line = |mark: &str| Line { name: "x".into(), mark: mark.into(), agents: vec!["max".into()] };
         let known = BTreeSet::from(["explore".to_string(), "repair".to_string()]);
         let labels = lines::labels(Some("[labels]\nblocked = \"waits\"\nin-progress = \"doing\"\n"));
         let waits = |mark: &str, names: &[&str]| {
             let names: Vec<Value> = names.iter().map(|name| json!({"name": name})).collect();
             let issue = json!({"number": 5, "node_id": "I", "title": "x", "state": "open", "labels": names});
-            waits_for(&line(mark), &github::data::read(issue, "a test").expect("an issue"), &known, &labels)
+            waits_with(&github::data::read(issue, "a test").expect("an issue"), &known, &labels) == Some(mark)
         };
         for state in ["ready-for-agent", "changes-requested", "doing"] {
             assert!(waits("", &[state, "bug"]) && waits("explore", &["explore", state]), "{state}");

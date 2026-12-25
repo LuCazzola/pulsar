@@ -11,6 +11,11 @@ pub fn ask(folder: &Path, path: &str) -> Result<Value> {
     read(end_of(command("gh", &["api", "-X", "GET", path], Some(folder)), Some(ASK)), path)
 }
 
+/// The account of the person's own `gh`, 0 when GitHub did not say.
+pub fn me(folder: &Path) -> u64 {
+    ask(folder, "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0)
+}
+
 /// One page of a list, and what to add to `path` for the next one, None at the end. It is for the lists that GitHub pages by a
 /// cursor: they take no notice of `page`, and would give the newest entries again.
 pub fn page(folder: &Path, path: &str) -> Page {

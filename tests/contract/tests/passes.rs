@@ -1,5 +1,7 @@
 //! The order of a run: its agents, its rounds, its lines, a restless run, and the ways to end one.
-use contract::{World, json_file, world};
+use contract::github::{bot, owner};
+use contract::stage::{Pull, TARGET, config, does};
+use contract::{Stage, World, json_file, world};
 use serde_json::{Value, json};
 
 /// Agents that may write code, in a repository whose timers are there.
@@ -91,10 +93,7 @@ fn a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_wait
                        "user": {"login": "acme", "id": 1, "type": "User"}, "node_id": "I_5"}]);
     world.github.answer("GET /repos/acme/demo/issues", 200, task);
     let hub = world.path("demo.git").display().to_string();
-    let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
-    let note = json!({"owner": "0123456789abcdef/max", "computer": "attic", "sign": "a"}).to_string();
-    let lock = world.git(&["-C", &hub, "commit-tree", "-m", &note, &empty], "");
-    world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/issue-5", &lock], "");
+    world.lock_elsewhere("issue-5");
     runs(&["zoe"], "another computer works on the task");
     world.write("state/page/computer.json", &json!({"id": "0123456789abcdef", "name": "attic"}).to_string());
     runs(&["zoe", "max"], "an agent of this computer has the task, and goes on with it");
@@ -356,4 +355,99 @@ fn a_planner_finds_each_open_issue_in_an_open_milestone() {
     world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
     let ran = world.pulsar(&["run", "demo-ann"]);
     assert_eq!((ran.code, world.sessions().len()), (Some(0), 3), "a GitHub that gives no answer held the planner: {ran:?}");
+}
+
+/// What happens on GitHub while the only session of a run works, which `while_it_works` brings about.
+fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
+    let world = &stage.world;
+    world.plays("gardener", json!([held(world, "nothing to do")]));
+    let _ = std::fs::remove_file(world.path("go"));
+    let before = world.sessions().len();
+    let run = world.start(&["run", "demo-short"]);
+    world.wait_for("the session", || world.sessions().len() > before);
+    while_it_works();
+    world.write("go", "");
+    run.end()
+}
+
+/// A project whose builder has one approved pull request that GitHub could not merge then, and one that ended.
+fn with_approved_work() -> (Stage, Pull, String) {
+    let stage = Stage::new(world!(&config()));
+    stage.world.constellation("short", "agents = [\"gardener\"]\n");
+    stage.world.sync();
+    stage.commit(TARGET, TARGET, "src/before.py", "x = 0\n");
+    let good = stage.work(9);
+    stage.pulls(&[&Pull { mergeable: false, ..good.clone() }]);
+    let says = stage.file(".pulsar-run/say.md", "I ran the checks: 41 tests pass.");
+    stage.session("reviewer", vec![stage.reads(&good.sha), says, does("pulsar verdict 9 --approve --text .pulsar-run/say.md")]);
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
+
+    let ended = "agents/pulsar/builder/issue-8".to_string();
+    stage.commit(&ended, TARGET, "src/8.py", "x = 8\n");
+    stage.pulls(&[&good]);
+    let github = &stage.world.github;
+    let pull = |number: u64, user: Value, state: &str, branch: &str, base: &str| {
+        json!({"number": number, "node_id": format!("P_{number}"), "title": "x", "user": user, "state": state, "draft": false, "labels": [],
+               "html_url": format!("https://github.com/acme/demo/pull/{number}"), "head": {"ref": branch, "sha": stage.tip(branch), "repo": {"id": 10}},
+               "base": {"ref": base, "repo": {"id": 10}}})
+    };
+    let all = [pull(9, bot(), "open", &good.branch, TARGET), pull(8, bot(), "closed", &ended, TARGET)];
+    github.answer("GET /repos/acme/demo/pulls", 200, json!(all));
+    github.answer("POST /repos/acme/demo/pulls", 201, pull(20, owner(), "open", TARGET, "main"));
+    (stage, good, ended)
+}
+
+/// No model takes part in it, so it also comes after a pass that found nothing to do.
+#[test]
+fn after_a_pass_approved_work_is_merged_and_waits_for_the_owner_but_not_in_a_pause() {
+    let (stage, good, ended) = with_approved_work();
+    let done = || (stage.sent("PUT", "/pulls/9/merge").len(), stage.sent("POST", "/pulls").len(), stage.tip(&ended).is_empty());
+    let ran = during_a_run(&stage, || assert_eq!(stage.world.pulsar(&["pause", "demo"]).code, Some(0)));
+    assert_eq!(done(), (0, 0, false), "in a pause: {ran:?}");
+
+    assert_eq!(stage.world.pulsar(&["resume", "demo"]).code, Some(0));
+    let main = stage.tip("main");
+    let ran = during_a_run(&stage, || ());
+    assert_eq!((ran.code, done()), (Some(0), (1, 1, true)), "{ran:?}");
+    assert_eq!(stage.sent("PUT", "/pulls/9/merge")[0]["sha"], good.sha.as_str(), "the commit that the reviewer read");
+    let sent = &stage.sent("POST", "/pulls")[0];
+    assert_eq!((&sent["head"], &sent["base"]), (&json!(TARGET), &json!("main")));
+    assert_eq!(stage.tip("main"), main, "only the owner changes the default branch");
+}
+
+/// No session follows that would look, so the run itself looks once more.
+#[test]
+fn a_run_looks_at_the_default_branch_after_its_last_session() {
+    let (stage, _, ended) = with_approved_work();
+    let main = stage.tip("main");
+    let entry = |id: u32, who: Value| json!({"id": id, "activity_type": "push", "actor": who, "ref": "refs/heads/main", "before": main, "after": main, "timestamp": "2026-12-22T01:00:00Z"});
+    let changed = |all: Value| stage.world.github.answer("GET /repos/acme/demo/activity", 200, all);
+    changed(json!([entry(1, owner())]));
+    let ran = during_a_run(&stage, || changed(json!([entry(2, bot()), entry(1, owner())])));
+    assert_ne!(ran.code, Some(0), "the app changed the default branch: {ran:?}");
+    assert_eq!(stage.world.runs("demo-short").last().map(|run| &run["outcome"]), Some(&json!("error")), "{ran:?}");
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty() && !stage.tip(&ended).is_empty(), "work went on after the alarm");
+    let sessions = stage.world.sessions().len();
+    let again = stage.world.pulsar(&["run", "demo-short"]);
+    assert_eq!(stage.world.sessions().len(), sessions, "a session started after the alarm: {again:?}");
+}
+
+#[test]
+fn one_planner_works_at_a_time_on_all_computers() {
+    let stage = Stage::new(world!(&config()));
+    let hub = stage.world.path("demo.git").display().to_string();
+    let git = |args: &[&str]| stage.world.git(&[&["-C", &hub], args].concat(), "");
+    let empty = git(&["hash-object", "-t", "tree", "-w", "--stdin"]);
+    let lock = git(&["commit-tree", "-m", &json!({"owner": "0123456789abcdef/max", "computer": "attic", "sign": "a"}).to_string(), &empty]);
+    git(&["update-ref", "refs/pulsar/locks/plan-round", &lock]);
+    stage.world.plays("planner", json!([idle()]));
+    let ran = stage.world.pulsar(&["run", "demo-planner"]);
+    assert!(stage.world.sessions().is_empty(), "another computer plans now: {ran:?}");
+    assert_eq!(stage.world.runs("demo-planner").last().map(|run| &run["outcome"]), Some(&json!("busy")), "{ran:?}");
+    assert_eq!(stage.locks(), [format!("refs/pulsar/locks/plan-round {lock}")], "the lock of the other one is as it was");
+
+    git(&["update-ref", "-d", "refs/pulsar/locks/plan-round"]);
+    let said = stage.session("planner", vec![does("git ls-remote origin")]);
+    assert!(said[0].contains("refs/pulsar/locks/plan-round"), "{}", said[0]);
+    assert!(stage.locks().is_empty(), "the round is over: {:?}", stage.locks());
 }

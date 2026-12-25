@@ -552,3 +552,66 @@ fn agent_names_the_fault_in_a_wrong_file() {
     let wrong = check("everything");
     assert!(wrong.code == Some(1) && wrong.out.contains("everything"), "{wrong:?}");
 }
+
+/// The locks on GitHub, each as its name and its sign.
+fn locks_at(world: &World) -> String {
+    let hub = world.path("demo.git").display().to_string();
+    world.git(&["-C", &hub, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/pulsar/locks"], "")
+}
+
+/// Its session asks GitHub for the locks while it works.
+fn asks_for_locks(world: &World) -> Value {
+    let hub = world.path("demo.git").display().to_string();
+    json!({"tool": "Bash", "input": {"command": format!("git -C '{hub}' for-each-ref --format='%(refname:lstrip=3) %(objectname)' refs/pulsar/locks")}})
+}
+
+/// A lock that its own agent left is its own: it goes on with it, gives new signs of it, and frees it at its end.
+#[test]
+fn a_cut_session_that_held_a_lock_goes_on_with_it() {
+    let world = squad(CONFIG);
+    world.write("state/page/computer.json", &json!({"id": "0123456789abcdef", "name": "attic"}).to_string());
+    world.plays("zoe", json!([{"error": true}, {"calls": [asks_for_locks(&world)]}]));
+    assert_ne!(world.pulsar(&["run", "demo-zoe"]).code, Some(0), "a failed session is a failure");
+    let hub = world.path("demo.git").display().to_string();
+    let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+    let ours = json!({"owner": "0123456789abcdef/demo-zoe", "computer": "attic", "sign": "a"}).to_string();
+    let lock = world.git(&["-C", &hub, "commit-tree", "-m", &ours, &empty], "");
+    world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/issue-5", &lock], "");
+    let mut note = json_file(&world.path(CUT));
+    note["locks"] = json!({"issue-5": &lock});
+    world.write(CUT, &note.to_string());
+    let ran = world.pulsar(&["run", "demo-zoe"]);
+    let next = world.sessions().pop().expect("a session");
+    assert_eq!((ran.code, &next["resumed"]), (Some(0), &json!(true)), "{ran:?}");
+    let at_work = next["calls"][0]["result"]["out"].as_str().expect("the locks");
+    assert!(at_work.starts_with("issue-5 ") && !at_work.contains(&lock), "no new sign while it works: {at_work}");
+    assert_eq!(locks_at(&world), "", "nobody works on the issue, and its lock is there");
+}
+
+/// The next run needs the names of the locks, to see whether another computer took over meanwhile.
+#[test]
+fn a_session_that_is_cut_leaves_a_note_with_the_lock_that_it_took() {
+    let world = squad(CONFIG);
+    let switch = json!({"tool": "Bash", "input": {"command": "git switch -c agents/pulsar/zoe/issue-5"}});
+    world.plays("zoe", json!([{"error": true, "calls": [switch]}, {"report": "Did it."}]));
+    assert_ne!(world.pulsar(&["run", "demo-zoe"]).code, Some(0), "a failed session is a failure");
+    let note = json_file(&world.path(CUT));
+    let sign = note["locks"]["issue-5"].as_str().unwrap_or_else(|| panic!("no lock in the note: {note}"));
+    assert_eq!(locks_at(&world).trim(), format!("issue-5 {sign}"), "{}", world.sessions()[0]["calls"]);
+    assert_eq!(world.pulsar(&["run", "demo-zoe"]).code, Some(0));
+    assert_eq!((&world.sessions()[1]["resumed"], locks_at(&world).as_str()), (&json!(true), ""));
+}
+
+/// A coding agent that dies at its start leaves a note too, so its lock stays with it.
+#[test]
+fn a_planner_that_is_cut_before_it_starts_keeps_the_lock_of_the_round() {
+    let world = squad(CONFIG);
+    world.agent("ann", "plan");
+    world.constellation("plans", "agents = [\"ann\"]\n");
+    world.sync();
+    world.plays("ann", json!([{"dies": "No network"}]));
+    assert_ne!(world.pulsar(&["run", "demo-ann"]).code, Some(0));
+    let note = json_file(&world.path("state/resume/demo-ann.json"));
+    let sign = note["locks"]["plan-round"].as_str().unwrap_or_else(|| panic!("no lock in the note: {note}"));
+    assert_eq!(locks_at(&world).trim(), format!("plan-round {sign}"));
+}

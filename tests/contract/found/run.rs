@@ -1,6 +1,6 @@
 //! Known differences: Python looks at the default branch around a run and not between its sessions. It does not say why a cut
-//! session did not go on when its tries are over, or when another coding agent works. It goes on with one that held a lock, and
-//! gives one up that the usage limit held back.
+//! session did not go on when its tries are over, or when another coding agent works. And it gives one up that the usage limit
+//! held back.
 //!
 //! These cases fail on the day when Python does it too. Then they move to `tests/stops.rs`.
 use contract::{World, json_file, program, world};
@@ -83,20 +83,18 @@ fn a_cut_session_that_does_not_start_again_is_lost_and_one_that_only_waits_is_no
     assert_eq!(third_goes_on("Claude usage limit reached"), !python());
 }
 
-/// The Rust run gives no new signs of a lock yet (#37), so a session that held one starts new. Both free the lock at the end.
+/// A spent usage limit holds back a session that goes on. Its note stays, so its lock stays too. Python drops both.
 #[test]
-fn a_cut_session_that_held_a_lock_starts_new_until_the_run_can_hold_one() {
-    let locks = |world: &World| world.git(&["-C", &world.path("demo.git").display().to_string(), "for-each-ref", "refs/pulsar"], "");
-    let (world, said, went_on) = after(|world, note| {
-        world.write("state/page/computer.json", &json!({"id": "0123456789abcdef", "name": "attic"}).to_string());
-        let hub = world.path("demo.git").display().to_string();
-        let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
-        let ours = json!({"owner": "0123456789abcdef/demo-zoe", "computer": "attic", "sign": "a"}).to_string();
-        let lock = world.git(&["-C", &hub, "commit-tree", "-m", &ours, &empty], "");
-        world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/issue-5", &lock], "");
-        assert!(!locks(world).is_empty(), "the lock is there");
-        note["locks"] = json!({"issue-5": lock});
-    });
-    assert_eq!((said.starts_with("it held a lock"), went_on), (!python(), python()), "{said}");
-    assert_eq!(locks(&world), "", "nobody works on the issue, and its lock is there");
+fn a_cut_session_that_waits_for_its_usage_limit_keeps_its_lock() {
+    let world = squad();
+    world.agent("ann", "plan");
+    world.constellation("plans", "agents = [\"ann\"]\n");
+    world.sync();
+    world.plays("ann", json!([{"error": true}, {"dies": "Claude usage limit reached"}]));
+    for _ in 0..2 {
+        world.pulsar(&["run", "demo-ann"]);
+    }
+    let hub = world.path("demo.git").display().to_string();
+    let locks = world.git(&["-C", &hub, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/pulsar/locks"], "");
+    assert_eq!(locks.trim(), if python() { "" } else { "plan-round" });
 }

@@ -16,16 +16,16 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
-| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`, `setup::verify_login_starts_one_session_and_runs_no_setup_and_no_check`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state`, `page::both_programs_write_the_same_state_for_one_world`, `page::a_state_that_was_written_alone_leaves_the_other_projects_of_the_computer_due`, `page::a_run_ends_on_the_page_and_a_page_that_fails_ends_no_run` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
 | `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept`, `setup::a_second_computer_gets_a_key_and_no_second_app` |
-| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
+| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `commands::set_refuses_what_the_coding_agent_does_not_have`. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
 | `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
-| `status` | `commands::status_shows_the_settings_that_the_agents_run_with` |
+| `status` | `commands::status_shows_the_settings_that_the_agents_run_with`, `commands::status_counts_the_ready_tasks_of_each_line` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
@@ -66,6 +66,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 | Command | Cases |
 |---|---|
 | `compare` | `repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named`, `repository::compare_writes_through_no_link`. None for `--clean`: it does the work of `setup clean` in the checkout itself |
+| `hook questions` | `repository::the_questions_hook_asks_before_two_acts_where_the_person_wants_it` |
 | `hook runner-age` | `repository::the_age_hook_names_an_old_runner_where_pulsar_is_used`, `repository::a_hook_with_broken_input_is_silent` |
 | `hook writing` | `repository::the_writing_hook_asks_for_one_rewrite`, `repository::a_hook_with_broken_input_is_silent` |
 
@@ -81,22 +82,19 @@ The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` l
 
 What its commands leave out, until the crate that they need is there:
 
-- `status` has no line `ready tasks`. That line needs the locks on GitHub and the reviews.
-- No line has color.
-- `set <agent>.harness` does not ask whether the coding agent is ready.
-- `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
 - `ask` hands on what `show` made without another check of it. The runner checks it.
-- `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
+
+`commands::only_a_terminal_gets_color` compares a terminal with a pipe for `account`, and looks at `available --json` and at a fault. The look of each kind of line is in the tests of `crates/pulsar/src/paint.rs`.
+
+Known difference: `hook questions` of the Rust program is silent in an agent's session, where `role-guard` refuses both acts, and in a repository without pulsar. Python's guard is one file for both kinds of session, and the plugin's own hook line looks for the repository's settings before it starts that file. Broken input makes the Rust hook silent in each form. Python's ends with a fault, which stops no call, when the input is JSON of another form.
 
 What the Rust `run` does not do yet:
 
-- It gives no new signs of a lock (#37). So a cut session of Python that held a lock starts new, and its lock is freed.
-- A session's request to the runner, such as `push`, is refused with that reason. So the run also takes no lock, merges nothing, and does not look at the default branch after its last session (#37). It looks there before each session.
 - Its planner does not hear on which issue a person asked something.
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
-Some cases need a run that pushes or takes locks: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `job`, `place`, `notebook`, `challenge` and `runs --log`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk moves them to `cases/`.
+One case still needs Python's `run`: `locks::a_dead_computers_lock_is_taken_over_and_a_living_ones_is_not` sets a clock on the wall, which Rust does not read (#147). `crates/desk/tests/locks.rs` shows such a takeover by Rust. `crates/pulsar/tests/cases_with_pythons_run/` names it. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's.
 
 Known difference: the Rust run also records a pause that ends it in the middle, the deadline of a restless run, and a stop between two passes. Python only prints these. The tests in `crates/run/src/passes.rs` and `restless.rs` show each record. A fault in one pass ends no restless run of the Rust program: it waits and tries again. Python ends there.
 
@@ -114,7 +112,7 @@ Known difference: Python goes on with a cut session in these cases, and Rust sta
 - A folder `__pycache__` came among git's hooks.
 - The list of the protected files changed since the start.
 
-The pull request of the agents' collected work, and the runner's word on it, have no command: Python does both inside `run`. In Rust they are in `crates/github/src/collection.rs`, and nothing calls them until #37. `crates/github/tests/collection.rs` asks both programs about the same branches.
+The pull request of the agents' collected work, and the runner's word on it, have no command: `run` does both after a pass. In Rust they are in `crates/github/src/collection.rs`. `crates/github/tests/collection.rs` asks both programs about the same branches.
 
 `install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
 
@@ -163,12 +161,11 @@ Known difference: Python's check of a phone's token takes each answer that it do
 
 The Rust program has the role guard in itself, as the command `role-guard`. `src/guards.rs` says how each program starts its guards. When Python ran the session, `src/session.rs` puts the Rust commands in the place of Python's in the same hooks.
 
-`push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and Python's runner answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
+`push`, `pull`, `verdict`, `merge` and `drop` of the Rust program are the session's side: they leave a request, and the runner that started the session answers it. `pull` with no branch checked out says so itself, where Python asks the runner.
 
-`crates/desk` also has the runner's side of them, with no command yet: Python's runner answers until #37 connects the two. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. What it does in another way than Python, on purpose:
+`crates/desk` has the runner's side of them, and the Rust `run` serves its sessions with it. `crates/desk/tests/desk.rs` tries each refusal of `attacks/desk.rs` there. What it does in another way than Python, on purpose:
 
 - It refuses a request with a word that it does not know, or with one word twice. Python takes no notice of the first, and takes the last of the second.
-- It refuses the two requests about jobs, until #42 is there.
 - It refuses everything while GitHub's default branch is another one than here. Python does so for a verdict and a merge only.
 - An approval in the words from before 0.3.17, which name no pull request, merges nothing.
 - A push that GitHub took, but whose answer was lost, is told as done when the session asks again. Python says that the branch exists already.
@@ -178,6 +175,8 @@ The Rust program has the role guard in itself, as the command `role-guard`. `src
 Known difference: Python's session guard counts a task that the runner then refuses, because another agent or computer has it. With `max_tasks = 1` the session can take no other one. The Rust guard gives the place back. The tests are in `crates/pulsar/src/guards.rs`.
 
 Known difference: Python's role guard lets a call pass that it cannot read, and the Rust one refuses it. `role_guard::the_role_guard_passes_broken_input` shows both.
+
+Known difference: Python's guards let a command run whose name is no plain word, such as `g${x}h pr merge 3` or `x=$(g${x}'h' pr merge 3)`, and a text that they cannot follow. The Rust ones refuse both, and say how to write it. `role_guard::a_name_that_is_no_plain_word_passes` shows both.
 
 Known difference: Python's `issue` shows the name of a file with its line breaks, so a stranger's file can look like a comment of the owner. The Rust program puts a `?` for each break. `file_name::a_file_name_looks_like_no_comment` shows both.
 
@@ -203,7 +202,6 @@ Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out i
 
 `verify` of the Rust program differs in more, and `crates/pulsar/tests/reach.rs` compares its lists with Python's:
 
-- Its login test leaves out the push of a work branch, and says so. No Rust runner takes a push from a session yet.
 - Its login test has a copy of its own, because the checks can write in theirs. A limit of the sandbox does not count as held when the program that tries it is missing.
 - It has no `--login` and no `--plan`.
 - It needs a remote on GitHub.

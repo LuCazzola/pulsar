@@ -82,7 +82,7 @@ mod tests {
         let made = tempfile::tempdir().expect("a folder");
         let places = Places { home: made.path().into(), state: made.path().join("state"), temporary: made.path().join("tmp") };
         let passes = |command: &str| {
-            let asked = Asked { call: Call::Command(command.into()), cwd: None };
+            let asked = Asked { call: Call::Command(command.into()), cwd: None, unasked: false };
             check(&asked, &made.path().join("state/runs/a/1/work"), &places).is_ok()
         };
         for command in ["cat ../gh/hosts.yml", "ls ../gh", "cat ..//gh", "ls /x/runs/a/1/gh; ls", "cat hosts.yaml"] {
