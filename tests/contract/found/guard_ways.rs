@@ -128,3 +128,32 @@ fn a_label_or_a_ref_in_a_file_is_read_like_one_in_the_call() {
         (Passes, "git status"),
     ]);
 }
+
+/// The review of #210: a value in a word of its own, behind a long option, is not the program that runs.
+#[test]
+fn a_long_option_with_its_value_hides_no_program() {
+    check(
+        "review",
+        &[
+            (rust_only, "nice --adjustment 5 git checkout $H"),
+            (rust_only, "nice --adjustment 5 git switch --detach $H"),
+            (rust_only, "xargs --max-args 1 git checkout $H"),
+            (rust_only, "xargs --max-procs 4 git checkout $H"),
+            (rust_only, "xargs --max-lines 1 git checkout $H"),
+            (rust_only, "xargs --max-chars 900 git checkout $H"),
+            (rust_only, "env time 5 git checkout $H"),
+            (rust_only, "nice --adj 5 git checkout $H"),
+            (rust_only, "xargs --delimiter , git checkout $H"),
+            (rust_only, "xargs --arg-file list git checkout $H"),
+        ],
+    );
+    check(
+        "code",
+        &[
+            (both, "nice --adjustment 5 gh foo bar"),
+            (both, "xargs --max-args 1 gh foo bar"),
+            (both, "xargs --max-procs 4 gh foo bar"),
+            (rust_only, "xargs --delimiter , gh foo bar"),
+        ],
+    );
+}

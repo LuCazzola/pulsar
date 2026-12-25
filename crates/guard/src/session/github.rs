@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::api::Api;
 use super::{Doing, Session, first_number, is_number};
 use crate::note::{Role, WORK_STATES};
-use crate::running::{GIT_VALUES, is_assignment};
+use crate::running::{GIT_VALUES, is_assignment, is_time};
 use crate::shell::{base, names};
 use crate::{Result, pattern, refuse, writing};
 
@@ -160,7 +160,7 @@ fn is_commit(word: &str) -> bool {
 /// What `git switch`, `checkout` or `worktree add` in these words goes to. None for other commands, and for a checkout of files,
 /// which names them after `--`.
 fn checked_out(words: &[String]) -> Option<&str> {
-    let git = words.iter().position(|word| base(word) == "git").filter(|at| names(words).0.contains(at))?;
+    let git = words.iter().position(|word| base(word) == "git").filter(|at| runs(words, *at))?;
     let mut rest = words[git + 1..].iter().map(String::as_str);
     let verb = loop {
         let word = rest.next()?;
@@ -195,6 +195,18 @@ fn checked_out(words: &[String]) -> Option<&str> {
         }
     }
     found.get(before).copied()
+}
+
+/// Whether the word at `at` can be the program that runs. `names` follows each wrapper that it knows. The second rule knows no
+/// option, so it also covers one that `names` does not know: only assignments, options, numbers and words that start a program
+/// stand in front.
+fn runs(words: &[String], at: usize) -> bool {
+    const LEADING: [&str; 19] = [
+        "env", "command", "exec", "nohup", "time", "timeout", "sudo", "xargs", "nice", "stdbuf", "if", "then", "elif", "else", "while",
+        "until", "do", "!", "{",
+    ];
+    let leads = |word: &String| is_assignment(word) || word.starts_with('-') || is_time(word) || LEADING.contains(&base(word));
+    words[..at].iter().all(leads) || names(words).0.contains(&at)
 }
 
 /// What a session may call by name. `gh api` has rules of its own.
@@ -677,7 +689,7 @@ impl Session<'_> {
 
     /// Only what a rule here reads: a new verb, an alias or an extension of `gh` would pass every rule by its name.
     fn gh_known(&self, words: &[String]) -> Result {
-        for at in names(words).0.into_iter().filter(|at| base(&words[*at]) == "gh") {
+        for at in (0..words.len()).filter(|at| base(&words[*at]) == "gh" && runs(words, *at)) {
             let mut places = noun_and_verb(words, at).into_iter().map(|at| words[at].as_str());
             let (noun, verb) = (places.next().unwrap_or(""), places.next().unwrap_or(""));
             if !noun.is_empty() && !words.iter().any(|word| word == "--help" || word == "-h") && !is_known(noun, verb) {
