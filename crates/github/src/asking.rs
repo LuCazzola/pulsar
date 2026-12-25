@@ -20,8 +20,8 @@ use serde_json::Value;
 
 /// The session's own folder in the working copy. Git ignores it.
 pub const SCRATCH: &str = ".pulsar-run";
-const ASKS: &str = "asks";
-const ANSWERS: &str = "answers";
+pub const ASKS: &str = "asks";
+pub const ANSWERS: &str = "answers";
 
 /// Why a request has no yes. Who counts what the runner gave must know the three apart.
 #[derive(Debug, PartialEq, Eq)]

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use base::repository::Clone as Cached;
 use base::text::pattern;
 use base::{Computer, Fault, Result, Routine, Table, fail, pause};
+use github::app::Bot;
 use github::data::Pull;
 use github::reviews::MergeRules;
 use github::trust::Whose;
@@ -18,15 +19,6 @@ use crate::{Hands, commits};
 pub(crate) const PREFIX: &str = "agents/pulsar/";
 /// After it, work of another agent that nobody merged and that no pull request has stops nobody.
 const BEGUN_SECONDS: i64 = 7 * 86400;
-
-/// The agents' app, as GitHub and git name it.
-#[derive(Debug, Clone)]
-pub struct Bot {
-    /// Such as `pulsar-demo[bot]`.
-    pub login: String,
-    /// The address in each commit of a session.
-    pub email: String,
-}
 
 /// What the runner knows before it asks GitHub. Nothing in it comes from a session.
 pub struct Project<'a> {

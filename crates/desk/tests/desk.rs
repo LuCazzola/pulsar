@@ -16,9 +16,9 @@ use base::{Computer, Routine, Table, files, pause};
 use contract::GitHub;
 use contract::github::{CLIENT_ID, bot, key, owner, stranger};
 use desk::hands::Environment;
-use desk::project::Bot;
 use desk::{Desk, Hands, Locks, Name, Project, after};
 use github::api::Api;
+use github::app::Bot;
 use serde_json::{Value, json};
 
 const URL: &str = "https://github.com/acme/demo.git";
@@ -385,6 +385,42 @@ fn a_push_changes_no_protected_file() {
     session.pushes(&branch, &sha, "", false).expect("the honest one");
 }
 
+/// Two branches that were merged crosswise have two commits in common. Each of them has the protected file once as it is in
+/// the push, so a look at one of the two alone sees no change.
+#[test]
+fn a_push_after_a_crosswise_merge_changes_no_protected_file() {
+    for changed in [0, 1] {
+        let stage = Stage::new();
+        let session = stage.session("builder", "code");
+        let head = || stage.git("run/work", &["rev-parse", "HEAD"]);
+        let sides = [0, 1].map(|side| {
+            stage.git("run/work", &["checkout", "-q", "--detach", "origin/main"]);
+            let path = if side == changed { "GOALS.md" } else { "src/side.py" };
+            stage.write(path, "of a side\n");
+            stage.git("run/work", &["add", path]);
+            stage.git("run/work", &["commit", "-q", "-m", "a side"]);
+            head()
+        });
+        let merged = |first: &str, second: &str, goals: &str| {
+            stage.git("run/work", &["checkout", "-q", "--detach", first]);
+            stage.git("run/work", &["merge", "-q", "--no-ff", "--no-commit", second]);
+            stage.write("GOALS.md", goals);
+            stage.git("run/work", &["add", "GOALS.md"]);
+            stage.git("run/work", &["commit", "-q", "-m", "merged"]);
+            head()
+        };
+        let main = merged(&sides[0], &sides[1], "goals\n");
+        stage.git("run/work", &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        let bad = merged(&sides[1], &sides[0], "of a side\n");
+        assert_eq!(stage.git("run/work", &["merge-base", "--all", &main, &bad]).lines().count(), 2);
+        let branch = format!("{MINE}/crosswise");
+        let said = session.pushes(&branch, &bad, "", false);
+        assert!(said.as_ref().is_err_and(|why| why.contains("protected files") && why.contains("GOALS.md")), "{changed}: {said:?}");
+        let good = merged(&sides[1], &sides[0], "goals\n");
+        session.pushes(&branch, &good, "", false).expect("the honest one");
+    }
+}
+
 #[test]
 fn a_push_names_nobody_else() {
     let stage = Stage::new();
@@ -543,6 +579,16 @@ fn a_bundle_that_is_damaged_or_not_what_it_says_is_refused() {
         session.answer(&name).expect("an answer")
     });
     assert!(large.is_err_and(|why| why.contains("larger than 300 MB")));
+    // Good commits, in a file that has a second name outside the working copy.
+    fs::write(stage.path("theirs.bundle"), &good).expect("a bundle");
+    let named_twice = session.with_desk(|desk| {
+        let name = stage.new_name();
+        fs::hard_link(stage.path("theirs.bundle"), stage.work().join(format!(".pulsar-run/asks/{name}.bundle"))).expect("a second name");
+        stage.write(&format!(".pulsar-run/asks/{name}.json"), &push(&branch, &sha, "", true, false).to_string());
+        desk.look();
+        session.answer(&name).expect("an answer")
+    });
+    assert!(named_twice.is_err() && stage.tip(&branch).is_empty(), "{named_twice:?}");
     session.refused(&push(&branch, &sha, "", true, false), "did not arrive");
     ask(&sha, &good).expect("the honest one");
 }
@@ -602,6 +648,13 @@ fn a_pull_request_goes_into_the_target_with_its_issue_and_its_effect() {
     assert_eq!((stage.sent("POST", "/pulls").len(), stage.sent("PATCH", "/pulls/9").len()), (1, 1));
     let memory = files::object(&stage.path("run/guard.json")).expect("JSON").expect("a memory");
     assert_eq!(memory["pulls"]["9"], "5", "a record on it is one on the issue");
+
+    // A branch that names no issue can close one of a trusted person only.
+    let tidy = format!("{MINE}/tidy");
+    stage.on_github(&tidy, "src/tidy.py");
+    stage.issue(6, stranger(), &[]);
+    session.refused(&pull(&tidy, &BODY.replace("#5", "#6")), "#6");
+    assert!(session.does(&pull(&tidy, &BODY.replace("#5", "#7"))).contains("is open"));
 }
 
 #[test]
@@ -928,6 +981,10 @@ fn no_link_leads_the_desk_out() {
         symlink(theirs.join(format!("asks/{name}.json")), scratch.join(format!("asks/{name}.json"))).expect("a link");
         desk.look();
         assert!(session.answer(name).expect("an answer").is_err_and(|why| why.contains("no plain file")));
+        let second = name.replace('9', "8");
+        fs::hard_link(theirs.join(format!("asks/{name}.json")), scratch.join(format!("asks/{second}.json"))).expect("a second name");
+        desk.look();
+        assert!(session.answer(&second).expect("an answer").is_err_and(|why| why.contains("no plain file")), "a file with two names");
     });
     // The answer replaces a link that lies in its place, and a folder that is a link gets none.
     let mine = stage.path("mine");
@@ -1093,6 +1150,8 @@ fn a_log_is_of_this_repositorys_own_run() {
     stage.answers("/actions/jobs/7/logs", json!("assert 1 == 2"));
     assert!(session.does(&json!({"do": "log", "run": 1})).contains("assert 1 == 2"));
     session.refused(&json!({"do": "log", "run": 2}), "anybody's text");
+    stage.answers("/actions/jobs/7/logs", json!(format!("assert 3 == 4 {}", "x".repeat(20_000_000))));
+    assert!(session.does(&json!({"do": "log", "run": 1})).contains("assert 3 == 4"), "a very long log");
 }
 
 #[test]

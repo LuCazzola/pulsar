@@ -1,4 +1,5 @@
 //! The owner's milestones, each written from a file. A gap in one is a question at night, so it is refused here.
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use base::text::{pattern, slug};
@@ -151,6 +152,70 @@ pub fn rank_of(milestone: &data::Milestone) -> Option<u32> {
     rank_line().captures(&text)?[1].parse().ok().filter(|rank| *rank > 0)
 }
 
+/// The owner's ranking in the words of a prompt, "" when there is none.
+pub fn ranking(milestones: &[data::Milestone]) -> String {
+    let mut ranked: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for one in milestones.iter().filter(|one| one.state.as_deref() != Some("closed") && !is_bucket(&one.title)) {
+        if let Some(rank) = rank_of(one) {
+            ranked.entry(rank).or_default().push(format!("#{} \"{}\"", one.number, one.title));
+        }
+    }
+    if ranked.is_empty() {
+        return String::new();
+    }
+    let order: Vec<String> = ranked.values().zip(1..).map(|(names, at)| format!("{at}. {}", names.join(" and "))).collect();
+    format!(
+        "The owner ranks the milestones, and this takes the place of their due dates: {}. Those that share a number are equally important, \
+         so bring them forward evenly. One that is not named comes after them, by its due date.",
+        order.join("; ")
+    )
+}
+
+/// What a run goes for in place of the ranking, by the word in the list of preferred milestones.
+const ORDERS: [(&str, &str); 3] = [
+    ("*any", "Choose what you think helps the project most now, from any open milestone, and say in your report why you chose it."),
+    (
+        "*fast",
+        "Go for the most merged work in the time there is: small tasks first that depend on nothing and touch different files, and cut a \
+         large one into such parts. The checks and the review stay as strict as always.",
+    ),
+    (
+        "*even",
+        "Bring all open milestones forward evenly: take the next task from the milestone with the smallest part of its issues done, and \
+         give the next task to another milestone.",
+    ),
+];
+
+/// What the person would like to see move in a run, in the words of a prompt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preference {
+    pub words: String,
+    /// It takes the place of the owner's ranking.
+    pub instead: bool,
+}
+
+impl Preference {
+    /// Of a constellation's list `prefer`. It changes which task is taken first, never whether one is taken.
+    pub fn of(names: &[String]) -> Preference {
+        let names: Vec<&str> = names.iter().map(|name| name.trim()).filter(|name| !name.is_empty()).collect();
+        let Some(first) = names.first() else { return Preference::default() };
+        if let Some((_, order)) = ORDERS.iter().find(|(word, _)| word == first) {
+            let words = format!(
+                "In this run the ranks and due dates of milestones and the numbers of issues set no order. {order} A red branch, review \
+                 rounds, a cut session and `Prio:CRITICAL` keep their place."
+            );
+            return Preference { words, instead: true };
+        }
+        let words = format!(
+            "The owner prefers progress on these milestones in this run: {}. This is a preference, not a rule (see \"Preferences\" in the \
+             protocol): where the order of work leaves you a choice, take what serves one of them first. When they have nothing ready, or \
+             they are done, take other work as usual.",
+            names.join("; ")
+        );
+        Preference { words, instead: false }
+    }
+}
+
 fn with_rank(description: &str, rank: Option<u32>) -> String {
     let text = rank_line().replace_all(description, "").trim_end().to_string();
     rank.map_or(text.clone(), |rank| format!("{text}\n\nRank: {rank}"))
@@ -236,6 +301,38 @@ mod tests {
         for (whole, gap, named) in gaps {
             assert!(read(&WHOLE.replacen(whole, gap, 1)).is_err_and(|fault| fault.to_string().contains(named)), "{gap}");
         }
+    }
+
+    #[test]
+    fn the_ranking_names_open_milestones_in_the_owners_order() {
+        let one = |number: u64, title: &str, rank: u32, state: &str| data::Milestone {
+            number,
+            title: title.into(),
+            description: Some(if rank == 0 { "Text.".into() } else { format!("Text.\n\nRank: {rank}") }),
+            state: Some(state.into()),
+            ..data::Milestone::default()
+        };
+        let all = [
+            one(1, "Old", 1, "closed"),
+            one(2, "Later", 7, "open"),
+            one(3, "Now", 2, "open"),
+            one(4, "Also now", 2, "open"),
+            one(5, "None", 0, "open"),
+            one(6, BUCKET, 1, "open"),
+        ];
+        let words = ranking(&all);
+        assert!(words.contains(r##"due dates: 1. #3 "Now" and #4 "Also now"; 2. #2 "Later". Those"##), "{words}");
+        assert_eq!(ranking(&all[4..]), "");
+    }
+
+    #[test]
+    fn a_preference_is_words_and_one_of_the_orders_replaces_the_ranking() {
+        let of = |names: &[&str]| Preference::of(&names.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(of(&[""]), Preference::default());
+        let named = of(&["Export", "Import"]);
+        assert!(named.words.contains("in this run: Export; Import. This is a preference") && !named.instead);
+        let fast = of(&["*fast"]);
+        assert!(fast.words.contains("set no order. Go for the most merged work") && fast.instead);
     }
 
     #[test]

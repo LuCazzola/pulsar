@@ -1,5 +1,6 @@
 //! What ran, and what runs now: the records under `runs/`, the note of the agent at work, and a planned end. This file alone
 //! knows where they are and what form they have.
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -110,8 +111,81 @@ pub fn cents(usd: f64) -> f64 {
     format!("{usd:.2}").parse().unwrap_or(usd)
 }
 
+/// How one session ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum How {
+    Success,
+    Error,
+    /// It could not work, and says so in the first line of its report.
+    Blocked,
+    /// It reports no fault, and its work is not done.
+    Cut,
+    Timeout,
+    SetupFailed,
+    PreflightFailed,
+    Paused,
+    /// This agent runs already. Such a start has no record.
+    Busy,
+}
+
+/// The word for a person, the same as in the records.
+impl fmt::Display for How {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        to.pad(match self {
+            How::Success => "success",
+            How::Error => "error",
+            How::Blocked => "blocked",
+            How::Cut => "cut",
+            How::Timeout => "timeout",
+            How::SetupFailed => "setup-failed",
+            How::PreflightFailed => "preflight-failed",
+            How::Paused => "paused",
+            How::Busy => "busy",
+        })
+    }
+}
+
+/// What the coding agent told of a session that it ran.
+#[derive(Debug, Clone, Serialize)]
+pub struct Told {
+    pub exit_code: Option<i32>,
+    pub session_id: String,
+    /// None when it does not tell it.
+    pub cost_usd: Option<f64>,
+}
+
+/// One session of an agent, as its own record has it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Alone {
+    pub id: String,
+    pub started: String,
+    pub ended: String,
+    #[serde(rename = "outcome")]
+    pub how: How,
+    /// Which session this is, in words. They stand on each commit and each record of it.
+    #[serde(rename = "session")]
+    pub tag: String,
+    /// The constellation whose run started it. None by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The start of its report, or why there is none.
+    pub summary: String,
+    #[serde(flatten)]
+    pub told: Option<Told>,
+    /// The usage limit of the subscription ended it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub limit: bool,
+}
+
+/// Write the record of one session into the folder of its run.
+pub fn write_alone(folder: &Path, record: &Alone) -> Result<()> {
+    let text = serde_json::to_string_pretty(record).map_err(|error| Fault::new(error.to_string()))?;
+    files::write_whole(&folder.join("meta.json"), &format!("{text}\n"))
+}
+
 /// Make the folder of one run. Two runs can start within the same second, and each gets its own.
-fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<PathBuf> {
+pub fn new_folder(computer: &Computer, id: &str, started: &Zoned) -> Result<PathBuf> {
     let all = folder(computer, id);
     fs::create_dir_all(&all).map_err(|error| Fault::at(&all, error))?;
     let mut at = all.join(started.strftime("%Y%m%d-%H%M%S").to_string());

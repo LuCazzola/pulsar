@@ -22,7 +22,7 @@ use base::runs::After;
 use base::set::{self, Change};
 use base::{Computer, Result, fail, install, pause, routines, sync};
 use clap::{Parser, Subcommand};
-use run::stop;
+use run::{passes, stop};
 use serde_json::json;
 
 /// Local routines for coding agents.
@@ -44,6 +44,8 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Run a constellation now, or one agent alone: what its timer starts
+    Run { id: String },
     /// Show the routines, their time and their last result
     List,
     /// Show the run history of a routine
@@ -270,6 +272,11 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             }
         }
         Command::Sync { path } => sync::in_checkout(computer, &path)?,
+        Command::Run { id } => {
+            if !passes::run(computer, &id)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::List => show::list(computer)?,
         Command::Logs { id, n } => show::logs(computer, &id, n)?,
         Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?,

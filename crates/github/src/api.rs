@@ -1,19 +1,20 @@
 //! GitHub's API over HTTPS, for a call that carries a token or a proof of the app. No fault names either.
+use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
 use base::{Fault, Result, fail};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use ureq::Agent;
 use ureq::config::RedirectAuthHeaders;
-use ureq::http::{Method, Request};
+use ureq::http::{Method, Request, Response, StatusCode};
 use ureq::tls::TlsConfig;
+use ureq::{Agent, Body};
 
 use crate::data;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// Of the log of one job.
+/// Of the log of one job, from its start.
 const LOG_BYTES: u64 = 20_000_000;
 
 /// Why a call has no answer that can be read.
@@ -66,23 +67,34 @@ impl Api {
 
     /// The same, and it tells a no from an answer that did not come.
     pub(crate) fn send(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<Value, Missed> {
-        let (status, text) = self.text(&method, path, secret, body)?;
-        let said: Value = serde_json::from_str(&text).unwrap_or_default();
-        if (200..300).contains(&status) {
+        let (status, said) = self.answer(method.clone(), path, secret, body)?;
+        if status.is_success() {
             return Ok(said);
         }
         let why = said["message"].as_str().map(|why| format!(": {}", base::text::cut(why, 160))).unwrap_or_default();
-        let fault = Fault::new(format!("GitHub answered {status} to {method} {path}{why}"));
-        Err(if status >= 500 { Missed::Unknown(fault) } else { Missed::Refused(fault) })
+        let fault = Fault::new(format!("GitHub answered {} to {method} {path}{why}", status.as_u16()));
+        Err(if status.is_server_error() { Missed::Unknown(fault) } else { Missed::Refused(fault) })
     }
 
-    /// The text of a log. GitHub keeps it on another host, and the token does not go there.
+    /// What GitHub said, also when it refused.
+    pub(crate) fn answer(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<(StatusCode, Value), Missed> {
+        let mut answer = self.ask(&method, path, secret, body)?;
+        let text = answer.body_mut().read_to_string().map_err(silent)?;
+        Ok((answer.status(), serde_json::from_str(&text).unwrap_or_default()))
+    }
+
+    /// The text of a log, or the first part of a very long one. GitHub keeps it on another host, and the token does not go there.
     pub(crate) fn log(&self, path: &str, secret: &str) -> Result<String> {
-        let (status, text) = self.text(&Method::GET, path, secret, None)?;
-        if (200..300).contains(&status) { Ok(text) } else { fail(format!("GitHub answered {status} to GET {path}")) }
+        let mut answer = self.ask(&Method::GET, path, secret, None)?;
+        if !answer.status().is_success() {
+            return fail(format!("GitHub answered {} to GET {path}", answer.status().as_u16()));
+        }
+        let mut text = Vec::new();
+        answer.body_mut().as_reader().take(LOG_BYTES).read_to_end(&mut text).map_err(|error| silent(error.into()))?;
+        Ok(String::from_utf8_lossy(&text).into_owned())
     }
 
-    fn text(&self, method: &Method, path: &str, secret: &str, body: Option<&Value>) -> Result<(u16, String), Missed> {
+    fn ask(&self, method: &Method, path: &str, secret: &str, body: Option<&Value>) -> Result<Response<Body>, Missed> {
         let request = Request::builder()
             .method(method.clone())
             .uri(format!("{}{path}", self.address))
@@ -91,9 +103,10 @@ impl Api {
             .header("Authorization", format!("Bearer {secret}"))
             .body(body.map(Value::to_string).unwrap_or_default())
             .map_err(|_| Missed::Refused(Fault::new(format!("{method} {path} is no call to GitHub"))))?; // the error could name a header
-        let silent = |error: ureq::Error| Missed::Unknown(Fault::new(format!("GitHub could not be reached: {error}")));
-        let mut answer = self.agent.run(request).map_err(silent)?;
-        let text = answer.body_mut().with_config().limit(LOG_BYTES).lossy_utf8(true).read_to_string().map_err(silent)?;
-        Ok((answer.status().as_u16(), text))
+        self.agent.run(request).map_err(silent)
     }
+}
+
+fn silent(error: ureq::Error) -> Missed {
+    Missed::Unknown(Fault::new(format!("GitHub could not be reached: {error}")))
 }
