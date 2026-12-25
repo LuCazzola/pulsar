@@ -320,7 +320,11 @@ fn filled(text: &str, put: fn(&str) -> &str) -> (String, Vec<String>) {
     }
     const MOST_OPEN: usize = 1_000; // each one can move all that it holds
     let (mut out, mut commands, mut open, mut at) = (String::new(), Vec::new(), Vec::<(Open, usize)>::new(), 0);
+    let mut backquote = None; // where in `open` it stands. There is one at most
     while let Some(c) = text[at..].chars().next() {
+        if let Some(from) = backquote.take_if(|_| c == '`') {
+            open.truncate(from + 1); // the next one ends it, whatever is open in it
+        }
         let (rest, last) = (&text[at + c.len_utf8()..], open.last().map(|(what, _)| what));
         let begins = match (c, rest.as_bytes().first()) {
             _ if open.len() >= MOST_OPEN => None,
@@ -332,6 +336,9 @@ fn filled(text: &str, put: fn(&str) -> &str) -> (String, Vec<String>) {
             _ => None,
         };
         if let Some((what, long)) = begins {
+            if what == Open::Backquote {
+                backquote = Some(open.len());
+            }
             open.push((what, out.len()));
             out.push_str(&text[at..at + long]);
             at += long;
@@ -345,6 +352,7 @@ fn filled(text: &str, put: fn(&str) -> &str) -> (String, Vec<String>) {
                 out.push_str(put(&rest[..long]));
                 at += long;
             }
+            ('$', _) if rest.starts_with(['\'', '"']) => {} // the shell drops it, so `$''gh` is `gh`
             // In a command, a `)` in quotes closes nothing. Where they hold an expansion, they can be the end of quotes around it.
             ('\'', Some(Open::Command | Open::Bracket)) => {
                 let quoted = rest.split_once('\'').map(|(quoted, _)| quoted).filter(|quoted| !quoted.contains(['$', '`']));
@@ -355,7 +363,10 @@ fn filled(text: &str, put: fn(&str) -> &str) -> (String, Vec<String>) {
                 let mut inside = out.split_off(from);
                 at += usize::from(what == Open::Escaped);
                 if what == Open::Brace {
-                    out.push_str(put(&inside[2..]));
+                    let inside = inside.split_off(2);
+                    out.push_str(put(&inside));
+                    // One of more words can lie between a `${` and a `}` that are only signs in quotes.
+                    commands.extend(Some(inside).filter(|inside| inside.contains(char::is_whitespace)));
                 } else {
                     out.push_str(put(""));
                     commands.push(inside.split_off(if what == Open::Backquote { 1 } else { 2 }));
@@ -779,17 +790,36 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) {
     }
 }
 
-/// A text that cannot be read, in each way that the shell can take it. After a fault it can start anew behind a `\` at the end of a
-/// line, so in the second one the lines are apart. In the third one each part of a `{a,b}` is a word. Of a range such
-/// as `{h..k}` the first letter stays, because the program is the first word. In the last two each expansion is filled in: when no
-/// variable has a value, and when each has one.
-pub fn ways(text: &str) -> [String; 5] {
+/// The texts in which [`filled`] finds each expansion of a text that cannot be read.
+///
+/// A `\` at the end of a line joins it to the next one, but not in a comment, behind another `\`, or after a fault, where the shell
+/// starts anew. So the lines are joined in one text and apart in another. A backquote in quotes, in a comment or in a here-document
+/// begins nothing, and then each one behind it pairs with the wrong one. So the first one is also left out: that is the only other
+/// way to pair them.
+fn pairings(text: &str) -> BTreeSet<String> {
+    let mut texts = BTreeSet::from([text.to_string(), pattern!(r"\\+\n").replace_all(text, "\n").into()]);
+    // The wrong one and a pair are three.
+    for text in texts.clone().into_iter().filter(|text| text.matches('`').count() > 2) {
+        for mark in [pattern!(r"(^|[^\\])`"), pattern!(r"()\\`")] {
+            texts.insert(mark.replace(&text, "$1").into());
+        }
+    }
+    texts
+}
+
+/// A text that cannot be read, in each way that the shell can take it. In the second one no `\` is left, so the lines are apart. In
+/// the third one each part of a `{a,b}` is a word. Of a range such as `{h..k}` the first letter stays, because the program is the
+/// first word. In the others each expansion is filled in: when no variable has a value, and when each has one.
+pub fn ways(text: &str) -> Vec<String> {
     let text = pattern!(r"\{([A-Za-z])\.\.[^{}]*\}").replace_all(text, "$1");
-    let whole = |put| {
-        let (text, commands) = filled(&text, put);
-        joined(&[vec![text], commands].concat().join("\n"))
-    };
-    [joined(&text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " ")), whole(when_unset), whole(when_set)]
+    let mut ways = vec![joined(&text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " "))];
+    for text in pairings(&text) {
+        for put in [when_unset, when_set] {
+            let (text, commands) = filled(&text, put);
+            ways.push(joined(&[vec![text], commands].concat().join("\n")));
+        }
+    }
+    ways
 }
 
 /// A text without what the shell takes away before it runs a word: `g'h'` is `gh`, and `${x:-gh}` and `$1gh` can be. A line that
@@ -1079,6 +1109,33 @@ mod tests {
             assert!(read(&format!("{name} a")).is_err(), "{name}");
         }
         for text in ["PS4=\"\\`g`:`h a\\`\"; set -x; :", "[ -v a'[$('\"g\"$(:)\"h a)]\" ]\necho 'x'"] {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
+        // The end of a line joins nothing in a comment and behind a second `\`, and there the name stands alone.
+        for start in ["# a\\\n", "echo a # b\\\n", "echo a\\\\\n", "#\\\n", "[\\\\\n", "#,=() $\\\n"] {
+            for name in ["g${x}h", "gh$x", "g$(:)h", "${x-g}h", "${x:-gh}", "g`:`h"] {
+                let text = format!("{start}{name} a");
+                assert_eq!(seen(&text), (true, true), "{text}");
+            }
+        }
+        // A sign in quotes, in a comment or in a here-document begins no expansion.
+        for (start, end) in [
+            ("# `\n", ""),
+            ("echo '`'; ", ""),
+            ("echo '`'\n", ""),
+            ("echo '```'; ", ""),
+            ("echo '`' # a\\\n", ""),
+            ("cat <<'E'\n`\nE\n", ""),
+            ("echo \\`; trap \"", "\" EXIT"),
+            ("echo '${'; ", "; echo '}'"),
+            ("echo '$('; ", "; echo ')'"),
+        ] {
+            for name in ["g${x}h", "${x:-gh}", "g$(:)h", if start.contains("trap") { "g\\`:\\`h" } else { "g`:`h" }] {
+                let text = format!("{start}{name} a{end}");
+                assert_eq!(seen(&text), (true, true), "{text}");
+            }
+        }
+        for text in ["`\nEeval ?(if :; then `\nE\ng`:`h a\n${x}\n", "a=(1) == ;$(E||$''g$(:)h a) <<-$1\n$1\n\"\nE\n"] {
             assert_eq!(seen(text), (true, true), "{text}");
         }
     }

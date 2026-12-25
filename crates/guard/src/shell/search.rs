@@ -29,7 +29,7 @@ const CALLS: [&str; 10] = [
 ];
 
 /// Signs that bash treats in a special way, and beginnings and ends of what holds other commands.
-const SIGNS: [&str; 112] = [
+const SIGNS: [&str; 116] = [
     " ",
     " ",
     " ",
@@ -142,6 +142,11 @@ const SIGNS: [&str; 112] = [
     "<<-$1\n$1\n",
     "\n${x}\n",
     "{{",
+    // Signs that begin nothing, because they stand in a comment or in quotes.
+    "# a\\\n",
+    "# `\n",
+    "echo '`'; ",
+    "echo '${'; ",
 ];
 /// Ends of what was begun, so that more of the texts are ones that bash can read.
 const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi", "; esac", "\nE\n", "\n${x}\n"];
