@@ -207,26 +207,14 @@ class Terminal(S.SetupCase):
     def terminal(self, command, answers, **env):
         return T.in_terminal(command, answers, self.repo, {**self.env, **env})
 
-    def merges(self, **pull):
-        """The person merges, or closes, the pull request a moment after it comes."""
-        def watch():
-            while not self.github["pulls"]:
-                time.sleep(0.1)
-            time.sleep(0.5)
-            if pull:
-                self.github["pulls"][0].update(pull)
-            else:
-                self.merge()
-        threading.Thread(target=watch, daemon=True).start()
-
+    IT_WAITS = "The setup goes on by itself after it"  # said once, when it looked for the pull request and waits for the merge
     WAITS = {"PULSAR_SETUP_WAIT": "60", "PULSAR_SETUP_LOOK": "0.2"}
 
     def test_one_command_from_the_plan_to_the_timers(self):
         """The login lacks a scope, the plan needs one yes, and the merge is waited for."""
         (self.fake / "scopes").write_text("'repo'")
         self.make_app()
-        self.merges()
-        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", ""), ("Run it now?", ""), ("Set it up now?", "n")], **self.WAITS)
+        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", ""), ("Run it now?", ""), (self.IT_WAITS, self.merge), ("Set it up now?", "n")], **self.WAITS)
         self.assertEqual(code, 0, said)
         self.assertIn("gh auth refresh -h github.com -s workflow", said)
         self.assertIn("goes on by itself after it", said)
@@ -269,8 +257,7 @@ class Terminal(S.SetupCase):
         code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", "n")])
         self.assertIn("a first commit on `main`", said)
         self.assertEqual(self.git("for-each-ref", cwd=self.bare), "", "nothing without a yes")
-        self.merges()
-        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", "y"), ("me/pulsar-state. Set it up now?", "y")], **self.WAITS)
+        code, said = self.terminal([sys.executable, str(S.PULSAR), "setup"], [("Start?", "y"), (self.IT_WAITS, self.merge), ("me/pulsar-state. Set it up now?", "y")], **self.WAITS)
         self.assertEqual(code, 0, said)
         self.assertIn("runs with pulsar here", said, "the page's own setup ran")
         self.assertNotIn("Create the PRIVATE", said, "one yes is enough")
@@ -303,10 +290,11 @@ class Terminal(S.SetupCase):
 
     def test_a_pull_request_that_is_closed_ends_the_wait(self):
         self.make_app()
-        self.merges(state="closed", merged_at=None)
-        done = self.yes_with(**self.WAITS)
-        self.assertEqual(done.returncode, 3, done.stdout)
-        self.assertIn("you closed the pull request", done.stdout)
+        self.env["CLAUDECODE"] = "1"
+        apply = [sys.executable, str(S.PULSAR), "setup", *self.asked(self.number())]
+        code, said = self.terminal(apply, [(self.IT_WAITS, lambda: self.github["pulls"][0].update(state="closed", merged_at=None))], **self.WAITS)
+        self.assertEqual(code, 3, said)
+        self.assertIn("you closed the pull request", said)
 
     def yes_with(self, **env):
         self.env.update(env, CLAUDECODE="1")
