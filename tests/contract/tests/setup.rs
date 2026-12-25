@@ -433,6 +433,17 @@ fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_acc
     };
     assert_eq!((sandbox(checks), sandbox(login)), (sandbox(run), sandbox(run)), "a check has another sandbox than a run");
 
+    // The runner itself tries the push, and changes nothing.
+    let pushes = |ran: &contract::Ran, how: &str| ran.lines_with(&[how, "in a session, the runner pushes a work branch"]).len();
+    let hub = world.path("demo.git").display().to_string();
+    assert_eq!((pushes(&good, "pass"), world.git(&["-C", &hub, "for-each-ref", "refs/heads/agents/pulsar/verify"], "").as_str()), (1, ""));
+    let real = std::fs::read_to_string(world.path("bin/git")).expect("the git of the case");
+    let refuses = "case \" $* \" in *' push '*) echo '! [remote rejected] x -> x (declined)' >&2; exit 1;; esac\n";
+    world.program("git", &format!("{refuses}{}", real.split_once('\n').expect("a script").1));
+    let bad = world.pulsar(&["verify", "."]);
+    assert_eq!((bad.code, pushes(&bad, "FAIL")), (Some(1), 1), "a push that GitHub refuses: {bad:?}");
+    world.program("git", real.split_once('\n').expect("a script").1);
+
     world.write("demo/Makefile", "test:\n\tfalse\n");
     assert_eq!(world.pulsar(&["verify", "."]).code, Some(1), "a check that fails");
 
@@ -446,6 +457,29 @@ fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_acc
         assert_ne!(refused.code, Some(0), "{refused:?}");
     }
     assert!(!ran.exists() && world.sessions().len() == before, "settings that nobody accepted ran");
+}
+
+#[test]
+fn verify_login_starts_one_session_and_runs_no_setup_and_no_check() {
+    let ran = tempfile::tempdir().expect("a folder");
+    let touch = |name: &str| format!("touch {}", ran.path().join(name).display());
+    let more = format!("[checks]\ntest = \"{}\"\n[environment]\nsetup = \"{}\"\nsetup_sandbox = false\n", touch("check"), touch("setup"));
+    let world = world!(&format!("{CONFIG}{more}")).with_reporter();
+    world.program("socat", "exit 0");
+    world.sync();
+    let login = || {
+        let before = world.sessions().len();
+        let done = world.pulsar(&["verify", "--login", "."]);
+        assert_eq!(world.sessions().len(), before + 1, "{done:?}");
+        assert_eq!(std::fs::read_dir(ran.path()).expect("the folder").count(), 0, "a command of the repository ran: {done:?}");
+        done
+    };
+    let good = login();
+    assert_eq!((good.code, good.lines_with(&["FAIL"]).len()), (Some(0), 0), "{good:?}");
+    assert_eq!(good.lines_with(&["pass  in a session, `gh` reads the pull requests"]).len(), 1, "{good:?}");
+    world.github.answer("GET /repos/acme/demo/pulls", 500, json!({"message": "down"}));
+    let bad = login();
+    assert_eq!((bad.code, bad.lines_with(&["FAIL  in a session, `gh` reads the pull requests"]).len()), (Some(1), 1), "{bad:?}");
 }
 
 #[test]

@@ -80,8 +80,16 @@ pub struct Change<'a> {
     pub unset: bool,
 }
 
+/// What `set` asks about a coding agent, by its id. This crate knows how one is named and starts none, so the program answers.
+pub trait CodingAgents {
+    /// A fault that says why no session of `repo` can run with it now.
+    fn is_ready(&self, repo: &str, harness: &str) -> Result<()>;
+    /// The models that the account of `repo` has.
+    fn models(&self, repo: &str, harness: &str) -> Result<Vec<String>>;
+}
+
 /// The command. The answer is for a program that asked with `--json`.
-pub fn set(computer: &Computer, change: &Change) -> Result<Value> {
+pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> Result<Value> {
     if in_session_of_an_agent() {
         return fail("settings are the owner's; an agent session changes none");
     }
@@ -136,7 +144,8 @@ pub fn set(computer: &Computer, change: &Change) -> Result<Value> {
     }
     let _alone = files::lock(computer, &format!("{repo}.settings.lock"), true)?; // one change at a time
     let also = if keys == AGENT_KEYS {
-        fitting(computer, &here[&format!("{repo}-{}", middle.as_ref().unwrap_or(&name))], &name, middle.as_deref(), key, value.as_ref())?
+        ask(agents, repo, key, value.as_ref())?;
+        fitting(computer, &here[&format!("{repo}-{}", middle.as_ref().unwrap_or(&name))], &name, middle.as_deref(), key)?
     } else {
         Vec::new()
     };
@@ -193,44 +202,46 @@ fn typed(key: &str, text: &str) -> Value {
     }
 }
 
-/// Checks a change of `harness`, `model` or `effort` against the coding agent that will run the agent. One that does not have
-/// the present model or effort gets others: the answer has those, None for the usual one.
-fn fitting(
-    computer: &Computer,
-    step: &Routine,
-    name: &str,
-    middle: Option<&str>,
-    key: &str,
-    value: Option<&Value>,
-) -> Result<Vec<(&'static str, Option<Value>)>> {
-    let fits = |key: &str, value: &str| match key {
+fn has(key: &str, value: &str) -> bool {
+    match key {
         "model" => claude_code::knows_model(value),
         _ => claude_code::EFFORTS.contains(&value),
-    };
-    match (key, value.and_then(Value::as_str)) {
-        ("model" | "effort", Some(new)) if !fits(key, new) => {
-            let has = if key == "model" { claude_code::ALIASES.join(", ") } else { claude_code::EFFORTS.join(", ") };
-            fail(format!("{} has no {key} '{new}'. It has {has}", claude_code::NAME))
-        }
-        ("harness", _) => {
-            let given = local::read(computer, step.repo())?;
-            let mut under = step.0.clone();
-            under.extend(step.local().clone());
-            let wide = given.agents.get(&slug(step.agent().unwrap_or(""))).cloned().unwrap_or_default();
-            let mut now = under.clone();
-            now.extend(wide.clone());
-            if let Some(agent) = middle {
-                under.extend(wide); // what holds when this place says nothing
-                let here = given.constellations.get(name).and_then(|table| table.agents.get(agent));
-                now.extend(here.cloned().unwrap_or_default());
-            }
-            let good = |table: &Table, key: &str| tables::text(table, key).is_empty() || fits(key, tables::text(table, key));
-            let other = |key: &str| if key == "model" { claude_code::MODEL } else { "max" };
-            let new = |key: &'static str| (key, (!good(&under, key)).then(|| other(key).into()));
-            Ok(["model", "effort"].into_iter().filter(|key| !good(&now, key)).map(new).collect())
-        }
-        _ => Ok(Vec::new()),
     }
+}
+
+/// Checks a new `harness`, `model` or `effort` against the coding agent that will run the agent.
+fn ask(agents: &dyn CodingAgents, repo: &str, key: &str, value: Option<&Value>) -> Result<()> {
+    let there = match (key, value.and_then(Value::as_str)) {
+        ("harness", Some(new)) => return agents.is_ready(repo, new),
+        ("model" | "effort", Some(new)) if has(key, new) => return Ok(()),
+        ("model", Some(_)) => agents.models(repo, claude_code::ID)?,
+        ("effort", Some(_)) => claude_code::EFFORTS.map(str::to_string).to_vec(),
+        _ => return Ok(()),
+    };
+    let (new, there) = (value.and_then(Value::as_str).unwrap_or(""), if there.is_empty() { "none".into() } else { there.join(", ") });
+    fail(format!("{} has no {key} '{new}'. It has {there}", claude_code::NAME))
+}
+
+/// Another coding agent that does not have the present model or effort gets others: the answer has those, None for the usual one.
+fn fitting(computer: &Computer, step: &Routine, name: &str, middle: Option<&str>, key: &str) -> Result<Vec<(&'static str, Option<Value>)>> {
+    if key != "harness" {
+        return Ok(Vec::new());
+    }
+    let given = local::read(computer, step.repo())?;
+    let mut under = step.0.clone();
+    under.extend(step.local().clone());
+    let wide = given.agents.get(&slug(step.agent().unwrap_or(""))).cloned().unwrap_or_default();
+    let mut now = under.clone();
+    now.extend(wide.clone());
+    if let Some(agent) = middle {
+        under.extend(wide); // what holds when this place says nothing
+        let here = given.constellations.get(name).and_then(|table| table.agents.get(agent));
+        now.extend(here.cloned().unwrap_or_default());
+    }
+    let good = |table: &Table, key: &str| tables::text(table, key).is_empty() || has(key, tables::text(table, key));
+    let other = |key: &str| if key == "model" { claude_code::MODEL } else { "max" };
+    let new = |key: &'static str| (key, (!good(&under, key)).then(|| other(key).into()));
+    Ok(["model", "effort"].into_iter().filter(|key| !good(&now, key)).map(new).collect())
 }
 
 /// Whether pulsar asks the person before two actions in the person's own sessions. It does not, by default. This is for this

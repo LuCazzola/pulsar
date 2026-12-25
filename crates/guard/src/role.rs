@@ -10,9 +10,8 @@ use crate::session::api::Api;
 use crate::trust::is_work;
 use crate::{Result, pattern, refuse};
 
-/// Pulsar's own, and those of its neighbours that decide what passes. Not `mkdocs.yml`: agents add each new page to its nav. And
-/// what a coding agent loads as instructions by itself, in any folder: the reviewer would follow a file of the change that it judges.
-pub const PROTECTED: [&str; 25] = [
+/// Pulsar's own files: they decide what the agents do.
+pub const OWN: [&str; 12] = [
     ".skills/pulsar/config.toml",
     ".skills/pulsar/RULES.md",
     ".skills/pulsar/STANDARDS.md",
@@ -26,6 +25,10 @@ pub const PROTECTED: [&str; 25] = [
     ".skills/pulsar/methods/",
     ".claude/settings.json",
     ".github/workflows/pulsar-owner.yml",
+];
+/// Those of its neighbours that decide what passes. Not `mkdocs.yml`: agents add each new page to its nav. And what a coding
+/// agent loads as instructions by itself, in any folder: the reviewer would follow a file of the change that it judges.
+const NEIGHBOURS: [&str; 13] = [
     ".skills/azimuth/azimuth.toml",
     ".skills/azimuth/RULES.md",
     ".skills/azimuth/tools/",
@@ -40,6 +43,15 @@ pub const PROTECTED: [&str; 25] = [
     "docs/parallax/tools/",
     "docs/parallax/requirements.txt",
 ];
+/// What no session of an agent edits: both lists.
+pub const PROTECTED: [&str; OWN.len() + NEIGHBOURS.len()] = {
+    let (mut all, mut at) = ([""; OWN.len() + NEIGHBOURS.len()], 0);
+    while at < all.len() {
+        all[at] = if at < OWN.len() { OWN[at] } else { NEIGHBOURS[at - OWN.len()] };
+        at += 1;
+    }
+    all
+};
 
 /// Whether this call may run, as far as its role and the protected files go.
 pub fn check(asked: &Asked, work: &Path, places: &Places) -> Result {
@@ -125,6 +137,21 @@ fn check_command(command: &str) -> Result {
     Ok(())
 }
 
+/// Whether a command approves a pull request, or may do so. One that cannot be read counts by its words. That is enough for a
+/// question to a person, and no guard asks here.
+pub fn approves(command: &str) -> bool {
+    let approves = |run: &Run| match run {
+        Run::Pulsar(name) => name == "approve",
+        Run::Text(text) => names_approval(text),
+        Run::Git(_) | Run::Gh(_) => false,
+    };
+    running(command).map_or_else(|_| names_approval(command), |runs| runs.iter().any(approves))
+}
+
+fn names_approval(text: &str) -> bool {
+    pattern!(r#"(\bpulsar|\$\S*)["']?\s+["']?approve\b"#).is_match(text)
+}
+
 fn approval() -> Result {
     refuse("`pulsar approve` is the owner's command; an agent session does not approve.")
 }
@@ -187,7 +214,7 @@ fn check_write(path: &str) -> Result {
 
 /// Something that runs and was not read word by word.
 fn check_text(text: &str) -> Result {
-    if pattern!(r#"(\bpulsar|\$\S*)["']?\s+["']?approve\b"#).is_match(text) {
+    if names_approval(text) {
         return approval();
     }
     if pattern!(r"\bgit\b[^|;&]*\bpush\b").is_match(text) {

@@ -5,7 +5,9 @@ use base::repository::Clone;
 use base::routines::{self, Routine};
 use base::text::{json, plain_line};
 use base::{Computer, Result, Table, local, pause, runs, set, tables, trouble};
+use github::lines::marks;
 use github::{Gh, Policy};
+use run::waiting::Tasks;
 use serde_json::Value;
 
 fn or<'a>(text: &'a str, otherwise: &'a str) -> &'a str {
@@ -61,6 +63,7 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
             constellation(computer, routine, name)?;
         }
     }
+    ready_tasks(computer, repo, url, &clone);
     let changed: Vec<String> =
         set::all(computer, repo)?.iter().filter(|one| !one.is_usual()).map(|one| format!("  {}", one.line(": ", " "))).collect();
     if !changed.is_empty() {
@@ -80,6 +83,34 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         Ok(waiting) => waiting.iter().for_each(|text| computer.tell(text)),
     }
     Ok(())
+}
+
+/// How many tasks wait for each line, and those with a label that no constellation takes now. A team without lines has no such line.
+fn ready_tasks(computer: &Computer, repo: &str, url: &str, clone: &Clone) {
+    let here = routines::of(computer, repo);
+    let mut there: Vec<(String, String)> = Vec::new(); // each mark once, with the name of its line
+    for line in here.iter().flat_map(Routine::lines) {
+        match there.iter_mut().find(|(mark, _)| *mark == line.mark) {
+            Some((_, name)) => *name = line.name,
+            None => there.push((line.mark, line.name)),
+        }
+    }
+    if there.is_empty() {
+        return;
+    }
+    let gh = Gh::at(&clone.folder);
+    let count = Policy::accepted(computer, &gh, clone)
+        .and_then(|policy| Tasks { computer, clone, repo, url, gh: &gh, policy: &policy }.waiting(|_| true));
+    let count = match count {
+        Ok(count) => count,
+        Err(fault) => return computer.tell(format!("\nthe tasks of each line: not read, {}", fault.first_line())),
+    };
+    let of = |(mark, name): &(String, String)| format!("{} for {name}", count.get(mark).unwrap_or(&0));
+    computer.tell(format!("\nready tasks: {}", there.iter().map(of).collect::<Vec<_>>().join(", ")));
+    let taken = marks(here.iter().filter(|routine| routine.enabled()));
+    for (mark, waiting) in count.iter().filter(|(mark, _)| !mark.is_empty() && !taken.contains(*mark)) {
+        computer.tell(format!("{waiting} with the label {mark} wait: no constellation that is on takes them"));
+    }
 }
 
 fn constellation(computer: &Computer, routine: &Routine, name: &str) -> Result<()> {

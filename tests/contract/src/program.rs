@@ -73,7 +73,7 @@ const IN_RUST: &[&str] = &[
 ];
 
 /// With this variable `run` is Python's too, and only the other commands are of the Rust program. It is for the cases that need
-/// what the Rust run does not do yet: its desk, and the state of the control page.
+/// what the Rust run does not do yet, such as the state of the control page.
 const PYTHONS_RUN: &str = "CONTRACT_PYTHONS_RUN";
 
 fn runs_in_python() -> bool {
@@ -87,6 +87,7 @@ fn in_rust() -> Vec<&'static str> {
 /// What is a script of its own in the Python program, and a command of `pulsar` in another one.
 const SCRIPTS: &[(&str, &str)] = &[
     ("compare", "scripts/compare.py"),
+    ("hook questions", "templates/pulsar/hooks/guard.py"),
     ("hook runner-age", "hooks/runner_age.py"),
     ("hook setup-consent", "hooks/setup_consent.py"),
     ("hook writing", "hooks/writing.py"),

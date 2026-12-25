@@ -1,5 +1,5 @@
 //! What Claude Code hands a hook before a tool call. Another coding agent gets a module with the same function.
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::call::{Act, Asked, Call, Files, Subagent};
 use crate::{Refused, Result, refuse};
@@ -41,7 +41,13 @@ pub fn read(text: &str) -> Result<Asked> {
         tool if PLAIN.contains(&tool) => Call::Plain,
         tool => Call::Other(tool.into()),
     };
-    Ok(Asked { call, cwd })
+    let unasked = event.get("permission_mode").is_some_and(|mode| mode == "bypassPermissions");
+    Ok(Asked { call, cwd, unasked })
+}
+
+/// What a hook prints so that the person is asked before the call.
+pub fn question(why: &str) -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": why}})
 }
 
 fn files(act: Act, given: &Map<String, Value>) -> Result<Call> {

@@ -1,9 +1,11 @@
 //! `pulsar account` and `pulsar available`: the coding agents of this computer, their logins, and the timer.
 use std::path::Path;
 
+use base::set::CodingAgents;
 use base::{Computer, Result, claude_code, fail, routines};
 use serde_json::Value;
-use session::{agent, offers};
+use session::agent::{self, Fit};
+use session::{Environment, offers};
 
 /// Show the account that a repository's sessions use, or let them use the one in `folder`. Whether it has a login.
 pub fn account(computer: &Computer, folder: Option<&Path>, repo: &str, harness: &str) -> Result<bool> {
@@ -39,6 +41,24 @@ pub fn account(computer: &Computer, folder: Option<&Path>, repo: &str, harness: 
             .tell(format!("other accounts on this machine: {}. `pulsar account <folder>` moves the sessions to one", others.join(", ")));
     }
     Ok(logged_in)
+}
+
+/// The coding agents of this computer, as `pulsar set` asks about them.
+pub struct Asked<'a>(pub &'a Computer);
+
+impl CodingAgents for Asked<'_> {
+    fn is_ready(&self, repo: &str, harness: &str) -> Result<()> {
+        let agent = agent::named(harness)?;
+        Fit::of(agent.as_ref())?;
+        let state = agent.state(self.0, &Environment::here(), &agent.account(self.0, repo)?);
+        if state.ready() { Ok(()) } else { fail(format!("{} is not ready: {}", agent.name(), state.reason())) }
+    }
+
+    fn models(&self, repo: &str, harness: &str) -> Result<Vec<String>> {
+        let agent = agent::named(harness)?;
+        let models = agent.models(self.0, &Environment::here(), &agent.account(self.0, repo)?, &[]);
+        Ok(models.into_iter().map(|model| model.id).collect())
+    }
 }
 
 /// What is installed and configured on this computer, and the one step that repairs what is not.
