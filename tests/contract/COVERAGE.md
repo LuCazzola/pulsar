@@ -75,7 +75,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. `crates/pulsar/tests/contract.rs` names the cases that run on it in the CI.
 
@@ -88,6 +88,12 @@ What its commands leave out, until the crate that they need is there:
 - `ask` hands on what `show` made without another check of it. The runner checks it.
 - `role-guard` is for the sessions that pulsar starts. The two questions in a person's own session (`pulsar set questions on`) stay with Python's guard.
 - `accept` does not ask about texts of the repository from before 0.3.19. The way over from there is not ported.
+
+`install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
+
+Known difference: Python's `update` compares the plugin with the program that runs the command. The Rust one compares it with the installed program too, so an older plugin takes no newer program away.
+
+The Rust program is one file. For another version of it, the two cases of `install` and `update` change the version's own bytes in a copy. The start of such a copy, 4096 bytes, is the program that does not start. `crates/pulsar/tests/install.rs` and `crates/base/tests/install.rs` have more refusals.
 
 What they do in another way than Python, on purpose:
 

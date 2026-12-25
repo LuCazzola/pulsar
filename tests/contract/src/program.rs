@@ -24,6 +24,7 @@ const IN_RUST: &[&str] = &[
     "compare",
     "constellation",
     "hook",
+    "install",
     "list",
     "login-guard",
     "logs",
@@ -36,6 +37,7 @@ const IN_RUST: &[&str] = &[
     "status",
     "sync",
     "team",
+    "update",
     // What a session and a person read and write on GitHub.
     "approve",
     "ask",

@@ -145,7 +145,7 @@ class Setup(SetupCase):
 
     def test_the_yes_is_for_one_runner(self):
         other = self.tmp / "other"
-        shutil.copytree(ROOT, other / "pulsar", ignore=shutil.ignore_patterns("__pycache__", "tests", ".[!c]*", ".claude"))
+        shutil.copytree(ROOT, other / "pulsar", ignore=shutil.ignore_patterns("__pycache__", "tests", "target", ".[!c]*", ".claude"))
         with open(other / "pulsar/bin/pulsar", "a") as file:
             file.write("# another program\n")
         mine = self.plan().stdout

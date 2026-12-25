@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 use base::constellations::{self, Action};
 use base::set::{self, Change};
-use base::{Computer, Result, fail, pause, routines, sync};
+use base::{Computer, Result, fail, install, pause, routines, sync};
 use clap::{Parser, Subcommand};
 use serde_json::json;
 
@@ -29,6 +29,10 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Make this program the one that the timers and a terminal start
+    Install,
+    /// The newest pulsar on this computer: the plugin, then the program
+    Update,
     /// Make a repository's timers match your team and the settings on its default branch
     Sync {
         #[arg(default_value = ".")]
@@ -223,6 +227,8 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         computer.keep_private();
     }
     match command {
+        Command::Install => install::install(computer)?,
+        Command::Update => install::update(computer)?,
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?,
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
