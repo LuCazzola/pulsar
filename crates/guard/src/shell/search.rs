@@ -2,7 +2,7 @@
 //! `gh` tells that it was started.
 //!
 //! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in, `bash`,
-//! `cat`, `tee` and `xargs` alone, so no other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
+//! `cat`, `tee`, `xargs`, `env` and `find` alone, so no other program is found. None can define a function but `f`, which calls nothing that is `f`: one that calls itself has no end.
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -301,7 +301,7 @@ const BEHIND: [&str; 11] = [
     " ./../../../../../../../../../../dev/stdin",
 ];
 /// Other ways into a shell.
-const INPUTS: [(&str, &str); 22] = [
+const INPUTS: [(&str, &str); 37] = [
     ("coproc bash; echo '", "' >&${COPROC[1]}; exec {COPROC[1]}>&-; wait"),
     ("function f { bash; }; f <<<'", "'"),
     ("y='", "'; bash <<<\"$y\""),
@@ -328,6 +328,27 @@ const INPUTS: [(&str, &str); 22] = [
     ("echo '", "' | xargs --repl=% sh -c %"),
     // The name of a folder that `cd -` puts out.
     ("cd 'x;", "'; cd ..; cd - | bash"),
+    // A start file, which is an input too.
+    ("echo '", "' | BASH_ENV=/dev/stdin bash -c :"),
+    ("export BASH_ENV=/dev/stdin; echo '", "' | bash -c :"),
+    ("echo '", "' | bash --rcfile /dev/stdin -ic :"),
+    // The error output in the pipe repeats a word of the call.
+    (": \"${x?\n", "\n}\" 2>&1 | bash"),
+    ("test 1 -eq '\n", "\n' |& sh"),
+    ("{ PS4='", ";'; set -x; :; } 2>&1 | bash"),
+    // A sign that `printf` or `xargs` takes out.
+    ("printf 'echo \"\\\" ; ", "; echo \"\\\"\\n' | bash"),
+    ("echo \"-c '", "'\" | xargs bash"),
+    ("echo \"'", "'\" | xargs sh -c"),
+    // Another way to start the shell.
+    ("echo '", "' | find . -maxdepth 0 -exec bash \\;"),
+    ("echo '", "' | env -S 'bash -s'"),
+    ("echo '", "' | rbash"),
+    ("shopt -s extglob\necho '", "' | bash /dev/@(stdin)"),
+    // What one shell puts out goes into the next one.
+    ("echo 'echo ", "' | bash | sh"),
+    // A `#` that begins a comment behind a split line.
+    ("echo \"$(echo \\\n# (\n) \"; ", "; echo \")\""),
 ];
 /// Rule B: what makes the end of `$(...)` easy to take for another: a split word, an open index, a `#` behind a `)`.
 const INSIDE: [&str; 10] = [
@@ -480,12 +501,13 @@ fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
     // The shells that a made-up text can start are the only other programs there.
     let path = std::env::var_os("PATH").expect("a PATH");
     let bash = std::env::split_paths(&path).map(|folder| folder.join("bash")).find(|file| file.is_file()).expect("bash is installed");
-    for name in ["bash", "sh"] {
+    for name in ["bash", "sh", "rbash"] {
         symlink(&bash, programs.join(name)).expect("a shell");
     }
     // Two programs that pass a text on. Both write in the folder of the texts only, as the redirections of bash do.
     // `xargs` can start a program of this folder only.
-    for name in ["cat", "tee", "xargs"] {
+    // `env` and `find` start a shell, and only the texts above name them.
+    for name in ["cat", "tee", "xargs", "env", "find"] {
         let program = std::env::split_paths(&path).map(|folder| folder.join(name)).find(|file| file.is_file()).expect("installed");
         symlink(program, programs.join(name)).expect("a program");
     }

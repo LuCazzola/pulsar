@@ -68,9 +68,11 @@ fn unexpanded(word: &str) -> String {
     out
 }
 
-/// Whether a word can be empty, or anything: it is all expansions, or a pattern.
+/// Whether a word can be empty, or anything: it is all expansions, or a pattern, or the name that `find` puts in for `{}`.
+/// The reader ends a word at a `(`, so `@(`, `+(` and `!(` leave their first sign at its end.
 fn is_open(word: &str) -> bool {
-    !word.is_empty() && (unexpanded(word).is_empty() || word.contains(['*', '?', '[']))
+    let pattern = word.contains(['*', '?', '[']) || word.contains("{}") || word.len() > 1 && word.ends_with(['@', '+', '!']);
+    !word.is_empty() && (unexpanded(word).is_empty() || pattern)
 }
 
 /// Whether a word surely names a file that is not an input of the process. The folder says nothing, because a `cd` can have gone
@@ -117,10 +119,43 @@ fn makes_commands(words: &[String]) -> bool {
     let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else { return false };
     // Also the words behind the shell: the sign of `-I` can be the name of one. A place too many only refuses more.
     let places = places(&words[from + 1..]);
+    let has_place = |text: &String| places.iter().any(|place| text.contains(place));
     (from + 1..words.len()).filter(|at| is_shell(&words[*at])).any(|at| {
         let args = &words[at + 1..];
-        // With nothing behind `-c`, or with the place of a word in it, the text is the input.
-        script_of(args).is_some_and(|text| args.get(text).is_none_or(|text| places.iter().any(|place| text.contains(place))))
+        match script_of(args) {
+            // With nothing behind `-c`, or with the place of a word in it, the text is the input.
+            Some(text) => args.get(text).is_none_or(has_place),
+            // Words of the input come behind the shell. With no file in front of them, they are its options, such as `-c`.
+            // `bash -n` runs nothing, so there the words are files that it only reads.
+            None => {
+                let no_exec = |arg: &String| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('n');
+                let no_file = args.iter().all(|arg| arg.starts_with(['-', '+']) || has_place(arg));
+                reads_input(args) || no_file && !args.iter().any(no_exec)
+            }
+        }
+    })
+}
+
+/// Whether `env -S` makes words, a shell and its options among them, of one text.
+fn splits_a_string(words: &[String]) -> bool {
+    let is_option =
+        |word: &String| word.starts_with("--split-string") || word.starts_with('-') && !word.starts_with("--") && word.contains('S');
+    names(words).0.iter().any(|at| base(&words[*at]) == "env") && words.iter().any(is_option)
+}
+
+/// Whether a shell reads a file of commands in front of its text or its script, which can be its input.
+fn has_a_start_file(words: &[String]) -> bool {
+    let is_option = |two: &[String]| ["--rcfile", "--init-file"].contains(&two[0].as_str()) && !is_file(&two[1]);
+    words.iter().any(|word| is_shell(word)) && words.windows(2).any(is_option)
+}
+
+/// Whether a call names an input as the start file of a shell: `BASH_ENV`, and `ENV` for an interactive `sh`.
+fn sets_a_start_file(parts: &[Part]) -> bool {
+    let shell = || parts.iter().any(|part| shell_at(&part.words).is_some());
+    let words = || parts.iter().flat_map(|part| &part.words);
+    words().filter_map(|word| word.split_once('=')).any(|(name, file)| {
+        // `ENV=$stage make` is an ordinary call, so `ENV` counts only where a shell stands.
+        (name == "BASH_ENV" || name == "ENV" && shell()) && !is_file(file)
     })
 }
 
@@ -132,14 +167,14 @@ fn takes_commands(words: &[String], level: usize) -> bool {
         read.map_or(true, |script| script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1)))
     };
     // Most commands have none of these words, and each look for a name takes time.
-    let may = |word: &String| is_shell(word) || [".", "source", "flock", "xargs", "parallel", "trap"].contains(&base(word));
+    let may = |word: &String| is_shell(word) || [".", "source", "flock", "xargs", "parallel", "trap", "env"].contains(&base(word));
     if !words.iter().any(may) {
         return false;
     }
     if let Some(text) = lock_script(words) {
         return hands_on(text);
     }
-    if makes_commands(words) {
+    if makes_commands(words) || splits_a_string(words) || has_a_start_file(words) {
         return true;
     }
     // `trap bash EXIT` starts it later, with the input that the command has there.
@@ -172,6 +207,8 @@ pub(crate) fn reads_input(args: &[String]) -> bool {
         no_exec = (no_exec || short && arg.contains('n')) && !arg.starts_with('+');
         match arg.as_str() {
             "--version" | "--help" => return false,
+            // The end of `find -exec`, and no script.
+            ";" | "+" => return !no_exec,
             "-" => return !no_exec,
             "--" => return !no_exec && args.next().is_none_or(|file| !is_file(file)),
             _ if short && arg.contains('s') => return !no_exec,
@@ -268,6 +305,15 @@ fn written(part: &Part) -> Result<Written, Unsure> {
             return Err(Unsure::Input);
         }
     } else {
+        // `printf` takes the `\` out of `\"` and of other signs, so only those that `interpreted` knows may stand there.
+        let mut signs = format.split('\\').skip(1);
+        while let Some(sign) = signs.next() {
+            if sign.is_empty() {
+                signs.next(); // `\\`
+            } else if !sign.starts_with(['n', 't']) {
+                return Err(Unsure::Input);
+            }
+        }
         let format = interpreted(format)?;
         out.unterminated = !format.ends_with('\n');
         out.texts.push(format);
@@ -289,6 +335,17 @@ fn shows(part: &Part) -> bool {
         "set" => !args.is_empty(),
         _ => SHOWS.contains(&name),
     }
+}
+
+/// Whether the error messages of a part can repeat no word of the call. `echo`, `printf` and the end of a group have none.
+fn is_quiet(part: &Part) -> bool {
+    // A redirection that fails names its file.
+    let no_file = !part.from_file && part.writes.iter().all(|file| file.starts_with("/dev/"));
+    let Some(at) = program(&part.words) else {
+        return no_file && part.words.iter().all(|word| word == "{" || CLOSERS.contains(&word.as_str()));
+    };
+    let option = part.words.get(at + 1).is_some_and(|arg| arg.starts_with('-'));
+    no_file && (base(&part.words[at]) == "echo" || base(&part.words[at]) == "printf" && !option)
 }
 
 /// What stands around the parts of a script.
@@ -319,6 +376,9 @@ pub(super) fn from_outside(
     around: Around,
     level: usize,
 ) -> Result<Vec<String>, Unsure> {
+    if sets_a_start_file(parts) {
+        return Err(Unsure::Input);
+    }
     let takes: Vec<bool> = parts.iter().map(|part| takes_commands(&part.words, level)).collect();
     let any = takes.contains(&true);
     // A shell in a function or in `$(...)` can get the input of any command, so then each input counts.
@@ -347,15 +407,22 @@ pub(super) fn from_outside(
     let mut firsts = vec![false; parts.len()];
     lines.iter().filter_map(|line| line.first()).for_each(|at| firsts[*at] = true);
     let (mut out, mut emitters, mut unterminated) = (Vec::new(), 0, false);
+    // Whether the error output of a part goes into the pipe, and whether a message there can have words of the call.
+    let (mut errors, mut noisy) = (false, parts.iter().any(|part| program(&part.words).is_some_and(|at| part.words[at] == "set")));
     for (at, part) in parts.iter().enumerate() {
         // The input of a group goes to a command in it, and that of `exec` to each one after it.
         // `exec` can stand behind a word that is empty when it runs: `$x exec 3<<<...`.
         let group = !part.input.is_empty() && (unplaced || of_a_group(part));
-        if takes[at] && part.hidden_input {
+        // What a shell puts out is not written in the call, so it is no input of another one. With a group, which of
+        // several shells it holds is not told apart.
+        let gives_on = piped[at] || all && takes.iter().filter(|one| **one).count() > 1;
+        if takes[at] && (part.hidden_input || gives_on) {
             return Err(Unsure::Input);
         }
         if (all || piped[at]) && !takes[at] {
             let reads_first = || firsts[at] && program(&part.words).is_some_and(|at| ["cat", "tee"].contains(&base(&part.words[at])));
+            errors |= part.errors_too;
+            noisy |= !is_quiet(part);
             if !shows(part) || file_around && reads_first() {
                 return Err(Unsure::Input);
             }
@@ -369,6 +436,15 @@ pub(super) fn from_outside(
             }
             out.extend(part.input.iter().cloned());
         }
+    }
+    // An error message repeats a word of the call, and `set -x` puts out `PS4` in front of each command.
+    if errors && noisy {
+        return Err(Unsure::Input);
+    }
+    // `xargs` takes one level of quotes off what it reads, so the commands are not the text as it stands.
+    let is_taken_apart = parts.iter().any(|part| makes_commands(&part.words));
+    if is_taken_apart && out.iter().any(|text| text.contains(['\'', '"', '\\'])) {
+        return Err(Unsure::Input);
     }
     // Two texts in one line make words that neither has: `echo -n g; echo h`.
     if unterminated && (all || emitters > 1) {

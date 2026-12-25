@@ -88,6 +88,8 @@ pub struct Part {
     pub hidden_input: bool,
     /// Its input comes from a file.
     pub from_file: bool,
+    /// Its error output goes where its normal output goes, as with `2>&1` and `|&`.
+    pub errors_too: bool,
 }
 
 #[derive(Debug, Default)]
@@ -208,7 +210,8 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             b'$' if text.get(at + 1) == Some(&b'$') => at += 2, // `$$'...'` is no `$'...'`
             b'#' if text[at - 1] == b')' => return Err(Form),   // behind `$(:)` it goes on with the word, behind `(:)` not
             // Behind a `\` the sign in front is a part of the word, and so is this `#`.
-            b'#' if starts && text[..at - 1].iter().rev().take_while(|c| **c == b'\\').count() % 2 == 1 => at += 1,
+            // A split line is no such sign: behind `echo \⏎` a `#` begins a comment.
+            b'#' if starts && text[at - 1] != b'\n' && text[..at - 1].iter().rev().take_while(|c| **c == b'\\').count() % 2 == 1 => at += 1,
             b'#' if starts && (index > 0 || extended) => return Err(Form),
             b'#' if starts => {
                 (begins, pattern) = (before, at_pattern);
@@ -908,9 +911,11 @@ impl Reader {
             }
             "<" | "<&" => self.now.from_file |= word != "/dev/null",
             ">&" if quoted && word.contains(['$', '`', '(']) => return Err(Form), // the shell expands it twice, also in '...'
-            ">&" if word == "-" || word.bytes().all(|c| c.is_ascii_digit()) => {} // to another output, and to no file
+            ">&" if word == "-" || word.bytes().all(|c| c.is_ascii_digit()) => self.now.errors_too |= word == "1", // no file
             want => {
                 self.now.from_file |= want == "<>";
+                // Behind `>&1`, or in `/dev/stdout`, the error output can go into a pipe.
+                self.now.errors_too |= word.starts_with("/dev/") && word != "/dev/null";
                 self.now.writes.push(word);
             }
         }
@@ -1225,6 +1230,7 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                 at += 1;
             }
             b'|' if next != Some(&b'|') => {
+                to.now.errors_too |= next == Some(&b'&');
                 to.end_part(true)?;
                 at += if next == Some(&b'&') { 2 } else { 1 };
             }
@@ -1412,7 +1418,7 @@ pub fn base(word: &str) -> &str {
     word.rsplit(['/', ')', '}']).next().unwrap_or(word)
 }
 
-pub const SHELLS: [&str; 7] = ["sh", "bash", "dash", "zsh", "ksh", "ash", "fish"];
+pub const SHELLS: [&str; 8] = ["sh", "bash", "rbash", "dash", "zsh", "ksh", "ash", "fish"];
 
 /// Whether a word names a shell. `$SHELL` and `$BASH` do: their values are known.
 pub fn is_shell(word: &str) -> bool {
@@ -2422,6 +2428,64 @@ mod tests {
                 let text = text.replace("SH_", shell);
                 assert_eq!(seen(&text), (true, true), "{text:?}");
             }
+        }
+    }
+
+    /// Bash runs `gh a` in each of them. Rule A, where a start file, the error output, a program that starts the shell or
+    /// another shell gives it commands.
+    #[test]
+    fn a_shell_gets_no_commands_by_another_way() {
+        for text in [
+            "echo 'g\"h\" a' | BASH_ENV=/dev/stdin bash -c :",
+            "export BASH_ENV=/dev/stdin; echo 'g\"h\" a' | bash -c :",
+            "echo 'g\"h\" a' | BASH_ENV=/dev/stdin bash y.sh",
+            "echo 'g\"h\" a' | ENV=/dev/stdin sh -ic :",
+            "echo 'g\"h\" a' | env BASH_ENV=/dev/stdin bash -c :",
+            "echo 'g\"h\" a' | bash --rcfile /dev/stdin -ic :",
+            "echo 'g\"h\" a' | bash --init-file /dev/stdin -ic :",
+            ": \"${x?\ng\\h a\n}\" 2>&1 | bash",
+            ": \"${x?\ng\\h a\n}\" |& bash",
+            "test 1 -eq '\ng\"h\" a\n' 2>&1 | bash",
+            "test 1 -eq '\ng\"h\" a\n' |& sh",
+            "{ PS4='g\"h\" a;'; set -x; :; } 2>&1 | bash",
+            "{ test 1 -eq '\ng\"h\" a\n'; } 2>/dev/stdout | bash",
+            "printf 'echo \"\\\" ; g\\h a; echo \"\\\"\\n' | bash",
+            "echo \"-c 'g\\h a'\" | xargs bash",
+            "echo \"-c 'g\\h a'\" | xargs env bash",
+            "echo \"-c 'g\\h a'\" | xargs sh -e",
+            "echo \"'gh a'\" | xargs sh -c",
+            "echo \"'g\\\"h\\\" a'\" | xargs -I% sh -c %",
+            "echo 'g\"h\" a' | find . -maxdepth 0 -exec bash \\;",
+            "echo 'g\"h\" a' | find . -maxdepth 0 -exec sh {} +",
+            "echo 'g\"h\" a' | find /dev/stdin -exec bash {} \\;",
+            "shopt -s extglob\necho 'g\"h\" a' | bash /dev/@(stdin)",
+            "shopt -s extglob\necho 'g\"h\" a' | sh -- /dev/+(stdin)",
+            "shopt -s extglob\necho 'g\"h\" a' | bash /dev/std!(out|err)",
+            "echo 'printf \"%s%s a\" g h' | bash | sh",
+            "bash <<<'echo \"g\\\"h\\\" a\"' | bash",
+            "{ echo 'printf \"%s%s a\" g h' | bash; } | sh",
+            "echo 'g\"h\" a' | env -S 'bash -s'",
+            "echo 'g\"h\" a' | env -iS 'bash -s'",
+            "echo 'g\"h\" a' | env --split-string='bash -s'",
+            "echo 'g\"h\" a' | rbash",
+            "echo \"$(echo \\\n# (\n) \"; gh a; echo \")\"",
+            "echo \"$(: \\\n# $(\n) \"; gh a; echo \")\"",
+        ] {
+            assert_eq!(seen(text), (true, true), "{text:?}");
+        }
+        for text in [
+            "echo ls | bash 2>&1",
+            "printf 'ls\\n' | bash 2>&1 | grep x",
+            "ls 2>&1 | grep bash",
+            "BASH_ENV=~/env.sh bash y.sh",
+            "ENV=$stage make",
+            "bash --rcfile y.rc -ic ls",
+            "find . -name '*.sh' -exec bash -n {} \\;",
+            "echo a | xargs sh -c 'echo \"$@\"' _",
+            "env -S 'ls -l'",
+            "echo ls | bash; echo pwd | bash",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
         }
     }
 
