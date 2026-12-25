@@ -4,7 +4,7 @@ use std::path::Path;
 
 use contract::github::{bot, owner};
 use contract::page::{Page, Phone, STATE_REPOSITORY, at_terminal, comments, files_with, hours, is_owners, misfits, noted, written};
-use contract::{World, json_file, program, world};
+use contract::{Ran, World, json_file, program, world};
 use serde_json::{Value, json};
 
 // --- the contract of state.json -----------------------------------------------
@@ -902,6 +902,202 @@ fn only_the_persons_own_words_stop_a_job() {
     assert_eq!(world.sessions().len(), 4);
 }
 
+// --- the page's loop ------------------------------------------------------------
+
+#[test]
+fn a_request_that_was_cut_is_not_run_again_and_the_page_says_so() {
+    let mut world = world!();
+    let page = world.with_page();
+    page.look();
+    let request = page.request("pause", json!({}));
+    let id = request["id"].as_str().expect("its id").to_string();
+    // As a computer leaves it that stops after it wrote the id down.
+    let seen = json!({&id: {"at": contract::page::now(), "done": false}});
+    page.world.write("state/page/demo/seen.json", &seen.to_string());
+    page.send(&owner(), &request);
+    page.look();
+    let result = page.result(&id);
+    assert!(matches!(&result, Some((false, said)) if said.contains("stopped during this request")), "{result:?}");
+    assert!(!page.home("paused/demo").exists(), "it ran again");
+    assert!(!page.files().contains(&page.place_of(&id)));
+}
+
+#[test]
+fn two_loops_at_one_time_do_a_request_once() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    let due = || written(page.world).iter().filter(|(call, _)| call == "PATCH /milestones/3").count();
+    let id = page.asks("milestone-due", json!({"number": 3, "due": "2099-03-01"}));
+    // While one loop works, another one does nothing.
+    let lock = std::fs::File::options().write(true).open(page.home("locks/page.lock")).expect("the lock");
+    lock.lock().expect("this case holds it");
+    page.look();
+    assert_eq!((due(), page.files().contains(&page.place_of(&id))), (0, true));
+    drop(lock);
+    let loops = [page.start(&["page-look"]), page.start(&["page-look"])];
+    for one in loops {
+        let ran = one.end();
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
+    // Both can find the lock taken: another case of this program holds its file open for a moment. The next minute's look
+    // takes the request then.
+    page.look();
+    let result = page.result(&id);
+    assert!(matches!(result, Some((true, _))), "{result:?}");
+    assert_eq!(due(), 1);
+}
+
+#[test]
+fn a_request_that_one_program_took_is_not_done_again_by_the_other() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    let python = || {
+        let ran = page.world.command(&program::python()).arg("page-look").output().expect("Python starts");
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    };
+    let due = || written(page.world).iter().filter(|(call, _)| call == "PATCH /milestones/3").count();
+    let rust = || page.look();
+    let takes: [&dyn Fn(); 2] = [&rust, &python];
+    for (at, (first, second)) in [(takes[0], takes[1]), (takes[1], takes[0])].into_iter().enumerate() {
+        let request = page.request("milestone-due", json!({"number": 3, "due": "2099-03-01"}));
+        let id = page.send(&owner(), &request);
+        first();
+        let result = page.result(&id);
+        assert!(matches!(result, Some((true, _))), "{result:?}");
+        page.send(&owner(), &request);
+        second();
+        assert_eq!((due(), page.result(&id)), (at + 1, result));
+    }
+}
+
+#[test]
+fn a_fault_with_one_repository_does_not_stop_the_others() {
+    let mut world = world!();
+    let page = world.with_page();
+    // GitHub does not give this one, and it comes before `demo`.
+    let other = page.place.replace("/demo", "/aaa");
+    for name in ["spare", "builder"] {
+        let mut routine = contract::json_file(&page.home(&format!("routines/demo-{name}.json")));
+        (routine["id"], routine["repo"]) = (json!(format!("aaa-{name}")), json!("aaa"));
+        routine["url"] = json!("https://github.com/acme/aaa.git");
+        page.world.write(&format!("state/routines/aaa-{name}.json"), &routine.to_string());
+    }
+    page.world.write("config/page.json", &json!({"state_repo": STATE_REPOSITORY, "repos": ["aaa", "demo"]}).to_string());
+    page.look();
+    let theirs = page.request("pause", json!({}));
+    let path = format!("{other}/requests/{}.json", theirs["id"].as_str().expect("its id"));
+    page.push(&owner(), &[(path.clone(), theirs.to_string())]);
+    let id = page.asks("pause", json!({}));
+    // The other request still waits, so the loop stays and looks again. The case ends it.
+    let mut look = page.start(&["page-look"]);
+    look.until("the pause", || page.result(&id).filter(|(done, _)| *done));
+    drop(look);
+    assert!(page.home("paused/demo").exists() && !page.home("paused/aaa").exists());
+    assert!(page.files().contains(&path), "the request of the other one is lost");
+    let state: Value = serde_json::from_str(&page.git(&["show", &format!("main:{other}/state.json")], "")).expect("its state");
+    let said = state["troubles"].to_string();
+    assert!(said.contains("Your requests for acme/aaa wait"), "{said}");
+}
+
+/// The loop writes what is due, whatever its age was. What it says of the state is what GitHub has then.
+fn look_when_due(page: &Page) -> (Ran, Value) {
+    let memory = page.home("page/acme-pulsar-state/look.json");
+    let mut known = noted(&memory);
+    known["written"] = json!(0);
+    std::fs::write(&memory, known.to_string()).expect("the memory");
+    let ran = page.pulsar(&["page-look"]);
+    (ran, page.state())
+}
+
+/// A damaged index of the pictures takes the pictures away, and nothing else: the state stays young.
+#[test]
+fn a_damaged_picture_index_does_not_hold_the_state_back() {
+    let mut world = world!();
+    let page = world.with_page();
+    page.look();
+    for damaged in ["{damaged", "[1]"] {
+        page.world.write("state/page/demo/media/index.json", damaged);
+        let before = contract::page::now();
+        let (ran, state) = look_when_due(&page);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        let written = noted(&page.home("page/acme-pulsar-state/look.json"))["written"].as_f64();
+        assert!(written.is_some_and(|written| written >= before as f64 - 1.0), "{written:?}");
+        // Python takes a damaged index for an empty one, so it has nothing to tell.
+        if program::that_does("page-look") != program::python() {
+            let said = state["troubles"].to_string();
+            assert!(said.contains("index.json: is damaged"), "{said}");
+        }
+    }
+}
+
+/// A file that no state can be built without is a folder.
+#[test]
+fn a_state_that_cannot_be_built_says_so_on_the_page() {
+    let mut world = world!();
+    let page = world.with_page();
+    page.look();
+    let file = page.home("page/demo/available.json");
+    std::fs::remove_file(&file).expect("what was measured");
+    std::fs::create_dir(&file).expect("a folder in its place");
+    let (ran, state) = look_when_due(&page);
+    // Known difference: Python ends with the fault and leaves the old state. Rust sends a small one that says why.
+    if program::that_does("page-look") == program::python() {
+        assert!(ran.code == Some(1) && ran.err.contains("available.json"), "{ran:?}");
+        return;
+    }
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let said = state["troubles"].to_string();
+    assert!(said.contains("This page is not brought up to date") && said.contains("available.json"), "{said}");
+    assert_eq!(misfits(&state, &contract(), "state", &mut Vec::new()), Vec::<String>::new());
+}
+
+#[test]
+fn an_outage_is_noted_for_doctor_and_a_look_that_works_takes_it_away() {
+    let mut world = world!();
+    let page = world.with_page();
+    page.look();
+    page.world.github.hosted(|page| page.silent = vec![STATE_REPOSITORY]);
+    let ran = page.pulsar(&["page-look"]);
+    assert_eq!(ran.code, Some(1), "{ran:?}");
+    let why = noted(&page.home("page/outage.json"))["why"].as_str().unwrap_or("").to_string();
+    assert!(why.contains("502"), "{why}");
+    let told = page.pulsar(&["doctor", "."]).out;
+    assert!(told.contains("Since then:") && told.contains("502"), "{told}");
+    page.world.github.hosted(|page| page.silent = Vec::new());
+    page.look();
+    assert!(!page.home("page/outage.json").exists());
+}
+
+/// GitHub goes silent, and then an update replaces the program, each while the planner still thinks. The loop stays for the
+/// turn in both cases, and ends after it because of the update.
+#[test]
+fn a_loop_ends_for_an_outage_or_an_update_only_after_the_turn_of_a_talk() {
+    let mut world = world!();
+    let page = world.with_page();
+    let ask = json!({"ask": {"kind": "yes-no", "title": "Is it for a script?", "why": "", "options": [], "best": 0}});
+    let mut slow = says(json!([]), ask);
+    slow["sleep"] = json!(3);
+    page.world.plays("", json!([slow]));
+    let installed = page.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    page.look();
+    page.asks("talk-start", json!({"talk": TALK, "about": "new", "wish": "Save the list"}));
+    let mut look = page.world.start_installed(&["page-look"]);
+    look.until("the turn", || (page.state()["talks"].get(0)?["status"] == "thinking").then_some(()));
+    page.world.github.hosted(|page| page.silent = vec![STATE_REPOSITORY]);
+    look.until("the outage", || page.home("page/outage.json").exists().then_some(()));
+    page.world.replace_installed();
+    page.world.github.hosted(|page| page.silent = Vec::new());
+    let ran = look.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let talk = noted(&page.home(&format!("page/demo/talks/{TALK}.json")));
+    assert_eq!(talk["status"], "asking", "the turn was cut");
+}
+
 // --- what an agent shows --------------------------------------------------------
 
 /// A session writes these into the folder of the pictures by hand. Each is about #5 and newer than the honest one.
@@ -1103,6 +1299,21 @@ fn a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else() {
     assert_eq!((&set_up()["site"], &set_up()["address"]), (&json!("acme-page"), &json!("https://acme-page.github.io/")));
     let shown = world.git(&["-C", &bare, "show", "main:index.html"], "");
     assert!(shown.contains("data-own=\"acme-page.github.io\""), "{shown}");
+
+    // As an older version left it: the loop of the installed program brings the files of this one, with no step of a person.
+    let stale = "commit refs/heads/main\ncommitter acme <acme@example.com> 1782000100 +0000\ndata 3\nold\ndeleteall\nM 100644 inline pulsar-page.json\ndata 16\n{\"files\": \"old\"}\n\n";
+    world.git(&["-C", &bare, "fast-import", "--quiet", "--force"], stale);
+    let mut now = set_up();
+    now["site_files"] = json!("old");
+    now.as_object_mut().expect("the setup").remove("site_looked");
+    world.write("config/page.json", &now.to_string());
+    let installed = page.pulsar(&["install"]);
+    assert_eq!(installed.code, Some(0), "{installed:?}");
+    let ran = world.start_installed(&["page-look"]).end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let shown = world.git(&["-C", &bare, "show", "main:index.html"], "");
+    assert!(shown.contains("data-own=\"acme-page.github.io\""), "{shown}");
+    assert_ne!(set_up()["site_files"], "old");
 }
 
 #[test]

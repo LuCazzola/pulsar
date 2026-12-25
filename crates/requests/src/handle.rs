@@ -6,6 +6,7 @@ use base::{Computer, Result, trouble};
 use github::Policy;
 use jiff::Timestamp;
 use page::PageLock;
+use talk::Talks;
 
 use crate::acts::{Actions, Offer};
 use crate::book::{Book, Known, Outcome};
@@ -26,6 +27,8 @@ pub struct Desk<'a> {
     pub policy: &'a Policy,
     /// What a coding agent offers here now, or why it is not ready.
     pub offers: &'a dyn Fn(&str) -> Result<Offer>,
+    /// The talks of this repository.
+    pub talks: &'a Talks,
 }
 
 /// What came of one look.

@@ -37,6 +37,16 @@ fn facts(computer: &Computer, job: &Job, place: Option<&Place>) -> Result<Value>
     }))
 }
 
+/// One job as the page has it, with no private word of its place and without what was said about it.
+pub fn facts_of(computer: &Computer, job: &Job) -> Result<Value> {
+    let places = every(computer).0;
+    let mut one = facts(computer, job, places.iter().find(|place| place.name().as_str() == job.place))?;
+    if let Some(one) = one.as_object_mut() {
+        one.retain(|key, _| !["say", "thinking", "why"].contains(&key.as_str()));
+    }
+    Ok(one)
+}
+
 /// The places that the agents of a project, `owner/name`, may use.
 pub fn places(computer: &Computer, project: &str) -> Result<Vec<Value>> {
     every(computer).0.iter().filter(|place| place.serves(project)).map(|place| about(computer, place)).collect()

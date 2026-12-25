@@ -11,7 +11,7 @@ use jobs::{asked, store};
 use run::stop;
 
 use crate::person::Person;
-use crate::shape::{Act, AgentSetting, Name, Number, Prefer, Setting};
+use crate::shape::{About, Act, AgentSetting, Name, Number, Prefer, Setting};
 use crate::{Desk, No};
 
 /// The longest restless run that the page can start.
@@ -120,14 +120,36 @@ impl<'a> Actions<'a> {
             }
             // No agent takes part, so it works in a pause too.
             Act::JobStop { job } => {
-                let found = store::read(computer, job)?.filter(|found| found.repo == repo);
-                let Some(found) = found else { return No::because("This computer has no such job of this project.") };
+                let found = self.job(job)?;
                 Ok(format!("{}.", asked::stop(computer, &found, "the person stopped it on the page")?))
             }
-            Act::JobAsk { .. } | Act::TalkStart { .. } | Act::TalkAnswer { .. } | Act::TalkCreate { .. } | Act::TalkCancel { .. } => {
-                No::because("This version of pulsar does not do that from the page yet, so nothing changed.")
+            Act::JobAsk { job, text } => {
+                let found = self.job(job)?;
+                Ok(self.desk.talks.ask_about(&talk::Id::of(&found.id)?, text.trim())?)
             }
+            Act::TalkStart { talk, about, wish } => {
+                let about = match about {
+                    About::NewMilestone => talk::About::New,
+                    About::Milestone(number) => talk::About::Milestone(number.get()),
+                };
+                Ok(self.desk.talks.start(&talk::Id::of(talk)?, about, wish.trim())?)
+            }
+            Act::TalkAnswer { talk, count, value } => {
+                let count = u32::try_from(*count).unwrap_or(u32::MAX);
+                Ok(self.desk.talks.answer(&talk::Id::of(talk)?, count, value.trim())?)
+            }
+            Act::TalkCreate { talk } => {
+                self.github = true;
+                Ok(self.desk.talks.create(&talk::Id::of(talk)?)?)
+            }
+            Act::TalkCancel { talk } => Ok(self.desk.talks.cancel(&talk::Id::of(talk)?)?),
         }
+    }
+
+    /// The job that a request names: one of this project, on this computer.
+    fn job(&self, id: &str) -> Result<store::Job, No> {
+        let found = store::read(self.desk.computer, id)?.filter(|found| found.repo == self.desk.repo);
+        found.ok_or_else(|| No("This computer has no such job of this project.".into()))
     }
 
     fn person<'b>(&'b self, login: &'b str) -> Person<'b> {
