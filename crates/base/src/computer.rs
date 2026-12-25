@@ -10,6 +10,8 @@ use rustix::fs::Mode;
 use crate::systemd::Systemd;
 use crate::{Fault, Result};
 
+/// A thread that works on its own gets a clone.
+#[derive(Clone)]
 pub struct Computer {
     pub home: PathBuf,
     /// What pulsar keeps: routines, records, clones, locks.

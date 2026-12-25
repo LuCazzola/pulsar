@@ -44,6 +44,14 @@ pub struct Milestone {
 impl Milestone {
     /// `# title`, the lines `Short:` and `Plain:`, an optional `Due: YYYY-MM-DD` or `Due: none`, then the description.
     pub fn read(text: &str, today: Date) -> Result<Milestone> {
+        Milestone::check(text, today).map_err(|faults| {
+            let all: String = faults.iter().map(|fault| format!("\n- {fault}")).collect();
+            Fault::new(format!("nothing was written. The milestone needs:{all}"))
+        })
+    }
+
+    /// The same, with each gap as a line of its own.
+    pub fn check(text: &str, today: Date) -> Result<Milestone, Vec<String>> {
         static TITLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*# +(.+)\n?"));
         static SECTION: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^## +"));
         let text = text.replace("\r\n", "\n");
@@ -87,8 +95,7 @@ impl Milestone {
             faults.push(format!("`{BUCKET}` is pulsar's own milestone: it is never written here"));
         }
         if !faults.is_empty() {
-            let all: String = faults.iter().map(|fault| format!("\n- {fault}")).collect();
-            return fail(format!("nothing was written. The milestone needs:{all}"));
+            return Err(faults);
         }
         // The two lines stand first, so that a person reads them on GitHub too.
         let description = format!("**Short name:** {short}\n\n**In plain words:** {plain}\n\n{}", without_words(&rest));

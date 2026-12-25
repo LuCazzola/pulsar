@@ -5,6 +5,8 @@
 //! They decide from what they are given: the call, the note that the runner keeps beside the working copy, and GitHub's
 //! answers, which the program fetches. What a guard cannot read, it refuses.
 //!
+//! A talk with the person has a guard of its own, [`talk`]: its session only reads.
+//!
 //! They read the text of a command, so they stop slips and requests that somebody hid in a text. They stop no disguised
 //! command: the token of the session, the sandbox and the runner do.
 pub mod call;
@@ -17,6 +19,7 @@ pub mod role;
 mod running;
 pub mod session;
 mod shell;
+pub mod talk;
 pub mod trust;
 pub mod writing;
 

@@ -6,7 +6,7 @@ use crate::text::{self, line_of};
 use crate::{Computer, Result, files, tables};
 
 /// GitHub's form of a time, which the page reads.
-fn time(moment: Timestamp) -> String {
+pub fn time(moment: Timestamp) -> String {
     moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 

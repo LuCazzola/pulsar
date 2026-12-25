@@ -717,6 +717,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "talk"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "github",
+ "guard",
+ "jiff",
+ "regex",
+ "run",
+ "serde",
+ "serde_json",
+ "session",
+ "tempfile",
+]
+
+[[package]]
 name = "tar"
 version = "0.4.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

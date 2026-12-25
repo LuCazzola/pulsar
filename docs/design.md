@@ -67,6 +67,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight and the record, a restless run of many passes, a review alone, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard` and `crates/session` |
+| `crates/talk` | the talks of a person with the planner: the interview for a milestone, a talk about a job, the form of each message, and the loop that starts their turns | `crates/base`, `crates/github`, `crates/guard`, `crates/run` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
@@ -319,6 +320,11 @@ An update of the repository's files is still a text in `/pulsar:init`, with `scr
 
 - Its answer can ask for a stop, and that alone does nothing. A second session gets the person's words and nothing else, and says whether they ask for a stop. A list of words such as "stop" would not do: "should I stop it?" has the word too, and people write in many languages.
 - The second session runs only when the first one asks for a stop, so a usual question costs one.
+
+**Both talks in Rust** are in `crates/talk`, on the same records, so either program goes on with a talk that the other began.
+
+- The loop first looks which turns still run, and then reads the records. In the other order, a turn that ended between the two steps left an old record in the loop's hand, and the loop started it a second time and lost its question (#62).
+- A stop of a job is called before the answer is written. So the person never reads that a job stops when the call failed.
 
 **A picture** (`pulsar show`) is checked in the session, and again by the runner after it. A session can write anything into that folder. The runner follows no link, walks the file's structure to the last byte, and names it by its hash. Limits: 8 MB each, 20 for a session, 7 days, 300 MB for a repository.
 

@@ -92,6 +92,7 @@ impl Place {
                     guard(&["/opt/my programs/pulsar", "login-guard", "it's"], &reading),
                     guard(&["/opt/pulsar", "session-guard"], &[Kind::Command, Kind::Write, Kind::Subagent]),
                 ],
+                reads_only: false,
             },
             limit: Duration::from_secs(30),
             command_minutes: 12,

@@ -21,10 +21,10 @@ use crate::writing::{self, is_one_line};
 use crate::{Gh, Policy, Session};
 
 const TITLE_CHARS: usize = 160;
-const OPTION_CHARS: usize = 80;
+pub const OPTION_CHARS: usize = 80;
 const EFFECT_CHARS: usize = 260;
 const PARAGRAPH_CHARS: usize = 900;
-const OPTIONS_MOST: usize = 4;
+pub const OPTIONS_MOST: usize = 4;
 const PARAGRAPHS_MOST: usize = 4;
 const CONTEXT_WORDS: std::ops::RangeInclusive<usize> = 40..=120;
 
@@ -173,7 +173,8 @@ impl Question {
     }
 }
 
-fn title_faults(title: &str) -> Vec<String> {
+/// What is wrong with the question itself, one line each.
+pub fn title_faults(title: &str) -> Vec<String> {
     // "Does this look right?" asks for no decision.
     static VAGUE: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
