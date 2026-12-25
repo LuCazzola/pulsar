@@ -60,6 +60,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
+| `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
@@ -68,6 +69,9 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A fault is a text for the person.** Each function that can fail gives a `Fault`, and the program ends with it. A file with a wrong form gives one that names the file.
 - **The team is built in.** `templates/pulsar/` is compiled into the program, so an install is one file. A test compares the list with the folder.
 - **A routine keeps the keys that it does not know.** The two programs take turns, and neither drops what the other wrote.
+- **A `Team` in a file passed each check.** `teamfile.rs` in `base` makes one only from data that it checked, for `save` and for `take`. So no computer writes a team that another one refuses.
+- **A person's own JSON keeps its order.** `ordered.rs` reads it so, and a clean-up of `.claude/settings.json` moves none of its lines.
+- **A hook of the plugin never fails.** `pulsar hook` runs before all that can end with a fault. What it cannot read makes it silent. It counts the rules of WRITING.md with `guard::writing`, as the guard of a session does.
 - **`guard` alone decides who is trusted and what a role may do.** `status` asks it too. It decides from the facts that it is given.
 - **`guard` can reach no network.** From outside it names `regex`, `rustix` for files, `serde` and `serde_json`, and none of them can. The program asks `gh`, and hands in the answers through the trait `GitHub`.
 - **Every fault of a guard refuses the call.** The coding agent runs a call after every exit code but 2. So broken input, an unknown tool and a panic each end with 2.

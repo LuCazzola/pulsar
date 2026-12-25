@@ -2,7 +2,11 @@
 mod accept;
 mod agents;
 mod guards;
+mod hook;
 mod show;
+mod team;
+mod terminal;
+mod update;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -96,6 +100,24 @@ enum Command {
     },
     /// What is wrong with an agent's file, before it is used
     Agent { file: PathBuf },
+    /// Your own agents, constellations and methods in one file, for a colleague
+    Team {
+        #[command(subcommand)]
+        action: Team,
+    },
+    /// Compare what a repository has of pulsar with this version. Changes nothing unless asked
+    Compare(update::Compare),
+    /// Link a repository
+    Setup {
+        #[command(subcommand)]
+        step: Setup,
+    },
+    /// The hooks of the plugin
+    #[command(hide = true)]
+    Hook {
+        #[command(subcommand)]
+        hook: hook::Hook,
+    },
     /// Add or remove a constellation on this machine only, from the agents that are here
     Constellation {
         #[command(subcommand)]
@@ -107,6 +129,27 @@ enum Command {
     LoginGuard { work: PathBuf },
     /// Checks each command of a session; the coding agent runs it
     SessionGuard { work: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum Team {
+    /// Write them to a file
+    Save {
+        file: String,
+        #[arg(long, default_value = "")]
+        repo: String,
+    },
+    /// Read the team in a file, and use it after your yes
+    Take { file: String },
+}
+
+#[derive(Subcommand)]
+enum Setup {
+    /// Open a pull request that takes the files of an older pulsar out of the repository
+    Clean {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -151,6 +194,10 @@ fn main() -> ExitCode {
         Command::RoleGuard { work } => return guards::answer(guards::Which::Role, &work),
         Command::LoginGuard { work } => return guards::answer(guards::Which::Login, &work),
         Command::SessionGuard { work } => return guards::answer(guards::Which::Session, &work),
+        Command::Hook { hook } => {
+            hook::run(&hook); // before all that can fail
+            return ExitCode::SUCCESS;
+        }
         command => command,
     };
     match Computer::here().and_then(|computer| run(&computer, command)) {
@@ -168,8 +215,15 @@ fn at_terminal() -> bool {
 }
 
 fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
-    computer.keep_private();
+    // The files of a checkout get the rights that the person's shell gives them.
+    if !matches!(command, Command::Compare(_)) {
+        computer.keep_private();
+    }
     match command {
+        Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?,
+        Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
+        Command::Compare(compare) => update::compare(computer, &compare)?,
+        Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Sync { path } => sync::in_checkout(computer, &path)?,
         Command::List => show::list(computer)?,
         Command::Logs { id, n } => show::logs(computer, &id, n)?,
@@ -207,7 +261,9 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             computer.tell("the agent's file is complete");
         }
         Command::Constellation { action } => constellation(computer, &action)?,
-        Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => unreachable!("main answers for a guard"),
+        Command::Hook { .. } | Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => {
+            unreachable!("main answers for a guard and a hook")
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

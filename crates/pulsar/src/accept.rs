@@ -1,18 +1,9 @@
 //! `pulsar accept`: the person looks at settings that somebody else merged, and lets this computer use them.
-use std::io::Write;
-
 use base::consent::Shown;
 use base::repository::Clone;
 use base::{Computer, Fault, Result, fail, files, routines, sync};
 
-/// The one form of a yes or no in a terminal: Enter is yes. A terminal that closes is no answer, and so no yes.
-fn says_yes(question: &str) -> bool {
-    let mut out = std::io::stdout();
-    let _ = write!(out, "{question} [Y/n] ").and_then(|()| out.flush());
-    let mut answer = String::new();
-    let read = std::io::stdin().read_line(&mut answer).unwrap_or(0);
-    read > 0 && ["", "y", "yes"].contains(&answer.trim().to_lowercase().as_str())
-}
+use crate::terminal::says_yes;
 
 /// The yes counts for the commit and the settings on the screen. What is merged meanwhile waits for its own.
 pub fn accept(computer: &Computer, named: &str) -> Result<()> {

@@ -1,4 +1,5 @@
-//! The rules for a text that a person reads, as far as they can be counted.
+//! The rules of WRITING.md for a text that a person reads, as far as they can be counted. Whether a text is clear, no count
+//! can say.
 use crate::pattern;
 
 const WORDS_MOST: usize = 20;
@@ -16,44 +17,55 @@ pub fn mention(text: &str) -> Option<String> {
     Some(format!("`{}` would notify a person: write the name without the @, or in backquotes", &name[1]))
 }
 
+/// What a count found in a text. Code, tables, quotes, headings and links are left alone.
+#[derive(Debug, Default)]
+pub struct Counted {
+    /// One line for each sentence that is too long, and for each paragraph.
+    pub faults: Vec<String>,
+    pub words: usize,
+    pub questions: usize,
+}
+
+pub fn count(text: &str) -> Counted {
+    let mut out = Counted::default();
+    for block in blocks(&without_code(text)) {
+        let sentences = sentences(&block.text);
+        for sentence in &sentences {
+            let words = sentence.split_whitespace().filter(|word| word.contains(char::is_alphanumeric)).count();
+            out.words += words;
+            out.questions += usize::from(sentence.trim_end_matches(['"', '\'', ')', ' ']).ends_with('?'));
+            if words > WORDS_MOST {
+                let start: String = sentence.chars().take(90).collect();
+                let more = if start.len() < sentence.len() { "..." } else { "" };
+                out.faults.push(format!("{words} words in one sentence, {WORDS_MOST} at most: \"{start}{more}\""));
+            }
+        }
+        let full = sentences.iter().filter(|sentence| !sentence.ends_with(':')).count();
+        if !block.item && full > SENTENCES_MOST {
+            let start: String = block.text.chars().take(60).collect();
+            out.faults.push(format!("{full} sentences in one paragraph, {SENTENCES_MOST} at most: \"{start}...\""));
+        }
+    }
+    out
+}
+
 /// A paragraph, or an item of a list.
 struct Block {
     item: bool,
     text: String,
 }
 
-/// What breaks the countable rules of WRITING.md, one line each. Code, tables, quotes, headings and links are left alone.
-/// Whether a text is clear, no count can say.
-pub fn faults(text: &str) -> Vec<String> {
-    let mut faults = Vec::new();
-    for block in blocks(&without_code(text)) {
-        let sentences = sentences(&block.text);
-        for sentence in &sentences {
-            let count = sentence.split_whitespace().filter(|word| word.chars().any(|c| c.is_alphanumeric())).count();
-            if count > WORDS_MOST {
-                let more = if sentence.chars().count() > 90 { "..." } else { "" };
-                let start: String = sentence.chars().take(90).collect();
-                faults.push(format!("{count} words in one sentence, {WORDS_MOST} at most: \"{start}{more}\""));
-            }
-        }
-        let full = sentences.iter().filter(|sentence| !sentence.ends_with(':')).count();
-        if !block.item && full > SENTENCES_MOST {
-            let start: String = block.text.chars().take(60).collect();
-            faults.push(format!("{full} sentences in one paragraph, {SENTENCES_MOST} at most: \"{start}...\""));
-        }
-    }
-    faults
-}
-
 /// The text without its blocks of code and its comments. A piece of code and a link count as one word.
 fn without_code(text: &str) -> String {
-    let (mut kept, mut inside) = (String::new(), None);
+    let (mut kept, mut fence) = (String::new(), None);
     for line in text.lines() {
-        match inside {
-            Some(mark) => inside = (line.trim_matches([' ', '\t']) != mark).then_some(mark),
+        let bare = line.trim_matches([' ', '\t']);
+        match fence {
+            Some(mark) if bare == mark => fence = None,
+            Some(_) => {}
             None => {
-                inside = ["```", "~~~"].into_iter().find(|mark| line.trim_start_matches([' ', '\t']).starts_with(mark));
-                kept.push_str(if inside.is_some() { "" } else { line });
+                fence = ["```", "~~~"].into_iter().find(|mark| bare.starts_with(mark));
+                kept.push_str(if fence.is_some() { "" } else { line });
                 kept.push('\n');
             }
         }
@@ -65,44 +77,39 @@ fn without_code(text: &str) -> String {
 }
 
 fn blocks(text: &str) -> Vec<Block> {
-    let (mut out, mut now): (Vec<Block>, Option<Block>) = (Vec::new(), None);
-    for line in text.lines() {
-        let line = line.trim();
-        let item = pattern!(r"^(?:[-*+]|\d+[.)]) +(.*)").captures(line).map(|found| found[1].to_string());
-        let rule = line.len() >= 3 && line.chars().all(|c| "-*_=".contains(c));
-        if item.is_some() || rule || line.is_empty() || line.starts_with(['|', '>', '#']) || is_header(line) {
-            out.extend(now.take());
-            now = item.map(|text| Block { item: true, text });
-        } else if let Some(now) = &mut now {
-            now.text.push(' ');
-            now.text.push_str(line);
+    let (mut out, mut open): (Vec<Block>, bool) = (Vec::new(), false);
+    for line in text.lines().map(str::trim) {
+        if let Some(item) = pattern!(r"^(?:[-*+]|\d+[.)]) +(.*)").captures(line) {
+            out.push(Block { item: true, text: item[1].to_string() });
+            open = true;
+        } else if line.is_empty() || line.starts_with(['|', '>', '#']) || is_header(line) || pattern!(r"^[-*_=]{3,}$").is_match(line) {
+            open = false;
+        } else if let Some(block) = out.last_mut().filter(|_| open) {
+            block.text.push(' ');
+            block.text.push_str(line);
         } else {
-            now = Some(Block { item: false, text: line.into() });
+            out.push(Block { item: false, text: line.to_string() });
+            open = true;
         }
     }
-    out.extend(now);
     for block in &mut out {
-        block.text.retain(|c| c != '*' && c != '_'); // the marks of bold and italic
+        block.text.retain(|sign| sign != '*' && sign != '_'); // the marks of bold and italic
     }
     out
 }
 
-/// A sentence ends with its mark, a space, and a start that is no small letter: `e.g. this` goes on.
+/// Cut where a sentence ends and another begins. `e.g. this` goes on: a small letter begins none.
 fn sentences(text: &str) -> Vec<&str> {
-    let (mut out, mut start, mut before) = (Vec::new(), 0, ' ');
-    for (at, c) in text.char_indices() {
-        if c.is_whitespace() && matches!(before, '.' | '!' | '?' | ':') {
-            let next = text[at..].trim_start();
-            let word: String = next.chars().take_while(|c| c.is_alphanumeric()).collect();
-            if word == "code" || word == "link" || next.starts_with(|c: char| !c.is_ascii_lowercase()) {
-                out.push(text[start..at].trim());
-                start = at;
-            }
+    let (mut out, mut from) = (Vec::new(), 0);
+    for end in pattern!(r"[.!?:]\s+").find_iter(text) {
+        let rest = &text[end.end()..];
+        if rest.starts_with(|sign: char| !sign.is_ascii_lowercase()) || pattern!(r"^(code|link)\b").is_match(rest) {
+            out.push(&text[from..=end.start()]);
+            from = end.end();
         }
-        before = c;
     }
-    out.push(text[start..].trim());
-    out.retain(|sentence| !sentence.is_empty());
+    out.push(&text[from..]);
+    out.retain(|sentence| !sentence.trim().is_empty());
     out
 }
 
@@ -111,17 +118,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_sentences_and_paragraphs_are_counted() {
+        let words = |count: usize| vec!["word"; count].join(" ");
+        let faults = |text: &str| count(text).faults;
+        assert_eq!(faults(&format!("A {}.", words(19))), [""; 0]);
+        assert_eq!(faults(&format!("A {}.", words(20))).len(), 1);
+        assert_eq!(faults(&format!("{}\n{}.", words(15), words(15))).len(), 1, "a sentence goes over two lines");
+        assert_eq!(faults(&format!("- {}\n- {}", words(15), words(15))), [""; 0]);
+        assert_eq!(faults("One. Two. Three. Four."), ["4 sentences in one paragraph, 3 at most: \"One. Two. Three. Four....\""]);
+        assert_eq!(faults("Two of them: One, e.g. this. Three. `x` too."), [""; 0]);
+        for left in ["```\n{}\n```", "~~~\n```\n{}\n~~~\n", "~~~\n{}", "| {} |", "> {}", "# {}", "a `{}` b", "<!-- {} -->"] {
+            assert_eq!(faults(&left.replace("{}", &words(40))), [""; 0], "{left}");
+        }
+    }
+
+    #[test]
+    fn words_and_questions_are_counted() {
+        let found = count("**builder** · x · y\nIs it **so**? See https://x.org/a?b=1 now. (Or is it?)");
+        assert_eq!((found.words, found.questions), (9, 2));
+    }
+
+    #[test]
     fn sentences_and_paragraphs_are_counted() {
+        let faults = |text: &str| count(text).faults;
         let long = format!("Pulsar found that {}words are here.", "many ".repeat(20));
         assert_eq!(faults("Merged #4. Main is green.\n\n- One fact.\n- Two facts."), [""; 0]);
         assert!(faults(&long)[0].starts_with("26 words in one sentence"), "{:?}", faults(&long));
         assert!(faults("One. Two. Three. Four.")[0].starts_with("4 sentences in one paragraph"));
         assert_eq!(faults("One.\nTwo.\n- One. Two. Three. Four."), [""; 0], "a list item is no paragraph");
+        // Python finds one fault here too: the space that breaks no line ends a sentence.
+        assert_eq!(faults("code-x codex. Link: ```\nWhy? `x`.\u{a0}XLink: ***").len(), 1);
         assert_eq!(faults("**builder** · x · y\nOne. Two, e.g. this. `Three`."), [""; 0]);
     }
 
     #[test]
     fn code_tables_quotes_links_and_headings_are_left_alone() {
+        let faults = |text: &str| count(text).faults;
         let words = "word ".repeat(30);
         let text = format!(
             "```\n{words}\n```\n| {words} |\n> {words}\n# {words}\n\nRun `{words}` in [the page](https://x/{}?q=1). \

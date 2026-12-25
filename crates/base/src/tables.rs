@@ -33,6 +33,23 @@ pub fn written_order(text: &str, at: &str) -> Vec<String> {
     names.into_iter().map(|(_, name)| name).collect()
 }
 
+/// The name of each value in a TOML text, such as `sandbox.verified`, in the order of the text.
+pub fn flat_names(text: &str) -> Result<Vec<String>, toml::de::Error> {
+    fn below(table: &DeTable, before: &str, out: &mut Vec<(usize, String)>) {
+        for (name, value) in table {
+            let full = format!("{before}{}", name.get_ref());
+            match value.get_ref() {
+                DeValue::Table(table) => below(table, &format!("{full}."), out),
+                _ => out.push((name.span().start, full)),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    below(DeTable::parse(text)?.get_ref(), "", &mut out);
+    out.sort();
+    Ok(out.into_iter().map(|(_, name)| name).collect())
+}
+
 /// A table in a table. One that is not there, or is something else, is empty.
 pub fn table<'a>(of: &'a Table, name: &str) -> &'a Table {
     static EMPTY: std::sync::LazyLock<Table> = std::sync::LazyLock::new(Table::new);
@@ -68,6 +85,7 @@ mod tests {
     fn a_table_keeps_the_order_of_its_file_and_dates_are_those_of_python() {
         let text = "when = 2026-12-24T07:00:00Z\nday = 2026-12-24\n[branches.zulu]\na = 1\n[branches.alpha]\na = 2.0\n";
         assert_eq!(written_order(text, "branches"), ["zulu", "alpha"]);
+        assert_eq!(flat_names(text).expect("TOML"), ["when", "day", "branches.zulu.a", "branches.alpha.a"]);
         let table = parse(text).expect("TOML");
         assert_eq!((&table["when"], &table["day"]), (&Value::from("2026-12-24 07:00:00+00:00"), &Value::from("2026-12-24")));
         assert_eq!(table["branches"]["alpha"]["a"].to_string(), "2.0");
