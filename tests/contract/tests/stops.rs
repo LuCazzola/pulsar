@@ -654,3 +654,86 @@ fn a_planner_that_is_cut_before_it_starts_keeps_the_lock_of_the_round() {
     let sign = note["locks"]["plan-round"].as_str().unwrap_or_else(|| panic!("no lock in the note: {note}"));
     assert_eq!(locks_at(&world).trim(), format!("plan-round {sign}"));
 }
+
+/// The git of the case pauses the repository at its first command that fits `at`: after the look at the pause that a start
+/// begins with, and before the session.
+fn pauses_during_the_start<'a>(world: &'a World, at: &str) -> impl Fn() + 'a {
+    let git = std::fs::read_to_string(world.path("bin/git")).expect("git of the case");
+    let flag = world.path("state/paused/demo");
+    let pause =
+        format!("case \"$*\" in {2}) mkdir -p '{0}' && : > '{1}';; esac", flag.parent().expect("a folder").display(), flag.display(), at);
+    world.program("git", &format!("{pause}\n{}", git.trim_start_matches("#!/bin/sh\n")));
+    move || {
+        assert!(flag.exists(), "the pause never came");
+        world.program("git", git.trim_start_matches("#!/bin/sh\n"));
+        assert_eq!(world.pulsar(&["resume", "demo"]).code, Some(0));
+    }
+}
+
+#[test]
+fn a_pause_that_comes_before_the_session_starts_it_not_and_a_cut_one_stays() {
+    let world = squad(CONFIG);
+    let resume = pauses_during_the_start(&world, "'clone '*/runs/*");
+    let ran = world.pulsar(&["run", "demo-zoe"]);
+    assert!(world.sessions().is_empty(), "a session started in a pause: {ran:?}");
+    assert_eq!(last(&world, "demo-zoe")["outcome"], "paused", "{ran:?}");
+    resume();
+    // One that was cut with a lock, and meets the same pause, goes on with both after it.
+    let switch = json!({"tool": "Bash", "input": {"command": "git switch -c agents/pulsar/zoe/issue-5"}});
+    world.plays("zoe", json!([{"error": true, "calls": [switch]}, {"report": "Did it."}]));
+    assert_ne!(world.pulsar(&["run", "demo-zoe"]).code, Some(0), "a failed session is a failure");
+    let resume = pauses_during_the_start(&world, "*push*refs/pulsar/locks*");
+    world.pulsar(&["run", "demo-zoe"]);
+    assert_eq!((world.sessions().len(), &last(&world, "demo-zoe")["outcome"]), (1, &json!("paused")));
+    resume();
+    let ran = world.pulsar(&["run", "demo-zoe"]);
+    assert_eq!((ran.code, &world.sessions()[1]["resumed"]), (Some(0), &json!(true)), "{ran:?}");
+    assert_eq!(locks_at(&world), "");
+}
+
+#[test]
+fn a_sync_in_a_pause_moves_no_branch() {
+    let world = squad(CONFIG);
+    let hub = world.path("demo.git").display().to_string();
+    let collection = || world.git(&["-C", &hub, "rev-parse", "refs/heads/agents/pulsar/main"], "");
+    let before = collection();
+    world.merge(ACME, &[("new.txt", "x\n")]);
+    assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
+    world.pulsar(&["sync"]);
+    assert_eq!(collection(), before, "a push in a pause");
+    assert_eq!(world.pulsar(&["resume", "demo"]).code, Some(0));
+    world.sync();
+    assert_eq!(collection(), world.main(), "so only the pause held it");
+}
+
+#[test]
+fn a_damaged_file_holds_up_only_itself() {
+    let world = squad(CONFIG);
+    world.write("state/routines/zother.json", "");
+    for note in ["", "[]", "{}", "null"] {
+        world.write("state/resume/demo-zoe.json", note);
+        let ran = world.pulsar(&["run", "demo-zoe"]);
+        assert_eq!((ran.code, &last(&world, "demo-zoe")["outcome"]), (Some(0), &json!("success")), "{note}: {ran:?}");
+        assert!(ran.err.contains("zother.json") && !ran.err.contains("panic"), "{note}: {ran:?}");
+    }
+}
+
+/// What comes after the record of costs ends the app's token and gives the locks back.
+#[test]
+fn a_cost_that_cannot_be_written_skips_nothing_at_the_end() {
+    let world = squad(CONFIG);
+    let spent = world.path("state/spent");
+    let calls = json!([
+        {"tool": "Bash", "input": {"command": "git switch -c agents/pulsar/zoe/issue-5"}},
+        {"tool": "Bash", "input": {"command": format!("chmod 500 '{}'", spent.display())}},
+    ]);
+    world.plays("zoe", json!([{"calls": calls}]));
+    let ran = world.pulsar(&["run", "demo-zoe"]);
+    std::fs::set_permissions(&spent, std::os::unix::fs::PermissionsExt::from_mode(0o700)).expect("it is there");
+    assert_eq!((ran.code, &last(&world, "demo-zoe")["outcome"]), (Some(0), &json!("success")), "{ran:?}");
+    assert!(ran.err.contains("cost of the session is not noted"), "nobody hears of it: {ran:?} {}", world.sessions()[0]["calls"]);
+    let sessions = world.sessions();
+    let run = folder(&sessions[0]).parent().expect("the run");
+    assert!(!run.join("gh").exists(), "the token of the app stays");
+    assert_eq!(locks_at(&world), "", "the lock stays");
+}
