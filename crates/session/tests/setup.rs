@@ -33,6 +33,8 @@ fn a_setup_that_changes_what_binds_the_session_is_a_fault_that_names_it() {
         ("echo x > .git/hooks/post-checkout", ".git/hooks/post-checkout"),
         ("printf '[core]\\n\\tpager = x\\n' >> .git/config", ".git/config"),
         ("echo /elsewhere > .git/commondir", ".git/commondir"),
+        ("mkdir -p .git/objects/info && echo /elsewhere > .git/objects/info/alternates", ".git/objects/info/alternates"),
+        ("mkdir -p .git/objects/info && echo x > .git/objects/info/http-alternates", ".git/objects/info/http-alternates"),
         ("mkdir -p .git/info && echo '* filter=x' > .git/info/attributes", ".git/info/attributes"),
         ("echo x > .git/config.worktree", ".git/config.worktree"),
         ("git -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m x", "the commit"),
@@ -245,6 +247,38 @@ fn a_hidden_folder_is_hidden_at_each_name_that_the_box_gives_it() {
             let open = names[0].rsplit_once('/').expect("a folder").0;
             assert!(!empty(&place.path(open).join("open")), "{what}: {open} is closed: {mounts:?}");
         }
+    }
+}
+
+/// A session could make a file of any size that takes no room on the disk, and the runner would read it for days.
+#[test]
+fn a_file_too_large_to_read_stops_the_setup_at_once() {
+    for (script, named) in
+        [("truncate -s 1T .git/huge", ".git/huge"), ("mkdir .claude && truncate -s 3G .claude/a && truncate -s 3G .claude/b", ".claude/b")]
+    {
+        let place = Place::new();
+        let started = std::time::Instant::now();
+        let fault = setup(&place, &open(script), &[]).expect_err(script).to_string();
+        assert!(fault.contains(named) && fault.contains("more than 4 GB"), "{script}: {fault}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{script}: it read the file");
+    }
+}
+
+/// A person who hides the folder above their home, such as all homes, hides it from the setup too.
+#[test]
+fn a_hidden_folder_above_the_home_folder_is_hidden_from_the_setup() {
+    let place = Place::within(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    fs::create_dir_all(place.path("home/.cargo/bin")).expect("a folder");
+    let said = place.path("options");
+    place.program("bwrap", &format!("printf '%s\\n' \"$@\" > '{}'", said.display()));
+    let settings = json!({"environment": {"setup": "true"}, "sandbox": {"deny_read": [place.path("")]}});
+    setup(&place, &settings, &[]).expect("the stand-in for the box");
+    let mounts = mounts(&fs::read_to_string(said).expect("the options"));
+    let empty = |name: &str| mounts.iter().rev().find(|(at, _)| place.path(name).starts_with(at)).expect("the box has a root").1;
+    assert!(empty("elsewhere/x") && empty("home/.ssh/id"), "{mounts:?}");
+    // What the setup needs is open all the same: its tools, the fresh copy and its cache.
+    for open in ["home/.cargo/bin/cargo", "state/runs/work/CLAUDE.md", "state/caches/demo/x"] {
+        assert!(!empty(open), "{open} is closed: {mounts:?}");
     }
 }
 

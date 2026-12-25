@@ -1,0 +1,99 @@
+//! Known differences: the boxes of the Rust program hold what those of the Python program let through (#182).
+//!
+//! These cases fail on the day when Python does it too. Then they move to `tests/held.rs`.
+use std::path::Path;
+
+use contract::world::CONFIG;
+use contract::{World, program, world, world_with_boxes};
+
+fn python() -> bool {
+    program::that_does("run") == program::python()
+}
+
+/// Settings whose setup command runs `script` before the session of the reporter.
+fn setup_of(script: &str, boxed: bool) -> String {
+    format!("{CONFIG}[environment]\nsetup = \"{script}\"\nsetup_roles = [\"code\"]\nsetup_sandbox = {boxed}\n")
+}
+
+/// The names of tools and of containers for their logins, and the settings of git that sign in.
+#[test]
+fn a_key_in_a_variable_of_a_tool_reaches_no_session() {
+    let mut world = world!().with_reporter();
+    for name in ["DOCKER_AUTH_CONFIG", "npm_config__authToken", "GITHUBTOKEN"] {
+        world.set(name, "the-key");
+    }
+    for (name, value) in [
+        ("GIT_CONFIG_COUNT", "2"),
+        ("GIT_CONFIG_KEY_0", "http.https://example.org/.extraheader"),
+        ("GIT_CONFIG_VALUE_0", "the-key"),
+        ("GIT_CONFIG_KEY_1", "user.signingkey"),
+        ("GIT_CONFIG_VALUE_1", "kept"),
+    ] {
+        world.set(name, value);
+    }
+    assert_eq!(world.pulsar(&["sync"]).code, Some(0));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    let sessions = world.sessions();
+    let [session] = &sessions[..] else { panic!("one session: {ran:?}") };
+    let env = session["env"].as_object().expect("its variables");
+    let keys: Vec<&String> = env.iter().filter(|(_, value)| value.as_str() == Some("the-key")).map(|(name, _)| name).collect();
+    assert_eq!(keys.len(), if python() { 4 } else { 0 }, "{keys:?}");
+    // The other setting of git stays, and git finds it: the numbers have no gap.
+    let mine = world
+        .command(Path::new("git"))
+        .envs(env.iter().filter_map(|(name, value)| Some((name, value.as_str()?))))
+        .args(["config", "user.signingkey"])
+        .output();
+    assert_eq!(String::from_utf8_lossy(&mine.expect("git starts").stdout).trim(), "kept");
+}
+
+/// One start of the reporter after this setup command, with no box: what it changed is looked at all the same.
+fn after_setup(script: &str) -> (World, contract::Ran) {
+    let world = world!(&setup_of(script, false)).with_reporter();
+    assert_eq!(world.pulsar(&["sync"]).code, Some(0));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    (world, ran)
+}
+
+#[test]
+fn a_setup_that_names_another_store_of_git_starts_no_session() {
+    let (world, ran) = after_setup("mkdir -p .git/objects/info && echo /elsewhere > .git/objects/info/alternates");
+    assert_eq!(world.sessions().len(), usize::from(python()), "{ran:?}");
+    // A setup that only adds an object of its own goes on.
+    let (world, ran) = after_setup("echo built | git hash-object -w --stdin");
+    assert_eq!(world.sessions().len(), 1, "{ran:?}");
+}
+
+/// A file of 1 TB takes no room on the disk. To read it takes the better part of an hour, so Python is not asked.
+#[test]
+fn a_setup_that_leaves_a_file_too_large_to_read_starts_no_session() {
+    if python() {
+        return;
+    }
+    let (world, ran) = after_setup("truncate -s 1T .git/huge");
+    assert!(world.sessions().is_empty() && ran.code != Some(0), "{ran:?}");
+    let record = world.runs("demo-reporter").pop().expect("a record").to_string();
+    assert!(record.contains("more than 4 GB") || ran.out.contains("more than 4 GB"), "{record} {ran:?}");
+}
+
+/// The person hides a folder above their home folder, such as the one of all homes. The setup command does not see in it.
+#[test]
+fn a_folder_above_the_home_folder_is_hidden_from_the_setup() {
+    if !program::box_for("boxes::a_folder_above_the_home_folder_is_hidden_from_the_setup") {
+        return;
+    }
+    // Every folder of a case with boxes lies in this one, so it is above the home folder of the case.
+    let above = env!("CARGO_TARGET_TMPDIR");
+    let settings = setup_of("cat ../../../../../beside > seen.txt; ls ~ >/dev/null && echo built > built.txt", true)
+        .replace("deny_read = [\"~\"]", &format!("deny_read = [\"~\", \"{above}\"]"));
+    let world = world_with_boxes!(&settings).with_reporter();
+    world.write("beside", "of a neighbour");
+    assert_eq!(world.pulsar(&["sync"]).code, Some(0));
+    let ran = world.pulsar(&["run", "demo-reporter"]);
+    let sessions = world.sessions();
+    let [session] = &sessions[..] else { panic!("one session: {ran:?} {:?}", world.runs("demo-reporter")) };
+    let work = Path::new(session["work"].as_str().expect("its folder"));
+    let read = |name: &str| std::fs::read_to_string(work.join(name)).unwrap_or_default();
+    assert_eq!(read("built.txt"), "built\n", "the box is of no use: {ran:?}");
+    assert_eq!(read("seen.txt"), if python() { "of a neighbour" } else { "" });
+}

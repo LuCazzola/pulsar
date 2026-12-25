@@ -14,8 +14,15 @@ use crate::WorkingCopy;
 use crate::agent;
 use crate::folder::{Folder, Stands};
 
-/// Where git takes programs and settings from.
-const GIT: [&str; 4] = [".git/config", ".git/hooks", ".git/info/attributes", ".git/commondir"];
+/// Where git takes programs, settings and the objects of other folders from.
+const GIT: [&str; 6] = [
+    ".git/config",
+    ".git/hooks",
+    ".git/info/attributes",
+    ".git/commondir",
+    ".git/objects/info/alternates",
+    ".git/objects/info/http-alternates",
+];
 /// What a clone and a commit write in git's folder. None of it names a program.
 pub const GIT_WORK: [&str; 14] = [
     "HEAD",
@@ -40,6 +47,10 @@ const GIT_FREE: [&str; 4] = [".git/info/exclude", ".git/info/refs", ".git/COMMIT
 const NO_FILE: &str = "no plain file";
 /// So many folders in each other are no repository, and a session could make more than the memory of this program holds.
 const DEEPEST: usize = 200;
+/// The most bytes that one look reads, far beyond any code. A file can claim any size and take no room on the disk, and to
+/// read it would hold the runner for days.
+const MOST_READ: u64 = 4 << 30;
+const TOO_LARGE: &str = "with it there are more than 4 GB to read";
 
 /// Whether a path has this form. The pattern has one `*` at most, which stands for any text.
 pub fn fits(path: &str, pattern: &str) -> bool {
@@ -130,11 +141,13 @@ pub struct Look<'a> {
     pub found: BTreeMap<String, String>,
     /// Whether the caches of Python count. A check that runs from a protected folder makes them there.
     pub caches: bool,
+    /// The bytes that it may still read.
+    left: u64,
 }
 
 impl Look<'_> {
     pub fn new(top: &Path) -> Look<'_> {
-        Look { top, found: BTreeMap::new(), caches: false }
+        Look { top, found: BTreeMap::new(), caches: false, left: MOST_READ }
     }
 
     fn unseen(&self, name: &Path, error: impl Display) -> Fault {
@@ -179,7 +192,10 @@ impl Look<'_> {
                 }
                 return Ok(());
             }
-            Stands::File(..) => hash(folder, name).map_err(|error| self.unseen(path, error))?,
+            Stands::File(size, _) => {
+                self.left = self.left.checked_sub(size).ok_or_else(|| self.unseen(path, TOO_LARGE))?;
+                hash(folder, name).map_err(|error| self.unseen(path, error))?
+            }
             Stands::Link(to) => format!("link to {}", exact(&to)),
             Stands::Other => NO_FILE.into(),
         };
@@ -201,6 +217,7 @@ fn hash(folder: &Folder, name: &OsStr) -> io::Result<String> {
 pub fn blob(folder: &Folder, name: &OsStr, like: &str) -> io::Result<String> {
     let mut context = Context::new(if like.len() == 64 { &SHA256 } else { &SHA1_FOR_LEGACY_USE_ONLY });
     match folder.stands(name)? {
+        Stands::File(size, _) if size > MOST_READ => Err(io::Error::other(TOO_LARGE)),
         Stands::File(size, _) => {
             context.update(format!("blob {size}\0").as_bytes());
             digest(folder, name, context)
@@ -227,7 +244,7 @@ fn digest(folder: &Folder, name: &OsStr, context: Context) -> io::Result<String>
     }
     let file = folder.open(name)?;
     let about = file.metadata()?;
-    if !about.is_file() {
+    if !about.is_file() || about.len() > MOST_READ {
         return Err(io::Error::from(io::ErrorKind::InvalidInput)); // it changed since the look
     }
     let mut to = Hasher(context);

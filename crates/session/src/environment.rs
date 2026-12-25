@@ -16,6 +16,46 @@ pub struct Environment(BTreeMap<OsString, OsString>);
 /// list of files too.
 const GIT: [(&str, &str); 3] = [("core.fsmonitor", "false"), ("diff.ignoreSubmodules", "all"), ("status.submoduleSummary", "false")];
 
+/// Whether a setting of git, its name or its value, has a key in it: a header that it sends, or an address with a password.
+fn has_key(setting: &str) -> bool {
+    static KEY: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)extraheader|://[^/@\s]*:[^/@\s]*@"));
+    KEY.is_match(setting)
+}
+
+/// A key of a package tool or of containers, under a name that the other pattern misses: no `_` before its word.
+fn is_key_of_a_tool(name: &str) -> bool {
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"(?i)(TOKEN|APIKEY|SECRETKEY)$|^(DOCKER_AUTH_CONFIG|COMPOSER_AUTH|NPM_AUTH)$|^NPM_CONFIG_.*_AUTH$"));
+    NAME.is_match(name)
+}
+
+/// Take out each setting of git that has a key. Git wants its settings numbered with no gap, so the others move up.
+fn without_keys_of_git(variables: &mut BTreeMap<OsString, OsString>) {
+    let text = |variables: &BTreeMap<OsString, OsString>, name: &str| {
+        variables.get(OsStr::new(name)).map(|value| value.to_string_lossy().into_owned())
+    };
+    if text(variables, "GIT_CONFIG_PARAMETERS").is_some_and(|all| has_key(&all)) {
+        variables.remove(OsStr::new("GIT_CONFIG_PARAMETERS"));
+    }
+    let Some(count) = text(variables, "GIT_CONFIG_COUNT").and_then(|count| count.parse::<usize>().ok()) else { return };
+    // No more than there are variables: the count is a text of anybody, and can name any number.
+    let pairs: Vec<_> = (0..count.min(variables.len()))
+        .map(|at| ["KEY", "VALUE"].map(|part| variables.remove(OsStr::new(&format!("GIT_CONFIG_{part}_{at}")))))
+        .collect();
+    let mut kept = 0;
+    for pair in pairs {
+        if let [Some(key), Some(value)] = pair
+            && !has_key(&key.to_string_lossy())
+            && !has_key(&value.to_string_lossy())
+        {
+            variables.insert(format!("GIT_CONFIG_KEY_{kept}").into(), key);
+            variables.insert(format!("GIT_CONFIG_VALUE_{kept}").into(), value);
+            kept += 1;
+        }
+    }
+    variables.insert("GIT_CONFIG_COUNT".into(), kept.to_string().into());
+}
+
 /// Whether a variable can hold a secret, or leads to one.
 fn is_secret(name: &str) -> bool {
     static SECRET: LazyLock<Regex> = LazyLock::new(|| {
@@ -25,14 +65,16 @@ fn is_secret(name: &str) -> bool {
             r"|^(DATABASE_URL|DOCKER_HOST|GPG_AGENT_INFO|GH_CONFIG_DIR)$",
         ))
     });
-    SECRET.is_match(name) && !name.starts_with("PULSAR_") && !name.starts_with("GIT_CONFIG_")
+    (SECRET.is_match(name) || is_key_of_a_tool(name)) && !name.starts_with("PULSAR_") && !name.starts_with("GIT_CONFIG_")
 }
 
 impl Environment {
     /// Of these variables, those that are no secret. A name that is no text cannot be judged, so it stays out.
     pub fn clean(of: impl IntoIterator<Item = (OsString, OsString)>) -> Environment {
         let good = |name: &str| !is_secret(name) && name != "PULSAR_HUMAN";
-        Environment(of.into_iter().filter(|(name, _)| name.to_str().is_some_and(good)).collect())
+        let mut variables = of.into_iter().filter(|(name, _)| name.to_str().is_some_and(good)).collect();
+        without_keys_of_git(&mut variables);
+        Environment(variables)
     }
 
     /// That of this process, cleaned.
@@ -103,6 +145,53 @@ mod tests {
         let mut wanted: Vec<&str> = plain.split(' ').collect();
         wanted.sort_unstable();
         assert_eq!(there, wanted);
+    }
+
+    #[test]
+    fn a_key_under_any_usual_name_stays_out() {
+        let secrets = "GITHUBTOKEN GHTOKEN APITOKEN DOCKER_AUTH_CONFIG COMPOSER_AUTH NPM_CONFIG__AUTH npm_config__authToken \
+                       npm_config_//registry.npmjs.org/:_authToken npm_config_//registry.npmjs.org/:_auth NPM_AUTH MYAPIKEY SECRETKEY";
+        let plain = "CLAUDE_CODE_MAX_OUTPUT_TOKENS MAX_THINKING_TOKENS XAUTHORITY CLAUDE_CODE_SKIP_BEDROCK_AUTH GIT_AUTHOR_NAME TOKENIZERS";
+        let both = secrets.split_whitespace().chain(plain.split_whitespace());
+        let env = Environment::clean(both.map(|name| (name.into(), "x".into())));
+        let there: Vec<String> = env.iter().map(|(name, _)| name.to_string_lossy().into_owned()).collect();
+        let mut wanted: Vec<&str> = plain.split_whitespace().collect();
+        wanted.sort_unstable();
+        assert_eq!(there, wanted);
+    }
+
+    /// Git takes settings from variables, and a header or an address among them can hold a key.
+    #[test]
+    fn a_setting_of_git_with_a_key_in_it_stays_out_and_the_others_stay() {
+        let given = [
+            ("GIT_CONFIG_COUNT", "5"),
+            ("GIT_CONFIG_KEY_0", "user.name"),
+            ("GIT_CONFIG_VALUE_0", "x"),
+            ("GIT_CONFIG_KEY_1", "http.https://github.com/.extraheader"),
+            ("GIT_CONFIG_VALUE_1", "AUTHORIZATION: basic c2VjcmV0"),
+            ("GIT_CONFIG_KEY_2", "url.https://me:secret@example.org/.insteadOf"),
+            ("GIT_CONFIG_VALUE_2", "https://example.org/"),
+            ("GIT_CONFIG_KEY_3", "http.proxy"),
+            ("GIT_CONFIG_VALUE_3", "http://me:secret@proxy:3128"),
+            ("GIT_CONFIG_KEY_4", "url.ssh://git@github.com/.insteadOf"),
+            ("GIT_CONFIG_VALUE_4", "gh:"),
+            ("GIT_CONFIG_PARAMETERS", "'http.extraheader=Authorization: basic c2VjcmV0'"),
+        ];
+        let env = Environment::clean(given.map(|(name, value)| (name.into(), value.into())));
+        let there: Vec<(&str, &str)> = env.iter().map(|(name, value)| (name.to_str().unwrap(), value.to_str().unwrap())).collect();
+        assert_eq!(
+            there,
+            [
+                ("GIT_CONFIG_COUNT", "2"),
+                ("GIT_CONFIG_KEY_0", "user.name"),
+                ("GIT_CONFIG_KEY_1", "url.ssh://git@github.com/.insteadOf"),
+                ("GIT_CONFIG_VALUE_0", "x"),
+                ("GIT_CONFIG_VALUE_1", "gh:"),
+            ]
+        );
+        let harmless = [("GIT_CONFIG_PARAMETERS", "'core.pager=cat'")];
+        let env = Environment::clean(harmless.map(|(name, value)| (name.into(), value.into())));
+        assert_eq!(env.iter().count(), 1);
     }
 
     #[test]
