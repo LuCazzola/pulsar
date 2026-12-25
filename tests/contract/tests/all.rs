@@ -48,6 +48,8 @@ mod requests;
 mod role_guard;
 #[path = "../found/run.rs"]
 mod run;
+#[path = "../found/runner_killed.rs"]
+mod runner_killed;
 #[path = "../found/scheduler.rs"]
 mod scheduler;
 #[path = "../found/team_save.rs"]
