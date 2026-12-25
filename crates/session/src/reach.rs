@@ -122,6 +122,7 @@ impl Reach<'_> {
             deny_write: named(&closed),
             private,
             guards: self.guards(work),
+            reads_only: false,
         })
     }
 

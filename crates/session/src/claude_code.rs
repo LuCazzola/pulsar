@@ -42,6 +42,8 @@ const TOOLS: [&str; 17] = [
     "TaskStop",
     "TodoWrite",
 ];
+/// Those of a session that only reads.
+const READING: [&str; 3] = ["Read", "Grep", "Glob"];
 /// How long a guard may take, in seconds: it waits for GitHub at times. The shell ends it then, and that refuses the call.
 const GUARD_SECONDS: f64 = 120.0;
 /// How long a question to the program may take, in seconds. No question reaches a model.
@@ -244,6 +246,9 @@ impl ClaudeCode {
                 "filesystem": files,
             },
         });
+        if policy.reads_only {
+            settings["permissions"]["blockReadsOutsideWorkingDirectories"] = true.into();
+        }
         if !policy.guards.is_empty() {
             settings["hooks"] = json!({"PreToolUse": policy.guards.iter().map(hook).collect::<Vec<_>>()});
         }
@@ -253,9 +258,12 @@ impl ClaudeCode {
     /// The program with all its options and its whole environment. `own` is the temporary folder of this session.
     fn command(&self, computer: &Computer, session: &Session, own: &str) -> Command {
         let mut command = Command::new(PROGRAM);
-        command.args(["-p", &session.prompt, "--permission-mode", "auto", "--permission-prompts", "none", "--output-format", "json"]);
         // Never the settings of the repository: its hooks, programs and variables would run outside the sandbox.
-        command.args(["--setting-sources", "user", "--tools", &TOOLS.join(","), "--strict-mcp-config"]);
+        let reads_only = session.policy.reads_only;
+        let (mode, sources, tools) = if reads_only { ("dontAsk", "", &READING[..]) } else { ("auto", "user", &TOOLS[..]) };
+        command.args(["-p", &session.prompt, "--permission-mode", mode, "--permission-prompts", "none", "--output-format", "json"]);
+        command.args(["--setting-sources", sources, "--tools", &tools.join(","), "--strict-mcp-config"]);
+        command.args(reads_only.then_some("--disable-slash-commands"));
         let (option, id) = match &session.conversation {
             Conversation::New(id) => ("--session-id", id),
             Conversation::Again(id) => ("--resume", id),

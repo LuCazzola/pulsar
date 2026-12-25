@@ -12,4 +12,4 @@ guards = [connectors.Guard(one["command"], tuple(one["kinds"])) for one in polic
 connectors.agent().run(connectors.Session(
     given["prompt"], Path(given["work"]), given["env"], Path(given["account"]), id=given["id"], resume=given["resume"], name=given["name"],
     model=given["model"], effort=given["effort"], policy=connectors.Policy(guards=guards, **policy), limit=30,
-    command_minutes=given["command_minutes"], errors=Path(given["errors"])))
+    command_minutes=given["command_minutes"], errors=Path(given["errors"]), read_only=given["read_only"]))

@@ -64,6 +64,9 @@ pub struct Policy {
     /// No tool reads or edits these, in the sandbox or not.
     pub private: Vec<String>,
     pub guards: Vec<Guard>,
+    /// It has the tools that read and search files, and no other. Nothing of the person's settings counts, and it reads nothing
+    /// outside its folder.
+    pub reads_only: bool,
 }
 
 /// The conversation of a session, by its id: a UUID.

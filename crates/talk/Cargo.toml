@@ -1,0 +1,27 @@
+[package]
+name = "talk"
+description = "A talk with the person: an interview that ends in a milestone, and a question about a job."
+version = "0.4.0-dev"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base = { path = "../base", version = "0.4.0-dev" }
+github = { path = "../github", version = "0.4.0-dev" }
+guard = { path = "../guard", version = "0.4.0-dev" }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
+regex = "1"
+run = { path = "../run", version = "0.4.0-dev" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+session = { path = "../session", version = "0.4.0-dev" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
