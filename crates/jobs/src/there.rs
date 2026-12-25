@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::launcher::{self, Boxed};
 use crate::names::{Names, words_of};
 use crate::place::{Engine, Kind, Nickname, Place, at_home};
-use crate::reach::{Answer, Question, Trouble, Way, wrong_form};
+use crate::reach::{Away, Answer, Question, Trouble, Way, wrong_form};
 use crate::store::{self, Gpu, Job};
 
 /// Seconds for a question, for the code or the results, and for the end of a folder.
@@ -319,7 +319,11 @@ impl<'a> There<'a> {
         if self.place().kind() != Kind::Slurm || numbers.is_empty() {
             return Ok(words);
         }
-        let said = self.ask("queue", &[&numbers.join(",")], ANSWER, LOOK)?;
+        // This question is about all jobs at once. A no to it, such as a scheduler that is down, says nothing about one of them.
+        let said = self.ask("queue", &[&numbers.join(",")], ANSWER, LOOK).map_err(|trouble| match trouble {
+            Trouble::Refused(why) => Trouble::Away(Away { why, login: false, said: String::new() }),
+            other => other,
+        })?;
         let said = String::from_utf8_lossy(&said);
         let rows: Vec<Vec<&str>> = said.lines().filter(|line| !line.is_empty()).map(|line| line.split('|').collect()).collect();
         if !rows.iter().all(|row| row.len() == 3 && ["past", "queue"].contains(&row[0])) {
