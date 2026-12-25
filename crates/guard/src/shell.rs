@@ -364,9 +364,13 @@ fn filled(text: &str, put: fn(&str) -> &str) -> (String, Vec<String>) {
                 at += usize::from(what == Open::Escaped);
                 if what == Open::Brace {
                     let inside = inside.split_off(2);
-                    out.push_str(put(&inside));
-                    // One of more words can lie between a `${` and a `}` that are only signs in quotes.
-                    commands.extend(Some(inside).filter(|inside| inside.contains(char::is_whitespace)));
+                    let value = put(&inside);
+                    out.push_str(value);
+                    // The `${` and the `}` can be only signs in quotes, with commands between them. What `value` has is not lost,
+                    // and a copy of it for each level of a deep nest would fill the memory.
+                    if value.is_empty() && inside.contains(char::is_whitespace) {
+                        commands.push(inside);
+                    }
                 } else {
                     out.push_str(put(""));
                     commands.push(inside.split_off(if what == Open::Backquote { 1 } else { 2 }));
