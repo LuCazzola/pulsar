@@ -31,6 +31,11 @@ struct Started {
 }
 
 fn started() -> Started {
+    started_with(":")
+}
+
+/// With what `first` commits before the start.
+fn started_with(first: &str) -> Started {
     let place = Place::new();
     let mut started = Started {
         base: Clone { repo: "demo".into(), folder: place.path("base"), default: String::new() },
@@ -38,8 +43,9 @@ fn started() -> Started {
         place,
     };
     started.sh("mkdir -p rules/in conf/deep .skills/pulsar && echo 'Be good.' > rules/in/a.md && echo 'k = 1' > conf/deep/keys.toml
-         echo 'x = 1' > .skills/pulsar/config.toml && : > .mcp.json && git add . && git commit -qm rules
-         git clone -q . ../../../base && git config remote.origin.url https://example.com/demo.git && mkdir -p ../../../out");
+         echo 'x = 1' > .skills/pulsar/config.toml && : > .mcp.json && git add . && git commit -qm rules");
+    started.sh(first);
+    started.sh("git clone -q . ../../../base && git config remote.origin.url https://example.com/demo.git && mkdir -p ../../../out");
     started.base.default = started.sh("git symbolic-ref --short HEAD").trim().into();
     note_start(&started.place.work, &started.protected).expect("the start is noted");
     started
@@ -174,6 +180,20 @@ fn an_empty_file_and_a_folder_of_the_setup_stop_no_session() {
     // A sandbox leaves an empty file for one that is not there. Nobody can say who wrote in a folder that the setup made.
     started.sh(": > new && : > src/CLAUDE.md && rm .mcp.json && mkdir -p node_modules/x && echo x > node_modules/x/AGENTS.md");
     started.take_up().expect("it goes on");
+}
+
+/// Each of the two can be read alone. A file of a few GB takes no room on the disk.
+#[test]
+fn files_that_are_too_large_to_read_only_together_start_a_new_session() {
+    let started = started();
+    started.sh("truncate -s 3G conf/CLAUDE.md conf/deep/CLAUDE.md");
+    let why = started.refusal("more than one check may read");
+    assert!(why.contains("more than 4 GB"), "{why}");
+    // Of the commit, so it is compared by its content.
+    let started = started_with("mkdir one two && echo a > one/CLAUDE.md && echo b > two/CLAUDE.md && git add . && git commit -qm texts");
+    started.sh("truncate -s 3G one/CLAUDE.md two/CLAUDE.md");
+    let why = started.refusal("more than one check may read");
+    assert!(why.contains("more than 4 GB"), "{why}");
 }
 
 #[test]
