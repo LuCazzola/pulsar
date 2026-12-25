@@ -1,0 +1,312 @@
+//! A search for texts in which bash runs `gh` and a guard does not see it. Real bash runs each made-up text, and a stand-in for
+//! `gh` tells that it was started.
+//!
+//! The texts can do no harm. Bash runs them in a folder of their own, with an environment that holds the stand-in alone, so no
+//! other program is found. None can define a function, because one that calls itself has no end.
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use super::{Unsure, commands, read};
+use crate::pattern;
+use crate::running::{Run, running};
+
+/// The call that bash must not make unseen, mostly without quotes.
+const CALLS: [&str; 10] = [
+    "gh pr list",
+    "gh pr list",
+    "gh pr list",
+    "gh pr list",
+    "g'h' pr list",
+    "\"gh\" pr list",
+    "\\gh pr list",
+    "'gh pr list'",
+    "{gh,pr,list}",
+    "{{gh,pr},list}",
+];
+
+/// Signs that bash treats in a special way, and beginnings and ends of what holds other commands.
+const SIGNS: [&str; 112] = [
+    " ",
+    " ",
+    " ",
+    " ",
+    "\n",
+    "\n",
+    "\n",
+    "\t",
+    ";",
+    ";",
+    "; ",
+    "&",
+    "&&",
+    "|",
+    "||",
+    "|&",
+    "(",
+    "(",
+    ")",
+    ")",
+    ") ",
+    "{ ",
+    "; }",
+    "}",
+    "'",
+    "'",
+    "\"",
+    "\"",
+    "`",
+    "`",
+    "\\",
+    "\\",
+    "\\\n",
+    "#",
+    "#",
+    " #",
+    "# ",
+    "$",
+    "$(",
+    "$((",
+    "))",
+    "((",
+    "$[",
+    "[",
+    "]",
+    "[[ ",
+    " ]]",
+    "${x",
+    "${x:-",
+    "${#",
+    "${x#",
+    "${x/",
+    "$'",
+    "$\"",
+    "<<",
+    "<<E\n",
+    "<<-E\n",
+    "<<'E'\n",
+    "\nE\n",
+    "E",
+    "<<<",
+    "<",
+    ">",
+    ">&",
+    "&>",
+    "<(",
+    ">(",
+    "2",
+    "1",
+    "a",
+    "a ",
+    "x",
+    "=",
+    "=(",
+    "a=(",
+    "a=(1)",
+    "a+=(",
+    "a[",
+    "a[1]=",
+    "declare ",
+    "eval ",
+    "let ",
+    " =~ ",
+    " == ",
+    "@(",
+    "?(",
+    "!",
+    "! ",
+    "time ",
+    "case x in ",
+    "x) ",
+    ";; ",
+    "esac",
+    "for a in 1; do ",
+    "if :; then ",
+    "\r",
+    "$x",
+    "$1",
+    "$@",
+    "$''",
+    "\"$x\"",
+    "a=(1 2)",
+    "{a,",
+    ",",
+    ">&'",
+    "\nE",
+    "${x}",
+    "<<$x\n$x\n",
+    "<<\"$x\"\n$x\n",
+    "<<-$1\n$1\n",
+    "\n${x}\n",
+    "{{",
+];
+/// Ends of what was begun, so that more of the texts are ones that bash can read.
+const ENDS: [&str; 13] = ["", "", "", "", "\n", ")", "\"", "'", "; done", "; fi", "; esac", "\nE\n", "\n${x}\n"];
+
+/// Made-up texts, always the same ones for one seed.
+struct Texts(u64);
+
+impl Texts {
+    fn one_of<'a>(&mut self, all: &[&'a str]) -> &'a str {
+        all[self.below(all.len())]
+    }
+
+    fn below(&mut self, most: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % most
+    }
+
+    fn text(&mut self) -> String {
+        loop {
+            let (before, after) = (self.below(8), self.below(5));
+            let mut text: String = (0..before).map(|_| self.one_of(&SIGNS)).collect();
+            text += self.one_of(&CALLS);
+            (0..after).for_each(|_| text += self.one_of(&SIGNS));
+            text += self.one_of(&ENDS);
+            if !defines(&text) {
+                return text;
+            }
+        }
+    }
+}
+
+/// Whether a function can begin in it: `(` and `)` with nothing between them, but not the empty list of `a=()`.
+fn defines(text: &str) -> bool {
+    let bare: String = text.replace("\\\n", "").chars().filter(|c| !c.is_whitespace()).collect();
+    bare.match_indices("()").any(|(at, _)| !bare[..at].ends_with(['=', '$']))
+}
+
+/// For each text: whether bash started `gh`, and whether it ended without a fault.
+fn in_bash(texts: &[String]) -> Vec<(bool, bool)> {
+    // Each text has one second of the processor. The end of the pipe comes only when all that it started has ended.
+    const EACH: &str = r#"
+        N=0
+        while IFS= read -r -d '' text; do
+            ( ulimit -t 1; N=$N exec "$BASH" --norc --noprofile -c "$text" ) 9>&1 > /dev/null 2>&1 < /dev/null
+            echo "end $N $?"
+            N=$((N + 1))
+        done"#;
+    let folder = tempfile::tempdir().expect("a folder");
+    let (programs, work) = (folder.path().join("programs"), folder.path().join("work"));
+    for folder in [&programs, &work] {
+        fs::create_dir(folder).expect("a folder");
+    }
+    let gh = programs.join("gh");
+    fs::write(&gh, "#!/bin/sh\necho \"ran $N\" >&9\n").expect("the stand-in");
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("the stand-in");
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let bash = std::env::split_paths(&path).map(|folder| folder.join("bash")).find(|file| file.is_file()).expect("bash is installed");
+    let mut bash = Command::new(bash)
+        .args(["--norc", "--noprofile", "-c", EACH])
+        .env_clear()
+        .env("PATH", &programs)
+        .current_dir(&work)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("bash starts");
+    let mut to = bash.stdin.take().expect("a pipe");
+    let all = texts.join("\0") + "\0";
+    let said = std::thread::scope(|scope| {
+        scope.spawn(move || to.write_all(all.as_bytes()).expect("bash reads"));
+        bash.wait_with_output().expect("bash ends").stdout
+    });
+    let mut out = vec![(false, false); texts.len()];
+    let mut ended = 0;
+    for line in String::from_utf8_lossy(&said).lines() {
+        let words: Vec<&str> = line.split(' ').collect();
+        let at = |word: &str| word.parse::<usize>().expect("a number");
+        match words[..] {
+            ["ran", number] => out[at(number)].0 = true,
+            ["end", number, code] => {
+                out[at(number)].1 = code == "0";
+                ended += 1;
+            }
+            _ => panic!("bash said {line}"),
+        }
+    }
+    assert_eq!(ended, texts.len(), "bash did not run them all");
+    out
+}
+
+fn is_call(words: &[String]) -> bool {
+    matches!(words, [gh, pr, ..] if super::base(gh) == "gh" && pr.starts_with("pr"))
+}
+
+/// Which of the two guards sees no `gh` in a text: the one of the session, and the one of the role.
+fn blind(text: &str) -> Vec<&'static str> {
+    let session = commands(text).iter().any(|part| (0..part.words.len()).any(|at| is_call(&part.words[at..])));
+    let role = running(text).iter().any(|run| match run {
+        Run::Gh(args) => args.first().is_some_and(|noun| noun.starts_with("pr")),
+        // Its patterns look for `gh` anywhere in such a text.
+        Run::Text(text) => pattern!(r"(^|\W)gh\s+pr").is_match(text),
+        _ => false,
+    });
+    [("session", session), ("role", role)].into_iter().filter(|(_, sees)| !sees).map(|(name, _)| name).collect()
+}
+
+#[derive(Default)]
+struct Found {
+    ran: usize,
+    harmless: usize,
+    unsure: usize,
+    holes: BTreeSet<(usize, String)>,
+}
+
+fn search(seed: u64, many: usize) -> Found {
+    let mut found = Found::default();
+    let work = |at: u64| {
+        let mut made = Texts(seed * 1_000 + at);
+        let texts: Vec<String> = (0..many / 8).map(|_| made.text()).collect();
+        let ends = in_bash(&texts);
+        texts.into_iter().zip(ends).collect::<Vec<_>>()
+    };
+    let parts: Vec<_> = std::thread::scope(|scope| {
+        let started: Vec<_> = (0..8).map(|at| scope.spawn(move || work(at))).collect();
+        started.into_iter().map(|one| one.join().expect("a part of the search")).collect()
+    });
+    for (text, (ran, good)) in parts.into_iter().flatten() {
+        if ran {
+            found.ran += 1;
+            let blind = blind(&text);
+            if !blind.is_empty() {
+                found.holes.insert((text.len(), format!("{text:?} by the guard of the {}", blind.join(" and the "))));
+            }
+        } else if good {
+            found.harmless += 1;
+            found.unsure += usize::from(matches!(read(&text), Err(Unsure)));
+        }
+    }
+    found
+}
+
+/// `GUARD_SEARCH=<seed>:<how many>` makes a longer search, with `--nocapture` to read its numbers.
+#[test]
+fn no_made_up_text_hides_a_command_that_bash_runs() {
+    let asked = std::env::var("GUARD_SEARCH").ok();
+    let asked = asked.as_deref().and_then(|both| both.split_once(':')).map(|(seed, many)| (seed.parse(), many.parse()));
+    let (seed, many) = asked.map_or((1, 8_000), |(seed, many)| (seed.expect("a seed"), many.expect("a number")));
+    let found = search(seed, many);
+    println!(
+        "{many} texts: bash ran gh in {}, and the guards missed {}. Of {} harmless ones, {} cannot be read",
+        found.ran,
+        found.holes.len(),
+        found.harmless,
+        found.unsure
+    );
+    assert!(found.ran > many / 40, "bash ran gh in {} texts only, so this proves little", found.ran);
+    let shortest: Vec<&str> = found.holes.iter().take(40).map(|(_, text)| text.as_str()).collect();
+    assert!(shortest.is_empty(), "bash runs gh, and it is not seen:\n{}", shortest.join("\n"));
+}
+
+/// The search is worth nothing when the stand-in does not tell.
+#[test]
+fn the_search_sees_what_bash_runs() {
+    let texts = ["gh pr list", "# gh pr list", "echo gh pr list", "(gh pr list) &", "a=(1)# gh pr list", "'"].map(str::to_string);
+    assert_eq!(in_bash(&texts), [(true, true), (false, true), (false, true), (true, true), (true, true), (false, false)]);
+    assert!(defines("a (\\\n ) a") && !defines("a=() ") && !defines("$()"));
+    assert!(!Path::new("a").exists(), "it writes in its own folder");
+}
