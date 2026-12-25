@@ -133,8 +133,8 @@ fn asks(work: &Path) -> rustix::io::Result<rustix::fd::OwnedFd> {
     Ok(at)
 }
 
-/// A new name for a request, in the form of a UUID.
-fn name() -> Result<String> {
+/// A new name for a request or a conversation, in the form of a UUID.
+pub fn name() -> Result<String> {
     let mut bytes = [0; 16];
     SystemRandom::new().fill(&mut bytes).map_err(Refused::unchecked)?;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();

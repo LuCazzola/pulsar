@@ -94,6 +94,12 @@ fn without_marks(text: &str) -> String {
     out
 }
 
+/// A word for the shell, which takes it as it is.
+pub fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !word.is_empty() && word.chars().all(plain) { word.into() } else { format!("'{}'", word.replace('\'', "'\"'\"'")) }
+}
+
 /// JSON on one line, with a space after each `,` and `:`.
 pub fn json(value: &impl Serialize) -> String {
     let mut out = Vec::new();
@@ -128,11 +134,27 @@ impl Formatter for Spaced {
     fn begin_object_value<W: ?Sized + io::Write>(&mut self, to: &mut W) -> io::Result<()> {
         to.write_all(b": ")
     }
+
+    /// As Python writes it, `1e-07` and not `1e-7`: the id of what an agent shows is a hash of this text.
+    fn write_f64<W: ?Sized + io::Write>(&mut self, to: &mut W, value: f64) -> io::Result<()> {
+        let text = format!("{value:?}");
+        match text.split_once('e') {
+            None => to.write_all(text.as_bytes()),
+            Some((digits, power)) => write!(to, "{digits}e{}", signed(power)),
+        }
+    }
+}
+
+/// The power of ten in a number as C and Python write it: with its sign, and two digits at least.
+pub fn signed(power: &str) -> String {
+    let (sign, digits) = power.strip_prefix('-').map_or(('+', power), |digits| ('-', digits));
+    format!("{sign}{digits:0>2}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::programs::{command, end_of};
 
     #[test]
     fn texts_are_cut_and_cleaned_as_before() {
@@ -142,7 +164,19 @@ mod tests {
         assert_eq!(line_of("\n- **Bold** `code` a_b [name](https://x.y) more", 200), "Bold code a_b name more");
         assert_eq!(line_of("one two, three", 10), "one two...");
         assert_eq!(json(&serde_json::json!({"a": [1, "é"], "b": null})), r#"{"a": [1, "é"], "b": null}"#);
+        assert_eq!(
+            json(&[3.0, 0.0001, 1e-5, 1.5e-7, 1e15, 1e16, -2.5e100]),
+            "[3.0, 0.0001, 1e-05, 1.5e-07, 1000000000000000.0, 1e+16, -2.5e+100]"
+        );
         assert_eq!(ascii_json(&serde_json::json!(["é\u{1f600}"])), r#"["\u00e9\ud83d\ude00"]"#);
         assert!(printable("a b é") && !printable("a\tb") && !printable("a\u{a0}b") && !printable("\u{1b}[2J"));
+    }
+
+    #[test]
+    fn a_word_for_the_shell_is_one_word() {
+        for word in ["", "a b", "it's", "$(x)", "/a/b-c.d", "a\nb", "é"] {
+            let said = end_of(command("sh", &["-c", &format!("printf '%s|' {}", quoted(word))], None), None);
+            assert_eq!(String::from_utf8_lossy(&said.out), format!("{word}|"));
+        }
     }
 }

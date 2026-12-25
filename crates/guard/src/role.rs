@@ -12,7 +12,7 @@ use crate::{Result, pattern, refuse};
 
 /// Pulsar's own, and those of its neighbours that decide what passes. Not `mkdocs.yml`: agents add each new page to its nav. And
 /// what a coding agent loads as instructions by itself, in any folder: the reviewer would follow a file of the change that it judges.
-const PROTECTED: [&str; 25] = [
+pub const PROTECTED: [&str; 25] = [
     ".skills/pulsar/config.toml",
     ".skills/pulsar/RULES.md",
     ".skills/pulsar/STANDARDS.md",

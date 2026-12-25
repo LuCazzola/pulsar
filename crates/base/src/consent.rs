@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 
+use crate::programs::must;
 use crate::repository::{CONFIG, Clone};
 use crate::text::{json as shown, line_of, plain_line};
 use crate::{Computer, Fault, Result, Table, fail, files, github, routines, tables, trouble};
@@ -145,9 +146,11 @@ pub fn accepted_config(computer: &Computer, clone: &Clone) -> Result<Table> {
             "commit {commit}, whose settings were accepted here, is not on this computer. Run in a terminal: pulsar accept"
         ));
     }
-    let bytes = clone.show(&commit, CONFIG).unwrap_or_default();
-    let text = String::from_utf8(bytes).map_err(|_| Fault::new(format!("{CONFIG} is no text in UTF-8")))?;
-    tables::parse(&text).map_err(|error| Fault::new(format!("{CONFIG} is not valid TOML: {error}")))
+    tables::parse(&text_at(clone, &commit)?).map_err(|error| Fault::new(format!("{CONFIG} is not valid TOML: {error}")))
+}
+
+fn text_at(clone: &Clone, commit: &str) -> Result<String> {
+    String::from_utf8(clone.show(commit, CONFIG).unwrap_or_default()).map_err(|_| Fault::new(format!("{CONFIG} is no text in UTF-8")))
 }
 
 /// One line for each setting that is not as it was.
@@ -190,7 +193,21 @@ fn everything(clone: &Clone, commit: &str, settings: &Table) -> Vec<String> {
 impl Shown {
     /// What a yes would accept now.
     pub fn of(computer: &Computer, clone: &Clone) -> Result<Shown> {
-        let commit = head_of(clone)?;
+        Shown::at(computer, clone, head_of(clone)?)
+    }
+
+    /// The same for the files of a fresh copy as they are, which need not be committed. They become a commit on no branch, so a
+    /// setting counts by its content there.
+    pub fn of_files(computer: &Computer, copy: &Clone) -> Result<Shown> {
+        must(copy.git(&["add", "--all"]), "git add --all")?;
+        let tree = must(copy.git(&["write-tree"]), "git write-tree")?;
+        let who = ["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"];
+        let commit = must(copy.git(&[&who[..], &["commit-tree", &tree, "-m", "verify"]].concat()), "git commit-tree")?;
+        must(copy.git(&["reset", "--quiet"]), "git reset")?;
+        Shown::at(computer, copy, commit)
+    }
+
+    fn at(computer: &Computer, clone: &Clone, commit: String) -> Result<Shown> {
         let settings = binding(clone, &commit)?;
         // An acceptance that cannot be read counts as none: the person sees everything.
         let lines = match accepted(computer, clone).ok().flatten() {
@@ -210,6 +227,11 @@ impl Shown {
     /// The commit, as a person reads it.
     pub fn commit(&self) -> &str {
         self.commit.get(..10).unwrap_or(&self.commit)
+    }
+
+    /// The text of `config.toml` there.
+    pub fn text(&self, clone: &Clone) -> Result<String> {
+        text_at(clone, &self.commit)
     }
 
     /// The person said yes to it.

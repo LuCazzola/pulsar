@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use base::claude_code::{self as known, ACCOUNT, ALIASES, EFFORTS};
 use base::programs::{answer_to, end_of, find};
-use base::text::pattern;
+use base::text::{pattern, quoted};
 use base::{Computer, Fault, Result, State, Table, fail, files, tables};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -82,15 +82,16 @@ fn tools_of(kind: Kind) -> &'static [&'static str] {
     }
 }
 
-/// A word for the shell, which takes it as it is.
-fn quoted(word: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
-    if !word.is_empty() && word.chars().all(plain) { word.into() } else { format!("'{}'", word.replace('\'', "'\"'\"'")) }
-}
-
 /// A folder or a text in a table, as a list of texts.
 fn texts(of: Option<&Value>) -> Option<Vec<&str>> {
     of?.as_array().map(|all| all.iter().filter_map(Value::as_str).collect())
+}
+
+/// Each folder once.
+fn once(mut folders: Vec<PathBuf>) -> Vec<PathBuf> {
+    folders.sort();
+    folders.dedup();
+    folders
 }
 
 /// `claude-fable-5-2` is Fable 5.2. A date at the end stays out.
@@ -201,12 +202,6 @@ impl ClaudeCode {
         (found, newest)
     }
 
-    /// The temp folders where other sessions, the person's too, keep what they work on.
-    fn shared_temp(&self) -> Vec<String> {
-        let own = PathBuf::from(format!("/tmp/claude-{}", rustix::process::getuid()));
-        [&own, &self.temp].into_iter().filter(|folder| folder.is_dir()).map(|folder| folder.display().to_string()).collect()
-    }
-
     /// The `--settings` of a session: the sandbox of its commands, and the same secrets denied to the file tools, which that
     /// sandbox does not cover. `own` is its temporary folder.
     fn settings(&self, policy: &Policy, own: &str) -> Value {
@@ -229,8 +224,11 @@ impl ClaudeCode {
         };
         let with = |paths: &[String], more: &[String]| [paths, more].concat();
         let own = [own.to_string()];
+        // A sandbox cannot hide a folder that is not there.
+        let shared: Vec<String> =
+            self.shared_temp().iter().filter(|folder| folder.is_dir()).map(|folder| folder.display().to_string()).collect();
         let mut files = json!({
-            "allowWrite": with(&policy.allow_write, &own), "denyRead": with(&policy.deny_read, &self.shared_temp()),
+            "allowWrite": with(&policy.allow_write, &own), "denyRead": with(&policy.deny_read, &shared),
             "allowRead": with(&policy.allow_read, &own), "denyWrite": policy.deny_write,
         });
         if let Some(files) = files.as_object_mut() {
@@ -430,6 +428,28 @@ impl CodingAgent for ClaudeCode {
         account.join(".credentials.json").is_file()
     }
 
+    fn login_files(&self, computer: &Computer) -> Vec<PathBuf> {
+        let folders = once(known::private_folders(computer));
+        let files = folders.iter().flat_map(|folder| [".credentials.json", ".claude.json"].map(|name| folder.join(name)));
+        files.filter(|file| file.is_file()).collect()
+    }
+
+    fn own_files(&self, computer: &Computer, work: &Path) -> Vec<PathBuf> {
+        let sign = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        let name: String = work.to_string_lossy().chars().map(sign).collect();
+        let folders = once(known::private_folders(computer).iter().filter_map(|folder| folder.canonicalize().ok()).collect());
+        let own = |folder: &PathBuf| [folder.join("projects").join(&name), folder.join("plugins/cache")];
+        folders.iter().filter(|folder| folder.is_dir()).flat_map(own).collect()
+    }
+
+    fn shared_temp(&self) -> Vec<PathBuf> {
+        vec![format!("/tmp/claude-{}", rustix::process::getuid()).into(), self.temp.clone()]
+    }
+
+    fn small_model(&self) -> &'static str {
+        "haiku"
+    }
+
     fn login_step(&self, computer: &Computer, account: &Path) -> String {
         let named = known::account_env(computer, account).map_or_else(String::new, |(name, folder)| format!("{name}={} ", quoted(&folder)));
         format!("Run in a terminal, and log in: {named}{PROGRAM}")
@@ -486,14 +506,6 @@ fn end_of_session(session: &Session, ok: bool, code: Option<i32>, out: &str, sai
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_word_for_the_shell_is_one_word() {
-        for word in ["", "a b", "it's", "$(x)", "/a/b-c.d", "a\nb", "é"] {
-            let said = end_of(base::programs::command("sh", &["-c", &format!("printf '%s|' {}", quoted(word))], None), None);
-            assert_eq!(String::from_utf8_lossy(&said.out), format!("{word}|"));
-        }
-    }
 
     #[test]
     fn a_model_has_a_readable_name() {

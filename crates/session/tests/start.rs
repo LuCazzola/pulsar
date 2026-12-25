@@ -164,6 +164,18 @@ impl CodingAgent for Lame {
     fn logged_in(&self, _: &Path) -> bool {
         unreachable!()
     }
+    fn login_files(&self, _: &Computer) -> Vec<PathBuf> {
+        unreachable!()
+    }
+    fn own_files(&self, _: &Computer, _: &Path) -> Vec<PathBuf> {
+        unreachable!()
+    }
+    fn shared_temp(&self) -> Vec<PathBuf> {
+        unreachable!()
+    }
+    fn small_model(&self) -> &'static str {
+        unreachable!()
+    }
     fn login_step(&self, _: &Computer, _: &Path) -> String {
         unreachable!()
     }

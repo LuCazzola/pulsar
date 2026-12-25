@@ -156,6 +156,14 @@ pub trait CodingAgent {
     /// A short name with no path in it: it leaves this computer.
     fn account_name(&self, computer: &Computer, account: &Path) -> String;
     fn logged_in(&self, account: &Path) -> bool;
+    /// The files of this computer that hold its logins.
+    fn login_files(&self, computer: &Computer) -> Vec<PathBuf>;
+    /// Where it keeps what a session in `work` reads again, such as a long result of a tool.
+    fn own_files(&self, computer: &Computer, work: &Path) -> Vec<PathBuf>;
+    /// The temporary folders of all its sessions, the person's too. One need not be there yet.
+    fn shared_temp(&self) -> Vec<PathBuf>;
+    /// The model for the runner's own short checks.
+    fn small_model(&self) -> &'static str;
     /// How the person logs in, as one step.
     fn login_step(&self, computer: &Computer, account: &Path) -> String;
 
