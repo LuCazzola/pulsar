@@ -29,6 +29,15 @@ pub fn note(computer: &Computer, repo: &str, key: &str, said: &str, days: Option
     if kept == before { Ok(()) } else { files::write_whole(&file, &text::json(&kept)) }
 }
 
+/// Each trouble that is noted now, with the time of its first sign.
+pub fn noted(computer: &Computer, repo: &str) -> Vec<(String, String)> {
+    let now = time(Timestamp::now());
+    let all = files::note(&computer.state.join("page").join(repo).join("trouble.json"));
+    let holds = |one: &&Value| one["until"].as_str().unwrap_or("9") > now.as_str();
+    let text = |one: &Value, key: &str| one[key].as_str().unwrap_or("").to_string();
+    all.values().filter(holds).map(|one| (text(one, "text"), text(one, "since"))).collect()
+}
+
 /// What the page's loop said last of the live page, and the last requests from the page.
 pub fn from_the_page(computer: &Computer, repo: &str) -> (String, Vec<String>) {
     let page = computer.state.join("page");

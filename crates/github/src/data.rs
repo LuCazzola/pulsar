@@ -28,6 +28,7 @@ pub struct Milestone {
     pub state: Option<String>,
     pub html_url: String,
     pub open_issues: u64,
+    pub closed_issues: u64,
 }
 
 /// An issue. A pull request is one too, and then has the key `pull_request`.
@@ -44,6 +45,12 @@ pub struct Issue {
     pub assignees: Vec<Account>,
     pub milestone: Option<Milestone>,
     pub pull_request: Option<Value>,
+    #[serde(default)]
+    pub html_url: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    /// How many there are.
+    pub comments: Option<u64>,
 }
 
 impl Issue {
@@ -69,6 +76,8 @@ pub struct Comment {
     pub submitted_at: Option<String>,
     /// The file, for a comment on a line.
     pub path: Option<String>,
+    #[serde(default)]
+    pub html_url: String,
 }
 
 impl Comment {
@@ -112,9 +121,16 @@ pub struct Pull {
     /// `open` or `closed`. "" is neither: nothing is done with such a one, and nothing is lost for it.
     #[serde(default)]
     pub state: String,
-    /// These three only for one that was asked for by its number.
+    pub body: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub merged_at: Option<String>,
+    pub merge_commit_sha: Option<String>,
+    // These four only for one that was asked for by its number.
     pub merged: Option<bool>,
+    /// None while GitHub does not know it.
     pub mergeable: Option<bool>,
+    pub commits: Option<u64>,
     pub changed_files: Option<usize>,
 }
 

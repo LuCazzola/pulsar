@@ -61,7 +61,7 @@ fn split_path(path: &str) -> Vec<String> {
 }
 
 /// Those of this computer.
-fn words_here(computer: &Computer) -> Vec<String> {
+pub fn words_here(computer: &Computer) -> Vec<String> {
     let mut found: Vec<String> = ["LOGNAME", "USER"].into_iter().filter_map(variable).collect();
     if found.is_empty() {
         found.push(end_of(command("id", &["-un"], None), None).text());

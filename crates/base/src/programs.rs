@@ -52,17 +52,18 @@ pub fn end_of(command: Command, seconds: Option<u64>) -> Said {
 }
 
 /// The same with an input.
-pub fn answer_to(command: Command, input: &str, seconds: Option<u64>) -> Said {
+pub fn answer_to(command: Command, input: impl AsRef<[u8]>, seconds: Option<u64>) -> Said {
+    let input = input.as_ref();
     let stdin = if input.is_empty() { Stdio::null() } else { Stdio::piped() };
     run(command, stdin, input, seconds)
 }
 
 /// The same with what is left of an open file as its input.
 pub fn answer_to_file(command: Command, input: File, seconds: Option<u64>) -> Said {
-    run(command, input.into(), "", seconds)
+    run(command, input.into(), &[], seconds)
 }
 
-fn run(mut command: Command, stdin: Stdio, input: &str, seconds: Option<u64>) -> Said {
+fn run(mut command: Command, stdin: Stdio, input: &[u8], seconds: Option<u64>) -> Said {
     if seconds.is_some() {
         command.envs(STALLED.into_iter().filter(|(name, _)| std::env::var_os(name).is_none()));
     }
@@ -71,8 +72,8 @@ fn run(mut command: Command, stdin: Stdio, input: &str, seconds: Option<u64>) ->
         Err(error) => return Said { err: format!("{}: {error}", command.get_program().display()), ..Said::default() },
     };
     if let Some(mut to) = child.stdin.take() {
-        let input = input.to_string();
-        std::thread::spawn(move || to.write_all(input.as_bytes())); // a program that ends early reads no more of it, and says why
+        let input = input.to_vec();
+        std::thread::spawn(move || to.write_all(&input)); // a program that ends early reads no more of it, and says why
     }
     fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {

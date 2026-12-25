@@ -1,0 +1,226 @@
+//! Connect a repository of this computer with the control page, and take it off again. Each condition is looked at before
+//! anything is written: a page that a session could reach, or that somebody else controls, is not set up.
+use base::repository::Clone;
+use base::routines::{self, full_name};
+use base::text::pattern;
+use base::{Computer, Fault, Result, consent, fail, files, tables, text};
+use desk::identity::{Identity, NAMES};
+use github::{Gh, Policy, data};
+use guard::trust::Account;
+use serde_json::json;
+
+use crate::github_api::{ask, make};
+use crate::publish::{self, place_of};
+use crate::setup::{Setup, readers};
+use crate::site;
+use crate::statebox::{StateBox, Tree};
+
+/// The page of all users: plain files without project data. What a person sees there comes from their own state repository.
+pub const SHARED: &str = "https://lucazzola-pulsar.github.io/";
+/// The page looks for this name, in the account of its token.
+const STATE_REPO: &str = "pulsar-state";
+const TIMER: &str = "page";
+/// One look at most, with an interview in it: then the timer starts a new one.
+const LOOK_HOURS: u32 = 6;
+
+/// The person who sets the page up, or nobody at a terminal.
+pub struct Person<'a> {
+    pub hears: &'a dyn Fn(&str),
+    /// Their yes to a new private repository of this name.
+    pub lets_make: &'a dyn Fn(&str) -> bool,
+    /// Their name for this computer, "" for the one that is offered.
+    pub names: &'a dyn Fn(&str) -> String,
+}
+
+impl Person<'_> {
+    fn passed(&self, what: &str, more: &str) {
+        (self.hears)(&if more.is_empty() { format!("pass  {what}") } else { format!("pass  {what}: {more}") });
+    }
+}
+
+/// What a person asked for.
+pub struct Wish<'a> {
+    pub repo: &'a str,
+    /// The page's address when it is another one than before, "" for the usual one.
+    pub address: Option<&'a str>,
+    /// The name of this computer on the page, "" to be asked.
+    pub name: &'a str,
+    /// The state repository that they expect, "" when they named none.
+    pub state_repo: &'a str,
+}
+
+pub struct Connected {
+    /// The state repository.
+    pub full: String,
+    /// Whether the page showed something before.
+    pub was_used: bool,
+}
+
+fn needs(good: bool, what: &str, why: impl FnOnce() -> String) -> Result<()> {
+    if good { Ok(()) } else { fail(format!("{what}: {}", why())) }
+}
+
+/// Set the page up for a repository: its state goes to the private state repository, and this computer looks for requests.
+pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Connected> {
+    // One that cannot be read is set up again.
+    let mut setup = Setup::read(computer).ok().flatten().unwrap_or_default();
+    if let Some(address) = wish.address {
+        setup.0.remove("site");
+        setup.0.insert("address".into(), checked_address(address)?.into());
+    }
+    let url = routines::address_of(computer, wish.repo)?;
+    let project = full_name(&url);
+    let runs = !project.is_empty() && !routines::of(computer, wish.repo).is_empty();
+    needs(runs, &format!("{} runs with pulsar here", wish.repo), || "run `pulsar setup` in the repository first".into())?;
+    person.passed(&format!("{} runs with pulsar here", wish.repo), "");
+
+    let me = ask("user")?;
+    needs(me.status == 200, "the `gh` login of this computer", || "run `gh auth login`".into())?;
+    let me: Account = data::read(me.body, "user")?;
+    person.passed("the `gh` login of this computer", &me.login);
+    let full = format!("{}/{STATE_REPO}", me.login);
+    if full.eq_ignore_ascii_case(&project) {
+        return fail(format!("{full} is the page's own repository: it gets no agents"));
+    }
+    let clone = Clone::open(computer, wish.repo, &url)?;
+    let waits = consent::check(computer, &clone).err(); // the person's own change of `[trust]` is taken here
+    let policy = Policy::accepted(computer, &Gh::at(&clone.folder), &clone)?;
+    let may = "your login may control pulsar in this repository";
+    needs(policy.may_control(&me), may, || {
+        waits.map_or_else(|| format!("name {} in `[trust] control` of .skills/pulsar/config.toml", me.login), |why| why.to_string())
+    })?;
+    person.passed(may, "");
+
+    let is_there = ask(&format!("repos/{full}"))?.status != 404;
+    if is_there && !["", &full].contains(&wish.state_repo) {
+        return fail(format!("the state repository is {full}, not {}", wish.state_repo));
+    }
+    if !is_there {
+        if !(person.lets_make)(&full) {
+            return fail(format!(
+                "nothing was made. The page needs one private repository, {full}, for what it shows. Pulsar makes it after your yes: \
+                 `pulsar page --create {full}`"
+            ));
+        }
+        let about = "What pulsar's control page shows. Pulsar writes it; keep it private.";
+        make(
+            "user/repos",
+            &json!({"name": STATE_REPO, "private": true, "has_issues": false, "has_wiki": false, "has_projects": false, "description": about}),
+        )?;
+    }
+    let state = StateBox::of(computer, &full);
+    state.private()?;
+    person.passed("the state repository is private", &full);
+    let readers = readers(computer, wish.repo, &url, &full)?;
+    needs(readers.is_empty(), "no agent session reaches it", || {
+        let who = readers.join(", ");
+        format!("the token of {who} sessions can read it, and it must open the project's repository alone: `pulsar app` checks the app")
+    })?;
+    person.passed("no agent session reaches it", "");
+
+    let before = state.fetch(&publish::written_blobs(&state))?;
+    person.passed("the name of this computer on the page", &name_it(computer, wish.name, &state, &before, person)?);
+    let mut repos = if ["", &full].contains(&setup.state_repo()) { setup.repos() } else { Vec::new() };
+    repos.push(wish.repo.into());
+    repos.sort();
+    repos.dedup();
+    setup.0.insert("state_repo".into(), full.clone().into());
+    setup.0.insert("repos".into(), repos.into());
+    setup.write(computer)?;
+    publish::publish_after_the_loop(computer, &setup, wish.repo)?;
+    person.passed("the state is written", &format!("{}/state.json", place_of(computer, &url)?));
+    let env = [("PATH".to_string(), routines::unit_path(computer))];
+    computer.timer.install_each_minute(TIMER, &computer.installed(), &["page-look"], &env, LOOK_HOURS)?;
+    person.passed("this computer looks for requests each minute", "");
+    Ok(Connected { full, was_used: before.files.keys().any(|path| path.ends_with("/state.json")) })
+}
+
+fn checked_address(address: &str) -> Result<&str> {
+    let address = address.trim_end();
+    if address.is_empty() || pattern(r"\Ahttps://[\w.-]+(:\d+)?(/[\w./~-]*)?\z").is_match(address) {
+        return Ok(address);
+    }
+    fail("the address starts with https:// and holds no query")
+}
+
+/// The name of this computer, which tells it from the person's others. It is asked for once.
+fn name_it(computer: &Computer, wanted: &str, state: &StateBox, before: &Tree, person: &Person) -> Result<String> {
+    let mine = Identity::here(computer)?;
+    let states = before.files.keys().filter(|path| path.ends_with("/state.json"));
+    let others = states.flat_map(|path| state.computers_in(before, path)).filter(|one| one["id"] != mine.id.as_str());
+    let used: Vec<String> = others.filter_map(|one| one["name"].as_str().map(str::to_string)).collect();
+    let is_free = |name: &&str| !used.iter().any(|one| one == name);
+    let free = std::iter::once(mine.name.as_str()).chain(NAMES).find(is_free).unwrap_or(&mine.name).to_string();
+    let said = if wanted.is_empty() && !mine.is_named { (person.names)(&free) } else { wanted.to_string() };
+    let name = Some(said.trim().to_string()).filter(|name| !name.is_empty()).unwrap_or(free);
+    if !pattern(r"\A\w[\w .-]{0,39}\z").is_match(&name) || !is_free(&name.as_str()) {
+        return fail(format!(
+            "the name of this computer: `{}` is taken by another one of yours, or is not up to 40 letters, digits and spaces",
+            text::plain_line(&name)
+        ));
+    }
+    Identity::rename(computer, &name)?;
+    Ok(name)
+}
+
+/// Bring the page to an address of the person's own as well, at an organization that holds nothing else. `wait`: how long
+/// GitHub may take to show it.
+pub fn give_site(computer: &Computer, org: &str, wait: std::time::Duration, person: &Person) -> Result<()> {
+    let is_there = site::publish(computer, org, wait)?;
+    let mut setup = Setup::read(computer)?.unwrap_or_default();
+    let address = site::address_of(org);
+    let more = [("site", org.to_string()), ("address", address.clone()), ("site_files", site::stamp_of(&site::files_of(org)))];
+    setup.0.extend(more.map(|(key, value)| (key.to_string(), value.into())));
+    setup.write(computer)?;
+    let later = if is_there { "" } else { " (GitHub shows it in a few minutes)" };
+    person.passed("the page has an address of its own", &format!("{address}{later}"));
+    Ok(())
+}
+
+/// No page for this repository from this computer any more. Another computer can take it at once. Returns what the person hears.
+pub fn take_off(computer: &Computer, repo: &str) -> Result<String> {
+    let Some(mut setup) = Setup::read(computer)? else { return Ok(format!("{repo}: the control page was not set up here")) };
+    let was_shown = setup.shows(repo);
+    let left: Vec<String> = setup.repos().into_iter().filter(|one| one != repo).collect();
+    let is_last = left.is_empty();
+    setup.0.insert("repos".into(), left.into());
+    setup.write(computer)?;
+    if is_last {
+        computer.timer.remove(TIMER)?;
+    }
+    if was_shown && let Err(fault) = routines::address_of(computer, repo).and_then(|url| publish::release(computer, &setup, &url)) {
+        let why = fault.first_line();
+        computer.tell(format!("note  this computer is still in the state on GitHub: {why}. The page leaves it out after 30 days"));
+    }
+    Ok(format!(
+        "{repo}: the control page gets no more state and sends no more requests. {} stays on GitHub: delete it there if you want",
+        setup.state_repo()
+    ))
+}
+
+/// The page's own report needs no model, and the session of a reporter does. It is told once, and never switched off.
+pub fn double_report(computer: &Computer, repo: &str) -> Result<Option<String>> {
+    let note = computer.state.join("page").join(repo).join("reporter.told");
+    let is_double = |one: &&base::Routine| {
+        one.enabled()
+            && !one.text("schedule").is_empty()
+            && one.names("agents").iter().map(|name| routines::agent_in(name)).eq(["reporter"])
+    };
+    let all = routines::of(computer, repo);
+    let Some(name) = all.iter().find(is_double).and_then(|one| one.constellation()).filter(|_| !note.exists()) else { return Ok(None) };
+    files::write_whole(&note, "")?;
+    Ok(Some(format!(
+        "\nThe page shows a report that costs nothing. {name} still runs a paid session each day for its own report, and the page does not \
+         show that one.\nNothing was switched off. To stop it: `pulsar set {name}.enabled off`"
+    )))
+}
+
+/// Where the page is that the phones of this computer's person open.
+pub fn address(setup: &Setup) -> &str {
+    Some(tables::text(&setup.0, "address")).filter(|address| !address.is_empty()).unwrap_or(SHARED)
+}
+
+/// The setup that [`connect`] left.
+pub fn after_connect(computer: &Computer) -> Result<Setup> {
+    Setup::read(computer)?.ok_or_else(|| Fault::new("the control page is not set up here any more"))
+}

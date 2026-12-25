@@ -27,7 +27,7 @@ pub enum What {
 }
 
 impl What {
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             What::File(file) if file.is_video() => "video",
             What::File(_) => "image",
@@ -101,6 +101,14 @@ impl Item {
 
     pub fn task(&self) -> u64 {
         self.task
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     pub fn what(&self) -> &What {

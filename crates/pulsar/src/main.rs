@@ -10,6 +10,7 @@ mod on_github;
 mod page;
 mod place;
 mod show;
+mod sign_in;
 mod team;
 mod terminal;
 mod update;
@@ -25,7 +26,7 @@ use base::set::{self, Change};
 use base::{Computer, Result, fail, install, pause, routines, sync};
 use clap::{Parser, Subcommand};
 use run::restless::{Asked, GoingOn};
-use run::{passes, restless, review, stop};
+use run::{passes, preflight, restless, review, stop};
 use serde_json::json;
 
 /// Local routines for coding agents.
@@ -176,6 +177,13 @@ enum Command {
     Compare(update::Compare),
     /// Show a person a picture, a video or a chart with a task (for an agent session)
     Show(page::Show),
+    /// Set up the control page for a repository, and sign your phone in
+    Page(page::Setup),
+    /// Write what the control page shows, now
+    Publish {
+        #[arg(default_value = "")]
+        repo: String,
+    },
     /// Link a repository
     Setup {
         #[command(subcommand)]
@@ -315,6 +323,12 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
         Command::Show(asked) => page::show(computer, &asked)?,
+        Command::Page(asked) => page::page(computer, &asked)?,
+        Command::Publish { repo } => {
+            if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Verify { path } => {
             if !verify::verify(computer, &path)? {
@@ -363,6 +377,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             }
             let after = if round { After::Round } else { After::Session };
             computer.tell(if undo { stop::undo(computer, &routine)? } else { stop::plan(computer, &routine, after)? });
+            preflight::show_on_the_page(computer, &repo);
         }
         Command::Set { setting, value, unset, json, repo } => {
             let change = Change { repo: &repo, setting: &setting, value: value.as_deref(), unset };

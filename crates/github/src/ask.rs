@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use base::programs::{command, end_of};
-use base::text::{last_line, pattern, plain_text};
+use base::text::{ascii_json, cut, last_line, pattern, plain_text};
 use base::{Fault, Result, fail, files};
 use guard::writing::{WORDS_MOST, count};
 use regex::Regex;
@@ -25,8 +25,8 @@ pub const OPTION_CHARS: usize = 80;
 const EFFECT_CHARS: usize = 260;
 const PARAGRAPH_CHARS: usize = 900;
 pub const OPTIONS_MOST: usize = 4;
-const PARAGRAPHS_MOST: usize = 4;
-const CONTEXT_WORDS: std::ops::RangeInclusive<usize> = 40..=120;
+pub(crate) const PARAGRAPHS_MOST: usize = 4;
+pub(crate) const CONTEXT_WORDS: std::ops::RangeInclusive<usize> = 40..=120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -155,6 +155,26 @@ impl Question {
         out
     }
 
+    /// A question without a form, which a person answers in their own words. Its texts are cut to what a question may have.
+    pub(crate) fn free(title: &str, context: Vec<String>) -> Question {
+        let title = cut(&plain_text(title), TITLE_CHARS);
+        Question { kind: Kind::Text, title, context, options: Vec::new(), best: None, media: None }
+    }
+
+    /// The question in this comment, None when it has none in the right form.
+    pub(crate) fn of(comment: &Comment) -> Option<Question> {
+        let mut question = blocks::read::<Question>(blocks::ASK, comment.text()).filter(|question| question.faults().is_empty())?;
+        question.media.take_if(|media| media.is_empty());
+        Some(question)
+    }
+
+    /// A hash of what it says. The page sends it with the answer, so an answer never goes to other words. Both programs make the same.
+    pub fn sum(&self) -> String {
+        let said = ascii_json(&(&self.title, &self.context, &self.options));
+        let sum = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, said.as_bytes());
+        sum.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     /// As a person reads it on GitHub, and the block. It names the owner, so GitHub sends a notice. An assignment would make
     /// the issue the owner's work, which no agent takes.
     fn text(&self, owner: &str) -> String {
@@ -203,8 +223,7 @@ fn open_question(comments: &[Comment], policy: &Policy) -> Option<Question> {
     let mut open = None;
     for comment in comments {
         if policy.is_record(comment) {
-            let asked = blocks::read::<Question>(blocks::ASK, comment.text()).filter(|question| question.faults().is_empty());
-            open = asked.or(open); // a later record does not take a question away
+            open = Question::of(comment).or(open); // a later record does not take a question away
         } else if policy.may_answer(comment.user.as_ref()) && !blocks::is_persons_question(comment, policy) {
             open = None;
         }

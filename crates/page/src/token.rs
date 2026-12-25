@@ -14,7 +14,7 @@ use ureq::Agent;
 use ureq::http::{HeaderMap, Request};
 use ureq::tls::TlsConfig;
 
-const DAYS: i64 = 90;
+pub const DAYS: i64 = 90;
 /// Public repositories that are tried one by one. Each costs one call.
 const PUBLIC_MOST: usize = 500;
 /// From this many on, the person hears that it takes a while.
@@ -52,6 +52,9 @@ const OF_THE_ACCOUNT: [(&str, &str); 6] = [
     ("Codespaces user secrets", "user/codespaces/secrets"),
     ("Block another user", "user/blocks"),
 ];
+
+/// Where the person sees and deletes their tokens.
+pub const TOKENS: &str = "https://github.com/settings/personal-access-tokens";
 
 /// A token of the person. It has no `Debug` and no `Display`, so no message, fault or log can hold it by mistake.
 pub struct Token(String);
@@ -174,21 +177,27 @@ fn same(one: &str, other: &str) -> bool {
     one.eq_ignore_ascii_case(other)
 }
 
+/// What asks over HTTP. It follows no redirect: one would carry the token to another address.
+pub(crate) fn agent(https_only: bool) -> Agent {
+    #[expect(deprecated, reason = "it has no post-quantum keys yet, and the library that has them needs the owner's yes")]
+    let ring = rustls::crypto::ring::default_provider();
+    let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(ring)).build();
+    let config = Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(TIMEOUT))
+        .http_status_as_error(false)
+        .https_only(https_only)
+        .max_redirects(0)
+        .user_agent("pulsar")
+        .build();
+    config.into()
+}
+
 impl<'a> GitHub<'a> {
     /// `address` is `https://api.github.com`, or a stand-in for it.
     pub fn at(address: &str, tell: &'a dyn Fn(&str)) -> GitHub<'a> {
-        #[expect(deprecated, reason = "it has no post-quantum keys yet, and the library that has them needs the owner's yes")]
-        let ring = rustls::crypto::ring::default_provider();
-        let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(ring)).build();
-        let config = Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(TIMEOUT))
-            .http_status_as_error(false)
-            .https_only(address.starts_with("https://"))
-            .max_redirects(0) // one would carry the token to another address
-            .user_agent("pulsar")
-            .build();
-        GitHub { agent: config.into(), address: address.trim_end_matches('/').into(), tell }
+        let agent = agent(address.starts_with("https://"));
+        GitHub { agent, address: address.trim_end_matches('/').into(), tell }
     }
 
     /// One call with the person's token. It waits for GitHub's limit, and asks again after a fault of GitHub's server.
