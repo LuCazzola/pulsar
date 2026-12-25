@@ -57,7 +57,7 @@ pub fn refuse(computer: &Computer, routine: &Routine, problems: &[String]) -> Re
 }
 
 /// Bring what came of a run to the control page. A page that cannot be written stops no run.
-pub(crate) fn show_on_the_page(computer: &Computer, repo: &str) {
+pub fn show_on_the_page(computer: &Computer, repo: &str) {
     if let page::publish::Outcome::Failed(fault) = page::publish::publish(computer, repo) {
         computer.warn(format!("the control page does not show this yet: {}", fault.first_line()));
     }

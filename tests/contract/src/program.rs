@@ -28,6 +28,7 @@ const IN_RUST: &[&str] = &[
     "list",
     "login-guard",
     "logs",
+    "page",
     "pause",
     "place",
     "publish",

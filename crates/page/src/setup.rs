@@ -34,6 +34,11 @@ impl Setup {
         Ok(Some(Setup(table)))
     }
 
+    pub fn write(&self, computer: &Computer) -> Result<()> {
+        let text = serde_json::to_string_pretty(&self.0).map_err(|error| Fault::new(error.to_string()))?;
+        files::write_whole(&Setup::file(computer), &format!("{text}\n"))
+    }
+
     /// The state repository, as `<owner>/<name>`.
     pub fn state_repo(&self) -> &str {
         tables::text(&self.0, "state_repo")

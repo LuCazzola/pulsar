@@ -13,9 +13,10 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::medium::FileName;
+use crate::remote::NotWritten;
 use crate::setup::Setup;
 use crate::state::{self, Depth};
-use crate::statebox::{Changes, NotWritten, StateBox, Tree};
+use crate::statebox::{Changes, StateBox, Tree};
 use crate::store::Store;
 use crate::times::utc;
 use crate::token::TOKENS;
@@ -24,6 +25,7 @@ use crate::{known, sha256};
 /// New pictures in one commit: a slow line does not hold the state up.
 const SEND_BYTES: u64 = 24_000_000;
 const TRIES: usize = 6;
+const MOVES: &str = "the state repository moves all the time: try again in a minute";
 /// So long the page says that somebody changed its state.
 const STRANGE_DAYS: i64 = 3;
 const NEW_DAYS: i64 = 1;
@@ -60,6 +62,47 @@ pub fn publish(computer: &Computer, repo: &str) -> Outcome {
         Ok(Outcome::Written(setup.state_repo().into()))
     };
     write().unwrap_or_else(Outcome::Failed)
+}
+
+/// The same, once the page's loop has ended its look: for the setup of the page.
+pub(crate) fn publish_after_the_loop(computer: &Computer, setup: &Setup, repo: &str) -> Result<()> {
+    let _alone = files::lock(computer, "page.lock", true)?;
+    Look::of(computer, setup)?.write(repo)
+}
+
+/// The blobs that this computer wrote there.
+pub(crate) fn written_blobs(state: &StateBox) -> BTreeSet<String> {
+    blobs_in(&files::note(&state.memory()))
+}
+
+fn blobs_in(memory: &Table) -> BTreeSet<String> {
+    tables::get::<BTreeMap<String, Vec<String>>>(memory, "blobs").into_values().flatten().collect()
+}
+
+/// Take this computer's own folder for the project at this address out of the state repository.
+pub(crate) fn release(computer: &Computer, setup: &Setup, url: &str) -> Result<()> {
+    let _alone = files::lock(computer, "page.lock", true)?;
+    let (mut look, place) = (Look::of(computer, setup)?, place_of(computer, url)?);
+    for _ in 0..TRIES {
+        let tree = look.here.fetch(&look.blobs())?;
+        let ours = tree.files.keys().filter(|path| path.starts_with(&format!("{place}/")));
+        let gone: Changes = ours.map(|path| (path.clone(), None)).collect();
+        // It goes by our own hand, so its absence is nothing strange.
+        if let Some(blobs) = look.memory.get_mut("blobs").and_then(Value::as_object_mut)
+            && blobs.remove(&place).is_some()
+        {
+            look.keep()?;
+        }
+        if gone.is_empty() {
+            return Ok(());
+        }
+        match look.here.replace(&tree, &gone) {
+            Ok(_) => return Ok(()),
+            Err(NotWritten::Moved) => {}
+            Err(NotWritten::Failed(fault)) => return Err(fault),
+        }
+    }
+    fail(MOVES)
 }
 
 /// The folder of this computer in the state repository, for the project at this address: `<owner>.<id of the computer>/<name>`.
@@ -139,7 +182,7 @@ impl Look<'_> {
                 Err(NotWritten::Failed(fault)) => return Err(fault),
             }
         }
-        fail("the state repository moves all the time: the next look writes")
+        fail(MOVES)
     }
 
     /// The state without its times. One part with a form that nobody knows does not take the rest away.
@@ -173,7 +216,7 @@ impl Look<'_> {
 
     /// All of them, wherever: one of them in the repository says that it is pulsar's.
     fn blobs(&self) -> BTreeSet<String> {
-        tables::get::<BTreeMap<String, Vec<String>>>(&self.memory, "blobs").into_values().flatten().collect()
+        blobs_in(&self.memory)
     }
 
     fn set_blobs(&mut self, place: &str, blobs: &[&String]) {

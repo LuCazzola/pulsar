@@ -3,7 +3,8 @@ use base::{Computer, Fault, Result, files, tables};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
 
-const NAMES: [&str; 12] =
+/// The names that a computer can have before a person gives it one.
+pub const NAMES: [&str; 12] =
     ["Vega", "Rigel", "Altair", "Deneb", "Mira", "Capella", "Sirius", "Spica", "Antares", "Polaris", "Bellatrix", "Castor"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +13,8 @@ pub struct Identity {
     /// The one that the person gave it for the control page, else the name of a star. Never the host name: everybody who can
     /// read the project can read it.
     pub name: String,
+    /// Whether the person gave it its name.
+    pub is_named: bool,
 }
 
 impl Identity {
@@ -26,7 +29,15 @@ impl Identity {
             files::write_whole(&file, &base::text::json(&json!({"id": id, "name": name})))?;
         }
         let star = u128::from_str_radix(&id, 16).unwrap_or(0) % NAMES.len() as u128;
-        Ok(Identity { name: if name.is_empty() { NAMES[star as usize].into() } else { name }, id })
+        let is_named = !name.is_empty();
+        Ok(Identity { name: if is_named { name } else { NAMES[star as usize].into() }, is_named, id })
+    }
+
+    /// Give this computer the name that the person chose.
+    pub fn rename(computer: &Computer, name: &str) -> Result<()> {
+        let id = Identity::here(computer)?.id;
+        let _alone = files::lock(computer, "computer.lock", true)?;
+        files::write_whole(&computer.state.join("page/computer.json"), &base::text::json(&json!({"id": id, "name": name})))
     }
 }
 

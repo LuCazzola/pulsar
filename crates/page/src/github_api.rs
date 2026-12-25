@@ -1,9 +1,9 @@
 //! Questions to GitHub with the person's own `gh` login, for which the status is a part of the answer.
 use std::sync::LazyLock;
 
-use base::programs::{ASK, command, end_of};
+use base::programs::{ASK, answer_to, command, end_of};
 use base::text::{last_line, pattern};
-use base::{Fault, Result};
+use base::{Fault, Result, github};
 use regex::Regex;
 use serde_json::Value;
 
@@ -19,6 +19,11 @@ pub struct Answer {
 pub fn ask(path: &str) -> Result<Answer> {
     let said = end_of(command("gh", &["api", "-i", path], None), Some(ASK));
     read(&String::from_utf8_lossy(&said.out)).ok_or_else(|| Fault::new(format!("GitHub gave no answer: {}", last_line(&said.err))))
+}
+
+/// Make something on GitHub, with this JSON.
+pub fn make(path: &str, what: &Value) -> Result<Value> {
+    github::read(answer_to(command("gh", &["api", "--method", "POST", path, "--input", "-"], None), what.to_string(), Some(ASK)), path)
 }
 
 fn read(said: &str) -> Option<Answer> {

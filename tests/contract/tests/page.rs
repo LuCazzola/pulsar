@@ -874,6 +874,52 @@ fn a_phone_is_signed_in_with_a_token_for_the_page_alone() {
     assert!(state.lines().any(|file| file.ends_with("/demo/state.json")), "{state}");
 }
 
+/// Another site at the same address could read the page's token.
+#[test]
+fn a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else() {
+    let mut world = world!();
+    // Nobody looks at the real address of the page.
+    world.set("https_proxy", "http://127.0.0.1:1");
+    world.set("no_proxy", "127.0.0.1,localhost");
+    let bare = world.path("site.git").display().to_string();
+    let page = world.with_page();
+    let world = page.world;
+    world.git(&["init", "-q", "--bare", "-b", "main", &bare], "");
+    let known = std::fs::read_to_string(world.path("home/.gitconfig")).expect("git's configuration");
+    let full = "acme-page/acme-page.github.io";
+    world.write("home/.gitconfig", &format!("{known}[url \"{bare}\"]\n\tinsteadOf = https://github.com/{full}.git\n"));
+    let organization = |name: &str, repositories: Value| {
+        world.github.answer(&format!("GET /users/{name}"), 200, json!({"login": name, "type": "Organization"}));
+        world.github.answer(&format!("GET /user/memberships/orgs/{name}"), 200, json!({"role": "admin", "state": "active"}));
+        world.github.answer(&format!("GET /orgs/{name}/repos"), 200, repositories);
+    };
+    world.github.answer("GET /users/acme", 200, owner());
+    organization("acme-docs", json!([{"name": "docs", "full_name": "acme-docs/docs", "has_pages": true}]));
+    organization(
+        "acme-page",
+        json!([{"name": "acme-page.github.io", "full_name": full, "has_pages": true}, {"name": "x", "full_name": "acme-page/x", "has_pages": false}]),
+    );
+    world.github.answer(&format!("GET /repos/{full}"), 200, json!({"full_name": full, "private": false}));
+    world.github.answer(&format!("GET /repos/{full}/pages"), 200, json!({}));
+
+    let set_up = || noted(&world.path("config/page.json"));
+    for (name, why) in
+        [("acme", "a person's account"), ("acme-docs", "another site already (acme-docs/docs)"), ("acme-none", "no organization")]
+    {
+        let ran = page.pulsar(&["page", "--site", name]);
+        assert_ne!(ran.code, Some(0), "{ran:?}");
+        assert!(format!("{}{}", ran.out, ran.err).contains(why), "{ran:?}");
+        assert_eq!(set_up()["site"], Value::Null);
+    }
+    assert!(!world.github.requests().iter().any(|call| call.method == "POST" && call.path.contains("/orgs/")));
+
+    let ran = page.pulsar(&["page", "--site", "acme-page"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!((&set_up()["site"], &set_up()["address"]), (&json!("acme-page"), &json!("https://acme-page.github.io/")));
+    let shown = world.git(&["-C", &bare, "show", "main:index.html"], "");
+    assert!(shown.contains("data-own=\"acme-page.github.io\""), "{shown}");
+}
+
 #[test]
 fn a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions() {
     let mut world = world!();

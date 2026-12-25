@@ -14,15 +14,19 @@ use crate::data;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// GitHub's own, or the one that `PULSAR_GITHUB_API` names for a test.
+pub fn address() -> String {
+    base::computer::variable("PULSAR_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into())
+}
+
 pub struct Api {
     agent: Agent,
     address: String,
 }
 
 impl Api {
-    /// GitHub's own, or the one that `PULSAR_GITHUB_API` names for a test.
     pub fn here() -> Api {
-        Api::at(&base::computer::variable("PULSAR_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into()))
+        Api::at(&address())
     }
 
     pub fn at(address: &str) -> Api {
