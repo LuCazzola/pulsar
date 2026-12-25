@@ -68,7 +68,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` and `crates/github` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight and the record, a restless run of many passes, a review alone, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard` and `crates/session` |
-| `crates/setup` | an install against what this program expects: this computer, the files on the default branch, and what GitHub holds | every other crate of ours but `crates/page` and `crates/pulsar` |
+| `crates/setup` | an install against what this program expects: this computer, the files on the default branch, and what GitHub holds | every other crate of ours but `crates/page`, `crates/pulsar` and `crates/requests` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
