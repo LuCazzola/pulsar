@@ -88,6 +88,7 @@ export class Browser {
 // `asking` counts the requests with no answer yet.
 const CLOCK = speed => `{const now = Date.now.bind(Date), later = setTimeout.bind(window), ask = fetch.bind(window);
 window.skip = 0; window.asking = 0; Date.now = () => now() + window.skip; window.setTimeout = (f, ms, ...a) => later(f, (ms || 0) / ${speed}, ...a);
+const again = setInterval.bind(window); window.setInterval = (f, ms, ...a) => again(f, (ms || 0) / ${speed}, ...a);
 window.fetch = (...a) => { window.asking++; return ask(...a).finally(() => { window.asking--; }); };
 Object.defineProperty(document, 'hidden', {get: () => !!window.away});}`;
 const FIND = `words => [...document.querySelectorAll('button, a, summary, [role=button]')].find(e => (e.getAttribute('aria-label') || (e.querySelector('strong') || e).textContent).trim() === words)`;
@@ -146,7 +147,7 @@ export class Page {
   }
 
   // Gives the first value of `code` that is not empty.
-  async wait(code, seconds = 10) {
+  async wait(code, seconds = this.patience ?? 10) {
     for (const end = Date.now() + seconds * 1e3; Date.now() < end; await pause(30)) {
       try { const got = await this.js(code); if (got) return got; } catch (error) { if (!/context/i.test(error.message)) throw error; }  // a new document came in between
     }

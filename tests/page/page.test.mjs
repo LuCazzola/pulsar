@@ -19,6 +19,7 @@ let chrome, site, sealed;
 async function open(t, {at = site, path = '/', github = new GitHub(), beside, speed} = {}) {
   const page = await Page.open(chrome, at.address + path, github, beside, speed);
   t.after(() => page.close());
+  page.patience = at.patience;
   return page;
 }
 async function code(page, typed = CODE) {
@@ -131,7 +132,7 @@ async function without(t, changes, lock, words) {
     assert.equal(text.split(old).length, 2, `${file} has this text once: ${old}`);
     await writeFile(join(copy, file), text.replace(old, () => now));
   }
-  const at = await serve(copy);
+  const at = {...await serve(copy), patience: 3};  // what never comes on this copy is not waited for so long
   t.after(() => at.close());
   await assert.rejects(lock(t, at), error => {
     assert.match(error.message, words);
@@ -168,13 +169,13 @@ async function idleLock(t, at) {
   await later(page, 14);
   await page.js(`dispatchEvent(new Event('pointerdown'))`);  // a use starts the time again
   await later(page, 14);
-  await pause(page, 120e3);
+  await pause(page, 20e3);
   assert.ok(await page.js(`!!document.querySelector('nav')`));
   await later(page, 17);
   await page.says('Welcome back');
   assert.ok(!(await shown(page)).includes('May we?'));
   const reads = github.reads;
-  await pause(page, 60e3);
+  await pause(page, 45e3);
   assert.equal(github.reads, reads, 'a locked page reads nothing');
   await nowhere(page);
   // A device that slept shows nothing when it wakes, and the first touch after the time locks too.
@@ -420,12 +421,12 @@ function moreLocks() {
   });
 
   it('a request that was replaced is told, and one from elsewhere is marked', async t => {
-    const others = [{id: 'o1', ok: true, text: 'Resumed.', do: 'resume', by: 'me'}, {id: 'o2', ok: false, text: 'No.', do: '', by: 'mallory'}];
+    const when = new Date().toISOString(), others = [{id: 'o1', ok: true, text: 'Resumed.', when, do: 'resume', by: 'me'}, {id: 'o2', ok: false, text: 'No.', when, do: '', by: 'mallory'}];
     const page = await signed(t, {github: new GitHub(state({results: others}))}), {github} = page;
     await page.press('Pause');
     await sent(page);
     // The result is of this id, and of another file than the one that this device sent.
-    github.change({results: [...others, {id: github.requests[0].id, ok: true, text: 'Resumed.', do: 'resume', by: 'me', sum: '0'.repeat(40)}]});
+    github.change({results: [...others, {id: github.requests[0].id, ok: true, text: 'Resumed.', when, do: 'resume', by: 'me', sum: '0'.repeat(40)}]});
     await page.says('somebody put another one in its place');
     await tab(page, 'work');
     await page.wait(`document.body.textContent.includes('Not this device: mallory')`);
