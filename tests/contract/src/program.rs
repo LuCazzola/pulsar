@@ -39,6 +39,7 @@ const IN_RUST: &[&str] = &[
     "sync",
     "team",
     "update",
+    "verify",
     // What a session and a person read and write on GitHub.
     "approve",
     "ask",

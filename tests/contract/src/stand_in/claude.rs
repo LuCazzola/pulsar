@@ -84,7 +84,7 @@ fn session(world: &Path, args: &[String]) -> i32 {
     if let Some(report) = scene["report"].as_str() {
         fs::write(work.join(".pulsar-run/report.md"), report).expect("the report of the session");
     }
-    let text = verified(given("-p"), &work).unwrap_or_else(|| scene["text"].as_str().unwrap_or("done").to_string());
+    let text = verified(given("-p"), &settings, &work).unwrap_or_else(|| scene["text"].as_str().unwrap_or("done").to_string());
     println!(
         "{}",
         json!({"type": "result", "result": text, "session_id": id,
@@ -95,7 +95,7 @@ fn session(world: &Path, args: &[String]) -> i32 {
 
 /// What `pulsar verify` asks of a session: to run each check and tell its exit code, or to run the test of the login.
 /// None for any other work.
-fn verified(prompt: &str, work: &Path) -> Option<String> {
+fn verified(prompt: &str, settings: &Value, work: &Path) -> Option<String> {
     if prompt.contains("/login.sh") {
         // A step that starts with `!` tries what the coding agent's own sandbox stops. This stand-in has no sandbox, so
         // it leaves these steps out, and says that they held. No case proves them: `COVERAGE.md` says so.
@@ -107,9 +107,13 @@ fn verified(prompt: &str, work: &Path) -> Option<String> {
         shell(&steps.collect::<String>(), "").ok()?;
         return Some("done".into());
     }
-    let list = prompt.contains("PULSAR-CHECK").then(|| prompt.rsplit("\n\n").next())??;
+    let asked = ["PULSAR-CHECK", "Run the checks of this repository:"].iter().any(|words| prompt.contains(words));
+    let list = asked.then(|| prompt.rsplit("\n\n").next())??;
     let tell = |line: &str| {
         let (number, command) = line.split_once(". ")?;
+        if let Some(why) = refusal(settings, "Bash", &json!({"command": command}), work) {
+            return Some(format!("PULSAR-CHECK {number} 1 0 {why}"));
+        }
         let code = shell(command, "").ok()?.status.code().unwrap_or(-1);
         Some(format!("PULSAR-CHECK {number} {code} 61 done"))
     };

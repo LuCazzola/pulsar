@@ -118,8 +118,8 @@ fn wait_for(answer: &Path, wait: Duration) -> Result<String, No> {
     Err(No::Unknown(Fault::new("the runner did not answer. Look at GitHub before you try again: it may be done")))
 }
 
-/// A name that nobody can guess, in the form of a UUID.
-fn new_name() -> Result<String> {
+/// A name that nobody can guess, for a request or a conversation, in the form of a UUID.
+pub fn new_name() -> Result<String> {
     let mut bytes = [0u8; 16];
     SystemRandom::new().fill(&mut bytes).map_err(|_| Fault::new("this computer gives no random numbers"))?;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();

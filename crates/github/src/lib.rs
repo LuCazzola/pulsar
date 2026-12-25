@@ -1,6 +1,7 @@
 //! GitHub: the tokens of the agents' app, and what a session and a person read and write there.
 //!
 //! - [`app`] makes a token for one session, over [`api`]. Only the runner uses it.
+//! - [`login`] is what a session gets of that token.
 //! - Each command of a session or a person asks through [`gh`], with the login of whoever typed it.
 //! - What a session may not do itself is a request to the runner: [`asking`].
 //! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
@@ -13,6 +14,7 @@ pub mod blocks;
 pub mod data;
 pub mod gh;
 pub mod labels;
+pub mod login;
 pub mod milestones;
 pub mod notebook;
 pub mod pushing;

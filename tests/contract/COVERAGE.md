@@ -16,7 +16,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `logs` | `commands::logs_show_the_last_runs_and_their_reports` |
 | `pause` | `commands::pause_holds_one_repository_until_resume`, `runs::a_paused_repository_starts_no_session` |
 | `resume` | `commands::pause_holds_one_repository_until_resume`. The pause that only a terminal ends: `locks::a_default_branch_that_the_app_changed_stops_everything` |
-| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted` |
+| `verify` | `setup::verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted`. Known difference: `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` |
 | `publish` | `page::the_state_has_the_keys_of_the_contract`, `page::the_state_goes_to_a_private_repository_of_its_own_only`, `page::github_that_does_not_answer_leaves_the_last_state` |
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
@@ -120,6 +120,17 @@ Known difference: `setup clean` of the Rust program stops where the agents of th
 `compare` of the Rust program has no `--record`. That option is for the makers of pulsar: a test in `crates/repository` fails when `templates.lock.json` lacks a template of today.
 
 Known difference: an account whose `settings.json` cannot be read is ready in Python's `available`. The Rust program names the file, and starts no session with that account.
+
+Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out in silence, and shows the last line of a failed check alone. The Rust program names each refused folder and starts no session. It shows the last 20 lines of a failed check. `verify::a_refused_folder_and_the_error_of_a_failed_check_are_shown` shows both.
+
+`verify` of the Rust program differs in more, and `crates/pulsar/tests/reach.rs` compares its lists with Python's:
+
+- Its login test leaves out the push of a work branch, and says so. No Rust runner takes a push from a session yet.
+- Its login test has a copy of its own, because the checks can write in theirs. A limit of the sandbox does not count as held when the program that tries it is missing.
+- It has no `--login` and no `--plan`.
+- It needs a remote on GitHub.
+- Its copy has the staged files too, which Python misses.
+- It reads the result of a check from a file of that check, and never from the words of a session.
 
 Known difference: Python takes a name of a constellation from before 0.3.19, such as `dev-cycle`, for the new one. For the Rust program it is an unknown name like any other:
 
