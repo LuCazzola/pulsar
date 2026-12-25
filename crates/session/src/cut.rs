@@ -24,7 +24,7 @@ use crate::WorkingCopy;
 use crate::agent::Conversation;
 use crate::copy;
 use crate::folder::{Folder, Stands};
-use crate::held::{GIT_WORK, Look, blob, protects};
+use crate::held::{Budget, GIT_WORK, Look, blob, protects};
 use crate::reach::{once, one_place};
 
 /// So many times a cut session goes on, before its work starts anew.
@@ -58,7 +58,7 @@ pub fn note_start(work: &WorkingCopy, protected: &[String]) -> Result<()> {
     }
 
     let names = in_one_place(protected);
-    let state = state_of(&top, work.folder(), &names)?;
+    let state = state_of(&top, work.folder(), &names, &Budget::new())?;
     let start = must(work.git(&["rev-parse", "HEAD"]), "git rev-parse HEAD")?;
     files::write_whole(&around.join(GUARDED), &ascii_json(&json!({"names": names, "state": state, "start": start})))
 }
@@ -229,14 +229,16 @@ fn make_safe(work: &WorkingCopy, base: &Clone, protected: &[String]) -> Result<(
         return fail(format!("the files that bind the agents changed on the default branch since it started: {}", some(changed)));
     }
 
-    let state = state_of(&top, work.folder(), &names)?;
+    // One for all that is read below: the session made the files, and chose their sizes and their number.
+    let budget = Budget::new();
+    let state = state_of(&top, work.folder(), &names, &budget)?;
     if state != start.state {
         return fail(changed_files(unlike(&start.state, &state).into_iter().cloned()));
     }
     let Some(listed) = copy::listed(&git) else {
         return fail("git's folder or its list of files is broken");
     };
-    let changed = at_any_depth(&top, work.folder(), protected, &then, &listed)?;
+    let changed = at_any_depth(&top, work.folder(), protected, &then, &listed, &budget)?;
     if !changed.is_empty() {
         return fail(changed_files(changed.into_iter()));
     }
@@ -249,7 +251,7 @@ fn make_safe(work: &WorkingCopy, base: &Clone, protected: &[String]) -> Result<(
 
     // The sandbox of a program that is left over holds this folder against writes. A new one would be free of that.
     let hooks = |folder: &Folder, at: &Path, name: &str| -> Result<BTreeMap<String, String>> {
-        let mut look = Look::new(at);
+        let mut look = Look::new(at, &budget);
         look.caches = true; // a hook in Python would start what lies there
         look.at(folder, OsStr::new(name), Path::new("hooks"))?;
         Ok(look.found)
@@ -347,6 +349,7 @@ fn at_any_depth(
     protected: &[String],
     commit: &BTreeMap<PathBuf, Entry>,
     listed: &[(String, PathBuf)],
+    budget: &Budget,
 ) -> Result<Vec<String>> {
     let patterns: Vec<&String> = protected.iter().filter(|name| !name.trim_end_matches('/').contains('/')).collect();
     let names = in_one_place(protected);
@@ -356,7 +359,7 @@ fn at_any_depth(
     let mut folders = BTreeSet::from([Path::new("")]);
     for (path, (mode, content)) in commit {
         folders.extend(path.ancestors().skip(1));
-        if binds(path) && !same(top, path, mode, content) {
+        if binds(path) && !same(top, path, mode, content, budget)? {
             changed.insert(path.clone());
         }
     }
@@ -369,7 +372,7 @@ fn at_any_depth(
             if name == "__pycache__" || commit.contains_key(&path) || folders.contains(path.as_path()) || !binds(&path) {
                 continue;
             }
-            let mut look = Look::new(at);
+            let mut look = Look::new(at, budget);
             look.at(&open, &name, &path)?;
             changed.extend(look.found.into_keys().map(PathBuf::from));
         }
@@ -382,15 +385,23 @@ fn open(top: &Folder, path: &Path) -> io::Result<Folder> {
 }
 
 /// Whether a file of the copy is the one of the commit. An empty file and none are the same, as in `guarded.json`.
-fn same(top: &Folder, path: &Path, mode: &str, content: &str) -> bool {
-    let Ok((above, name)) = top.above(path) else { return false };
+/// A file that is too large to read is a fault, and not only another one.
+fn same(top: &Folder, path: &Path, mode: &str, content: &str, budget: &Budget) -> Result<bool> {
+    let Ok((above, name)) = top.above(path) else { return Ok(false) };
     let link = match above.stands(name) {
         Ok(Stands::Link(_)) => true,
         Ok(Stands::File(..)) => false,
-        Ok(Stands::Nothing) => return EMPTY.contains(&content),
-        _ => return false,
+        Ok(Stands::Nothing) => return Ok(EMPTY.contains(&content)),
+        _ => return Ok(false),
     };
-    link == (mode == "120000") && blob(&above, name, content).is_ok_and(|now| now == content)
+    if link != (mode == "120000") {
+        return Ok(false);
+    }
+    match blob(&above, name, content, budget) {
+        Ok(now) => Ok(now == content),
+        Err(error) if budget.spent() => Err(unseen(&plain_line(&path.to_string_lossy()))(error)),
+        Err(_) => Ok(false),
+    }
 }
 
 /// Git's name for an empty file, in SHA-1 and in SHA-256.
@@ -417,8 +428,8 @@ fn in_one_place(protected: &[String]) -> Vec<String> {
     once(protected.iter().filter(|name| one_place(name)).map(|name| name.trim_end_matches('/').to_string()).collect())
 }
 
-fn state_of(top: &Folder, at: &Path, names: &[String]) -> Result<BTreeMap<String, String>> {
-    let mut look = Look::new(at);
+fn state_of(top: &Folder, at: &Path, names: &[String], budget: &Budget) -> Result<BTreeMap<String, String>> {
+    let mut look = Look::new(at, budget);
     names.iter().try_for_each(|name| look.follow(top, name))?;
     Ok(look.found)
 }

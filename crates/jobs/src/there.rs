@@ -584,6 +584,22 @@ mod tests {
         }
     }
 
+    /// What it says beside its answer goes to a file on this disk, and a question can take hours.
+    #[test]
+    fn a_place_that_floods_the_disk_beside_its_answer_is_stopped_at_once() {
+        for script in ["exec yes >&2", "printf '\\nMARK\\n'; exec yes >&2", "yes >&2 & exec yes"] {
+            with_ssh(script, |there| {
+                let begin = std::time::Instant::now();
+                let question = Question { act: "look", values: &[], data: None, most: u64::MAX, seconds: 60 };
+                let said = there.ask_into(question, &mut std::io::sink()).expect_err(script).to_string();
+                assert!(said.contains("says too much") && begin.elapsed().as_secs() < 20, "{script}: {said}");
+            });
+        }
+        // A login that warns at length is no flood.
+        let warns = format!("yes warning | head -c 100000 >&2; {}", says(GOOD));
+        with_ssh(&warns, |there| drop(there.look().expect("an answer")));
+    }
+
     /// Also a program that goes on in the background, and holds the line open, holds up nobody.
     #[test]
     fn a_place_that_says_nothing_is_away_after_its_time() {

@@ -125,7 +125,8 @@ pub fn arguments(computer: &Computer, setup: &str, inside: &Reach) -> Result<Vec
     }
     let mut closed = Vec::new();
     for path in &inside.hidden {
-        closed.extend(Closed::of(path)?.filter(|closed| !home.starts_with(&closed.0)));
+        // A folder above the home folder is hidden too, and the home folder is made anew in it. The whole system cannot be.
+        closed.extend(Closed::of(path)?.filter(|closed| closed.0.parent().is_some()));
     }
     closed.sort();
     closed.dedup();
