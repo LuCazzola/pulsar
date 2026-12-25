@@ -58,7 +58,7 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
         }
     }
     // It holds the constellation to its end, so the timer's own pass is skipped meanwhile.
-    let _running = match Running::begin(computer, &id, false)? {
+    let running = match Running::begin(computer, &id, false)? {
         Some(running) => running,
         None => {
             computer.tell("a pass of this constellation is running: the restless run starts when it ends");
@@ -69,16 +69,23 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
         stop::forget(computer, &id)?; // the updated program goes on with what the person wished for this run
     }
     let run = Run { computer, asked, deadline: given.deadline()?, waits: waits() };
-    match run.to_its_end(routine) {
+    let ended = run.to_its_end(routine);
+    let shown = || {
+        drop(running); // or the page shows it at work
+        preflight::show_on_the_page(computer, &asked.repo);
+    };
+    match ended {
         Ok(end) => {
             if !end.recorded {
                 runs::write_stop(computer, &id, &[format!("the restless run ended: {}", end.why)], Outcome::Success)?;
             }
+            shown();
             computer.tell(format!("restless stopped: {}", end.why));
             Ok(true)
         }
         Err(fault) => {
             runs::write_stop(computer, &id, &[fault.first_line().to_string()], Outcome::Error)?;
+            shown();
             Err(fault)
         }
     }
@@ -205,6 +212,7 @@ impl Run<'_> {
         self.computer.warn(fault.to_string());
         if before == 0 {
             runs::write_stop(self.computer, routine.id(), &[fault.first_line().to_string()], outcome)?;
+            preflight::show_on_the_page(self.computer, routine.repo());
         }
         Ok(Passed { failed: true, ..Passed::default() })
     }

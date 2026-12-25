@@ -9,7 +9,7 @@ use github::ask::{Draft, Kind};
 use github::milestones::{Due, Milestone};
 use github::notebook::{self, Page};
 use github::records::Record;
-use github::{Gh, Policy, Session, ask, milestones, pushing, reading, reviews, unblock};
+use github::{Gh, Policy, Session, ask, milestones, pushing, reading, reply, reviews, unblock};
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -66,6 +66,14 @@ pub enum Command {
         /// 40 to 120 words: what you try to do, what you found or tried, what happens until the answer; - reads stdin
         #[arg(long, value_name = "FILE")]
         context: Option<PathBuf>,
+    },
+    /// Reply to a question that a person asked on the control page (for an agent session)
+    Reply {
+        /// The issue or the pull request with the question
+        number: u64,
+        /// One paragraph of 60 words at most
+        #[arg(long)]
+        text: String,
     },
     /// Write a milestone from a file: `# title`, `Short:`, `Plain:`, `Due: YYYY-MM-DD`, the description
     Milestone {
@@ -277,6 +285,11 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
             let draft = Draft { title: text, kind: answers.kind, options: answers.options, best, context };
             ask::ask(&gh, &session, || policy(Some(&session)), number, draft)?;
             computer.tell(format!("asked on #{number}. It waits for the human: take other work"));
+        }
+        Command::Reply { number, text } => {
+            let session = Session::needed("reply")?;
+            reply::reply(&gh, &session, || policy(Some(&session)), number, &text)?;
+            computer.tell(format!("replied on #{number}"));
         }
         Command::Milestone { action } => milestone(computer, &gh, action)?,
         Command::Notebook { number, plan, tried, answer, failed, worked, text } => {

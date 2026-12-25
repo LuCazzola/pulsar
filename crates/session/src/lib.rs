@@ -20,6 +20,7 @@ pub mod environment;
 mod folder;
 mod group;
 mod held;
+pub mod offers;
 pub mod reach;
 pub mod setup;
 

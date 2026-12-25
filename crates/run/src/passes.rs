@@ -67,7 +67,7 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
         computer.tell(format!("{id}: {how}"));
         return Ok(matches!(how, How::Success | How::Paused | How::Blocked));
     }
-    let Some(_running) = Running::begin(computer, id, false)? else {
+    let Some(running) = Running::begin(computer, id, false)? else {
         computer.tell(format!("{id}: skipped, this constellation is already running"));
         return Ok(true);
     };
@@ -77,9 +77,12 @@ pub fn run(computer: &Computer, id: &str) -> Result<bool> {
         preflight::refuse(computer, &routine, &problems)?;
         return Ok(false);
     }
+    let repo = routine.repo().to_string();
     let well = in_a_row(computer, routine).or_else(|fault| {
         // Not silent, also when the disk is full: the fault itself ends the program then.
         runs::write_stop(computer, id, &[fault.first_line().to_string()], Outcome::Error)?;
+        drop(running); // or the page shows it at work
+        preflight::show_on_the_page(computer, &repo);
         computer.warn(format!("stopped: {fault}"));
         Ok::<bool, Fault>(false)
     })?;
@@ -159,6 +162,7 @@ fn in_a_row(computer: &Computer, mut routine: Routine) -> Result<bool> {
         if stop::ends(computer, routine.id(), After::Round)? {
             let why = format!("{} after run {run} of {of}", Over::Stopped);
             runs::write_stop(computer, routine.id(), &[why], Outcome::Success)?;
+            preflight::show_on_the_page(computer, routine.repo());
             break;
         }
     }
@@ -399,7 +403,12 @@ impl Pass<'_> {
             _ => Outcome::Success,
         };
         let ended = Ended { started: &self.started, outcome, lines: &log.lines, way: Some(&self.way), sessions: &log.sessions };
-        runs::write(self.computer, self.routine.id(), &ended).map(drop)
+        runs::write(self.computer, self.routine.id(), &ended)?;
+        if matches!(self.way, Way::Start { .. }) {
+            runs::remove_note(self.computer, self.routine.id())?; // a restless run stays at work between its passes
+        }
+        preflight::show_on_the_page(self.computer, self.routine.repo());
+        Ok(())
     }
 
     /// Tell the page who works now, and whether the run only waits for that agent.

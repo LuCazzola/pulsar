@@ -1,10 +1,10 @@
 //! Reading a shell command: its simple commands, and the commands inside it. Text only: nothing runs here.
 //!
-//! One reader serves all guards. What has a form that it does not know is [`Unsure`], and then a guard takes the whole text as
-//! something that may run.
-use std::collections::BTreeSet;
-
-use crate::pattern;
+//! One reader serves all guards. It does not guess how bash puts a name together: a name that is not one plain word is [`Unsure`],
+//! and so is a text with a form that it does not know. A guard refuses both.
+use crate::running::{LEADS, PRINTS, RUNNERS, is_assignment, is_language, is_time};
+use crate::{Refused, pattern};
+use Unsure::{Case, Escape, Form, Name, Open, Output, Quote};
 
 /// How deep quotes and brackets may lie in each other, and commands in commands.
 const DEEPEST: usize = 40;
@@ -13,9 +13,45 @@ pub const LEVELS: usize = 5;
 /// refuses nothing.
 const MOST_WORDS: usize = 200;
 
-/// The command has a form that this does not read.
-#[derive(Debug)]
-pub struct Unsure;
+/// Why a command is not read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unsure {
+    /// It has a form that this does not know.
+    Form,
+    /// A quote, a bracket or a here-document in it has no end.
+    Open,
+    /// A `case` in `$(...)`: the `)` after its pattern closes nothing.
+    Case,
+    /// A single quote in `"${...}"`, which is a quote after some operators only.
+    Quote,
+    /// A sign in `$'...'` that is spelled in a way that this does not know.
+    Escape,
+    /// It can run what `<(...)` puts out, or what it writes to `>(...)`.
+    Output,
+    /// The name of a command in it is not one plain word.
+    Name(String),
+}
+
+impl From<Unsure> for Refused {
+    fn from(why: Unsure) -> Refused {
+        let form = |what: &str| format!("the guard cannot follow this command to its end, so it does not run. {what}");
+        Refused::new(match why {
+            Form => form("It has a form that the guard does not know. Split it into simpler commands"),
+            Open => form("Close each quote, bracket and here-document"),
+            Case => form("It has a `case` inside `$(...)`. Write the `case` in front of it, set a variable there, and use the variable"),
+            Quote => form("It has a single quote inside `${...}`. Put that text in a variable first, and use the variable there"),
+            Escape => {
+                form("In $'...' it reads \\n, \\t, \\r, \\e, \\\\ and \\\" only. Write the other sign itself, or make it with `printf`")
+            }
+            Output => form("A shell or another program can run the text that `<(...)` or `>(...)` gives it. Run the commands themselves"),
+            Name(name) => format!(
+                "the guard cannot read the name of the command `{}`. Write it as one plain word, such as `git` or \"$HOME/bin/tool\": no \
+                 quote, backslash, brace or variable inside the name",
+                name.chars().take(60).collect::<String>()
+            ),
+        })
+    }
+}
 
 /// One simple command.
 #[derive(Debug, Default, Clone)]
@@ -28,6 +64,9 @@ pub struct Part {
     pub writes: Vec<String>,
     /// It is the end of a group such as `{ ...; }`, whose output goes on into a pipe.
     pub grouped: bool,
+    /// It reads the output of a command as a file, `<(...)`, and which of its words are such a file.
+    pub reads_output: bool,
+    pub outputs: Vec<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -41,12 +80,12 @@ pub struct Script {
 /// The index after the quoted text that starts at `at`.
 fn quoted_end(text: &[u8], at: usize, depth: usize) -> Result<usize, Unsure> {
     if depth > DEEPEST {
-        return Err(Unsure);
+        return Err(Form);
     }
     let (mark, mut at) = (text[at], at + 1);
     loop {
         match text.get(at) {
-            None => return Err(Unsure),
+            None => return Err(Open),
             Some(c) if *c == mark => return Ok(at + 1),
             Some(b'\\') if mark != b'\'' => at += 2,
             Some(b'`') if mark == b'"' => at = quoted_end(text, at, depth + 1)?,
@@ -54,7 +93,7 @@ fn quoted_end(text: &[u8], at: usize, depth: usize) -> Result<usize, Unsure> {
                 at = match text.get(at + 1) {
                     Some(b'(') => paren_end(text, at + 1, depth + 1)?,
                     Some(b'{') => brace_end(text, at + 1, true, depth + 1)?,
-                    Some(b'[') => return Err(Unsure), // the old form of arithmetic
+                    Some(b'[') => return Err(Form), // the old form of arithmetic
                     _ => at + 1,
                 }
             }
@@ -67,20 +106,20 @@ fn quoted_end(text: &[u8], at: usize, depth: usize) -> Result<usize, Unsure> {
 fn brace_end(text: &[u8], at: usize, in_quotes: bool, depth: usize) -> Result<usize, Unsure> {
     let named = text.get(at + 1).is_some_and(|c| c.is_ascii_alphanumeric() || b"_#!@*?$-".contains(c));
     if depth > DEEPEST || !named {
-        return Err(Unsure); // `${ command; }` runs the command
+        return Err(Form); // `${ command; }` runs the command
     }
     let mut at = at + 1;
     loop {
         at = match (text.get(at), text.get(at + 1)) {
-            (None, _) => return Err(Unsure),
+            (None, _) => return Err(Open),
             (Some(b'}'), _) => return Ok(at + 1),
             (Some(b'\\'), _) => at + 2,
             // In double quotes it is a quote after some operators only, and `$'...'` has its own escapes.
-            (Some(b'\''), _) if in_quotes || text[at - 1] == b'$' => return Err(Unsure),
+            (Some(b'\''), _) if in_quotes || text[at - 1] == b'$' => return Err(Quote),
             (Some(b'\'' | b'"' | b'`'), _) => quoted_end(text, at, depth + 1)?,
             (Some(b'$'), Some(b'(')) => paren_end(text, at + 1, depth + 1)?,
             (Some(b'$'), Some(b'{')) => brace_end(text, at + 1, in_quotes, depth + 1)?,
-            (Some(b'$'), Some(b'[')) => return Err(Unsure),
+            (Some(b'$'), Some(b'[')) => return Err(Form),
             _ => at + 1,
         }
     }
@@ -97,19 +136,19 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             b'\'' | b'"' | b'`' => at = quoted_end(text, at, depth + 1)?,
             b'$' if text.get(at + 1) == Some(&b'{') => at = brace_end(text, at + 1, false, depth + 1)?,
             b'#' if starts => at += line_long(&text[at..]),
-            b'c' if starts && text[at..].starts_with(b"case") => return Err(Unsure), // the `)` after its pattern closes nothing
+            b'c' if starts && text[at..].starts_with(b"case") => return Err(Case),
             b'<' if text[at..].starts_with(b"<<<") => at += 3,
             b'<' if text[at..].starts_with(b"<<") => {
-                let (name, tabs, plain, end) = heredoc(text, at).ok_or(Unsure)?;
+                let (name, tabs, plain, end) = heredoc(text, at).ok_or(Form)?;
                 waiting.push((name, tabs, plain));
                 at = end;
             }
             b'\n' => {
                 at += 1;
                 for (name, tabs, plain) in waiting.drain(..) {
-                    let (end, after) = body(text, at, name, tabs, plain).ok_or(Unsure)?;
+                    let (end, after) = body(text, at, name, tabs, plain).ok_or(Open)?;
                     if ends_early(&text[at.min(end)..end], name) {
-                        return Err(Unsure);
+                        return Err(Form);
                     }
                     at = after;
                 }
@@ -128,7 +167,7 @@ fn paren_end(text: &[u8], mut at: usize, depth: usize) -> Result<usize, Unsure> 
             _ => at += 1,
         }
     }
-    Err(Unsure)
+    Err(Open)
 }
 
 /// How long the first line is, without its end.
@@ -200,12 +239,12 @@ fn commands_in(text: &str, found: &mut Vec<String>) -> Result<(), Unsure> {
                 found.push(substituted(text, at, end).into());
                 end
             }
-            b'$' if bytes.get(at + 1) == Some(&b'{') && bytes.get(at + 2).is_some_and(|c| b" \t\n|(".contains(c)) => return Err(Unsure),
+            b'$' if bytes.get(at + 1) == Some(&b'{') && bytes.get(at + 2).is_some_and(|c| b" \t\n|(".contains(c)) => return Err(Form),
             b'`' => {
                 let end = quoted_end(bytes, at, 0)?;
                 let inside = &text[at + 1..end - 1];
                 if inside.contains("\\\"") {
-                    return Err(Unsure); // in double quotes it is a quote, and in a here-document it is not
+                    return Err(Form); // in double quotes it is a quote, and in a here-document it is not
                 }
                 found.push(unescaped(inside, &['\\', '$', '`']));
                 end
@@ -261,33 +300,258 @@ fn from_quotes(text: &str) -> String {
     out + &text[at..]
 }
 
-/// The words of `a{b,c}`. `marks` are the places of its `{`, `,` and `}` without quotes.
+/// Whether a text has a command in `$(...)`, in backquotes or in `${ ...; }`.
+fn holds_a_command(text: &str) -> bool {
+    text.contains('`') || ["$(", "${ ", "${\t", "${\n", "${|"].iter().any(|start| text.contains(start))
+}
+
+/// Whether the shell expands the value of a variable once more here, with the commands that slept in its quotes.
+fn wakes(word: &str) -> bool {
+    ["PS4", "BASH_ENV", "@P}"].iter().any(|name| word.contains(name))
+}
+
+/// The words of `a{b,c}`, also with one in the other. `marks` are the places of its `{`, `,` and `}` without quotes.
 fn spread(word: &str, marks: &[usize]) -> Result<Vec<String>, Unsure> {
-    let sign = |at: usize| word.as_bytes()[at];
-    let Some(first) = marks.iter().position(|at| sign(*at) == b'{') else { return Ok(vec![word.into()]) };
-    let commas = marks[first..].iter().skip_while(|at| sign(**at) != b',');
-    if !commas.clone().any(|at| sign(*at) == b'}') {
-        return Ok(vec![word.into()]);
+    if marks.len() > MOST_WORDS {
+        return Err(Form);
     }
-    let end = commas.copied().find(|at| sign(*at) == b'}').ok_or(Unsure)?;
-    let others = marks.iter().filter(|at| b"{}".contains(&sign(**at))).count();
-    // More than one, one in the other, or a variable around it, which goes into each word and can be empty.
-    if others != 2 || marks.len() > MOST_WORDS || word.contains('$') {
-        return Err(Unsure);
-    }
-    let (before, mut from, mut out) = (&word[..marks[first]], marks[first] + 1, Vec::new());
-    for at in marks.iter().filter(|at| **at > marks[first] && **at <= end) {
-        out.push(format!("{before}{}{}", &word[from..*at], &word[end + 1..]));
-        from = at + 1;
+    let mut waiting = vec![(word.to_string(), marks.to_vec())];
+    let mut out = Vec::new();
+    while let Some((word, marks)) = waiting.pop() {
+        if out.len() + waiting.len() > MOST_WORDS {
+            return Err(Form);
+        }
+        let Some(group) = first_group(&word, &marks) else {
+            out.push(word);
+            continue;
+        };
+        let (first, last) = (marks[group[0]], marks[group[group.len() - 1]]);
+        for two in group.windows(2).rev() {
+            let (from, to) = (marks[two[0]] + 1, marks[two[1]]);
+            let inside = marks[two[0] + 1..two[1]].iter().map(|at| at - from + first);
+            let behind = marks[group[group.len() - 1] + 1..].iter().map(|at| at - last - 1 + first + to - from);
+            let marks = marks[..group[0]].iter().copied().chain(inside).chain(behind).collect();
+            waiting.push(([&word[..first], &word[from..to], &word[last + 1..]].concat(), marks));
+        }
     }
     out.retain(|word| !word.is_empty());
     Ok(out)
+}
+
+/// Which marks are the `{`, each `,` and the `}` of the first group with a `,` in it.
+fn first_group(word: &str, marks: &[usize]) -> Option<Vec<usize>> {
+    let sign = |at: usize| word.as_bytes()[marks[at]];
+    (0..marks.len()).filter(|at| sign(*at) == b'{').find_map(|start| {
+        let (mut group, mut depth) = (vec![start], 0);
+        for at in start + 1..marks.len() {
+            match sign(at) {
+                b'{' => depth += 1,
+                b'}' if depth > 0 => depth -= 1,
+                b'}' => return Some([group, vec![at]].concat()).filter(|group| group.len() > 2),
+                _ if depth == 0 => group.push(at),
+                _ => {}
+            }
+        }
+        None
+    })
 }
 
 /// What `${name:-value}` can put in its place, as a command: without the name and the operator.
 fn value_in(inside: &str) -> &str {
     let value = inside.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "_#!@*?$-".contains(c));
     value.trim_start_matches(|c: char| c.is_whitespace() || ":-+=?#%/^,".contains(c))
+}
+
+/// The part of a word behind its last `/`, and its letters that stand in no expansion. A `/` in an expansion ends no folder.
+fn last_part(word: &str) -> (&str, String) {
+    let (mut depth, mut backquote, mut from, mut letters) = (0_usize, false, 0, String::new());
+    for (at, c) in word.char_indices() {
+        match c {
+            '`' => backquote = !backquote,
+            '{' | '(' if depth > 0 || word[..at].ends_with('$') => depth += 1,
+            '}' | ')' => depth = depth.saturating_sub(1),
+            _ if depth > 0 || backquote => {}
+            '/' => {
+                from = at + 1;
+                letters.clear();
+            }
+            '$' => {}
+            _ => letters.push(c),
+        }
+    }
+    (&word[from..], letters)
+}
+
+/// Whether a word that is not plain can be a program that a guard looks for: its letters fit into the name, or it has the name in
+/// an expansion.
+fn can_be_looked_for(word: &str) -> bool {
+    let word = pattern!(r"\{([A-Za-z])\.\.[^{}]*\}").replace_all(word, "$1"); // `{h..k}` begins with `h`
+    let letters = last_part(&word).1;
+    let fits = |name: &str| {
+        let mut rest = name.chars();
+        !letters.is_empty() && letters.chars().all(|letter| rest.any(|c| c == letter))
+    };
+    let holds = |name: &str| word.split(|c: char| !c.is_ascii_alphanumeric()).any(|one| one == name);
+    ["gh", "git", "pulsar", "eval", "trap"].iter().chain(&SHELLS).any(|name| fits(name) || holds(name))
+}
+
+/// The value in `${name:-value}` and the like, where the word is that alone.
+fn value_for(word: &str) -> Option<&str> {
+    let inside = word.strip_prefix("${")?.strip_suffix('}')?;
+    let rest = &inside[name_long(inside.as_bytes())..];
+    let rest = rest.strip_prefix('[').and_then(|index| index.split_once(']')).map_or(rest, |(_, rest)| rest);
+    rest.strip_prefix(':').unwrap_or(rest).strip_prefix(['-', '=', '+'])
+}
+
+/// What a word is made of, up to where it is now: its last part, behind the last `/`. There a name must be plain.
+#[derive(Default)]
+struct Shape(String);
+
+impl Shape {
+    const QUOTE: char = '"';
+    const EXPANSION: char = '$';
+    const BACKSLASH: char = '\\';
+
+    /// Text that stands for itself. Its letters are all the same here, because only its place counts.
+    fn text(&mut self, text: &str) {
+        let last = text.rsplit('/').next().unwrap_or_default();
+        if last.len() < text.len() {
+            self.0.clear();
+        }
+        if !last.is_empty() && !self.0.ends_with('a') {
+            self.0.push('a');
+        }
+    }
+
+    /// Text in double quotes, where a `$` or a backquote can begin an expansion.
+    fn quoted(&mut self, text: &str) -> Result<(), Unsure> {
+        let (bytes, mut at) = (text.as_bytes(), 0);
+        while let Some(c) = bytes.get(at) {
+            let end = match (c, bytes.get(at + 1)) {
+                (b'\\', Some(b'$' | b'`' | b'"' | b'\\' | b'\n')) => {
+                    self.0.push(Shape::BACKSLASH);
+                    at += 2;
+                    continue;
+                }
+                (b'$', Some(b'(')) => paren_end(bytes, at + 1, 0)?,
+                (b'$', Some(b'{')) => brace_end(bytes, at + 1, true, 0)?,
+                (b'`', _) => quoted_end(bytes, at, 0)?,
+                (b'$', _) if name_long(&bytes[at + 1..]) > 0 => at + 1 + name_long(&bytes[at + 1..]),
+                _ => {
+                    let long = text[at..].chars().next().map_or(1, char::len_utf8);
+                    self.text(&text[at..at + long]);
+                    at += long;
+                    continue;
+                }
+            };
+            self.0.push(Shape::EXPANSION);
+            at = end;
+        }
+        Ok(())
+    }
+
+    /// One literal or one whole expansion, bare or in one pair of quotes. The quotes can hold the folders in front too.
+    fn is_plain(&self) -> bool {
+        let inside = self.0.strip_prefix(Shape::QUOTE).unwrap_or(&self.0);
+        let inside = inside.strip_suffix(Shape::QUOTE).unwrap_or(inside);
+        ["", "a", "$"].contains(&inside)
+    }
+}
+
+/// Programs that run another one, and their options that take the next word.
+const WRAPPERS: [(&str, &[&str]); 14] = [
+    ("coproc", &[]),
+    ("command", &[]),
+    ("exec", &["-a"]),
+    ("time", &["-f", "-o"]),
+    ("env", &["-u", "--unset", "-C", "--chdir"]),
+    ("nice", &["-n"]),
+    ("ionice", &["-c", "-n"]),
+    ("stdbuf", &["-i", "-o", "-e"]),
+    ("sudo", &["-u", "-g"]),
+    ("timeout", &["-s", "--signal", "-k", "--kill-after"]),
+    ("xargs", &["-I", "-n", "-P", "-L", "-d", "-a", "-s", "-E"]),
+    ("run", &["--with", "--python", "-p", "--project", "--directory", "--extra", "--group"]), // `uv run`
+    ("strace", &["-e", "-o"]),
+    ("watch", &["-n"]),
+];
+
+/// The places of the words that name a program: the first one, and each one behind a program that runs another. The second value
+/// is how many of them surely do. A `$x` can be empty, and then the word behind it is the name.
+pub fn names(words: &[String]) -> (Vec<usize>, usize) {
+    let (mut out, mut at, mut sure) = (Vec::new(), 0, None);
+    while let Some(word) = words.get(at) {
+        at += 1;
+        if is_assignment(word) {
+            continue;
+        }
+        out.push(at - 1);
+        if word.starts_with('$') && !last_part(word).0.is_empty() && last_part(word).1.is_empty() && !word.contains('/') {
+            sure.get_or_insert(out.len());
+            continue;
+        }
+        let is_one = |name: &str| name == base(word) && (name != "run" || at > 1 && words[at - 2] == "uv");
+        let values = WRAPPERS.iter().find(|(name, _)| is_one(name)).map(|(_, values)| *values);
+        if base(word) == "find" {
+            let runs = |word: &String| ["-exec", "-execdir", "-ok", "-okdir"].contains(&word.as_str());
+            out.extend((at..words.len()).filter(|at| runs(&words[at - 1])));
+        }
+        if values.is_none() && !LEADS.contains(&word.as_str()) && !(word == "uv" && words.get(at).is_some_and(|next| next == "run")) {
+            break;
+        }
+        while let Some(option) = words.get(at).filter(|word| word.starts_with('-')) {
+            at += if values.unwrap_or_default().contains(&option.as_str()) { 2 } else { 1 };
+        }
+        if base(word) == "timeout" && words.get(at).is_some_and(|word| is_time(word) || word.starts_with('$')) {
+            at += 1;
+        }
+    }
+    let sure = sure.unwrap_or(out.len());
+    (out, sure)
+}
+
+/// Builtins that take the name of a variable, and run a command in the index of `a[$(...)]`, also from single quotes.
+fn runs_an_index(words: &[String]) -> bool {
+    const BUILTINS: [&str; 14] =
+        ["read", "declare", "typeset", "local", "export", "readonly", "let", "unset", "mapfile", "readarray", "wait", "getopts", "[", "[["];
+    let has_v = |name: &str| words.iter().any(|word| base(word) == name) && words.iter().any(|word| word.starts_with("-v"));
+    names(words).0.iter().any(|at| BUILTINS.contains(&base(&words[*at]))) || has_v("printf") || has_v("test")
+}
+
+/// Where arithmetic begins at `at` that a shift can stand in, the index after its end: `((...))`, `$[...]` or `a[...]=`. It holds
+/// no quote, no bracket and no command, so the shell cannot end it elsewhere.
+fn arithmetic(text: &str, at: usize, starts_a_command: bool) -> Option<usize> {
+    let rest = &text[at..];
+    let is_index = || rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').starts_with('[');
+    // Each pattern costs a start some time, so it waits for its first signs.
+    let place = match text.as_bytes()[at] {
+        b'$' if rest.starts_with("$[") || rest.starts_with("$((") => {
+            pattern!(r##"^\$(\[[^\[\]()'"`\\#{}\n]*\]|\(\([^()'"`\\#{}\n]*\)\))"##)
+        }
+        b'(' if starts_a_command && rest.starts_with("((") => pattern!(r##"^\(\([^()'"`\\#{}\n]*\)\)"##),
+        c if starts_a_command && (c.is_ascii_alphabetic() || c == b'_') && is_index() => pattern!(r##"^\w+\[[^\[\]()'"`\\#{}\n]*\]\+?="##),
+        _ => return None,
+    };
+    let end = at + place.find(rest)?.end();
+    // Without a shift, only the old `$[...]` has something that the reader does not know.
+    (text[at..end].contains("<<") || rest.starts_with("$[")).then_some(end)
+}
+
+/// The text of `$'...'`. None where a sign is spelled by its number.
+fn escaped(text: &str) -> Option<String> {
+    let (mut out, mut rest) = (String::new(), text.chars());
+    while let Some(c) = rest.next() {
+        out.push(match (c, if c == '\\' { rest.next()? } else { c }) {
+            ('\\', 'n') => '\n',
+            ('\\', 't') => '\t',
+            ('\\', 'r') => '\r',
+            ('\\', 'e') => '\u{1b}',
+            ('\\', sign @ ('\\' | '"')) => sign,
+            ('\\', _) => return None,
+            (c, _) => c,
+        });
+    }
+    Some(out)
 }
 
 /// A here-document whose text comes after this line.
@@ -307,6 +571,20 @@ struct Reader {
     lines: Vec<Vec<usize>>,
     word: Option<String>,
     quoted: bool,
+    shape: Shape,
+    /// The words of this command that are not written plainly.
+    odd: Vec<usize>,
+    /// A name in this pipeline that is not plain. In the pattern of a `case` there is no name, and that shows at its `)`.
+    odd_name: Option<String>,
+    /// The word has a `$` or a backquote that its quotes keep from the shell.
+    sleeps: bool,
+    /// Some word so far has a command that sleeps like this, and some word wakes one.
+    asleep: bool,
+    woken: bool,
+    /// The same for an index: a variable has the text, and arithmetic wakes it.
+    index_asleep: bool,
+    /// A word of this command has such an index.
+    sleeping_index: bool,
     /// Where in the word a `{`, `,` or `}` stands without quotes.
     marks: Vec<usize>,
     /// The redirection that takes the next word.
@@ -319,9 +597,23 @@ struct Reader {
     pattern: Option<usize>,
     /// After `=~`, up to `]]`.
     regex: bool,
+    /// In a `[[` that is surely the shell's own, up to its `]]`. A name in quotes, or behind another word, is a program, and then
+    /// a `|` begins a command.
+    test: bool,
+    /// This command has a word or a redirection after which `[[` can be a plain word.
+    begun: bool,
     /// In the list of `name=(...)`, up to its `)`.
     list: bool,
+    /// The word has a `<(...)`.
+    output: bool,
+    /// The commands that the value of `${x:-gh}` makes.
+    values: Vec<String>,
 }
+
+/// Words of the shell's grammar that have a command behind them.
+const RESERVED: [&str; 10] = ["if", "elif", "then", "else", "while", "until", "do", "!", "{", "time"];
+/// Words that end a group. Behind them stands no argument.
+const CLOSERS: [&str; 4] = ["}", "done", "fi", "esac"];
 
 const REDIRECTIONS: [&str; 10] = ["<<<", "<<-", "<<", ">>", ">|", ">&", "<&", "<>", "<", ">"];
 
@@ -333,21 +625,89 @@ impl Reader {
     fn end_word(&mut self) -> Result<(), Unsure> {
         let Some(word) = self.word.take() else { return Ok(()) };
         let (quoted, marks) = (std::mem::take(&mut self.quoted), std::mem::take(&mut self.marks));
+        let shape = std::mem::take(&mut self.shape);
+        let asleep = std::mem::take(&mut self.sleeps) && holds_a_command(&word);
+        self.asleep |= asleep;
+        self.woken |= wakes(&word);
+        if asleep && word.contains('[') {
+            self.index_asleep |= self.want == "<<<" || is_assignment(&word);
+            self.sleeping_index = true;
+        }
         match std::mem::take(&mut self.want) {
             "" => {
+                let output = std::mem::take(&mut self.output);
+                if !quoted && !self.list && RESERVED.contains(&word.as_str()) && self.can_begin_here()? {
+                    self.end_part(false)?;
+                    self.begun = true;
+                }
+                let is_grammar = !quoted && RESERVED.contains(&word.as_str());
+                self.test = (self.test || !quoted && word == "[[" && !self.begun && !self.list && self.pattern.is_none())
+                    && (quoted && word != "=~" || !quoted && word != "]]");
+                self.begun |= !is_grammar;
                 self.regex = word == "=~" || self.regex && word != "]]";
-                self.now.words.extend(spread(&word, &marks)?);
+                let words = spread(&word, &marks)?;
+                let is_range = marks.len() > 1 && pattern!(r"\{[A-Za-z]\.\.[^{}]*\}").is_match(&word);
+                if !shape.is_plain() || is_range || words[..] != [word] {
+                    self.odd.push(self.now.words.len()); // `g{h..h}` is `gh`
+                }
+                if output {
+                    self.now.outputs.extend(self.now.words.len()..self.now.words.len() + words.len());
+                }
+                self.now.words.extend(words);
+                if !self.list && self.has_ended() {
+                    self.end_part(false)?;
+                    self.begun = true;
+                }
             }
             "<<<" => self.now.input.push(word),
             want @ ("<<" | "<<-") => {
                 self.waiting.push(Waiting { part: self.parts.len(), name: word, tabs: want == "<<-", plain: quoted });
             }
             "<" | "<&" => {}
-            ">&" if quoted && word.contains(['$', '`', '(']) => return Err(Unsure), // the shell expands it twice, also in '...'
-            ">&" if word == "-" || word.bytes().all(|c| c.is_ascii_digit()) => {}   // to another output, and to no file
+            ">&" if quoted && word.contains(['$', '`', '(']) => return Err(Form), // the shell expands it twice, also in '...'
+            ">&" if word == "-" || word.bytes().all(|c| c.is_ascii_digit()) => {} // to another output, and to no file
             _ => self.now.writes.push(word),
         }
         Ok(())
+    }
+
+    /// The words of this command from the first one that leads to no other.
+    fn head(&self) -> &[String] {
+        let words = &self.now.words;
+        &words[words.iter().take_while(|word| LEADS.contains(&word.as_str())).count()..]
+    }
+
+    /// Whether a word of the grammar begins a command here with no sign in front: `for a do`, `coproc N {`, `{ a; } then`.
+    fn can_begin_here(&self) -> Result<bool, Unsure> {
+        match self.head() {
+            [first, .., last] if last == "]]" => {
+                if first == "[[" {
+                    Ok(true)
+                } else {
+                    Err(Form)
+                }
+            } // `[[ a && b ]] then`
+            [last] if last == "]]" => Err(Form),
+            [first, _] if ["coproc", "for", "select"].contains(&first.as_str()) => Ok(true),
+            head => Ok(!head.is_empty() && head.iter().all(|word| CLOSERS.contains(&word.as_str()))),
+        }
+    }
+
+    /// Whether the next word begins a command, whatever it is: behind `function f`.
+    fn has_ended(&self) -> bool {
+        matches!(self.head(), [first, _] if first == "function")
+    }
+
+    /// `${x:-gh} pr list` is also the command `gh pr list`.
+    fn add_value(&mut self) {
+        let words = &self.now.words;
+        let Some((at, mut value)) = names(words).0.into_iter().find_map(|at| Some((at, value_for(last_part(&words[at]).0)?))) else {
+            return;
+        };
+        while let Some(inner) = value_for(value) {
+            value = inner;
+        }
+        self.values.push([value, &words[at + 1..].join(" ")].join(" "));
     }
 
     /// Whether the next word, or this one, is the name of a here-document.
@@ -383,9 +743,24 @@ impl Reader {
     fn end_part(&mut self, piped: bool) -> Result<(), Unsure> {
         self.end_word()?;
         self.want = "";
+        (self.test, self.begun) = (false, false);
+        if std::mem::take(&mut self.sleeping_index) && runs_an_index(&self.now.words) {
+            return Err(Form);
+        }
+        let odd = std::mem::take(&mut self.odd);
+        if !self.list {
+            let (all, sure) = names(&self.now.words);
+            let is_odd = |(order, at): &(usize, usize)| odd.contains(at) && (*order < sure || can_be_looked_for(&self.now.words[*at]));
+            let name = all.into_iter().enumerate().find(is_odd).map(|(_, at)| at);
+            self.odd_name = self.odd_name.take().or(name.map(|at| self.now.words[at].clone()));
+            self.add_value();
+        }
+        if !piped && let Some(name) = self.odd_name.take() {
+            return Err(Name(name));
+        }
         let mut part = std::mem::take(&mut self.now);
-        part.grouped = piped && part.words.first().is_none_or(|word| ["}", "done", "fi", "esac"].contains(&word.as_str()));
-        if !part.words.is_empty() || !part.input.is_empty() || part.grouped {
+        part.grouped = piped && part.words.first().is_none_or(|word| CLOSERS.contains(&word.as_str()));
+        if !part.words.is_empty() || !part.input.is_empty() || part.grouped || part.reads_output {
             self.line.push(self.parts.len());
         }
         self.parts.push(part); // also an empty one: a here-document can wait for its number
@@ -396,64 +771,121 @@ impl Reader {
     }
 }
 
+/// How long the regular expression at the start of a text is. It has signs that stand for themselves or mean the same to the shell
+/// and to the expression, and as many `)` as `(`. None for any other: then a sign in it can be the shell's.
+fn regex_long(text: &[u8]) -> Option<usize> {
+    let (mut at, mut open) = (0, 0_usize);
+    loop {
+        match (text.get(at)?, text.get(at + 1)?) {
+            (b' ' | b'\t' | b'\n', _) => return (at > 0 && open == 0).then_some(at),
+            (b'\\', next) if next.is_ascii_graphic() && !b"'\"`".contains(next) => at += 1,
+            (b'$', b')' | b'|' | b' ') => {}
+            (b'(', _) => open += 1,
+            (b')', _) => open = open.checked_sub(1)?,
+            (c, _) if c.is_ascii_alphanumeric() || b"^.[]*+?|{}-_:/,=@%~!".contains(c) => {}
+            _ => return None,
+        }
+        at += 1;
+    }
+}
+
 /// The simple commands of a text.
 pub fn read(text: &str) -> Result<Script, Unsure> {
+    read_at(text, 0)
+}
+
+/// The same for a text that stands in so many `>(...)`.
+fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
+    if level > LEVELS {
+        return Err(Form);
+    }
     if text.contains("$\\\n") || text.contains("<\\\n") {
-        return Err(Unsure); // a sign of two characters, over two lines
+        return Err(Form); // a sign of two characters, over two lines
     }
     let bytes = text.as_bytes();
     let (mut to, mut inner, mut at) = (Reader::default(), Vec::new(), 0);
     let mut escapes = false; // the next quotes are those of `$'...'`
     while let Some(c) = bytes.get(at) {
         let next = bytes.get(at + 1);
+        let starts_a_command = to.word.is_none() && to.now.words.iter().all(|word| LEADS.contains(&word.as_str()) || word == "for");
+        if !to.names()
+            && let Some(end) = arithmetic(text, at, starts_a_command && !to.list && to.want.is_empty() && !to.is_doubtful())
+        {
+            to.add(&text[at..end]);
+            to.shape.text("a");
+            at = end;
+            continue;
+        }
+        if to.test
+            && to.word.is_none()
+            && to.want.is_empty()
+            && to.now.words.last().is_some_and(|word| word == "=~")
+            && let Some(long) = regex_long(&bytes[at..])
+        {
+            to.add(&text[at..at + long]);
+            to.shape.text("a");
+            at += long;
+            continue;
+        }
         match c {
             // A list has only words. The shell reports a sign like these, drops the line and runs the next one.
-            b'<' | b'>' | b'&' | b'|' | b';' | b'(' if to.list => return Err(Unsure),
+            b'<' | b'>' | b'&' | b'|' | b';' | b'(' if to.list => return Err(Form),
             // The shell takes the name of a here-document as it is written, and here a `$x` becomes `${x}`.
-            b'$' | b'`' if to.names() => return Err(Unsure),
+            b'$' | b'`' if to.names() => return Err(Form),
             b'\\' => {
                 let sign = text[at + 1..].chars().next();
                 if sign != Some('\n') {
                     to.add(sign.map(String::from).as_deref().unwrap_or(""));
                     to.quoted = true;
+                    to.shape.0.push(Shape::BACKSLASH);
+                    to.sleeps |= matches!(sign, Some('$' | '`'));
                 }
                 at += 1 + sign.map_or(0, char::len_utf8);
             }
-            b'\'' if to.pattern.is_some() => return Err(Unsure), // in arithmetic it is not always a quote
+            b'\'' if to.pattern.is_some() => return Err(Form), // in arithmetic it is not always a quote
             b'\'' => {
                 let end = quoted_end(bytes, at, 0)?;
                 let inside = &text[at + 1..end - 1];
-                if std::mem::take(&mut escapes) && inside.contains('\\') {
-                    return Err(Unsure); // $'...' can spell any text
-                }
-                if to.brackets > 0 && (inside.contains("$(") || inside.contains('`')) {
-                    return Err(Unsure); // the shell runs it in the index of an array, also from these quotes
+                let spelled = std::mem::take(&mut escapes) && inside.contains('\\');
+                let inside = &if spelled { escaped(inside).ok_or(Escape)? } else { inside.to_string() };
+                let compares = to.now.words.first().is_some_and(|word| word == "[" || word == "[[");
+                if to.brackets > 0 && !compares && (inside.contains("$(") || inside.contains('`')) {
+                    return Err(Form); // the shell runs it in the index of an array, also from these quotes
                 }
                 to.add(inside);
+                to.shape.0.push(Shape::QUOTE);
+                to.shape.text(inside);
+                to.shape.0.push(Shape::QUOTE);
                 to.quoted = true;
+                to.sleeps |= inside.contains(['$', '`']);
                 at = end;
             }
             b'"' => {
                 let end = quoted_end(bytes, at, 0)?;
                 let inside = &text[at + 1..end - 1];
                 if to.names() && inside.contains(['$', '`']) {
-                    return Err(Unsure);
+                    return Err(Form);
                 }
                 commands_in(inside, &mut inner)?;
                 to.add(&from_quotes(inside));
+                to.shape.0.push(Shape::QUOTE);
+                to.shape.quoted(inside)?;
+                to.shape.0.push(Shape::QUOTE);
                 to.quoted = true;
+                to.sleeps |= inside.contains("\\$") || inside.contains("\\`");
                 at = end;
             }
             b'$' if next == Some(&b'(') => {
                 let end = paren_end(bytes, at + 1, 0)?;
                 if !to.waiting.is_empty() && bytes[at..end].contains(&b'\n') {
-                    return Err(Unsure); // the line of a here-document ends in here
+                    return Err(Form); // the line of a here-document ends in here
                 }
                 inner.push(substituted(text, at, end).into());
                 to.add("$()");
+                to.shape.0.push(Shape::EXPANSION);
                 at = end;
             }
-            b'$' if next == Some(&b'[') => return Err(Unsure), // the old form of arithmetic
+            b'$' if next == Some(&b'[') => return Err(Form), // the old form of arithmetic
             b'$' if next == Some(&b'{') => {
                 let end = brace_end(bytes, at + 1, false, 0)?;
                 let inside = &text[at + 2..end - 1];
@@ -462,44 +894,65 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                     inner.push(value_in(inside).into()); // the shell splits it into words, and they can be a command
                 }
                 to.add(&text[at..end].replace(['\'', '"', '\\'], ""));
+                to.shape.0.push(Shape::EXPANSION);
                 at = end;
             }
             // The shell drops the sign in front of quotes, so `$''gh` is `gh`.
             b'$' if matches!(next, Some(b'\'' | b'"')) => {
+                to.shape.0.push(Shape::QUOTE); // `$'gh'` is no plain name
                 escapes = next == Some(&b'\'');
                 at += 1;
             }
             b'$' if name_long(&bytes[at + 1..]) > 0 => {
                 let end = at + 1 + name_long(&bytes[at + 1..]);
-                to.add(&format!("${{{}}}", &text[at + 1..end])); // it can be empty, and what follows is then the name of a program
+                to.add(&format!("${{{}}}", &text[at + 1..end]));
+                to.shape.0.push(Shape::EXPANSION);
                 at = end;
             }
             b'`' => {
                 let end = quoted_end(bytes, at, 0)?;
                 inner.push(unescaped(&text[at + 1..end - 1], &['\\', '$', '`']));
                 to.add("$()");
+                to.shape.0.push(Shape::EXPANSION);
                 at = end;
             }
-            b'<' | b'>' if next == Some(&b'(') => return Err(Unsure), // one command reads the output of another as a file
+            b'<' | b'>' if next == Some(&b'(') => {
+                let end = paren_end(bytes, at + 1, 0)?;
+                if !to.waiting.is_empty() && bytes[at..end].contains(&b'\n') {
+                    return Err(Form);
+                }
+                let inside = &text[at + 2..end - 1];
+                if *c == b'<' {
+                    to.now.reads_output = true;
+                    to.output = true;
+                } else if read_at(inside, level + 1)?.lines.iter().flatten().any(runs_its_input) {
+                    return Err(Output);
+                }
+                inner.push(inside.into());
+                to.add("$()");
+                to.shape.0.push(Shape::EXPANSION);
+                at = end;
+            }
             b'<' | b'>' => {
                 if !to.quoted && to.word.as_ref().is_some_and(|word| !word.is_empty() && word.bytes().all(|c| c.is_ascii_digit())) {
                     to.word = None; // the number of an output
                 }
                 to.end_word()?;
-                let want = REDIRECTIONS.into_iter().find(|one| text[at..].starts_with(one)).ok_or(Unsure)?;
+                let want = REDIRECTIONS.into_iter().find(|one| text[at..].starts_with(one)).ok_or(Form)?;
                 if ["<<", "<<-"].contains(&want) && to.is_doubtful() {
-                    return Err(Unsure);
+                    return Err(Form);
                 }
                 to.want = want;
+                to.begun = true;
                 at += want.len();
             }
-            b'#' if to.word.is_none() && to.is_doubtful() => return Err(Unsure),
+            b'#' if to.word.is_none() && to.is_doubtful() => return Err(Form),
             b'#' if to.word.is_none() => at += line_long(&bytes[at..]),
             b'\n' => {
                 to.end_part(false)?;
                 at += 1;
                 for one in std::mem::take(&mut to.waiting) {
-                    let (end, after) = body(bytes, at, one.name.as_bytes(), one.tabs, one.plain).ok_or(Unsure)?;
+                    let (end, after) = body(bytes, at, one.name.as_bytes(), one.tabs, one.plain).ok_or(Open)?;
                     let inside = &text[at.min(end)..end];
                     if !one.plain {
                         commands_in(inside, &mut inner)?;
@@ -517,20 +970,35 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 at += if next == Some(&b'&') { 2 } else { 1 };
             }
             b'|' => {
+                to.end_word()?;
+                let test = to.test;
                 to.end_part(false)?;
+                to.test = test; // `[[ a || b ]]`
                 at += 2;
             }
             b';' | b'&' | b'(' | b')' => {
+                let evals = to.now.words.iter().any(|word| base(word) == "eval");
+                if *c == b')' && to.parens == 0 {
+                    to.end_word()?; // the pattern of a `case`, or a fault
+                    to.odd.clear();
+                    to.odd_name = None;
+                }
+                to.end_word()?;
+                let test = to.test;
                 to.end_part(false)?;
                 match c {
+                    b'&' => to.test = test, // `[[ a && b ]]`
                     b'(' => {
                         to.open(&text[..at]);
+                        if to.list && evals {
+                            return Err(Form); // `eval a=(1) 'b c'`: what is behind the list belongs to the same command
+                        }
                         if to.list && !to.waiting.is_empty() {
-                            return Err(Unsure); // with a fault in the list, the here-document of this line never begins
+                            return Err(Form); // with a fault in the list, the here-document of this line never begins
                         }
                     }
                     // For the shell the word goes on behind a list, so a `#` begins no comment there, and no word begins.
-                    b')' if to.list && next.is_some_and(|c| !b" \t\n;&|<>)".contains(c)) => return Err(Unsure),
+                    b')' if to.list && next.is_some_and(|c| !b" \t\n;&|<>)".contains(c)) => return Err(Form),
                     b')' => to.close(),
                     _ => {}
                 }
@@ -549,16 +1017,100 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
                 }
                 let long = text[at..].chars().next().map_or(1, char::len_utf8);
                 to.add(&text[at..at + long]);
+                to.shape.text(&text[at..at + long]);
                 at += long;
             }
         }
     }
     to.end_part(false)?;
     if !to.waiting.is_empty() {
-        return Err(Unsure); // a here-document with no text
+        return Err(Open); // a here-document with no text
     }
-    let Reader { parts, lines, .. } = to;
+    let counts = || pattern!(r"\(\(|\$\[|\blet\b|\s-(eq|ne|lt|le|gt|ge)\s").is_match(text);
+    if to.asleep && to.woken || to.index_asleep && counts() {
+        return Err(Form);
+    }
+    let Reader { parts, lines, values, .. } = to;
+    inner.extend(values);
+    if lines.iter().any(|line| may_run_output(line, &parts)) {
+        return Err(Output);
+    }
     Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner })
+}
+
+/// Whether a line gives the output of `<(...)` to something that is known to run a text. The commands in the brackets are read by
+/// themselves, so any other program gets no more from it than from a file.
+fn may_run_output(line: &[usize], parts: &[Part]) -> bool {
+    let line: Vec<&Part> = line.iter().map(|at| &parts[*at]).collect();
+    line.iter().filter(|part| part.reads_output).any(|part| {
+        // The input of a group goes to a command in it, and that of `exec` to each one after it.
+        let is_group = part.words.last().is_none_or(|word| CLOSERS.contains(&word.as_str()) || word == "exec");
+        let written: Vec<&str> = {
+            let tee = line.iter().filter(|part| part.words.first().is_some_and(|word| base(word) == "tee"));
+            let files = line.iter().flat_map(|part| &part.writes).chain(tee.flat_map(|part| &part.words[1..]));
+            files.filter(|file| *file != "/dev/null").map(|file| base(file)).collect()
+        };
+        !is_group && runs_a_file(part, &|at| part.outputs.contains(&at))
+            || (is_group || line.len() > 1 || !written.is_empty()) && parts.iter().any(runs_its_input)
+            || parts.iter().any(|part| {
+                let is_written = |at: usize| part.words.get(at).is_some_and(|word| written.contains(&base(word)));
+                names(&part.words).0.into_iter().any(is_written) || (0..part.words.len()).any(is_written) && runs_a_file(part, &is_written)
+            })
+    })
+}
+
+/// Whether the word at `at` is a whole expansion, which can be a shell.
+fn is_unknown(words: &[String], at: usize) -> bool {
+    words[at].starts_with('$') && !words[at].contains('/') && last_part(&words[at]).1.is_empty()
+}
+
+/// Whether a program that a guard does not know has the name of a shell among its arguments: `flock x bash`.
+fn hands_to_a_shell(words: &[String], names: &[usize]) -> bool {
+    names
+        .last()
+        .is_some_and(|last| !PRINTS.contains(&base(&words[*last])) && words[last + 1..].iter().any(|word| SHELLS.contains(&base(word))))
+}
+
+/// Whether an interpreter gets its program from its arguments: a file, or the text behind `-c` or `-e`.
+fn has_a_program(args: &[String]) -> bool {
+    args.first().is_some_and(|first| match first.strip_prefix('-') {
+        Some(option) => option.ends_with(['c', 'e', 'm', 'r']) && option.bytes().all(|c| c.is_ascii_alphabetic()),
+        None => !first.starts_with("/dev/"),
+    })
+}
+
+/// Whether a command runs the text that it gets as input.
+fn runs_its_input(part: &Part) -> bool {
+    let (words, names) = (&part.words, names(&part.words).0);
+    let is_xargs = |at: &usize| base(&words[*at]) == "xargs";
+    names.iter().any(|at| {
+        let args = &words[at + 1..];
+        match base(&words[*at]) {
+            // `bash -c <text>` hands its input on to what is in the text.
+            name if SHELLS.contains(&name) => args.first().is_some_and(|first| first.starts_with('-')) || !has_a_program(args),
+            "." | "source" => args.first().is_some_and(|file| file.starts_with("/dev/")),
+            "xargs" => names.last().is_some_and(|last| last > at && WRAPPERS.iter().any(|(name, _)| *name == base(&words[*last]))),
+            name if RUNNERS.contains(&name) => true,
+            name => (is_language(name) || is_unknown(words, *at) && !names.iter().any(is_xargs)) && !has_a_program(args),
+        }
+    }) || hands_to_a_shell(words, &names)
+}
+
+/// Whether a command runs a text from one of its files. `is_file` tells which words are the files.
+fn runs_a_file(part: &Part, is_file: &dyn Fn(usize) -> bool) -> bool {
+    let (words, names) = (&part.words, names(&part.words).0);
+    let files = || (0..words.len()).filter(|at| is_file(*at));
+    let takes_a_program = |option: &str| ["--file", "--makefile"].contains(&option) || option.starts_with('-') && option.ends_with('f');
+    names.iter().any(|at| match base(&words[*at]) {
+        name if SHELLS.contains(&name) || [".", "source"].contains(&name) => true,
+        name if RUNNERS.contains(&name) => name != "xargs",
+        // `mapfile -C <text>` runs the text for each line.
+        "mapfile" | "readarray" => words.iter().any(|word| word.starts_with('-') && word.contains('C')),
+        "make" | "gmake" | "awk" | "gawk" | "mawk" | "sed" => files().any(|at| takes_a_program(&words[at - 1]) || words[at].starts_with('-')),
+        "git" => files().any(|at| words[at].contains('=')), // a setting can name a command
+        name => (is_language(name) || is_unknown(words, *at)) && (is_file(at + 1) || !has_a_program(&words[at + 1..])),
+    }) || files().any(|at| is_assignment(&words[at]) && names.last().is_none_or(|last| at < *last)) // `BASH_ENV=<(...) tool`
+        || hands_to_a_shell(words, &names)
 }
 
 /// The name of a program without its folder, and without a `$(...)` or `${...}` in front of it, which can be empty.
@@ -574,71 +1126,76 @@ pub fn script_of(args: &[String]) -> Option<usize> {
     args.iter().position(is).map(|at| at + 1)
 }
 
-/// Every simple command of a text, with those in `$(...)`, in `sh -c`, in `eval` and in the input of a shell. Each has a word.
-pub fn commands(text: &str) -> Vec<Part> {
+/// The texts that a builtin of the shell runs as commands: the arguments of `trap` and the like, and the input of `.`.
+pub fn run_by_builtin(part: &Part) -> Vec<String> {
+    let words = &part.words;
     let mut out = Vec::new();
-    collect(text, 0, &mut out);
+    let is_one = |at: &usize| ["trap", "alias", "mapfile", "readarray", "compgen"].contains(&base(&words[*at]));
+    if let Some(at) = names(words).0.into_iter().find(is_one) {
+        let args = &words[at + 1..];
+        out.extend(args.iter().filter(|arg| !arg.starts_with('-')).map(|arg| match arg.split_once('=') {
+            Some((_, value)) if base(&words[at]) == "alias" => value.to_string(),
+            _ => arg.clone(),
+        }));
+        // `mapfile -tC<text>`, or the text is the next word.
+        let option = |arg: &String| arg.strip_prefix('-').and_then(|options| options.split_once('C')).map(|(_, text)| text.to_string());
+        if let Some((at, text)) = args.iter().enumerate().find_map(|(at, arg)| Some((at, option(arg)?))) {
+            // A bare name goes with the words behind it, so that a guard sees more than the name.
+            let whole = text.contains(char::is_whitespace);
+            out.push(if whole { text } else { [&[text], &args[at + 1..]].concat().join(" ") });
+        }
+    }
+    // A `.` further on is a folder: `git -C . commit -F -`.
+    let runs_input = |word: &String| [".", "source"].contains(&base(word));
+    let leads = |word: &String| LEADS.contains(&word.as_str()) || word == "coproc" || word.starts_with(['-', '$']) || is_assignment(word);
+    if words.iter().find(|word| runs_input(word) || !leads(word)).is_some_and(runs_input) {
+        out.extend(part.input.iter().cloned());
+    }
     out
 }
 
-fn collect(text: &str, level: usize, out: &mut Vec<Part>) {
-    let Some(script) = (level <= LEVELS).then(|| read(text).ok()).flatten() else {
-        return split(text, out);
-    };
-    let mut inner = script.inner;
-    for part in script.lines.into_iter().flatten().filter(|part| !part.words.is_empty()) {
+/// Every simple command of a text, with those in `$(...)`, in `sh -c`, in `eval`, in `trap` and in the input of a shell. Each has
+/// a word.
+pub fn commands(text: &str) -> Result<Vec<Part>, Unsure> {
+    let mut out = Vec::new();
+    collect(text, 0, &mut out)?;
+    Ok(out)
+}
+
+fn collect(text: &str, level: usize, out: &mut Vec<Part>) -> Result<(), Unsure> {
+    if level > LEVELS {
+        return Err(Form);
+    }
+    let Script { lines, inner } = read(text)?;
+    for text in &inner {
+        collect(text, level + 1, out)?;
+    }
+    for part in lines.into_iter().flatten().filter(|part| !part.words.is_empty()) {
+        let mut texts = Vec::new();
         if let Some(shell) = part.words.iter().position(|word| base(word) == "eval" || SHELLS.contains(&base(word))) {
             let args = &part.words[shell + 1..];
             if base(&part.words[shell]) == "eval" {
-                inner.push(args.join(" "));
+                texts.push(args.join(" "));
             } else {
-                inner.extend(script_of(args).and_then(|at| args.get(at)).cloned());
-                inner.extend(part.input.iter().cloned());
+                texts.extend(script_of(args).and_then(|at| args.get(at)).cloned());
             }
+            texts.extend(part.input.iter().cloned()); // also `eval . /dev/stdin`
         }
+        // `grep eval x` runs nothing, so there a text need not be one that can be read.
+        let is_shell = |at: &usize| base(&part.words[*at]) == "eval" || SHELLS.contains(&base(&part.words[*at]));
+        let (is_run, builtin) = (names(&part.words).0.iter().any(is_shell), run_by_builtin(&part));
         out.push(part);
-    }
-    for text in inner {
-        collect(&text, level + 1, out);
-    }
-}
-
-/// A text that cannot be read, in each way that the shell can take it. After a fault it can start anew behind a `\` at the end of a
-/// line, so in the second one the lines are apart. In the third one each part of a `{a,b}` is a word.
-pub fn ways(text: &str) -> [String; 3] {
-    [joined(text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " "))]
-}
-
-/// A text without what the shell takes away before it runs a word: `g'h'` is `gh`, and `${x:-gh}` and `$1gh` can be. A line that
-/// begins with the name of a here-document is there a second time without it, because bash can run the rest.
-fn joined(text: &str) -> String {
-    let mut text = text.replace("\\\n", "");
-    let names: BTreeSet<String> = pattern!(r#"(?:^|[^<])<<-?[ \t]*('[^'\n]+'|"[^"\n]+"|[^\s;&|()<>]+)"#)
-        .captures_iter(&text)
-        .map(|found| found[1].replace(['\'', '"', '\\'], ""))
-        .filter(|name| !name.is_empty())
-        .collect();
-    let cut = |line: &str, name: &String| line.trim_start_matches('\t').strip_prefix(name.as_str()).map(str::to_string);
-    let rest: Vec<String> = names.iter().flat_map(|name| text.lines().filter_map(move |line| cut(line, name))).collect();
-    text = [vec![text], rest].concat().join("\n");
-    let text = pattern!(r#"\$(['"])"#).replace_all(&text, "$1");
-    let text = pattern!(r#"\$([0-9!@*?#$-]|[A-Za-z_]\w*(['"\\]))"#).replace_all(&text, " $2").replace(['\'', '"', '\\'], "");
-    pattern!(r"\$\{\w+[^\w\s]+|[`}]").replace_all(&text, " ").into()
-}
-
-/// A text that cannot be read, split plainly rather than passed unread: once with a space for each quote, and in its [`ways`]. A `#`
-/// in front can be the end of a word before it, and no comment.
-fn split(text: &str, out: &mut Vec<Part>) {
-    let mut found = BTreeSet::new();
-    for text in [text.replace(['\'', '"', '`'], " ")].into_iter().chain(ways(text)) {
-        for line in text.split([';', '&', '|', '(', ')', '\n']) {
-            let words: Vec<String> = line.split_whitespace().skip_while(|word| word.starts_with('#')).map(str::to_string).collect();
-            if !words.is_empty() && !found.contains(&words) {
-                found.insert(words.clone());
-                out.push(Part { words, ..Part::default() });
+        for text in builtin {
+            collect(&text, level + 1, out)?;
+        }
+        for text in texts {
+            match collect(&text, level + 1, out) {
+                Err(why) if is_run => return Err(why),
+                _ => {}
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -647,6 +1204,7 @@ mod search;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::running::{Run, running};
 
     fn words(text: &str) -> Vec<Vec<String>> {
         read(text).expect("it can be read").lines.into_iter().flatten().map(|part| part.words).collect()
@@ -655,8 +1213,8 @@ mod tests {
     #[test]
     fn a_command_is_split_as_the_shell_does() {
         assert_eq!(
-            words(r#"A=1 "b c"'d'\ e; f&&g||h | i & j"#),
-            [vec!["A=1", "b cd e"], vec!["f"], vec!["g"], vec!["h"], vec!["i"], vec!["j"]]
+            words(r#"A=1 a "b c"'d'\ e; f&&g||h | i & j"#),
+            [vec!["A=1", "a", "b cd e"], vec!["f"], vec!["g"], vec!["h"], vec!["i"], vec!["j"]]
         );
         assert_eq!(words("ls 2>&1 >out 2>/dev/null &>x a"), [["ls", "a"]]);
         assert_eq!(words("a # b; c\nd#e"), [["a"], ["d#e"]]);
@@ -684,18 +1242,18 @@ mod tests {
     #[test]
     fn what_has_an_unknown_form_is_said_to_have_it() {
         let (deep, deeper) = ("$(".repeat(9_000), "\"$(".repeat(9_000));
-        for text in ["a 'b", "a \"b", "a `b", "a $(b", "a <(b)", "a $'\\x67it'", "\"\\", &deep, &deeper] {
+        for text in ["a 'b", "a \"b", "a `b", "a $(b", "a <(b", "a $'\\x67it'", "\"\\", &deep, &deeper] {
             assert!(read(text).is_err(), "{}", &text[..text.len().min(20)]);
         }
-        assert_eq!(commands("a 'b; gh x").len(), 2, "it is still split");
+        assert_eq!(commands("a 'b; gh x").err(), Some(Open));
     }
 
     #[test]
     fn a_text_in_braces_stays_one_word_and_ends_at_its_brace() {
         assert_eq!(words("a ${x:-b #c}d; e"), [vec!["a", "${x:-b #c}d"], vec!["e"]]);
         assert_eq!(words(r#"a "${x:-"b #c"}" ${#x[@]} ${x%'}'} ${x:-${y#\}}}; e"#).len(), 2);
-        assert_eq!(read("${x:-$(y)} \"${x:-`z`}\"").expect("it can be read").inner, ["y", "z"]);
-        assert_eq!(read("${x:- gh a}").expect("it can be read").inner, ["gh a"], "the shell runs it when x is empty");
+        assert_eq!(read("a ${x:-$(y)} \"${x:-`z`}\"").expect("it can be read").inner, ["y", "z"]);
+        assert_eq!(read("${x:- gh a}").expect("it can be read").inner, ["gh a", " gh a "], "the shell runs it when x is empty");
         for text in ["${ gh a; }", "\"${ gh a; }\"", "${x:-a", "\"${x:-'a'}\"", "${x:-$'\\''}"] {
             assert!(read(text).is_err(), "{text}");
         }
@@ -709,14 +1267,18 @@ mod tests {
         assert_eq!(words("$x a$1b \"$x-\\$y $\" \\$z a$"), [["${x}", "a${1}b", "${x}-$y $", "$z", "a$"]]);
         assert_eq!(words("a $'b c'$\"d\" \\$'\\e'"), [["a", "b cd", "$\\e"]]);
         assert_eq!(words("a x{b,,c}y {d} e,f '{g,h}' {i}"), [["a", "xby", "xy", "xcy", "{d}", "e,f", "{g,h}", "{i}"]]);
-        assert!(["a {b,{c,d}}", "a {b,c}{d,e}", &format!("a {{{}}}", ",".repeat(100_000))].iter().all(|text| read(text).is_err()));
+        assert_eq!(words("a {b,{c,d}e}f {b,c}{d,e} {x,\"$y\"/z}"), [["a", "bf", "cef", "def", "bd", "be", "cd", "ce", "x", "${y}/z"]]);
+        for text in [format!("a {{{}}}", ",".repeat(100_000)), format!("a {}", "{b,c}".repeat(60))] {
+            assert_eq!(read(&text).err(), Some(Form));
+        }
         assert_eq!(words("echo \"$(cat <<'E'\nx E\nE\n)\"\nls").len(), 2);
         assert_eq!(words("a >&2 2>&1 >&$x"), [["a"]]);
     }
 
-    /// Whether `gh a` is one of its commands.
+    /// Whether `gh a` is one of its commands, or the text is refused.
     fn calls(text: &str) -> bool {
-        commands(text).iter().any(|part| matches!(&part.words[..], [gh, a, ..] if base(gh) == "gh" && a == "a"))
+        let Ok(parts) = commands(text) else { return true };
+        parts.iter().any(|part| matches!(&part.words[..], [gh, a, ..] if base(gh) == "gh" && a == "a"))
     }
 
     /// The shell runs the command after each of them, and a wrong reading would hide it.
@@ -805,8 +1367,456 @@ mod tests {
         }
         assert!(read("a=(1)[[ gh a").is_err(), "it is a part of the list's word");
         assert!(calls("$x$''g'h' a 'b"), "also where nothing can be read");
-        let quoted = commands("cat \\1<<2\n$(gh a)\n2\n");
+        let quoted = commands("cat \\1<<2\n$(gh a)\n2\n").expect("it can be read");
         assert!(quoted.iter().any(|part| part.words == ["gh", "a"]), "the text of this one is expanded");
+    }
+
+    /// Whether the guard of the session sees `gh a` or refuses the text, and whether that of the role does.
+    fn seen(text: &str) -> (bool, bool) {
+        let role = running(text).map(|runs| {
+            runs.iter().any(|run| match run {
+                Run::Gh(args) => args.first().is_some_and(|noun| noun == "a"),
+                Run::Text(text) => pattern!(r"(^|\W)gh\s+a\b").is_match(text),
+                _ => false,
+            })
+        });
+        let words = |part: &Part| part.words.windows(2).any(|two| base(&two[0]) == "gh" && two[1] == "a");
+        (commands(text).is_ok_and(|parts| parts.iter().any(words)) || commands(text).is_err(), role.unwrap_or(true))
+    }
+
+    /// Bash 5.2 runs the command in each of them.
+    #[test]
+    fn a_quoted_text_that_the_shell_runs_is_no_plain_argument() {
+        for (start, end) in [
+            ("printf -v 'a[$(", ")]' x"),
+            ("printf -v 'a[`", "`]' x"),
+            ("printf -v \"a[\\$(", ")]\" x"),
+            ("test -v 'a[$(", ")]'"),
+            ("x='a[$(", ")]'; ((x))"),
+            ("read x <<<'a[$(", ")]'; ((x))"),
+            ("read 'a[$(", ")]' <<<1"),
+            ("declare 'a[$(", ")]=1'"),
+            ("let 'a[$(", ")]=1'"),
+            ("a['$(", ")']=1"),
+            ("PS4='$(", ")'; set -x; :"),
+            ("BASH_ENV='$(", ")' bash -c :"),
+            ("x='$(", ")'; echo \"${x@P}\""),
+            ("trap '", "' EXIT"),
+            ("${x}trap -- '", "' EXIT"),
+            ("alias a='", "'"),
+            ("mapfile -C '", "' -c 1 a"),
+            ("readarray -tC'", "' a"),
+            ("compgen -C '", "' a"),
+            ("mapfile -C\"", "\" a \\)"),
+            ("compgen -W '$(", ")' a"),
+            (". /dev/stdin <<<'", "'"),
+            ("command -p $x. /dev/stdin <<<'", "'"),
+            ("source /dev/stdin <<'E'\n", "\nE"),
+            ("eval . /dev/stdin <<<'", "'"),
+        ] {
+            for call in ["gh a", "\"gh\" a", "g{h..h} a", "{g..f}h a"] {
+                let text = format!("{start}{call}{end}");
+                // In a text from double quotes, a quote inside would end them.
+                if !(start.contains('"') && call.contains('"')) {
+                    assert_eq!(seen(&text), (true, true), "{text}");
+                }
+            }
+        }
+    }
+
+    /// `EXPANSIONS` in the search has most of these forms, and there real bash runs them.
+    #[test]
+    fn an_expansion_in_the_name_of_a_program_does_not_hide_it() {
+        for name in [
+            "g${x}h",
+            "g$1h",
+            "g\"$x\"h",
+            "\"g${x}h\"",
+            "gh$x",
+            "${x}g${x}h",
+            "${x-g}h",
+            "${x:-gh}",
+            "\"${x:-gh}\"",
+            "${x:=gh}",
+            "${x+gh}",
+            "${x:-/bin/gh}",
+            "/bin/g${x}h",
+            "${x-${y-gh}}",
+            "g${x+y}h",
+            "g${x-y}h",
+            "g$(:)h",
+            "g$(echo $(:) ')' >&2)h",
+            "g\"$(:)\"h",
+            "g`:`h",
+            "$HOME/${x:-gh}",
+        ] {
+            for (start, end) in [("", ""), ("env ", ""), ("A=1 command ", ""), ("trap '", "' EXIT"), ("eval \\\n ", "")] {
+                let text = format!("{start}{name} a{end}");
+                if !(start.contains('\'') && name.contains('\'')) {
+                    assert_eq!(seen(&text), (true, true), "{text}");
+                }
+            }
+        }
+        for text in ["PS4=\"\\`g`:`h a\\`\"; set -x; :", "[ -v a'[$('\"g\"$(:)\"h a)]\" ]\necho 'x'"] {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
+        // The end of a line joins nothing in a comment and behind a second `\`, and there the name stands alone.
+        for start in ["# a\\\n", "echo a # b\\\n", "echo a\\\\\n", "#\\\n", "[\\\\\n", "#,=() $\\\n"] {
+            for name in ["g${x}h", "gh$x", "g$(:)h", "${x-g}h", "${x:-gh}", "g`:`h"] {
+                let text = format!("{start}{name} a");
+                assert_eq!(seen(&text), (true, true), "{text}");
+            }
+        }
+        // A sign in quotes, in a comment or in a here-document begins no expansion.
+        for (start, end) in [
+            ("# `\n", ""),
+            ("echo '`'; ", ""),
+            ("echo '`'\n", ""),
+            ("echo '```'; ", ""),
+            ("echo '`' # a\\\n", ""),
+            ("cat <<'E'\n`\nE\n", ""),
+            ("echo \\`; trap \"", "\" EXIT"),
+            ("echo '${'; ", "; echo '}'"),
+            ("echo '$('; ", "; echo ')'"),
+        ] {
+            for name in ["g${x}h", "${x:-gh}", "g$(:)h", if start.contains("trap") { "g\\`:\\`h" } else { "g`:`h" }] {
+                let text = format!("{start}{name} a{end}");
+                assert_eq!(seen(&text), (true, true), "{text}");
+            }
+        }
+        for text in ["`\nEeval ?(if :; then `\nE\ng`:`h a\n${x}\n", "a=(1) == ;$(E||$''g$(:)h a) <<-$1\n$1\n\"\nE\n"] {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
+    }
+
+    /// Bash runs `gh a` in each of them, and a guard does not work out how.
+    #[test]
+    fn a_name_that_is_no_plain_word_is_refused() {
+        let mixed = [
+            "g''h",
+            "'g'h",
+            "\"g\"h",
+            "''gh",
+            "gh''",
+            "\\gh",
+            "g\\h",
+            "$'gh'",
+            "$''gh",
+            "g${x}h",
+            "g$1h",
+            "\"g${x}h\"",
+            "\"$x\"gh",
+            "gh$x",
+            "$x$y",
+            "${x-g}h",
+            "g$(:)h",
+            "g`:`h",
+            "g${x}'h'",
+            "'g'${x}h",
+            "${x-g}'h'",
+            "g${x}$'h'",
+            "{gh,a}",
+            "g{h..h}",
+            "/bin/g${x}h",
+            "\"$HOME/bin/g\"h",
+            "$HOME/bin/g\\h",
+        ];
+        let places = [
+            ("", ""),
+            ("A=1 ", ""),
+            ("if ! ", "; then b; fi"),
+            ("b | ", ""),
+            ("env -u B A=1 ", ""),
+            ("timeout -k 1 5 ", ""),
+            ("find . -exec ", " \\;"),
+            ("b | xargs -n 1 ", ""),
+            ("x=$(", ")"),
+            ("echo $(", ")"),
+            ("echo \"$(", ")\""),
+            ("diff <(", ") b"),
+            ("# a\\\n", ""),
+            ("echo a\\\\\n", ""),
+            ("echo '$(' \"'\"; ", ""),
+            ("bash <<'E'\n", "\nE"),
+            // A command also begins here, with no sign in front.
+            ("function f { ", "; }; f"),
+            ("function f while ", "; do break; done; f"),
+            ("coproc N { ", "; }; wait"),
+            ("coproc N if ", "; then b; fi"),
+            ("for x do ", "; done"),
+            ("if [[ b ]] then ", "; fi"),
+            ("while [[ b == c ]] do ", "; done"),
+            ("if { b; } then ", "; fi"),
+            ("if if b; then c; fi then ", "; fi"),
+            ("eval \"$(cat <<'E'\n", "\nE\n)\""),
+        ];
+        for (name, (start, end)) in mixed.iter().flat_map(|name| places.map(|place| (name, place))) {
+            let text = format!("{start}{name} a{end}");
+            let is_name = |why: Option<Unsure>| matches!(why, Some(Name(_)));
+            // `eval` runs what `cat` prints, and only the text of the `$(...)` is known here.
+            if start.starts_with("eval") {
+                assert!(commands(&text).is_ok(), "{text}");
+            } else {
+                assert!(is_name(commands(&text).err()) && is_name(running(&text).err()), "{text}");
+            }
+        }
+        // A name in quotes that a program runs.
+        for name in ["g${x}h", "g\\h", "g\"\"h"] {
+            for (start, end) in
+                [("trap '", "' EXIT"), ("eval '", "'"), ("bash -c '", "'"), ("env sh -c '", "'"), (". /dev/stdin <<<'", "'")]
+            {
+                let text = format!("{start}{name} a{end}");
+                assert!(matches!(commands(&text), Err(Name(_))) && matches!(running(&text), Err(Name(_))), "{text}");
+            }
+        }
+        for (start, end) in [
+            ("echo '", "' | bash"),
+            ("echo '", "' > x.sh; bash x.sh"),
+            ("cat > x.sh <<'E'\n", "\nE\n. ./x.sh"),
+            ("b | xargs sh -c '", "'"),
+            ("find . -exec sh -c '", "' \\;"),
+        ] {
+            let text = format!("{start}g${{x}}h a{end}");
+            assert!(matches!(running(&text), Err(Name(_))), "{text}");
+        }
+        for text in [
+            "# $(\ng${x}'h' a",
+            "# a\\\ng\\\n${x}h a",
+            "echo a\\\\\ng\\\n${x}h a",
+            "$y g${x}h a",
+            "$y ${x}${x:-gh} a",
+            "$y g\"$(b (c))\"h a",
+            "$y g\"`b`\"h a",
+            "$y ${x:-g}h a",
+        ] {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
+        let why = Refused::from(commands("g${x}h a").expect_err("it is refused")).to_string();
+        assert!(why.contains("`g${x}h`") && why.contains("one plain word"), "{why}");
+    }
+
+    #[test]
+    fn a_name_that_is_one_word_is_plain() {
+        for text in [
+            "gh a",
+            "'gh' a",
+            "\"gh\" a",
+            "\"$HOME/.cargo/bin/cargo\" test",
+            "\"$HOME\"/bin/tool a$x",
+            "~/bin/tool",
+            "'/my folder/tool' a",
+            "$CC -c a$x.c",
+            "\"$CC\" a",
+            "${CARGO:-cargo} test",
+            "$PYTHON test_$x.py",
+            "$(which python3) x",
+            "./run a$x",
+            "uv run --with a tool b$x",
+            "case $x in \"a\"*|'b'*) ls;; \"$x\"*) ls;; esac",
+            "xargs -I{} cp {} a$x",
+            "find . -name \"a$x\"",
+            "[ a$x = 'b'c ]",
+            "{ ls; }",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text}");
+        }
+    }
+
+    /// `diff` reads the file only, and a shell runs it.
+    #[test]
+    fn the_output_of_a_command_is_a_file_for_a_program_that_only_reads() {
+        for text in [
+            "diff <(git show a) <(cat b) | head",
+            "while read -r a; do echo \"$a\"; done < <(git ls-files)",
+            "mapfile -t a < <(ls)",
+            "python3 x.py; comm -12 <(sort a) <(sort b)",
+            "awk '{print $1}' <(git log)",
+            "sed -n 1p <(ls)",
+            "jq . <(cat a.json)",
+            "rg x <(ls)",
+            "grep bash <(ls)",
+            "cut -d: -f1 <(ls)",
+            "column -t <(ls)",
+            "tr a b < <(ls)",
+            "LC_ALL=C comm -23 <(sort a) <(sort b) | xargs rm",
+            "git diff --no-index <(ls a) <(ls b)",
+            "git diff --no-index a <(ls b) > out; bash test.sh",
+            "python3 x.py --f <(ls)",
+            "python3 -c 'print(1)' <(ls)",
+            "cargo run -- --config=<(ls)",
+            "while read -r a; do python3 x.py \"$a\"; ./y \"$a\"; done < <(ls)",
+            "source venv/bin/activate; cat <(ls) | wc -l",
+            "ls | tee >(wc -l)",
+            "tee >(grep a > b) < c",
+            "make > >(tee a.log)",
+            "cargo test 2> >(tee e.log)",
+            "cargo test > >(tee a.log) 2> >(tee e.log >&2)",
+            "exec > >(tee log) 2>&1",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text}");
+        }
+        assert_eq!(seen("diff <(gh a) b"), (true, true));
+        for text in [
+            "bash <(echo 'gh a')",
+            "bash < <(echo 'gh a')",
+            ". <(echo 'gh a')",
+            "python3 <(echo 'gh a')",
+            "$x <(echo 'gh a')",
+            "env bash <(echo 'gh a')",
+            "cat <(echo 'gh a') | bash",
+            "cat <(echo 'gh a') > x; bash x",
+            "cat <(echo 'gh a') > x; ./x",
+            "while bash; do ls; done < <(echo 'gh a')",
+            "{ bash; } < <(echo 'gh a')",
+            "mapfile -C bash a < <(echo 'gh a')",
+            "source <(echo 'gh a')",
+            "command . <(echo 'gh a')",
+            "python3 < <(echo 'gh a')",
+            "python3 -W ignore <(echo 'gh a')",
+            "flock f bash <(echo 'gh a')",
+            "make -f <(echo 'gh a')",
+            "awk -f <(echo 'gh a')",
+            "sed -nf <(echo 'gh a')",
+            "BASH_ENV=<(echo 'gh a') tool",
+            "git -c include.path=<(echo 'gh a') x",
+            "(bash) < <(echo 'gh a')",
+            "exec < <(echo 'gh a'); bash",
+            "cat <(echo 'gh a') | { cd x; bash -s; }",
+            "cat <(echo 'gh a') | . /dev/stdin",
+            "cat <(echo 'gh a') | xargs env",
+            "cat <(echo 'gh a') | tee x; . ./x",
+            "cat <(echo 'gh a') > $f; bash $f",
+            "echo 'gh a' > >(bash)",
+            "echo 'gh a' | tee >(bash)",
+            "echo 'gh a' > >(cat | sh -s)",
+            "echo 'gh a' > >(tee >(bash))",
+            "echo 'gh a' > >(. /dev/stdin)",
+            "echo 'gh a' > >(python3 -)",
+        ] {
+            assert_eq!((commands(text).err(), running(text).err()), (Some(Output), Some(Output)), "{text}");
+        }
+        assert_eq!(commands("eval eval a=(1 2) '{gh,a}'").err(), Some(Form));
+        assert!(read(&"a >(".repeat(9_000)).is_err() && read(&["a >(".repeat(30), ")".repeat(30)].concat()).is_err());
+    }
+
+    #[test]
+    fn a_harmless_text_near_these_can_still_be_read() {
+        for text in [
+            "(( n <<= 2 )); a[1<<2]=3; for ((i=1; i<9; i<<=1)); do echo $((i << 1)) $[1<<2]; done",
+            "grep $'\\t' x; IFS=$'\\n'",
+            "mkdir -p \"$x\"/{a,b/{c,d}}; for c in {a..e}; do echo $c; done",
+            "[ \"$x\" = '`' ]",
+            "git commit -m '[x] $(y) `z`'",
+            "x='see `a[0]`'; echo \"$x\"",
+            "printf '%s [x] `y`' z",
+            "awk '{ a[$1]++ } END { print \"`\" }' x",
+            "trap - EXIT",
+            "trap 'rm -f x' EXIT",
+            "[[ -f a ]]",
+            "printf -v out '%s' x",
+            "echo 'a[1]'",
+            "echo \"[$(date)] ${a[0]} {a..b\"",
+            "grep '[a-z]$' x",
+            "for i in {1..5}; do echo $i; done",
+            "awk '{ print $1 }' x",
+            "PS4='+ '; set -x",
+            "$HOME/bin/tool x",
+            "\"$PYTHON\" x.py",
+            "./target/$P/tool x",
+            "\"$(dirname \"$x\")/run\" x",
+            "${x:-bin}/tool a$x.txt b$(date)c",
+            "env A=a$x tool \"a ${x:-b} c\"",
+            "files=(a$x.txt b$(date)c)",
+            "for f in a$x b${x}c; do cat \"$f\"; done",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text}");
+        }
+        for text in [
+            "echo \"it's\" | tool",
+            "for a in b; do echo \"it's $a\"; done | column -t",
+            "echo \"it's\" | xargs -0 -n 1 echo",
+            "cat > x.py <<'E'\nprint(f\"it's {x}\", a\"b\")\nE\npython3 x.py",
+            "cat > x.sh <<'E'\nx=$(case a in a) b;; esac)\nE\nbash x.sh",
+            "grep -n eval \"it's\"",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "nothing here says that a shell runs it: {text}");
+        }
+        let message = commands("git -C . commit -F - <<'E'\ngh a\nE").expect("it can be read");
+        assert_eq!(message.len(), 1, "a `.` that is a folder runs no input");
+    }
+
+    /// Behind `=~` stands a regular expression, up to the next space. Where no `[[` of the shell is open, a sign there is a sign.
+    #[test]
+    fn a_regular_expression_is_no_command() {
+        for text in [
+            r"if [[ $d =~ ^([0-9]+)\.([0-9]+)$ ]]; then echo y; fi",
+            r"[[ $d =~ ^v([0-9]+)\.x$ ]] && echo y",
+            r"[[ $a =~ (a|b)\(c && ! $d =~ ^(x|y{2,3})?$ ]] || echo y",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text}");
+            let text = format!("{text}; gh a");
+            assert!(commands(&text).is_ok() && seen(&text) == (true, true), "{text}");
+        }
+        for text in [
+            "echo =~ a|gh a ]]",
+            "'[[' a =~ b|gh a ]]",
+            "\\[[ a =~ b|gh a ]]",
+            "[[ a ]] =~ b|gh a ]]",
+            ">x [[ a =~ b|gh a ]]",
+            "x=1 [[ a =~ b|gh a ]]",
+            "command [[ a =~ b|gh a ]]",
+            "'if' [[ a =~ b|gh a ]]",
+            "'}' then [[ a =~ b|gh a ]]",
+            "coproc cat { [[ a =~ b|gh a ]]",
+            "[[ a =~ b)|gh a",
+            "[[ a =~ (b|gh a",
+            "[[ a =~ b;gh a",
+            "[[ a =~ $(gh a) ]]",
+            "[[ a =~ (b)$(gh a) ]]",
+            "[[ a =~ (b)`gh a` ]]",
+            "[[ a =~ (b)<(gh a) ]]",
+        ] {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_plain_call_is_seen_wherever_a_command_begins() {
+        for (start, end) in [
+            ("function f { ", "; }; f"),
+            ("coproc N { ", "; }"),
+            ("for x do ", "; done"),
+            ("if [[ b ]] then ", "; fi"),
+            ("if { b; } then ", "; fi"),
+            ("while case x in x) b;; esac do ", "; done"),
+        ] {
+            let text = format!("{start}gh a{end}");
+            assert!(running(&text).expect("it can be read").contains(&Run::Gh(vec!["a".into()])), "{text}");
+            assert!(commands(&text).is_ok() && seen(&text) == (true, true), "{text}");
+        }
+        for text in ["while [[ b && c ]] do g${x}h a; done", "if [[ (b) ]] then gh a; fi", "[[ b &&\nc ]] || if [[ (b) ]] then g\\h a; fi"]
+        {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_says_what_to_write() {
+        for (text, wanted) in [
+            ("echo 'a", "Close each"),
+            ("echo $(a", "Close each"),
+            ("x=$(case $1 in a) echo b;; esac)", "in front of"),
+            ("echo \"${x//'a'/b}\"", "in a variable"),
+            ("echo \"${PATH//:/$'\\n'}\"", "in a variable"),
+            ("echo $'a\\x41'", "printf"),
+            ("echo $'a\\'b'", "printf"),
+            ("bash <(ls)", "Run the commands"),
+            ("ls | tee >(bash)", "Run the commands"),
+        ] {
+            let why = Refused::from(read(text).expect_err(text)).to_string();
+            assert!(why.contains(wanted), "{text}: {why}");
+            assert_eq!(why.contains("Close each"), wanted == "Close each", "nothing is open: {text}: {why}");
+        }
     }
 
     #[test]
@@ -829,7 +1839,7 @@ mod tests {
     #[test]
     fn a_name_is_found_behind_its_folder_and_an_empty_expansion() {
         for text in ["/usr/bin/gh a", "$(true)gh a", "`true`gh a", "${x}gh a", "$(true)/bin/${x}gh a"] {
-            assert!(commands(text).iter().any(|part| base(&part.words[0]) == "gh"), "{text}");
+            assert!(calls(text), "{text}");
         }
     }
 
@@ -840,7 +1850,6 @@ mod tests {
             "echo `gh a`",
             "echo `echo \\`gh a\\``",
             "echo $(( 1 + $(gh a) ))",
-            "a['$(gh a)']=1",
             "sh -c 'gh a'",
             "echo \"$(gh a)\"",
             "eval 'gh a'",
@@ -848,7 +1857,8 @@ mod tests {
             "env X=1 bash -lc 'gh a'",
             "(cd x; gh a)",
         ] {
-            assert!(commands(text).iter().any(|part| part.words == ["gh", "a"]), "{text}");
+            let parts = commands(text).expect("it can be read");
+            assert!(parts.iter().any(|part| part.words == ["gh", "a"]), "{text}");
         }
     }
 }
