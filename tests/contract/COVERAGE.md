@@ -104,6 +104,16 @@ Some cases need a run that pushes, takes locks or writes the page's state: those
 
 `crates/run` also has what the Rust run will ask: the budget with its ledger, the room on the disk, the size of a run, and what goes after it. The run does not ask them yet, so the outside cases of `stops` still show Python there. `crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
 
+`crates/session` also has what a cut session needs: the note of its start, the resume file, and the check of its working copy. No command starts them yet, so the two outside cases of a cut session in `stops` still show Python there. `crates/session/tests/cut.rs` compares both programs on one copy and on one resume file.
+
+Known difference: Python goes on with a cut session in these cases, and Rust starts a new one. `crates/session/tests/cut.rs` tries each.
+
+- A protected file whose pattern names no folder is not that of the start, such as `CLAUDE.md`. An older work branch can have such a file too.
+- Git's folder holds a link, `objects/info/alternates`, or a file with a second name. An object may have one, as after a clone on one disk.
+- The session was cut in a rebase. The list of a rebase can hold commands.
+- A folder `__pycache__` came among git's hooks.
+- The list of the protected files changed since the start.
+
 The pull request of the agents' collected work, and the runner's word on it, have no command: Python does both inside `run`. In Rust they are in `crates/github/src/collection.rs`, and nothing calls them until #37. `crates/github/tests/collection.rs` asks both programs about the same branches.
 
 `install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The start of a runner of one file, from before 0.2, is not ported.
