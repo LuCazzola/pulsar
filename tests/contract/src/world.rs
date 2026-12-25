@@ -157,10 +157,12 @@ impl World {
         // Git finds the repository through its address on GitHub, and still names that address, as it does for a person.
         world.program("git", r#"[ "$*" = "remote get-url origin" ] && set -- config --get remote.origin.url; exec /usr/bin/git "$@""#);
         world.write("home/.claude/.credentials.json", "{}");
+        // No upkeep in the background: git starts it after many commands, and a case lives too short to gain by it.
         world.write(
             "home/.gitconfig",
             &format!(
-                "[user]\n\tname = acme\n\temail = acme@example.com\n[url \"{}\"]\n\tinsteadOf = https://github.com/{REPOSITORY}.git\n",
+                "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n\
+                 [user]\n\tname = acme\n\temail = acme@example.com\n[url \"{}\"]\n\tinsteadOf = https://github.com/{REPOSITORY}.git\n",
                 at.join("demo.git").display()
             ),
         );
