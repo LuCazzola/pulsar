@@ -146,4 +146,31 @@ mod tests {
         assert_eq!((fs::read_to_string(&theirs).expect("it"), fs::read_to_string(&link).expect("it")), ("theirs".into(), "mine".into()));
         assert_eq!(fs::read_dir(folder.path()).expect("it").count(), 2, "a part of the write stays behind");
     }
+
+    /// The write itself fails, after the new file is there: a process that may make no file longer than nothing runs this
+    /// case a second time.
+    #[test]
+    fn a_write_that_fails_leaves_the_old_file_and_nothing_else() {
+        const AT: &str = "PULSAR_TEST_NO_ROOM";
+        if let Some(path) = std::env::var_os(AT) {
+            assert!(write_whole(Path::new(&path), "new").is_err(), "there was room");
+            return;
+        }
+        let folder = tempfile::tempdir().expect("a folder");
+        let old = folder.path().join("a");
+        fs::write(&old, "old").expect("a file");
+        let case = "files::tests::a_write_that_fails_leaves_the_old_file_and_nothing_else";
+        // With the signal ignored, a write past the limit is an error and does not end the process.
+        let ran = std::process::Command::new("sh")
+            .args(["-c", "trap '' XFSZ && ulimit -f 0 && exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().expect("this program"))
+            .args(["--exact", case])
+            .env(AT, &old)
+            .output()
+            .expect("a shell");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{ran:?}");
+        assert_eq!(fs::read_to_string(&old).expect("it"), "old");
+        assert_eq!(fs::read_dir(folder.path()).expect("it").count(), 1, "a part of the write stays behind");
+    }
 }

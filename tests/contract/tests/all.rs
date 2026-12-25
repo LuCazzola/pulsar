@@ -22,6 +22,8 @@ mod two_programs;
 
 #[path = "../found/boxes.rs"]
 mod boxes;
+#[path = "../found/claim.rs"]
+mod claim;
 #[path = "../found/clock.rs"]
 mod clock;
 #[path = "../attacks/desk.rs"]
@@ -30,6 +32,8 @@ mod desk;
 mod doctor;
 #[path = "../found/file_name.rs"]
 mod file_name;
+#[path = "../found/guard_github.rs"]
+mod guard_github;
 #[path = "../found/guard_ways.rs"]
 mod guard_ways;
 #[path = "../attacks/guards.rs"]
@@ -42,6 +46,8 @@ mod locks;
 mod merge_rules;
 #[path = "../found/page_words.rs"]
 mod page_words;
+#[path = "../found/reading.rs"]
+mod reading;
 #[path = "../found/record.rs"]
 mod record;
 #[path = "../attacks/requests.rs"]
@@ -56,5 +62,7 @@ mod settings_wait;
 mod team_save;
 #[path = "../attacks/trust.rs"]
 mod trust;
+#[path = "../found/unasked.rs"]
+mod unasked;
 #[path = "../found/verify.rs"]
 mod verify;
