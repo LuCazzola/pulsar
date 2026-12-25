@@ -66,6 +66,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
+| `crates/run` | what holds a run back or ends it: a person's stop, the budget and the disk | `crates/base` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
@@ -92,6 +93,9 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.
 - **What runs at a place stays a text for `sh`**, `crates/jobs/src/far.sh`, the same as Python's. So a place needs nothing installed, and either program can end a job that the other started. A test compares the two texts.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
+- **What holds a run back is a fault.** `Budget::allows` and `has_room` in `run` answer `Ok` or the reason. A ledger that cannot be read is a reason too, so no caller can take it for "nothing spent".
+- **A stop is one file, and one step moves it.** The run renames it, and an undo deletes it. Only one of the two finds it.
+- **`runs.rs` in `base` alone knows the files of a run**: the records, the note of the agent at work, and the planned stop. It writes a record too, because who finds a run that died records it.
 - **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
 - **One function asks the runner.** `asking::ask` in `github` writes each request and waits for its answer, for a command and for the session guard. It says apart whether the runner said no, never heard of it, or gave no answer. Git writes the commits of a push into a file that is open already, so no link leads them elsewhere.
 - **A task counts before the runner is asked.** So two calls at the same moment cannot take two with `max_tasks = 1`. A clear no of the runner gives the place back. Without an answer the task stays counted, because the runner may have given it. Python's guard counts a refused task too.

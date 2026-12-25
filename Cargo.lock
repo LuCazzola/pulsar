@@ -470,6 +470,7 @@ dependencies = [
  "regex",
  "repository",
  "ring",
+ "run",
  "serde_json",
  "session",
  "tempfile",
@@ -543,6 +544,19 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "run"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "jiff",
+ "rustix",
+ "serde",
+ "serde_json",
+ "session",
+ "tempfile",
 ]
 
 [[package]]
