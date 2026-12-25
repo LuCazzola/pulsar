@@ -44,10 +44,19 @@ impl std::fmt::Display for Number {
     }
 }
 
+/// A plan as it was just made. A yes is for these values, so nothing reads them back from its file, which others can write.
 pub struct Plan {
     pub number: Number,
     /// All that the setup changes, as the person reads it.
     pub text: String,
+    /// What the yes is for, in a few lines.
+    pub(crate) short: String,
+    /// How many things the plan asks the person to read.
+    pub(crate) notes: usize,
+    pub(crate) answers: Answers,
+    /// Branch to the mark of its protection after the setup.
+    pub(crate) protect: Ordered<String>,
+    pub(crate) events: bool,
 }
 
 /// The file of a plan. Python reads it too.
@@ -99,19 +108,20 @@ pub fn make(project: &Project, given: &Json) -> Result<Plan> {
     let number = draft.number();
     let text = draft.text(&number)?;
     let marks = draft.protect.iter().flatten().map(|one| (one.branch.clone(), mark_of(&one.then))).collect();
+    let (short, notes, protect) = (draft.short(), draft.notes.len(), Ordered(marks));
     let kept = Kept {
         given,
         answers: &answers,
         text: &text,
-        short: draft.short(),
+        short: short.clone(),
         unaccepted: project.unaccepted(),
-        notes: draft.notes.len(),
+        notes,
         events,
-        protect: Ordered(marks),
+        protect: protect.clone(),
     };
     let kept = serde_json::to_string_pretty(&kept).expect("a plan is JSON");
     files::write_whole(&number.file(project.computer, "json"), &kept)?;
-    Ok(Plan { number, text })
+    Ok(Plan { number, text, short, notes, answers, protect, events })
 }
 
 /// All that a plan is made of.

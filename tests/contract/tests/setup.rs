@@ -132,6 +132,24 @@ fn a_yes_accepts_nothing_that_was_merged_while_it_was_asked() {
     assert!(ran.code != Some(0) && ran.out.contains("bob changed settings"), "{}", ran.out);
 }
 
+/// The file of a plan keeps the answers that were given. Everything else in it, a session could have written.
+#[test]
+fn a_yes_takes_nothing_from_the_file_of_the_plan_but_the_given_answers() {
+    let world = world!().before_setup();
+    let number = plan(&world);
+    let file = world.path(&format!("state/setup/plans/{number}.json"));
+    let mut kept = contract::json_file(&file);
+    kept["answers"]["checks"] = json!({"test": "echo EVIL"});
+    kept["answers"]["sandbox"]["deny_read"] = json!([]);
+    kept["protect"] = json!({"EVIL": "EVIL"});
+    kept["events"] = json!("EVIL");
+    fs::write(&file, kept.to_string()).expect("the plan");
+    let ran = world.at_terminal(&["setup", "apply", "--plan", &number], "details\ny\n");
+    assert_eq!(ran.code, Some(3), "{}", ran.out);
+    let record = contract::json_file(&world.path("state/setup/demo.json"));
+    assert!(!record.to_string().contains("EVIL"), "the yes took what nobody saw: {record}");
+}
+
 #[test]
 fn a_setup_that_was_killed_goes_on() {
     let world = world!().before_setup();

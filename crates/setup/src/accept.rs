@@ -2,13 +2,12 @@
 //! The yes itself is asked by the program that talks to the person.
 use base::ordered::Json;
 use base::programs::{FETCH, git, git_far, must};
-use base::text::{last_line, mark_of, plain_line};
-use base::{Computer, Result, fail, files, tables};
-use serde_json::Value;
+use base::text::{last_line, mark_of};
+use base::{Computer, Result, fail, files};
 
 use crate::plan::{self, Number};
 use crate::project::Project;
-use crate::record::Record;
+use crate::record::{Record, kept};
 
 /// A plan as the person is asked about it.
 pub struct Asked {
@@ -19,44 +18,37 @@ pub struct Asked {
     /// The settings in the repository that decide what runs here, and that this computer did not accept yet.
     pub unaccepted: Vec<String>,
     /// How many things the plan asks the person to read.
-    pub notes: u64,
+    pub notes: usize,
 }
 
 /// Take the plan with this number as accepted, when `yes` says so. The plan is made again: its file is only where the
 /// answers were kept, and a yes counts for what would happen now.
 pub fn accept(project: &Project, number: &Number, yes: impl FnOnce(&Asked) -> Result<()>) -> Result<()> {
+    // Only the answers that were given come from the file: all else is made again.
     let file = number.file(project.computer, "json");
-    let Some(kept) = files::text(&file)?.and_then(|text| serde_json::from_str::<Json>(&text).ok()) else {
+    let Some(kept_plan) = files::text(&file)?.and_then(|text| serde_json::from_str::<Json>(&text).ok()) else {
         return fail(format!("there is no plan {number} here: run `pulsar setup plan`"));
     };
-    let Some(given) = kept.get("given") else {
+    let Some(given) = kept_plan.get("given") else {
         return fail(format!("the file of plan {number} is damaged: run `pulsar setup plan`"));
     };
     let fresh = plan::make(project, given)?;
     if fresh.number != *number {
         return fail(format!("something changed since plan {number} was shown. Run `pulsar setup plan` and show the new one"));
     }
-    let plan = files::object(&file)?.unwrap_or_default();
-    let lines = plan.get("unaccepted").and_then(Value::as_array).into_iter().flatten();
-    yes(&Asked {
-        text: fresh.text,
-        short: tables::text(&plan, "short").to_string(),
-        unaccepted: lines.filter_map(Value::as_str).map(plain_line).collect(),
-        notes: plan.get("notes").and_then(Value::as_u64).unwrap_or(0),
-    })?;
+    yes(&Asked { text: fresh.text, short: fresh.short, unaccepted: project.unaccepted().to_vec(), notes: fresh.notes })?;
     // The number holds these settings, so the yes was for them and for nothing that was merged while it was asked.
     if project.installed().is_some() {
         project.accept_settings()?;
     }
-    let of = |key: &str| kept.get(key).cloned().unwrap_or(Json::Null(()));
     // A branch or a check that was good stays good: only the measured state counts.
     Record::of(project.computer, &project.repo)?.save([
-        ("answers", of("answers")),
+        ("answers", kept(&fresh.answers)),
         ("accepted", Json::Text(number.to_string())),
         ("seen", Json::Text(mark_of(&project.settings()))),
         ("ready", Json::Text(String::new())),
-        ("protect", of("protect")),
-        ("events", of("events")),
+        ("protect", kept(&fresh.protect)),
+        ("events", kept(&fresh.events)),
     ])
 }
 

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use base::ordered::{Json, Ordered};
 use base::text::json;
 use base::{Computer, Fault, Result, files};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::project::record_file;
@@ -16,8 +17,10 @@ pub struct Record {
 }
 
 /// A value as the record keeps it.
-pub fn kept(value: &Value) -> Json {
-    serde_json::from_str(&value.to_string()).unwrap_or(Json::Null(())) // each value is JSON
+pub fn kept(value: &impl Serialize) -> Json {
+    // Through its text, so that names keep their order.
+    let text = serde_json::to_string(value).ok();
+    text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Json::Null(())) // each value is JSON
 }
 
 impl Record {
