@@ -1,93 +1,18 @@
 //! A release as a computer gets it: `release/installer.sh`, `pulsar update` and the way back. A small server of this test
 //! stands in for the release page.
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
 
-use contract::World;
-use contract::world::CONFIG;
 use tempfile::TempDir;
+
+mod site;
+use site::{Site, download, release};
 
 const MINE: &str = env!("CARGO_BIN_EXE_pulsar");
 const INSTALLER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../release/installer.sh");
-const PYTHON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bin/pulsar");
 const COPIES: &str = ".claude/plugins/cache/lucazzola/pulsar";
-
-/// What the page gives at a path. `cut`: it says the whole length, sends the half and hangs up.
-#[derive(Clone)]
-struct File {
-    bytes: Vec<u8>,
-    cut: bool,
-}
-
-#[derive(Default)]
-struct Page {
-    files: BTreeMap<String, File>,
-    asked: Vec<String>,
-}
-
-struct Site {
-    address: String,
-    page: Arc<Mutex<Page>>,
-}
-
-impl Site {
-    fn start() -> Site {
-        let server = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let address = format!("http://{}", server.local_addr().expect("its address"));
-        let page = Arc::new(Mutex::new(Page::default()));
-        let shown = page.clone();
-        std::thread::spawn(move || {
-            for mut line in server.incoming().flatten() {
-                let mut heard = BufReader::new(line.try_clone().expect("the line"));
-                let mut first = String::new();
-                let _ = heard.read_line(&mut first);
-                let mut header = String::new();
-                while heard.read_line(&mut header).is_ok_and(|length| length > 2) {
-                    header.clear();
-                }
-                let path = first.split(' ').nth(1).unwrap_or_default().to_string();
-                let found = {
-                    let mut page = shown.lock().expect("the page");
-                    page.asked.push(path.clone());
-                    page.files.get(&path).cloned()
-                };
-                let (status, File { bytes, cut }) =
-                    found.map_or(("404 Not Found", File { bytes: vec![], cut: false }), |file| ("200 OK", file));
-                let _ = write!(line, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len());
-                let _ = line.write_all(if cut { &bytes[..bytes.len() / 2] } else { &bytes });
-            }
-        });
-        Site { address, page }
-    }
-
-    fn put(&self, path: &str, bytes: &[u8], cut: bool) {
-        self.page.lock().expect("the page").files.insert(path.to_string(), File { bytes: bytes.to_vec(), cut });
-    }
-
-    fn asked(&self) -> Vec<String> {
-        std::mem::take(&mut self.page.lock().expect("the page").asked)
-    }
-}
-
-fn cpu() -> &'static str {
-    std::env::consts::ARCH
-}
-
-fn download(version: &str) -> String {
-    format!("/releases/download/v{version}/pulsar-{}-linux", cpu())
-}
-
-/// The file of a release with the digest of `program`.
-fn release(version: &str, program: &[u8]) -> String {
-    let sum: String = ring::digest::digest(&ring::digest::SHA256, program).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("# of a test\nversion {version}\n{sum} pulsar-{}-linux\n", cpu())
-}
 
 fn says(version: &str) -> Vec<u8> {
     format!("#!/bin/sh\necho 'pulsar {version}'\n").into_bytes()
@@ -337,112 +262,4 @@ fn the_version_of_the_way_back_stays_on_the_disk() {
     let done = here.start(Path::new(MINE), &["update", "--back"]);
     assert!(done.status.success() && text(&done).contains("9.3.0 again, in place of 9.4.0"), "{}", text(&done));
     assert_eq!(there(), 3);
-}
-
-/// Each file of the person's state, settings, keys and timers, with its bytes. The programs are in `state/bin`.
-fn kept(world: &World) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    let mut folders: Vec<PathBuf> = ["state", "config", "units"].iter().map(|name| world.path(name)).collect();
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).expect("a folder").flatten() {
-            let path = entry.path();
-            if path == world.path("state/bin") || path.extension().is_some_and(|end| end == "lock") {
-                continue;
-            }
-            match entry.file_type().expect("its kind") {
-                kind if kind.is_dir() => folders.push(path),
-                kind if kind.is_file() => {
-                    files.insert(path.clone(), fs::read(&path).expect("a file"));
-                }
-                _ => {}
-            }
-        }
-    }
-    files
-}
-
-fn faults(said: &str) -> BTreeSet<String> {
-    let item = |line: &str| line.strip_prefix("FAIL  ").map(|rest| rest.split(':').next().unwrap_or(rest).to_string());
-    said.lines().filter_map(item).collect()
-}
-
-/// The program of the outside suite that stands in for `gh`, `claude` and `systemctl`. Only its own package gets its path
-/// from Cargo, so this builds it beside the program.
-fn stand_in() -> String {
-    let beside = Path::new(MINE).with_file_name("stand-in");
-    let built = Command::new(env!("CARGO")).args(["build", "--quiet", "-p", "contract", "--bin", "stand-in"]).status();
-    assert!(built.expect("Cargo starts").success() && beside.is_file(), "the stand-in is not built");
-    beside.display().to_string()
-}
-
-/// The step from 0.3.22, with the real program in Python on a linked repository with a team, settings, timers and a run.
-#[test]
-fn a_computer_of_0_3_22_keeps_its_state_and_can_go_back() {
-    let world = World::new(&stand_in(), CONFIG).with_reporter().before_setup();
-    let site = Site::start();
-    let run = |program: &Path, args: &[&str]| world.command(program).args(args).stdin(Stdio::null()).output().expect("it starts");
-    let done = |program: &Path, args: &[&str]| {
-        let done = run(program, args);
-        assert!(done.status.success(), "{args:?}: {}", text(&done));
-        text(&done)
-    };
-    // Its setup, to the last gate: one yes, the person's merge, and the rest.
-    done(Path::new(PYTHON), &["install"]);
-    let planned = world.python_at_terminal(&["setup"], "y\n");
-    assert_eq!(planned.code, Some(3), "{}", planned.out);
-    world.merge_setup();
-    done(Path::new(PYTHON), &["setup", "apply"]);
-    let link = world.path("state/bin/pulsar");
-    done(&link, &["sync"]);
-    done(&link, &["set", "reporter.model", "haiku"]);
-    world.write(
-        "state/runs/demo-morning/20261224-070000/meta.json",
-        r#"{"id": "demo-morning", "started": "2026-12-24T07:00:00", "outcome": "done"}"#,
-    );
-    let python = link.canonicalize().expect("the program in Python");
-    let faults_before = faults(&text(&run(&link, &["doctor", "."])));
-    // Each gate is measured, and none asks for anything.
-    let asks_nothing = || {
-        let said = done(&link, &["setup", "status"]);
-        assert!(said.contains("pass  health") && said.contains("All gates pass"), "{said}");
-    };
-    asks_nothing();
-    let before = kept(&world);
-    assert!(before.keys().any(|path| path.extension().is_some_and(|end| end == "timer")), "no timer is in the case");
-
-    let mine = fs::read(MINE).expect("the program");
-    let version = env!("CARGO_PKG_VERSION");
-    site.put("/digests", release(version, &mine).as_bytes(), false);
-    site.put(&download(version), &mine, false);
-    let installed = world
-        .command(Path::new("sh"))
-        .arg(INSTALLER)
-        .env("PULSAR_SITE", &site.address)
-        .env("PULSAR_DIGESTS", format!("{}/digests", site.address))
-        .env("TMPDIR", world.path("tmp"))
-        .current_dir(world.path("tmp"))
-        .stdin(Stdio::null())
-        .output()
-        .expect("sh starts");
-    assert!(installed.status.success(), "{}", text(&installed));
-    assert!(fs::read(&link).expect("the installed program") == mine);
-    let after = kept(&world);
-    let changed: Vec<_> = before.keys().chain(after.keys()).filter(|path| before.get(*path) != after.get(*path)).collect();
-    assert_eq!(changed, Vec::<&PathBuf>::new());
-    let faults_after = faults(&text(&run(&link, &["doctor", "."])));
-    assert!(faults_after.is_subset(&faults_before), "new faults: {:?}", faults_after.difference(&faults_before));
-    asks_nothing();
-
-    let back = done(&link, &["update", "--back"]);
-    assert!(back.contains("is version 0.3.22 again"), "{back}");
-    assert_eq!(link.canonicalize().expect("a program"), python);
-    done(&link, &["sync"]);
-    assert!(done(&link, &["list"]).contains("demo-morning"));
-
-    // The time of the timer comes: the command of its service, through the installed link.
-    let runs = || fs::read_dir(world.path("state/runs/demo-morning")).expect("the runs").count();
-    let earlier = runs();
-    let words = world.timer_command("demo-morning");
-    let fired = done(&link, &words.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(runs(), earlier + 1, "no run began: {fired}");
 }

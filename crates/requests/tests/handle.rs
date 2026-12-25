@@ -745,7 +745,8 @@ fn without_times(text: &str) -> String {
 #[test]
 fn the_files_keep_the_form_that_the_version_before_reads_and_adds_to() {
     let place = Place::new();
-    let (results, log, seen) = (include_str!("fixed/results.json"), include_str!("fixed/requests-log.txt"), include_str!("fixed/seen.json"));
+    let (results, log, seen) =
+        (include_str!("fixed/results.json"), include_str!("fixed/requests-log.txt"), include_str!("fixed/seen.json"));
     let [first, second, third] = [numbered(1, "pause", json!({})), numbered(2, "resume", json!({})), numbered(0xf, "stop", nightly())];
     let file = |name: &str| place.text(&format!("state/page/demo/{name}"));
     place.look(&[sent(&first)]);

@@ -121,7 +121,8 @@ fn computers_that_write_the_ledger_at_once_lose_no_line() {
     // Version 0.3.22 reads each line: the same keys and values, written with the same signs.
     let fixed = include_str!("fixed/ledger-line.json").trim_end();
     let one = table(&lines).values().next().expect("a line");
-    let of = |line: &Value| table(line).iter().map(|(key, value)| (key.clone(), value.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    let of =
+        |line: &Value| table(line).iter().map(|(key, value)| (key.clone(), value.clone())).collect::<std::collections::BTreeMap<_, _>>();
     let ours: Value = serde_json::from_str(&without_times(&one.to_string())).expect("JSON");
     assert_eq!(of(&ours), of(&serde_json::from_str(fixed).expect("JSON")));
     let first = text.split_once(": ").and_then(|(_, rest)| rest.split_once('}')).map(|(line, _)| format!("{line}}}")).expect("a line");

@@ -101,7 +101,8 @@ fn a_session_s_things_are_kept_in_the_form_of_the_version_before() {
 
     assert_eq!(collects(&at("home"), &session.0), (5, 2));
     is_kept_as(&at("home"), include_str!("fixed/media-first.json"));
-    let mut files: Vec<_> = fs::read_dir(at("home/state/page/demo/media")).expect("the store").flatten().map(|entry| entry.file_name()).collect();
+    let mut files: Vec<_> =
+        fs::read_dir(at("home/state/page/demo/media")).expect("the store").flatten().map(|entry| entry.file_name()).collect();
     files.sort();
     assert_eq!(files.len(), 5, "three files, the index and the lock: {files:?}");
 
