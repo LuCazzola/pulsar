@@ -604,8 +604,8 @@ pub fn joined(text: &str) -> String {
     let cut = |line: &str, name: &String| line.trim_start_matches('\t').strip_prefix(name.as_str()).map(str::to_string);
     let rest: Vec<String> = names.iter().flat_map(|name| text.lines().filter_map(move |line| cut(line, name))).collect();
     text = [vec![text], rest].concat().join("\n");
-    let text = pattern!(r#"\$([0-9!@*?#$-]|[A-Za-z_]\w*(['"\\]))"#).replace_all(&text, " $2");
-    let text = pattern!(r#"\$(['"])"#).replace_all(&text, "$1").replace(['\'', '"', '\\'], "");
+    let text = pattern!(r#"\$(['"])"#).replace_all(&text, "$1");
+    let text = pattern!(r#"\$([0-9!@*?#$-]|[A-Za-z_]\w*(['"\\]))"#).replace_all(&text, " $2").replace(['\'', '"', '\\'], "");
     pattern!(r"\$\{\w+[^\w\s]+|[`}]").replace_all(&text, " ").into()
 }
 
@@ -765,6 +765,7 @@ mod tests {
             assert!(calls(text), "{text}");
         }
         assert!(read("a=(1)[[ gh a").is_err(), "it is a part of the list's word");
+        assert!(calls("$x$''g'h' a 'b"), "also where nothing can be read");
         let quoted = commands("cat \\1<<2\n$(gh a)\n2\n");
         assert!(quoted.iter().any(|part| part.words == ["gh", "a"]), "the text of this one is expanded");
     }
