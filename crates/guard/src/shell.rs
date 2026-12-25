@@ -516,7 +516,7 @@ pub fn joined(text: &str) -> String {
 /// After a fault the shell can start anew behind a `\` at the end of a line, so there the lines are also apart.
 fn split(text: &str, out: &mut Vec<Part>) {
     let mut found = BTreeSet::new();
-    for text in [text.replace(['\'', '"', '`'], " "), joined(text), joined(&text.replace("\\\n", "\n"))] {
+    for text in [text.replace(['\'', '"', '`'], " "), joined(text), joined(&text.replace('\\', ""))] {
         for line in text.split([';', '&', '|', '(', ')', '\n']) {
             let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
             if !words.is_empty() && !found.contains(&words) {
@@ -619,6 +619,7 @@ mod tests {
             "a=(<<E(\n",
             "a[1]=(\\<(=*\\\n",
             "<<-E\ta=(x&>f\n",
+            "a=(<<E # \\\\\n",
         ] {
             for (command, after) in [("gh a", ""), ("g'h' a", ""), ("\\gh a", "\nE\n"), ("$(gh a)", "\n2\n#')\"")] {
                 let text = format!("{text}{command}{after}");
