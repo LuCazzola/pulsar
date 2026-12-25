@@ -7,8 +7,10 @@ use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables};
 use github::{Gh, data, lines, milestones};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use jobs::{asked, store};
 use run::stop;
 
+use crate::person::Person;
 use crate::shape::{Act, AgentSetting, Name, Number, Prefer, Setting};
 use crate::{Desk, No};
 
@@ -45,7 +47,7 @@ impl<'a> Actions<'a> {
     }
 
     /// What the person hears when it is done.
-    pub fn act(&mut self, act: &Act) -> Done {
+    pub fn act(&mut self, act: &Act, login: &str) -> Done {
         let (computer, repo) = (self.desk.computer, self.desk.repo);
         match act {
             Act::Pause => {
@@ -107,15 +109,29 @@ impl<'a> Actions<'a> {
                 milestones::set_due(computer, &self.gh(), number.get(), *due)?;
                 Ok(due.map_or_else(|| "The milestone has no due date now.".into(), |day| format!("The milestone is due on {day}.")))
             }
-            Act::Answer { .. }
-            | Act::AskAbout { .. }
-            | Act::JobStop { .. }
-            | Act::JobAsk { .. }
-            | Act::TalkStart { .. }
-            | Act::TalkAnswer { .. }
-            | Act::TalkCreate { .. }
-            | Act::TalkCancel { .. } => No::because("This version of pulsar does not do that from the page yet, so nothing changed."),
+            Act::Answer { ask, value, head } => {
+                self.github = true;
+                self.person(login).answer(&self.base(), ask, value, head)
+            }
+            Act::AskAbout { item, text, at } => {
+                let said = self.person(login).ask_about(item, text, *at)?;
+                self.github = true;
+                Ok(said)
+            }
+            // No agent takes part, so it works in a pause too.
+            Act::JobStop { job } => {
+                let found = store::read(computer, job)?.filter(|found| found.repo == repo);
+                let Some(found) = found else { return No::because("This computer has no such job of this project.") };
+                Ok(format!("{}.", asked::stop(computer, &found, "the person stopped it on the page")?))
+            }
+            Act::JobAsk { .. } | Act::TalkStart { .. } | Act::TalkAnswer { .. } | Act::TalkCreate { .. } | Act::TalkCancel { .. } => {
+                No::because("This version of pulsar does not do that from the page yet, so nothing changed.")
+            }
         }
+    }
+
+    fn person<'b>(&'b self, login: &'b str) -> Person<'b> {
+        Person { computer: self.desk.computer, repo: self.desk.repo, policy: self.desk.policy, gh: self.gh(), login }
     }
 
     /// The login of the person on this computer, in the cache clone.

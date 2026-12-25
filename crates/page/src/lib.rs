@@ -43,6 +43,9 @@ mod times;
 pub mod token;
 mod words;
 
+pub use known::note_question;
+pub use publish::PageLock;
+
 /// The folder in a working copy that is the session's own, and the one in it with what the session shows.
 const SCRATCH: &str = ".pulsar-run";
 const FOLDER: &str = "show";

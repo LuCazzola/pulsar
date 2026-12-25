@@ -41,7 +41,7 @@ class Box:
 def handle():
     """One look."""
     files = {path: f"sum {path}" for path in given["files"]}
-    return inbox.handle(Box(), "demo", "acme/demo", "head", files, {"owner": OWNER, "app": "", "people": [], "control": []})
+    return inbox.handle(Box(), "demo", "acme/demo", "head", files, {"owner": OWNER, "app": given.get("app", ""), "people": [], "control": []})
 
 
 print("\n" + json.dumps({"read": read, "handle": handle}[given["part"]]()))
