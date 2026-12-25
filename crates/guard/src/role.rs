@@ -396,4 +396,24 @@ mod tests {
             assert!(!touches(path, place), "{path} {place}");
         }
     }
+
+    /// Each row of `tests/test_guard.sh` that an agent's session has: the code that it expects, its role, its name there and
+    /// the call. The rows of a person's session are `hook questions`.
+    #[test]
+    fn each_row_of_the_python_guards_test() {
+        let rows: Vec<(u8, String, String, String)> = serde_json::from_str(include_str!("test_guard_rows.json")).expect("the rows");
+        let made = tempfile::tempdir().expect("a folder");
+        let top = made.path().canonicalize().expect("its real path");
+        let (work, temporary) = (top.join("work"), std::env::temp_dir());
+        std::fs::create_dir(&work).expect("a folder");
+        let places = Places { home: top.join("home"), state: top.join("state"), temporary };
+        for (code, can, name, event) in rows {
+            let note = serde_json::json!({"can": can, "repository": "o/r", "protect": ["GOALS.md", "conftest.py", ".github/", "configs/limits.yaml"]});
+            std::fs::write(top.join("session.json"), note.to_string()).expect("a note");
+            let event = event.replace("{work}", work.to_str().expect("UTF-8")).replace("{top}", top.to_str().expect("UTF-8"));
+            let event = event.replace("{tmp}", places.temporary.to_str().expect("UTF-8"));
+            let said = crate::claude_code::read(&event).and_then(|asked| check(&asked, &work, &places));
+            assert_eq!(said.is_err(), code == 2, "{name}: {said:?}");
+        }
+    }
 }

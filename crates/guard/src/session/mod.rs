@@ -1,5 +1,7 @@
 //! The session guard: the rules that need GitHub's answer or a memory of the session.
 pub mod api;
+#[cfg(test)]
+mod from_python;
 mod github;
 mod memory;
 pub mod runner;
