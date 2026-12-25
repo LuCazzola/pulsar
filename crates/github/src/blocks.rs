@@ -40,16 +40,30 @@ pub fn is_persons_question(comment: &Comment, policy: &Policy) -> bool {
     policy.may_answer(comment.user.as_ref()) && has_text(ABOUT, comment)
 }
 
+/// One question of a person about the report, or one reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub of_a_person: bool,
+    pub text: String,
+    pub when: String,
+}
+
+/// The questions and the replies of one item, in the order of the comments. The words of anybody else are not in it.
+pub fn said(comments: &[Comment], policy: &Policy) -> Vec<Said> {
+    let word = |comment: &Comment| {
+        let of_a_person = is_persons_question(comment, policy);
+        if !of_a_person && !policy.is_record(comment) {
+            return None;
+        }
+        let block = read::<Value>(if of_a_person { ABOUT } else { REPLY }, comment.text())?;
+        Some(Said { of_a_person, text: block["text"].as_str()?.into(), when: comment.when().into() })
+    };
+    comments.iter().filter_map(word).collect()
+}
+
 /// Whether a person's question about the report has no reply yet. The comments stand oldest first.
 pub fn a_question_waits(comments: &[Comment], policy: &Policy) -> bool {
-    let word = |comment: &Comment| {
-        if is_persons_question(comment, policy) {
-            Some(true)
-        } else {
-            (policy.is_record(comment) && has_text(REPLY, comment)).then_some(false)
-        }
-    };
-    comments.iter().rev().find_map(word).unwrap_or(false)
+    said(comments, policy).last().is_some_and(|last| last.of_a_person)
 }
 
 #[cfg(test)]

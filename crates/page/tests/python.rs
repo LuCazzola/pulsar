@@ -7,8 +7,8 @@ use base::systemd::Systemd;
 use base::{Computer, Table};
 use page::chart::Chart;
 use page::item::{Item, What};
-use page::qr;
 use page::store::Store;
+use page::{qr, site};
 use serde_json::{Value, json};
 
 /// What a script says in JSON, with this input. It finds the Python program, and nothing of the person.
@@ -21,7 +21,7 @@ fn python(home: &Path, script: &str, input: &Value) -> Value {
         .env("PULSAR_HOME", home.join("state"))
         .env("PULSAR_CONFIG", home.join("config"))
         .env("PYTHONDONTWRITEBYTECODE", "1");
-    let said = answer_to(python, &input.to_string(), Some(120));
+    let said = answer_to(python, input.to_string(), Some(120));
     assert!(said.ok, "{}", said.err);
     serde_json::from_slice(&said.out).expect("JSON")
 }
@@ -138,6 +138,14 @@ fn the_numbers_of_an_agent_become_the_same_chart() {
     let ours = Item::new(5, "A".into(), "It is new.".into(), What::Chart(chart)).expect("an item");
     assert_eq!(serde_json::to_value(&ours).expect("JSON"), theirs[2]);
     assert_eq!(json!(["", ours.id()]), json!([theirs[0], theirs[1]]));
+}
+
+#[test]
+fn a_page_of_ones_own_has_the_same_files_and_a_terminal_shows_the_same_code() {
+    let made = tempfile::tempdir().expect("a folder");
+    let script = "from pulsar_core.bridge import qr, site\nprint(json.dumps([site.stamp_of(site.files_of(asked)), qr.lines(qr.encode(asked.encode()))]))";
+    let code = qr::encode(b"Acme").expect("it fits");
+    assert_eq!(json!([site::stamp_of(&site::files_of("Acme")), qr::lines(&code)]), python(made.path(), script, &json!("Acme")));
 }
 
 #[test]

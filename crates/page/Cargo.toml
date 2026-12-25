@@ -8,8 +8,11 @@ publish = false
 
 [dependencies]
 base = { path = "../base", version = "0.4.0-dev" }
+desk = { path = "../desk", version = "0.4.0-dev" }
+github = { path = "../github", version = "0.4.0-dev" }
 guard = { path = "../guard", version = "0.4.0-dev" }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
+jobs = { path = "../jobs", version = "0.4.0-dev" }
 regex = "1"
 ring = "0.17"
 rustix = { version = "1", features = ["fs"] }
@@ -17,11 +20,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = { version = "1", features = ["derive"] }
 # Python reads each number to its last digit, and the id of a chart is a hash of its numbers.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+session = { path = "../session", version = "0.4.0-dev" }
+tempfile = "3"
 # Its feature `rustls` brings a second library for keys. `ring` is here already, so the calls use that one.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
-
-[dev-dependencies]
-tempfile = "3"
 
 [lib]
 doctest = false

@@ -26,12 +26,14 @@ pub mod notebook;
 pub mod pushing;
 pub mod reading;
 pub mod records;
+pub mod reply;
 pub mod reviews;
 pub mod rights;
 pub mod runner;
 pub mod session;
 pub mod trust;
 pub mod unblock;
+pub mod waiting;
 pub mod writers;
 pub mod writing;
 
