@@ -270,7 +270,9 @@ pub fn back(computer: &Computer) -> Result<()> {
 /// The installed program, when its file is still the one that was installed: the name of its folder has the hash of then.
 pub fn whole(computer: &Computer) -> Result<PathBuf> {
     let link = computer.installed();
-    let file = link.canonicalize().map_err(|_| Fault::at(&link, "is not there. Run `pulsar update`"))?;
+    let file = link
+        .canonicalize()
+        .map_err(|_| Fault::at(&link, "is not there. Run `pulsar update`, or `pulsar install` with a downloaded program"))?;
     let hash = mark(&fs::read(&file).map_err(|error| Fault::at(&file, error))?);
     let name = file.ancestors().nth(2).and_then(Path::file_name).unwrap_or_default().to_string_lossy();
     // `<version>-<hash>`, or `<version>-<hash>.<count>`.
@@ -279,8 +281,8 @@ pub fn whole(computer: &Computer) -> Result<PathBuf> {
     }
     Err(Fault::at(
         &file,
-        "is not as this program installs it: somebody changed it, or it is the program in Python. Run `pulsar update`. A local change is \
-         lost then",
+        "is not as this program installs it: somebody changed it, or it is the program in Python. Run `pulsar update`, or \
+         `pulsar install` with a downloaded program. A local change is lost then",
     ))
 }
 
