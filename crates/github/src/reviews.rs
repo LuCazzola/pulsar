@@ -2,6 +2,7 @@
 use base::repository::{Clone as Cached, collection};
 use base::text::{cut, plain_line};
 use base::{Computer, Fault, Result, consent, fail, tables};
+use guard::role::touches;
 use guard::trust::Standing;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,7 +13,7 @@ use crate::trust::Whose;
 use crate::{Gh, Policy};
 
 /// The commit status that lets a pull request merge.
-const REVIEW: &str = "pulsar/review";
+pub(crate) const REVIEW: &str = "pulsar/review";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checks {
@@ -52,16 +53,29 @@ impl Checks {
     }
 }
 
-/// The word of the newest review status when the reviewer or the owner posted it, else "": everybody who can push can post
-/// one. And what the checks say.
-pub fn review_of(gh: &Gh, sha: &str, policy: &Policy) -> Result<(String, Checks)> {
-    let commit = format!("/commits/{sha}");
+/// The newest review status of a commit. Everybody who can push can post one, so its creator decides what it is worth.
+pub(crate) fn last_review(gh: &Gh, sha: &str) -> Result<Option<Status>> {
     // Only this list says who posted a status. The other one has the newest of each.
-    let posted: Vec<Status> = gh.all(&format!("{commit}/statuses"))?;
+    let posted: Vec<Status> = gh.all(&format!("/commits/{sha}/statuses"))?;
+    Ok(posted.into_iter().find(|status| status.context == REVIEW))
+}
+
+/// What the checks of a commit say, but for its review.
+pub(crate) fn checks_of(gh: &Gh, sha: &str) -> Result<Checks> {
+    let now: Vec<Status> = gh.all_under(&format!("/commits/{sha}/status"), "statuses")?;
+    Ok(Checks::of(&gh.all_under::<CheckRun>(&format!("/commits/{sha}/check-runs"), "check_runs")?, &now))
+}
+
+/// The words of the reviewer's status. Two pull requests can have one commit, so they name the pull request and its target.
+pub(crate) fn approval(number: u64, target: &str) -> String {
+    format!("The reviewer approved #{number} into {target}").chars().take(140).collect()
+}
+
+/// The word of the newest review status when the reviewer or the owner posted it, else "". And what the checks say.
+pub fn review_of(gh: &Gh, sha: &str, policy: &Policy) -> Result<(String, Checks)> {
     let ours = |status: &Status| matches!(policy.standing(status.creator.as_ref()), Some(Standing::Agents | Standing::Owner));
-    let review = posted.into_iter().find(|status| status.context == REVIEW).filter(ours).map(|status| status.state);
-    let now: Vec<Status> = gh.all_under(&format!("{commit}/status"), "statuses")?;
-    Ok((review.unwrap_or_default(), Checks::of(&gh.all_under::<CheckRun>(&format!("{commit}/check-runs"), "check_runs")?, &now)))
+    let review = last_review(gh, sha)?.filter(ours).map(|status| status.state);
+    Ok((review.unwrap_or_default(), checks_of(gh, sha)?))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,18 +116,6 @@ impl MergeRules {
         let files: Vec<Changed> = gh.all(&format!("/pulls/{}/files", pull.number))?;
         let mut names = files.iter().flat_map(|file| std::iter::once(&file.filename).chain(&file.previous_filename));
         Ok(names.any(|name| self.paths.iter().any(|rule| touches(name, rule))))
-    }
-}
-
-/// Whether a changed file is under a rule. A name with no `/` is that file at any depth, a single name that ends in `/` is
-/// that folder at any depth, and all else is a path from the top. Some disks do not tell large letters from small ones.
-fn touches(path: &str, rule: &str) -> bool {
-    let (path, rule) = (path.to_lowercase(), rule.to_lowercase());
-    match rule.strip_suffix('/').unwrap_or(&rule) {
-        name if !rule.contains('/') => path.rsplit('/').next() == Some(name),
-        folder if rule.ends_with('/') && !folder.contains('/') => path.split('/').any(|part| part == folder),
-        // Where a folder above it was, a file or a link can stand now.
-        place => path == place || path.starts_with(&format!("{place}/")) || place.starts_with(&format!("{path}/")),
     }
 }
 
@@ -201,7 +203,7 @@ mod tests {
     #[test]
     fn only_a_check_that_passed_is_a_success() {
         let run = |status: &str, end: Option<&str>| CheckRun { status: status.into(), conclusion: end.map(str::to_string) };
-        let status = |state: &str, context: &str| Status { state: state.into(), context: context.into(), creator: None };
+        let status = |state: &str, context: &str| Status { state: state.into(), context: context.into(), description: None, creator: None };
         let done = |end: &str| run("completed", Some(end));
         assert_eq!(Checks::of(&[], &[]), Checks::None);
         assert_eq!(Checks::of(&[done("skipped")], &[status("success", REVIEW)]), Checks::None);
