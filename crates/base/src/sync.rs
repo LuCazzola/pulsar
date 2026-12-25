@@ -80,7 +80,7 @@ pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
         url,
         zone: tables::text(tables::table(&config, "schedule"), "timezone").to_string(),
         methods: team::methods(computer, repo)?,
-        owner_branches: tables::texts(&config, "merge", "owner_branches")?,
+        owner_branches: tables::owner_branches(&config)?,
     };
     let mut wanted = sync.agents()?;
     sync.constellations(&mut wanted)?;

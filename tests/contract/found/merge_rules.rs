@@ -2,7 +2,7 @@
 //!
 //! The Rust program refuses the list, and reads the files of the very commit that merges. Where Python does otherwise, a case
 //! says so, and it fails on the day when Python does it too.
-use contract::stage::{Pull, Stage, Step, config, does, refused};
+use contract::stage::{Pull, Stage, Step, TARGET, config, does, refused};
 use contract::{program, world};
 use serde_json::json;
 
@@ -70,6 +70,54 @@ fn the_files_of_another_commit_decide_no_merge_in_rust() {
     files(&stage, "docs/other.md");
     stage.session("reviewer", approves(&stage, &good, does));
     assert_eq!(merges(&stage), usize::from(in_python()));
+}
+
+/// Such a rule fits no branch, so it would keep none. The Rust program makes no routine with it.
+#[test]
+fn a_rule_that_names_no_branch_makes_no_routine_in_rust() {
+    let python = program::that_does("sync") == program::python();
+    for rule in ["agents/pulsar/*", "refs/heads/agents/pulsar/main", "agents/pulsar/main"] {
+        let world = world!(&format!("{}[merge]\nowner_branches = [\"{rule}\"]\n", config()));
+        let ran = world.pulsar(&["sync"]);
+        let said = format!("{}{}", ran.out, ran.err);
+        // The last one is a good name: it is the target of the agents, so both programs refuse it, for that reason.
+        let fits = rule == "agents/pulsar/main";
+        assert_eq!(ran.code == Some(0), python && !fits, "{rule}: {ran:?}");
+        assert!(python || said.contains(if fits { "is an owner branch" } else { "names no branch" }), "{rule}: {ran:?}");
+    }
+}
+
+/// A commit that puts an owner's file back to its text on the default branch takes the owner's change out of the target.
+#[test]
+fn a_file_put_back_to_main_is_a_change_of_it_in_rust() {
+    let stage = stage("[merge]\nowner_merges = [\"src/\"]\n");
+    stage.commit("main", "main", "src/base.py", "x = 0\n");
+    stage.commit(TARGET, "main", "src/base.py", "x = 1\n");
+    let mut back = stage.work(9);
+    back.sha = stage.commit(&back.branch, TARGET, "src/base.py", "x = 0\n");
+    stage.pulls(&[&back]);
+    files(&stage, "docs/other.md");
+    stage.session("reviewer", approves(&stage, &back, does));
+    assert_eq!(merges(&stage), usize::from(in_python()));
+}
+
+/// The setup takes no rule with which no session would start.
+#[test]
+fn the_setup_refuses_a_rule_that_no_run_takes_in_rust() {
+    let python = program::that_does("setup") == program::python();
+    let world = world!().before_setup();
+    let plans = |rule: &str| {
+        let answers = world.path("answers.json");
+        std::fs::write(&answers, json!({"protect": {"paths": [rule]}}).to_string()).expect("the answers");
+        world.pulsar(&["setup", "plan", "--answers", &answers.display().to_string()])
+    };
+    for rule in ["src/**", "./src"] {
+        let ran = plans(rule);
+        assert_eq!(ran.code == Some(0), python, "{rule}: {ran:?}");
+        assert!(python || format!("{}{}", ran.out, ran.err).contains("fits no file"), "{ran:?}");
+    }
+    let good = plans("src/api");
+    assert_eq!(good.code, Some(0), "{good:?}");
 }
 
 /// `runs_checks` in quotes still says that a check must have run. Python read it so before.

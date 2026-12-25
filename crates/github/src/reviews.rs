@@ -103,7 +103,7 @@ pub struct MergeRules {
 impl MergeRules {
     /// A fault when a list cannot be read: what the owner keeps for themself is then not known, so nothing merges.
     pub fn of(config: &Table) -> Result<MergeRules> {
-        let branches = tables::texts(config, "merge", "owner_branches")?;
+        let branches = tables::owner_branches(config)?;
         Ok(MergeRules { branches, paths: tables::owner_merges(config)? })
     }
 

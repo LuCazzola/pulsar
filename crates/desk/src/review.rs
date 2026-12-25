@@ -269,7 +269,7 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     }
     // GitHub lists the files of the branch as it is at that moment. The second look reads the very commit that merges.
     let kept = now.merges.are_the_owners(github, &pull)?
-        || now.merges.keeps_files() && now.merges.keeps(&Commits::with(now.hands.tray()?, &now.clone)?.changed(sha, target.branch())?);
+        || now.merges.keeps_files() && now.merges.keeps(&Commits::with(now.hands.tray()?, &now.clone)?.brings(sha, target.branch())?);
     if kept {
         return Ok(Merging::Left); // the page and `pulsar waiting` say that it waits for the owner
     }

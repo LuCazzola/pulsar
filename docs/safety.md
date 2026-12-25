@@ -104,7 +104,7 @@ This does not cover the files that your setup command starts, such as a `Makefil
 
 `[ci]` is not among the settings that need your yes. A person who can merge can set `runs_checks = false` there, and then the reviewer's approval no longer waits for a check that never started. A check that failed or still runs holds the merge as before.
 
-The Rust program starts no session with a rule in `[merge] owner_merges` that no file of the repository can fit, such as `/src` or `src/**`: it would keep nothing, and you would not know. In `[protect] paths` it refuses `src/**` and `./src` for the same reason. There `/src` stays a place of your computer, outside the repository, so it protects no file of it.
+The Rust program starts no session with a rule in `[merge] owner_merges` that no file of the repository can fit, such as `/src` or `src/**`: it would keep nothing, and you would not know. The same holds for a rule in `[merge] owner_branches` that names no branch, such as `agents/*` or `refs/heads/main`. In `[protect] paths` it refuses `src/**` and `./src` for the same reason, at the setup too. There `/src` stays a place of your computer, outside the repository, so it protects no file of it.
 
 ## Updates of pulsar
 

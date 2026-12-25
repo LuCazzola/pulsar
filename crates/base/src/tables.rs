@@ -88,6 +88,32 @@ pub fn owner_merges(settings: &Table) -> Result<Vec<String>> {
     fitting(settings, "merge", "owner_merges", |rule| is_outside(rule) || fits_nothing(rule))
 }
 
+/// `[merge] owner_branches`: the whole names of branches. A fault for a rule that can be no name, such as `agents/*`, or for
+/// `refs/heads/` in front: it would keep no branch.
+pub fn owner_branches(settings: &Table) -> Result<Vec<String>> {
+    let all = texts(settings, "merge", "owner_branches")?;
+    match all.iter().find(|rule| !is_branch(rule)) {
+        None => Ok(all),
+        Some(rule) => Err(Fault::new(format!(
+            "`[merge] owner_branches` in config.toml has the rule `{}`, which names no branch. Write the whole name of one \
+             branch (`release`, `agents/pulsar/main`), with no `*` and no `refs/heads/` in front",
+            rule.escape_debug()
+        ))),
+    }
+}
+
+/// Whether git takes this as the name of a branch, as `git check-ref-format` does.
+fn is_branch(name: &str) -> bool {
+    let odd = |sign: char| sign.is_control() || " *?[~^:\\".contains(sign);
+    !name.starts_with("refs/")
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains(odd)
+        && name.split('/').all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
 /// `[protect] paths`. A rule that begins with `/` or `~`, or has `..`, names a place outside the repository and stays.
 pub fn protect_paths(settings: &Table) -> Result<Vec<String>> {
     fitting(settings, "protect", "paths", |rule| !is_outside(rule) && fits_nothing(rule))
@@ -138,6 +164,41 @@ mod tests {
         let table = parse(text).expect("TOML");
         assert_eq!((&table["when"], &table["day"]), (&Value::from("2026-12-24 07:00:00+00:00"), &Value::from("2026-12-24")));
         assert_eq!(table["branches"]["alpha"]["a"].to_string(), "2.0");
+    }
+
+    #[test]
+    fn a_rule_that_names_no_branch_is_a_fault() {
+        let read = |value: &str| owner_branches(&parse(&format!("[merge]\nowner_branches = {value}")).expect("TOML"));
+        let good = ["main", "release/1.0", "agents/pulsar/main", "fix#3", "a-b_c", "v1@x"];
+        assert_eq!(read(&format!("{good:?}")).expect("the list"), good);
+        let bad = [
+            "agents/pulsar/*",
+            "refs/heads/agents/pulsar/main",
+            "refs/tags/v1",
+            " main",
+            "main ",
+            "/main",
+            "main/",
+            "a//b",
+            "a..b",
+            "-x",
+            "x.",
+            ".x",
+            "a/.b",
+            "x.lock",
+            "a@{1}",
+            "a:b",
+            "a~1",
+            "a^",
+            "a?",
+            "a[1]",
+            "a\\b",
+            "a b",
+        ];
+        for rule in bad {
+            assert!(read(&format!("[{rule:?}]")).is_err(), "{rule}");
+        }
+        assert!(read(r#""main""#).is_err(), "a text is no list");
     }
 
     #[test]
