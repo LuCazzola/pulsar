@@ -50,10 +50,38 @@ fn the_program_passes_its_outside_cases_around_a_run_of_python() {
     passes("tests/cases_with_pythons_run", &[("CONTRACT_PYTHONS_RUN", "1")]);
 }
 
-fn passes(folder: &str, env: &[(&str, &str)]) {
-    let cases = cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).unwrap_or_else(|fault| panic!("{fault}"));
+/// A new case of the outside suite is in no list until somebody names it, and then nothing runs it on this program.
+#[test]
+fn each_outside_case_is_in_a_list() {
+    let mut listed = listed_in("tests/cases");
+    listed.extend(listed_in("tests/cases_with_pythons_run"));
+    let done = suite().args(["--", "--list"]).output().expect("Cargo starts");
+    let (out, err) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    assert!(done.status.success(), "{out}\n{err}");
+    let unlisted = unlisted(&listed, &out);
+    assert!(unlisted.is_empty(), "name each in tests/cases/, or in tests/cases_with_pythons_run/ with the reason: {unlisted:#?}");
+}
+
+/// The cases in the output of `--list` that are not in `listed`.
+fn unlisted<'a>(listed: &BTreeSet<String>, list: &'a str) -> Vec<&'a str> {
+    let all = list.lines().filter_map(|line| line.strip_suffix(": test"));
+    all.filter(|case| !listed.contains(*case)).collect()
+}
+
+fn listed_in(folder: &str) -> BTreeSet<String> {
+    cases(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).unwrap_or_else(|fault| panic!("{fault}"))
+}
+
+/// Cargo on the outside suite, with this program as the one under test.
+fn suite() -> Command {
     let mut cargo = Command::new(env!("CARGO"));
     cargo.args(["test", "--locked", "-p", "contract", "--test", "all"]).env("PULSAR_BIN", env!("CARGO_BIN_EXE_pulsar"));
+    cargo
+}
+
+fn passes(folder: &str, env: &[(&str, &str)]) {
+    let cases = listed_in(folder);
+    let mut cargo = suite();
     cargo.envs(env.iter().copied());
     cargo.args(["--", "--exact"]).args(&cases);
     let done = cargo.output().expect("Cargo starts");
@@ -106,4 +134,10 @@ fn a_case_that_did_not_run_is_found() {
     let cases = cases_of(&[("desk.txt", "one\ntwo\n\nthree\n")]).expect("cases");
     let output = "test desk::one ... ok\ntest desk::two_more ... ok\ntest desk::three ... ignored\n";
     assert_eq!(not_run(&cases, output), ["desk::", "desk::three", "desk::two"]);
+}
+
+#[test]
+fn a_case_that_is_in_no_list_is_found() {
+    let listed = cases_of(&[("desk.txt", "one\n")]).expect("cases");
+    assert_eq!(unlisted(&listed, "desk::one: test\ndesk::two: test\n\n2 tests, 0 benchmarks\n"), ["desk::two"]);
 }

@@ -27,7 +27,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with`, `commands::status_counts_the_ready_tasks_of_each_line` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
-| `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong` |
+| `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong`, `setup::doctor_finds_no_lock_when_the_token_of_one_role_writes_code`, `setup::doctor_names_a_branch_that_takes_the_review_from_a_wrong_app`, `setup::doctor_names_a_branch_that_takes_work_without_the_review`, `setup::doctor_names_a_default_branch_that_one_person_can_change`, `setup::doctor_names_a_page_that_a_session_can_reach`, `setup::doctor_names_a_state_repository_that_is_somebodys_work`, `setup::doctor_names_another_site_at_the_address_of_the_page`, `setup::doctor_names_what_is_wrong_with_the_page`, `setup::doctor_takes_no_date_of_the_repository_for_a_test_of_the_checks`, `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22`. Known differences: `doctor::a_changed_program_is_found_without_the_plugin`, `doctor::a_github_that_gives_no_answer_is_never_a_pass`, `doctor::an_unknown_number_of_people_is_told`, `doctor::a_file_that_is_not_of_pulsar_is_noted` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
 | `accept` | `stops::accept_takes_a_yes_at_a_terminal_only`, `stops::a_merge_before_the_yes_is_not_accepted_with_it`, `stops::another_default_branch_is_taken_with_a_yes_only` |
 | `approve` | `desk::an_owners_approval_is_for_the_commit_that_they_name`. `guards::each_role_has_acts_that_are_not_its_own` refuses it to a session |
@@ -77,9 +77,9 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready. The cases with `the_same_plan` start `setup plan` of the Rust program by itself: the plan is not in `IN_RUST` until the program can also start it.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22` compares each item of `doctor` on the same files, whichever program looks first. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready. The cases with `the_same_plan` start `setup plan` of the Rust program by itself: the plan is not in `IN_RUST` until the program can also start it.
 
-The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. The files in `crates/pulsar/tests/cases/` name the cases that run on it in the CI: `<subject>.txt` has one case of `<subject>::` on each line.
+The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. The files in `crates/pulsar/tests/cases/` name the cases that run on it in the CI: `<subject>.txt` has one case of `<subject>::` on each line. A case that the Rust program cannot pass with its own run is in `cases_with_pythons_run/`. A case in neither folder fails `each_outside_case_is_in_a_list`.
 
 What its commands leave out, until the crate that they need is there:
 
@@ -220,6 +220,20 @@ Known difference: Python's `verify` leaves a refused folder of `[sandbox]` out i
 - It needs a remote on GitHub.
 - Its copy has the staged files too, which Python misses.
 - It reads the result of a check from a file of that check, and never from the words of a session.
+
+Known difference: Python's `doctor` sees a changed program only with `--plugin`. The Rust one compares the installed file with the hash in the name of its folder, also without the plugin. `doctor::a_changed_program_is_found_without_the_plugin` shows both.
+
+Known difference: without an answer of GitHub, Python's `doctor` still passes three items. They are who is trusted, who controls pulsar, and whether the owner's workflow knows the app. The Rust one says "not known", and fails them. `doctor::a_github_that_gives_no_answer_is_never_a_pass` shows both.
+
+Known difference: when GitHub does not say who can push to a protected default branch, Python's `doctor` leaves out the line "no single person changes main". The Rust one prints a note that it is not known. `doctor::an_unknown_number_of_people_is_told` shows both.
+
+`doctor` of the Rust program differs in more:
+
+- One line, "Claude Code is ready", stands for Python's lines on `claude`, `bwrap`, `socat` and the login of the account.
+- It has no line on pulsar's own guard, which is inside the program. It has none on connectors, where Python's line is a fixed text.
+- It does not ask for `openssl`, because the Rust program signs without it. It does not name `[report] sheet` and `[notify] push`, which are gone since 0.2.
+- A page that nobody compared yet, or that a loop of another version compared, is a note: "not compared yet". Python's `doctor` takes the word of each version. A file in the state repository that is not of pulsar is a note too, and Python passes it: `doctor::a_file_that_is_not_of_pulsar_is_noted` shows both.
+- The line on the version of the repository's files is a note, as long as this program is 0.4.0-dev and the files are of 0.3.
 
 Known difference: Python takes a name of a constellation from before 0.3.19, such as `dev-cycle`, for the new one. For the Rust program it is an unknown name like any other:
 

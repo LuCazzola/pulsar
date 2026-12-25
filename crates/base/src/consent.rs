@@ -85,6 +85,11 @@ fn refuse_links(listed: &[(String, String)]) -> Result<()> {
     Ok(())
 }
 
+/// The same for the default branch as it is now.
+pub fn no_links(clone: &Clone) -> Result<()> {
+    refuse_links(&clone.listed(&clone.main())?)
+}
+
 /// Whether a setting still binds. An acceptance from before 0.3.19 also names agents, constellations and the guard.
 fn binds(name: &str) -> bool {
     name == CONFIG || name == ZONE || SECTIONS.contains(&name.split('.').next().unwrap_or(""))

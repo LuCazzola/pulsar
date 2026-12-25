@@ -24,6 +24,7 @@ const IN_RUST: &[&str] = &[
     "available",
     "compare",
     "constellation",
+    "doctor",
     "hook",
     "install",
     "job",

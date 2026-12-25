@@ -71,7 +71,7 @@ pub(crate) fn publish_after_the_loop(computer: &Computer, setup: &Setup, repo: &
 }
 
 /// The blobs that this computer wrote there.
-pub(crate) fn written_blobs(state: &StateBox) -> BTreeSet<String> {
+pub fn written_blobs(state: &StateBox) -> BTreeSet<String> {
     blobs_in(&files::note(&state.memory()))
 }
 

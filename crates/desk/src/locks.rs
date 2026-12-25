@@ -37,6 +37,8 @@ pub enum Name {
     /// A pull request under review.
     Pull(u64),
     PlanRound,
+    /// No task: the computer whose id begins so looks whether GitHub takes locks.
+    Trial(u32),
 }
 
 /// As the reference has it.
@@ -46,6 +48,7 @@ impl fmt::Display for Name {
             Name::Issue(number) => write!(to, "issue-{number}"),
             Name::Pull(number) => write!(to, "pull-{number}"),
             Name::PlanRound => to.write_str("plan-round"),
+            Name::Trial(computer) => write!(to, "doctor-{computer:08x}"),
         }
     }
 }
@@ -55,7 +58,9 @@ impl FromStr for Name {
 
     fn from_str(text: &str) -> Result<Name> {
         let number = |kind: &str| text.strip_prefix(kind).and_then(|number| number.parse().ok());
-        let name = number("issue-").map(Name::Issue).or_else(|| number("pull-").map(Name::Pull)).unwrap_or(Name::PlanRound);
+        let name = number("issue-").map(Name::Issue).or_else(|| number("pull-").map(Name::Pull));
+        let trial = || u32::from_str_radix(text.strip_prefix("doctor-")?, 16).ok().map(Name::Trial);
+        let name = name.or_else(trial).unwrap_or(Name::PlanRound);
         // `issue-05` is another reference than `issue-5`.
         if name.to_string() == text { Ok(name) } else { Err(Fault::new(format!("`{}` names no lock", shown(text)))) }
     }
@@ -67,6 +72,7 @@ impl Name {
         match self {
             Name::Issue(number) | Name::Pull(number) => format!("#{number}"),
             Name::PlanRound => "the planning round".into(),
+            Name::Trial(_) => "the trial of `pulsar doctor`".into(),
         }
     }
 }
@@ -343,6 +349,16 @@ impl<'a> Locks<'a> {
             _ => format!("another computer ({})", lock.computer),
         }
     }
+}
+
+/// Whether GitHub keeps a lock: one that no task has is taken and freed for real.
+pub fn trial(computer: &Computer, repo: &str, hands: impl Fn() -> Result<Hands>) -> Result<bool, NotTaken> {
+    let mut locks = Locks::of(computer, repo, "doctor")?;
+    let name = Name::Trial(locks.here.id.get(..8).and_then(|start| u32::from_str_radix(start, 16).ok()).unwrap_or(0));
+    locks.take(name, &hands()?)?;
+    let kept = locks.mine.contains_key(&name);
+    locks.free(hands)?;
+    Ok(kept)
 }
 
 /// The login of the person of this computer, "" when the control page is not set up here.
