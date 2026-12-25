@@ -77,7 +77,7 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status`, `logs` and `doctor` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22` compares each item of `doctor` on the same files, whichever program looks first. The case of `list`, `status`, `logs` and `doctor` uses the code of `compare-state`, which does the same on a copy of a real state folder. Of `doctor` it compares the word of each item that this computer alone decides. `compare::only_the_listed_files_are_copied_and_no_link_is_followed`, `compare::it_writes_in_no_given_folder_and_reaches_no_service`, `compare::a_difference_shows_both_lines_side_by_side_and_counts`, `compare::without_a_clone_status_is_not_called_the_same`, `compare::of_doctor_the_word_of_each_item_of_this_computer_is_compared` and `compare::the_copy_goes_away_also_after_a_fault` hold that command to its word. `compare::the_help_of_rust_lacks_only_what_is_listed_here` compares the commands and options of both `--help` texts. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. It goes with the Python program, and `python/from_python.rs` with it: `two_programs::from_python::a_computer_of_0_3_22_keeps_its_state_and_can_go_back` starts from a computer of 0.3.22. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status`, `logs` and `doctor` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22` compares each item of `doctor` on the same files, whichever program looks first. The case of `list`, `status`, `logs` and `doctor` uses the code of `compare-state`, which does the same on a copy of a real state folder. Of `doctor` it compares the word of each item that this computer alone decides. `compare::only_the_listed_files_are_copied_and_no_link_is_followed`, `compare::it_writes_in_no_given_folder_and_reaches_no_service`, `compare::a_difference_shows_both_lines_side_by_side_and_counts`, `compare::without_a_clone_status_is_not_called_the_same`, `compare::of_doctor_the_word_of_each_item_of_this_computer_is_compared` and `compare::the_copy_goes_away_also_after_a_fault` hold that command to its word. `compare::the_help_of_rust_lacks_only_what_is_listed_here` compares the commands and options of both `--help` texts. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
 
 `PULSAR_BIN` names the program under test. The CI names `bin/pulsar`, and `crates/pulsar/tests/contract.rs` runs every case once more on the Rust program.
 
@@ -105,11 +105,11 @@ Known difference: the Rust run also records a pause that ends it in the middle, 
 
 Known difference: the record of a Rust run has the reason for each cut session that did not go on, and Python's for some. A cut session that a spent usage limit holds back is tried again in Rust, and is lost in Python. Rust tells of a milestone that was opened again, and Python says "closed" there. `found/run.rs` shows the first two, and the tests in `crates/run/src/goals.rs` the last one.
 
-`crates/run/tests/with_python.rs` compares both programs on one ledger and on one list of records.
+`crates/run/tests/as_before.rs` holds the ledger and the record of a run to the forms that Python wrote.
 
-`crates/session` has what a cut session needs: the note of its start, the resume file, and the check of its working copy. `crates/session/tests/cut.rs` compares both programs on one copy and on one resume file.
+`crates/session` has what a cut session needs: the note of its start, the resume file, and the check of its working copy. `crates/session/tests/cut.rs` holds the note of the start and the resume file to the forms that Python wrote.
 
-Known difference: Python goes on with a cut session in these cases, and Rust starts a new one. `crates/session/tests/cut.rs` tries each.
+Known difference: Python goes on with a cut session in these cases, and Rust starts a new one. `crates/session/tests/cut.rs` tries each on the Rust program.
 
 - A protected file whose pattern names no folder is not that of the start, such as `CLAUDE.md`. An older work branch can have such a file too.
 - Git's folder holds a link, `objects/info/alternates`, or a file with a second name. An object may have one, as after a clone on one disk.
@@ -117,7 +117,7 @@ Known difference: Python goes on with a cut session in these cases, and Rust sta
 - A folder `__pycache__` came among git's hooks.
 - The list of the protected files changed since the start.
 
-The pull request of the agents' collected work, and the runner's word on it, have no command: `run` does both after a pass. In Rust they are in `crates/github/src/collection.rs`. `crates/github/tests/collection.rs` asks both programs about the same branches.
+The pull request of the agents' collected work, and the runner's word on it, have no command: `run` does both after a pass. In Rust they are in `crates/github/src/collection.rs`. `crates/github/tests/collection.rs` tries the branches, and holds the writes on GitHub to those that Python made.
 
 `install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The Rust program does not start a runner of one file, from before 0.2.
 
@@ -142,7 +142,7 @@ What they do in another way than Python, on purpose:
 
 `crates/github/tests/newapp.rs` asks the page as others on this computer could. No case makes a real app, and none types in a terminal the address that GitHub gave.
 
-Of the control page the Rust program has each command, and its `run` takes what a session showed. Both programs work on the same files. `crates/page/tests/python.rs` compares what both keep of one session, the QR code and the files of a page of one's own. The tests of the crate try the check of a phone's token on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
+Of the control page the Rust program has each command, and its `run` takes what a session showed. Both programs work on the same files. `crates/page/tests/as_before.rs` holds what is kept of a session, the QR code and the files of a page of one's own to what Python made. The tests of the crate try the check of a phone's token on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
 
 Known differences of `publish` and `page`:
 

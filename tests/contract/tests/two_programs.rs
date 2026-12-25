@@ -10,6 +10,9 @@ use contract::{Ran, Stage, World, json_file, program, world};
 use regex::Regex;
 use serde_json::{Value, json};
 
+#[path = "../python/from_python.rs"]
+mod from_python;
+
 const SETTINGS: &str = ".skills/pulsar/config.toml";
 
 /// Two agents in one constellation, with settings of this computer.

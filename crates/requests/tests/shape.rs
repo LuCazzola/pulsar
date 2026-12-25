@@ -1,7 +1,4 @@
-//! The form of a request: one table goes through Python's `read_shape` and through this crate, and both give the same answer.
-use std::path::Path;
-
-use base::programs::{answer_to, command};
+//! The form of a request: what this crate says to one table of texts is what the program before it said.
 use jiff::Timestamp;
 use requests::Request;
 use requests::shape::Id;
@@ -24,15 +21,13 @@ fn rust(texts: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn python(texts: &[String]) -> Vec<String> {
-    let folder = tempfile::tempdir().expect("a folder");
-    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut python = command("python3", &["-c", include_str!("like_python.py")], None);
-    python.env("HOME", folder.path()).env("PULSAR_HOME", folder.path()).env("PYTHONDONTWRITEBYTECODE", "1");
-    let asked = json!({"part": "read", "repository": top, "id": ID, "now": NOW, "texts": texts});
-    let said = answer_to(python, asked.to_string(), Some(120));
-    assert!(said.ok, "{}", said.err);
-    serde_json::from_str(said.text().lines().last().expect("a line")).expect("a list")
+/// What Python's `read_shape` said to the same texts in the same order, at commit 76a505a: each line is how many in a row got
+/// one answer, then a tab and the answer. A line
+/// with a count alone is for texts that were taken. A change of the tables below needs the lines for the new texts,
+/// written by hand.
+fn fixed() -> Vec<String> {
+    let lines = include_str!("fixed/shape.txt").lines().map(|line| line.split_once('\t').unwrap_or((line, "")));
+    lines.flat_map(|(count, why)| std::iter::repeat_n(why.to_string(), count.parse().expect("a count"))).collect()
 }
 
 /// Each request as the page sends it, some with more than one good value.
@@ -180,7 +175,7 @@ fn strange() -> Vec<Value> {
 }
 
 #[test]
-fn both_programs_take_the_same_requests_and_refuse_the_same() {
+fn the_same_requests_are_taken_and_refused_as_before() {
     let mut texts: Vec<String> = Vec::new();
     let (good, strange) = (good(), strange());
     texts.extend(good.iter().map(Value::to_string));
@@ -238,13 +233,14 @@ fn both_programs_take_the_same_requests_and_refuse_the_same() {
         one["made"] = json!(made);
         texts.push(one.to_string());
     }
-    let (rust, python) = (rust(&texts), python(&texts));
+    let (rust, fixed) = (rust(&texts), fixed());
+    assert_eq!(rust.len(), fixed.len(), "the table changed");
     assert!(rust[..taken].iter().all(String::is_empty), "{:?}", &rust[..taken]);
-    let differ: Vec<_> = texts.iter().zip(rust.iter().zip(&python)).filter(|(_, (rust, python))| rust != python).collect();
+    let differ: Vec<_> = texts.iter().zip(rust.iter().zip(&fixed)).filter(|(_, (rust, fixed))| rust != fixed).collect();
     assert!(differ.is_empty(), "{} of {} differ, such as {:#?}", differ.len(), texts.len(), &differ[..differ.len().min(12)]);
     let refused = rust.iter().filter(|why| !why.is_empty()).count();
     assert!(refused > 10 * taken, "{refused} of {} were refused", texts.len());
-    println!("{} requests, {refused} refused by both", texts.len());
+    println!("{} requests, {refused} refused", texts.len());
 }
 
 /// Both times count: a request that somebody pushes again is as old as it was.

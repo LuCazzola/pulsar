@@ -1,0 +1,2 @@
+@WHEN@  acme  pause  done  Paused. A session that runs now ends its work.
+@WHEN@  acme  resume  done  Resumed.

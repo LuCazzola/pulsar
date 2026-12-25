@@ -1,0 +1,13 @@
+{
+ "pull": {
+  "base": "main",
+  "body": "The work the agents merged into `agents/pulsar/main` and that `main` does not have yet. Pulsar's reviewer approved each change on its own pull request.\n\nThis pull request is yours. Merge it with a merge commit, so the two branches keep one history. It stays open and grows until you do. The control page says when GitHub needs your approval first: `pulsar approve <this number>`.",
+  "head": "agents/pulsar/main",
+  "title": "Agents' work: agents/pulsar/main into main"
+ },
+ "status": {
+  "context": "pulsar/review",
+  "description": "The reviewer approved each change in it",
+  "state": "success"
+ }
+}

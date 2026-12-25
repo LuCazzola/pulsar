@@ -3,15 +3,13 @@ mod helpers;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use base::{Computer, Result, State};
 use helpers::Place;
 use serde_json::{Value, json};
-use session::agent::{Checked, CodingAgent, Conversation, Guarantee, Kind, Model};
+use session::agent::{Checked, CodingAgent, Conversation, Guarantee, Model};
 use session::claude_code::ClaudeCode;
 use session::{End, Environment, Fit, Session};
 
@@ -38,73 +36,45 @@ fn seen(at: &Path) -> (Vec<String>, BTreeMap<String, String>) {
     )
 }
 
-/// Python's connector starts the same session. This goes away with the Python program.
-fn python(place: &Place, session: &Session, at: &Path) {
-    let policy = &session.policy;
-    let kind = |kind: &Kind| format!("{kind:?}").to_lowercase();
-    let guards = policy.guards.iter().map(|one| json!({"command": one.command, "kinds": one.kinds.iter().map(kind).collect::<Vec<_>>()}));
-    let text = |text: &std::ffi::OsString| text.to_string_lossy().into_owned();
-    let mut env: BTreeMap<String, String> = session.env.iter().map(|(name, value)| (text(name), text(value))).collect();
-    env.insert("PULSAR_SEEN".into(), at.display().to_string());
-    // The run of the Python program names the session's login itself, before it calls the connector.
-    env.insert("GH_CONFIG_DIR".into(), session.login.display().to_string());
-    let (id, resume) = match &session.conversation {
-        Conversation::New(id) => (id, false),
-        Conversation::Again(id) => (id, true),
-    };
-    let given = json!({
-        "repository": Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the top"),
-        "prompt": session.prompt, "work": session.work.folder(), "env": env, "account": session.account, "id": id, "resume": resume,
-        "name": session.name, "model": session.model, "effort": session.effort, "command_minutes": session.command_minutes,
-        "errors": place.path("record/python.log"), "read_only": policy.reads_only,
-        "policy": {"domains": policy.domains, "allow_write": policy.allow_write, "deny_read": policy.deny_read,
-                   "allow_read": policy.allow_read, "deny_write": policy.deny_write, "private": policy.private,
-                   "guards": guards.collect::<Vec<_>>()},
-    });
-    let mut child = Command::new("python3")
-        .args(["-B", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/like_python.py")])
-        .envs([("HOME", place.path("home")), ("TMPDIR", place.path("temp")), ("PULSAR_HOME", place.path("state"))])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Python starts");
-    child.stdin.take().expect("a pipe").write_all(given.to_string().as_bytes()).expect("it reads");
-    let done = child.wait_with_output().expect("it ends");
-    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
-}
-
+/// `fixed/start.json` has what the Python connector gave Claude Code for the same three sessions, at commit 76a505a.
 #[test]
-fn claude_code_gets_the_same_start_from_both_programs() {
+fn claude_code_gets_the_same_start_as_from_the_version_before() {
     let place = Place::new();
     place.program("claude", NOTES);
     let other = place.path("home/.claude-work");
     fs::create_dir(&other).expect("another account");
-    let (rust, theirs) = (place.path("rust"), place.path("python"));
+    let rust = place.path("rust");
+    let root = place.path("").display().to_string();
+    let uid = rustix::process::getuid().as_raw().to_string();
+    let fixed = include_str!("fixed/start.json").replace("@ROOT@", root.trim_end_matches('/')).replace("@UID@", &uid);
+    let fixed: Vec<Value> = serde_json::from_str(&fixed).expect("JSON");
     let (new, again) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
-    for (account, conversation, reads_only) in [
+    let cases = [
         (place.path("home/.claude"), Conversation::New(new.into()), false),
         (other, Conversation::Again(again.into()), false),
         (place.path("home/.claude"), Conversation::Again(again.into()), true),
-    ] {
+    ];
+    assert_eq!(fixed.len(), cases.len());
+    // Both programs hide this folder of Claude Code only on a computer that has it.
+    let shared = format!("/tmp/claude-{uid}");
+    for ((account, conversation, reads_only), mut fixed) in cases.into_iter().zip(fixed) {
         let at = rust.display().to_string();
         let more = [("PULSAR_SEEN", at.as_str()), ("LANG", "C"), ("CLAUDE_CODE_USE_VERTEX", "1"), ("CLAUDE_CONFIG_DIR", "/x")];
         let mut session = Session { account, conversation, ..place.session(place.env(&more)) };
         session.policy.reads_only = reads_only;
         let end = run(&place, &session).expect("it runs");
         assert!(matches!(&end, End::Ended(one) if one.text == "done" && one.cost_usd == Some(0.5) && !one.failed), "{end:?}");
-        python(&place, &session, &theirs);
-        let ((mut args, mut env), (mut old_args, mut old_env)) = (seen(&rust), seen(&theirs));
-        for (args, env) in [(&mut args, &mut env), (&mut old_args, &mut old_env)] {
-            // The order of the keys in the settings says nothing, so it goes. The shell of the stand-in sets the variables.
-            let at = args.iter().position(|arg| arg == "--settings").expect("the settings") + 1;
-            args[at] = serde_json::from_str::<Value>(&args[at]).expect("JSON").to_string();
-            ["PULSAR_SEEN", "PWD", "OLDPWD", "SHLVL", "_"].iter().for_each(|name| drop(env.remove(*name)));
+        let (args, mut env) = seen(&rust);
+        // The shell of the stand-in sets these variables.
+        ["PULSAR_SEEN", "PWD", "OLDPWD", "SHLVL", "_"].iter().for_each(|name| drop(env.remove(*name)));
+        let settings = args.iter().position(|arg| arg == "--settings").expect("the settings") + 1;
+        let mut words: Vec<Value> = args.iter().map(|arg| json!(arg)).collect();
+        words[settings] = serde_json::from_str(&args[settings]).expect("JSON");
+        if !Path::new(&shared).is_dir() {
+            let hidden = fixed["args"][settings]["sandbox"]["filesystem"]["denyRead"].as_array_mut().expect("the hidden folders");
+            hidden.retain(|folder| *folder != shared.as_str());
         }
-        assert_eq!(args, old_args);
-        assert_eq!(env, old_env);
-        let tools = args.iter().position(|arg| arg == "--tools").map(|at| args[at + 1].as_str());
-        assert_eq!(tools == Some("Read,Grep,Glob"), reads_only, "{tools:?}");
-        assert!(args.len() > 20 && env.contains_key("TMPDIR"), "nothing was compared: {args:?}");
+        assert_eq!(json!({"args": words, "env": env}), fixed);
     }
 }
 

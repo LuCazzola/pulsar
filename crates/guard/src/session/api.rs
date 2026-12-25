@@ -81,8 +81,8 @@ impl Api {
         self.method == "DELETE"
     }
 
-    /// The repository that the path names, "" when it writes the session's own or a variable, and the rest of the path, which
-    /// is None for a path below no repository. `repos/$repo/issues/5` has both names in one variable.
+    /// The repository that the path names, as written, "" for a path that names none, and the rest of the path, which is None
+    /// for a path below no repository. `repos/$repo/issues/5` has both names in one variable.
     pub fn below(&self) -> (&str, Option<&str>) {
         let path = self.path.as_str();
         let in_one = pattern!(
@@ -97,7 +97,7 @@ impl Api {
         let name = found.get(1).map_or("", |name| name.as_str());
         let end = found.get(0).map_or(0, |whole| whole.end());
         let rest = if path[..end].ends_with('?') { &path[end - 1..] } else { &path[end..] };
-        (if name.contains(['$', '{']) { "" } else { name }, Some(rest))
+        (name, Some(rest))
     }
 }
 
@@ -134,7 +134,7 @@ mod tests {
             ("repos/o/r/issues/5?x=1", "o/r", Some("issues/5?x=1")),
             ("repos/o/r", "o/r", Some("")),
             ("repos/o/r?x=1", "o/r", Some("?x=1")),
-            ("repos/{owner}/{repo}/labels", "", Some("labels")),
+            ("repos/{owner}/{repo}/labels", "{owner}/{repo}", Some("labels")),
             ("repos/$repo/issues/$n", "", Some("issues/$n")),
             ("repos/${repo}/pulls", "", Some("pulls")),
             ("repositories/10/issues", "", None),

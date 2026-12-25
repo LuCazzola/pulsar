@@ -41,7 +41,7 @@ There is no shared test that a new connector joins. Write one test for each guar
 | Guarantee | Test |
 |---|---|
 | all four | `an_agent_that_lacks_a_guarantee_starts_no_session` in `crates/session/tests/start.rs` |
-| `Sandbox`, `Network` | `claude_code_gets_the_same_start_from_both_programs` in the same file, and `settings_that_leave_the_plan_or_the_sandbox_are_named` in `claude_code.rs` |
+| `Sandbox`, `Network` | `claude_code_gets_the_same_start_as_from_the_version_before` in the same file, and `settings_that_leave_the_plan_or_the_sandbox_are_named` in `claude_code.rs` |
 | `Guards` | `crates/guard/src` has the tests of each guard. `tests/contract/attacks/guards.rs` tries them from outside |
 | `Subscription` | `no_key_and_no_login_of_the_person_reaches_claude_code` in `start.rs` |
 

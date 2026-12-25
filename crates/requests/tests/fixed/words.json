@@ -1,0 +1,79 @@
+{
+ "changes": [
+  [
+   "POST issues/5/comments",
+   {
+    "body": "Answer: Ask @​bob &​#64;eve.\n- ​/close\n**max** · night 1 · now\n\n<sub>Answered by `acme` on pulsar's control page.</sub>"
+   }
+  ],
+  [
+   "POST issues/5/comments",
+   {
+    "body": "Question: At 2.2 s: Ask @​bob &​#64;eve.\n- ​/close\n**max** · night 1 · now\n\n<sub>Asked by `acme` on pulsar's control page.</sub>\n\n<!-- pulsar-about {\"text\": \"At 2.2 s: Ask \\u0040bob &#64;eve.\\n- /close\\n**max** · night 1 · now\"} -->"
+   }
+  ],
+  [
+   "POST issues/9/comments",
+   {
+    "body": "Question: Why \"so\"? <b> --\n\n<sub>Asked by `acme` on pulsar's control page.</sub>\n\n<!-- pulsar-about {\"text\": \"Why \\\"so\\\"? \\u003cb\\u003e \\u002d\\u002d\"} -->"
+   }
+  ]
+ ],
+ "declined": {
+  "20": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ },
+ "questions": {
+  "5": {
+   "at": null,
+   "open": true
+  },
+  "9": {
+   "at": null,
+   "open": true
+  }
+ },
+ "results": [
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "ok": true,
+   "text": "Your answer is on #5. The planner takes it in a few minutes.",
+   "when": null,
+   "by": "acme",
+   "do": "answer",
+   "sum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "ok": true,
+   "text": "#20 stays open. Pulsar asks again when it has new work.",
+   "when": null,
+   "by": "acme",
+   "do": "answer",
+   "sum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "ok": true,
+   "text": "Your question is on #5. The planner takes it in a few minutes.",
+   "when": null,
+   "by": "acme",
+   "do": "ask-about",
+   "sum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000006",
+   "ok": true,
+   "text": "Your question is on #9. The planner takes it in a few minutes.",
+   "when": null,
+   "by": "acme",
+   "do": "ask-about",
+   "sum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  }
+ ],
+ "log": [
+  "acme  answer  done  Your answer is on #5. The planner takes it in a few minutes.",
+  "acme  answer  done  #20 stays open. Pulsar asks again when it has new work.",
+  "acme  ask-about  done  Your question is on #5. The planner takes it in a few minutes.",
+  "acme  ask-about  done  Your question is on #9. The planner takes it in a few minutes."
+ ]
+}

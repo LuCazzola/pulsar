@@ -45,7 +45,9 @@ fn states(world: &World) -> Value {
         found
     };
     let found = read(compare(world, &["--json"]));
-    assert_eq!(found, read(start(world, &python, &["--json"], "", &[])), "the two programs see other states");
+    if program::repository().join("scripts/compare.py").is_file() {
+        assert_eq!(found, read(start(world, &python, &["--json"], "", &[])), "the two programs see other states");
+    }
     found
 }
 

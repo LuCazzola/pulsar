@@ -1,12 +1,11 @@
 //! The locks of several computers on one project. A computer is a folder, GitHub is a bare repository and the outside suite's
-//! API, and the clock of each computer is the test's. Some of the computers run the Python program.
+//! API, and the clock of each computer is the test's. What version 0.3.22 writes of a lock is in `fixed/`.
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
+use std::process::Command;
+use std::sync::{Barrier, Mutex};
 use std::time::Duration;
 
 use base::systemd::Systemd;
@@ -61,12 +60,6 @@ impl World {
     fn locks(&self) -> Vec<String> {
         let said = self.git(&["for-each-ref", "--format=%(refname:lstrip=3)", "refs/pulsar/locks"], "");
         said.lines().map(str::to_string).collect()
-    }
-
-    /// The owner in the message of a lock.
-    fn owner(&self, name: Name) -> String {
-        let said = self.git(&["log", "-1", "--format=%s", &format!("refs/pulsar/locks/{name}")], "");
-        serde_json::from_str::<Value>(&said).expect("a note")["owner"].as_str().expect("an owner").into()
     }
 
     /// Somebody makes this lock by hand.
@@ -212,123 +205,101 @@ fn told(done: Result<(), NotTaken>) -> String {
     done.err().map(|why| why.to_string()).unwrap_or_default()
 }
 
-/// One computer with the Python program.
-struct Python {
-    child: Child,
-    to: ChildStdin,
-    from: BufReader<ChildStdout>,
+/// The text with a word in place of each thing that differs from run to run.
+fn form(text: &str) -> String {
+    let mut text = text.trim_end().to_string();
+    for (pattern, word) in [
+        (r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "@WHEN@"),
+        (r"[0-9a-f]{32,40}", "@ID@"),
+        (r"\d+\.\d+", "@N@"),
+        (r#""computer": ?"[^"]*""#, r#""computer": "@STAR@""#),
+    ] {
+        text = regex::Regex::new(pattern).expect("a pattern").replace_all(&text, word).into_owned();
+    }
+    text
 }
 
-impl Python {
-    fn start(world: &World, name: &str) -> Python {
-        drop(world.computer(name)); // its files
-        let mut child = Command::new("python3")
-            .args(["-B", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/python_locks.py"), "demo-gardener"])
-            .env_clear()
-            .envs(world.env(name))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("Python starts");
-        let (to, from) = (child.stdin.take().expect("a pipe"), BufReader::new(child.stdout.take().expect("a pipe")));
-        Python { child, to, from }
-    }
-
-    fn begins(&mut self, act: Value) {
-        writeln!(self.to, "{act}").expect("Python reads");
-    }
-
-    fn answer(&mut self) -> String {
-        let mut line = String::new();
-        self.from.read_line(&mut line).expect("Python answers");
-        serde_json::from_str(&line).expect("an answer of Python")
-    }
-
-    fn does(&mut self, act: Value) -> String {
-        self.begins(act);
-        self.answer()
-    }
-
-    fn takes(&mut self, name: Name, later: f64) -> String {
-        self.does(json!({"do": "take", "name": name.to_string(), "later": later * MINUTE}))
-    }
-}
-
-impl Drop for Python {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+/// A lock as version 0.3.22 writes it: the sign of a computer that is not one of these.
+fn theirs(sign: char) -> String {
+    let message = include_str!("fixed/lock-message.json").replace("@STAR@", "Altair").replace("@WHEN@", "2026-12-25T10:00:00Z");
+    let owner = message.replacen("@ID@", &"b".repeat(32), 1);
+    owner.replace("@ID@", &sign.to_string().repeat(32))
 }
 
 #[test]
-fn of_a_python_and_a_rust_process_one_wins_each_race() {
+fn of_two_computers_one_wins_each_race() {
     const ROUNDS: u64 = 20;
     let world = World::new();
-    let (here, mut there) = (world.computer("rust"), Python::start(&world, "python"));
-    let hands = here.hands().expect("a token");
-    let mut locks = here.locks();
-    let mut rust_won = 0;
+    let (a, b) = (world.computer("a"), world.computer("b"));
+    let mut a_won = 0;
     for round in 1..=ROUNDS {
         let name = Name::Issue(round);
         // One of the two begins up to 45 ms later, so that their pushes meet at different moments, and each is the first at times.
         let shift = (round % 10) as i64 * 10 - 45;
-        let [mine, other] = ["rust", "python"].map(|who| world.path(&format!("{who}-{round}")));
-        there.begins(json!({"do": "take", "name": name.to_string(), "meet": [other, mine], "wait": (-shift).max(0) as f64 / 1e3}));
-        while !other.exists() {
-            std::thread::sleep(Duration::from_micros(200));
-        }
-        fs::write(&mine, "").expect("a file");
-        std::thread::sleep(Duration::from_millis(shift.max(0) as u64));
-        let (mine, other) = (told(locks.take(name, &hands)), there.answer());
+        let meet = Barrier::new(2);
+        let take = |here: &Here, wait: i64| {
+            let (mut locks, hands) = (here.locks(), here.hands().expect("a token"));
+            meet.wait();
+            std::thread::sleep(Duration::from_millis(wait.max(0) as u64));
+            told(locks.take(name, &hands))
+        };
+        let (mine, other) = std::thread::scope(|both| {
+            let other = both.spawn(|| take(&b, -shift));
+            (take(&a, shift), other.join().expect("no panic"))
+        });
         assert_eq!([&mine, &other].iter().filter(|said| said.is_empty()).count(), 1, "round {round}: {mine:?} {other:?}");
-        let owner = world.owner(name);
-        assert_eq!(owner.ends_with("/demo-builder"), mine.is_empty(), "round {round}: {owner}");
-        if mine.is_empty() {
-            rust_won += 1;
-            assert!(other.starts_with(&format!("#{round} is taken by another ")), "round {round}: {other}");
-        } else {
-            assert!(mine.starts_with(&format!("#{round} is taken by another computer (")), "round {round}: {mine}");
-        }
+        let lost = if mine.is_empty() { &other } else { &mine };
+        assert!(lost.starts_with(&format!("#{round} is taken by another ")), "round {round}: {lost}");
+        a_won += usize::from(mine.is_empty());
     }
-    println!("Rust won {rust_won} of {ROUNDS}");
-    assert_eq!(locks.mine().len(), rust_won);
+    println!("the first computer won {a_won} of {ROUNDS}");
 }
 
+/// Version 0.3.22 reads a lock of this crate, and this crate reads one of it.
 #[test]
 fn rust_takes_over_a_lock_of_python_that_is_over_and_no_other() {
     let world = World::new();
-    let (here, mut there) = (world.computer("rust"), Python::start(&world, "python"));
-    assert_eq!(there.takes(FIVE, 0.0), "");
-    assert!(here.takes(FIVE).starts_with("#5 is taken by another computer ("));
+    let here = world.computer("rust");
+    world.forge("issue-5", &theirs('c'));
+    assert!(here.takes(FIVE).starts_with("#5 is taken by another computer (Altair"));
     here.passes(29.0);
     assert!(here.takes(FIVE).contains("Take the next one"));
-    assert_eq!(there.does(json!({"do": "renew"})), "");
     here.passes(2.0);
-    assert!(here.takes(FIVE).contains("is taken"), "Python gave a sign");
+    world.forge("issue-5", &theirs('d'));
+    assert!(here.takes(FIVE).contains("is taken"), "it gave a sign");
     here.passes(29.0);
     assert!(here.takes(FIVE).contains("is taken"));
     here.passes(2.0);
     assert_eq!(here.takes(FIVE), "");
-    assert_eq!(there.does(json!({"do": "renew"})), "issue-5", "Python hears that it lost it");
     assert_eq!(world.locks(), ["issue-5"]);
+    let ours = world.git(&["log", "-1", "--format=%an|%ae|%P|%B", "refs/pulsar/locks/issue-5"], "");
+    let message = ours.strip_prefix("pulsar|pulsar@localhost||").expect("the author, and no parent");
+    let fixed = include_str!("fixed/lock-message.json").trim_end().replace("demo-gardener", "demo-builder");
+    // The signs between its words differ, which no reader of JSON sees.
+    let read = |text: &str| serde_json::from_str::<Value>(text).expect("JSON");
+    assert_eq!(read(&form(message)), read(&fixed));
+    assert_eq!(world.git(&["ls-tree", "-r", "refs/pulsar/locks/issue-5"], ""), "", "it holds no file");
 }
 
 #[test]
-fn python_takes_over_a_lock_of_rust_that_is_over_and_no_other() {
+fn a_sign_keeps_a_lock_and_one_that_is_over_goes_to_the_next() {
     let world = World::new();
-    let (here, mut there) = (world.computer("rust"), Python::start(&world, "python"));
-    let mut locks = here.locks();
-    assert_eq!(told(locks.take(FIVE, &here.hands().expect("a token"))), "");
-    assert!(there.takes(FIVE, 0.0).starts_with("#5 is taken by another computer ("));
-    assert!(there.takes(FIVE, 29.0).contains("is taken"));
-    here.passes(6.0);
-    assert_eq!(told(locks.renew(|| here.hands())), "");
-    assert!(there.takes(FIVE, 2.0).contains("is taken"), "Rust gave a sign");
-    assert!(there.takes(FIVE, 29.0).contains("is taken"));
-    assert_eq!(there.takes(FIVE, 2.0), "");
-    here.passes(6.0);
-    assert!(told(locks.renew(|| here.hands())).contains("#5 went to another agent"));
+    let (a, b) = (world.computer("a"), world.computer("b"));
+    let mut locks = a.locks();
+    assert_eq!(told(locks.take(FIVE, &a.hands().expect("a token"))), "");
+    assert!(b.takes(FIVE).starts_with("#5 is taken by another computer ("));
+    b.passes(29.0);
+    assert!(b.takes(FIVE).contains("is taken"));
+    a.passes(6.0);
+    assert_eq!(told(locks.renew(|| a.hands())), "");
+    b.passes(2.0);
+    assert!(b.takes(FIVE).contains("is taken"), "it gave a sign");
+    b.passes(29.0);
+    assert!(b.takes(FIVE).contains("is taken"));
+    b.passes(2.0);
+    assert_eq!(b.takes(FIVE), "");
+    a.passes(6.0);
+    assert!(told(locks.renew(|| a.hands())).contains("#5 went to another agent"));
 }
 
 #[test]
@@ -453,20 +424,22 @@ fn a_stop_between_two_writes_and_a_clock_that_jumps_end_no_lock_early() {
     assert_eq!(b.takes(FIVE), "", "and it ends");
 }
 
+/// Version 0.3.22 reads the files of the locks on this computer after `pulsar update --back`. The fixed forms are those that
+/// its Python program wrote.
 #[test]
-fn python_that_looks_between_two_jumps_on_one_computer_ends_no_lock_early() {
+fn the_files_of_the_locks_have_the_form_of_the_version_before() {
     let world = World::new();
     let (a, b) = (world.computer("a"), world.computer("b"));
-    assert!(b.held().is_empty());
     assert_eq!(a.takes(FIVE), "");
-    let mut there = Python::start(&world, "b"); // on the same computer, and its clock is 40 minutes back
-    assert!(there.takes(FIVE, -40.0).contains("is taken"));
     assert!(b.takes(FIVE).contains("is taken"));
-    // Python goes on with the time that Rust saw.
-    b.passes(20.0);
-    assert!(b.takes(FIVE).contains("is taken"));
-    assert!(there.takes(FIVE, 40.0 + 29.0).contains("is taken"));
-    assert_eq!(there.takes(FIVE, 2.0), "");
+    let read = |name: &str| form(&fs::read_to_string(b.computer.state.join(name)).expect(name));
+    for (name, fixed) in [
+        ("locks/demo.clock.json", include_str!("fixed/lock-clock.json")),
+        ("locks/demo.seen.json", include_str!("fixed/lock-seen.json")),
+        ("page/computer.json", include_str!("fixed/computer.json")),
+    ] {
+        assert_eq!(read(name), fixed.trim_end(), "{name}");
+    }
 }
 
 #[test]
