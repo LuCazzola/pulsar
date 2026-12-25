@@ -12,3 +12,9 @@ unsafe_code = "forbid"
 # The seal of a phone's token takes a million rounds of it: its test takes 12 seconds without this, and 1 with it.
 [profile.dev.package.ring]
 opt-level = 3
+
+# The outside suite copies the program into each case that installs it, and runs many cases at a time. Without debug data the
+# program has 25 MB and not 191, which saves disk and time there. A panic still names its file and line.
+[profile.dev]
+debug = false
+strip = true
