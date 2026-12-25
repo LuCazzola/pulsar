@@ -629,6 +629,38 @@ fn doctor_names_what_is_wrong_with_the_page() {
     assert!(open.starts_with("FAIL") && open.contains("not private"), "{open}");
 }
 
+/// All GitHub Pages sites of one account share one address, so another site there could read the page's token.
+#[test]
+fn doctor_names_another_site_at_the_address_of_the_page() {
+    let mut world = world!();
+    let page = world.with_page();
+    let world = page.world;
+    let set_up = json!({"state_repo": "lucazzola/pulsar-state", "repos": ["demo"], "site": "acme-page"});
+    world.write("config/page.json", &set_up.to_string());
+    world.github.answer("GET /users/acme-page", 200, json!({"login": "acme-page", "type": "Organization"}));
+    world.github.answer("GET /user/memberships/orgs/acme-page", 200, json!({"role": "admin", "state": "active"}));
+    let own = json!({"name": "acme-page.github.io", "full_name": "acme-page/acme-page.github.io", "has_pages": true});
+    let alone = "nothing else is at the page's address";
+
+    world.github.answer("GET /orgs/acme-page/repos", 200, json!([own]));
+    assert_eq!(line_on(world, alone), format!("pass  {alone}"));
+    let other = json!({"name": "docs", "full_name": "acme-page/docs", "has_pages": true});
+    world.github.answer("GET /orgs/acme-page/repos", 200, json!([own, other]));
+    let shared = line_on(world, alone);
+    assert!(shared.starts_with("FAIL") && shared.contains("another site already (acme-page/docs)"), "{shared}");
+}
+
+/// Its history is never replaced, so the page cannot work with it.
+#[test]
+fn doctor_names_a_state_repository_that_is_somebodys_work() {
+    let mut world = world!();
+    let page = world.with_page();
+    let work = "commit refs/heads/main\ncommitter a <a@b> 0 +0000\ndata 0\nM 100644 inline README.md\ndata 8\n# Notes\n\n";
+    page.git(&["fast-import", "--quiet"], work);
+    let found = line_on(page.world, "the state repository");
+    assert!(found.starts_with("FAIL") && found.contains("not pulsar's own"), "{found}");
+}
+
 #[test]
 fn verify_checks_with_the_sandbox_of_a_session_and_runs_nothing_that_was_not_accepted() {
     let world = world!(&format!("{CONFIG}[checks]\ntest = \"make test\"\n")).with_reporter();

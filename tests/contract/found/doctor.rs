@@ -1,5 +1,5 @@
 //! Known differences: `pulsar doctor` of the Python program asks for `--plugin` to see a changed program. Without a word of
-//! GitHub it lets some items pass, and leaves one out (#46).
+//! GitHub it lets some items pass, and leaves one out. It passes a file in the state repository that is not of pulsar (#46).
 //!
 //! A case fails on the day when Python does it too. Then it moves to `tests/setup.rs`.
 use std::fs;
@@ -81,4 +81,28 @@ fn an_unknown_number_of_people_is_told() {
         assert_eq!(ran.lines_with(&["no single person changes main"]).len(), told, "{status}: {ran:?}");
         assert_eq!(ran.lines_with(&["note  no single person changes main: "]).len(), told, "{status}: {ran:?}");
     }
+}
+
+/// Who has the page's token can put any file into the state repository. The person is told, and nothing stops.
+#[test]
+fn a_file_that_is_not_of_pulsar_is_noted() {
+    let mut world = world!();
+    let page = world.with_page();
+    let item = "the state repository holds pulsar's files only";
+    let commit = "commit refs/heads/main\ncommitter a <a@b> 0 +0000\ndata 0\n";
+    let marked = "M 100644 inline README.md\ndata 18\n# State of pulsar\n\n";
+    page.git(&["fast-import", "--quiet"], &format!("{commit}{marked}"));
+    let found = |out: &str| out.lines().filter(|line| line.get(6..).is_some_and(|rest| rest.starts_with(item))).collect::<String>();
+    let clean = page.world.pulsar(&["doctor", "."]);
+    assert_eq!(found(&clean.out), format!("pass  {item}"), "{clean:?}");
+
+    let added = "from refs/heads/main^0\nM 100644 inline notes.txt\ndata 2\nx\n\n";
+    page.git(&["fast-import", "--quiet"], &format!("{commit}{added}"));
+    let ran = page.world.pulsar(&["doctor", "."]);
+    let told = if program::that_does("doctor") == program::python() {
+        format!("pass  {item}")
+    } else {
+        format!("note  {item}: notes.txt is not of pulsar. It stays there, and stops nothing")
+    };
+    assert_eq!(found(&ran.out), told, "{ran:?}");
 }
