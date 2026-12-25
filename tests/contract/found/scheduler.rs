@@ -19,7 +19,9 @@ cd AT/far && HOME=AT/far sh -c "$last""#;
 /// A cluster that has one job, at work, as the place `queue`.
 fn with_job(world: &World) {
     let at = world.path("").display().to_string();
-    for (name, script) in [("ssh", SSH), ("sbatch", "echo 100"), ("squeue", "exit 0"), ("sacct", "exit 0"), ("scancel", "echo >>AT/cancelled")] {
+    for (name, script) in
+        [("ssh", SSH), ("sbatch", "echo 100"), ("squeue", "exit 0"), ("sacct", "exit 0"), ("scancel", "echo >>AT/cancelled")]
+    {
         world.program(name, &script.replace("AT/", &format!("{}/", at.trim_end_matches('/'))));
     }
     world.write(
