@@ -1044,7 +1044,7 @@ mod tests {
         }
     }
 
-    /// Bash 5.2 runs `gh` in each of them, some only where x has a value.
+    /// `EXPANSIONS` in the search has most of these forms, and there real bash runs them.
     #[test]
     fn an_expansion_in_the_name_of_a_program_does_not_hide_it() {
         for name in [
