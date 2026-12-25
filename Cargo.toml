@@ -13,9 +13,8 @@ unsafe_code = "forbid"
 [profile.dev.package.ring]
 opt-level = 3
 
-# The outside suite copies the program into each case that installs it, and runs many cases at a time. With its debug data
-# the program has 191 MB, and those copies filled the disk of the CI's ARM computer. Without it, it has 25 MB. A panic
-# still names its file and line.
+# The outside suite copies the program into each case that installs it, and runs many cases at a time. Without debug data the
+# program has 25 MB and not 191, which saves disk and time there. A panic still names its file and line.
 [profile.dev]
 debug = false
 strip = true
