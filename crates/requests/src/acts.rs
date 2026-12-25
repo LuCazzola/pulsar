@@ -1,0 +1,249 @@
+//! What each request does: the function of the command that a person would type.
+use base::constellations::{self, Action};
+use base::repository::Clone as Cached;
+use base::runs::{self, After};
+use base::text::line_of;
+use base::{Fault, Result, Routine, claude_code, pause, routines, set, tables};
+use github::{Gh, data, lines, milestones};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use run::stop;
+
+use crate::shape::{Act, AgentSetting, Name, Number, Prefer, Setting};
+use crate::{Desk, No};
+
+/// The longest restless run that the page can start.
+const RESTLESS_DAYS: i64 = 7;
+
+/// What a coding agent offers on this computer.
+#[derive(Debug, Clone, Default)]
+pub struct Offer {
+    pub models: Vec<String>,
+    pub efforts: Vec<String>,
+}
+
+pub(crate) struct Actions<'a> {
+    desk: &'a Desk<'a>,
+    /// GitHub's part of the state changed, or may have.
+    pub github: bool,
+}
+
+/// The first line of a fault, as a sentence for a person.
+impl From<Fault> for No {
+    fn from(fault: Fault) -> No {
+        let line = line_of(&fault.to_string(), 300);
+        let mut signs = line.chars();
+        No(signs.next().map(|first| first.to_uppercase().chain(signs).collect()).unwrap_or(line))
+    }
+}
+
+type Done = Result<String, No>;
+
+impl<'a> Actions<'a> {
+    pub fn of(desk: &'a Desk<'a>) -> Actions<'a> {
+        Actions { desk, github: false }
+    }
+
+    /// What the person hears when it is done.
+    pub fn act(&mut self, act: &Act) -> Done {
+        let (computer, repo) = (self.desk.computer, self.desk.repo);
+        match act {
+            Act::Pause => {
+                pause::put(computer, repo)?;
+                Ok("Paused. A session that runs now ends its work.".into())
+            }
+            Act::Resume => {
+                pause::lift(computer, repo, false)?; // who has the page's token is not known to be the person
+                Ok("Resumed.".into())
+            }
+            Act::Set { constellation, setting } => self.set(constellation, setting),
+            Act::RunOnce { constellation } => {
+                let routine = self.startable(constellation)?;
+                routines::start_apart(computer, &format!("once-{}", routine.id()), &["run", routine.id()])?;
+                Ok(format!("{constellation} starts now."))
+            }
+            Act::Restless { constellation, until, prefer } => self.restless(constellation, *until, prefer),
+            Act::Stop { constellation } => Ok(stop::plan(computer, &self.constellation(constellation)?, After::Session)?),
+            Act::StopRound { constellation } => Ok(stop::plan(computer, &self.constellation(constellation)?, After::Round)?),
+            Act::StopUndo { constellation } => Ok(stop::undo(computer, &self.constellation(constellation)?)?),
+            Act::ConstellationAdd { constellation, does, schedule, agents } => {
+                self.change(constellation, &Action::Add { agents: &texts(agents), description: does, schedule })?;
+                Ok(format!("{constellation} is there, on this computer."))
+            }
+            Act::ConstellationAgents { constellation, agents } => {
+                self.change(constellation, &Action::Agents(&texts(agents)))?;
+                Ok(format!("{constellation} has its new agents from its next pass."))
+            }
+            Act::ConstellationRemove { constellation } => {
+                self.change(constellation, &Action::Remove)?;
+                Ok(format!("{constellation} is removed on this computer."))
+            }
+            Act::ConstellationBack { constellation } => {
+                self.change(constellation, &Action::Back)?;
+                Ok(format!("{constellation} is back."))
+            }
+            Act::TaskLine { number, mark } => {
+                let clone = self.clone()?;
+                self.github = true;
+                lines::move_task(computer, &self.gh(), &clone, number.get(), mark.as_deref())?;
+                Ok(format!("#{number} is on the other line now."))
+            }
+            Act::Rank { order } => {
+                let order: Vec<Vec<u64>> = order.iter().map(|group| group.iter().map(|number| number.get()).collect()).collect();
+                self.github = true;
+                milestones::set_ranks(computer, &self.gh(), &order)?;
+                Ok("The ranking is saved. The agents follow it from their next session.".into())
+            }
+            Act::MilestoneClose { number } => {
+                self.github = true;
+                Ok(match milestones::close(computer, &self.gh(), number.get())? {
+                    0 => "The milestone is closed.".into(),
+                    1 => format!("The milestone is closed. Its 1 open task went to {}.", milestones::BUCKET),
+                    moved => format!("The milestone is closed. Its {moved} open tasks went to {}.", milestones::BUCKET),
+                })
+            }
+            Act::MilestoneDue { number, due } => {
+                self.github = true;
+                milestones::set_due(computer, &self.gh(), number.get(), *due)?;
+                Ok(due.map_or_else(|| "The milestone has no due date now.".into(), |day| format!("The milestone is due on {day}.")))
+            }
+            Act::Answer { .. }
+            | Act::AskAbout { .. }
+            | Act::JobStop { .. }
+            | Act::JobAsk { .. }
+            | Act::TalkStart { .. }
+            | Act::TalkAnswer { .. }
+            | Act::TalkCreate { .. }
+            | Act::TalkCancel { .. } => No::because("This version of pulsar does not do that from the page yet, so nothing changed."),
+        }
+    }
+
+    /// The login of the person on this computer, in the cache clone.
+    fn gh(&self) -> Gh {
+        Gh::at(self.base())
+    }
+
+    fn base(&self) -> std::path::PathBuf {
+        self.desk.computer.state.join("repos").join(self.desk.repo).join("base")
+    }
+
+    /// The cache clone as the last fetch left it.
+    fn clone(&self) -> Result<Cached> {
+        Cached::of_checkout(self.desk.computer, &self.base())
+    }
+
+    fn constellation(&self, name: &Name) -> Result<Routine, No> {
+        let id = format!("{}-{name}", self.desk.repo);
+        let there = routines::of(self.desk.computer, self.desk.repo).into_iter().find(|routine| routine.id() == id);
+        there.filter(|routine| routine.constellation().is_some()).ok_or_else(|| No(format!("There is no constellation {name} here.")))
+    }
+
+    fn change(&self, name: &Name, action: &Action) -> Result<()> {
+        constellations::change(self.desk.computer, self.desk.repo, name, action)
+    }
+
+    /// The constellation, when nothing is against a start.
+    fn startable(&self, name: &Name) -> Result<Routine, No> {
+        let routine = self.constellation(name)?;
+        if pause::on(self.desk.computer, self.desk.repo) {
+            return No::because("Pulsar is paused here. Resume it first.");
+        }
+        if runs::active(self.desk.computer, &routine)?.is_some() {
+            return No::because(format!("{name} runs already."));
+        }
+        Ok(routine)
+    }
+
+    fn restless(&self, name: &Name, until: Timestamp, prefer: &Prefer) -> Done {
+        let (routine, left) = (self.startable(name)?, until.duration_since(Timestamp::now()));
+        if left <= SignedDuration::ZERO {
+            return No::because("That end is over already. Choose a later one.");
+        }
+        if left > SignedDuration::from_hours(24 * RESTLESS_DAYS) {
+            return No::because(format!("A restless run ends within {RESTLESS_DAYS} days. Choose an earlier end."));
+        }
+        // In one word with its option, so that no title is taken for another option.
+        let prefer = match prefer {
+            Prefer::Ranking => None,
+            Prefer::Order(order) => Some(format!("--prefer={order}")),
+            Prefer::Milestone(number) => Some(format!("--prefer={}", self.title(*number)?)),
+        };
+        let hours = format!("{:.3}", left.as_secs_f64() / 3600.0);
+        let words = ["restless", name, "--repo", self.desk.repo, "--hours", &hours];
+        let words: Vec<&str> = words.into_iter().chain(prefer.as_deref()).collect();
+        routines::start_apart(self.desk.computer, &format!("restless-{}", routine.id()), &words)?;
+        Ok(format!("{name} runs until {}.", until.to_zoned(TimeZone::system()).strftime("%d %B, %H:%M")))
+    }
+
+    fn title(&self, milestone: Number) -> Result<String> {
+        Ok(self.gh().get::<data::Milestone>(&format!("/milestones/{milestone}"))?.title)
+    }
+
+    fn set(&self, constellation: &Name, setting: &Setting) -> Done {
+        self.constellation(constellation)?;
+        match setting {
+            Setting::On(on) => {
+                let word = if *on { "on" } else { "off" };
+                self.write(&format!("{constellation}.enabled"), word)?;
+                Ok(format!("{constellation} is {word}."))
+            }
+            Setting::Schedule(schedule) => {
+                self.write(&format!("{constellation}.schedule"), schedule)?;
+                let now = if schedule.is_empty() { "empty: it starts by hand only" } else { schedule };
+                Ok(format!("{constellation}.schedule is {now}."))
+            }
+            Setting::OfAgent(agent, setting) => self.set_agent(constellation, agent, setting),
+        }
+    }
+
+    fn set_agent(&self, constellation: &Name, agent: &Name, setting: &AgentSetting) -> Done {
+        let now = self.agent_now(constellation, agent)?;
+        let (key, value) = match setting {
+            AgentSetting::Harness(id) => ("harness", id.to_string()),
+            AgentSetting::Model(model) => ("model", model.clone()),
+            AgentSetting::Effort(effort) => ("effort", effort.clone()),
+            AgentSetting::Method(method) => ("method", method.clone()),
+            AgentSetting::MaxMinutes(minutes) => ("max_minutes", minutes.to_string()),
+            AgentSetting::MaxTasks(tasks) => ("max_tasks", tasks.to_string()),
+        };
+        let offer = || {
+            let harness = Some(now.text("harness")).filter(|id| !id.is_empty()).unwrap_or(claude_code::ID);
+            (self.desk.offers)(harness)
+        };
+        let is_offered = match setting {
+            AgentSetting::Harness(id) => (self.desk.offers)(id).map(|_| true)?,
+            AgentSetting::Model(model) => offer()?.models.contains(model),
+            AgentSetting::Effort(effort) => offer()?.efforts.contains(effort),
+            _ => true,
+        };
+        if !is_offered {
+            return No::because(format!("This computer does not offer the {key} {value}."));
+        }
+        let name = format!("{constellation}.{agent}.{key}");
+        // Another coding agent brings a model and an effort that it has, in the same step.
+        let also = self.write(&name, &value)?;
+        let also = also.iter().map(|(key, value)| format!("{key} {}", value.as_str().unwrap_or("as usual"))).collect::<Vec<_>>();
+        let with = if also.is_empty() { String::new() } else { format!(", now with {}", also.join(" and ")) };
+        Ok(format!("{name} is {value}{with}."))
+    }
+
+    /// The agent as this constellation runs it now.
+    fn agent_now(&self, constellation: &Name, agent: &Name) -> Result<Routine, No> {
+        let computer = self.desk.computer;
+        let members = routines::members(computer, &self.constellation(constellation)?)?;
+        let step = members.iter().find(|step| step.agent().is_some_and(|name| base::text::slug(name) == **agent));
+        step.map(|step| routines::in_constellation(computer, step, constellation))
+            .ok_or_else(|| No(format!("{constellation} does not run an agent {agent}.")))
+    }
+
+    /// `pulsar set`. The answer has what changed beside it.
+    fn write(&self, setting: &str, value: &str) -> Result<base::Table> {
+        let change = set::Change { repo: self.desk.repo, setting, value: Some(value), unset: false };
+        let answer = set::set(self.desk.computer, &change)?;
+        Ok(answer.as_object().map(|answer| tables::table(answer, "also").clone()).unwrap_or_default())
+    }
+}
+
+fn texts(names: &[Name]) -> Vec<String> {
+    names.iter().map(ToString::to_string).collect()
+}
