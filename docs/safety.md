@@ -102,7 +102,7 @@ Whoever can merge into your default branch changes what runs on your computer. `
 
 This does not cover the files that your setup command starts, such as a `Makefile` or a package's install script. A person who can merge can change those with no new question. Put them in `[protect] paths` against the agents, and let a second person approve against a teammate.
 
-Of `[ci]`, the Rust program asks your yes for `runs_checks`. So nobody else who can merge stops the wait for a check that never started. The Python program does not ask: there that person can set `runs_checks = false`. A check that failed or still runs holds the merge in both.
+Of `[ci]`, pulsar asks your yes for `runs_checks`. So nobody else who can merge stops the wait for a check that never started. A check that failed or still runs holds the merge too.
 
 The Rust program starts no session with a rule in `[merge] owner_merges` that no file of the repository can fit, such as `/src` or `src/**`: it would keep nothing, and you would not know. The same holds for a rule in `[merge] owner_branches` that names no branch, such as `agents/*` or `refs/heads/main`. In `[protect] paths` it refuses `src/**` and `./src` for the same reason, at the setup too. There `/src` stays a place of your computer, outside the repository, so it protects no file of it.
 
