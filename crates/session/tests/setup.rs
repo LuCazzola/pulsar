@@ -166,6 +166,14 @@ struct Linked {
 /// A box shows one folder at more than one name when a link leads to it. What is hidden is hidden at all of them.
 #[test]
 fn a_hidden_folder_is_hidden_at_each_name_that_the_box_gives_it() {
+    let outside = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let real = outside.canonicalize().expect("Cargo made it");
+    assert!(
+        !real.starts_with("/tmp"),
+        "Cargo builds in {}, and the box has a /tmp of its own, so this test proves nothing there: set CARGO_TARGET_DIR to a folder \
+         outside /tmp",
+        real.display()
+    );
     for Linked { what, links, reads, hidden, names } in [
         Linked {
             what: "a link",
@@ -217,7 +225,7 @@ fn a_hidden_folder_is_hidden_at_each_name_that_the_box_gives_it() {
             names: &["home/one/private", "home/two/private", "disk/data/private"],
         },
     ] {
-        let place = Place::within(Path::new(env!("CARGO_TARGET_TMPDIR"))); // the box has a /tmp of its own
+        let place = Place::within(outside);
         for folder in ["home/own", "disk/data/private", "disk/data/deep/private"] {
             fs::create_dir_all(place.path(folder)).expect("a folder");
         }
