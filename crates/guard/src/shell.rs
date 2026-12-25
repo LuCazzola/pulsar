@@ -512,10 +512,11 @@ pub fn joined(text: &str) -> String {
     pattern!(r"\$\{\w+[^\w\s]+|[`}]").replace_all(&text, " ").into()
 }
 
-/// A text that cannot be read, split plainly rather than passed unread: once with a space for each quote, and once [`joined`].
+/// A text that cannot be read, split plainly rather than passed unread: once with a space for each quote, and twice [`joined`].
+/// After a fault the shell can start anew behind a `\` at the end of a line, so there the lines are also apart.
 fn split(text: &str, out: &mut Vec<Part>) {
     let mut found = BTreeSet::new();
-    for text in [text.replace(['\'', '"', '`'], " "), joined(text)] {
+    for text in [text.replace(['\'', '"', '`'], " "), joined(text), joined(&text.replace("\\\n", "\n"))] {
         for line in text.split([';', '&', '|', '(', ')', '\n']) {
             let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
             if !words.is_empty() && !found.contains(&words) {
