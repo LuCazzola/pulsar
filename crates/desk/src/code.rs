@@ -1,13 +1,14 @@
 //! What a session asks about its own work: the lock of a task, a push, a pull request, and the end of a branch.
 use std::collections::BTreeMap;
 
+use base::tables::Table;
 use base::text::{one_spaced, pattern};
-use base::{Fault, Result, fail};
+use base::{Fault, Result, fail, files};
 use github::writing::calls_nobody;
 use guard::note::Role;
 use guard::role::touches;
 use guard::session::{runner as memory, settle};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::commits::{Commits, is_whole, protected};
 use crate::hands::NotPushed;
@@ -16,6 +17,9 @@ use crate::request::Request;
 use crate::{Desk, Name};
 
 const WORKFLOWS: &str = ".github/workflows/";
+
+/// What a session pushed, `{branch: commit}`, in the folder of its run.
+const SENT: &str = "sent.json";
 
 impl Desk<'_> {
     /// The lock of what the session starts on: an issue, or a pull request by its number, its branch or a commit of it. A
@@ -65,7 +69,11 @@ impl Desk<'_> {
             return fail("a push names whole commit ids");
         }
         let (there, short, issue) = (commits.tip(branch), &sha[..10], issue_of(branch)?.filter(|_| !dry));
-        if there == sha && !dry {
+        // What this session sent itself. Its commit alone says nothing: a claim has no commit of its own, so the claim of
+        // another computer is the same one. The note lies where no session writes.
+        let note = self.beside().join(SENT);
+        let sent = |all: &Table| all.get(branch).and_then(Value::as_str) == Some(sha.as_str());
+        if there == sha && !dry && (*was == sha || sent(&files::note(&note))) {
             // An answer that the session did not hear: it asks again, and nothing is left to do.
             let counted = issue.map(|issue| self.claim(now, issue).map(|new| (issue, new))).transpose()?;
             self.settled(counted, true)?;
@@ -102,7 +110,18 @@ impl Desk<'_> {
             return Ok(format!("{branch} could go to GitHub"));
         }
         let counted = issue.map(|issue| self.claim(now, issue).map(|new| (issue, new))).transpose()?;
+        // Noted before the push: a runner that stops right after it knows its own work.
+        let mut all = files::note(&note);
+        let before = all.insert(branch.clone(), sha.clone().into());
+        files::write_private(&note, &Value::Object(all.clone()).to_string())?;
         let done = commits.tray.push(&sha, &to, was);
+        if matches!(done, Err(NotPushed::Moved | NotPushed::Declined(_))) {
+            match before {
+                Some(before) => all.insert(branch.clone(), before),
+                None => all.remove(branch),
+            };
+            files::write_private(&note, &Value::Object(all).to_string())?;
+        }
         // Without a clear answer the task counts: the branch can be there.
         self.settled(counted, !matches!(done, Err(NotPushed::Moved | NotPushed::Declined(_))))?;
         done.map_err(|why| not_pushed(branch, why))?;

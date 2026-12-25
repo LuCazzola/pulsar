@@ -182,6 +182,7 @@ impl Clone {
 }
 
 fn fetch(computer: &Computer, folder: &Path) -> Result<()> {
+    drop_tags(folder)?;
     let args = ["fetch", "--quiet", "--no-tags", "--prune", "origin"];
     for wait in &computer.fetch_retries {
         if git_far(folder, &args, FETCH).ok {
@@ -190,6 +191,17 @@ fn fetch(computer: &Computer, folder: &Path) -> Result<()> {
         std::thread::sleep(Duration::from_secs(*wait));
     }
     must(git_far(folder, &args, FETCH), "git fetch origin").map(drop)
+}
+
+/// A clone from before 0.3.17 can hold tags, and a tag stands in for a branch of the same name.
+fn drop_tags(folder: &Path) -> Result<()> {
+    let tags = must(git(folder, &["tag", "--list"]), "git tag --list")?;
+    let tags: Vec<&str> = tags.lines().collect();
+    // A command line has a limit.
+    for some in tags.chunks(500) {
+        must(git(folder, &[&["tag", "--delete"], some].concat()), "git tag --delete")?;
+    }
+    Ok(())
 }
 
 fn default_branch(folder: &Path) -> Result<String> {

@@ -494,6 +494,24 @@ fn a_push_claims_a_free_issue_of_a_trusted_person() {
 }
 
 #[test]
+fn a_claim_that_another_computer_made_at_the_same_commit_is_not_this_sessions() {
+    let stage = Stage::new();
+    let session = stage.session("builder", "code");
+    let branch = format!("{MINE}/issue-5");
+    stage.issue(5, bot(), &["ready-for-agent"]);
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/{TARGET}:refs/heads/{branch}")]);
+    let sha = stage.tip(TARGET);
+    // A claim brings no commit of its own.
+    let claim = |was: &str, force| session.asks(&push(&branch, &sha, was, false, force).to_string());
+    for force in [false, true] {
+        let said = claim("", force);
+        assert!(said.as_ref().is_err_and(|why| why.contains("another session has this task")), "{said:?}");
+    }
+    // Who read the branch there and has nothing new is told that it is done.
+    claim(&sha, false).expect("nothing to do");
+}
+
+#[test]
 fn a_push_drops_no_commit_that_is_on_github() {
     let stage = Stage::new();
     let session = stage.session("builder", "code");

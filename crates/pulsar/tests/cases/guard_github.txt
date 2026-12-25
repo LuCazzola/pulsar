@@ -1,0 +1,3 @@
+a_session_writes_nothing_of_gits_own_folder
+no_other_way_reads_what_a_stranger_wrote
+what_a_session_writes_on_github_keeps_its_rules

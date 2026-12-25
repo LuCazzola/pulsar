@@ -20,6 +20,8 @@ mod setup;
 mod stops;
 mod two_programs;
 
+#[path = "../found/claim.rs"]
+mod claim;
 #[path = "../found/clock.rs"]
 mod clock;
 #[path = "../attacks/desk.rs"]
@@ -28,6 +30,8 @@ mod desk;
 mod doctor;
 #[path = "../found/file_name.rs"]
 mod file_name;
+#[path = "../found/guard_github.rs"]
+mod guard_github;
 #[path = "../attacks/guards.rs"]
 mod guards;
 #[path = "../attacks/jobs.rs"]
