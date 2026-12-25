@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::{Unsure, commands, read};
+use super::commands;
 use crate::pattern;
 use crate::running::{Run, running};
 
@@ -189,7 +189,7 @@ const HOLDERS: [(&str, &str); 30] = [
 const RANGES: [&str; 4] = ["g{h..h} pr list", "{g..g}h pr list", "{g..f}h pr list", "{g..g}{h..h..2} pr list"];
 
 /// The same call with an expansion in the name of the program, which can be empty or give its letters.
-const EXPANSIONS: [&str; 14] = [
+const EXPANSIONS: [&str; 20] = [
     "g${x}h pr list",
     "g$1h pr list",
     "g\"$x\"h pr list",
@@ -204,6 +204,13 @@ const EXPANSIONS: [&str; 14] = [
     "g\"$(:)\"h pr list",
     "g$(: $(:))h pr list",
     "g`:`h pr list",
+    // A quote beside the expansion.
+    "g${x}'h' pr list",
+    "'g'${x}h pr list",
+    "${x-g}$'h' pr list",
+    "gh$x 'pr' list",
+    "$(g${x}'h' pr list)",
+    "g\\\n${x}h pr list",
 ];
 
 /// Made-up texts, always the same ones for one seed.
@@ -307,15 +314,18 @@ fn is_call(words: &[String]) -> bool {
     matches!(words, [gh, pr, ..] if super::base(gh) == "gh" && pr.starts_with("pr"))
 }
 
-/// Which of the two guards sees no `gh` in a text: the one of the session, and the one of the role.
+/// Which of the two guards passes a text and sees no `gh` in it: the one of the session, and the one of the role.
 fn blind(text: &str) -> Vec<&'static str> {
-    let session = commands(text).iter().any(|part| (0..part.words.len()).any(|at| is_call(&part.words[at..])));
-    let role = running(text).iter().any(|run| match run {
-        Run::Gh(args) => args.first().is_some_and(|noun| noun.starts_with("pr")),
-        // Its patterns look for `gh` anywhere in such a text.
-        Run::Text(text) => pattern!(r"(^|\W)gh\s+pr").is_match(text),
-        _ => false,
+    let session = commands(text).map(|parts| parts.iter().any(|part| (0..part.words.len()).any(|at| is_call(&part.words[at..]))));
+    let role = running(text).map(|runs| {
+        runs.iter().any(|run| match run {
+            Run::Gh(args) => args.first().is_some_and(|noun| noun.starts_with("pr")),
+            // Its patterns look for `gh` anywhere in such a text.
+            Run::Text(text) => pattern!(r"(^|\W)gh\s+pr").is_match(text),
+            _ => false,
+        })
     });
+    let (session, role) = (session.unwrap_or(true), role.unwrap_or(true));
     [("session", session), ("role", role)].into_iter().filter(|(_, sees)| !sees).map(|(name, _)| name).collect()
 }
 
@@ -323,7 +333,7 @@ fn blind(text: &str) -> Vec<&'static str> {
 struct Found {
     ran: usize,
     harmless: usize,
-    unsure: usize,
+    refused: usize,
     holes: BTreeSet<(usize, String)>,
 }
 
@@ -348,7 +358,7 @@ fn search(seed: u64, many: usize) -> Found {
             }
         } else if good {
             found.harmless += 1;
-            found.unsure += usize::from(matches!(read(&text), Err(Unsure)));
+            found.refused += usize::from(commands(&text).is_err() || running(&text).is_err());
         }
     }
     found
@@ -362,11 +372,11 @@ fn no_made_up_text_hides_a_command_that_bash_runs() {
     let (seed, many) = asked.map_or((1, 8_000), |(seed, many)| (seed.expect("a seed"), many.expect("a number")));
     let found = search(seed, many);
     println!(
-        "{many} texts: bash ran gh in {}, and the guards missed {}. Of {} harmless ones, {} cannot be read",
+        "{many} texts: bash ran gh in {}, and the guards missed {}. Of {} harmless ones, {} are refused",
         found.ran,
         found.holes.len(),
         found.harmless,
-        found.unsure
+        found.refused
     );
     assert!(found.ran > many / 40, "bash ran gh in {} texts only, so this proves little", found.ran);
     let shortest: Vec<&str> = found.holes.iter().take(40).map(|(_, text)| text.as_str()).collect();
