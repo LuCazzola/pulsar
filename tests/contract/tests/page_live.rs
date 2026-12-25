@@ -33,6 +33,7 @@ fn show(text: &[u8]) {
     let _ = std::io::stdout().write_all(text);
 }
 
+#[allow(dead_code)] // the probe
 fn the_suite_of_the_page() {
     let began = Instant::now();
     let mut node = Command::new("node");
@@ -67,21 +68,23 @@ fn the_page_in_chrome_and_the_rust_program_do_an_answer_and_a_setting() {
             node.args(["--test", folder]).current_dir(program::repository()).stdin(Stdio::null());
             let done = node.output().expect("node starts");
             let said = String::from_utf8_lossy(&done.stdout);
+            let lines: Vec<&str> = said.lines().collect();
             let counts: Vec<&str> =
-                said.lines().filter(|l| ["# tests", "# pass", "# fail", "# skipped"].iter().any(|w| l.starts_with(w))).collect();
+                lines.iter().filter(|l| ["# tests", "# pass", "# fail", "# skipped"].iter().any(|w| l.starts_with(w))).copied().collect();
             seen += &format!("round {round} {folder} {:.1} s {counts:?}\n", began.elapsed().as_secs_f64());
-            if !done.status.success() {
-                let bad: Vec<&str> = said
-                    .lines()
-                    .filter(|l| {
-                        l.trim_start().starts_with("not ok")
-                            || l.contains("error:")
-                            || l.contains("never came")
-                            || l.contains("The page says")
-                            || l.contains("lands on")
-                    })
-                    .collect();
-                seen += &format!("{}\n", bad.join("\n"));
+            for (n, line) in lines.iter().enumerate() {
+                let line_ = line.trim_start();
+                if line_.starts_with("ok ") || line_.starts_with("not ok ") {
+                    let time = lines.get(n + 2).map_or("", |l| l.trim());
+                    if round == 1 {
+                        seen += &format!("  {line_} [{time}]\n");
+                    }
+                    if line_.starts_with("not ok") {
+                        for more in lines.iter().skip(n + 1).take(30).take_while(|l| !l.contains("stack:")) {
+                            seen += &format!("    | {}\n", more.trim().chars().take(220).collect::<String>());
+                        }
+                    }
+                }
             }
         }
     }
