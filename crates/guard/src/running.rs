@@ -49,6 +49,7 @@ fn program(mut words: &[String]) -> (&str, &[String]) {
             [first, second, rest @ ..] if first == "uv" && second == "run" => words = rest,
             [first, rest @ ..] if is_assignment(first) || LEADS.contains(&first.as_str()) => words = rest,
             [first, time, rest @ ..] if first == "timeout" && !rest.is_empty() && is_time(time) => words = rest,
+            [first, rest @ ..] if first.starts_with('$') && shell::is_shell(first) => return ("sh", rest),
             [first, ..] if first.starts_with(['-', '$']) => return ("", words),
             [first, rest @ ..] => return (base(first), rest),
             [] => return ("", words),
@@ -166,15 +167,16 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
     let (name, args) = program(&part.words);
     let joined = part.words.join(" ");
     if SHELLS.contains(&name) {
-        let inline = shell::script_of(args);
-        if let Some(at) = inline {
+        let words = shell::input::as_read(part);
+        let args = &words[part.words.len() - args.len()..];
+        let read = shell::options::arguments(args)?;
+        if let Some(at) = read.text {
             if let Some(script) = args.get(at) {
                 out.extend(walk(script, level + 1)?);
             }
             out.push(Run::Text(args.get(at + 1..).unwrap_or_default().join(" ")));
         }
-        let script = args.iter().any(|arg| !arg.starts_with('-') && !arg.starts_with("/dev/"));
-        let hungry = inline.is_some() || !script || args.iter().any(|arg| arg == "-s");
+        let hungry = read.text.is_some() || read.from_input;
         if hungry {
             for input in &part.input {
                 out.extend(walk(input, level + 1)?);
@@ -183,11 +185,16 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
         return Ok(if hungry { Reach::Runs } else { Reach::Nothing });
     }
     // `env sh -c <text>`, `find -exec sh -c <text>`.
-    let is_shell = |at: &usize| *at > 0 && SHELLS.contains(&base(&part.words[*at]));
+    if let Some(script) = shell::lock_script(&part.words) {
+        out.extend(walk(script, level + 1)?);
+    }
+    let is_shell = |at: &usize| *at > 0 && shell::is_shell(&part.words[*at]);
     if let Some(at) = shell::names(&part.words).0.into_iter().find(is_shell) {
-        one(&Part { words: part.words[at..].to_vec(), ..part.clone() }, reach, called, level, out)?;
+        one(&part.starting_at(at), reach, called, level, out)?;
     }
     if RUNNERS.contains(&name) {
+        // `parallel` with a program of its own gives its input to it as words, as `xargs` does.
+        let gives_words = name == "xargs" || name == "parallel" && shell::input::has_a_program(args);
         let args = args.join(" ");
         match walk(&args, level + 1) {
             Err(_) if name == "xargs" => {} // it gives its words to a program as they are, with no shell between
@@ -197,7 +204,7 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
         for input in &part.input {
             out.extend(walk(input, level + 1)?);
         }
-        return Ok(if name == "xargs" { Reach::MayRun } else { Reach::Runs });
+        return Ok(if gives_words { Reach::MayRun } else { Reach::Runs });
     }
     if is_language(name) {
         let inline = args.iter().position(|arg| ["-c", "-e", "-r"].contains(&arg.as_str()));
@@ -228,7 +235,9 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
             let joined = args.join(" ");
             for text in args.iter().chain(&part.input).chain([&joined]) {
                 out.push(Run::Text(text.clone()));
-                match walk(text, level + 1) {
+                // What runs is what `printf` puts out: its `\n` is a new line there.
+                let read = (name == "printf").then(|| shell::input::interpreted(text).ok()).flatten();
+                match walk(read.as_ref().unwrap_or(text), level + 1) {
                     Err(Unsure::Name(name)) if used == Reach::Runs => return Err(Unsure::Name(name)),
                     Err(_) if reach < Reach::Runs => {} // it can be a text in any language, or a long script
                     runs => out.extend(runs?),
