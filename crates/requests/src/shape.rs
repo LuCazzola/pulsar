@@ -553,3 +553,22 @@ impl<'de> Deserialize<'de> for Once {
         from.deserialize_any(Each).map(Once)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+
+    /// The page's suite checks each request that the page sends against this file. So the file must say what `KINDS` says.
+    #[test]
+    fn the_requests_of_the_pages_suite_are_those_of_the_list() {
+        let file: BTreeMap<String, BTreeSet<String>> =
+            serde_json::from_str(include_str!("../../../tests/page/requests.json")).expect("the file of the page's suite");
+        assert!(!file.is_empty());
+        for (kind, keys) in &file {
+            let listed = KINDS.iter().find(|(one, _)| one == kind).map(|(_, own)| own.iter().map(ToString::to_string).collect());
+            assert_eq!(listed.as_ref(), Some(keys), "tests/page/requests.json: {kind}");
+        }
+    }
+}
