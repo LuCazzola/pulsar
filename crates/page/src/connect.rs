@@ -86,7 +86,7 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     let waits = consent::check(computer, &clone).err(); // the person's own change of `[trust]` is taken here
     let policy = Policy::accepted(computer, &Gh::at(&clone.folder), &clone)?;
     let may = "your login may control pulsar in this repository";
-    needs(policy.controls(&me), may, || {
+    needs(policy.may_control(&me), may, || {
         waits.map_or_else(|| format!("name {} in `[trust] control` of .skills/pulsar/config.toml", me.login), |why| why.to_string())
     })?;
     person.passed(may, "");

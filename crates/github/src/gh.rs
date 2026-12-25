@@ -54,6 +54,10 @@ impl Gh {
         self.send("PUT", &format!("{REPOSITORY}{path}"), body)
     }
 
+    pub fn delete(&self, path: &str) -> Result<Value> {
+        self.send("DELETE", &format!("{REPOSITORY}{path}"), &Value::Null)
+    }
+
     /// What GraphQL says of the things with these ids. One that it does not know is left out.
     pub fn nodes<T: DeserializeOwned>(&self, query: &str, ids: &[&str]) -> Result<Vec<T>> {
         let mut answer = self.about_nodes(query, ids)?;
@@ -66,8 +70,9 @@ impl Gh {
     }
 
     fn send(&self, method: &str, path: &str, body: &Value) -> Result<Value> {
-        let gh = command("gh", &["api", "-X", method, path, "--input", "-"], Some(&self.folder));
-        let said = answer_to(gh, body.to_string(), Some(ASK));
+        let (from, body) = if body.is_null() { (&[][..], String::new()) } else { (&["--input", "-"][..], body.to_string()) };
+        let gh = command("gh", &[&["api", "-X", method, path], from].concat(), Some(&self.folder));
+        let said = answer_to(gh, &body, Some(ASK));
         if !said.ok {
             return fail(if said.err.is_empty() { said.text() } else { said.err });
         }

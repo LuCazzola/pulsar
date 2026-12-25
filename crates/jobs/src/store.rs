@@ -1,8 +1,9 @@
 //! The jobs of this computer: one folder for each in the state of pulsar, with `job.json`, written whole. After its creation
 //! only who holds [`lock`] writes that file. Who wants a job stopped leaves the file `stop` beside it.
+use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, File};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use base::text::{ascii_json, pattern};
@@ -17,6 +18,8 @@ use serde_json::Value;
 const TIMER: &str = "jobs";
 /// How long one pass of the watcher may take: it can bring large results.
 const PASS_HOURS: u32 = 12;
+/// How long the folder of a job that ended stays.
+const KEEP_DAYS: f64 = 30.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -61,6 +64,15 @@ pub struct Gpu {
     pub name: String,
 }
 
+/// How a job ends whose log is here, while its folder at the place still has to go.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ending {
+    pub state: State,
+    pub note: String,
+    /// Whether its results are here too. Else they stay at the place.
+    pub taken: bool,
+}
+
 /// A job as its file has it. Keys that this version does not know stay.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Job {
@@ -78,9 +90,22 @@ pub struct Job {
     #[serde(default)]
     pub repo: String,
     #[serde(default)]
+    pub url: String,
+    #[serde(default)]
     pub project: String,
     #[serde(default)]
     pub issue: u64,
+    #[serde(default)]
+    pub agent: String,
+    /// The commit whose files it runs on.
+    #[serde(default)]
+    pub sha: String,
+    /// The label of each work state in its repository. With none, a state is its own label.
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    /// The work state that its issue goes back to.
+    #[serde(default)]
+    pub was: String,
     /// The digest of the place that this job tests, "" for each other job.
     #[serde(default)]
     pub test: String,
@@ -149,6 +174,8 @@ pub struct Job {
     pub told: bool,
     #[serde(default)]
     pub tries: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<Ending>,
     #[serde(flatten)]
     pub more: Table,
 }
@@ -173,24 +200,45 @@ pub fn folder(computer: &Computer) -> PathBuf {
     computer.state.join("jobs")
 }
 
-/// The job of this name. None also for a name that is none, and for a record that is not whole.
-pub fn load(computer: &Computer, id: &str) -> Option<Job> {
+/// The job of this name. None also for a name that is none. A record that is not whole is a fault, which names no private word.
+pub fn read(computer: &Computer, id: &str) -> Result<Option<Job>> {
     static ID: LazyLock<Regex> = LazyLock::new(|| pattern("^j[0-9a-f]{8}$"));
-    let file = folder(computer).join(ID.is_match(id).then_some(id)?).join("job.json");
-    serde_json::from_value(Value::Object(files::object(&file).ok()??)).ok()
+    if !ID.is_match(id) {
+        return Ok(None);
+    }
+    let damaged = |_| Fault::new(format!("the record of the job {id} is damaged, so nobody watches it. Its place ends it at its time"));
+    let Some(found) = files::object(&folder(computer).join(id).join("job.json")).map_err(damaged)? else { return Ok(None) };
+    let job: Job = serde_json::from_value(Value::Object(found)).map_err(|error| damaged(Fault::new(error.to_string())))?;
+    if job.id == id { Ok(Some(job)) } else { Err(damaged(Fault::new("it has the name of another job"))) }
 }
 
-/// The jobs, the oldest first.
-pub fn every(computer: &Computer) -> Vec<Job> {
+/// The jobs, the oldest first, and what is wrong with each record that cannot be read.
+pub fn all(computer: &Computer) -> (Vec<Job>, Vec<Fault>) {
     let there = fs::read_dir(folder(computer)).into_iter().flatten().flatten();
-    let mut found: Vec<Job> = there.filter_map(|entry| load(computer, entry.file_name().to_str()?)).collect();
-    found.sort_by(|one, other| one.asked.cmp(&other.asked));
-    found
+    let (mut good, mut bad) = (Vec::new(), Vec::new());
+    for id in there.filter_map(|entry| entry.file_name().into_string().ok()) {
+        match read(computer, &id) {
+            Ok(found) => good.extend(found),
+            Err(fault) => bad.push(fault),
+        }
+    }
+    good.sort_by(|one, other| one.asked.cmp(&other.asked));
+    (good, bad)
+}
+
+/// Those whose record can be read.
+pub fn every(computer: &Computer) -> Vec<Job> {
+    all(computer).0
+}
+
+/// Those that have not ended.
+pub fn active(computer: &Computer) -> Vec<Job> {
+    every(computer).into_iter().filter(|job| job.state.is_active()).collect()
 }
 
 /// Those at a place that have not ended.
 pub fn active_at(computer: &Computer, place: &str) -> Vec<Job> {
-    every(computer).into_iter().filter(|job| job.state.is_active() && job.place == place).collect()
+    active(computer).into_iter().filter(|job| job.place == place).collect()
 }
 
 /// The right to write the records, for one pass. None when another pass has it.
@@ -202,14 +250,42 @@ pub fn save(computer: &Computer, job: &Job) -> Result<()> {
     files::write_whole(&job.folder(computer).join("job.json"), &ascii_json(job))
 }
 
-/// Put a new job with this code, a tar, in the queue: from here on the watcher has it.
-pub fn queue(computer: &Computer, job: &Job, code: &[u8]) -> Result<()> {
+/// Make the folder of a new job. `code` writes its files into this path, as a tar. The job is not in the queue yet.
+pub fn prepare(computer: &Computer, job: &Job, code: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let folder = job.folder(computer);
     DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(|error| Fault::at(&folder, error))?;
-    let file = folder.join("code.tar");
-    fs::write(&file, code).map_err(|error| Fault::at(&file, error))?;
+    code(&folder.join("code.tar"))
+}
+
+/// Put a job that is prepared in the queue: from here on the watcher has it.
+pub fn queue(computer: &Computer, job: &Job) -> Result<()> {
     save(computer, job)?;
     keep_timer(computer)
+}
+
+/// Take away all that this computer has of a job.
+pub fn forget(computer: &Computer, job: &Job) -> Result<()> {
+    let folder = job.folder(computer);
+    match fs::remove_dir_all(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Fault::at(&folder, error)),
+        _ => Ok(()),
+    }
+}
+
+/// Take away the jobs that ended long ago.
+pub fn tidy(computer: &Computer) -> Result<()> {
+    let old = |job: &Job| !job.state.is_active() && job.told && hours_since(&job.ended) > KEEP_DAYS * 24.0;
+    every(computer).iter().filter(|job| old(job)).try_for_each(|job| forget(computer, job))
+}
+
+/// Start a pass of the watcher now, beside this process. Without it the job waits for the timer, a minute at most.
+pub fn look_now(computer: &Computer) {
+    let env = [("PATH".to_string(), routines::unit_path(computer))];
+    let program = computer.installed().display().to_string();
+    let started = random::<3>().and_then(|name| computer.timer.start_detached(&format!("jobs-{name}"), &program, &["job-look"], &env));
+    if let Err(fault) = started {
+        computer.warn(format!("pulsar: the jobs wait for their timer: {fault}"));
+    }
 }
 
 /// The name of a new job.
@@ -268,7 +344,7 @@ mod tests {
     fn a_record_of_python_keeps_each_key() {
         // As `store.new` of 0.3.22 writes it, with whole numbers where Python has them.
         let theirs: Value = serde_json::from_str(r#"{"id": "j0123abcd", "asked": "2026-12-24T07:00:00.000001+00:00", "repo": "demo", "url": "", "project": "acme/demo", "issue": 5,
-            "agent": "zoe", "sha": "", "labels": {"5": ["bug"]}, "was": "", "test": "", "waited_for": false, "wanted": "any", "gpus": 1, "gpu_gb": 0,
+            "agent": "zoe", "sha": "", "labels": {"blocked": "waits"}, "was": "", "test": "", "waited_for": false, "wanted": "any", "gpus": 1, "gpu_gb": 0,
             "cpus": 2, "memory_gb": 0, "image": "", "data": [], "form": "", "state": "running", "note": "", "place": "far", "folder": "/x", "number": "7",
             "gpu": [{"index": 0, "uuid": "GPU-1", "minor": 0, "gb": 24.0, "used_gb": 0.1, "name": "A"}], "begun": true, "stuck": false, "gone": "",
             "unseen": "", "started": "", "ended": "", "ran": 0.0, "tail": "é", "progress": [1, 2], "files": 0, "missing": [], "told": true, "tries": 0,

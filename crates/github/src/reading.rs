@@ -12,10 +12,8 @@ use crate::milestones::{is_bucket, rank_of};
 use crate::reviews::review_of;
 use crate::trust::{Whose, word};
 use crate::writers::{Writers, as_written, comments_of};
+use crate::writing::UNSEEN;
 use crate::{Gh, Policy, Session};
-
-/// The page writes this sign, which has no width, behind an `@` or before a `/`, so that a person's words call nobody.
-const UNSEEN: char = '\u{200b}';
 
 fn login(user: Option<&Account>) -> &str {
     user.map(|user| user.login.as_str()).filter(|login| !login.is_empty()).unwrap_or("nobody")

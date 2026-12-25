@@ -44,6 +44,10 @@ mod tests {
 
     #[test]
     fn a_repository_names_its_own_labels() {
+        let noted =
+            |all: &[(&str, &str)]| Labels::noted(&all.iter().map(|(state, label)| (state.to_string(), label.to_string())).collect());
+        assert_eq!(noted(&[]).name("ready-for-human"), "ready-for-human");
+        assert_eq!(noted(&[("blocked", "waits")]).moved(&["bug", "waits"], "in-progress"), ["bug", "in-progress"]);
         assert_eq!(Labels(None).moved(&["bug", "blocked"], "ready-for-human"), ["bug", "ready-for-human"]);
         let named = Labels(Some(tables::parse("blocked = 'waits'").expect("TOML")));
         assert_eq!(named.moved(&["waits", "blocked", "bug"], "ready-for-human"), ["bug", "needs-human"]);

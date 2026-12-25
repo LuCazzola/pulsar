@@ -19,8 +19,12 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 regex = "1"
 repository = { path = "../repository", version = "0.4.0-dev" }
 rustix = { version = "1", features = ["termios"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+
+[dev-dependencies]
+contract = { path = "../../tests/contract", version = "0.0.0" }
 
 [lints]
 workspace = true
