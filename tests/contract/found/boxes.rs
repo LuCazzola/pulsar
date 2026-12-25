@@ -7,7 +7,7 @@ use contract::world::CONFIG;
 use contract::{World, program, world, world_with_boxes};
 
 fn python() -> bool {
-    program::that_does("run") == program::python()
+    program::is_python()
 }
 
 /// Settings whose setup command runs `script` before the session of the reporter.
@@ -63,7 +63,8 @@ fn a_key_in_an_address_reaches_no_session() {
     for (name, value) in given {
         world.set(name, value);
     }
-    world.set("HTTPS_PROXY", "http://me:of-the-proxy@proxy.example:3128");
+    // Not the one for HTTPS: the runner itself would go through it.
+    world.set("FTP_PROXY", "http://me:of-the-proxy@proxy.example:3128");
     assert_eq!(world.pulsar(&["sync"]).code, Some(0));
     let ran = world.pulsar(&["run", "demo-reporter"]);
     let sessions = world.sessions();
@@ -72,7 +73,7 @@ fn a_key_in_an_address_reaches_no_session() {
     let keys: Vec<&String> =
         env.iter().filter(|(_, value)| value.as_str().is_some_and(|value| value.contains("the-key"))).map(|(name, _)| name).collect();
     assert_eq!(keys.len(), if python() { 5 } else { 0 }, "{keys:?}");
-    assert_eq!(env["HTTPS_PROXY"], "http://me:of-the-proxy@proxy.example:3128");
+    assert_eq!(env["FTP_PROXY"], "http://me:of-the-proxy@proxy.example:3128");
 }
 
 /// One start of the reporter after this setup command, with no box: what it changed is looked at all the same.
