@@ -19,7 +19,7 @@ pub(crate) use project::proof_of;
 
 use base::repository::Clone;
 use base::text::cut;
-use base::{Computer, Fault, Result, fail, routines, tables};
+use base::{Computer, Fault, Result, fail, programs, routines, tables};
 use github::api::Api;
 use github::app_checks::{self, End};
 
@@ -85,7 +85,9 @@ struct Install<'a> {
 
 /// Look at the install of the repository that `checkout` belongs to. `plugin` is the program that the installed one must be.
 pub fn look(computer: &Computer, checkout: &Path, plugin: Option<&Path>, hear: &mut dyn FnMut(Line)) -> Result<()> {
-    let url = routines::address_in(checkout).ok_or_else(|| Fault::at(checkout, "is no git repository with an origin"))?;
+    // As the person wrote it, not as `insteadOf` of their git settings rewrites it.
+    let url = Some(programs::git(checkout, &["config", "--get", "remote.origin.url"]).text()).filter(|url| !url.is_empty());
+    let url = url.ok_or_else(|| Fault::at(checkout, "is no git repository with an origin"))?;
     let repo = routines::short_name(computer, &url)?;
     if routines::github_name(&url).is_none() {
         return fail(format!("no agent works outside GitHub, and the remote is {url}"));

@@ -113,7 +113,7 @@ fn the_rust_program_knows_no_old_name_of_a_constellation() {
 }
 
 fn old_name(old: &str) {
-    let strict = program::that_does("sync") != program::python();
+    let strict = !program::is_python();
     let squad = "state/routines/demo-dev-squad.json";
     let note = format!("demo.toml sets the constellation '{old}', and there is none of that name");
     for line in ["removed = true", "enabled = false", "[constellations.OLD.agents.builder]\nmodel = \"haiku\""] {
@@ -184,7 +184,7 @@ fn sync_refuses_settings_that_somebody_else_merged() {
 fn a_file_with_a_wrong_form_is_named() {
     let world = team();
     done(world.pulsar(&["sync"]));
-    let strict = program::that_does("sync") != program::python();
+    let strict = !program::is_python();
     let run = "state/runs/demo-squad/20261223-070000/meta.json";
     for (file, text, command) in [
         ("config/demo.toml", "[agents.zoe\n", "sync"),
@@ -464,7 +464,7 @@ fn both_programs_read_a_state_folder_of_0_3_22() {
     ];
     // The code of the command that the owner runs on a real folder, `compare-state`.
     let [state, settings] = ["state", "config"].map(|folder| world.path(folder));
-    let (old, new) = (program::python(), program::that_does("status"));
+    let (old, new) = (program::python(), program::under_test());
     let report = contract::compare::compare(&state, &settings, &old, &new, contract::compare::KNOWN);
     let report = report.expect("both are compared");
     assert_eq!(report.count(), 0, "{}", report.text());
@@ -511,7 +511,7 @@ fn doctor_of_both_programs_finds_the_same_in_a_state_folder_of_0_3_22() {
     ];
     const RUST_ALONE: &str = "Claude Code is ready";
     const OF_THIS_VERSION: &str = "the repository's pulsar files are of this version";
-    let strict = program::that_does("doctor") != program::python();
+    let strict = !program::is_python();
     for python_first in [true, false] {
         let world = world!();
         contract::earlier::state_of_0_3_22(&world);
@@ -618,7 +618,7 @@ push
 /// `setup` as a whole is still Python's, so the program under test is started by itself.
 fn plans(world: &World, args: &[&str]) -> [Ran; 2] {
     let own = Regex::new(r"[0-9a-f]{64}|\bplan [0-9a-f]{10}\b|the runner [0-9][^ ]* in ").expect("a pattern");
-    [program::that_does("sync"), program::python()].map(|program| {
+    [program::under_test(), program::python()].map(|program| {
         // The settings of a repository that has pulsar name the version of the program that made them.
         let mine = start(world, &program, &["--version"]).out; // Python, which stays at 0.3.22, has no such answer
         let mine = mine.trim().strip_prefix("pulsar ").unwrap_or("0.3.22");
@@ -846,7 +846,7 @@ fn both_programs_tell_of_the_settings_on_a_branch_that_is_here_already() {
 #[test]
 fn both_programs_refuse_the_setup_of_another_version() {
     let refused = |world: &World, reason: &str| {
-        for program in [program::that_does("sync"), program::python()] {
+        for program in [program::under_test(), program::python()] {
             let ran = start(world, &program, &["setup", "plan"]);
             assert!(ran.code == Some(1) && ran.out.is_empty() && ran.err.contains(reason), "no {reason:?}: {ran:?}");
         }

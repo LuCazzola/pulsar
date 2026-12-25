@@ -36,7 +36,7 @@ fn a_change_of_settings_behind_a_hundred_others_is_found() {
     let (mine, theirs) = (synced_behind(ACME, BOB), synced_behind(BOB, ACME));
     let refused = |ran: &Ran| ran.code == Some(1) && ran.err.contains("you did not accept that");
     assert!(refused(&theirs), "{theirs:?}");
-    if program::that_does("sync") == program::python() {
+    if program::is_python() {
         assert!(refused(&mine) && mine.err.contains("GitHub's record of `main` has a gap"), "Python does it too now: {mine:?}");
         return;
     }

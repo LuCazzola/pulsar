@@ -1,5 +1,6 @@
 //! `pulsar setup`: the plan, the person's yes, the walk through the gates, and the hook of the plugin that asks the person about the plan before it starts.
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
@@ -152,6 +153,24 @@ pub struct Apply {
     yes: String,
 }
 
+/// An installer that a gate offers puts its program in `~/.local/bin`, which the PATH of the person can lack until their
+/// next terminal. So the setup starts itself once more with that folder last on the PATH, where it hides no other program.
+/// A program cannot change its own PATH: all that it starts and each timer that it makes need the folder too.
+fn look_where_installers_put() -> Result<()> {
+    let Some(folder) = std::env::home_dir().filter(|home| home.is_absolute()).map(|home| home.join(".local/bin")) else {
+        return Ok(());
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if std::env::split_paths(&path).any(|entry| entry == folder) {
+        return Ok(()); // so the second start goes on
+    }
+    let longer = std::env::join_paths(std::env::split_paths(&path).chain([folder]))
+        .map_err(|error| Fault::new(format!("`~/.local/bin` cannot stand on the PATH: {error}")))?;
+    let this = std::env::current_exe().map_err(|error| Fault::new(format!("this program has no path: {error}")))?;
+    let fault = std::process::Command::new(&this).args(std::env::args_os().skip(1)).env("PATH", longer).exec();
+    Err(Fault::at(&this, fault))
+}
+
 /// The person at this terminal, as the gates need them.
 struct AtTerminal<'a>(&'a Computer);
 
@@ -207,6 +226,9 @@ pub fn status(computer: &Computer, folder: &Path) -> Result<ExitCode> {
     if in_session_of_an_agent() {
         return fail(OWNERS);
     }
+    if crate::at_terminal() {
+        look_where_installers_put()?;
+    }
     let persons = persons_umask();
     computer.keep_private();
     let project = Project::of(computer, folder)?;
@@ -221,6 +243,9 @@ pub fn status(computer: &Computer, folder: &Path) -> Result<ExitCode> {
 pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Result<ExitCode> {
     if in_session_of_an_agent() {
         return fail(OWNERS);
+    }
+    if crate::at_terminal() {
+        look_where_installers_put()?;
     }
     let persons = persons_umask();
     computer.keep_private();
