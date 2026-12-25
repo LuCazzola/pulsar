@@ -100,10 +100,19 @@ fn makes_commands(words: &[String]) -> bool {
         return true;
     }
     let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else { return false };
+    // The sign for that place: `-I %`, `-I%` or `--replace=%`.
+    let places: Vec<&str> = (from + 1..words.len())
+        .filter_map(|at| match words[at].as_str() {
+            "-I" => words.get(at + 1).map(String::as_str),
+            option => option.strip_prefix("-I").or_else(|| option.strip_prefix("--replace=")),
+        })
+        .filter(|place| !place.is_empty())
+        .chain(["{}"])
+        .collect();
     (from + 1..words.len()).filter(|at| is_shell(&words[*at])).any(|at| {
         let args = &words[at + 1..];
         // With nothing behind `-c`, or with the place of a word in it, the text is the input.
-        script_of(args).is_some_and(|text| args.get(text).is_none_or(|text| text.contains("{}")))
+        script_of(args).is_some_and(|text| args.get(text).is_none_or(|text| places.iter().any(|place| text.contains(place))))
     })
 }
 

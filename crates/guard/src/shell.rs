@@ -2373,6 +2373,8 @@ mod tests {
                 "echo 'gh a' | parallel -j 4",
                 "echo 'gh a' | xargs -0 SH_ -c",
                 "echo 'gh a' | xargs -I{} SH_ -c '{}'",
+                "echo 'gh a' | xargs -I% SH_ -c '%'",
+                "echo 'gh a' | xargs -I X SH_ -c 'X'",
                 "echo 'gh a' | echo $(SH_)",
                 "cat x | { y=`SH_`; }",
                 "printf 'x\\ngh a\\n' | SH_",
