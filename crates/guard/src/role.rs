@@ -160,6 +160,7 @@ fn check_git(words: &[String]) -> Result {
     let Some((verb, args)) = words.split_first() else { return Ok(()) };
     match verb.as_str() {
         "push" => refuse(PUSH),
+        "subtree" if args.iter().any(|arg| arg == "push") => refuse(PUSH),
         "branch" => {
             let deletes = |arg: &String| {
                 let short = arg.starts_with('-') && !arg.starts_with("--") && arg.contains(['d', 'D']);

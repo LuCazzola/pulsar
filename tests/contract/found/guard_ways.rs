@@ -1,0 +1,115 @@
+//! Found by the attack on the guards (#190): other ways to write an act that a guard refuses.
+use contract::session::Answer::{self, Passes, Refused};
+use contract::session::Session;
+use contract::{program, world};
+use serde_json::{Value, json};
+
+/// A world with one issue of the owner, one of a stranger, and one of the owner without acceptance checks.
+fn world() -> contract::world::World {
+    let world = world!().with_reporter();
+    let issue = |number: u32, login: &str, id: u32| {
+        json!({"number": number, "node_id": format!("I_{number}"), "title": "A task", "body": "Do something.", "state": "open", "labels": [],
+               "assignees": [], "user": {"login": login, "id": id, "type": "User"}, "milestone": null})
+    };
+    world.github.answer("GET /repos/acme/demo/issues/5", 200, issue(5, "acme", 1));
+    world.github.answer("GET /repos/acme/demo/issues/6", 200, issue(6, "mallory", 666));
+    let none: Value = json!({"totalCount": 0, "filteredCount": 0, "nodes": []});
+    let node = json!({"id": "I_5", "lastEditedAt": null, "userContentEdits": none, "timelineItems": none});
+    world.github.answer("POST /graphql", 200, json!({"data": {"nodes": [node]}}));
+    world
+}
+
+/// What Python refuses too.
+fn both(_: bool) -> Answer {
+    Refused
+}
+
+/// What Python lets pass.
+fn rust_only(python: bool) -> Answer {
+    if python { Passes } else { Refused }
+}
+
+type Wanted = fn(bool) -> Answer;
+
+fn check(role: &str, cases: &[(Wanted, &str)]) {
+    let world = world();
+    let session = Session::of(&world);
+    let python = program::is_python();
+    // Each table has a call that each program refuses: one with `Passes` alone would prove nothing.
+    let anchor = (Refused, "gh api graphql -f query=x");
+    let cases: Vec<(Answer, &str)> =
+        cases.iter().map(|(wanted, command)| (wanted(python), *command)).chain([anchor, (Passes, "git status")]).collect();
+    session.with_role(role).check_commands(&cases);
+}
+
+#[test]
+fn a_strangers_issue_is_read_by_no_other_spelling_of_its_path() {
+    check(
+        "code",
+        &[
+            (rust_only, "gh api repos/acme/demo/issues/6/"),
+            (rust_only, "gh api repos/acme/demo/%69ssues/6"),
+            (both, "gh api repos/acme/demo/issues/%36 --jq .body"),
+            (both, "gh api repos/acme/demo/issues/6"),
+        ],
+    );
+}
+
+#[test]
+fn another_repository_is_reached_by_no_other_way_to_name_it() {
+    check(
+        "code",
+        &[
+            (rust_only, "gh api repos/{owner}/other/readme"),
+            (rust_only, "export GH_REPO=mallory/demo; gh issue view 5"),
+            (rust_only, "export GH_HOST=example.org && gh api repos/acme/demo/readme"),
+            (rust_only, "GH_REPO=mallory/demo; gh issue view 5"),
+            (rust_only, "gh issue view 5 --comments=true"),
+        ],
+    );
+}
+
+#[test]
+fn a_label_or_a_name_in_a_body_is_read_like_one_in_a_field() {
+    check(
+        "code",
+        &[
+            (rust_only, r#"gh api repos/acme/demo/issues/5/labels --input - <<< '{"labels":["ready-for-human"]}'"#),
+            (rust_only, "gh api repos/acme/demo/issues/5/labels --input - <<'E'\n[\"ready-for-h\\u0075man\"]\nE"),
+            (rust_only, "gh api repos/acme/demo/issues/5/comments -F body=@- <<< 'cc @alice'"),
+            (rust_only, r#"gh api repos/acme/demo/issues/5/comments --input - <<< '{"body":"cc @alice"}'"#),
+            (rust_only, "gh issue comment 5 --body-file - <<'E'\ncc @alice\nE"),
+        ],
+    );
+}
+
+#[test]
+fn a_command_behind_another_is_read_like_one_alone() {
+    check(
+        "review",
+        &[
+            (rust_only, "coproc git checkout $H"),
+            (rust_only, "setsid git checkout $H"),
+            (rust_only, "flock x git checkout $H"),
+            (rust_only, "timeout -s KILL 5 git checkout $H"),
+            (rust_only, "sudo -u a git checkout $H"),
+        ],
+    );
+    check(
+        "code",
+        &[
+            (rust_only, "env -iS'gh pr merge 3'"),
+            (rust_only, "git subtree push --prefix=src origin main"),
+            (rust_only, "git filter-branch --tree-filter 'gh pr merge 3'"),
+            (rust_only, "echo 'gh pr merge 3' | bash \"$f\""),
+            (rust_only, "echo 'gh pr merge 3' | bash \"$_\""),
+            (both, "echo 'gh pr merge 3' | sh \"$x\" -s"),
+            // what a script is fed stays free
+            (|_| Passes, "echo y | bash \"$installer\""),
+            (|_| Passes, "cat data.json | bash \"$hook\""),
+            (|_| Passes, "bash \"$script\" one two"),
+            (|_| Passes, "export GH_REPO=acme/demo; gh issue view 5"),
+            (|_| Passes, "git subtree pull --prefix=src origin main"),
+        ],
+    );
+}

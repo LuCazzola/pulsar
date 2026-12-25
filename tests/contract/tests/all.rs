@@ -28,6 +28,8 @@ mod desk;
 mod doctor;
 #[path = "../found/file_name.rs"]
 mod file_name;
+#[path = "../found/guard_ways.rs"]
+mod guard_ways;
 #[path = "../attacks/guards.rs"]
 mod guards;
 #[path = "../attacks/jobs.rs"]
@@ -46,6 +48,8 @@ mod requests;
 mod role_guard;
 #[path = "../found/run.rs"]
 mod run;
+#[path = "../found/settings_wait.rs"]
+mod settings_wait;
 #[path = "../found/team_save.rs"]
 mod team_save;
 #[path = "../attacks/trust.rs"]
