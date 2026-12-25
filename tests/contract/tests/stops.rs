@@ -81,6 +81,28 @@ fn a_spent_budget_starts_no_session() {
     assert_eq!(last(&world, "demo-max")["outcome"], "budget");
 }
 
+/// Nobody knows then what was spent, so no budget can hold.
+#[test]
+fn a_damaged_record_of_costs_starts_no_session() {
+    let world = squad(&format!("{CONFIG}[budget]\ndaily_usd = 100\n"));
+    let line = |at: Value, usd: Value| json!({"x": {"agent": "zoe", "by": "", "at": at, "usd": usd, "ended": true}}).to_string();
+    // Python takes an empty file for no JSON too. The last two are lines whose time or cost is none.
+    for text in ["", "{", "[]", "null", "{\"x\": 3}", &line(json!(5), json!(1)), &line(json!("2999-01-01T00:00:00"), json!("much"))] {
+        world.write("state/spent/demo.json", text);
+        let ran = world.pulsar(RUN);
+        assert!(world.sessions().is_empty() && !ran.err.contains("panic"), "{text}: {ran:?}");
+        assert_eq!(last(&world, "demo-squad")["outcome"], "budget", "{text}: {ran:?}");
+        let alone = world.pulsar(&["run", "demo-max"]);
+        assert!(alone.code != Some(0) && world.sessions().is_empty() && !alone.err.contains("panic"), "{text}: {alone:?}");
+        for id in ["demo-squad", "demo-max"] {
+            let logs = world.pulsar(&["logs", id, "-n", "1"]);
+            assert!(logs.out.contains("spent/demo.json"), "`logs` does not show the reason: {logs:?}");
+        }
+    }
+    std::fs::remove_file(world.path("state/spent/demo.json")).expect("it was there");
+    runs_whole(&world);
+}
+
 #[test]
 fn a_full_disk_starts_no_session() {
     let world = squad(&CONFIG.replace("free_gb = 0", "free_gb = 1000000000"));

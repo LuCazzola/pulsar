@@ -1,6 +1,7 @@
 //! A constellation from its start to its end, and what holds it back.
 //!
-//! - [`passes`] runs its agents in their order, after [`preflight`] found nothing against it.
+//! - [`passes`] runs its agents in their order, after [`preflight`] found nothing against it. [`waiting`] says which of its lines
+//!   have work. [`restless`] repeats such a pass for hours, and [`review`] starts the reviewer alone.
 //! - [`one`] is one session, from the fresh copy to its record. Meanwhile [`beside`] keeps its login and answers its requests.
 //! - [`stop`], [`spend`] and [`disk`] are a person's stop, the budget and the disk.
 //!
@@ -12,5 +13,8 @@ pub mod one;
 pub mod passes;
 pub mod preflight;
 mod prompt;
+pub mod restless;
+pub mod review;
 pub mod spend;
 pub mod stop;
+mod waiting;
