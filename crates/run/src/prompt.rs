@@ -49,8 +49,8 @@ impl Prompt<'_> {
         }
         let project = if self.goes_on { "" } else { self.project };
         out += &format!(
-            "{project}\n\n{} Your GitHub identity is `{}`. This session is `{}`: write it in the header line of each record (`{texts}/RECORD.md`). The \
-             command `pulsar` is {}, when the shell does not find it.",
+            "{project}\n\n{} Your GitHub identity is `{}`. This session is `{}`: write it in the header line of each record (`{texts}/RECORD.md`). \
+             The command `pulsar` is {}, when the shell does not find it.",
             asked(self.questions),
             self.identity,
             self.tag,
