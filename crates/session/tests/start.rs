@@ -407,9 +407,7 @@ fn a_guard_that_refuses_breaks_cannot_start_or_never_ends_stops_the_call() {
 #[test]
 fn each_session_has_its_own_temp_folder_and_reads_no_other() {
     let uid = rustix::process::getuid().as_raw();
-    let persons = format!("/tmp/claude-{uid}");
-    // Only a folder that is there can be hidden. Claude Code makes this one for the person's own sessions.
-    let _ = std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(&persons);
+    let persons = format!("/tmp/claude-{uid}"); // `Place` sees to it that it is there
     let place = Place::new();
     place.program("claude", &format!("{NOTES}\nstat -c %a \"$TMPDIR/..\" > \"$PULSAR_SEEN.modes\""));
     let at = place.path("seen");

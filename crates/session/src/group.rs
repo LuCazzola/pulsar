@@ -81,6 +81,7 @@ fn guard(group: Pid) -> Result<Child> {
 /// The session is over, so its guard has nothing left to wait for.
 fn end_guard(mut guard: Child) {
     let _ = kill_process_group(Pid::from_child(&guard), Signal::KILL);
+    let _ = guard.kill(); // a session can end before `setsid` gave its guard the group
     let _ = guard.wait();
 }
 
