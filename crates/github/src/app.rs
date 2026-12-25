@@ -108,27 +108,23 @@ impl App {
 
     /// The login under which GitHub names what the app does, such as `pulsar-demo[bot]`.
     pub fn login(&self, computer: &Computer, repo: &str, api: &Api) -> Result<String> {
-        #[derive(Deserialize)]
-        struct About {
-            slug: String,
-        }
         // Python keeps GitHub's answer there, and asks again after another app came.
         let known = files::note(&computer.state.join("app").join(format!("{repo}.json")));
         let (client, login) = (tables::text(&known, "client"), tables::text(&known, "login"));
         if client == self.client && !login.is_empty() {
             return Ok(login.into());
         }
+        Ok(format!("{}[bot]", self.about(api)?.slug))
+    }
+
+    /// Its number and its name, as GitHub has them now.
+    pub fn about(&self, api: &Api) -> Result<About> {
         let about: About = api.call(Method::GET, "/app", &self.proof()?, None)?;
-        if about.slug.is_empty() { fail("GitHub did not say the name of the agents' app") } else { Ok(format!("{}[bot]", about.slug)) }
+        if about.slug.is_empty() { fail("GitHub did not say the name of the agents' app") } else { Ok(about) }
     }
 
     /// The account under which GitHub shows what the app does. Any token can ask for it.
     pub fn bot(&self, computer: &Computer, repo: &str, token: &Token) -> Result<Bot> {
-        #[derive(Deserialize)]
-        struct About {
-            id: u64,
-            slug: String,
-        }
         #[derive(Deserialize)]
         struct User {
             id: u64,
@@ -139,10 +135,7 @@ impl App {
         if client == self.client && !login.is_empty() && !email.is_empty() {
             return Ok(Bot { login, email });
         }
-        let About { id, slug } = token.api.call(Method::GET, "/app", &self.proof()?, None)?;
-        if slug.is_empty() {
-            return fail("GitHub did not say the name of the agents' app");
-        }
+        let About { id, slug } = self.about(&token.api)?;
         let login = format!("{slug}[bot]");
         let user: User = token.api.call(Method::GET, &format!("/users/{}", quoted(&login)), &token.secret, None)?;
         let email = format!("{}+{login}@users.noreply.github.com", user.id);
@@ -184,6 +177,13 @@ impl App {
         }
         Ok(Token { secret: made.token, api })
     }
+}
+
+/// The app, as GitHub names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct About {
+    pub id: u64,
+    pub slug: String,
 }
 
 /// The app as the author of what it does.

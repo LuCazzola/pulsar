@@ -3,6 +3,7 @@
 use base::repository::Clone;
 use base::text::cut;
 use base::{Computer, Result, Routine, consent, pause, routines};
+use desk::watch::NoAlarm;
 use desk::{Hands, Project, after};
 use github::collection;
 use guard::role::PROTECTED;
@@ -14,7 +15,7 @@ use crate::preflight;
 const WHY: usize = 160;
 
 /// One line for each thing that was done or that failed. A fault here fails no pass, because the next pass does it again.
-pub fn a_pass(computer: &Computer, clone: &Clone, routine: &Routine) -> Vec<String> {
+pub fn a_pass(computer: &Computer, clone: &Clone, routine: &Routine, _: NoAlarm) -> Vec<String> {
     let (repo, url) = (routine.repo(), routine.text("url"));
     if routines::github_name(url).is_none() || pause::on(computer, repo) {
         return Vec::new();

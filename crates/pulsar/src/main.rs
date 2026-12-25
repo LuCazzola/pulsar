@@ -2,6 +2,7 @@
 mod accept;
 mod agents;
 mod app;
+mod doctor;
 mod guards;
 mod hook;
 mod job;
@@ -10,6 +11,7 @@ mod on_github;
 mod page;
 mod paint;
 mod place;
+mod setup;
 mod show;
 mod sign_in;
 mod team;
@@ -177,6 +179,14 @@ enum Command {
         #[arg(long)]
         login: bool,
     },
+    /// Check the install of a repository, item by item: `pass`, `FAIL` with the repair, or `note`
+    Doctor {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The program of the plugin, which the installed one must be
+        #[arg(long)]
+        plugin: Option<PathBuf>,
+    },
     /// Compare what a repository has of pulsar with this version. Changes nothing unless asked
     Compare(update::Compare),
     /// Show a person a picture, a video or a chart with a task (for an agent session)
@@ -245,6 +255,8 @@ enum Team {
 
 #[derive(Subcommand)]
 enum Setup {
+    /// Show the exact changes, and the number of the plan. Nothing starts
+    Plan(setup::Plan),
     /// Open a pull request that takes the files of an older pulsar out of the repository
     Clean {
         #[arg(long, default_value = ".")]
@@ -341,6 +353,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
         Command::Compare(compare) => update::compare(computer, &compare)?,
         Command::Show(asked) => page::show(computer, &asked)?,
+        Command::Setup { step: Setup::Plan(asked) } => setup::plan(computer, &asked.path, asked.answers.as_deref())?,
         Command::Page(asked) => page::page(computer, &asked)?,
         Command::Publish { repo } => {
             if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
@@ -350,6 +363,11 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         Command::Setup { step: Setup::Clean { path } } => update::clean(computer, &path)?,
         Command::Verify { path, login } => {
             if !verify::verify(computer, &path, login)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::Doctor { path, plugin } => {
+            if !doctor::doctor(computer, &path, plugin.as_deref())? {
                 return Ok(ExitCode::FAILURE);
             }
         }

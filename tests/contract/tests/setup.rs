@@ -385,10 +385,24 @@ fn available_names_the_agents_and_the_timers() {
     }
 }
 
+/// Change one word of the rules that an installed program gives to its agents. A program of one file has them inside, and
+/// there it is one byte.
+fn change_the_rules(program: &Path) {
+    let (old, new) = ("What an unattended agent may not do", "What an unattended agent may now do");
+    let rules = program.ancestors().nth(2).expect("its folder").join("templates/pulsar/RULES.md");
+    let file = if rules.is_file() { &rules } else { program };
+    let before = fs::read(file).expect("the installed file");
+    let after = replaced(before.clone(), old.as_bytes(), new.as_bytes());
+    assert!(before != after, "{} does not have the rules", file.display());
+    write_program(file, after);
+}
+
 #[test]
 fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
     let world = finished();
     let bin = program::that_does("doctor").display().to_string();
+    // The setup installs the program that ran it, which is Python's until Rust has a setup too.
+    assert_eq!(world.pulsar(&["install"]).code, Some(0));
     let doctor = || world.pulsar(&["doctor", ".", "--plugin", &bin]);
     let whole = doctor();
     assert_eq!(whole.code, Some(0), "{}", whole.out);
@@ -408,10 +422,243 @@ fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
     key("away", "config/demo.app.pem");
     let again = doctor();
     assert_eq!(again.code, Some(0), "only these failed: {}", again.out);
-    let root = world.path("state/bin/pulsar").canonicalize().expect("the installed program");
-    let rules = root.ancestors().nth(2).expect("its folder").join("templates/pulsar/RULES.md");
-    fs::write(&rules, "Do as you like.\n").expect("a changed file");
+    change_the_rules(&world.path("state/bin/pulsar").canonicalize().expect("the installed program"));
     fails("a program that is not the plugin's");
+}
+
+const COLLECT: &str = "agents/pulsar/main";
+
+/// The line of `doctor` on this item, such as `pass  labels`.
+fn line_on(world: &World, item: &str) -> String {
+    let ran = world.pulsar(&["doctor", "."]);
+    let is_it = |line: &&str| {
+        let rest = line.get(6..).and_then(|rest| rest.strip_prefix(item));
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    };
+    let found: Vec<&str> = ran.out.lines().filter(is_it).collect();
+    let [line] = found[..] else { panic!("one line on `{item}`, and not {found:?}: {ran:?}") };
+    if line.starts_with("FAIL") {
+        assert_eq!(ran.code, Some(1), "{line}");
+    }
+    line.to_string()
+}
+
+/// GitHub protects `branch`. It asks for the check `build` of GitHub's Actions and for `check`, which only `app` can post.
+fn protect(world: &World, branch: &str, check: &str, app: i64) {
+    let sent = json!({
+        "required_status_checks": {"strict": true, "checks": [{"context": "build", "app_id": 15368}, {"context": check, "app_id": app}]},
+        "enforce_admins": true,
+        "required_pull_request_reviews": {"required_approving_review_count": 0},
+    });
+    world.github.kept(|kept| kept.protection.insert(branch.into(), stored(&sent)));
+}
+
+/// The repair is a command that a person runs. It changes who posts the review and nothing else.
+fn assert_repairs(line: &str, branch: &str, app: i64) {
+    let (_, command) = line.split_once("un: ").unwrap_or_else(|| panic!("no command: {line}"));
+    let parts = command.strip_prefix("echo '").and_then(|rest| rest.split_once("' | "));
+    let (body, call) = parts.unwrap_or_else(|| panic!("another command: {command}"));
+    assert_eq!(call, format!("gh api -X PATCH repos/acme/demo/branches/{branch}/protection/required_status_checks --input -"));
+    let checks = json!([{"context": "build", "app_id": 15368}, {"context": "pulsar/review", "app_id": app}]);
+    assert_eq!(serde_json::from_str::<Value>(body).expect("JSON"), json!({"strict": true, "checks": checks}));
+}
+
+#[test]
+fn doctor_names_a_branch_that_takes_work_without_the_review() {
+    let world = world!();
+    world.github.keep();
+    let requires = "main requires the status pulsar/review";
+    let only_reviewed = format!("{COLLECT} takes the agents' work only through a reviewed pull request");
+    for branch in ["main", COLLECT] {
+        protect(&world, branch, "pulsar/review", -1);
+    }
+    assert_eq!(line_on(&world, requires), format!("pass  {requires}"));
+    assert_eq!(line_on(&world, &only_reviewed), format!("pass  {only_reviewed}"));
+    for branch in ["main", COLLECT] {
+        protect(&world, branch, "lint", -1);
+    }
+    assert!(line_on(&world, requires).starts_with("FAIL"));
+    let open = line_on(&world, &only_reviewed);
+    assert!(open.starts_with("FAIL") && open.contains("protect it: a pull request and the status pulsar/review required"), "{open}");
+}
+
+#[test]
+fn doctor_names_a_branch_that_takes_the_review_from_a_wrong_app() {
+    let world = world!();
+    world.github.keep();
+    // Three sources post the review on the default branch, so no app may be named there.
+    let any = "main takes pulsar/review from any source";
+    protect(&world, "main", "pulsar/review", -1);
+    assert_eq!(line_on(&world, any), format!("pass  {any}"));
+    protect(&world, "main", "pulsar/review", 6001);
+    let wrong = line_on(&world, any);
+    assert!(wrong.starts_with("FAIL") && wrong.contains("from app 6001 only"), "{wrong}");
+    assert_repairs(&wrong, "main", -1);
+
+    let ours = format!("{COLLECT} takes pulsar/review from the agents' app");
+    protect(&world, COLLECT, "pulsar/review", 6001);
+    assert_eq!(line_on(&world, &ours), format!("pass  {ours}: app 6001"));
+    protect(&world, COLLECT, "pulsar/review", 15368);
+    let wrong = line_on(&world, &ours);
+    assert!(wrong.starts_with("FAIL") && wrong.contains("from app 15368, and the agents' app is 6001"), "{wrong}");
+    assert_repairs(&wrong, COLLECT, 6001);
+    protect(&world, COLLECT, "pulsar/review", -1);
+    let open = line_on(&world, &ours);
+    assert!(open.starts_with("note") && open.contains("from any source"), "{open}");
+    assert_repairs(&open, COLLECT, 6001);
+}
+
+#[test]
+fn doctor_names_a_default_branch_that_one_person_can_change() {
+    let world = world!();
+    world.github.keep();
+    protect(&world, "main", "pulsar/review", -1);
+    let set = |name: &str, value: Value| {
+        world.github.kept(|kept| kept.protection.get_mut("main").expect("the protection")[name] = value);
+    };
+    let binds = "protection of main binds administrators too";
+    assert_eq!(line_on(&world, binds), format!("pass  {binds}"));
+    set("enforce_admins", json!({"enabled": false}));
+    assert!(line_on(&world, binds).starts_with("FAIL"));
+
+    let alone = "no single person changes main";
+    let push = |login: &str, may: bool| json!({"login": login, "type": "User", "permissions": {"push": may}});
+    let people = |all: Value| world.github.answer("GET /repos/acme/demo/collaborators", 200, all);
+    people(json!([push("acme", true), push("reads", false)]));
+    let ran = world.pulsar(&["doctor", "."]);
+    assert!(!ran.out.contains(alone), "one person can push, so nobody else could approve: {ran:?}");
+    people(json!([push("acme", true), push("bob", true), push("reads", false)]));
+    for (reviews, lacks) in [
+        (json!({"required_approving_review_count": 0}), "2 people can push, and GitHub asks for no approval"),
+        (json!({"required_approving_review_count": 1}), "an approval stays when a new commit comes after it"),
+        (json!({"required_approving_review_count": 1, "dismiss_stale_reviews": true}), "who pushes the last commit can approve it too"),
+    ] {
+        set("required_pull_request_reviews", reviews);
+        let line = line_on(&world, alone);
+        assert!(line.starts_with("FAIL") && line.contains(lacks), "{lacks}: {line}");
+    }
+    let whole = json!({"required_approving_review_count": 1, "dismiss_stale_reviews": true, "require_last_push_approval": true});
+    set("required_pull_request_reviews", whole);
+    assert_eq!(line_on(&world, alone), format!("pass  {alone}"));
+}
+
+#[test]
+fn doctor_finds_no_lock_when_the_token_of_one_role_writes_code() {
+    let world = world!();
+    let lock = "a lock on main";
+    let held = line_on(&world, lock);
+    assert!(held.starts_with("pass") && held.contains("no session token writes code"), "{held}");
+    world.github.lets_a_challenge_write_code();
+    let none = line_on(&world, lock);
+    assert!(none.starts_with("FAIL  a lock on main: none"), "{none}");
+    assert!(line_on(&world, "a token for challenge sessions cannot write code").starts_with("FAIL"));
+    assert!(line_on(&world, "a token for code sessions cannot write code").starts_with("pass"));
+}
+
+/// Anybody who can merge writes a date into the settings. Only this computer's own note says that it tested them.
+#[test]
+fn doctor_takes_no_date_of_the_repository_for_a_test_of_the_checks() {
+    let world = finished();
+    let verified = "sandbox verified";
+    let tested = line_on(&world, verified);
+    assert!(tested.starts_with("pass") && tested.ends_with(", on this computer"), "{tested}");
+    let file = ".skills/pulsar/config.toml";
+    world.git(&["fetch", "-q", "origin"], "");
+    world.git(&["checkout", "-q", "-B", "main", "origin/main"], "");
+    let settings = fs::read_to_string(world.checkout().join(file)).expect("the settings of the setup");
+    let other = settings.replacen("make test", "make other", 1);
+    assert_ne!(settings, other, "the setup found the check of the Makefile");
+    world.merge(ACME, &[(file, &other)]);
+    let changed = line_on(&world, verified);
+    assert!(changed.starts_with("FAIL") && changed.contains("changed since this computer tested them"), "{changed}");
+    world.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
+    let untested = line_on(&world, verified);
+    assert!(untested.starts_with("note") && untested.contains("by the repository's word"), "{untested}");
+}
+
+#[test]
+fn doctor_names_a_page_that_a_session_can_reach() {
+    let mut world = world!();
+    let page = world.with_page();
+    let closed = "no agent session reaches the state repository";
+    assert_eq!(line_on(page.world, closed), format!("pass  {closed}"));
+    page.world.github.hosted(|page| page.open_to_the_app = true);
+    assert!(line_on(page.world, closed).starts_with("FAIL"));
+}
+
+#[test]
+fn doctor_names_what_is_wrong_with_the_page() {
+    let mut world = world!();
+    let page = world.with_page();
+    let world = page.world;
+    let (looks, written, on) = ("this computer looks for the page's requests", "the last state written", "this computer is on the page");
+    for item in [looks, written, on] {
+        assert!(line_on(world, item).starts_with("FAIL"), "nothing was set up or written yet: {item}");
+    }
+    assert_eq!(page.pulsar(&["page"]).code, Some(0));
+    page.look();
+    let private = "the state repository is private";
+    let may = "your login may control pulsar in this repository";
+    let files = "the state repository holds pulsar's files only";
+    for item in [looks, written, on, private, may, files] {
+        assert!(line_on(world, item).starts_with("pass"), "{item}");
+    }
+
+    let same = "the page has the files of this version";
+    assert_eq!(line_on(world, same), format!("note  {same}: not compared yet"));
+    let warning = "The page is not the one of pulsar: js/vault.js differs. Do not sign in there";
+    let live = json!({"address": "https://lucazzola-pulsar.github.io/", "version": "0.3.22", "sure": true, "said": warning});
+    world.write("state/page/live.json", &live.to_string());
+    assert_eq!(line_on(world, same), format!("FAIL  {same}: {warning}"));
+
+    let memory = files_below(&world.path("state/page")).into_keys().find(|path| path.ends_with("/look.json")).expect("what the loop knows");
+    let mut old: Value = serde_json::from_slice(&fs::read(&memory).expect("its note")).expect("JSON");
+    old["written"] = json!(old["written"].as_f64().expect("a time") - 3600.0);
+    fs::write(&memory, old.to_string()).expect("its note");
+    assert!(line_on(world, written).starts_with("FAIL"), "a state of an hour ago");
+
+    // An organization is no person, and the settings name nobody.
+    let owner = json!({"login": "acme", "id": 1, "type": "Organization"});
+    let about = json!({"id": 10, "name": "demo", "full_name": "acme/demo", "private": false, "owner": owner, "default_branch": "main"});
+    world.github.answer("GET /repos/acme/demo", 200, about);
+    let refused = line_on(world, may);
+    assert!(refused.starts_with("FAIL") && refused.contains("[trust] control"), "{refused}");
+
+    world.github.hosted(|page| page.about.as_mut().expect("the state repository")["private"] = json!(false));
+    let open = line_on(world, "the state repository");
+    assert!(open.starts_with("FAIL") && open.contains("not private"), "{open}");
+}
+
+/// All GitHub Pages sites of one account share one address, so another site there could read the page's token.
+#[test]
+fn doctor_names_another_site_at_the_address_of_the_page() {
+    let mut world = world!();
+    let page = world.with_page();
+    let world = page.world;
+    let set_up = json!({"state_repo": "lucazzola/pulsar-state", "repos": ["demo"], "site": "acme-page"});
+    world.write("config/page.json", &set_up.to_string());
+    world.github.answer("GET /users/acme-page", 200, json!({"login": "acme-page", "type": "Organization"}));
+    world.github.answer("GET /user/memberships/orgs/acme-page", 200, json!({"role": "admin", "state": "active"}));
+    let own = json!({"name": "acme-page.github.io", "full_name": "acme-page/acme-page.github.io", "has_pages": true});
+    let alone = "nothing else is at the page's address";
+
+    world.github.answer("GET /orgs/acme-page/repos", 200, json!([own]));
+    assert_eq!(line_on(world, alone), format!("pass  {alone}"));
+    let other = json!({"name": "docs", "full_name": "acme-page/docs", "has_pages": true});
+    world.github.answer("GET /orgs/acme-page/repos", 200, json!([own, other]));
+    let shared = line_on(world, alone);
+    assert!(shared.starts_with("FAIL") && shared.contains("another site already (acme-page/docs)"), "{shared}");
+}
+
+/// Its history is never replaced, so the page cannot work with it.
+#[test]
+fn doctor_names_a_state_repository_that_is_somebodys_work() {
+    let mut world = world!();
+    let page = world.with_page();
+    let work = "commit refs/heads/main\ncommitter a <a@b> 0 +0000\ndata 0\nM 100644 inline README.md\ndata 8\n# Notes\n\n";
+    page.git(&["fast-import", "--quiet"], work);
+    let found = line_on(page.world, "the state repository");
+    assert!(found.starts_with("FAIL") && found.contains("not pulsar's own"), "{found}");
 }
 
 #[test]

@@ -240,7 +240,7 @@ fn with_rank(description: &str, rank: Option<u32>) -> String {
 }
 
 /// Title, text, day and state, in the form that the runner compares after a session.
-fn words_in(milestone: &data::Milestone) -> [String; 4] {
+pub fn words_in(milestone: &data::Milestone) -> [String; 4] {
     let day: String = milestone.due_on.as_deref().unwrap_or("").chars().take(10).collect();
     let text = milestone.description.as_deref().unwrap_or("").replace("\r\n", "\n");
     [milestone.title.clone(), text, day, milestone.state.clone().filter(|state| !state.is_empty()).unwrap_or_else(|| "open".into())]
@@ -277,10 +277,19 @@ fn noon(day: Date) -> Value {
 fn note(computer: &Computer, answer: Value) -> Result<data::Milestone> {
     let made: data::Milestone = data::read(answer, "the milestone, which it took,")?;
     if let Some(id) = made.id {
-        let note = computer.state.join("milestones").join(format!("{id}.json"));
-        files::write_whole(&note, &json!(words_in(&made)).to_string())?;
+        files::write_whole(&noted(computer, id), &json!(words_in(&made)).to_string())?;
     }
     Ok(made)
+}
+
+/// The [`words_in`] a milestone as the person left it with pulsar the last time, None when they never changed it so.
+pub fn left_by_the_person(computer: &Computer, milestone: &data::Milestone) -> Option<[String; 4]> {
+    let text = files::text(&noted(computer, milestone.id?)).ok()??;
+    serde_json::from_str(&text).ok()
+}
+
+fn noted(computer: &Computer, id: u64) -> PathBuf {
+    computer.state.join("milestones").join(format!("{id}.json"))
 }
 
 /// Write the owner's ranking: groups of milestones, the first group first. One that is not open, and `Issueless`, get no rank.
@@ -358,18 +367,22 @@ pub fn fill_the_bucket(gh: &Gh) -> Result<usize> {
     Ok(left.len())
 }
 
+/// A milestone as `pulsar milestone edit` reads it.
+pub fn file_of(milestone: &data::Milestone) -> String {
+    let [title, text, due, _] = words_in(milestone);
+    format!("# {title}\n\nDue: {}\n\n{text}\n", if due.is_empty() { "none" } else { &due })
+}
+
 /// Keep the milestone as it is in a file, before pulsar changes it: `pulsar milestone edit <n> <file>` puts the text back.
 /// The answer is that file.
 fn keep(computer: &Computer, number: u64, milestone: &data::Milestone) -> Result<PathBuf> {
     if is_bucket(&milestone.title) {
         return fail(format!("milestone {number} is `{BUCKET}`, pulsar's own: it is never edited"));
     }
-    let [title, text, due, _] = words_in(milestone);
-    let short: String = slug(&title).chars().take(40).collect();
+    let short: String = slug(&milestone.title).chars().take(40).collect();
     let name = format!("{number}-{short}-{}.md", Zoned::now().strftime("%Y%m%d-%H%M%S-%6f"));
     let kept = computer.state.join("milestones/before").join(name);
-    let due = if due.is_empty() { "none" } else { &due };
-    files::write_whole(&kept, &format!("# {title}\n\nDue: {due}\n\n{text}\n"))?;
+    files::write_whole(&kept, &file_of(milestone))?;
     computer.tell(format!("the milestone as it was: {}", kept.display()));
     Ok(kept)
 }

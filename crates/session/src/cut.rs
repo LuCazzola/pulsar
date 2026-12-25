@@ -98,6 +98,11 @@ impl Cut {
         files::write_whole(&Cut::file(computer, routine), &ascii_json(&note))
     }
 
+    /// Its working copy.
+    pub fn folder(&self) -> &Path {
+        &self.work
+    }
+
     /// The cut session of a routine, None without one. A note with a wrong form is a fault: a new session starts.
     pub fn kept(computer: &Computer, routine: &str) -> Result<Option<Cut>> {
         let file = Cut::file(computer, routine);

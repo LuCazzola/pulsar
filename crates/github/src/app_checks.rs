@@ -6,6 +6,8 @@ use ureq::http::Method;
 use crate::api::Api;
 use crate::app::{App, Role, files_of, permissions};
 
+const WRITE_CODE: &str = "write code";
+
 /// One thing that was looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
@@ -34,6 +36,19 @@ pub fn of(computer: &Computer, repo: &str, url: &str, api: &dyn Fn() -> Api) -> 
     let mut found = Vec::new();
     look(computer, repo, url, api, &mut |what, end| found.push(Check { what: what.into(), end }));
     found
+}
+
+/// Whether these checks showed that no session of any role can write code.
+pub fn no_session_writes_code(checks: &[Check]) -> bool {
+    Role::ALL.iter().all(|role| checks.iter().any(|check| check.passed() && check.what == cannot_write_code(*role)))
+}
+
+fn of_session(role: Role) -> String {
+    format!("a token for {} sessions", role.name())
+}
+
+fn cannot_write_code(role: Role) -> String {
+    format!("{} cannot {WRITE_CODE}", of_session(role))
 }
 
 fn look(computer: &Computer, repo: &str, url: &str, api: &dyn Fn() -> Api, say: &mut dyn FnMut(&str, End)) {
@@ -91,7 +106,7 @@ fn look(computer: &Computer, repo: &str, url: &str, api: &dyn Fn() -> Api, say: 
         return say("the app has the permissions that it needs", End::Wrong(format!("it needs {}. {repair}", missing.join(", "))));
     }
     for role in Role::ALL {
-        let who = format!("a token for {} sessions", role.name());
+        let who = of_session(role);
         match app.token(api(), url, role) {
             Ok(token) => probes(&who, false, &|path, body| token.may_post(path, body), &owner, &name, say),
             Err(fault) => say(&who, End::NotKnown(fault.to_string())),
@@ -138,7 +153,7 @@ fn probes(
     let code = json!({"ref": "refs/heads/agents/pulsar/probe/none", "sha": nothing});
     let status = json!({"state": "success", "context": "pulsar/probe"});
     for (path, body, act, needs) in [
-        ("git/refs".to_string(), code, "write code", "Contents"),
+        ("git/refs".to_string(), code, WRITE_CODE, "Contents"),
         (format!("statuses/{nothing}"), status, "post a commit status", "Commit statuses"),
     ] {
         let end = match may_post(&format!("/repos/{owner}/{name}/{path}"), &body) {

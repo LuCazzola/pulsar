@@ -163,6 +163,25 @@ pub struct Told {
     pub cost_usd: Option<f64>,
 }
 
+/// What the runner did around one session.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Around {
+    /// It went on with a session that was cut.
+    pub resumed: bool,
+    /// Why it did not go on with the one that was cut. None when there was none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_resumed: Option<String>,
+    /// The issues that it worked on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<u64>,
+    /// Each milestone that changed meanwhile, in a line for the person.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub watch: Vec<String>,
+    /// The large folders of the working copy that went after it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
+}
+
 /// One session of an agent, as its own record has it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Alone {
@@ -177,13 +196,12 @@ pub struct Alone {
     /// The constellation whose run started it. None by hand.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    /// The issues that it worked on.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub tasks: Vec<u64>,
     /// The start of its report, or why there is none.
     pub summary: String,
     #[serde(flatten)]
     pub told: Option<Told>,
+    #[serde(flatten)]
+    pub around: Around,
     /// The usage limit of the subscription ended it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub limit: bool,

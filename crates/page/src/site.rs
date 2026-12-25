@@ -79,7 +79,7 @@ pub fn stamp_of(files: &BTreeMap<&str, Vec<u8>>) -> String {
 }
 
 /// A fault when the page may not go to `org`.
-fn is_fit(org: &str) -> Result<()> {
+pub fn is_fit(org: &str) -> Result<()> {
     if !pattern(r"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\z").is_match(org) {
         return fail(format!("`{}` is no name of an organization", base::text::plain_line(org)));
     }

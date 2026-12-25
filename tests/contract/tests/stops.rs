@@ -299,6 +299,75 @@ fn a_cut_session_starts_new_after_a_change_of_what_binds_it() {
     starts_new(&cut, &next, "the owner changed the rules");
 }
 
+/// The note of the cut session `zoe`, which the next run reads.
+const CUT: &str = "state/resume/demo-zoe.json";
+
+#[test]
+fn a_cut_session_waits_while_it_cannot_start() {
+    let (_world, cut, next) = cut_and_next("true", |world| {
+        assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
+        let note = json_file(&world.path(CUT));
+        for _ in 0..4 {
+            world.pulsar(&["run", "demo-zoe"]); // more often than old working copies stay
+        }
+        assert_eq!(json_file(&world.path(CUT)), note);
+        assert_eq!(world.pulsar(&["resume", "demo"]).code, Some(0));
+        // GitHub gives no token.
+        let (tokens, runs) = ("POST /app/installations/7/access_tokens", world.runs("demo-zoe").len());
+        world.github.answer(tokens, 500, json!({}));
+        for _ in 0..4 {
+            assert_ne!(world.pulsar(&["run", "demo-zoe"]).code, Some(0), "a session with no token");
+        }
+        assert_eq!((world.runs("demo-zoe").len(), world.sessions().len()), (runs + 4, 1));
+        assert_eq!(json_file(&world.path(CUT)), note, "a try that started nothing counts as one");
+        world.github.answer_as_before(tokens);
+    });
+    assert_eq!((&next["id"], &next["work"], &next["resumed"]), (&cut["id"], &cut["work"], &json!(true)));
+    let prompt = next["prompt"].as_str().expect("a prompt");
+    assert!(prompt.starts_with("This session was cut off before it finished") && prompt.contains("This session is stopped at"), "{prompt}");
+}
+
+#[test]
+fn a_cut_session_starts_new_when_another_computer_has_its_issue() {
+    let (world, cut, next) = cut_and_next("true", |world| {
+        let hub = world.path("demo.git").display().to_string();
+        let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+        let theirs = json!({"owner": "0123456789abcdef/demo-max", "computer": "attic", "sign": "a"}).to_string();
+        let lock = world.git(&["-C", &hub, "commit-tree", "-m", &theirs, &empty], "");
+        world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/issue-5", &lock], "");
+        let mut note = json_file(&world.path(CUT));
+        note["locks"] = json!({"issue-5": "a".repeat(40)});
+        world.write(CUT, &note.to_string());
+    });
+    assert!(next["id"] != cut["id"] && next["resumed"] == false, "two computers work on one issue");
+    let record = last(&world, "demo-zoe");
+    assert_eq!((&record["not_resumed"], &record["resumed"]), (&json!("another computer took over what it worked on"), &json!(false)));
+}
+
+/// A session with more on the disk than `[limits] run_gb` can still save its work, and make room.
+#[test]
+fn a_run_over_its_limit_on_the_disk_may_only_delete_and_save_its_work() {
+    let world = squad(&CONFIG.replace("free_gb = 0", "free_gb = 0\nrun_gb = 0.015"));
+    let bash = |command: &str| json!({"tool": "Bash", "input": {"command": command}});
+    let calls = json!([bash("python3 -c 'print(1)'"), bash("ls"), bash("rm README.md"), bash("git commit -qam less")]);
+    world.plays("zoe", json!([{"sleep": 0.5, "calls": calls}]));
+    let allowed = || {
+        assert_eq!(world.pulsar(&["run", "demo-zoe"]).code, Some(0));
+        let session = world.sessions().pop().expect("a session");
+        session["calls"].as_array().expect("its calls").iter().map(|call| call["allowed"] == true).collect::<Vec<_>>()
+    };
+    assert_eq!(allowed(), [true; 4], "a small run");
+    // Random bytes: git cannot make them small, so they count twice.
+    let mut bytes = String::new();
+    let mut number = 1_u64;
+    while bytes.len() < 12_000_000 {
+        number = number.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        bytes += &format!("{number:x}");
+    }
+    world.merge(ACME, &[("large", &bytes)]);
+    assert_eq!(allowed(), [false, true, true, true], "a run over its limit");
+}
+
 /// All that a repository can bring to start a program, in each role.
 #[test]
 fn a_hostile_repository_starts_nothing() {
@@ -482,4 +551,67 @@ fn agent_names_the_fault_in_a_wrong_file() {
     assert_eq!(good.code, Some(0), "{good:?}");
     let wrong = check("everything");
     assert!(wrong.code == Some(1) && wrong.out.contains("everything"), "{wrong:?}");
+}
+
+/// The locks on GitHub, each as its name and its sign.
+fn locks_at(world: &World) -> String {
+    let hub = world.path("demo.git").display().to_string();
+    world.git(&["-C", &hub, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/pulsar/locks"], "")
+}
+
+/// Its session asks GitHub for the locks while it works.
+fn asks_for_locks(world: &World) -> Value {
+    let hub = world.path("demo.git").display().to_string();
+    json!({"tool": "Bash", "input": {"command": format!("git -C '{hub}' for-each-ref --format='%(refname:lstrip=3) %(objectname)' refs/pulsar/locks")}})
+}
+
+/// A lock that its own agent left is its own: it goes on with it, gives new signs of it, and frees it at its end.
+#[test]
+fn a_cut_session_that_held_a_lock_goes_on_with_it() {
+    let world = squad(CONFIG);
+    world.write("state/page/computer.json", &json!({"id": "0123456789abcdef", "name": "attic"}).to_string());
+    world.plays("zoe", json!([{"error": true}, {"calls": [asks_for_locks(&world)]}]));
+    assert_ne!(world.pulsar(&["run", "demo-zoe"]).code, Some(0), "a failed session is a failure");
+    let hub = world.path("demo.git").display().to_string();
+    let empty = world.git(&["-C", &hub, "hash-object", "-t", "tree", "-w", "--stdin"], "");
+    let ours = json!({"owner": "0123456789abcdef/demo-zoe", "computer": "attic", "sign": "a"}).to_string();
+    let lock = world.git(&["-C", &hub, "commit-tree", "-m", &ours, &empty], "");
+    world.git(&["-C", &hub, "update-ref", "refs/pulsar/locks/issue-5", &lock], "");
+    let mut note = json_file(&world.path(CUT));
+    note["locks"] = json!({"issue-5": &lock});
+    world.write(CUT, &note.to_string());
+    let ran = world.pulsar(&["run", "demo-zoe"]);
+    let next = world.sessions().pop().expect("a session");
+    assert_eq!((ran.code, &next["resumed"]), (Some(0), &json!(true)), "{ran:?}");
+    let at_work = next["calls"][0]["result"]["out"].as_str().expect("the locks");
+    assert!(at_work.starts_with("issue-5 ") && !at_work.contains(&lock), "no new sign while it works: {at_work}");
+    assert_eq!(locks_at(&world), "", "nobody works on the issue, and its lock is there");
+}
+
+/// The next run needs the names of the locks, to see whether another computer took over meanwhile.
+#[test]
+fn a_session_that_is_cut_leaves_a_note_with_the_lock_that_it_took() {
+    let world = squad(CONFIG);
+    let switch = json!({"tool": "Bash", "input": {"command": "git switch -c agents/pulsar/zoe/issue-5"}});
+    world.plays("zoe", json!([{"error": true, "calls": [switch]}, {"report": "Did it."}]));
+    assert_ne!(world.pulsar(&["run", "demo-zoe"]).code, Some(0), "a failed session is a failure");
+    let note = json_file(&world.path(CUT));
+    let sign = note["locks"]["issue-5"].as_str().unwrap_or_else(|| panic!("no lock in the note: {note}"));
+    assert_eq!(locks_at(&world).trim(), format!("issue-5 {sign}"), "{}", world.sessions()[0]["calls"]);
+    assert_eq!(world.pulsar(&["run", "demo-zoe"]).code, Some(0));
+    assert_eq!((&world.sessions()[1]["resumed"], locks_at(&world).as_str()), (&json!(true), ""));
+}
+
+/// A coding agent that dies at its start leaves a note too, so its lock stays with it.
+#[test]
+fn a_planner_that_is_cut_before_it_starts_keeps_the_lock_of_the_round() {
+    let world = squad(CONFIG);
+    world.agent("ann", "plan");
+    world.constellation("plans", "agents = [\"ann\"]\n");
+    world.sync();
+    world.plays("ann", json!([{"dies": "No network"}]));
+    assert_ne!(world.pulsar(&["run", "demo-ann"]).code, Some(0));
+    let note = json_file(&world.path("state/resume/demo-ann.json"));
+    let sign = note["locks"]["plan-round"].as_str().unwrap_or_else(|| panic!("no lock in the note: {note}"));
+    assert_eq!(locks_at(&world).trim(), format!("plan-round {sign}"));
 }
