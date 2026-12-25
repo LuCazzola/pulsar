@@ -166,9 +166,16 @@ impl Answers {
         texts(&self.json(), &mut all);
         let unseen = all.iter().filter(|text| !printable(text));
         out.extend(unseen.map(|text| format!("{text:?} holds a sign that cannot be shown. Take it out")));
-        let outside = |path: &&String| path.starts_with(['/', '~']) || path.split('/').any(|part| part == "..");
-        let outside = self.protect.paths.iter().filter(outside);
+        let is_outside = |path: &String| path.starts_with(['/', '~']) || path.split('/').any(|part| part == "..");
+        let outside = self.protect.paths.iter().filter(|path| is_outside(path));
         out.extend(outside.map(|path| format!("protect.paths: {path} must be a path from the top of the repository")));
+        // What no run takes, the setup takes neither: the same reader says it here.
+        let inside = self.protect.paths.iter().filter(|path| !is_outside(path));
+        out.extend(inside.filter_map(|path| {
+            let mut alone = base::Table::new();
+            alone.insert("protect".into(), json!({"paths": [path]}));
+            base::tables::protect_paths(&alone).err().map(|fault| format!("protect.paths: {fault}"))
+        }));
         for (key, people) in [("people", &self.trust.people), ("control", &self.trust.control)] {
             let wrong = people.iter().filter(|login| !LOGIN.is_match(login));
             out.extend(wrong.map(|login| format!("trust.{key}: {login} is no GitHub login. Write it as `login` or `login:id`")));
