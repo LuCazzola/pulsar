@@ -190,7 +190,7 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
     }
     let is_shell = |at: &usize| *at > 0 && shell::is_shell(&part.words[*at]);
     if let Some(at) = shell::names(&part.words).0.into_iter().find(is_shell) {
-        one(&Part { words: part.words[at..].to_vec(), ..part.clone() }, reach, called, level, out)?;
+        one(&part.starting_at(at), reach, called, level, out)?;
     }
     if RUNNERS.contains(&name) {
         // `parallel` with a program of its own gives its input to it as words, as `xargs` does.

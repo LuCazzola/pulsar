@@ -100,6 +100,20 @@ pub struct Part {
     pub errors_too: bool,
 }
 
+impl Part {
+    /// The command that starts at word `at`, as a shell behind a wrapper does. Each place of a word moves with it.
+    pub(crate) fn starting_at(&self, at: usize) -> Part {
+        let moved = |places: &[usize]| places.iter().filter_map(|place| place.checked_sub(at)).collect();
+        Part {
+            words: self.words[at..].to_vec(),
+            hidden: moved(&self.hidden),
+            one_word: moved(&self.one_word),
+            outputs: moved(&self.outputs),
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Script {
     /// The parts of each pipeline.
@@ -2653,6 +2667,16 @@ mod tests {
         }
     }
 
+    /// The words in front of a shell are cut off, and the places of its words move with them.
+    #[test]
+    fn a_quoted_variable_in_front_of_a_shell_moves_no_place() {
+        for front in ["nice -n \"$t\"", "timeout -k \"$t\" 5", "timeout \"$t\"", "env -u \"$x\"", "sudo -u \"$u\""] {
+            for text in [format!("{front} bash -x -c 'g\"h\" a'"), format!("echo 'gh a' | {front} bash -s")] {
+                assert_eq!(seen(&text), (true, true), "{text:?}");
+            }
+        }
+    }
+
     #[test]
     fn an_everyday_call_around_a_shell_is_read() {
         for text in [
@@ -2687,6 +2711,11 @@ mod tests {
             "find . -name '*.sh' -exec sh {} --dry-run \\;",
             "find . -name '*.sh' -exec bash {} --stats -y quick \\;",
             "ls *.sh | xargs -I{} bash {} --quick",
+            "find . -exec bash \"$a\" \\;",
+            "find . -exec bash {} \"$a\" --quick \\;",
+            "find . -exec bash {} --out \"$d\" \\;",
+            "ls | xargs -I{} bash {} \"$a\"",
+            "for f in a b; do find . -exec bash {} \"$f\" --quick \\; ; done",
             "ls *.sh | xargs -I{} bash {} quick",
             "ls *.sh | xargs -I{} bash {} --stats",
             "ls *.sh | xargs -I{} sh {} --dry-run",
