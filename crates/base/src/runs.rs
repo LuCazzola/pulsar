@@ -138,6 +138,8 @@ pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
         sessions: &'a [Session],
         cost_usd: f64,
     }
+    // From 0, because the sum of no costs is -0 in Rust.
+    let cost = ended.sessions.iter().filter_map(|session| session.cost_usd).fold(0.0, |sum, usd| sum + usd);
     let record = Meta {
         id,
         started: time(ended.started),
@@ -146,7 +148,7 @@ pub fn write(computer: &Computer, id: &str, ended: &Ended) -> Result<PathBuf> {
         summary: ended.lines.join("\n"),
         run: ended.way,
         sessions: ended.sessions,
-        cost_usd: cents(ended.sessions.iter().filter_map(|session| session.cost_usd).fold(0.0, |sum, usd| sum + usd)),
+        cost_usd: cents(cost),
     };
     let text = serde_json::to_string_pretty(&record).map_err(|error| Fault::new(error.to_string()))?;
     let at = new_folder(computer, id, ended.started)?;
