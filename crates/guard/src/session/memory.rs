@@ -26,6 +26,9 @@ pub struct Memory {
     pub read: Vec<String>,
     /// The issues that the session took.
     pub tasks: Vec<String>,
+    /// Those of `tasks` that no call has for sure yet, and how many calls wait for the runner's word on each.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub asked: BTreeMap<String, u32>,
     /// The issues that have a record of it.
     pub recorded: Vec<String>,
     /// The questions of the human that it answered.
@@ -65,6 +68,33 @@ pub struct Decision {
     pub number: u64,
     pub approve: bool,
     pub at: f64,
+}
+
+impl Memory {
+    /// A call takes this task. It counts from now on, so that another call at the same moment sees it. [`Memory::settle`]
+    /// says how the call went. False when the session has the task for sure.
+    pub fn count(&mut self, task: &str) -> bool {
+        if !self.tasks.iter().any(|one| one == task) {
+            self.tasks.push(task.into());
+        } else if !self.asked.contains_key(task) {
+            return false;
+        }
+        *self.asked.entry(task.into()).or_default() += 1;
+        true
+    }
+
+    /// One call that counted this task has it, or does not run. The last one that does not run gives it back.
+    pub fn settle(&mut self, task: &str, has: bool) {
+        let Some(calls) = self.asked.get_mut(task) else { return }; // another call has it for sure
+        *calls -= 1;
+        if !has && *calls > 0 {
+            return;
+        }
+        self.asked.remove(task);
+        if !has {
+            self.tasks.retain(|one| one != task);
+        }
+    }
 }
 
 /// The memory, held against the other guards of this session until it is dropped.
@@ -123,5 +153,29 @@ mod tests {
             fs::write(&file, damaged).expect("a memory");
             assert!(Held::of(&work).is_err(), "{damaged}");
         }
+    }
+
+    #[test]
+    fn a_task_goes_back_when_no_call_has_it() {
+        let mut memory = Memory::default();
+        assert!(memory.count("5"));
+        memory.settle("5", false);
+        assert!(memory.tasks.is_empty() && memory.asked.is_empty());
+        // Two calls ask for the same one. A no to one of them takes nothing from the other, in each order of the answers.
+        for answers in [[false, true], [true, false]] {
+            let mut memory = Memory::default();
+            assert!(memory.count("5") && memory.count("5"));
+            for has in answers {
+                memory.settle("5", has);
+            }
+            assert_eq!((&memory.tasks[..], memory.asked.len()), (&["5".to_string()][..], 0), "{answers:?}");
+            assert!(!memory.count("5"), "the session has it for sure");
+            memory.settle("5", false);
+            assert_eq!(memory.tasks, ["5"]);
+        }
+        // One call never ended: its task stays counted, also after a no to another call.
+        assert!(memory.count("6") && memory.count("6"));
+        memory.settle("6", false);
+        assert_eq!(memory.tasks, ["6"]);
     }
 }

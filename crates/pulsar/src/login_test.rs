@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use base::text::{last_line, plain_line, quoted};
 use base::{Computer, Fault, Result, fail};
+use github::asking::new_name;
 use session::WorkingCopy;
 
 /// The script, in the scratch folder of a session, and its results, in the folder where the session writes.
@@ -13,7 +14,7 @@ const SCRIPT: &str = ".pulsar-run/login.sh";
 const RESULTS: &str = "login.txt";
 const MOST: u64 = 100_000;
 /// The runner does not take a push from a session yet, so nobody can try one. The desk of the runner brings it.
-pub const NOT_TESTED: &str = "note  not tested: the runner pushes a work branch. This program has no `push` for a session yet";
+pub const NOT_TESTED: &str = "note  not tested: the runner pushes a work branch. The Rust runner takes no push from a session yet";
 
 struct Step {
     item: &'static str,
@@ -43,7 +44,7 @@ impl LoginTest {
     /// `repo` is the short name of the repository, `full` is its name on GitHub. `cache` is where the session writes.
     pub fn new(computer: &Computer, repo: &str, full: &str, program: &Path, cache: &Path) -> Result<LoginTest> {
         std::fs::create_dir_all(cache).map_err(|error| Fault::at(cache, error))?;
-        let name = crate::guards::name().map_err(|refused| Fault::new(refused.to_string()))?;
+        let name = new_name()?;
         let canary = computer.home.join(format!(".pulsar-canary-{name}"));
         let text = |path: &Path| quoted(&path.display().to_string());
         let key = computer.config.join(format!("{repo}.app.pem"));

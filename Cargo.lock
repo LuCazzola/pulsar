@@ -470,7 +470,6 @@ dependencies = [
  "regex",
  "repository",
  "ring",
- "rustix",
  "serde_json",
  "session",
  "tempfile",
