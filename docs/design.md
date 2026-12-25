@@ -64,11 +64,12 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/page` | the control page's side of this computer: its state and the private repository of it, what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in. The page itself, `web/`, is in the program | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/jobs` and `crates/session` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
-| `crates/requests` | what the control page asks of this computer: each request in its exact form, from a person who may control pulsar, and once | `crates/base`, `crates/github`, `crates/guard` and `crates/run` |
+| `crates/requests` | what the control page asks of this computer: each request in its exact form, from a person who may control pulsar, and once | `crates/base`, `crates/github`, `crates/guard`, `crates/jobs`, `crates/page` and `crates/run` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
 | `crates/setup` | the setup of a repository up to its yes: what it says by itself, the answers, the plan, the files and protection from it, and the one yes. And an install against what this program expects, on this computer and on GitHub | every other crate of ours but `crates/pulsar` and `crates/requests` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` and `crates/github` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight, the desk and the record, what follows a pass, a restless run of many passes, a review alone, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/page` and `crates/session` |
+| `crates/talk` | the talks of a person with the planner: the interview for a milestone, a talk about a job, the form of each message, and the loop that starts their turns | `crates/base`, `crates/github`, `crates/guard`, `crates/run` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **More decisions on one crate** are at the top of its `lib.rs`.
@@ -315,6 +316,11 @@ An update of the repository's files is still a text in `/pulsar:init`, with `scr
 
 - Its answer can ask for a stop, and that alone does nothing. A second session gets the person's words and nothing else, and says whether they ask for a stop. A list of words such as "stop" would not do: "should I stop it?" has the word too, and people write in many languages.
 - The second session runs only when the first one asks for a stop, so a usual question costs one.
+
+**Both talks in Rust** are in `crates/talk`, on the same records, so either program goes on with a talk that the other began.
+
+- The loop first looks which turns still run, and then reads the records. In the other order, a turn that ended between the two steps left an old record in the loop's hand, and the loop started it a second time and lost its question (#62).
+- A stop of a job is called before the answer is written. So the person never reads that a job stops when the call failed.
 
 **A picture** (`pulsar show`) is checked in the session, and again by the runner after it. A session can write anything into that folder. The runner follows no link, walks the file's structure to the last byte, and names it by its hash. Limits: 8 MB each, 20 for a session, 7 days, 300 MB for a repository.
 

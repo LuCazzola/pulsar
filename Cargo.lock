@@ -552,7 +552,10 @@ dependencies = [
  "github",
  "guard",
  "jiff",
+ "jobs",
+ "page",
  "regex",
+ "ring",
  "run",
  "serde",
  "serde_json",
@@ -763,6 +766,22 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "talk"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "github",
+ "guard",
+ "jiff",
+ "regex",
+ "run",
+ "serde",
+ "serde_json",
+ "session",
+ "tempfile",
 ]
 
 [[package]]

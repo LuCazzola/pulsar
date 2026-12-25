@@ -56,7 +56,7 @@ fn python(place: &Place, session: &Session, at: &Path) {
         "repository": Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the top"),
         "prompt": session.prompt, "work": session.work.folder(), "env": env, "account": session.account, "id": id, "resume": resume,
         "name": session.name, "model": session.model, "effort": session.effort, "command_minutes": session.command_minutes,
-        "errors": place.path("record/python.log"),
+        "errors": place.path("record/python.log"), "read_only": policy.reads_only,
         "policy": {"domains": policy.domains, "allow_write": policy.allow_write, "deny_read": policy.deny_read,
                    "allow_read": policy.allow_read, "deny_write": policy.deny_write, "private": policy.private,
                    "guards": guards.collect::<Vec<_>>()},
@@ -80,13 +80,16 @@ fn claude_code_gets_the_same_start_from_both_programs() {
     let other = place.path("home/.claude-work");
     fs::create_dir(&other).expect("another account");
     let (rust, theirs) = (place.path("rust"), place.path("python"));
-    for (account, conversation) in [
-        (place.path("home/.claude"), Conversation::New("11111111-1111-4111-8111-111111111111".into())),
-        (other, Conversation::Again("22222222-2222-4222-8222-222222222222".into())),
+    let (new, again) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+    for (account, conversation, reads_only) in [
+        (place.path("home/.claude"), Conversation::New(new.into()), false),
+        (other, Conversation::Again(again.into()), false),
+        (place.path("home/.claude"), Conversation::Again(again.into()), true),
     ] {
         let at = rust.display().to_string();
         let more = [("PULSAR_SEEN", at.as_str()), ("LANG", "C"), ("CLAUDE_CODE_USE_VERTEX", "1"), ("CLAUDE_CONFIG_DIR", "/x")];
-        let session = Session { account, conversation, ..place.session(place.env(&more)) };
+        let mut session = Session { account, conversation, ..place.session(place.env(&more)) };
+        session.policy.reads_only = reads_only;
         let end = run(&place, &session).expect("it runs");
         assert!(matches!(&end, End::Ended(one) if one.text == "done" && one.cost_usd == Some(0.5) && !one.failed), "{end:?}");
         python(&place, &session, &theirs);
@@ -99,6 +102,8 @@ fn claude_code_gets_the_same_start_from_both_programs() {
         }
         assert_eq!(args, old_args);
         assert_eq!(env, old_env);
+        let tools = args.iter().position(|arg| arg == "--tools").map(|at| args[at + 1].as_str());
+        assert_eq!(tools == Some("Read,Grep,Glob"), reads_only, "{tools:?}");
         assert!(args.len() > 20 && env.contains_key("TMPDIR"), "nothing was compared: {args:?}");
     }
 }

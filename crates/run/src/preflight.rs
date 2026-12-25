@@ -96,7 +96,7 @@ pub fn is_new_enough(config: &Table) -> Result<()> {
 }
 
 /// The coding agent of a step, once it may run it: it holds each guarantee, and it knows the model and the effort.
-pub(crate) fn fit(step: &Routine) -> Result<Box<dyn CodingAgent>> {
+pub fn fit(step: &Routine) -> Result<Box<dyn CodingAgent>> {
     let who = step.agent().unwrap_or(step.id());
     let agent = agent::named(step.text("harness")).map_err(|fault| fault.after(who))?;
     Fit::of(agent.as_ref()).map_err(|fault| fault.after(who))?;

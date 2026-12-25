@@ -247,6 +247,13 @@ fn merged(closed: &[Pull]) -> Vec<Value> {
     merged.iter().take(MERGED_SHOWN).map(shown).collect()
 }
 
+/// Note that the person asked about an issue or a pull request, and that the question waits for a reply.
+pub fn note_question(computer: &Computer, repo: &str, number: u64) -> Result<()> {
+    let mut asked = Asked::of(computer, repo);
+    asked.notes.insert(number.to_string(), json!({"at": seconds(), "open": true}));
+    asked.write()
+}
+
 /// `questions.json`: the issues and pull requests that the person asked about on the page, with the time and whether the
 /// question still waits.
 struct Asked {
