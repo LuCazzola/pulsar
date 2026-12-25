@@ -380,6 +380,23 @@ mod tests {
         assert!(left.iter().all(|run| run.join("meta.json").exists()));
     }
 
+    /// Each start that is refused has a record too, so the copy of a cut session gets older than the last three.
+    #[test]
+    fn the_copy_of_a_cut_session_stays_until_it_goes_on() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let here = computer(folder.path());
+        let run = |day: u32| runs::folder(&here, "demo-max").join(format!("2026122{day}-070000/work"));
+        (1..=5).for_each(|day| fs::create_dir_all(run(day)).expect("a folder"));
+        let cut = Cut::first(&WorkingCopy::at(&run(1)).expect("a copy"), "11111111-1111-4111-8111-111111111111", base::Table::new(), "");
+        cut.keep(&here, "demo-max").expect("a note");
+        keep_the_last(&here, "demo-max");
+        let left = || (1..=5).map(|day| run(day).exists()).collect::<Vec<_>>();
+        assert_eq!(left(), [true, false, true, true, true]);
+        files::remove(&Cut::file(&here, "demo-max")).expect("it went on");
+        keep_the_last(&here, "demo-max");
+        assert_eq!(left(), [false, false, true, true, true]);
+    }
+
     #[test]
     fn an_agent_alone_works_for_a_branch_of_its_constellations() {
         let folder = tempfile::tempdir().expect("a folder");

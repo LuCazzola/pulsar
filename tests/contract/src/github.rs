@@ -117,6 +117,11 @@ impl GitHub {
         self.state().answers.insert(call.to_string(), (status, body));
     }
 
+    /// Take back what [`GitHub::answer`] set for `call`.
+    pub fn answer_as_before(&self, call: &str) {
+        self.state().answers.remove(call);
+    }
+
     /// From now on the repository keeps what is written to it: its lists, its policies, the protection of its branches.
     pub fn keep(&self) {
         self.state().kept = Some(Kept::default());

@@ -302,6 +302,23 @@ fn clear(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_copy_that_a_session_wrote_in_starts_again_with_no_report_and_no_link() {
+        let (folder, copy) = made();
+        let theirs = folder.path().join("their-notes");
+        fs::create_dir(&theirs).expect("a folder");
+        fs::write(theirs.join("report.md"), "theirs").expect("a file");
+        clear(&copy.folder().join(SCRATCH)).expect("it goes");
+        symlink(&theirs, copy.folder().join(SCRATCH)).expect("a link in the place of the notes");
+        copy.without_report().expect("a folder for the notes");
+        assert_eq!(fs::read_to_string(theirs.join("report.md")).ok().as_deref(), Some("theirs"), "it went through a link");
+        for name in ["report.md", "notes.md"] {
+            fs::write(copy.folder().join(SCRATCH).join(name), "old").expect("a plain folder");
+        }
+        copy.without_report().expect("no report");
+        assert_eq!(copy.names_in(SCRATCH), ["notes.md"]);
+    }
+
     /// The person's checkout, and the copy that is made of it.
     #[test]
     fn a_copy_is_the_checkout_as_it_is_and_no_link_leads_out() {

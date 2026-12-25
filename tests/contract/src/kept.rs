@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::github::{REPOSITORY, Request, owner};
+use crate::github::{REPOSITORY, Request, bot, owner};
 
 #[derive(Default)]
 pub struct Kept {
@@ -44,9 +44,22 @@ impl Kept {
                 self.policies.iter().find(|one| one["id"].as_u64() == id.parse().ok()).map(|one| (200, one.clone()))
             }
             ("GET", [kind @ ("labels" | "milestones" | "pulls" | "issues")]) => {
-                Some((200, Value::Array(self.lists.get(*kind).cloned().unwrap_or_default())))
+                let mut all = self.lists.get(*kind).cloned().unwrap_or_default();
+                if let Some(wanted) = request.query.split('&').find_map(|part| part.strip_prefix("milestone=")) {
+                    all.retain(|one| one["milestone"]["number"].as_u64().map_or("none".into(), |number| number.to_string()) == wanted);
+                }
+                Some((200, Value::Array(all)))
             }
-            ("GET", [kind @ ("pulls" | "issues"), number]) => {
+            ("PATCH", [kind @ ("milestones" | "issues"), number]) => {
+                let mut all = self.lists.get_mut(*kind).into_iter().flatten();
+                let one = all.find(|one| one["number"].as_u64() == number.parse().ok())?;
+                *one = with(one, body);
+                if let Some(number) = body["milestone"].as_u64() {
+                    one["milestone"] = json!({"number": number});
+                }
+                Some((200, one.clone()))
+            }
+            ("GET", [kind @ ("milestones" | "pulls" | "issues"), number]) => {
                 let mut all = self.lists.get(*kind).into_iter().flatten();
                 all.find(|one| one["number"].as_u64() == number.parse().ok()).map(|one| (200, one.clone()))
             }
@@ -55,6 +68,9 @@ impl Kept {
                 let number = all.len() + 1;
                 let url = format!("https://github.com/{REPOSITORY}/pull/{number}");
                 let mut one = with(body, &json!({"number": number, "state": "open", "html_url": url, "user": owner()}));
+                if *kind == "milestones" {
+                    one["creator"] = if request.who == "owner" { owner() } else { bot() };
+                }
                 if *kind == "pulls" {
                     let head = json!({"ref": body["head"], "sha": "0".repeat(40), "repo": {"full_name": REPOSITORY}});
                     one = with(&one, &json!({"head": head, "base": {"ref": body["base"]}}));
