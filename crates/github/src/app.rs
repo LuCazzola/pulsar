@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use ureq::http::Method;
 
 use crate::api::Api;
+use crate::gh::quoted;
 
 /// What a session is for. Each role reads code and writes none: its branch goes to GitHub through the runner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,25 @@ pub enum Role {
 }
 
 impl Role {
+    pub const ALL: [Role; 5] = [Role::Code, Role::Review, Role::Plan, Role::Research, Role::Challenge];
+
+    /// As in `can = "<name>"` of an agent's file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Code => "code",
+            Role::Review => "review",
+            Role::Plan => "plan",
+            Role::Research => "research",
+            Role::Challenge => "challenge",
+        }
+    }
+
+    /// The one with this name. Another word is a fault, and never a usual role.
+    pub fn named(name: &str) -> Result<Role> {
+        let found = Role::ALL.into_iter().find(|role| role.name() == name);
+        found.ok_or_else(|| Fault::new(format!("there is no role `{}`", base::text::plain_line(name))))
+    }
+
     /// A pull request is read-only too: GitHub lets who may write one merge a base into its branch, and that writes code.
     /// With no write of a status, no review passes but through the runner.
     fn permissions(self) -> Value {
@@ -87,6 +107,35 @@ impl App {
         if about.slug.is_empty() { fail("GitHub did not say the name of the agents' app") } else { Ok(format!("{}[bot]", about.slug)) }
     }
 
+    /// The account under which GitHub shows what the app does. Any token can ask for it.
+    pub fn bot(&self, computer: &Computer, repo: &str, token: &Token) -> Result<Bot> {
+        #[derive(Deserialize)]
+        struct About {
+            id: u64,
+            slug: String,
+        }
+        #[derive(Deserialize)]
+        struct User {
+            id: u64,
+        }
+        let file = computer.state.join("app").join(format!("{repo}.json"));
+        let known = files::note(&file);
+        let [client, login, email] = ["client", "login", "email"].map(|key| tables::text(&known, key).to_string());
+        if client == self.client && !login.is_empty() && !email.is_empty() {
+            return Ok(Bot { login, email });
+        }
+        let About { id, slug } = token.api.call(Method::GET, "/app", &self.proof()?, None)?;
+        if slug.is_empty() {
+            return fail("GitHub did not say the name of the agents' app");
+        }
+        let login = format!("{slug}[bot]");
+        let user: User = token.api.call(Method::GET, &format!("/users/{}", quoted(&login)), &token.secret, None)?;
+        let email = format!("{}+{login}@users.noreply.github.com", user.id);
+        let known = json!({"client": self.client, "id": id, "slug": slug, "login": login, "email": email});
+        files::write_whole(&file, &known.to_string())?;
+        Ok(Bot { login, email })
+    }
+
     /// A token for one session of `role` in the repository at `url`, and in no other.
     pub fn token(&self, api: Api, url: &str, role: Role) -> Result<Token> {
         self.token_that_may(api, url, &role.permissions())
@@ -123,6 +172,15 @@ impl App {
     }
 }
 
+/// The app as the author of what it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bot {
+    /// Such as `pulsar-demo[bot]`.
+    pub login: String,
+    /// GitHub shows a commit with this address as one of the app.
+    pub email: String,
+}
+
 /// GitHub gives a key in the older of the two forms, and other tools write the newer one.
 fn key_in(pem: &str) -> Option<RsaKeyPair> {
     match PrivateKeyDer::from_pem_slice(pem.as_bytes()).ok()? {
@@ -143,10 +201,28 @@ impl Token {
     pub fn secret(&self) -> &str {
         &self.secret
     }
+
+    /// Whether it reads the repository `owner/name`. Only 403 and 404 are a no, and each other refusal is a fault.
+    pub fn reads(&self, repository: &str) -> Result<bool> {
+        let (status, _) = self.api.answer(Method::GET, &format!("/repos/{repository}"), &self.secret, None)?;
+        match status.as_u16() {
+            200 => Ok(true),
+            403 | 404 => Ok(false),
+            other => fail(format!("GitHub answered {other} to GET /repos/{repository}")),
+        }
+    }
+
+    /// Its hour is over, so GitHub ended it already.
+    pub(crate) fn over(mut self) {
+        self.secret.clear();
+    }
 }
 
 impl Drop for Token {
     fn drop(&mut self) {
+        if self.secret.is_empty() {
+            return;
+        }
         if let Err(fault) = self.api.call::<Value>(Method::DELETE, "/installation/token", &self.secret, None) {
             let _ = writeln!(std::io::stderr(), "pulsar: a token of the agents' app goes on until its hour is over: {fault}");
         }
@@ -200,7 +276,8 @@ mod tests {
 
     #[test]
     fn no_role_writes_code_or_a_status() {
-        for role in [Role::Code, Role::Review, Role::Plan, Role::Research, Role::Challenge] {
+        for role in Role::ALL {
+            assert_eq!(Role::named(role.name()), Ok(role));
             let may = role.permissions();
             let writes: Vec<&String> =
                 may.as_object().expect("a table").iter().filter(|(_, right)| *right != "read").map(|(name, _)| name).collect();

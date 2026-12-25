@@ -66,7 +66,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` and `crates/github` |
-| `crates/run` | what holds a run back or ends it: a person's stop, the budget and the disk | `crates/base` and `crates/session` |
+| `crates/run` | a constellation from its start to its end, each of its sessions with the preflight and the record, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard` and `crates/session` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
 
 - **`base` decides, `pulsar` shows.** A command that changes something is a function in `base`, so that a run can call it too. `sync` is one.
@@ -95,6 +95,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A session's request for a job becomes a `Wanted`**, in `crates/jobs/src/asked.rs`. It has no field for an option of `ssh`, of `sbatch` or of a box, and a word that it does not know is refused.
 - **A job's record says how it ends before its folder at the place goes.** A crash between the two would else make a finished job a lost one.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
+- **A fault before a session is a refused start.** `one::session` in `run` goes through one function whose fault means that nothing started. It is recorded as `preflight-failed`, with its reason.
+- **A thread of the runner stands beside each session.** It renews the login every 45 minutes, by the clock on the wall, and it answers each request of the session. It ends with the session, also in a panic.
 - **What holds a run back is a fault.** `Budget::allows` and `has_room` in `run` answer `Ok` or the reason. A ledger that cannot be read is a reason too, so no caller can take it for "nothing spent".
 - **A stop is one file, and one step moves it.** The run renames it, and an undo deletes it. Only one of the two finds it.
 - **`runs.rs` in `base` alone knows the files of a run**: the records, the note of the agent at work, and the planned stop. It writes a record too, because who finds a run that died records it.

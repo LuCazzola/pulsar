@@ -35,6 +35,7 @@ const IN_RUST: &[&str] = &[
     "places",
     "resume",
     "role-guard",
+    "run",
     "session-guard",
     "set",
     "setup clean",
@@ -64,6 +65,18 @@ const IN_RUST: &[&str] = &[
     "verdict",
     "waiting",
 ];
+
+/// With this variable `run` is Python's too, and only the other commands are of the Rust program. It is for the cases that need
+/// what the Rust run does not do yet: its desk, and the state of the control page.
+const PYTHONS_RUN: &str = "CONTRACT_PYTHONS_RUN";
+
+fn runs_in_python() -> bool {
+    std::env::var_os(PYTHONS_RUN).is_some()
+}
+
+fn in_rust() -> Vec<&'static str> {
+    IN_RUST.iter().copied().filter(|command| *command != "run" || !runs_in_python()).collect()
+}
 
 /// What is a script of its own in the Python program, and a command of `pulsar` in another one.
 const SCRIPTS: &[(&str, &str)] =
@@ -98,7 +111,7 @@ fn is_partial(program: &Path) -> bool {
 /// The program that does `command`, such as `session-guard`.
 pub fn that_does(command: &str) -> PathBuf {
     let named = named();
-    if is_partial(&named) && !IN_RUST.contains(&command) { python() } else { named }
+    if is_partial(&named) && !in_rust().contains(&command) { python() } else { named }
 }
 
 /// The words that start `command`, one of [`SCRIPTS`], in the program under test.
@@ -126,11 +139,11 @@ fn split(rust: &Path) -> PathBuf {
     let pattern = |command: &&str| if command.contains(' ') { format!("'{command}'") } else { format!("{command}' '*") };
     let text = format!(
         "#!/bin/sh\ncase \"$1 $2\" in\n{}) exec '{}' \"$@\" ;;\n*) exec '{}' \"$@\" ;;\nesac\n",
-        IN_RUST.iter().map(pattern).collect::<Vec<_>>().join("|"),
+        in_rust().iter().map(pattern).collect::<Vec<_>>().join("|"),
         rust.display(),
         python().display()
     );
-    let folder = rust.with_file_name("split");
+    let folder = rust.with_file_name(if runs_in_python() { "split-pythons-run" } else { "split" });
     let script = folder.join("pulsar");
     if std::fs::read_to_string(&script).ok().as_ref() != Some(&text) {
         std::fs::create_dir_all(&folder).expect("a folder beside the program");

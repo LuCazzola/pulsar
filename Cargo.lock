@@ -554,7 +554,12 @@ name = "run"
 version = "0.4.0-dev"
 dependencies = [
  "base",
+ "contract",
+ "desk",
+ "github",
+ "guard",
  "jiff",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
