@@ -108,10 +108,7 @@ impl WorkingCopy {
         let ask = || {
             let named = String::from_utf8(tree.read(".git", SMALL)?).ok()?;
             let its = Path::new(named.strip_prefix("gitdir: ")?.trim_end_matches('\n')).strip_prefix(&self.0).ok()?;
-            // Exactly `.git/worktrees/<name>`: no other folder of the copy counts as git's.
-            let name = its.strip_prefix(".git/worktrees").ok()?;
-            let one = matches!(name.components().collect::<Vec<_>>()[..], [Component::Normal(_)]);
-            if one { self.ask_git(its.to_str()?, &tree.0, args) } else { None }
+            if its.starts_with(".git/worktrees") { self.ask_git(its.to_str()?, &tree.0, args) } else { None }
         };
         ask().unwrap_or_else(unsafe_git)
     }

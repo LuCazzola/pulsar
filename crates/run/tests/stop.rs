@@ -46,6 +46,7 @@ fn a_stop_is_planned_taken_back_and_taken_by_the_run() {
     assert_eq!(plan(computer, &squad, After::Session).expect("planned"), "squad ends now.");
     plan(computer, &squad, After::Round).expect("planned");
     assert!(ends(After::Round) && ends(After::Session), "a run that took the stop ends at each border");
+    assert!(!runs::wish_path(computer, ID).exists(), "an undo still finds what the run took");
     assert!(fault(undo(computer, &squad)).starts_with("It is too late: squad ends now."));
     forget(computer, ID).expect("a new run begins");
     assert!(!ends(After::Round));
