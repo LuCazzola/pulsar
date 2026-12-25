@@ -390,6 +390,11 @@ impl<'world> Page<'world> {
 /// Start the program at a terminal, and answer as a person does: `steps` are a part of each question and the answer to
 /// it, in their order. The answer has all that the terminal showed. A question that never comes fails the case.
 pub fn at_terminal(world: &World, args: &[&str], steps: &[(&str, &str)]) -> Ran {
+    at_terminal_meanwhile(world, args, steps, || {})
+}
+
+/// The same, and something happens while each question stands, before its answer.
+pub fn at_terminal_meanwhile(world: &World, args: &[&str], steps: &[(&str, &str)], mut meanwhile: impl FnMut()) -> Ran {
     let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a terminal");
     grantpt(&ours).and_then(|()| unlockpt(&ours)).expect("the terminal opens");
     let name = ptsname(&ours, Vec::new()).expect("its name").into_string().expect("a path");
@@ -421,6 +426,7 @@ pub fn at_terminal(world: &World, args: &[&str], steps: &[(&str, &str)]) -> Ran 
         while let Some((question, answer)) = step {
             let Some(at) = said[read..].windows(question.len()).position(|part| part == question.as_bytes()) else { break };
             read += at + question.len();
+            meanwhile();
             writer.write_all(format!("{answer}\n").as_bytes()).expect("the person types");
             step = left.next();
         }

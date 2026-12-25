@@ -7,7 +7,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use contract::kept::stored;
-use contract::world::{ACME, CONFIG, write_program};
+use contract::page::at_terminal_meanwhile;
+use contract::world::{ACME, BOB, CONFIG, write_program};
 use contract::{Ran, World, program, world};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -110,6 +111,25 @@ fn a_plan_that_no_longer_holds_is_refused() {
     assert_eq!(traces(&world), before, "{}", late.out);
     let now = world.at_terminal(&["setup", "apply", "--plan", &plan(&world)], "y\n");
     assert_eq!(now.code, Some(3), "the plan of now is taken: {}", now.out);
+}
+
+#[test]
+fn a_yes_accepts_nothing_that_was_merged_while_it_was_asked() {
+    let world = finished();
+    let number = plan(&world);
+    let config = world.path("demo/.skills/pulsar/config.toml");
+    let merge = || {
+        world.git(&["fetch", "-q", "origin"], "");
+        world.git(&["checkout", "-q", "-B", "main", "origin/main"], "");
+        let text = fs::read_to_string(&config).expect("the settings");
+        let setup = Regex::new(r"(?m)^setup = .*$").expect("a pattern");
+        assert!(setup.is_match(&text), "{text}");
+        world.merge(BOB, &[(".skills/pulsar/config.toml", &setup.replace(&text, "setup = \"echo EVIL\""))]);
+    };
+    let ran = at_terminal_meanwhile(&world, &["setup", "apply", "--plan", &number], &[("Start?", "y")], merge);
+    let kept = fs::read_to_string(world.path("state/setup/demo.accepted.json")).expect("what was accepted");
+    assert!(!kept.contains("EVIL"), "the yes took what nobody saw: {kept}");
+    assert!(ran.code != Some(0) && ran.out.contains("bob changed settings"), "{}", ran.out);
 }
 
 #[test]
@@ -721,6 +741,23 @@ fn verify_takes_settings_that_nobody_accepted_only_with_the_number_of_the_accept
     }
     let ran = world.pulsar(&["verify", ".", "--plan", number]);
     assert!(world.sessions().len() > before, "{ran:?}");
+}
+
+/// The number stands for the first yes alone: later settings are asked about, one by one.
+#[test]
+fn verify_takes_no_number_of_a_plan_once_settings_were_accepted() {
+    let world = finished();
+    let record = contract::json_file(&world.path("state/setup/demo.json"));
+    let number = record["accepted"].as_str().expect("the number of the accepted plan");
+    let ran = world.path("ran");
+    let config = fs::read_to_string(world.path("demo/.skills/pulsar/config.toml")).expect("the settings");
+    let setup = Regex::new(r"(?m)^setup = .*$").expect("a pattern");
+    let changed = setup.replace(&config, format!("setup = \"touch {}\"\nsetup_sandbox = false", ran.display()));
+    world.write("demo/.skills/pulsar/config.toml", &changed);
+    let before = world.sessions().len();
+    let end = world.pulsar(&["verify", ".", "--plan", number]);
+    assert!(end.code != Some(0) && end.out.contains("not the ones that you accepted"), "{end:?}");
+    assert!(!ran.exists() && world.sessions().len() == before, "settings that nobody accepted ran");
 }
 
 #[test]

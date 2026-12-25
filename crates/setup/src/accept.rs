@@ -2,7 +2,6 @@
 //! The yes itself is asked by the program that talks to the person.
 use base::ordered::Json;
 use base::programs::{FETCH, git, git_far, must};
-use base::repository::Clone;
 use base::text::{last_line, mark_of, plain_line};
 use base::{Computer, Result, fail, files, tables};
 use serde_json::Value;
@@ -45,10 +44,9 @@ pub fn accept(project: &Project, number: &Number, yes: impl FnOnce(&Asked) -> Re
         unaccepted: lines.filter_map(Value::as_str).map(plain_line).collect(),
         notes: plan.get("notes").and_then(Value::as_u64).unwrap_or(0),
     })?;
-    // The number holds these settings, so the yes was for them.
+    // The number holds these settings, so the yes was for them and for nothing that was merged while it was asked.
     if project.installed().is_some() {
-        let clone = Clone::open(project.computer, &project.repo, &project.url)?;
-        base::consent::Shown::of(project.computer, &clone)?.accept(project.computer, &clone)?;
+        project.accept_settings()?;
     }
     let of = |key: &str| kept.get(key).cloned().unwrap_or(Json::Null(()));
     // A branch or a check that was good stays good: only the measured state counts.

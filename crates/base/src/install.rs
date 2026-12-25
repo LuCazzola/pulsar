@@ -122,7 +122,6 @@ fn versions(computer: &Computer) -> PathBuf {
     computer.state.join("bin/versions")
 }
 
-/// The version of the installed program, from the name of its folder.
 /// The version of the installed program, None without one.
 pub fn installed_version(computer: &Computer) -> Option<Version> {
     let program = computer.installed().canonicalize().ok()?;

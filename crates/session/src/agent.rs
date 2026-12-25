@@ -175,7 +175,6 @@ pub trait CodingAgent {
     fn instruction_files(&self) -> &'static [&'static str];
     fn skill_files(&self) -> &'static [&'static str];
 
-    /// Run one session to its end. Only a [`Fit`] can call it.
     /// The program that a person installs.
     fn program(&self) -> &'static str;
     /// The programs that its sandbox needs, with the package of each.
@@ -188,6 +187,7 @@ pub trait CodingAgent {
     fn login_command(&self, computer: &Computer, account: &Path) -> Vec<String>;
     /// The commands that bring pulsar's skills into it.
     fn skill_commands(&self) -> &'static [&'static [&'static str]];
+    /// Run one session to its end. Only a [`Fit`] can call it.
     fn run(&self, computer: &Computer, session: &Session, checked: Checked) -> Result<End>;
 }
 

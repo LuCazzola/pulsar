@@ -122,7 +122,7 @@ fn accepted(computer: &Computer, clone: &Clone) -> Result<Option<Accepted>> {
 }
 
 /// Write down what is accepted now. What an acceptance from before 0.3.19 says of agents stays, with the commit that it came from.
-pub fn keep(computer: &Computer, repo: &str, commit: &str, now: &Table) -> Result<()> {
+fn keep(computer: &Computer, repo: &str, commit: &str, now: &Table) -> Result<()> {
     let before = kept(computer, repo).ok().flatten().unwrap_or_default();
     let mut settings = tables::table(&before, "settings").clone();
     settings.retain(|name, _| !binds(name));
@@ -255,7 +255,7 @@ impl Shown {
     }
 
     /// The person said yes to it.
-    pub fn accept(self, computer: &Computer, clone: &Clone) -> Result<()> {
+    pub fn accept(&self, computer: &Computer, clone: &Clone) -> Result<()> {
         keep(computer, &clone.repo, &self.commit, &self.settings)
     }
 }

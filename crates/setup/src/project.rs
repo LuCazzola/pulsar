@@ -163,6 +163,11 @@ impl<'a> Project<'a> {
         self.there().map(|there| there.shown.settings().clone()).unwrap_or_default()
     }
 
+    /// The person said yes to the settings as they were read here. Nothing is fetched: what came since, nobody saw.
+    pub(crate) fn accept_settings(&self) -> Result<()> {
+        self.there().map_or(Ok(()), |there| there.shown.accept(self.computer, &there.clone))
+    }
+
     /// Those that this computer did not accept yet, one line each.
     pub fn unaccepted(&self) -> &[String] {
         self.there().map_or(&[], |there| &there.shown.lines)
