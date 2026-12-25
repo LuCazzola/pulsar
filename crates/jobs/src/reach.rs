@@ -96,6 +96,11 @@ fn away<T>(why: impl Into<String>, login: bool, said: &str) -> Answer<T> {
     Err(Trouble::Away(Away { why: why.into(), login, said: said.into() }))
 }
 
+/// It answered, and the words are not those of our program: as good as no answer.
+pub fn wrong_form<T>() -> Answer<T> {
+    away("its answer has a wrong form", false, "")
+}
+
 /// One question to a place.
 pub struct Question<'a> {
     /// What the program does, such as `look`.

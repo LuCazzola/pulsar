@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::launcher::{self, Boxed};
 use crate::names::{Names, words_of};
 use crate::place::{Engine, Kind, Nickname, Place, at_home};
-use crate::reach::{Answer, Question, Trouble, Way};
+use crate::reach::{Answer, Question, Trouble, Way, wrong_form};
 use crate::store::{self, Gpu, Job};
 
 /// Seconds for a question, for the code or the results, and for the end of a folder.
@@ -321,10 +321,13 @@ impl<'a> There<'a> {
         }
         let said = self.ask("queue", &[&numbers.join(",")], ANSWER, LOOK)?;
         let said = String::from_utf8_lossy(&said);
-        let rows: Vec<Vec<&str>> = said.lines().map(|line| line.split('|').collect()).collect();
+        let rows: Vec<Vec<&str>> = said.lines().filter(|line| !line.is_empty()).map(|line| line.split('|').collect()).collect();
+        if !rows.iter().all(|row| row.len() == 3 && ["past", "queue"].contains(&row[0])) {
+            return wrong_form();
+        }
         for kind in ["past", "queue"] {
             // What waits or runs now is newer than the records.
-            for row in rows.iter().filter(|row| row.len() == 3 && row[0] == kind && numbers.contains(&row[1])) {
+            for row in rows.iter().filter(|row| row[0] == kind && numbers.contains(&row[1])) {
                 words.insert(row[1].to_string(), WORD.find(row[2]).map_or("", |word| word.as_str()).to_string());
             }
         }
@@ -338,10 +341,8 @@ impl<'a> There<'a> {
         let measure = if self.place().limits().disk_gb > 0.0 { "measure" } else { "" };
         let said = self.ask("state", &[&job.folder, measure, &most.to_string()], most + 300_000, LOOK)?;
         let sign = b"\ntail\n";
-        let (head, tail) = match said.windows(sign.len()).position(|part| part == sign) {
-            Some(at) => (&said[..at], &said[at + sign.len()..]),
-            None => (&said[..], &[][..]),
-        };
+        let Some(at) = said.windows(sign.len()).position(|part| part == sign) else { return wrong_form() };
+        let (head, tail) = (&said[..at], &said[at + sign.len()..]);
         let lines = lines_of(head);
         let one = |key: &str| lines.iter().rfind(|(name, _)| name == key).map_or("", |(_, value)| value.as_str());
         let number = |key: &str| one(key).parse::<u64>().ok();
@@ -350,7 +351,8 @@ impl<'a> There<'a> {
                 "none" => Is::None,
                 "alive" => Is::Runs,
                 "ended" => Is::Ended,
-                _ => Is::Gone,
+                "gone" => Is::Gone,
+                _ => return wrong_form(), // to take it for gone would make a job that runs a lost one
             },
             code: number("code").and_then(|code| code.try_into().ok()),
             why: String::new(),
@@ -417,7 +419,13 @@ impl Cleared<'_> {
         let options = if place.kind() == Kind::Slurm { batch_options(&job, place, seconds) } else { Vec::new() };
         let mut values = vec![job.folder.as_str(), how, &text];
         values.extend(options.iter().map(String::as_str));
-        if there.ask("start", &values, ANSWER, LOOK)?.trim_ascii() == b"new" && place.kind() == Kind::Here {
+        let said = there.ask("start", &values, ANSWER, LOOK)?;
+        let is_new = match said.trim_ascii() {
+            b"new" => true,
+            b"old" => false,
+            _ => return wrong_form(),
+        };
+        if is_new && place.kind() == Kind::Here {
             let env = [("PATH".to_string(), routines::unit_path(there.computer()))];
             there.computer().timer.start_detached(&format!("job-{}", job.id), "/bin/sh", &[&format!("{}/run", job.folder)], &env)?;
         }
