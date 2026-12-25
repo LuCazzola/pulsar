@@ -2,6 +2,7 @@
 //! GitHub Pages sites of one account have one address. So another site there could read the page's token: it goes to an
 //! organization that holds nothing else, and never to a person's account.
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::time::{Duration, Instant};
 
 use base::text::pattern;
@@ -181,6 +182,53 @@ fn put(remote: &Remote, org: &str, name: &str, stamp: &str) -> Result<()> {
     })
 }
 
+/// The bytes at the address now, at most so many. None when the file is not there.
+fn served(address: &str, name: &str, most: u64) -> Result<Option<Vec<u8>>> {
+    let url = format!("{address}{name}");
+    let gone = |why: &dyn std::fmt::Display| Fault::new(format!("{url} could not be read: {why}"));
+    let asked = agent(url.starts_with("https:")).get(&url).header("Cache-Control", "no-cache").call();
+    let mut answer = asked.map_err(|why| gone(&why))?;
+    match answer.status().as_u16() {
+        404 | 410 => Ok(None),
+        200..300 => {
+            let mut bytes = Vec::new();
+            answer.body_mut().as_reader().take(most).read_to_end(&mut bytes).map_err(|why| gone(&why))?;
+            Ok(Some(bytes))
+        }
+        status => Err(gone(&format!("it answered {status}"))),
+    }
+}
+
+/// What differs between a page and the one of this version.
+pub enum Changed {
+    /// The files at the address that are not those of this version.
+    Files(Vec<&'static str>),
+    /// The page is of this other version, so it cannot be compared.
+    Version(String),
+}
+
+/// Compare the page at `address` with this version's. `org`: the organization whose site it is, "" for none.
+pub fn changed(address: &str, org: &str) -> Result<Changed> {
+    let mark = served(address, MARK, MARK_BYTES)?.unwrap_or_default();
+    let version = serde_json::from_slice::<Value>(&mark).ok().and_then(|mark| mark["version"].as_str().map(str::to_string));
+    if let Some(version) = version.filter(|version| *version != Version::mine().to_string()) {
+        return Ok(Changed::Version(base::text::plain_line(&version).chars().take(20).collect()));
+    }
+    let mut files = files_of(if org.is_empty() { "x" } else { org });
+    if org.is_empty()
+        && let Some((name, content)) = WEB.iter().find(|(name, _)| *name == "index.html")
+    {
+        files.insert(name, content.to_vec());
+    }
+    let mut other = Vec::new();
+    for (name, content) in files.into_iter().filter(|(name, _)| !name.starts_with('.')) {
+        if served(address, name, content.len() as u64 + 1)?.as_deref() != Some(content.as_slice()) {
+            other.push(name);
+        }
+    }
+    Ok(Changed::Files(other))
+}
+
 /// Whether the address shows these files now.
 fn shows(org: &str, stamp: &str) -> bool {
     let asked = agent(true).get(format!("{}{MARK}", address_of(org))).header("Cache-Control", "no-cache").call();
@@ -190,6 +238,7 @@ fn shows(org: &str, stamp: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Write};
     use std::path::{Path, PathBuf};
 
     use super::*;
@@ -197,6 +246,39 @@ mod tests {
     fn below(folder: &Path) -> Vec<PathBuf> {
         let there = std::fs::read_dir(folder).expect("the folder").map(|entry| entry.expect("an entry").path());
         there.flat_map(|path| if path.is_dir() { below(&path) } else { vec![path] }).collect()
+    }
+
+    /// A web server on this computer that has these files, and answers 404 for each other one. It gives its address.
+    fn hosts(files: BTreeMap<&'static str, Vec<u8>>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = format!("http://{}/", listener.local_addr().expect("its address"));
+        std::thread::spawn(move || {
+            for mut call in listener.incoming().flatten() {
+                let mut first = String::new();
+                let _ = BufReader::new(&call).read_line(&mut first);
+                let asked = first.split(' ').nth(1).unwrap_or("").trim_start_matches('/');
+                let (status, body) = files.get(asked).map_or(("404 Not Found", &[][..]), |body| ("200 OK", body));
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = call.write_all(head.as_bytes()).and_then(|()| call.write_all(body));
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_page_is_compared_file_by_file_and_one_of_another_version_is_not() {
+        let differs = |files| match changed(&hosts(files), "acme").expect("an answer") {
+            Changed::Files(names) => names.join(" "),
+            Changed::Version(version) => format!("version {version}"),
+        };
+        let ours = files_of("acme");
+        assert_eq!(differs(ours.clone()), "");
+        let mut other = ours.clone();
+        other.entry("js/vault.js").or_default().push(b' '); // longer than ours by one byte
+        other.remove("page.css");
+        assert_eq!(differs(other.clone()), "js/vault.js page.css");
+        other.insert(MARK, br#"{"version": "99.0.0"}"#.to_vec());
+        assert_eq!(differs(other), "version 99.0.0");
     }
 
     #[test]

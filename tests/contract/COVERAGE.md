@@ -46,8 +46,8 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `show` | `page::a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not` |
 | `reply` | `page::the_report_has_each_task_and_a_question_about_one_gets_its_reply` |
 | `stop` | `passes::a_stop_ends_a_restless_run_and_its_undo_lets_it_go_on` |
-| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`, `page::an_agent_session_does_not_take_the_page_off`, `page::a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else`, `page::a_new_state_repository_with_another_name_is_refused`. None for the comparison with the live page: it speaks with a public site, and `tests/test_steady.py` covers it until step 4 |
-| `page-look` | `page::each_request_of_the_owner_is_done`, `page::a_run_is_stopped_from_the_page_and_the_stop_is_taken_back`, `page::two_computers_write_and_answer_only_their_own`, `requests::a_request_with_a_fault_in_its_form_or_from_somebody_else_is_refused`, `requests::a_value_outside_its_limits_is_refused`, `requests::a_request_runs_once`, `requests::a_request_waits_until_github_names_its_sender`, `requests::a_state_that_somebody_forged_goes_and_the_person_hears_of_it` |
+| `page` | `page::a_phone_is_signed_in_with_a_token_for_the_page_alone`, `page::a_page_that_a_session_can_reach_is_not_set_up_and_holds_the_sessions`, `page::an_agent_session_does_not_take_the_page_off`, `page::a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else`, `page::a_new_state_repository_with_another_name_is_refused`. None for the comparison with the live page: it speaks with a public site. A test in `crates/page/src/keep.rs` and `tests/test_steady.py` cover it |
+| `page-look` | `page::each_request_of_the_owner_is_done`, `page::a_run_is_stopped_from_the_page_and_the_stop_is_taken_back`, `page::two_computers_write_and_answer_only_their_own`, `requests::a_request_with_a_fault_in_its_form_or_from_somebody_else_is_refused`, `requests::a_value_outside_its_limits_is_refused`, `requests::a_request_runs_once`, `requests::a_request_waits_until_github_names_its_sender`, `requests::a_state_that_somebody_forged_goes_and_the_person_hears_of_it`, `page::a_request_that_was_cut_is_not_run_again_and_the_page_says_so`, `page::two_loops_at_one_time_do_a_request_once`, `page::a_request_that_one_program_took_is_not_done_again_by_the_other`, `page::a_fault_with_one_repository_does_not_stop_the_others`, `page::a_damaged_picture_index_does_not_hold_the_state_back`, `page::a_state_that_cannot_be_built_says_so_on_the_page`, `page::an_outage_is_noted_for_doctor_and_a_look_that_works_takes_it_away`, `page::a_loop_ends_for_an_outage_or_an_update_only_after_the_turn_of_a_talk`. The person's own site: `page::a_page_of_ones_own_goes_to_an_organization_that_holds_nothing_else` |
 | `talk-guard` | `page::a_talk_goes_from_the_wish_to_the_milestone`, `page::only_the_persons_own_words_stop_a_job` |
 | `unblock` | `desk::an_issue_is_released_on_a_trusted_word_only` |
 | `record` | `desk::a_record_calls_nobody_and_is_a_sessions` |
@@ -145,7 +145,7 @@ What they do in another way than Python, on purpose:
 
 `crates/github/tests/newapp.rs` asks the page as others on this computer could. No case makes a real app, and none types in a terminal the address that GitHub gave.
 
-Of the control page the Rust program has the commands `show`, `publish`, `reply` and `page`, and its `run` takes what a session showed. The page's loop, `page-look`, stays Python's (#49), and both programs work on the same files. `crates/page/tests/python.rs` compares what both keep of one session, the QR code and the files of a page of one's own. The tests of the crate try the check of a phone's token on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
+Of the control page the Rust program has each command, and its `run` takes what a session showed. Both programs work on the same files. `crates/page/tests/python.rs` compares what both keep of one session, the QR code and the files of a page of one's own. The tests of the crate try the check of a phone's token on a stand-in for GitHub, and open the seal with `web/js/vault.js` in Node.
 
 Known differences of `publish` and `page`:
 
@@ -153,9 +153,9 @@ Known differences of `publish` and `page`:
 - `publish` reads GitHub anew each time. A part of the state that has an unknown form takes the constellations, the talks and the pictures away, and the page says so.
 - `page --off` changes nothing where the page was not set up.
 
-The requests of the page are in `crates/requests`, and no command calls them until #49. So the outside cases of `page` and `requests` still show Python there. `crates/requests/tests/shape.rs` sends one table of requests through both programs, and both take and refuse the same. `crates/requests/tests/handle.rs` tries what each request does, a stop in the middle, a panic and a thousand refused files. Both programs write the same comments and files there for the words of a person. Both programs work there on the same `seen.json`, `results.json` and `requests.log`.
+The requests of the page and its loop are in `crates/requests`. `crates/requests/tests/shape.rs` sends one table of requests through both programs, and both take and refuse the same. `crates/requests/tests/handle.rs` tries what each request does, a stop in the middle, a panic and a thousand refused files. Both programs write the same comments and files there for the words of a person. Both programs work there on the same `seen.json`, `results.json` and `requests.log`.
 
-Of the requests, Rust does not do `job-ask` and the four requests of a talk yet (#49).
+Known difference: when the state of one repository cannot be built at all, Python's loop ends. The Rust one sends a small state for that page, which says why, and writes the others. It also says on the page that the index of the pictures is damaged, where Python takes it for empty.
 
 Known difference: words from the page open and end no HTML comment in a Rust comment. So they hold no block that a program reads. Python keeps them as they are.
 
