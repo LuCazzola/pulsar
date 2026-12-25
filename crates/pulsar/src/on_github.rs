@@ -1,0 +1,292 @@
+//! The commands with which a session and a person read and write GitHub.
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use base::repository::Clone;
+use base::{Computer, Fault, Result, fail, files, routines};
+use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
+use github::ask::{Draft, Kind};
+use github::milestones::{Due, Milestone};
+use github::notebook::{self, Page};
+use github::records::Record;
+use github::{Gh, Policy, Session, ask, milestones, reading, reviews, unblock};
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// An issue or pull request, with the text of trusted people only
+    Issue { number: u64 },
+    /// The open issues that trusted people opened
+    Issues {
+        /// Of this milestone only
+        #[arg(long, value_name = "number")]
+        milestone: Option<u64>,
+        /// The closed ones
+        #[arg(long)]
+        closed: bool,
+    },
+    /// The open pull requests, and whose each one is
+    Pulls,
+    /// The runs of the CI, and what failed in one
+    Runs {
+        #[arg(long, default_value = "")]
+        branch: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        /// The end of the log of each job that failed in this run (for an agent session)
+        #[arg(long, value_name = "ID")]
+        log: Option<u64>,
+    },
+    /// Post a session's comment on an issue or pull request
+    Record {
+        number: u64,
+        #[arg(long, default_value = "")]
+        done: String,
+        #[arg(long, default_value = "")]
+        left: String,
+        #[arg(long, default_value = "")]
+        blocked_by: String,
+        /// Findings or another longer text, put first
+        #[arg(long, value_name = "FILE")]
+        text: Option<PathBuf>,
+    },
+    /// Put each blocked issue whose blockers are closed back into the queue
+    Unblock,
+    /// Ask a person one short question on an issue (for an agent session)
+    Ask {
+        number: u64,
+        /// One question of 20 words at most
+        #[arg(long, value_name = "QUESTION")]
+        text: String,
+        #[command(flatten)]
+        answers: Answers,
+        /// The answer you recommend, counted from 1 (for --yes-no: 1 is yes)
+        #[arg(long, value_name = "N")]
+        best: Option<usize>,
+        /// 40 to 120 words: what you try to do, what you found or tried, what happens until the answer; - reads stdin
+        #[arg(long, value_name = "FILE")]
+        context: Option<PathBuf>,
+    },
+    /// Write a milestone from a file: `# title`, `Short:`, `Plain:`, `Due: YYYY-MM-DD`, the description
+    Milestone {
+        #[command(subcommand)]
+        action: MilestoneAction,
+    },
+    /// Write an entry in the notebook of an open question: the plan of an experiment, a try, or the answer (for a research session)
+    #[command(group = ArgGroup::new("page").required(true).args(["plan", "tried", "answer"]))]
+    Notebook {
+        number: u64,
+        /// An experiment, before its numbers are known. Headings: Question, Known, Experiment, Compared with, Yes when, No when
+        #[arg(long, value_name = "FILE")]
+        plan: Option<PathBuf>,
+        /// What you did, the numbers, the commit, and what it means
+        #[arg(long = "try", value_name = "FILE")]
+        tried: Option<PathBuf>,
+        /// With --text: closes the question
+        #[arg(long, requires = "text")]
+        answer: Option<Answer>,
+        /// This try did not work
+        #[arg(long, requires = "tried", conflicts_with = "worked")]
+        failed: bool,
+        /// This try did what the plan wants
+        #[arg(long, requires = "tried")]
+        worked: bool,
+        #[arg(long, value_name = "FILE")]
+        text: Option<PathBuf>,
+    },
+    /// Write what speaks against a result, once for each question (for a challenge session)
+    Challenge {
+        number: u64,
+        /// Each point with a number or a run
+        #[arg(long, value_name = "FILE")]
+        text: PathBuf,
+    },
+    /// The pull requests that only you or the reviewer can move
+    Waiting {
+        #[arg(default_value = "")]
+        repo: String,
+    },
+    /// Approve a pull request yourself, as its owner
+    Approve {
+        #[arg(value_name = "PR")]
+        number: u64,
+        /// The commit that you read: another one is not approved
+        commit: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum MilestoneAction {
+    /// A new one
+    Create {
+        file: PathBuf,
+        /// Only say what is missing
+        #[arg(long)]
+        check: bool,
+    },
+    /// Another text for one that is there
+    Edit {
+        number: u64,
+        file: PathBuf,
+        /// Only say what is missing
+        #[arg(long)]
+        check: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Answer {
+    Yes,
+    No,
+    Unknown,
+}
+
+/// `--yes-no "<effect>" "<effect>"`, or `--choice "<option>" "<effect>"` for each option. Clap's own derive puts the texts of
+/// all `--choice` in one list, and then nobody knows which effect is missing.
+pub struct Answers {
+    kind: Kind,
+    options: Vec<(String, Vec<String>)>,
+}
+
+impl Args for Answers {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        let yes_no = clap::Arg::new("yes_no").long("yes-no").value_name("EFFECT").num_args(0..).conflicts_with("choice");
+        let choice = clap::Arg::new("choice").long("choice").value_names(["OPTION", "EFFECT"]).num_args(1..).action(ArgAction::Append);
+        command
+            .arg(yes_no.help("What follows from a yes, and what follows from a no"))
+            .arg(choice.help("An option and what follows from it; 2 to 4 of them"))
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        Answers::augment_args(command)
+    }
+}
+
+impl FromArgMatches for Answers {
+    fn from_arg_matches(found: &ArgMatches) -> Result<Answers, clap::Error> {
+        let texts = |name: &str| -> Option<Vec<Vec<String>>> {
+            Some(found.get_occurrences::<String>(name)?.map(|one| one.cloned().collect()).collect())
+        };
+        if let Some(effects) = texts("yes_no").map(|all| all.concat()) {
+            // Whatever is too much belongs to No, whose check names it.
+            let (yes, no) = effects.split_at(effects.len().min(1));
+            return Ok(Answers { kind: Kind::YesNo, options: vec![("Yes".into(), yes.into()), ("No".into(), no.into())] });
+        }
+        let Some(choices) = texts("choice") else { return Ok(Answers { kind: Kind::Text, options: Vec::new() }) };
+        let option = |mut texts: Vec<String>| (texts.remove(0), texts); // `num_args` lets none be empty
+        Ok(Answers { kind: Kind::Choice, options: choices.into_iter().map(option).collect() })
+    }
+
+    fn update_from_arg_matches(&mut self, found: &ArgMatches) -> Result<(), clap::Error> {
+        *self = Answers::from_arg_matches(found)?;
+        Ok(())
+    }
+}
+
+fn text_of(file: &Path) -> Result<String> {
+    files::text(file)?.ok_or_else(|| Fault::at(file, "is not there"))
+}
+
+pub fn run(computer: &Computer, command: Command) -> Result<()> {
+    let gh = Gh::at(".");
+    let after = |what: String| move |fault: Fault| fault.after(what);
+    // Without GitHub's word on who is trusted, nothing is shown and nothing is done.
+    let policy = |session: Option<&Session>| Policy::here(computer, &gh, session);
+    match command {
+        Command::Issue { number } => {
+            let shown = policy(Session::here()?.as_ref()).and_then(|policy| reading::issue(&gh, &policy, number));
+            computer.tell(shown.map_err(after(format!("could not read #{number} and its authors, so nothing of it is shown")))?);
+        }
+        Command::Issues { milestone, closed } => {
+            let session = Session::here()?;
+            let lines = policy(session.as_ref()).and_then(|policy| reading::issues(&gh, &policy, session.as_ref(), milestone, closed));
+            tell_all(computer, &lines.map_err(after("could not read the issues and their authors".into()))?);
+        }
+        Command::Pulls => {
+            let session = Session::here()?;
+            let lines = policy(session.as_ref()).and_then(|policy| reading::pulls(&gh, &policy, session.as_ref()));
+            tell_all(computer, &lines.map_err(after("could not read the pull requests and their authors".into()))?);
+        }
+        Command::Runs { log: Some(run), .. } => computer.tell(reading::log(&Session::needed("runs --log")?, run)?),
+        Command::Runs { branch, limit, log: None } => {
+            let lines = policy(Session::here()?.as_ref()).and_then(|policy| reading::runs(&gh, &policy, &branch, limit));
+            tell_all(computer, &lines.map_err(after("could not read the runs of the CI".into()))?);
+        }
+        Command::Record { number, done, left, blocked_by, text } => {
+            let session = Session::needed("record")?;
+            let text = text.map(|file| text_of(&file)).transpose()?.unwrap_or_default();
+            Record { done, left, blocked: blocked_by, text }.post(&gh, &session, number)?;
+            computer.tell(format!("commented on #{number}"));
+        }
+        Command::Unblock => {
+            let done = policy(Session::here()?.as_ref()).and_then(|policy| unblock::unblock(computer, &gh, &policy));
+            done.map_err(after("could not look at all blocked issues and who wrote their comments".into()))?;
+        }
+        Command::Ask { number, text, answers, best, context } => {
+            let session = Session::needed("ask")?;
+            let context = match context {
+                None => String::new(),
+                Some(file) if file == Path::new("-") => {
+                    let mut text = String::new();
+                    std::io::stdin().read_to_string(&mut text).map_err(|error| Fault::new(format!("standard input: {error}")))?;
+                    text
+                }
+                Some(file) => text_of(&file)?,
+            };
+            let draft = Draft { title: text, kind: answers.kind, options: answers.options, best, context };
+            ask::ask(&gh, &session, || policy(Some(&session)), number, draft)?;
+            computer.tell(format!("asked on #{number}. It waits for the human: take other work"));
+        }
+        Command::Milestone { action } => milestone(computer, &gh, action)?,
+        Command::Notebook { number, plan, tried, answer, failed, worked, text } => {
+            let session = Session::needed("notebook")?;
+            let file = plan.as_ref().or(tried.as_ref()).or(text.as_ref()).ok_or_else(|| Fault::new("name the file with the text"))?;
+            let text = text_of(file)?;
+            let page = match answer {
+                Some(Answer::Yes) => Page::Answer("yes", text),
+                Some(Answer::No) => Page::Answer("no", text),
+                Some(Answer::Unknown) => Page::Answer("not known", text),
+                None if plan.is_some() => Page::Plan(text),
+                None if failed == worked => return fail("say how the try went: `--failed` or `--worked`. The failed ones count"),
+                None => Page::Try { failed, text },
+            };
+            let done = policy(Some(&session)).and_then(|policy| notebook::write(&gh, &session, &policy, number, &page));
+            computer.tell(done.map_err(after(format!("the notebook of #{number} was not written")))?);
+        }
+        Command::Challenge { number, text } => {
+            let session = Session::needed("challenge")?;
+            let given = serde_json::json!({"number": number, "body": text_of(&text)?.trim()});
+            computer.tell(session.ask("challenge", given)?);
+        }
+        Command::Waiting { repo } => {
+            let repo = routines::named_or_here(computer, &repo)?;
+            let all = routines::of(computer, &repo);
+            let Some(routine) = all.first() else { return fail(format!("no routines for '{repo}'")) };
+            tell_all(computer, &reviews::waiting(computer, &Clone::open(computer, &repo, routine.text("url"))?)?);
+        }
+        Command::Approve { number, commit } => computer.tell(reviews::approve(&gh, number, commit.as_deref())?),
+    }
+    Ok(())
+}
+
+fn tell_all(computer: &Computer, lines: &[String]) {
+    lines.iter().for_each(|line| computer.tell(line));
+}
+
+fn milestone(computer: &Computer, gh: &Gh, action: MilestoneAction) -> Result<()> {
+    if base::computer::in_session_of_an_agent() {
+        return fail("milestones are the owner's; an agent session writes none");
+    }
+    let (file, check, number) = match action {
+        MilestoneAction::Create { file, check } => (file, check, None),
+        MilestoneAction::Edit { number, file, check } => (file, check, Some(number)),
+    };
+    let milestone = Milestone::read(&text_of(&file)?, milestones::today())?;
+    if check {
+        let due = if let Due::On(day) = milestone.due { format!("due {day}") } else { "no due date".into() };
+        computer.tell(format!("complete: \"{}\", {due}", milestone.title));
+        return Ok(());
+    }
+    let address = milestones::write(computer, gh, &milestone, number)?;
+    computer.tell(format!("{} \"{}\": {address}", if number.is_some() { "edited" } else { "created" }, milestone.title));
+    Ok(())
+}

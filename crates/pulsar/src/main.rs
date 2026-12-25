@@ -3,6 +3,7 @@ mod accept;
 mod agents;
 mod guards;
 mod hook;
+mod on_github;
 mod show;
 mod team;
 mod terminal;
@@ -133,6 +134,8 @@ enum Command {
         #[command(subcommand)]
         action: Constellation,
     },
+    #[command(flatten)]
+    OnGithub(on_github::Command),
     /// Checks each tool call of a session against its role; the coding agent runs it
     RoleGuard { work: PathBuf },
     /// Keeps a session's tools off its GitHub login; the coding agent runs it
@@ -278,6 +281,7 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             computer.tell("the agent's file is complete");
         }
         Command::Constellation { action } => constellation(computer, &action)?,
+        Command::OnGithub(command) => on_github::run(computer, command)?,
         Command::Hook { .. } | Command::RoleGuard { .. } | Command::LoginGuard { .. } | Command::SessionGuard { .. } => {
             unreachable!("main answers for a guard and a hook")
         }

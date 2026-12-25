@@ -30,9 +30,18 @@ pub fn read(said: Said, path: &str) -> Result<Value> {
 
 /// Every page of a list.
 pub fn all(folder: &Path, path: &str) -> Result<Vec<Value>> {
+    pages(folder, path, |answer| answer)
+}
+
+/// Every page of a list that lies under `key` of the answer. Without the key nothing is known, so that is no empty list.
+pub fn all_under(folder: &Path, path: &str, key: &str) -> Result<Vec<Value>> {
+    pages(folder, path, |mut answer| answer.get_mut(key).map(Value::take).unwrap_or_default())
+}
+
+fn pages(folder: &Path, path: &str, list: impl Fn(Value) -> Value) -> Result<Vec<Value>> {
     let (mut out, and) = (Vec::new(), if path.contains('?') { '&' } else { '?' });
     for page in 1.. {
-        let Value::Array(found) = ask(folder, &format!("{path}{and}per_page=100&page={page}"))? else {
+        let Value::Array(found) = list(ask(folder, &format!("{path}{and}per_page=100&page={page}"))?) else {
             return fail(format!("GitHub's answer to {path} is no list"));
         };
         let last = found.len() < 100;

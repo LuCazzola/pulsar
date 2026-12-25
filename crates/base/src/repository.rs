@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::programs::{ASK, CLONE, FETCH, Said, command, end_of, git, git_far, must};
-use crate::routines::{full_name, owner_of, take_name};
+use crate::routines::{address_in, full_name, owner_of, short_name, take_name};
 use crate::text::last_line;
 use crate::{Computer, Fault, Result, Table, fail, files, pause, tables};
 
@@ -54,6 +54,15 @@ impl Clone {
         }
         let default = default_branch(&folder)?;
         Ok(Clone { repo: repo.into(), folder, default })
+    }
+
+    /// The clone of the repository that a checkout belongs to, as the last fetch left it. The checkout itself where there is none.
+    pub fn of_checkout(computer: &Computer, checkout: &Path) -> Result<Clone> {
+        let url = address_in(checkout).ok_or_else(|| Fault::new("not inside a git repository with an origin"))?;
+        let repo = short_name(computer, &url)?;
+        let base = computer.state.join("repos").join(&repo).join("base");
+        let folder = if base.is_dir() { base } else { checkout.to_path_buf() };
+        Ok(Clone { default: default_branch(&folder)?, repo, folder })
     }
 
     pub fn git(&self, args: &[&str]) -> Said {

@@ -1,0 +1,65 @@
+//! GitHub's API over HTTPS, for a call that carries a token or a proof of the app. No fault names either.
+use std::sync::Arc;
+use std::time::Duration;
+
+use base::{Fault, Result, fail};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use ureq::Agent;
+use ureq::config::RedirectAuthHeaders;
+use ureq::http::{Method, Request};
+use ureq::tls::TlsConfig;
+
+use crate::data;
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+pub struct Api {
+    agent: Agent,
+    address: String,
+}
+
+impl Api {
+    /// GitHub's own, or the one that `PULSAR_GITHUB_API` names for a test.
+    pub fn here() -> Api {
+        Api::at(&base::computer::variable("PULSAR_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into()))
+    }
+
+    pub fn at(address: &str) -> Api {
+        #[expect(deprecated, reason = "it has no post-quantum keys yet, and the library that has them needs the owner's yes")]
+        let ring = rustls::crypto::ring::default_provider();
+        let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(ring)).build();
+        let config = Agent::config_builder()
+            .tls_config(tls)
+            .timeout_global(Some(TIMEOUT))
+            .http_status_as_error(false)
+            // From HTTPS no redirect leads to a line that others can read, and the token stays with GitHub.
+            .https_only(address.starts_with("https://"))
+            .redirect_auth_headers(RedirectAuthHeaders::SameHost)
+            .user_agent("pulsar")
+            .build();
+        Api { agent: config.into(), address: address.trim_end_matches('/').into() }
+    }
+
+    /// The answer to one call. `secret` is a token or a proof.
+    pub(crate) fn call<T: DeserializeOwned>(&self, method: Method, path: &str, secret: &str, body: Option<&Value>) -> Result<T> {
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(format!("{}{path}", self.address))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Authorization", format!("Bearer {secret}"))
+            .body(body.map(Value::to_string).unwrap_or_default())
+            .map_err(|_| Fault::new(format!("{method} {path} is no call to GitHub")))?; // the error could name a header
+        let silent = |error: ureq::Error| Fault::new(format!("GitHub could not be reached: {error}"));
+        let mut answer = self.agent.run(request).map_err(silent)?;
+        let text = answer.body_mut().read_to_string().map_err(silent)?;
+        let status = answer.status();
+        let said: Value = serde_json::from_str(&text).unwrap_or_default();
+        if !status.is_success() {
+            let why = said["message"].as_str().map(|why| format!(": {}", base::text::cut(why, 160))).unwrap_or_default();
+            return fail(format!("GitHub answered {} to {method} {path}{why}", status.as_u16()));
+        }
+        data::read(said, path)
+    }
+}

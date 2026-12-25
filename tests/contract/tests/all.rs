@@ -19,6 +19,8 @@ mod two_programs;
 
 #[path = "../attacks/desk.rs"]
 mod desk;
+#[path = "../found/file_name.rs"]
+mod file_name;
 #[path = "../attacks/guards.rs"]
 mod guards;
 #[path = "../attacks/jobs.rs"]

@@ -19,9 +19,10 @@ pub struct Line {
     pub agents: Vec<String>,
 }
 
-const WORK_STATES: [&str; 6] = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"];
+/// The states of a task, which are labels on its issue.
+pub const WORK_STATES: [&str; 6] = ["ready-for-agent", "in-progress", "in-review", "changes-requested", "blocked", "ready-for-human"];
 /// The label that azimuth gives a state when its `[labels]` does not name one.
-const AZIMUTH: (&str, &str) = ("ready-for-human", "needs-human");
+pub const AZIMUTH: (&str, &str) = ("ready-for-human", "needs-human");
 
 /// The labels that a repository uses for the states of a task, from its `azimuth.toml`: none of them is a mark.
 pub fn state_labels(azimuth: Option<&str>) -> Vec<String> {

@@ -1,0 +1,167 @@
+//! The agents' GitHub App: its key, and a token for one session.
+//!
+//! A session acts as the app and never as the owner. Its token opens one repository, has the permissions of its role, and
+//! GitHub ends it after an hour. Pulsar ends it earlier: when the [`Token`] is dropped.
+use std::fmt;
+use std::io::Write;
+
+use base::{Computer, Fault, Result, fail, files, routines};
+use jiff::Timestamp;
+use ring::rand::SystemRandom;
+use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use rustls::pki_types::PrivateKeyDer;
+use rustls::pki_types::pem::PemObject;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use ureq::http::Method;
+
+use crate::api::Api;
+
+/// What a session is for. Each role reads code and writes none: its branch goes to GitHub through the runner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Code,
+    Review,
+    Plan,
+    Research,
+    Challenge,
+}
+
+impl Role {
+    /// A pull request is read-only too: GitHub lets who may write one merge a base into its branch, and that writes code.
+    /// With no write of a status, no review passes but through the runner.
+    fn permissions(self) -> Value {
+        let issues = if self == Role::Challenge { "read" } else { "write" };
+        json!({"contents": "read", "issues": issues, "pull_requests": "read", "statuses": "read", "checks": "read", "actions": "read"})
+    }
+}
+
+/// The app of one repository, with its key. Nothing shows the key.
+pub struct App {
+    client: String,
+    key: RsaKeyPair,
+}
+
+impl App {
+    /// From the two files that `pulsar app` wrote.
+    pub fn of(computer: &Computer, repo: &str) -> Result<App> {
+        let [about, key] = ["env", "pem"].map(|kind| computer.config.join(format!("{repo}.app.{kind}")));
+        let (Some(said), Some(pem)) = (files::text(&about)?, files::text(&key)?) else {
+            return fail("the agents' app is not on this computer, and no agent runs without it: run `pulsar app`");
+        };
+        let named = said.lines().filter_map(|line| line.split_once('=')).find(|(name, _)| name.trim() == "CLIENT_ID");
+        let client = named.map(|(_, value)| value.trim().trim_matches(['"', '\''])).filter(|value| !value.is_empty());
+        let client = client.ok_or_else(|| Fault::at(&about, "has no line CLIENT_ID=<the app's client ID>"))?;
+        let key = key_in(&pem).ok_or_else(|| Fault::at(&key, "holds no RSA key that can sign. `pulsar app` brings a new one"))?;
+        Ok(App { client: client.into(), key })
+    }
+
+    /// What proves to GitHub for ten minutes that the app asks.
+    fn proof(&self) -> Result<String> {
+        let now = Timestamp::now().as_second();
+        let part = |value: Value| base64url(value.to_string().as_bytes());
+        // GitHub's clock can be a little behind.
+        let claims = json!({"iat": now - 60, "exp": now + 540, "iss": self.client});
+        let unsigned = format!("{}.{}", part(json!({"alg": "RS256", "typ": "JWT"})), part(claims));
+        let mut signature = vec![0; self.key.public().modulus_len()];
+        self.key
+            .sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), unsigned.as_bytes(), &mut signature)
+            .map_err(|_| Fault::new("the key of the agents' app did not sign"))?;
+        Ok(format!("{unsigned}.{}", base64url(&signature)))
+    }
+
+    /// A token for one session of `role` in the repository at `url`, and in no other.
+    pub fn token(&self, api: Api, url: &str, role: Role) -> Result<Token> {
+        #[derive(Deserialize)]
+        struct Installation {
+            id: u64,
+        }
+        #[derive(Deserialize)]
+        struct Made {
+            token: String,
+        }
+        let Some((owner, name)) = routines::github_name(url) else {
+            return fail(format!("the agents' app needs a repository on GitHub, and this one is at {url}"));
+        };
+        let proof = self.proof()?;
+        let there: Installation = api.call(Method::GET, &format!("/repos/{owner}/{name}/installation"), &proof, None)?;
+        let wanted = json!({"repositories": [name], "permissions": role.permissions()});
+        let path = format!("/app/installations/{}/access_tokens", there.id);
+        let made: Made = api.call(Method::POST, &path, &proof, Some(&wanted))?;
+        // It goes into a header and into the file of `gh`, so nothing else may come with it.
+        if made.token.is_empty() || !made.token.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"_-.".contains(&sign)) {
+            return fail("GitHub's answer holds no token");
+        }
+        Ok(Token { secret: made.token, api })
+    }
+}
+
+/// GitHub gives a key in the older of the two forms, and other tools write the newer one.
+fn key_in(pem: &str) -> Option<RsaKeyPair> {
+    match PrivateKeyDer::from_pem_slice(pem.as_bytes()).ok()? {
+        PrivateKeyDer::Pkcs1(key) => RsaKeyPair::from_der(key.secret_pkcs1_der()).ok(),
+        PrivateKeyDer::Pkcs8(key) => RsaKeyPair::from_pkcs8(key.secret_pkcs8_der()).ok(),
+        _ => None,
+    }
+}
+
+/// A token of the app. It opens nothing any more when this value is dropped.
+pub struct Token {
+    secret: String,
+    api: Api,
+}
+
+impl Token {
+    /// The token itself, for the one file from which the session's `gh` reads it.
+    pub fn secret(&self) -> &str {
+        &self.secret
+    }
+}
+
+impl Drop for Token {
+    fn drop(&mut self) {
+        if let Err(fault) = self.api.call::<Value>(Method::DELETE, "/installation/token", &self.secret, None) {
+            let _ = writeln!(std::io::stderr(), "pulsar: a token of the agents' app goes on until its hour is over: {fault}");
+        }
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        to.write_str("Token(hidden)")
+    }
+}
+
+/// Base64 as a JWT has it: with `-` and `_`, and no `=` at the end.
+fn base64url(bytes: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for three in bytes.chunks(3) {
+        let held = three.iter().fold(0u32, |held, byte| held << 8 | u32::from(*byte)) << (8 * (3 - three.len()));
+        out.extend((0..=three.len()).map(|at| char::from(SIGNS[(held >> (18 - 6 * at)) as usize & 63])));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_is_that_of_a_jwt() {
+        for (bytes, text) in [("", ""), ("f", "Zg"), ("fo", "Zm8"), ("foo", "Zm9v"), ("foob", "Zm9vYg")] {
+            assert_eq!(base64url(bytes.as_bytes()), text);
+        }
+        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
+    }
+
+    #[test]
+    fn no_role_writes_code_or_a_status() {
+        for role in [Role::Code, Role::Review, Role::Plan, Role::Research, Role::Challenge] {
+            let may = role.permissions();
+            let writes: Vec<&String> =
+                may.as_object().expect("a table").iter().filter(|(_, right)| *right != "read").map(|(name, _)| name).collect();
+            assert_eq!(writes, if role == Role::Challenge { vec![] } else { vec!["issues"] }, "{role:?}");
+        }
+    }
+}
