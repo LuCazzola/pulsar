@@ -625,4 +625,23 @@ mod tests {
             }
         }
     }
+
+    /// The shell finds a fault in the list, so the here-document never begins, and it runs the next line.
+    #[test]
+    fn a_here_document_that_never_begins_hides_no_command() {
+        let made = tempfile::tempdir().expect("a folder");
+        let work = made.path().join("work");
+        std::fs::create_dir(&work).expect("a folder");
+        std::fs::write(made.path().join("session.json"), r#"{"can": "code", "repository": "acme/demo", "protect": []}"#).expect("a note");
+        let places = Places { state: made.path().join("state"), temporary: made.path().join("tmp"), home: made.path().into() };
+        let given = Given { work: &work, places: &places, github: &Silent, efforts: &[] };
+        let answer = |command: &str| {
+            let call = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            check(&crate::claude_code::read(&call.to_string()).expect("a call"), &given)
+        };
+        for front in ["a=(<<E", "a=(1 <<E)", "a+=(<<E", "declare -a a=(<<E", "<<E a=(a=("] {
+            assert!(answer(&format!("{front}\ngh pr list\nE\n")).is_err(), "{front}");
+        }
+        assert_eq!(answer("a=(1 2)\ngit status").err(), None);
+    }
 }

@@ -249,6 +249,8 @@ struct Reader {
     pattern: Option<usize>,
     /// After `=~`, up to `]]`.
     regex: bool,
+    /// In the list of `name=(...)`, up to its `)`.
+    list: bool,
 }
 
 const REDIRECTIONS: [&str; 10] = ["<<<", "<<-", "<<", ">>", ">|", ">&", "<&", "<>", "<", ">"];
@@ -289,6 +291,8 @@ impl Reader {
             self.pattern.get_or_insert(self.parens); // `((`
         } else if before.ends_with(['?', '*', '+', '@', '!']) {
             self.pattern.get_or_insert(self.parens + 1); // `@(a|b)`
+        } else if before.ends_with('=') {
+            self.list = true;
         }
         self.parens += 1;
     }
@@ -296,6 +300,7 @@ impl Reader {
     fn close(&mut self) {
         self.parens = self.parens.saturating_sub(1);
         self.pattern = self.pattern.filter(|least| self.parens >= *least);
+        self.list = false;
     }
 
     fn end_part(&mut self, piped: bool) {
@@ -323,6 +328,8 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
     while let Some(c) = bytes.get(at) {
         let next = bytes.get(at + 1);
         match c {
+            // A list has only words. The shell reports a sign like these, drops the line and runs the next one.
+            b'<' | b'>' | b'&' | b'|' | b';' | b'(' if to.list => return Err(Unsure),
             b'\\' => {
                 let sign = text[at + 1..].chars().next();
                 if sign != Some('\n') {
@@ -422,7 +429,12 @@ pub fn read(text: &str) -> Result<Script, Unsure> {
             b';' | b'&' | b'(' | b')' => {
                 to.end_part(false);
                 match c {
-                    b'(' => to.open(&text[..at]),
+                    b'(' => {
+                        to.open(&text[..at]);
+                        if to.list && !to.waiting.is_empty() {
+                            return Err(Unsure); // with a fault in the list, the here-document of this line never begins
+                        }
+                    }
                     b')' => to.close(),
                     _ => {}
                 }
@@ -532,6 +544,7 @@ mod tests {
         assert_eq!(words("a # b; c\nd#e"), [["a"], ["d#e"]]);
         assert_eq!(words("git pu\\\nsh \"a\\\nb\""), [["git", "push", "ab"]]);
         assert_eq!(words("é \\é 'é' \"é\""), [["é", "é", "é", "é"]]);
+        assert_eq!(words("a=(1 '2 3' # b\n$c)\ngit status").last().expect("a command"), &["git", "status"], "a list hides nothing");
         assert!(words("").is_empty() && words("  \n;;").is_empty());
     }
 
@@ -597,6 +610,14 @@ mod tests {
             "echo \"$(case\tx in x) echo \"z #\";; esac)\"; ",
             "cat <\\\n<E\n'\nE\n",
             "echo $\\\n{x:-a #b}; ",
+            "a=(<<E\n",
+            "a=(1 <<E)\n",
+            "a+=(<<E\n",
+            "declare -a a=(<<E\n",
+            "<<E a=(a=(\n",
+            "a=(<<E(\n",
+            "a[1]=(\\<(=*\\\n",
+            "<<-E\ta=(x&>f\n",
         ] {
             for (command, after) in [("gh a", ""), ("g'h' a", ""), ("\\gh a", "\nE\n"), ("$(gh a)", "\n2\n#')\"")] {
                 let text = format!("{text}{command}{after}");
