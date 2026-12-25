@@ -87,10 +87,11 @@ fn only_the_listed_files_are_copied_and_no_link_is_followed() {
     symlink(world.path("elsewhere"), world.path("config/linked")).expect("a link to a folder");
     fs::hard_link(&secret, world.path("config/demo/methods/hard.md")).expect("another name of the key");
 
-    // Each says what it can reach, and in its own words, so each line shows as a difference.
+    // Each says what it can reach, and in its own words, so each line shows as a difference. It lists its own folders,
+    // and searches the whole temporary folder, with the first copy and what was read of the clone.
     let looks = |word: &str| {
         let list = r#"cd "$PULSAR_HOME/.." && find state config -type f -o -type l"#;
-        format!(r#"{{ {list}; grep -r {SECRET} . ; }} | sed "s/^/{word} /""#)
+        format!(r#"{{ {list}; grep -R {SECRET} "$PULSAR_HOME/../.."; }} | sed "s/^/{word} /""#)
     };
     let old = fake(&world, "old", &looks("old"));
     let new = fake(&world, "new", &looks("new"));
@@ -136,6 +137,9 @@ fn it_writes_in_no_given_folder_and_reaches_no_service() {
     let ran = run(&world, [&program::python(), &program::that_does("status")]);
     assert_eq!((ran.code, ran.out.lines().last()), (Some(0), Some("the same")), "{ran:?}");
     assert!(ran.out.contains("compared: pulsar status demo\n"), "{}", ran.out);
+    let part =
+        "not in the comparison of `status`: what needs GitHub (the tasks of each line, the open pull requests), and who is at work\n";
+    assert!(ran.out.contains(part), "{}", ran.out);
     assert_eq!([all(&state), all(&settings)], before);
     assert!(!world.path("called").exists(), "{}", fs::read_to_string(world.path("called")).unwrap_or_default());
     assert!(world.github.requests().is_empty(), "GitHub was asked");
@@ -168,12 +172,41 @@ fn a_difference_shows_both_lines_side_by_side_and_counts() {
 }
 
 #[test]
+fn lines_that_both_have_are_no_difference_wherever_they_stand() {
+    let (world, state, settings) = computer();
+    let old = fake(&world, "old", r"printf '%s\n' one a b two c d e three");
+    let new = fake(&world, "new", r"printf '%s\n' a b TWO c d new e");
+    let report = compare(&state, &settings, &old, &new, &[]).expect("compared");
+    let list: Vec<_> = report.differences.iter().filter(|one| one.command == "list").collect();
+    let sides: Vec<_> = list.iter().map(|one| (one.python.as_deref(), one.rust.as_deref())).collect();
+    let wanted = [(Some("one"), None), (Some("two"), Some("TWO")), (None, Some("new")), (Some("three"), None)];
+    assert_eq!(sides, wanted, "{}", report.text());
+}
+
+/// No record of a run is deleted, so `logs` of an old computer is long. A table of each line of one program times each
+/// line of the other would take 3 GB here.
+#[test]
+fn a_long_output_takes_little_memory() {
+    let (world, _, _) = computer();
+    let old = fake(&world, "old", "seq 20000");
+    let new = fake(&world, "new", "seq 20000 | sed '10000s/.*/other/'");
+    let limited = r#"ulimit -v 1000000; exec "$0" state config "$@""#; // in KB
+    let mut command = world.command(Path::new("/bin/sh"));
+    command.current_dir(world.path("")).args(["-c", limited, COMMAND]).args([&old, &new]);
+    let done = command.output().expect("it starts");
+    let out = String::from_utf8_lossy(&done.stdout);
+    let one = "  Python: 10000\n  Rust:   other\n";
+    assert!(out.contains(one) && out.ends_with("differences\n"), "{:?}\n{out}", done.status);
+}
+
+#[test]
 fn without_a_clone_status_is_not_called_the_same() {
     let (world, state, _) = computer();
     fs::remove_dir_all(state.join("repos")).expect("the clone");
     let ran = run(&world, [&program::python(), &program::that_does("status")]);
     assert_eq!((ran.code, ran.out.lines().last()), (Some(1), Some("1 difference")), "{ran:?}");
     assert!(ran.out.contains("not compared: pulsar status demo: the state folder has no clone of it\n"), "{}", ran.out);
+    assert!(!ran.out.contains("not in the comparison of `status`"), "{}", ran.out);
 }
 
 #[test]

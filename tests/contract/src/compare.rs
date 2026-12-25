@@ -45,6 +45,10 @@ const SETTINGS: &[&str] = &[
 const STAND_INS: &[&str] =
     &["apptainer", "claude", "docker", "gh", "loginctl", "podman", "sbatch", "ssh", "systemctl", "systemd-run", "xdg-open"];
 
+/// What no comparison sees of `status`: a program reaches no service here, and no note of a running session is copied.
+const NOT_IN_STATUS: &str =
+    "not in the comparison of `status`: what needs GitHub (the tasks of each line, the open pull requests), and who is at work";
+
 /// A difference that `COVERAGE.md` names: in a command that starts with `command`, a line with `line` in it. `coverage`
 /// are words of that file, so an entry goes when its text goes.
 pub struct Known {
@@ -91,6 +95,9 @@ impl Report {
         let mut out: Vec<String> = self.left_out.iter().map(|path| format!("left out, it is a link: {}", path.display())).collect();
         out.extend(self.compared.iter().map(|one| format!("compared: pulsar {}", one.command)));
         out.extend(self.missed.iter().map(|why| format!("not compared: {why}")));
+        if self.compared.iter().any(|one| one.command.starts_with("status ")) {
+            out.push(NOT_IN_STATUS.into());
+        }
         for difference in &self.differences {
             let known = difference.known.map(|known| format!(" (known, COVERAGE.md: \"{}\")", known.coverage));
             out.push(format!("\ndifference in `pulsar {}`{}", difference.command, known.unwrap_or_default()));
@@ -347,45 +354,66 @@ impl Desk {
 
 /// The lines that are not in the longest run of lines that both have in their order, side by side.
 fn differences(command: &str, python: &[String], rust: &[String], known: &'static [Known]) -> Vec<Difference> {
-    // `most[i][j]`: how many lines the two have in common from line i of one and line j of the other on.
-    let mut most = vec![vec![0_usize; rust.len() + 1]; python.len() + 1];
-    for i in (0..python.len()).rev() {
-        for j in (0..rust.len()).rev() {
-            most[i][j] = if python[i] == rust[j] { most[i + 1][j + 1] + 1 } else { most[i + 1][j].max(most[i][j + 1]) };
+    let mut same = Vec::new();
+    shared(python, rust, (0, 0), &mut same);
+    same.push((python.len(), rust.len())); // the end closes the last place
+    let (mut i, mut j, mut out) = (0, 0, Vec::new());
+    for (next_i, next_j) in same {
+        pair(command, known, python[i..next_i].to_vec(), rust[j..next_j].to_vec(), &mut out);
+        (i, j) = (next_i + 1, next_j + 1);
+    }
+    out
+}
+
+/// Where the lines of that longest run stand, counted from `at`. No record of a run is ever deleted, so an output is
+/// long: equal ends are taken off first, and the rest is halved (Hirschberg), so memory grows with the lines alone.
+fn shared(python: &[String], rust: &[String], at: (usize, usize), out: &mut Vec<(usize, usize)>) {
+    let front = python.iter().zip(rust).take_while(|(one, other)| one == other).count();
+    out.extend((0..front).map(|n| (at.0 + n, at.1 + n)));
+    let (python, rust, at) = (&python[front..], &rust[front..], (at.0 + front, at.1 + front));
+    let back = python.iter().rev().zip(rust.iter().rev()).take_while(|(one, other)| one == other).count();
+    let (python, end) = python.split_at(python.len() - back);
+    let rust = &rust[..rust.len() - back];
+    if let [line] = python {
+        out.extend(rust.iter().position(|other| other == line).map(|j| (at.0, at.1 + j)));
+    } else if !python.is_empty() && !rust.is_empty() {
+        let half = python.len() / 2;
+        let ahead = lengths(python[..half].iter(), rust.iter());
+        let behind = lengths(python[half..].iter().rev(), rust.iter().rev());
+        let cut = (0..=rust.len()).max_by_key(|&j| ahead[j] + behind[rust.len() - j]).unwrap_or_default();
+        shared(&python[..half], &rust[..cut], at, out);
+        shared(&python[half..], &rust[cut..], (at.0 + half, at.1 + cut), out);
+    }
+    out.extend((0..end.len()).map(|n| (at.0 + python.len() + n, at.1 + rust.len() + n)));
+}
+
+/// For each `j`: how long the run is that all of `python` has in common with the first `j` lines of `rust`.
+fn lengths<'a>(python: impl Iterator<Item = &'a String>, rust: impl Iterator<Item = &'a String> + Clone) -> Vec<usize> {
+    let mut row = vec![0; rust.clone().count() + 1];
+    for line in python {
+        let mut before = 0; // what `row[j]` was for the lines before this one
+        for (j, other) in rust.clone().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if line == other { before + 1 } else { above.max(row[j]) };
+            before = above;
         }
     }
-    let (mut i, mut j, mut theirs, mut ours, mut out) = (0, 0, Vec::new(), Vec::new(), Vec::new());
-    loop {
-        let same = i < python.len() && j < rust.len() && python[i] == rust[j];
-        if same || (i == python.len() && j == rust.len()) {
-            pair(command, known, &mut theirs, &mut ours, &mut out);
-            if !same {
-                return out;
-            }
-            (i, j) = (i + 1, j + 1);
-        } else if j == rust.len() || (i < python.len() && most[i + 1][j] >= most[i][j + 1]) {
-            theirs.push(python[i].clone());
-            i += 1;
-        } else {
-            ours.push(rust[j].clone());
-            j += 1;
-        }
-    }
+    row
 }
 
 /// The lines of one place that differ. A known one is taken out first, so it takes no other line with it.
-fn pair(command: &str, list: &'static [Known], python: &mut Vec<String>, rust: &mut Vec<String>, out: &mut Vec<Difference>) {
+fn pair(command: &str, list: &'static [Known], python: Vec<String>, rust: Vec<String>, out: &mut Vec<Difference>) {
     let known = |line: &str| list.iter().find(|known| command.starts_with(known.command) && line.contains(known.line));
     let one = |python: Option<String>, rust: Option<String>, known| Difference { command: command.into(), python, rust, known };
     let mut theirs = Vec::new();
-    for line in python.drain(..) {
+    for line in python {
         match known(&line) {
             Some(why) => out.push(one(Some(line), None, Some(why))),
             None => theirs.push(line),
         }
     }
     let mut ours = Vec::new();
-    for line in rust.drain(..) {
+    for line in rust {
         match known(&line) {
             Some(why) => out.push(one(None, Some(line), Some(why))),
             None => ours.push(line),
