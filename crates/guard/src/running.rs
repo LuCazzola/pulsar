@@ -35,12 +35,11 @@ pub fn running(text: &str) -> Vec<Run> {
     walk(text, 0).unwrap_or_else(|Unsure| vec![Run::Text(text.into()), Run::Text(shell::joined(text))])
 }
 
-/// `NAME=value` in front of a command.
+/// `NAME=value` or `NAME[1]=value` in front of a command.
 pub fn is_assignment(word: &str) -> bool {
-    word.split_once('=').is_some_and(|(name, _)| {
-        let name = name.strip_suffix('+').unwrap_or(name);
-        !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-    })
+    let rest = word.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+    let indexed = rest.starts_with('[') && (rest.contains("]=") || rest.contains("]+="));
+    rest.len() < word.len() && (indexed || rest.starts_with('=') || rest.starts_with("+="))
 }
 
 /// The program of a command, without its folder, and its arguments. The name is "" when it cannot be told.
@@ -302,7 +301,15 @@ mod tests {
     #[test]
     fn a_program_is_found_behind_what_leads_to_it() {
         let name = |text: &str| program(&text.split(' ').map(str::to_string).collect::<Vec<_>>()).0.to_string();
-        for text in ["A=1 B+=2 git x", "time nohup /usr/bin/git x", "timeout 1.5m git x", "{ git x", "uv run git x", "if ! git x"] {
+        for text in [
+            "A=1 B+=2 git x",
+            "A[1]=/bin/cat A[b=1]+=2 git x",
+            "time nohup /usr/bin/git x",
+            "timeout 1.5m git x",
+            "{ git x",
+            "uv run git x",
+            "if ! git x",
+        ] {
             assert_eq!(name(text), "git", "{text}");
         }
         assert_eq!([name("$X git"), name("-x git"), name("env git"), name("timeout -k git x")], ["", "", "env", "timeout"]);
