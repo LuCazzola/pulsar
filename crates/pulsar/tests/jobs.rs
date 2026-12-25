@@ -53,6 +53,7 @@ impl Here {
         for name in ["home", "state", "config/places", "units", "bin", "far", "code", "tmp"] {
             fs::create_dir_all(at.join(name)).expect("a folder");
         }
+        fs::set_permissions(at.join("config/places"), fs::Permissions::from_mode(0o700)).expect("a private folder");
         for (name, text) in [("n", "0"), ("at", &n.to_string()), ("then", then), ("code/main.py", "code\n")] {
             fs::write(at.join(name), text).expect("a file");
         }

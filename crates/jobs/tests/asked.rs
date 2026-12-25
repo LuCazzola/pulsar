@@ -41,6 +41,7 @@ impl Session {
         for name in ["config/places", "state", "answers", "clone"] {
             fs::create_dir_all(at.join(name)).expect("a folder");
         }
+        fs::set_permissions(at.join("config/places"), fs::Permissions::from_mode(0o700)).expect("a private folder");
         for (name, text) in
             [("demo.app.env", &format!("CLIENT_ID={CLIENT_ID}\n")), ("demo.app.pem", &key().0), ("places/near.toml", &PLACE.into())]
         {
