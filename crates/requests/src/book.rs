@@ -2,7 +2,7 @@
 //! ones, for the page, and one line for each, for the person. Who has the page's token can change none of them.
 use std::path::PathBuf;
 
-use base::text::{self, line_of};
+use base::text::{self, line_of, plain_line};
 use base::{Computer, Fault, Result, Table, fail, files, tables};
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
@@ -120,7 +120,8 @@ impl Book {
         let log = self.folder.join("requests.log");
         let logged = files::text(&log).and_then(|before| {
             let mut lines: Vec<String> = before.unwrap_or_default().lines().map(str::to_string).collect();
-            lines.push([&line.when, by, kind, end, &line_of(&line.text, 200)].join("  "));
+            // A refusal can name what the request held, and a person reads this file in a terminal.
+            lines.push(plain_line(&[&line.when, by, kind, end, &line_of(&line.text, 200)].join("  ")));
             let lines = LINES.of(lines, |line| line.split("  ").nth(2) != Some(UNKNOWN));
             files::write_whole(&log, &format!("{}\n", lines.join("\n")))
         });
