@@ -226,7 +226,3 @@ pub fn next(talks: &Talks) -> Value {
     settle(talks, &Arc::default());
     talks.shown().into_iter().find(|talk| talk["id"] == TALK).expect("the talk")
 }
-
-pub fn repository() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the top of the repository")
-}

@@ -1,33 +1,21 @@
-//! Python and Rust work on one ledger and on one list of records. This goes away with the Python program.
+//! The ledger and the records keep the form of the version before. Its texts, from the Python program at commit 76a505a, are
+//! in `fixed/`.
 mod helpers;
 
 use std::fs;
-use std::io::Write;
-use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use base::runs::{self, Ended, Outcome, Session, Way, time};
 use base::{Computer, Table};
-use helpers::{ID, Place, repository};
+use helpers::{ID, Place};
 use jiff::{SignedDuration, Zoned};
 use run::spend::{Budget, Ledger};
 use serde_json::{Value, json};
 
-/// Start Python's part on the state folder of the place.
-fn start(place: &Place, mut given: Value) -> Child {
-    given["repository"] = json!(repository());
-    let script = repository().join("crates/run/tests/like_python.py");
-    let mut python = Command::new("python3");
-    python.arg(script).env("PULSAR_HOME", &place.computer.state).env("PULSAR_CONFIG", &place.computer.config);
-    let mut child = python.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("Python starts");
-    child.stdin.take().expect("its input").write_all(given.to_string().as_bytes()).expect("it reads");
-    child
-}
-
-fn end(child: Child) -> Value {
-    let done = child.wait_with_output().expect("it ends");
-    assert!(done.status.success(), "Python failed");
-    serde_json::from_slice(&done.stdout).expect("JSON")
+/// The text with each time as the word that a fixed answer has in its place.
+fn without_times(text: &str) -> String {
+    let when = regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d").expect("a pattern");
+    when.replace_all(text, "@WHEN@").into_owned()
 }
 
 fn table(value: &Value) -> &Table {
@@ -35,7 +23,7 @@ fn table(value: &Value) -> &Table {
 }
 
 #[test]
-fn the_same_ledger_gives_the_same_sum_and_the_same_reason() {
+fn a_ledger_gives_the_sum_and_the_reason_of_the_version_before() {
     let place = Place::new();
     let now = Zoned::now();
     let at = |hours: i64| time(&(&now + SignedDuration::from_hours(hours)));
@@ -82,14 +70,20 @@ fn the_same_ledger_gives_the_same_sum_and_the_same_reason() {
             }
         }
     }
-    let theirs = end(start(&place, json!({"part": "budgets", "cases": cases})));
+    // Each line of the fixed answers is how many in a row got one answer, then the answer.
+    let lines = include_str!("fixed/budgets.txt").lines().map(|line| line.split_once('\t').expect("<count> <answer>"));
+    let fixed: Vec<Value> = lines
+        .flat_map(|(count, one)| std::iter::repeat_n(serde_json::from_str(one).expect("JSON"), count.parse().expect("a count")))
+        .collect();
+    assert_eq!(fixed.len(), cases.len(), "the table changed");
     let mut reasons = std::collections::BTreeSet::new();
-    for (case, theirs) in cases.iter().zip(theirs.as_array().expect("a list")) {
+    for (case, theirs) in cases.iter().zip(&fixed) {
         let (repo, id) = (case["repo"].as_str().expect("a name"), case["run"].as_str().expect("an id"));
         let ledger = Ledger::of(&place.computer, repo);
         let run = (!id.is_empty()).then_some((id, &started));
         let over = Budget::of(table(&case["config"])).expect("a budget").allows(&ledger, run);
         let over = over.err().map_or_else(String::new, |fault| fault.to_string());
+        let over = over.replace(&place.computer.state.display().to_string(), "@STATE@");
         assert_eq!(json!(over), theirs["over"], "{case}");
         let spent = ledger.spent(&started, (!id.is_empty()).then_some(id)).ok();
         assert_eq!(
@@ -104,28 +98,34 @@ fn the_same_ledger_gives_the_same_sum_and_the_same_reason() {
 }
 
 #[test]
-fn two_programs_that_write_the_ledger_at_once_lose_no_line() {
+fn computers_that_write_the_ledger_at_once_lose_no_line() {
     const COUNT: usize = 150;
     let place = Place::new();
-    let python = start(&place, json!({"part": "sessions", "count": COUNT}));
     let write = |computer: &Computer| {
         let ledger = Ledger::of(computer, "demo");
         for _ in 0..COUNT {
-            let session = ledger.begin("rust", ID, Duration::from_secs(60)).expect("it is written");
+            let session = ledger.begin("zoe", ID, Duration::from_secs(60)).expect("it is written");
             ledger.end(session, Some(0.01)).expect("it is written");
         }
     };
     std::thread::scope(|all| {
-        for computer in [place.again(), place.again()] {
+        for computer in [place.again(), place.again(), place.again()] {
             all.spawn(move || write(&computer));
         }
     });
-    end(python);
-    let lines: Value = serde_json::from_str(&fs::read_to_string(place.path("state/spent/demo.json")).expect("a ledger")).expect("JSON");
-    let of = |agent: &str| table(&lines).values().filter(|line| line["agent"] == agent && line["ended"] == true).count();
-    assert_eq!((of("python"), of("rust")), (COUNT, 2 * COUNT));
+    let text = fs::read_to_string(place.path("state/spent/demo.json")).expect("a ledger");
+    let lines: Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(table(&lines).values().filter(|line| line["ended"] == true).count(), 3 * COUNT);
     let spent = Ledger::of(&place.computer, "demo").spent(&(&Zoned::now() - SignedDuration::from_hours(1)), Some(ID)).expect("a sum");
     assert_eq!((spent.usd, spent.unknown), (4.5, false));
+    // Version 0.3.22 reads each line: the same keys and values, written with the same signs.
+    let fixed = include_str!("fixed/ledger-line.json").trim_end();
+    let one = table(&lines).values().next().expect("a line");
+    let of = |line: &Value| table(line).iter().map(|(key, value)| (key.clone(), value.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    let ours: Value = serde_json::from_str(&without_times(&one.to_string())).expect("JSON");
+    assert_eq!(of(&ours), of(&serde_json::from_str(fixed).expect("JSON")));
+    let first = text.split_once(": ").and_then(|(_, rest)| rest.split_once('}')).map(|(line, _)| format!("{line}}}")).expect("a line");
+    assert_eq!(without_times(&first).len(), fixed.len(), "another form: {first}");
 }
 
 #[test]
@@ -171,12 +171,11 @@ fn old_lines_leave_the_ledger() {
     assert_eq!((spent.usd, spent.unknown), (1.0, false), "a cut session counts at the highest cost of its agent");
 }
 
-/// Both programs write the record of the same run, and `logs` of Python reads both.
+/// Version 0.3.22 reads the record of a run, and this crate reads one that it wrote.
 #[test]
-fn each_program_reads_the_record_of_the_other() {
+fn the_record_of_a_run_has_the_form_of_the_version_before() {
     let place = Place::new();
     let started: Zoned = Zoned::now();
-    end(start(&place, json!({"part": "record", "started": time(&started)})));
     let session = Session {
         agent: "zoe".into(),
         outcome: "success".into(),
@@ -189,32 +188,16 @@ fn each_program_reads_the_record_of_the_other() {
     let lines = ["zoe: success (Did it.)".to_string()];
     let ended = Ended { started: &started, outcome: Outcome::Success, lines: &lines, way: Some(&way), sessions: &[session] };
     let ours = runs::write(&place.computer, ID, &ended).expect("it is written");
+    let fixed = include_str!("fixed/meta.json");
+    let text = fs::read_to_string(ours.join("meta.json")).expect("a record");
+    assert_eq!(without_times(&text), fixed);
 
+    // One that it wrote, a minute before.
+    let before = ours.with_file_name("20000101-000000");
+    fs::create_dir(&before).expect("a folder");
+    fs::write(before.join("meta.json"), fixed.replace("@WHEN@", "2000-01-01T00:00:00")).expect("a record");
     let all = runs::of(&place.computer, ID);
     let [theirs, last] = &all[..] else { panic!("two records: {all:?}") };
-    assert_eq!(last, &ours);
-    let meta = |run: &std::path::Path| {
-        let mut meta: Value = serde_json::from_str(&fs::read_to_string(run.join("meta.json")).expect("a record")).expect("JSON");
-        assert!(meta["ended"].as_str().is_some_and(|ended| ended >= meta["started"].as_str().expect("a time")));
-        meta["ended"].take();
-        meta
-    };
-    assert_eq!(meta(theirs), meta(&ours));
+    assert_eq!((theirs, last), (&before, &ours));
     assert_eq!(runs::record(theirs).expect("whole").expect("one").text("summary"), lines[0]);
-
-    let routine = Value::Object(place.squad().0);
-    place.write("state/routines/demo-squad.json", &routine.to_string());
-    let logs = Command::new("python3")
-        .arg(repository().join("bin/pulsar"))
-        .args(["logs", ID])
-        .env("PULSAR_HOME", &place.computer.state)
-        .env("PULSAR_CONFIG", &place.computer.config)
-        .output()
-        .expect("Python starts");
-    let out = String::from_utf8_lossy(&logs.stdout);
-    assert!(
-        logs.status.success() && out.matches("    zoe: success (Did it.)").count() == 2,
-        "{out}{}",
-        String::from_utf8_lossy(&logs.stderr)
-    );
 }
