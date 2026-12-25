@@ -4,6 +4,7 @@ mod agents;
 mod app;
 mod guards;
 mod hook;
+mod job;
 mod login_test;
 mod on_github;
 mod page;
@@ -196,6 +197,16 @@ enum Command {
         #[command(subcommand)]
         action: place::Action,
     },
+    /// Where this project's jobs can run, and how to start one (for an agent session)
+    Places,
+    /// A long command in a closed box, at a place that the person connected
+    Job {
+        #[command(subcommand)]
+        action: job::Action,
+    },
+    /// One pass over all jobs: what their timer starts
+    #[command(hide = true)]
+    JobLook,
     #[command(flatten)]
     OnGithub(on_github::Command),
     /// Checks each tool call of a session against its role; the coding agent runs it
@@ -335,6 +346,9 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
             let repo = pause::known(computer, &repo)?;
             pause::put(computer, &repo)?;
             computer.tell(format!("{repo}: paused"));
+            if let Some(jobs) = jobs::view::going_on(computer, &repo) {
+                computer.tell(jobs);
+            }
         }
         Command::Resume { repo } => {
             let repo = pause::known(computer, &repo)?;
@@ -379,6 +393,13 @@ fn run(computer: &Computer, command: Command) -> Result<ExitCode> {
         }
         Command::Constellation { action } => constellation(computer, &action)?,
         Command::Place { action } => place::place(computer, action)?,
+        Command::Places => job::places(computer)?,
+        Command::Job { action } => {
+            if !job::job(computer, action)? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Command::JobLook => jobs::watcher::watch(computer)?,
         Command::OnGithub(command) => on_github::run(computer, command)?,
         Command::Hook { .. }
         | Command::RoleGuard { .. }

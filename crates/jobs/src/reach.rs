@@ -49,7 +49,7 @@ const LAST: Duration = Duration::from_secs(2);
 const NO: i32 = 7;
 
 /// Why a place did not do what it was asked.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Trouble {
     /// It did not answer.
     Away(Away),
@@ -94,6 +94,11 @@ impl fmt::Display for Trouble {
 
 fn away<T>(why: impl Into<String>, login: bool, said: &str) -> Answer<T> {
     Err(Trouble::Away(Away { why: why.into(), login, said: said.into() }))
+}
+
+/// It answered, and the words are not those of our program: as good as no answer.
+pub fn wrong_form<T>() -> Answer<T> {
+    away("its answer has a wrong form", false, "")
 }
 
 /// One question to a place.

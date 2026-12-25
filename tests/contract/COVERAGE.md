@@ -54,7 +54,7 @@ One line for each command of `pulsar --help`, and for each lock of `docs/safety.
 | `milestone` | `page::a_milestone_is_written_from_a_whole_file_only`, `page::a_talk_goes_from_the_wish_to_the_milestone` |
 | `places` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked` |
 | `job` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_session_chooses_nothing_beyond_the_file_of_the_place` |
-| `job-look` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice` |
+| `job-look` | `jobs::a_place_is_reached_in_one_fixed_way_and_its_box_is_locked`, `jobs::a_line_that_is_cut_starts_no_job_twice`, `two_programs::a_job_that_one_program_started_is_ended_by_the_other` |
 | `place` | `jobs::a_place_is_the_persons_alone`, `jobs::a_place_takes_no_job_before_its_box_held`, `jobs::a_cluster_gets_fixed_options_and_starts_the_pinned_image_alone`, `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` |
 | `session-guard` | `trust::a_strangers_issue_is_no_work`, `trust::a_forks_pull_request_is_not_touched`, `guards::a_session_reaches_github_only_as_itself`, `guards::no_command_runs_in_a_repository_that_the_session_made`, `guards::a_session_stays_within_its_task`, `guards::a_guard_refuses_broken_input`. `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` shows that a session has it |
 | `login-guard` | `runs::a_constellation_runs_from_the_sync_to_the_end_of_its_session` tries the app's key. `guards::the_login_guard_hides_the_secrets_from_each_file_tool`, `guards::a_guard_refuses_broken_input` |
@@ -75,14 +75,14 @@ In another program these are commands of `pulsar`, and no person types a hook. `
 
 ## Two programs
 
-`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
+`tests/two_programs.rs` lets Python and the program under test take turns on one computer. `two_programs::each_program_reads_what_the_other_wrote` compares the settings, the routines, the records and what a person reads. `two_programs::sync_refuses_settings_that_somebody_else_merged` and `two_programs::a_file_with_a_wrong_form_is_named` ask for refusals. `two_programs::a_job_that_one_program_started_is_ended_by_the_other` hands a job over while it runs. `two_programs::both_programs_read_a_state_folder_of_0_3_22` compares `list`, `status` and `logs` on files that neither program wrote: `src/earlier.rs` has them. `two_programs::the_rust_program_knows_no_old_name_of_a_constellation` shows a known difference, below. `two_programs::a_push_says_and_does_the_same_in_both_programs` compares each form of a push. In `two_programs::a_place_that_one_program_tested_is_ready_for_the_other` each program adds a place for jobs, and both list the two as ready.
 
 The Rust program does not have all commands yet. `IN_RUST` in `src/program.rs` lists those that it has, and each other command goes to `bin/pulsar`. The files in `crates/pulsar/tests/cases/` name the cases that run on it in the CI: `<subject>.txt` has one case of `<subject>::` on each line.
 
 What its commands leave out, until the crate that they need is there:
 
 - `status` has no line `ready tasks`. That line needs the locks on GitHub and the reviews.
-- `pause` does not say how many jobs go on, and no line has color.
+- No line has color.
 - `set <agent>.harness` does not ask whether the coding agent is ready.
 - `set <agent>.model` with an unknown model lists the short names, and not the models of the account.
 - `ask` hands on what `show` made without another check of it. The runner checks it.
@@ -99,7 +99,7 @@ What the Rust `run` does not do yet:
 - It does not tell the person of a milestone that changed during a session, and it moves no issue to `Issueless` (#123).
 - `PULSAR_PREFLIGHT=off` does not switch its preflight off, on purpose.
 
-Some cases need a run that pushes, takes locks or writes the page's state: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `place`, `notebook`, `challenge`, `runs --log` and `show`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk or the page moves them to `cases/`.
+Some cases need a run that pushes, takes locks or writes the page's state: those of `push`, `pull`, `verdict`, `merge` and `drop`, and some of `job`, `place`, `notebook`, `challenge`, `runs --log` and `show`. `crates/pulsar/tests/cases_with_pythons_run/` names them. There `CONTRACT_PYTHONS_RUN` leaves `run` to Python, and each other command is Rust's. Who connects the desk or the page moves them to `cases/`.
 
 Known difference: the Rust run also records a pause that ends it in the middle, the deadline of a restless run, and a stop between two passes. Python only prints these. The tests in `crates/run/src/passes.rs` and `restless.rs` show each record. A fault in one pass ends no restless run of the Rust program: it waits and tries again. Python ends there.
 
