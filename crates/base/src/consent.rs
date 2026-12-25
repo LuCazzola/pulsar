@@ -42,7 +42,7 @@ fn kept_file(computer: &Computer, repo: &str) -> PathBuf {
 }
 
 /// Name to value of each such setting in a commit. A file that cannot be read counts by its text.
-fn binding(clone: &Clone, commit: &str) -> Result<Table> {
+pub fn binding(clone: &Clone, commit: &str) -> Result<Table> {
     refuse_links(&clone.listed(commit)?)?;
     let bytes = clone.show(commit, CONFIG).unwrap_or_default();
     let Some(whole) = std::str::from_utf8(&bytes).ok().and_then(|text| tables::parse(text).ok()) else {
@@ -96,7 +96,7 @@ fn binds(name: &str) -> bool {
 }
 
 /// The file with what was accepted here, None when nothing was yet.
-fn kept(computer: &Computer, repo: &str) -> Result<Option<Table>> {
+pub fn kept(computer: &Computer, repo: &str) -> Result<Option<Table>> {
     let file = kept_file(computer, repo);
     let found = files::object(&file)?;
     match &found {
@@ -177,7 +177,7 @@ fn differs(old: &Table, new: &Table) -> Vec<String> {
 }
 
 /// The newest commit of the default branch.
-fn head_of(clone: &Clone) -> Result<String> {
+pub fn head_of(clone: &Clone) -> Result<String> {
     let main = clone.git(&["rev-parse", "--verify", "-q", &format!("{}^{{commit}}", clone.main())]);
     if main.ok { Ok(main.text()) } else { fail("git cannot read the default branch") }
 }
@@ -255,7 +255,7 @@ impl Shown {
     }
 
     /// The person said yes to it.
-    pub fn accept(self, computer: &Computer, clone: &Clone) -> Result<()> {
+    pub fn accept(&self, computer: &Computer, clone: &Clone) -> Result<()> {
         keep(computer, &clone.repo, &self.commit, &self.settings)
     }
 }

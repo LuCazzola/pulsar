@@ -106,6 +106,15 @@ impl App {
         Ok(format!("{unsigned}.{}", base64url(&signature)))
     }
 
+    /// GitHub's number of the app, as the app itself says it.
+    pub fn id(&self, api: &Api) -> Result<u64> {
+        let (status, about) = api.answer(Method::GET, "/app", &self.proof()?, None).map_err(Fault::from)?;
+        match about["id"].as_u64() {
+            Some(id) if status.is_success() => Ok(id),
+            _ => fail(format!("GitHub did not say the number of the agents' app: it answered {}", status.as_u16())),
+        }
+    }
+
     /// The login under which GitHub names what the app does, such as `pulsar-demo[bot]`.
     pub fn login(&self, computer: &Computer, repo: &str, api: &Api) -> Result<String> {
         // Python keeps GitHub's answer there, and asks again after another app came.

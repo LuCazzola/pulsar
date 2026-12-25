@@ -14,6 +14,9 @@ mod project;
 
 use std::path::Path;
 
+pub(crate) use computer::{pushes_as_the_app, pushes_workflows};
+pub(crate) use project::proof_of;
+
 use base::repository::Clone;
 use base::text::cut;
 use base::{Computer, Fault, Result, fail, routines, tables};

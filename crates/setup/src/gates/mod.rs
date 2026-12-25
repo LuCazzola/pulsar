@@ -1,0 +1,324 @@
+//! The gates of a setup. A gate is one thing that must be true. Its check measures the real state at each run, so it passes
+//! because it is so, and never because somebody said it. [`walk`] goes through them in order, does what is missing, and
+//! leaves what needs a gate that does not pass.
+//!
+//! - [`computer`] is this computer: the tools, the logins, the sandbox, the program, the account, the timers after a logout.
+//! - [`files`] is pulsar's files in the checkout, on the branch of the setup.
+//! - [`hosted`] is GitHub: the labels, the agents' app, the pull request, its merge, the agents' branch and the protection.
+//! - [`last`] is what comes after all of these: the checks in a real session, the settings, the timers, the doctor.
+mod computer;
+mod files;
+mod hosted;
+mod last;
+
+use base::repository::{CONFIG, Clone};
+use base::text::{plain_line, quoted};
+use base::{Computer, Fault, Result, Table, fail, tables};
+use rustix::fs::Mode;
+use serde_json::Value;
+
+use crate::project::{BRANCH, Project};
+use crate::record::Record;
+
+/// Who can go on where a gate does not pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    Program,
+    You,
+}
+
+/// Why a gate does not pass now.
+#[derive(Debug)]
+pub struct Stop {
+    who: Who,
+    why: String,
+    /// What the person can run to go on. A terminal offers it.
+    command: Vec<String>,
+    /// Whether the gate measured it. After a fault on the way, nothing is offered and nothing is made.
+    measured: bool,
+}
+
+impl Stop {
+    /// Something is missing, and the program may make it.
+    fn missing(why: impl Into<String>) -> Stop {
+        Stop { who: Who::Program, why: why.into(), command: Vec::new(), measured: true }
+    }
+
+    /// Only the person can go on.
+    fn yours(why: impl Into<String>) -> Stop {
+        Stop { who: Who::You, ..Stop::missing(why) }
+    }
+
+    fn run(mut self, command: &[&str]) -> Stop {
+        self.command = command.iter().map(ToString::to_string).collect();
+        self
+    }
+
+    /// As the person reads it.
+    fn said(&self) -> String {
+        if self.command.is_empty() {
+            return self.why.clone();
+        }
+        let text = shown(&self.command);
+        format!("{}. Run in a terminal:{}{text}", self.why, if text.contains('\n') { "\n" } else { " " })
+    }
+}
+
+impl From<Fault> for Stop {
+    fn from(fault: Fault) -> Stop {
+        Stop { measured: false, ..Stop::missing(fault.to_string()) }
+    }
+}
+
+/// A command as the person types it.
+pub fn shown(command: &[String]) -> String {
+    match command {
+        [bash, option, script] if bash == "bash" && option == "-c" => script.clone(),
+        words => words.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" "),
+    }
+}
+
+/// The end of a check: what was found, or why not.
+type Gate = std::result::Result<String, Stop>;
+type Make = fn(&mut Setup, &dyn Person) -> std::result::Result<(), Stop>;
+
+/// What only the program that talks to the person can do.
+pub trait Person {
+    /// Show this command and why, and run it after their yes. Whether it ran: not with nobody at the terminal.
+    fn offer(&self, why: &str, command: &[String]) -> bool;
+    /// Make the agents' app with them, when there is a way to do that here.
+    fn make_app(&self, repo: &str) -> Result<()>;
+    /// Open a page where they see it, when they can see one here.
+    fn open_page(&self, address: &str);
+}
+
+/// What a gate needs before it can be looked at.
+enum Needs {
+    These(&'static [&'static str]),
+    /// All before it.
+    All,
+}
+
+struct Step {
+    name: &'static str,
+    check: fn(&mut Setup) -> Gate,
+    make: Option<Make>,
+    needs: Needs,
+}
+
+const fn step(name: &'static str, check: fn(&mut Setup) -> Gate, make: Option<Make>, needs: &'static [&'static str]) -> Step {
+    Step { name, check, make, needs: Needs::These(needs) }
+}
+
+const fn after_all(name: &'static str, check: fn(&mut Setup) -> Gate, make: Option<Make>) -> Step {
+    Step { name, check, make, needs: Needs::All }
+}
+
+const GATES: [Step; 20] = [
+    step("tools", computer::tools, None, &[]),
+    step("github", computer::github, None, &[]),
+    step("sandbox", computer::sandbox, None, &["tools"]),
+    step("runner", computer::runner, Some(computer::install), &[]),
+    step("account", computer::account, Some(computer::set_account), &["tools"]),
+    step("linger", computer::linger, Some(computer::outlive_login), &[]),
+    step("branch", files::branch, Some(files::go_to_branch), &["github"]),
+    step("files", files::files, Some(files::write), &["branch"]),
+    step("labels", hosted::labels, Some(hosted::make_labels), &["github"]),
+    step("identity", hosted::identity, Some(hosted::make_identity), &["files"]),
+    after_all("verify", last::verify, Some(last::run_verify)),
+    after_all("pull request", hosted::pull_request, Some(hosted::open_pull_request)),
+    after_all("merge", hosted::merged, Some(hosted::wait_for_merge)),
+    after_all("collection", hosted::collection, Some(hosted::make_collection)),
+    after_all("protection", hosted::protection, Some(hosted::protect)),
+    after_all("own pull requests", hosted::events, Some(hosted::allow_events)),
+    after_all("workflows", last::workflows, None),
+    after_all("settings", last::settings, Some(last::keep_settings)),
+    after_all("timers", last::timers, Some(last::make_timers)),
+    after_all("health", last::health, None),
+];
+
+/// Before the plan: offer the tools and the GitHub login without which there is none.
+pub fn prepare(person: &dyn Person) {
+    for stop in [computer::lacks_packages(), computer::lacks_login()].into_iter().flatten() {
+        if !stop.command.is_empty() {
+            person.offer(&stop.why, &stop.command);
+        }
+    }
+}
+
+/// How a gate ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Pass,
+    /// Something is missing that `apply` makes.
+    Todo,
+    You,
+    Fail,
+    /// It needs a gate that does not pass.
+    Wait,
+}
+
+impl State {
+    fn word(self) -> &'static str {
+        match self {
+            State::Pass => "pass",
+            State::Todo => "todo",
+            State::You => "you",
+            State::Fail => "FAIL",
+            State::Wait => "wait",
+        }
+    }
+}
+
+/// Check one gate. With a person, offer them their command and make what is missing, each once, and check again.
+fn settle(setup: &mut Setup, step: &Step, person: Option<&dyn Person>) -> (State, String) {
+    let state = |who| if who == Who::You { State::You } else { State::Fail };
+    let (mut offered, mut make) = (Vec::new(), step.make);
+    loop {
+        let stop = match (step.check)(setup) {
+            Ok(found) => return (State::Pass, found),
+            Err(stop) => stop,
+        };
+        if let Some(person) = person.filter(|_| stop.measured) {
+            if !stop.command.is_empty() && !offered.contains(&stop.command) && person.offer(&stop.why, &stop.command) {
+                offered.push(stop.command);
+                continue;
+            }
+            if let Some(make) = make.take() {
+                match make(setup, person) {
+                    Ok(()) => continue,
+                    Err(failed) => return (state(failed.who), failed.said()),
+                }
+            }
+        }
+        let todo = stop.measured && stop.who == Who::Program && make.is_some();
+        return (if todo { State::Todo } else { state(stop.who) }, stop.said());
+    }
+}
+
+/// Go through the gates, and tell each. With a person this changes what is missing; without one it only looks.
+pub fn walk(setup: &mut Setup, person: Option<&dyn Person>) -> Vec<(&'static str, State)> {
+    let mut states: Vec<(&'static str, State)> = Vec::new();
+    for step in &GATES {
+        let needed = |name: &str| match step.needs {
+            Needs::These(all) => all.contains(&name),
+            Needs::All => true,
+        };
+        let waits = states.iter().find(|(name, state)| *state != State::Pass && needed(name));
+        let (state, found) = match waits {
+            Some((first, _)) => (State::Wait, format!("after {first}")),
+            None => settle(setup, step, person),
+        };
+        states.push((step.name, state));
+        if state != State::Wait || person.is_none() {
+            // Some of these words come from the repository and from GitHub.
+            let found = found.lines().map(plain_line).collect::<Vec<_>>().join("\n");
+            let after = if found.is_empty() { String::new() } else { format!(": {found}") };
+            setup.computer.tell(format!("{:5} {}{after}", state.word(), step.name));
+        }
+    }
+    states
+}
+
+/// The setup of one repository, as its gates see it.
+pub struct Setup<'a> {
+    computer: &'a Computer,
+    project: Project<'a>,
+    record: Record,
+    /// The runner's own clone, fetched when a gate first asks.
+    clone: Option<Clone>,
+    /// The rights that the person's own programs give a file: what is written in their checkout has them.
+    umask: Mode,
+}
+
+impl<'a> Setup<'a> {
+    pub fn new(project: Project<'a>, umask: Mode) -> Result<Setup<'a>> {
+        let computer = project.computer;
+        let record = Record::of(computer, &project.repo)?;
+        Ok(Setup { computer, project, record, clone: None, umask })
+    }
+
+    fn clone(&mut self) -> Result<&Clone> {
+        if self.clone.is_none() {
+            self.clone = Some(Clone::open(self.computer, &self.project.repo, &self.project.url)?);
+        }
+        self.clone.as_ref().map_or_else(|| fail("the repository has no clone"), Ok)
+    }
+
+    /// `config.toml` of the default branch, empty without one.
+    fn merged_config(&mut self) -> Result<Table> {
+        if self.project.is_empty() {
+            return Ok(Table::new());
+        }
+        Ok(self.clone()?.config()?.unwrap_or_default())
+    }
+
+    /// Whether the setup's files are on the default branch: then nothing in the repository is left to do.
+    fn installed(&mut self) -> Result<bool> {
+        Ok(tables::says(tables::table(&self.merged_config()?, "sandbox").get("verified")))
+    }
+
+    fn git(&self, args: &[&str]) -> base::programs::Said {
+        base::programs::git(self.project.root(), args)
+    }
+
+    /// The branch that the checkout is on, "" for none.
+    fn branch(&self) -> String {
+        self.git(&["symbolic-ref", "--short", "-q", "HEAD"]).text()
+    }
+
+    /// A file as committed on the branch of the setup.
+    fn on_branch(&self, path: &str) -> Option<String> {
+        let shown = self.git(&["show", &format!("refs/heads/{BRANCH}:{path}")]);
+        shown.ok.then(|| String::from_utf8_lossy(&shown.out).into_owned())
+    }
+
+    /// The text of `config.toml` where it now lives: the default branch, the checkout on the branch of the setup, or that
+    /// branch's last commit when the person works on another one.
+    fn config_text(&mut self) -> Result<String> {
+        if self.installed()? {
+            return Ok(self.clone()?.text(CONFIG)?.unwrap_or_default());
+        }
+        if self.branch() == BRANCH {
+            return Ok(base::files::text(&self.project.root().join(CONFIG))?.unwrap_or_default());
+        }
+        Ok(self.on_branch(CONFIG).unwrap_or_default())
+    }
+
+    fn config(&mut self) -> std::result::Result<Table, Stop> {
+        let text = self.config_text()?;
+        tables::parse(&text)
+            .map_err(|error| Stop::missing(format!("{CONFIG} is not valid TOML: {error}. Correct it, or delete it and run this again")))
+    }
+
+    fn answer(&self, part: &str) -> Value {
+        self.record.get("answers")[part].clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gates_are_those_of_python_and_each_needs_one_before_it() {
+        let names: Vec<&str> = GATES.iter().map(|step| step.name).collect();
+        let python = "tools github sandbox runner account linger branch files labels identity verify pull_request merge collection \
+                      protection own_pull_requests workflows settings timers health";
+        assert_eq!(names, python.split_whitespace().map(|name| name.replace('_', " ")).collect::<Vec<_>>());
+        for (at, step) in GATES.iter().enumerate() {
+            let Needs::These(needs) = step.needs else {
+                assert!(at >= 10, "{} waits for all, and comes early", step.name);
+                continue;
+            };
+            assert!(needs.iter().all(|need| names[..at].contains(need)), "{} needs a gate that comes later", step.name);
+        }
+    }
+
+    #[test]
+    fn a_command_is_shown_as_the_person_types_it() {
+        let words = |all: &[&str]| all.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(shown(&words(&["gh", "auth", "refresh", "-s", "a b"])), "gh auth refresh -s 'a b'");
+        assert_eq!(shown(&words(&["bash", "-c", "a | b"])), "a | b");
+    }
+}

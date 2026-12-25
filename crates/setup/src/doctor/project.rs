@@ -69,7 +69,7 @@ fn verified(install: &Install, clone: &Clone, config: &Table) -> Found {
 
 /// What a passed test of the checks is a proof of: the checks, the setup, the sandbox, and who the agents are. Python writes the
 /// same digest.
-fn proof_of(config: &Table, azimuth: bool) -> String {
+pub(crate) fn proof_of(config: &Table, azimuth: bool) -> String {
     let part = |name: &str| config.get(name).cloned().unwrap_or_else(|| json!({}));
     let mut sandbox = tables::table(config, "sandbox").clone();
     sandbox.remove("verified");

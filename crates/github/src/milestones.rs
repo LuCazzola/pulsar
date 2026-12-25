@@ -16,7 +16,7 @@ use crate::{Gh, data};
 /// Pulsar's own milestone. It holds each open issue that no other one claims.
 pub const BUCKET: &str = "Issueless";
 /// Its text, for a person and for the planner.
-const ISSUELESS: &str = "Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; the \
+pub const ISSUELESS: &str = "Every open issue that no other milestone claims. Its goal is its name: no open issue left. Always open; the \
                          runner fills it, the planner questions its oldest issues against the code, and moves an issue out when another \
                          milestone needs it.";
 const SHORT_WORDS: usize = 6;

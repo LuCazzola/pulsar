@@ -1,17 +1,27 @@
-//! `pulsar setup plan`, and the hook of the plugin that asks the person about the plan before it starts.
+//! `pulsar setup`: the plan, the person's yes, the walk through the gates, and the hook of the plugin that asks the person about the plan before it starts.
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::LazyLock;
 
+use ::setup::accept::{self, Asked};
+use ::setup::gates::{self, Person, Setup, State};
 use ::setup::plan::{self, Number};
 use ::setup::project::Project;
 use ::setup::yes::{self, Question};
 use base::computer::{in_session_of_an_agent, variable};
 use base::ordered::{Json, Ordered};
-use base::text::pattern;
-use base::{Computer, Fault, Result, fail};
+use base::programs::{command, end_of};
+use base::text::{pattern, plain_line, quoted};
+use base::{Computer, Fault, Result, claude_code, fail, files};
+use page::connect;
 use regex::Regex;
+use rustix::fs::Mode;
+use rustix::process::umask;
 use serde_json::{Value, json};
+use session::agent;
+
+use crate::terminal::{self, says_yes};
 
 const OWNERS: &str = "`pulsar setup` is the owner's; an agent session does not run it";
 
@@ -129,6 +139,202 @@ pub struct Plan {
     /// A JSON file with what differs from the proposal
     #[arg(long)]
     pub answers: Option<PathBuf>,
-    #[arg(long, default_value = ".")]
-    pub path: PathBuf,
+}
+
+/// The arguments of `pulsar setup apply`.
+#[derive(clap::Args)]
+pub struct Apply {
+    /// The number of the plan that you saw
+    #[arg(long, default_value = "")]
+    plan: String,
+    /// What the plugin's hook adds when the person said yes
+    #[arg(long, default_value = "", hide = true)]
+    yes: String,
+}
+
+/// The person at this terminal, as the gates need them.
+struct AtTerminal<'a>(&'a Computer);
+
+impl Person for AtTerminal<'_> {
+    fn offer(&self, why: &str, command: &[String]) -> bool {
+        let Some((program, words)) = command.split_first().filter(|_| crate::at_terminal()) else { return false };
+        let mut why = why.chars();
+        let why = why.next().map_or_else(String::new, |first| first.to_uppercase().chain(why).collect());
+        self.0.tell(format!("\n{why}:\n\n{}\n", gates::shown(command)));
+        if !says_yes("Run it now?") {
+            return false;
+        }
+        // The gate is measured again, so how it ends does not matter here.
+        let _ = std::process::Command::new(program).args(words).status();
+        true
+    }
+
+    fn make_app(&self, repo: &str) -> Result<()> {
+        // With nobody to press the buttons, the gate says that it is theirs.
+        if crate::at_terminal() || terminal::browser().is_some() {
+            crate::app::app(self.0, repo, None)?;
+        }
+        Ok(())
+    }
+
+    fn open_page(&self, address: &str) {
+        terminal::open_here(address);
+    }
+}
+
+/// The exit code: 0 all pass, 3 the person's turn, 1 a fault.
+fn finish(computer: &Computer, states: &[(&str, State)]) -> ExitCode {
+    let passed = states.iter().filter(|(_, state)| *state == State::Pass).count();
+    if passed == states.len() {
+        computer.tell("\nAll gates pass. The agents start at their next scheduled time.");
+        return ExitCode::SUCCESS;
+    }
+    let yours: Vec<&str> = states.iter().filter(|(_, state)| *state == State::You).map(|(name, _)| *name).collect();
+    let yours = if yours.is_empty() { String::new() } else { format!("Waiting for you: {}. ", yours.join(", ")) };
+    computer.tell(format!("\n{passed} of {} gates pass. {yours}Go on with: pulsar setup apply", states.len()));
+    if states.iter().any(|(_, state)| *state == State::Fail) { ExitCode::FAILURE } else { ExitCode::from(3) }
+}
+
+/// The rights that the person's shell gives a new file, taken before the program closes them for its own.
+fn persons_umask() -> Mode {
+    let persons = umask(Mode::from_raw_mode(0o077));
+    umask(persons);
+    persons
+}
+
+/// `pulsar setup status`: it looks, and changes nothing.
+pub fn status(computer: &Computer, folder: &Path) -> Result<ExitCode> {
+    if in_session_of_an_agent() {
+        return fail(OWNERS);
+    }
+    let persons = persons_umask();
+    computer.keep_private();
+    let project = Project::of(computer, folder)?;
+    if !accept::started(computer, &project.repo)? {
+        return fail("no setup was started here: run `pulsar setup plan`");
+    }
+    let states = gates::walk(&mut Setup::new(project, persons)?, None);
+    Ok(finish(computer, &states))
+}
+
+/// `pulsar setup apply`, and `pulsar setup`, where `asked` is None.
+pub fn apply(computer: &Computer, folder: &Path, asked: Option<&Apply>) -> Result<ExitCode> {
+    if in_session_of_an_agent() {
+        return fail(OWNERS);
+    }
+    let persons = persons_umask();
+    computer.keep_private();
+    let person = AtTerminal(computer);
+    if asked.is_none() {
+        gates::prepare(&person);
+    }
+    let mut project = Project::of(computer, folder)?;
+    let Some(_lock) = files::lock(computer, &format!("setup-{}", project.repo), false)? else {
+        return fail("another `pulsar setup` runs for this repository now");
+    };
+    let in_agent = variable("CLAUDECODE").is_some();
+    match asked.filter(|asked| !asked.plan.is_empty()) {
+        Some(asked) => {
+            let Some(number) = Number::of(&asked.plan) else {
+                return fail(format!("there is no plan {} here: run `pulsar setup plan`", plain_line(&asked.plan)));
+            };
+            accept::accept(&project, &number, |plan| says_the_person(computer, &project, &number, plan, &asked.yes))?;
+        }
+        None if !accept::accepted(computer, &project.repo)? => {
+            if asked.is_some() || in_agent || !crate::at_terminal() {
+                return fail("no plan was accepted here. Run `pulsar setup plan`: it prints the changes and the next command");
+            }
+            let number = plan::make(&project, &Json::Object(Ordered::default()))?.number;
+            accept::accept(&project, &number, |plan| says_the_person(computer, &project, &number, plan, ""))?;
+        }
+        None => {}
+    }
+    if accept::first_commit(&project)? {
+        project = Project::of(computer, folder)?;
+    }
+    project.refuse_other_version()?;
+    let (repo, root) = (project.repo.clone(), project.root().to_path_buf());
+    let states = gates::walk(&mut Setup::new(project, persons)?, Some(&person));
+    if states.iter().all(|(_, state)| *state == State::Pass) {
+        let code = finish(computer, &states);
+        last_steps(computer, &repo, &root)?;
+        return Ok(code);
+    }
+    Ok(finish(computer, &states))
+}
+
+/// The person's yes to a plan. In a coding agent's session it is the answer to the question that the plugin's hook shows; in
+/// a terminal the program asks. A caller with neither is refused.
+fn says_the_person(computer: &Computer, project: &Project, number: &Number, plan: &Asked, word: &str) -> Result<()> {
+    if variable("CLAUDECODE").is_some() {
+        if !word.is_empty() && yes::answered(computer, number, word, &plan.text) {
+            return Ok(());
+        }
+        let program = computer.installed();
+        let program = if program.is_file() { program } else { computer.program()? };
+        return fail(format!(
+            "the person was not asked about this plan as it is now, or did not say yes, so nothing changed. The plugin's hook \
+             shows it when this command runs by itself. Or the person runs, in a terminal:\ncd {} && {} setup apply --plan {number}",
+            quoted(&project.root().display().to_string()),
+            program.display()
+        ));
+    }
+    if !crate::at_terminal() {
+        return fail("a person must say yes to this plan: run this command in a terminal");
+    }
+    computer.tell(format!("\n{}", plan.short));
+    // They run here after the yes, so they are not behind the word `details`.
+    if !plan.unaccepted.is_empty() {
+        let lines: Vec<String> = plan.unaccepted.iter().map(|line| format!("  {line}")).collect();
+        computer.tell(format!("\nIn the repository already, and not accepted on this computer yet:\n{}", lines.join("\n")));
+    }
+    let more = if plan.notes > 0 { format!("details ({} to read)", plan.notes) } else { "details".into() };
+    loop {
+        match terminal::ask(&format!("\nStart? [Y/n], or {more}: ")).map(|said| said.to_lowercase()).as_deref() {
+            Some("details") => computer.tell(format!("\n{}", plan.text)),
+            Some("" | "y" | "yes") => return Ok(()),
+            _ => return fail("nothing changed"),
+        }
+    }
+}
+
+/// After the last gate, in a terminal: the skills, then the control page. Neither holds the agents up.
+fn last_steps(computer: &Computer, repo: &str, root: &Path) -> Result<()> {
+    let agent = agent::named("")?;
+    let commands = agent.skill_commands();
+    if !commands.is_empty() && claude_code::plugin_copies(computer).is_empty() {
+        let mut taken = false;
+        for words in commands {
+            let Some((program, words)) = words.split_first() else { continue };
+            taken = end_of(command(program, words, None), None).ok;
+        }
+        computer.tell(if taken {
+            format!("pass  {} has pulsar's skills", agent.name())
+        } else {
+            let all: Vec<String> = commands.iter().map(|words| words.join(" ")).collect();
+            format!("note  {} did not take pulsar's skills. Run: {}", agent.name(), all.join(" && "))
+        });
+    }
+    let page_on = || {
+        connect::after_connect(computer)
+            .is_ok_and(|setup| setup.0.get("repos").and_then(Value::as_array).is_some_and(|all| all.iter().any(|one| one == repo)))
+    };
+    if !page_on()
+        && crate::at_terminal()
+        && let Ok(me) = base::github::ask(root, "user")
+        && let Some(login) = me["login"].as_str()
+    {
+        let full = format!("{login}/pulsar-state");
+        let question = format!(
+            "\nThe control page shows what the agents do, and takes your answers, on your phone too.\nWhat it shows is in a \
+             PRIVATE repository on GitHub, {full}. Set it up now?"
+        );
+        if says_yes(&question) {
+            let program = computer.installed().display().to_string();
+            let _ = command(&program, &["page", "--repo", repo, "--create", &full], Some(root)).status();
+        }
+    }
+    let first = if page_on() { "on the page, at Work, then New. Or" } else { "`pulsar page` sets up the page for it. Or" };
+    computer.tell(format!("\nThe agents work on milestones only. Write the first one: {first} in {}: `/pulsar:milestone`", agent.name()));
+    Ok(())
 }
