@@ -47,6 +47,9 @@ pub struct Note {
     pub labels: BTreeMap<String, String>,
     #[serde(default)]
     pub azimuth: bool,
+    /// The branch into which the pull requests of the session go.
+    #[serde(default)]
+    pub target: String,
     #[serde(default)]
     pub max_tasks: Option<usize>,
     #[serde(default)]
