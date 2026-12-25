@@ -2712,6 +2712,7 @@ mod tests {
             "cat f | parallel --pipe bash",
             "cat f | parallel --pipe sh",
             "cat f | parallel --pipe 'bash -s'",
+            "cat f | parallel --pipe env bash",
             "cat f | parallel 'echo {} | sh'",
             "cat f | parallel 'sh -c {}'",
         ] {

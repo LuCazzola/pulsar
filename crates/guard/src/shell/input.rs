@@ -276,14 +276,16 @@ fn runs_its_input(text: &str, piped: bool) -> bool {
     let runs = |(place, part): (usize, &Part)| {
         let Some(at) = program(&part.words) else { return false };
         let name = &part.words[at];
-        let text_of_shell = || {
+        // Also behind a program that runs another: `env bash`.
+        let shell = shell_at(&part.words);
+        let text_of_shell = |at: usize| {
             let args = &part.words[at + 1..];
             let text = arguments(args).ok().and_then(|shell| shell.text);
             text.is_some_and(|text| args.get(text).is_none_or(has_place))
         };
         ["eval", "source", "."].contains(&base(name))
             || has_place(name)
-            || is_shell(name) && (text_of_shell() || (piped || place > 0) && takes_commands(part, 1))
+            || shell.is_some_and(|at| text_of_shell(at) || (piped || place > 0) && takes_commands(part, 1))
     };
     script.lines.iter().any(|line| line.iter().enumerate().any(runs))
 }
