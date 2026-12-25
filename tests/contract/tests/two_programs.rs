@@ -400,9 +400,10 @@ fn plans(world: &World, args: &[&str]) -> [Ran; 2] {
         let mine = start(world, &program, &["--version"]).out; // Python, which stays at 0.3.22, has no such answer
         let mine = mine.trim().strip_prefix("pulsar ").unwrap_or("0.3.22");
         let config = std::fs::read_to_string(world.checkout().join(SETTINGS)).unwrap_or_default();
-        if !config.is_empty() {
-            let version = Regex::new("(?m)^version = .*$").expect("a pattern");
-            world.merge(ACME, &[(SETTINGS, &version.replace(&config, format!("version = \"{mine}\"")))]);
+        let version = Regex::new("(?m)^version = .*$").expect("a pattern");
+        let now = version.replace(&config, format!("version = \"{mine}\""));
+        if now != config {
+            world.merge(ACME, &[(SETTINGS, &now)]);
         }
         let ran = start(world, &program, &[&["setup", "plan"], args].concat());
         Ran { out: own.replace_all(&ran.out, "OWN").into_owned(), ..ran }
