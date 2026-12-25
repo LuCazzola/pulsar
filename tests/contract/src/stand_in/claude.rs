@@ -33,9 +33,8 @@ pub fn main(world: &Path, args: &[String]) -> i32 {
 fn session(world: &Path, args: &[String]) -> i32 {
     let given = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).map_or("", String::as_str);
     let settings: Value = serde_json::from_str(given("--settings")).unwrap_or_default();
-    let env: BTreeMap<String, String> = std::env::vars_os()
-        .map(|(name, value)| (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned()))
-        .collect();
+    let env: BTreeMap<String, String> =
+        std::env::vars_os().map(|(name, value)| (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned())).collect();
     let agent = env.get("PULSAR_AGENT").cloned().unwrap_or_default();
     let work = std::env::current_dir().expect("a session has a folder");
     let before: Vec<String> = fs::read_dir(world.join("seen"))

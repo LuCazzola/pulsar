@@ -52,7 +52,7 @@ pub(crate) const LIMIT: Duration = Duration::from_secs(50);
 /// The seconds that [`World::wait_for`] waits instead, for a program that is known to bring nothing about.
 pub const PATIENCE: &str = "CONTRACT_PATIENCE";
 /// Where the real programs are. A case never uses the PATH of the person.
-pub const SYSTEM: &str = "/usr/bin:/bin";
+pub(crate) const SYSTEM: &str = "/usr/bin:/bin";
 /// Programs that act outside the case. The stand-in for `claude`, `gh`, `systemctl`, `systemd-run` and `loginctl`
 /// answers; it refuses the others, so a case that needs one sees that it has none.
 const STAND_INS: &[&str] = &[
@@ -148,9 +148,16 @@ impl World {
         }
         // Each is a link to the one compiled program, which reads from the link what it stands in for and in which case.
         // No shell starts before it. All cases share the program, so nobody may write to it through a link.
-        fs::set_permissions(stand_in, fs::Permissions::from_mode(0o555)).expect("the stand-in that cargo built");
-        for name in STAND_INS {
-            symlink(stand_in, world.path("bin").join(name)).expect("a stand-in on the PATH");
+        // A test outside this package has no such program, and names a command instead, such as `true`.
+        if Path::new(stand_in).is_absolute() {
+            fs::set_permissions(stand_in, fs::Permissions::from_mode(0o555)).expect("the stand-in that cargo built");
+            for name in STAND_INS {
+                symlink(stand_in, world.path("bin").join(name)).expect("a stand-in on the PATH");
+            }
+        } else {
+            for name in STAND_INS {
+                world.program(name, &format!("exec '{stand_in}'"));
+            }
         }
         // The preflight asks for the smallest box, which an agent's sandbox refuses. This answers that question alone.
         world.program(

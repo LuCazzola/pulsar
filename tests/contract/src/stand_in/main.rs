@@ -19,11 +19,10 @@ fn main() {
     let case = link.parent().and_then(Path::parent).expect("the link is in bin/ of the case");
     let world = WORLD.get_or_init(|| std::path::absolute(case).expect("the folder of the case"));
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let args = &args[..];
     std::process::exit(match name {
-        "claude" => claude::main(world, args),
-        "gh" => gh::main(world, args),
-        "systemctl" | "systemd-run" | "loginctl" => systemd(world, name, args),
+        "claude" => claude::main(world, &args),
+        "gh" => gh::main(world, &args),
+        "systemctl" | "systemd-run" | "loginctl" => systemd(world, name, &args),
         _ => {
             eprintln!("this case has no stand-in for {name}: World::program gives it one");
             97
