@@ -32,9 +32,12 @@ main() {
     version="" sum="" first=""
     spaces="$(printf ' \t\r')"
     bad() { stop "$digests has a line that is no version and no digest, or one twice"; }
-    while IFS="$spaces" read -r first second rest || [ -n "$first" ]; do
+    # `\r` is no white space for `IFS` in every shell, so a line can have words and no first one. No such line passes, also
+    # not the last one without a line end.
+    while IFS="$spaces" read -r first second rest || [ -n "$first$second$rest" ]; do
         case "$first" in
-            "" | "#"*) ;;
+            "") [ -z "$second$rest" ] || bad ;;
+            "#"*) ;;
             version)
                 [ -z "$version" ] && [ -n "$second" ] && [ -z "$rest" ] || bad
                 version="$second" ;;
@@ -46,7 +49,7 @@ main() {
                     sum="$first"
                 fi ;;
         esac
-        first=""
+        first="" second="" rest=""
     done <"$new/release"
     # Three numbers, and after a `-` what it is before its release.
     case "$version" in "" | *[!0-9A-Za-z.-]*) stop "$digests names no version" ;; esac

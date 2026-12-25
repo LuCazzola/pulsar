@@ -290,6 +290,12 @@ fn the_installer_and_an_update_refuse_the_same_release_files() {
         format!("version 9.0.0 9.0.1\n{digest}\n"),
         format!("version 9.0.0\n{digest} and-more\n"),
         format!("{good}see https://evil.example/pulsar\n"),
+        // A `\r` before the words of a line: a shell's `read` can give an empty first word there.
+        format!("{good}\r{other}\n"),
+        format!("{good} \r {other}\n"),
+        format!("{good}\rversion 9.0.1\n"),
+        format!("{good}\rversion 9.0.1"),
+        format!("{good}\rsee https://evil.example/pulsar\n"),
         format!("{good}{}\n", "0".repeat(64)),
         format!("{good}{} pulsar-other\n", "A".repeat(64)),
         format!("version 9.0.0\n{}\n", digest.to_uppercase()),

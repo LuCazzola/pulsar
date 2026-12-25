@@ -58,6 +58,11 @@ pub fn as_written(text: &str, most: usize) -> String {
     cut(&plain_line(text), most)
 }
 
+/// The first line with words of a fault or a note, as [`as_written`] shows it. Such a text can name a command or a setting.
+pub fn first_written(text: &str, most: usize) -> String {
+    as_written(text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(""), most)
+}
+
 /// The first line with words, without the signs of Markdown, in `most` characters.
 pub fn line_of(text: &str, most: usize) -> String {
     static HEAD: LazyLock<Regex> = LazyLock::new(|| pattern(r"^([-*#]+|\d+[.)]) +"));

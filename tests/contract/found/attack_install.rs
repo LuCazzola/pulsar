@@ -3,7 +3,7 @@
 //! Known difference in each case: the Python program does what the case refuses in Rust. A case fails on the day when
 //! Python refuses it too. Then it moves to `tests/setup.rs`. What the attack found in a download and in an update needs
 //! a release page, which this suite has none of: `crates/pulsar/tests/release.rs` holds it.
-use contract::world::{ACME, BOB, CONFIG};
+use contract::world::{ACME, BOB, CONFIG, json_file};
 use contract::{World, program, world};
 use regex::Regex;
 use serde_json::json;
@@ -101,6 +101,9 @@ fn a_refused_change_of_a_check_is_shown_as_it_runs() {
     let said = format!("{}{}", ran.out, ran.err);
     assert!(said.contains("bob changed settings"), "{said}");
     assert_eq!(said.contains(COMMAND), !program::is_python(), "{said}");
+    // The page shows the noted refusal.
+    let noted = json_file(&world.path("state/page/demo/trouble.json")).to_string();
+    assert_eq!(noted.contains(COMMAND), !program::is_python(), "{noted}");
 }
 
 #[test]
