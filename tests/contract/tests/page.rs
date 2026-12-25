@@ -706,9 +706,11 @@ fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
         (json!([words]).to_string(), json!([]), None),
         (json!({words: open(), "7": {"at": words, "open": words}}).to_string(), json!([]), None),
         (json!({words: open(), "7": open()}).to_string(), json!([7]), Some("#7")),
+        (json!({"007": open()}).to_string(), json!([7]), Some("#7")),
+        (json!({"+7": open()}).to_string(), json!([7]), Some("#7")),
     ] {
         asked(&text);
-        if python && text.starts_with("{\"") {
+        if python && text.starts_with("{\"") && text.contains(words) {
             let had = world.sessions().len();
             let ran = page.pulsar(&["run", "demo-planner"]);
             assert_eq!((ran.code, world.sessions().len()), (Some(1), had), "{text}: {ran:?}");
@@ -718,6 +720,14 @@ fn a_question_of_the_person_reaches_the_planner_alone_until_it_has_its_reply() {
         assert_eq!((ran.code, heard(&session)), (Some(0), (numbers, said)), "{text}: {ran:?}");
         assert!(!session["prompt"].as_str().expect("a prompt").contains(words), "{text}");
     }
+
+    // Such a key is the same number also when the reply closes its question.
+    asked(&json!({"007": open()}).to_string());
+    world.github.answer("GET /repos/acme/demo/issues/7/comments", 200, comments(&[(owner(), &question), (bot(), &answer)]));
+    let ran = page.publish();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let (ran, closed) = run("demo-planner");
+    assert_eq!(heard(&closed), (json!([]), None), "{ran:?}");
 }
 
 // --- talks --------------------------------------------------------------------
