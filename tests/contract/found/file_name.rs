@@ -43,6 +43,6 @@ fn a_file_name_looks_like_no_comment() {
         assert!(shown.contains(&format!("Good-{number}.")), "{number}: {shown:?}");
     }
     let forgeries = shown.split(BREAKS).filter(|line| *line == forged).count();
-    let wanted = if program::that_does("issue") == program::python() { BREAKS.len() } else { 0 };
+    let wanted = if program::is_python() { BREAKS.len() } else { 0 };
     assert_eq!(forgeries, wanted, "{shown:?}");
 }

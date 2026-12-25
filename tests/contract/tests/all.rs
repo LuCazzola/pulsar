@@ -38,6 +38,8 @@ mod locks;
 mod merge_rules;
 #[path = "../found/page_forged.rs"]
 mod page_forged;
+#[path = "../found/page_words.rs"]
+mod page_words;
 #[path = "../found/record.rs"]
 mod record;
 #[path = "../attacks/requests.rs"]

@@ -235,22 +235,18 @@ pub fn call(tool: &str, input: &Value) -> String {
 }
 
 /// The hook of each guard in `src/guards.rs`, as the settings of the session have it. The program that ran the session wrote
-/// them. When another one has the guards, its commands stand in the same hooks, in place of the ones that are there.
+/// them: the one under test, or Python in the one case that needs Python's `run`.
 fn hooks(given: &Value, run: &Path, work: &Path) -> Vec<Hook> {
-    let (ran, asked) = (program::that_does("run"), program::that_does("session-guard"));
     let listed = given["settings"]["hooks"]["PreToolUse"].as_array().expect("the hooks of the session");
+    let written = |hook: &Value| hook["hooks"][0]["command"].as_str().map(str::to_string);
+    let by_python = listed.iter().filter_map(written).any(|command| command.contains("python3 "));
+    let ran = if by_python { program::python() } else { program::under_test() };
     let hook = |guard: &guards::Guard| {
-        let there = guards::of(&ran).guards.iter().find(|one| one.name == guard.name).expect("each program has the same guards");
-        let words = there.command(&ran, &run.join("guard.py"), work)[1..].join(" "); // the first can have its whole path
-        let command = |hook: &Value| hook["hooks"][0]["command"].as_str().map(str::to_string).filter(|text| text.contains(&words));
+        let words = guard.command(&ran, &run.join("guard.py"), work)[1..].join(" "); // the first can have its whole path
+        let command = |hook: &Value| written(hook).filter(|text| text.contains(&words));
         let found = listed.iter().find_map(|hook| Some((hook["matcher"].as_str()?, command(hook)?)));
-        let (sees, mut command) = found.unwrap_or_else(|| panic!("no hook starts the {} guard", guard.name));
-        if ran != asked {
-            let (before, after) = command.split_once(&words).expect("it is in there");
-            let around = before.trim_end().rsplit_once(' ').map_or("", |(around, _program)| around);
-            command = format!("{around} {}{after}", guard.command(&asked, Path::new(""), work).join(" "));
-        }
+        let (sees, command) = found.unwrap_or_else(|| panic!("no hook starts the {} guard", guard.name));
         Hook { name: guard.name, sees: Regex::new(&format!("^(?:{sees})$")).expect("a matcher is a pattern"), command }
     };
-    guards::of(&asked).guards.iter().map(hook).collect()
+    guards::of(&ran).guards.iter().map(hook).collect()
 }

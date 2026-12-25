@@ -1,1 +1,0 @@
-each_attack_case_fails_with_a_program_that_does_nothing
