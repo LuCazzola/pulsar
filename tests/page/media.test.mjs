@@ -24,36 +24,51 @@ globalThis.IntersectionObserver = class {
 URL.createObjectURL = () => { const url = `blob:${++made}`; held.add(url); return url; };
 URL.revokeObjectURL = url => held.delete(url);
 
-// A picture on a page of its own, with a fresh copy of the module. `report` hands both observers one delivery.
-async function picture() {
+// A picture or a clip on a page of its own, with a fresh copy of the module. `report` hands both observers one delivery,
+// and `near` only the one that loads and pauses: a short scroll reaches no other.
+async function shown(tagName = 'IMG') {
   observers.length = 0;
   held.clear();
   const {tend} = await import(`${pathToFileURL(join(folder, 'media.js'))}?${++copies}`);
-  const el = {tagName: 'IMG', isConnected: true, src: '', dataset: {file: 'a.png'}, parentElement: {dataset: {}},
-    addEventListener() {}, removeAttribute(name) { this[name] = ''; }};
+  const heard = {};
+  const el = {tagName, isConnected: true, src: '', dataset: {file: tagName === 'IMG' ? 'a.png' : 'a.mp4'}, parentElement: {dataset: {}}, style: {},
+    addEventListener(name, call) { heard[name] = call; }, removeAttribute(name) { this[name] = ''; },
+    paused: true, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; }, load() {}};
   tend({querySelectorAll: () => [el]}, async () => new Blob(['x']));
-  return {el, async report(...seen) {
-    for (const observer of observers) observer.tell(seen.map(isIntersecting => ({target: el, isIntersecting})));
+  const hand = async (to, seen) => {
+    for (const observer of to) observer.tell(seen.map(isIntersecting => ({target: el, isIntersecting})));
     await new Promise(done => setImmediate(done));
-  }};
+  };
+  // The module makes `near` first.
+  return {el, heard, report: (...seen) => hand(observers, seen), near: (...seen) => hand(observers.slice(0, 1), seen)};
 }
 
 test('a file that left the view and came back in one delivery is loaded', async () => {
-  const {el, report} = await picture();
+  const {el, report} = await shown();
   await report(false, true);
   assert.ok(held.has(el.src), `no source: ${JSON.stringify(el.src)}`);
 });
 
 test('a file that came into view and left it in one delivery is not held', async () => {
-  const {el, report} = await picture();
+  const {el, report} = await shown();
   await report(true, false);
   assert.deepEqual([el.src, [...held]], ['', []]);
 });
 
 test('a loaded file that left the view and came back in one delivery stays', async () => {
-  const {el, report} = await picture();
+  const {el, report} = await shown();
   await report(true);
   const url = el.src;
   await report(false, true);
   assert.deepEqual([el.src, [...held]], [url, [url]]);
+});
+
+test('a clip that the person paused stays paused after a short scroll', async () => {
+  const {el, heard, report, near} = await shown('VIDEO');
+  await report(true);
+  heard.loadeddata();
+  assert.equal(el.paused, false, 'it plays when it has loaded');
+  el.pause();
+  await near(false, true);
+  assert.equal(el.paused, true);
 });
