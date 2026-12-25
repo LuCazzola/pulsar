@@ -94,7 +94,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **A job goes to a place only with a `Cleared`.** The check of the box's test alone gives it. So no code can send a job to a place whose test failed, or whose file changed since.
 - **What runs at a place stays a text for `sh`**, `crates/jobs/src/far.sh`, the same as Python's. So a place needs nothing installed, and either program can end a job that the other started. A test compares the two texts.
 - **A session's request for a job becomes a `Wanted`**, in `crates/jobs/src/asked.rs`. It has no field for an option of `ssh`, of `sbatch` or of a box, and a word that it does not know is refused.
-- **A job's record says how it ends before its folder at the place goes.** A crash between the two would else make a finished job a lost one.
+- **A job's record says how it ends before its folder at the place goes.** A crash between the two would else make a finished job a lost one. When the place goes silent before that, the job closes with this end after an hour.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
 - **A fault before a session is a refused start.** `one::session` in `run` goes through one function whose fault means that nothing started. It is recorded as `preflight-failed`, with its reason.
 - **A thread of the runner stands beside each session.** It renews the login every 45 minutes, by the clock on the wall, and it answers each request of the session. It ends with the session, also in a panic.

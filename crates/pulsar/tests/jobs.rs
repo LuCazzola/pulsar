@@ -8,10 +8,14 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use base::Computer;
+use base::pause;
 use base::systemd::Systemd;
+use contract::GitHub;
+use contract::github::{CLIENT_ID, key};
 use jobs::place::{Nickname, Place};
-use jobs::store::{self, Job, State};
+use jobs::store::{self, Ending, Job, State};
 use jobs::there::There;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// The other computer is the folder `far/`. At the question whose number is in the file `at`, it does what the file `then` says.
@@ -27,6 +31,7 @@ wrong) far | awk '/^[0-9a-f]+$/ && length($0) == 32 {print; print "\001 state en
 nothing) far >/dev/null ;;
 unheard) far >/dev/null; exit 255 ;;
 away) exit 255 ;;
+refused) echo 'pulsar: not now' >&2; exit 7 ;;
 *) far ;;
 esac"#;
 /// A container program that makes no box.
@@ -39,15 +44,24 @@ until case $1 in *@sha256:*) true ;; *) false ;; esac; do shift; done
 shift
 cd "$work" && PULSAR_OUT=$out exec "$@""#;
 const ID: &str = "j0123abcd";
+const ISSUE: &str = "/repos/acme/demo/issues/5";
 
 struct Here {
     folder: TempDir,
     computer: Computer,
+    github: GitHub,
 }
 
 impl Here {
     /// One job in the queue of a place that passed its test. Its `n`-th question ends in this way.
     fn new(n: usize, then: &str) -> Here {
+        let here = Here::empty(n, then, "");
+        here.queue(ID);
+        here
+    }
+
+    /// The same without a job. `more`: a line of the place's file.
+    fn empty(n: usize, then: &str, more: &str) -> Here {
         let folder = tempfile::tempdir().expect("a folder");
         let at = folder.path().canonicalize().expect("it is there");
         for name in ["home", "state", "config/places", "units", "bin", "far", "code", "tmp"] {
@@ -67,16 +81,48 @@ impl Here {
         let file = at.join("config/places/far.toml");
         let image = format!("images = {{small = \"busybox@sha256:{}\"}}", "0".repeat(64));
         let text = format!(
-            "kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"podman\"\n{image}\n"
+            "{more}kind = \"ssh\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"podman\"\n{image}\n"
         );
         fs::write(&file, text).expect("the file of the place");
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");
         let timer = Systemd { units: at.join("units"), live: false };
-        let here = Here { computer: Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new()), folder };
+        let here = Here {
+            computer: Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new()),
+            folder,
+            github: GitHub::start(),
+        };
         let place = Place::read(&here.computer, &Nickname::new("far").expect("a name")).expect("the place");
         There::new(&here.computer, &place).note(|facts| facts.tested = Some(place.digest().into())).expect("a note");
-        here.queue(ID);
         here
+    }
+
+    /// Issue 5 of a private repository has these labels, and the agents' app is on this computer.
+    fn has_issue(&self, labels: &[&str]) {
+        for (name, text) in [("demo.app.env", &format!("CLIENT_ID={CLIENT_ID}\n")), ("demo.app.pem", &key().0)] {
+            let file = self.path("config").join(name);
+            fs::write(&file, text).expect("a file");
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");
+        }
+        let labels: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+        self.github.answer("GET /repos/acme/demo", 200, json!({"private": true}));
+        self.github.answer(&format!("GET {ISSUE}"), 200, json!({"number": 5, "labels": labels}));
+        self.github.answer(&format!("PATCH {ISSUE}"), 200, json!({}));
+        self.github.answer(&format!("POST {ISSUE}/comments"), 201, json!({}));
+    }
+
+    /// What was written on the issue: its labels, or its comments.
+    fn written(&self, method: &str) -> Vec<Value> {
+        let calls = self.github.requests().into_iter().filter(|call| call.method == method && call.path.starts_with(ISSUE));
+        calls.map(|call| call.body).collect()
+    }
+
+    /// A job of issue 5, which waits for it.
+    fn queue_for_issue(&self, id: &str, change: impl FnOnce(&mut Job)) {
+        self.queue(id);
+        let mut job = self.job(id);
+        (job.url, job.issue, job.was) = ("https://github.com/acme/demo.git".into(), 5, "in-progress".into());
+        change(&mut job);
+        store::save(&self.computer, &job).expect("a record");
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -117,6 +163,7 @@ impl Here {
         {
             pulsar.env(name, self.path(folder));
         }
+        pulsar.env("PULSAR_GITHUB_API", self.github.url());
         pulsar.env("PULSAR_NO_SYSTEMCTL", "1").stdin(Stdio::null()).output().expect("the program starts")
     }
 
@@ -221,5 +268,116 @@ fn a_damaged_record_is_named_and_holds_up_no_other_job() {
         assert_eq!(here.job(other).state, State::Done, "{text}");
         here.ran_once(other, text);
         assert!(!here.path(&format!("count-{ID}")).exists() && !here.path("far/jobs").join(ID).exists(), "{text}: it was started");
+    }
+}
+
+#[test]
+fn everybodys_issue_hears_only_the_id_the_state_and_the_time() {
+    for (private, public_log, tells_all) in [
+        (json!({"private": true}), "", true),
+        (json!({"private": false}), "", false),
+        (json!({"private": null}), "", false),
+        (json!({}), "", false),
+        (json!({"private": false}), "public_log = true\n", true),
+    ] {
+        let what = format!("{private} {public_log}");
+        let here = Here::empty(0, "", public_log);
+        here.has_issue(&["blocked", "bug"]);
+        here.github.answer("GET /repos/acme/demo", 200, private);
+        here.queue_for_issue(ID, |job| job.run = ["sh", "-c", "echo loss 0.5; exit 3"].map(String::from).into());
+        here.ends(ID, |_, _| {});
+        let said = here.written("POST");
+        let said = said.first().and_then(|body| body["body"].as_str()).unwrap_or_else(|| panic!("{what}: no comment"));
+        assert!(said.contains(ID) && said.contains("failed"), "{what}: {said}");
+        for word in ["loss 0.5", "train", "far", "exit code 3"] {
+            assert_eq!(said.contains(word), tells_all, "{what}: `{word}` in {said}");
+        }
+        assert!(here.job(ID).tail.contains("loss 0.5"), "{what}: the log is here");
+    }
+}
+
+#[test]
+fn an_issue_goes_back_only_while_it_waits_for_its_job() {
+    for (now, moved) in [("blocked", vec![json!({"labels": ["bug", "in-progress"]})]), ("in-review", vec![]), ("ready-for-human", vec![])] {
+        let here = Here::empty(0, "", "");
+        here.has_issue(&["bug", now]);
+        here.queue_for_issue(ID, |_| {});
+        here.ends(ID, |_, _| {});
+        assert_eq!((here.written("PATCH"), here.written("POST").len()), (moved, 1), "{now}");
+    }
+}
+
+#[test]
+fn a_pause_holds_new_jobs_back_and_ends_none() {
+    let (here, second) = (Here::empty(0, "", ""), "j00000002");
+    here.has_issue(&["blocked"]);
+    let script = format!("until [ -e {} ]; do sleep 0.02; done", here.path("go").display());
+    here.queue_for_issue(ID, |job| job.run = ["sh", "-c", &script].map(String::from).into());
+    while here.job(ID).state != State::Running {
+        assert!(here.look().status.success() && here.job(ID).state.is_active(), "{:?}", here.job(ID));
+    }
+    pause::put(&here.computer, "demo").expect("a pause");
+    here.queue(second);
+    here.look();
+    let (running, waits) = (here.job(ID), here.job(second));
+    assert_eq!((running.state, waits.state, waits.note.as_str()), (State::Running, State::Queued, "pulsar is paused here"));
+    fs::write(here.path("go"), "").expect("a file");
+    here.ends(ID, |_, _| {});
+    here.look();
+    assert_eq!((here.job(ID).state, here.job(ID).told), (State::Done, false));
+    assert!(here.github.requests().is_empty(), "{:?}", here.github.requests());
+    assert!(!here.path(&format!("count-{second}")).exists(), "a new job started in the pause");
+    pause::lift(&here.computer, "demo", false).expect("the end of the pause");
+    here.ends(second, |_, _| {});
+    here.ran_once(second, "after the pause");
+    assert!(here.job(ID).told);
+    assert_eq!((here.written("PATCH").len(), here.written("POST").len()), (1, 1), "the issue hears of it after the pause");
+}
+
+#[test]
+fn a_person_hears_after_an_hour_that_github_was_not_told() {
+    let here = Here::empty(0, "", "");
+    here.has_issue(&["blocked"]);
+    here.github.answer(&format!("POST {ISSUE}/comments"), 403, json!({"message": "x"}));
+    here.queue_for_issue(ID, |job| (job.state, job.ended, job.told, job.tries) = (State::Done, store::now(), false, 58));
+    let note = here.path("state/page/demo/trouble.json");
+    here.look();
+    assert_eq!((here.job(ID).tries, here.job(ID).told, note.exists()), (59, false, false), "GitHub is asked again");
+    here.look();
+    assert_eq!((here.job(ID).tries, here.job(ID).told), (60, true));
+    let said = fs::read_to_string(&note).expect("a note for the page");
+    assert!(said.contains(&format!("The issue #5 was not told that its job {ID} ended")), "{said}");
+}
+
+/// The results are here, and only the clean-up of the place is left. Whatever the place does then, the job ended as noted.
+#[test]
+fn a_job_whose_end_is_noted_is_never_lost() {
+    let ago = |hours: i64| (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours)).to_string();
+    for (then, unseen, state, note, closes) in [
+        ("away", ago(2), State::Done, "", true),
+        ("away", ago(120), State::Done, "", true),
+        ("away", ago(120), State::Failed, "exit code 3", true),
+        ("refused", String::new(), State::Done, "", true),
+        ("away", String::new(), State::Done, "", false),
+    ] {
+        let (here, what) = (Here::empty(1, then, ""), format!("{then}, not seen since `{unseen}`"));
+        here.has_issue(&["blocked"]);
+        here.queue_for_issue(ID, |job| {
+            (job.state, job.begun, job.place, job.files) = (State::Running, true, "far".into(), 1);
+            job.folder = here.path("far/jobs").join(ID).display().to_string();
+            (job.started, job.unseen) = (ago(130), unseen.clone());
+            job.ending = Some(Ending { state, note: note.into(), taken: true });
+        });
+        here.look();
+        let job = here.job(ID);
+        if closes {
+            assert_eq!((job.state, job.files, job.told, &job.ending), (state, 1, true, &None), "{what}: {job:?}");
+            assert!(job.note.starts_with(note) && job.note.contains("its folder stays at the place"), "{what}: {}", job.note);
+            assert_eq!(here.written("PATCH"), [json!({"labels": ["in-progress"]})], "{what}");
+        } else {
+            assert!(job.state.is_active() && job.ending.is_some(), "{what}: the place gets time to clear up: {job:?}");
+            here.look();
+            assert_eq!((here.job(ID).state, here.job(ID).note.as_str()), (state, note), "{what}");
+        }
     }
 }

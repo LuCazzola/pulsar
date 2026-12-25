@@ -26,6 +26,22 @@ const OWN: &str = "agents/pulsar/builder/";
 const PLACE: &str = "kind = \"here\"\nprojects = [\"acme/demo\"]\nabout = \"near secretword\"\n[private]\nhide = [\"secretword\"]\n\
                      [box]\nkind = \"bwrap\"\n[limits]\nhours = 5\n";
 
+/// Set in a test that runs again in a process of its own.
+const CHILD: &str = "PULSAR_TEST_CHILD";
+
+/// The file of a place, and what this computer noted when its box passed the test.
+fn connect(computer: &Computer, name: &str, text: &str) {
+    let file = computer.config.join(format!("places/{name}.toml"));
+    fs::write(&file, text).expect("a file");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");
+    let place = Place::read(computer, &Nickname::new(name).expect("a name")).expect("the place");
+    let has = ["bwrap", "flock", "setsid", "tar", "timeout", "du", "sha256sum", "sbatch", "squeue", "scancel"];
+    let seen = json!({"at": store::now(), "home": "/home/zofia", "real": ["/home/zofia", "/srv/jobs"], "user": "zofia", "uid": 1001, "gid": 1001,
+                      "free_kb": 900, "has": has, "hosts": [], "gpus": [], "tested": place.digest()});
+    fs::create_dir_all(computer.state.join("jobs/places")).expect("a folder");
+    fs::write(computer.state.join(format!("jobs/places/{name}.json")), seen.to_string()).expect("what is known of the place");
+}
+
 struct Session {
     folder: TempDir,
     computer: Computer,
@@ -43,21 +59,14 @@ impl Session {
             fs::create_dir_all(at.join(name)).expect("a folder");
         }
         fs::set_permissions(at.join("config/places"), fs::Permissions::from_mode(0o700)).expect("a private folder");
-        for (name, text) in
-            [("demo.app.env", &format!("CLIENT_ID={CLIENT_ID}\n")), ("demo.app.pem", &key().0), ("places/near.toml", &PLACE.into())]
-        {
+        for (name, text) in [("demo.app.env", &format!("CLIENT_ID={CLIENT_ID}\n")), ("demo.app.pem", &key().0)] {
             let file = at.join("config").join(name);
             fs::write(&file, text).expect("a file");
             fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");
         }
         let timer = Systemd { units: at.join("units"), live: false };
         let computer = Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new());
-        let place = Place::read(&computer, &Nickname::new("near").expect("a name")).expect("the place");
-        let has = ["bwrap", "flock", "setsid", "tar", "timeout", "du", "sha256sum"];
-        let seen = json!({"at": store::now(), "home": "/home/zofia", "real": ["/home/zofia", "/srv/jobs"], "user": "zofia", "uid": 1001, "gid": 1001,
-                          "free_kb": 900, "has": has, "hosts": [], "gpus": [], "tested": place.digest()});
-        fs::create_dir_all(at.join("state/jobs/places")).expect("a folder");
-        fs::write(at.join("state/jobs/places/near.json"), seen.to_string()).expect("what is known of the place");
+        connect(&computer, "near", PLACE);
         let clone = Clone { repo: "demo".into(), folder: at.join("clone"), default: "main".into() };
         let mut session = Session { folder, computer, github: GitHub::start(), clone, sha: String::new() };
         session.git(&["init", "-q", "-b", "main"]);
@@ -241,6 +250,91 @@ fn a_request_with_any_doubt_starts_nothing() {
     let said = session.start_as(&session.asker(true), &session.good(), |_| fail("#5 is taken")).expect_err("a refusal").to_string();
     assert_eq!(said, "#5 is taken");
     session.nothing_was_done();
+}
+
+/// The place passed its test, and only its file says whose jobs it takes.
+#[test]
+fn a_place_of_another_project_is_out_of_sight_and_takes_no_job() {
+    let session = Session::new();
+    connect(&session.computer, "theirs", &PLACE.replace("acme/demo", "acme/other").replace("hours = 5", "hours = 50"));
+    let places = session.look(false, "places", "").expect("the places");
+    assert!(places.contains("near: ") && !places.contains("theirs"), "{places}");
+    // Only the place of the other project would let 6 hours in.
+    for wanted in ["theirs", "any"] {
+        let said = session.start(&session.with(json!({"hours": 6, "wanted": wanted}))).expect_err("a refusal").to_string();
+        assert!(said.contains("no place takes") && !said.contains("theirs"), "{wanted}: {said}");
+    }
+    session.nothing_was_done();
+    connect(&session.computer, "theirs", &PLACE.replace("hours = 5", "hours = 50"));
+    session.start(&session.with(json!({"hours": 6, "wanted": "theirs"}))).expect("a job, when its file names this project");
+}
+
+/// A cluster has a queue, and nobody knows how long a session would wait.
+#[test]
+fn a_session_waits_for_no_job_of_a_cluster() {
+    let session = Session::new();
+    let cluster =
+        "kind = \"slurm\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\n[box]\nkind = \"bwrap\"\n";
+    connect(&session.computer, "cluster", cluster);
+    let short = json!({"short": true, "hours": 0.1, "wanted": "cluster"});
+    let said = session.start(&session.with(short)).expect_err("a refusal").to_string();
+    assert!(said.contains("no place takes this job"), "{said}");
+    session.nothing_was_done();
+    session.start(&session.with(json!({"hours": 0.1, "wanted": "cluster"}))).expect("a job that nobody waits for");
+}
+
+#[test]
+fn twenty_jobs_of_a_project_wait_and_no_more() {
+    let session = Session::new();
+    let waiting = |n: usize, repo: &str, place: &str| {
+        let job = Job { id: format!("j{n:08}"), asked: store::now(), repo: repo.into(), place: place.into(), told: true, ..Job::default() };
+        store::save(&session.computer, &job).expect("a record");
+    };
+    (0..19).for_each(|n| waiting(n, "demo", ""));
+    waiting(19, "other", "");
+    waiting(20, "demo", "near");
+    session.start(&session.good()).expect("the twentieth");
+    let said = session.start(&session.good()).expect_err("a refusal").to_string();
+    assert!(said.contains("20 jobs of this project wait already"), "{said}");
+}
+
+/// The branch of an agent names the filter, and the person's own git knows it. So it would run here, outside each box.
+#[test]
+fn no_filter_of_the_person_runs_when_a_commit_is_packed() {
+    if std::env::var_os(CHILD).is_none() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path().display();
+        for file in ["global", "system"] {
+            let text = format!("[filter \"{file}\"]\n\tsmudge = echo {file} >>{at}/ran; cat\n");
+            fs::write(folder.path().join(file), text).expect("the settings");
+        }
+        let done = Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "no_filter_of_the_person_runs_when_a_commit_is_packed", "--nocapture"])
+            .env(CHILD, folder.path())
+            .envs([("GIT_CONFIG_GLOBAL", format!("{at}/global")), ("GIT_CONFIG_SYSTEM", format!("{at}/system"))])
+            .envs([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "filter.count.smudge")])
+            .env("GIT_CONFIG_VALUE_0", format!("echo count >>{at}/ran; cat"))
+            .env_remove("GIT_CONFIG_NOSYSTEM")
+            .output()
+            .expect("the test starts");
+        assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+        return;
+    }
+    let ran = PathBuf::from(std::env::var_os(CHILD).expect("the folder")).join("ran");
+    let mut session = Session::new();
+    let names = ["global", "system", "count"];
+    let lines: String = names.iter().map(|name| format!("{name}.py filter={name}\n")).collect();
+    fs::write(session.path("clone/.gitattributes"), lines).expect("a file");
+    names.iter().for_each(|name| fs::write(session.path(&format!("clone/{name}.py")), "code\n").expect("a file"));
+    session.sha = session.commit("agents/pulsar/builder/issue-5");
+    // The settings are live: without care, each filter runs.
+    session.git(&["archive", "--format=tar", "--output=/dev/null", "HEAD"]);
+    let mut live: Vec<String> = fs::read_to_string(&ran).expect("they ran").lines().map(str::to_string).collect();
+    live.sort();
+    assert_eq!(live, ["count", "global", "system"]);
+    fs::remove_file(&ran).expect("it is there");
+    session.start(&session.good()).expect("a job");
+    assert!(!ran.exists(), "a filter ran: {:?}", fs::read_to_string(&ran));
 }
 
 #[test]

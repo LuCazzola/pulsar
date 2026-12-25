@@ -26,6 +26,8 @@ const LOST_HOURS: f64 = 72.0;
 const SILENT_SECONDS: u64 = 3600;
 /// A job that its place does not know for so long: a start or an end can take a moment.
 const GONE_HOURS: f64 = 0.1;
+/// For a silent place to answer once more, when only the folder of a job that ended still has to go.
+const CLEAR_HOURS: f64 = 1.0;
 const QUEUE_DAYS: f64 = 7.0;
 /// Of the log, in the record of the job.
 const TAIL_SIGNS: usize = 8000;
@@ -157,6 +159,8 @@ fn at_work(there: &There, job: &mut Job, word: Answer<&str>) -> Result<()> {
             let note = fault(computer, job, &error);
             end(computer, Some(there), job, State::Failed, note)?;
         }
+        // Its end is known, and a place that does not clear up changes nothing about it.
+        Err(Trouble::Refused(_)) if job.ending.is_some() => close(computer, Some(there), job, false)?,
         Err(Trouble::Refused(why)) => {
             end(computer, Some(there), job, State::Failed, why)?;
             let _ = there.remove(job); // it said already why it does not do what it is asked
@@ -181,10 +185,13 @@ fn back(there: &There, job: &mut Job, why: &str) {
 }
 
 /// No word of the job. It may well go on, so it is not started again, and it is lost only after a long time. A `login` that
-/// ended says nothing about the job.
+/// ended says nothing about the job. One whose end is noted is never lost, and its issue does not wait long for the clean-up.
 pub fn unseen(computer: &Computer, there: Option<&There>, job: &mut Job, why: &str, login: bool) -> Result<()> {
     if job.unseen.is_empty() {
         job.unseen = now();
+    }
+    if job.ending.is_some() && hours_since(&job.unseen) > CLEAR_HOURS {
+        return close(computer, there, job, false);
     }
     if hours_since(&job.unseen) > LOST_HOURS && !login {
         return end(computer, there, job, State::Lost, format!("no sign of it in {LOST_HOURS} hours"));
@@ -350,12 +357,20 @@ fn bring_back(there: &There, job: &mut Job, found: &Found) -> Answer<()> {
 
 /// Clear the place, when it has nothing more for us, and close the job.
 fn finish(there: &There, job: &mut Job) -> Answer<()> {
-    let Some(ending) = job.ending.clone() else { return Ok(()) };
-    if ending.taken {
+    if job.ending.as_ref().is_some_and(|ending| ending.taken) {
         there.remove(job)?;
     }
-    job.ending = None;
-    Ok(end(there.computer(), Some(there), job, ending.state, ending.note)?)
+    Ok(close(there.computer(), Some(there), job, true)?)
+}
+
+/// Close a job with the end that its record notes. `cleared`: nothing of it is left at the place that should not be.
+fn close(computer: &Computer, there: Option<&There>, job: &mut Job, cleared: bool) -> Result<()> {
+    let Some(Ending { state, mut note, taken }) = job.ending.take() else { return Ok(()) };
+    if taken && !cleared {
+        let left = "its folder stays at the place, which did not clear it";
+        note = if note.is_empty() { left.into() } else { format!("{note}; {left}") };
+    }
+    end(computer, there, job, state, note)
 }
 
 fn why_of(code: Option<i64>) -> String {
