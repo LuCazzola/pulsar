@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::programs::{ASK, CLONE, FETCH, Said, command, end_of, git, git_far, must};
+use crate::programs::{ASK, CLONE, FETCH, Said, answer_to, command, end_of, git, git_far, must};
 use crate::routines::{address_in, full_name, owner_of, short_name, take_name};
 use crate::text::last_line;
 use crate::{Computer, Fault, Result, Table, fail, files, pause, tables};
@@ -195,13 +195,14 @@ fn fetch(computer: &Computer, folder: &Path) -> Result<()> {
 
 /// A clone from before 0.3.17 can hold tags, and a tag stands in for a branch of the same name.
 fn drop_tags(folder: &Path) -> Result<()> {
-    let tags = must(git(folder, &["tag", "--list"]), "git tag --list")?;
-    let tags: Vec<&str> = tags.lines().collect();
-    // A command line has a limit.
-    for some in tags.chunks(500) {
-        must(git(folder, &[&["tag", "--delete"], some].concat()), "git tag --delete")?;
+    // One git writes the lines that another reads: no name is an argument, where it could pass for an option, and none is read
+    // as text on the way. A symbolic ref goes itself, not the branch that it names.
+    let tags = git(folder, &["for-each-ref", "--format=delete %(refname)", "refs/tags"]);
+    if !tags.ok {
+        return must(tags, "git for-each-ref refs/tags").map(drop);
     }
-    Ok(())
+    let delete = command("git", &["update-ref", "--no-deref", "--stdin"], Some(folder));
+    must(answer_to(delete, &tags.out, None), "git update-ref: delete the tags").map(drop)
 }
 
 fn default_branch(folder: &Path) -> Result<String> {
