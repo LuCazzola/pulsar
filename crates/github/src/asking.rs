@@ -118,6 +118,95 @@ fn wait_for(answer: &Path, wait: Duration) -> Result<String, No> {
     Err(No::Unknown(Fault::new("the runner did not answer. Look at GitHub before you try again: it may be done")))
 }
 
+/// The most bytes of the words of a request.
+const WORDS: u64 = 1_000_000;
+
+/// The runner's side. It runs outside the sandbox while the session can change each folder of its working copy, so it opens
+/// each one without following a link, and takes a plain file with one name only.
+pub mod runner {
+    use std::io::Read;
+
+    use base::fail;
+    use rustix::fs::{Dir, FileType, fstat};
+    use serde_json::json;
+
+    use super::*;
+
+    const FOLDER: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+
+    fn asks(work: &Path) -> rustix::io::Result<OwnedFd> {
+        let mut at = openat(CWD, work, FOLDER, Mode::empty())?;
+        for name in [SCRATCH, ASKS] {
+            at = openat(&at, name, FOLDER, Mode::empty())?;
+        }
+        Ok(at)
+    }
+
+    /// Serve the session whose working copy lies in the folder `beside`: its commands see it by this folder.
+    pub fn open(beside: &Path) -> Result<()> {
+        let at = beside.join(ANSWERS);
+        match std::fs::create_dir(&at) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => Err(Fault::at(&at, error)),
+            _ if std::fs::symlink_metadata(&at).is_ok_and(|about| about.is_dir()) => Ok(()),
+            _ => fail(format!("{} is no folder", at.display())),
+        }
+    }
+
+    /// The names of the requests that lie in the working copy now.
+    pub fn waiting(work: &Path) -> Vec<String> {
+        let entries = asks(work).and_then(Dir::new).into_iter().flatten().flatten();
+        let name = |entry: rustix::fs::DirEntry| {
+            let name = entry.file_name().to_str().ok()?.strip_suffix(".json")?.to_string();
+            let plain = name.len() == 36 && name.bytes().all(|sign| matches!(sign, b'0'..=b'9' | b'a'..=b'f' | b'-'));
+            plain.then_some(name)
+        };
+        let mut found: Vec<String> = entries.filter_map(name).collect();
+        found.sort();
+        found
+    }
+
+    /// A file of a request, when it is a plain one with `most` bytes at most.
+    fn file(work: &Path, name: &str, most: u64) -> Option<File> {
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let file = openat(asks(work).ok()?, name, flags, Mode::empty()).ok()?;
+        let about = fstat(&file).ok()?;
+        let plain = FileType::from_raw_mode(about.st_mode) == FileType::RegularFile && about.st_nlink == 1;
+        (plain && u64::try_from(about.st_size).is_ok_and(|size| size <= most)).then(|| file.into())
+    }
+
+    /// The words of a request. None when no plain file has them.
+    pub fn words(work: &Path, name: &str) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        file(work, &format!("{name}.json"), WORDS)?.take(WORDS).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    /// The commits that came with a request, copied to the runner's own file `to`. False when no plain file has them, or they
+    /// have more than `most` bytes: also when the file grows while it is read.
+    pub fn commits(work: &Path, name: &str, most: u64, to: &mut File) -> Result<bool> {
+        let Some(from) = file(work, &format!("{name}.bundle"), most) else { return Ok(false) };
+        let took = std::io::copy(&mut from.take(most + 1), to);
+        took.map(|bytes| bytes <= most).map_err(|error| Fault::new(format!("the commits could not be copied: {error}")))
+    }
+
+    /// Answer a request.
+    pub fn answer(beside: &Path, name: &str, ok: bool, text: &str) -> Result<()> {
+        let write = || -> std::io::Result<()> {
+            let answers = openat(CWD, beside.join(ANSWERS), FOLDER, Mode::empty())?;
+            let [part, whole] = ["part", "json"].map(|ending| format!("{name}.{ending}"));
+            let _ = unlinkat(&answers, &part, AtFlags::empty()); // of a write that was cut
+            let written = new_file(&answers, &part)
+                .and_then(|mut file| file.write_all(json!({"ok": ok, "text": text}).to_string().as_bytes()))
+                .and_then(|()| Ok(renameat(&answers, &part, &answers, &whole)?));
+            if written.is_err() {
+                let _ = unlinkat(&answers, &part, AtFlags::empty());
+            }
+            written
+        };
+        write().map_err(|error| Fault::at(&beside.join(ANSWERS), format!("the answer could not be written: {error}")))
+    }
+}
+
 /// A name that nobody can guess, for a request or a conversation, in the form of a UUID.
 pub fn new_name() -> Result<String> {
     let mut bytes = [0u8; 16];

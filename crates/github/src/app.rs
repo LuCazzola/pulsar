@@ -167,6 +167,10 @@ impl RunnerToken {
     pub fn secret(&self) -> &str {
         self.0.secret()
     }
+
+    pub(crate) fn api(&self) -> &Api {
+        &self.0.api
+    }
 }
 
 /// Base64 as a JWT has it: with `-` and `_`, and no `=` at the end.
