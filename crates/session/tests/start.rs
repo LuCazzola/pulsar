@@ -55,7 +55,9 @@ fn claude_code_gets_the_same_start_as_from_the_version_before() {
         (place.path("home/.claude"), Conversation::Again(again.into()), true),
     ];
     assert_eq!(fixed.len(), cases.len());
-    for ((account, conversation, reads_only), fixed) in cases.into_iter().zip(fixed) {
+    // Both programs hide this folder of Claude Code only on a computer that has it.
+    let shared = format!("/tmp/claude-{uid}");
+    for ((account, conversation, reads_only), mut fixed) in cases.into_iter().zip(fixed) {
         let at = rust.display().to_string();
         let more = [("PULSAR_SEEN", at.as_str()), ("LANG", "C"), ("CLAUDE_CODE_USE_VERTEX", "1"), ("CLAUDE_CONFIG_DIR", "/x")];
         let mut session = Session { account, conversation, ..place.session(place.env(&more)) };
@@ -68,6 +70,10 @@ fn claude_code_gets_the_same_start_as_from_the_version_before() {
         let settings = args.iter().position(|arg| arg == "--settings").expect("the settings") + 1;
         let mut words: Vec<Value> = args.iter().map(|arg| json!(arg)).collect();
         words[settings] = serde_json::from_str(&args[settings]).expect("JSON");
+        if !Path::new(&shared).is_dir() {
+            let hidden = fixed["args"][settings]["sandbox"]["filesystem"]["denyRead"].as_array_mut().expect("the hidden folders");
+            hidden.retain(|folder| *folder != shared.as_str());
+        }
         assert_eq!(json!({"args": words, "env": env}), fixed);
     }
 }
