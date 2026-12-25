@@ -6,7 +6,7 @@ use base::programs::{Said, answer_to, command};
 use base::text::{last_line, plain_line};
 use base::{Fault, Result, fail};
 
-const BRANCH: &str = "refs/heads/main";
+pub(crate) const BRANCH: &str = "refs/heads/main";
 const HERE: &str = "refs/state/main";
 const SECONDS: u64 = 90;
 

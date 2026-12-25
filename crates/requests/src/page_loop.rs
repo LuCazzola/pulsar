@@ -1,0 +1,178 @@
+//! `pulsar page-look`, which a timer starts each minute: one look at the state repository for each repository of this computer
+//! that is on the page. While somebody waits, it looks each few seconds and stays, because the turns of the talks are threads
+//! in it.
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base::repository::Clone as Cached;
+use base::text::json;
+use base::{Computer, Fault, Result, computer, fail, files, routines, trouble};
+use github::{Gh, Policy};
+use jobs::{asked, store, view};
+use page::setup::Setup;
+use page::statebox::{StateBox, Tree};
+use page::{PageLock, PageLoop, keep};
+use serde_json::json;
+use talk::{Talks, Turns};
+
+use crate::in_state::InState;
+use crate::{Desk, Offer, planner_soon};
+
+/// Between two looks while somebody waits, in seconds.
+const TALK_SECONDS: f64 = 5.0;
+
+/// One look, or many while a talk is open. Nothing to do when the page is not set up here, or another look runs.
+pub fn page_look(computer: &Arc<Computer>) -> Result<()> {
+    let setup = read_setup(computer)?;
+    if setup.as_ref().is_none_or(|setup| setup.repos().is_empty()) {
+        return Ok(());
+    }
+    let (Some(mut setup), Some(alone)) = (setup, PageLock::hold(computer, false)?) else { return Ok(()) };
+    let began = installed(computer);
+    let seconds = computer::variable("PULSAR_TALK_LOOK").and_then(|seconds| seconds.parse().ok()).unwrap_or(TALK_SECONDS);
+    let mut tended = Tended { computer: Arc::clone(computer), alone: &alone, turns: Turns::default() };
+    let mut page = None;
+    loop {
+        let mut look = |tended: &mut Tended| -> Result<bool> {
+            if page.is_none() {
+                page = Some(PageLoop::of(computer, &setup, &alone)?);
+            }
+            let near = match &mut page {
+                Some(page) => page.once(&setup, tended)?,
+                None => false,
+            };
+            keep::renew_site(computer)?;
+            keep::check_page(computer)?;
+            files::remove(&outage(computer))?;
+            Ok(near)
+        };
+        // A turn that ends while the look runs may not be in the state yet, so one more look comes.
+        let ran = tended.turns.any_runs();
+        let near = match look(&mut tended) {
+            Ok(near) => near,
+            // GitHub does not answer, most often. The page cannot say why it gets old: `pulsar doctor` does.
+            Err(fault) => {
+                files::write_whole(&outage(computer), &json(&json!({"why": fault.first_line()})))?;
+                if !tended.turns.any_runs() {
+                    return fail(format!("the control page: {}", fault.first_line()));
+                }
+                // The session of the talk runs in this process: an end here would end it too.
+                computer.warn(format!("the control page: {}. It tries again, because an interview runs", fault.first_line()));
+                true
+            }
+        };
+        // An update replaced this program: the timer starts the new one, once no turn of a talk would end with this one.
+        if !tended.turns.any_runs() && (!near || (!ran && installed(computer) != began)) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::try_from_secs_f64(seconds).unwrap_or(Duration::from_secs(5)));
+        setup = read_setup(computer)?.unwrap_or(setup);
+    }
+}
+
+fn read_setup(computer: &Computer) -> Result<Option<Setup>> {
+    Setup::read(computer).map_err(|fault| Fault::new(format!("the control page: {fault}")))
+}
+
+/// What the link of the installed program names now.
+fn installed(computer: &Computer) -> Option<PathBuf> {
+    computer.installed().canonicalize().ok()
+}
+
+fn outage(computer: &Computer) -> PathBuf {
+    computer.state.join("page/outage.json")
+}
+
+/// What the loop does for each repository, beside its state.
+struct Tended<'a> {
+    computer: Arc<Computer>,
+    alone: &'a PageLock,
+    turns: Turns,
+}
+
+impl Tended<'_> {
+    fn talks(&self, repo: &str) -> Result<Talks> {
+        Ok(Talks::of(&self.computer, repo, &routines::address_of(&self.computer, repo)?))
+    }
+
+    /// Do one step for a repository. A fault becomes a line on its page, and the others go on.
+    fn apart<T>(&self, repo: &str, key: &str, what: &str, step: Result<T>) -> Option<T> {
+        let said = step.as_ref().err().map_or_else(String::new, |fault| format!("{what}: {}", fault.first_line()));
+        if let Err(fault) = trouble::note(&self.computer, repo, key, &said, None) {
+            self.computer.warn(format!("pulsar: {repo}: the page cannot tell of a trouble: {fault}"));
+        }
+        step.ok()
+    }
+}
+
+impl page::Work for Tended<'_> {
+    fn requests(&mut self, repo: &str, state: &StateBox, tree: &Tree, folder: &str) -> Result<(Vec<String>, bool)> {
+        let computer = &*self.computer;
+        let url = routines::address_of(computer, repo)?;
+        let clone = Cached::open(computer, repo, &url)?;
+        let policy = Policy::accepted(computer, &Gh::at(&clone.folder), &clone)?;
+        let offers = |harness: &str| offer(computer, repo, harness);
+        let talks = self.talks(repo)?;
+        let desk = Desk { computer, repo, policy: &policy, offers: &offers, talks: &talks };
+        let handled = desk.handle(self.alone, &InState { state, tree }, folder)?;
+        Ok((handled.gone, handled.github))
+    }
+
+    fn tend(&mut self, repo: &str) -> bool {
+        let jobs: Arc<dyn talk::Jobs> = Arc::new(JobsHere { computer: Arc::clone(&self.computer), repo: repo.into() });
+        let looked = self.talks(repo).and_then(|talks| talks.look(&mut self.turns, &jobs));
+        let near = self.apart(repo, "talks", "A talk with an agent does not go on", looked) == Some(true);
+        let planned = planner_soon(&self.computer, repo);
+        self.apart(repo, "planner", "Your answer waits, because the planner did not start", planned);
+        near
+    }
+}
+
+/// What a coding agent offers here now, or why it is not ready.
+fn offer(computer: &Computer, repo: &str, harness: &str) -> Result<Offer> {
+    let found = page::available(computer, repo)?;
+    let texts = |of: &serde_json::Value, key: Option<&str>| {
+        let all = of.as_array().into_iter().flatten();
+        all.filter_map(|one| key.map_or(one, |key| &one[key]).as_str().map(str::to_string)).collect()
+    };
+    let agent = found["agents"].as_array().into_iter().flatten().find(|agent| agent["id"] == harness);
+    match agent {
+        Some(agent) if agent["ready"] == true => {
+            Ok(Offer { models: texts(&agent["models"], Some("id")), efforts: texts(&agent["efforts"], None) })
+        }
+        _ => {
+            let why = agent.and_then(|agent| agent["why_not"].as_str()).filter(|why| !why.is_empty());
+            fail(format!("{harness} is not ready on this computer{}.", why.map_or_else(String::new, |why| format!(": {why}"))))
+        }
+    }
+}
+
+/// The jobs of one project on this computer, for a talk about one of them.
+struct JobsHere {
+    computer: Arc<Computer>,
+    repo: String,
+}
+
+impl JobsHere {
+    fn job(&self, id: &talk::Id) -> Result<Option<store::Job>> {
+        Ok(store::read(&self.computer, &id.to_string())?.filter(|job| job.repo == self.repo))
+    }
+}
+
+impl talk::Jobs for JobsHere {
+    fn find(&self, id: &talk::Id) -> Result<Option<talk::Job>> {
+        let Some(job) = self.job(id)? else { return Ok(None) };
+        Ok(Some(talk::Job {
+            facts: page::job_facts(&self.computer, &job)?,
+            record: view::whole(&job),
+            log: view::log(&self.computer, &job)?,
+            active: job.state.is_active(),
+        }))
+    }
+
+    fn stop(&self, id: &talk::Id) -> Result<()> {
+        let Some(job) = self.job(id)? else { return fail("This job is not on this computer any more.") };
+        asked::stop(&self.computer, &job, "the person asked for it on the page").map(drop)
+    }
+}

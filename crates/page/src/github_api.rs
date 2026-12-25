@@ -13,11 +13,23 @@ pub struct Answer {
     pub body: Value,
     /// The path of the next page of a list.
     pub next: Option<String>,
+    /// GitHub's mark of this answer, "" for none.
+    pub etag: String,
 }
 
 /// One GET. Only a call without any answer is a fault.
 pub fn ask(path: &str) -> Result<Answer> {
-    let said = end_of(command("gh", &["api", "-i", path], None), Some(ASK));
+    ask_since(path, "")
+}
+
+/// The same, or status 304 when the answer is still the one with this mark. That does not count against GitHub's limit.
+pub fn ask_since(path: &str, etag: &str) -> Result<Answer> {
+    let header = format!("If-None-Match: {etag}");
+    let mut args = vec!["api", "-i", path];
+    if !etag.is_empty() {
+        args.extend(["-H", &header]);
+    }
+    let said = end_of(command("gh", &args, None), Some(ASK));
     read(&String::from_utf8_lossy(&said.out)).ok_or_else(|| Fault::new(format!("GitHub gave no answer: {}", last_line(&said.err))))
 }
 
@@ -29,12 +41,14 @@ pub fn make(path: &str, what: &Value) -> Result<Value> {
 fn read(said: &str) -> Option<Answer> {
     static STATUS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^HTTP/\S+ (\d{3})"));
     static NEXT: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?mi)^link:.*?<https?://[^/>]+/([^>]+)>; *rel="next""#));
+    static ETAG: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?mi)^etag: *(.+)$"));
     let said = said.replace("\r\n", "\n");
     let (head, body) = said.split_once("\n\n").unwrap_or((&said, ""));
     Some(Answer {
         status: STATUS.captures(head)?[1].parse().ok()?,
         body: serde_json::from_str(body).unwrap_or_default(),
         next: NEXT.captures(head).map(|found| found[1].to_string()),
+        etag: ETAG.captures(head).map_or_else(String::new, |found| found[1].trim().to_string()),
     })
 }
 
