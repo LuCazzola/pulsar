@@ -31,6 +31,15 @@ pub fn put(computer: &Computer, repo: &str) -> Result<()> {
     if on(computer, repo) { Ok(()) } else { files::write_whole(&flag(computer, repo), "") }
 }
 
+/// Pulsar's own pause, because a guarantee is broken. It takes the place of a person's, so that nobody but a person at a
+/// terminal ends it.
+pub fn stop(computer: &Computer, repo: &str, reason: &str) -> Result<()> {
+    let reason = reason.trim();
+    let reason = if reason.is_empty() { "a guarantee is broken" } else { reason }; // an empty file is a person's pause
+    let _alone = files::lock(computer, &format!("{repo}.pause.lock"), true)?;
+    files::write_whole(&flag(computer, repo), &format!("{reason}\n"))
+}
+
 /// End the pause. One of pulsar itself stays, unless `person` is at a terminal.
 pub fn lift(computer: &Computer, repo: &str, person: bool) -> Result<()> {
     let _alone = files::lock(computer, &format!("{repo}.pause.lock"), true)?; // a pause can come at the same moment
