@@ -125,7 +125,7 @@ const RUNS: [(&str, &str); 3] = [
 ];
 
 /// The state folder of pulsar 0.3.22 after some days: a team with settings of this computer, runs and one with no end, the
-/// pause of a person, and the commit whose settings the person accepted. The team itself is in `config/`.
+/// pause of a person, the commit whose settings the person accepted, and the clone. The team itself is in `config/`.
 pub fn state_of_0_3_22(world: &World) {
     world.agent("zoe", "code");
     world.agent("max", "review");
@@ -140,6 +140,8 @@ pub fn state_of_0_3_22(world: &World) {
     }
     world.write("state/runs/demo-squad/20261224-020001/stderr.log", "");
     world.write("state/paused/demo", "");
+    let clone = world.path("state/repos/demo/base");
+    world.git(&["clone", "-q", "--no-tags", "https://github.com/acme/demo.git", &clone.display().to_string()], "");
     let settings = json!({
         "sandbox.bash_sandbox": true,
         "sandbox.allowed_domains": ["github.com", "api.github.com"],
