@@ -84,11 +84,16 @@ pub fn session(computer: &Computer, start: &Start) -> Result<Alone> {
     let record =
         Alone { ended: runs::time(&Zoned::now()), summary: start_of(&end.summary), told: end.told, limit: end.limit, ..held(end.how) };
     runs::write_alone(&folder, &record)?;
+    keep_the_last(computer, id);
+    Ok(record)
+}
+
+/// The working copy of an older run goes, and its record stays.
+fn keep_the_last(computer: &Computer, id: &str) {
     let all = runs::of(computer, id);
     for old in &all[..all.len().saturating_sub(KEPT)] {
-        let _ = fs::remove_dir_all(old.join("work")); // its record stays
+        let _ = fs::remove_dir_all(old.join("work"));
     }
-    Ok(record)
 }
 
 fn start_of(text: &str) -> String {
@@ -220,7 +225,7 @@ impl Attempt<'_> {
             Err(fault) => Closing::of(How::Error, fault.to_string()),
             Ok(End::NotStarted { why, spent, .. }) => Closing { limit: spent, ..Closing::of(How::Error, why) },
             Ok(End::TimedOut) => Closing::of(How::Timeout, late(routine, minutes, prompt.settings)),
-            Ok(End::Ended(answer)) => self.closed(&work, answer)?,
+            Ok(End::Ended(answer)) => self.closed(&work, answer),
         })
     }
 
@@ -248,10 +253,12 @@ impl Attempt<'_> {
     }
 
     /// The report is the file that the session wrote: a hook that speaks last would replace the last message.
-    fn closed(&self, work: &WorkingCopy, answer: Answer) -> Result<Closing> {
+    fn closed(&self, work: &WorkingCopy, answer: Answer) -> Closing {
         let written = work.read(REPORT, LONGEST).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
         let report = written.filter(|text| !text.is_empty()).unwrap_or(answer.text);
-        files::write_whole(&self.folder.join("report.md"), &format!("{report}\n"))?;
+        if let Err(fault) = files::write_whole(&self.folder.join("report.md"), &format!("{report}\n")) {
+            self.computer.warn(format!("the report is not kept whole: {fault}")); // its start is in the record
+        }
         let blocked = report.to_lowercase().starts_with("blocked:");
         let (how, summary) = match answer.cut {
             Some(why) => (How::Cut, format!("cut: {why}")),
@@ -260,7 +267,7 @@ impl Attempt<'_> {
             None => (How::Success, report),
         };
         let told = Told { exit_code: answer.code, session_id: answer.conversation, cost_usd: answer.cost_usd };
-        Ok(Closing { how, summary, told: Some(told), limit: answer.spent })
+        Closing { how, summary, told: Some(told), limit: answer.spent }
     }
 }
 
@@ -277,4 +284,52 @@ fn late(routine: &Routine, minutes: u64, settings: &base::Table) -> String {
         },
     );
     format!("stopped at its limit of {minutes} min; {why}")
+}
+
+#[cfg(test)]
+mod tests {
+    use base::systemd::Systemd;
+    use serde_json::json;
+
+    use super::*;
+
+    fn computer(at: &Path) -> Computer {
+        Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, vec![])
+    }
+
+    #[test]
+    fn only_the_last_working_copies_stay_and_each_record_does() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let here = computer(folder.path());
+        for day in 1..=5 {
+            let run = runs::folder(&here, "demo-max").join(format!("2026122{day}-070000"));
+            fs::create_dir_all(run.join("work/src")).expect("a folder");
+            fs::write(run.join("meta.json"), "{}").expect("a record");
+        }
+        keep_the_last(&here, "demo-max");
+        let left = runs::of(&here, "demo-max");
+        assert_eq!(left.iter().map(|run| run.join("work").exists()).collect::<Vec<_>>(), [false, false, true, true, true]);
+        assert!(left.iter().all(|run| run.join("meta.json").exists()));
+    }
+
+    #[test]
+    fn an_agent_alone_works_for_a_branch_of_its_constellations() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let here = computer(folder.path());
+        let routine = |about: Value| Routine(about.as_object().cloned().expect("a table"));
+        let max = routine(json!({"id": "demo-max", "repo": "demo", "url": "https://github.com/acme/demo", "agent": "max"}));
+        let squad = |name: &str, agent: &str, target: &str| {
+            let about = json!({"id": format!("demo-{name}"), "repo": "demo", "url": "https://github.com/acme/demo", "constellation": name,
+                               "agents": [agent], "target": target});
+            files::write_whole(&routines::path_of(&here, &format!("demo-{name}")), &about.to_string()).expect("a routine");
+        };
+        assert_eq!(with_target(&here, &max).text("target"), "");
+        squad("a", "zoe", "agents/pulsar/other");
+        squad("b", "max:lion", "agents/pulsar/night");
+        assert_eq!(with_target(&here, &max).text("target"), "agents/pulsar/night");
+        squad("c", "max", COLLECT);
+        assert_eq!(with_target(&here, &max).text("target"), COLLECT);
+        let given = routine(json!({"id": "demo-max", "repo": "demo", "agent": "max", "target": "agents/pulsar/mine"}));
+        assert_eq!(with_target(&here, &given).text("target"), "agents/pulsar/mine");
+    }
 }
