@@ -42,6 +42,8 @@ pub(crate) struct Arguments<'a> {
     pub start_file: Option<&'a str>,
     /// `-n`, `--version` and the like: it runs no command.
     pub runs_nothing: bool,
+    /// It is interactive, or a word of it can be anything, `-i` among it.
+    pub interactive: bool,
 }
 
 /// The options that are on, while they are read.
@@ -132,7 +134,13 @@ pub(crate) fn arguments(args: &[String]) -> Result<Arguments<'_>, Unsure> {
         let script = rest.first().filter(|_| !read.input);
         (behind_a_script(rest).map(|text| at + text), read.anything || script.is_none_or(|file| !is_file(file)))
     };
-    Ok(Arguments { text, from_input: !runs_nothing && from_input, start_file, runs_nothing })
+    Ok(Arguments {
+        text,
+        from_input: !runs_nothing && from_input,
+        start_file,
+        runs_nothing,
+        interactive: read.interactive || read.anything,
+    })
 }
 
 /// Where the text of a `-c` stands that is an argument of a script.

@@ -167,6 +167,8 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
     let (name, args) = program(&part.words);
     let joined = part.words.join(" ");
     if SHELLS.contains(&name) {
+        let words = shell::input::as_read(part);
+        let args = &words[part.words.len() - args.len()..];
         let read = shell::options::arguments(args)?;
         if let Some(at) = read.text {
             if let Some(script) = args.get(at) {
@@ -191,6 +193,8 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
         one(&Part { words: part.words[at..].to_vec(), ..part.clone() }, reach, called, level, out)?;
     }
     if RUNNERS.contains(&name) {
+        // `parallel` with a program of its own gives its input to it as words, as `xargs` does.
+        let gives_words = name == "xargs" || name == "parallel" && shell::input::has_a_program(args);
         let args = args.join(" ");
         match walk(&args, level + 1) {
             Err(_) if name == "xargs" => {} // it gives its words to a program as they are, with no shell between
@@ -200,7 +204,7 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
         for input in &part.input {
             out.extend(walk(input, level + 1)?);
         }
-        return Ok(if name == "xargs" { Reach::MayRun } else { Reach::Runs });
+        return Ok(if gives_words { Reach::MayRun } else { Reach::Runs });
     }
     if is_language(name) {
         let inline = args.iter().position(|arg| ["-c", "-e", "-r"].contains(&arg.as_str()));

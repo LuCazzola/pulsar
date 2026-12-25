@@ -90,6 +90,8 @@ pub struct Part {
     pub pattern: bool,
     /// Which of its words are not written out: they have an expansion or a pattern of file names.
     pub hidden: Vec<usize>,
+    /// Which of its words are one quoted variable, such as `"$x"`: one word, whatever the value is.
+    pub one_word: Vec<usize>,
     /// Its input is not written out: it has an expansion.
     pub hidden_input: bool,
     /// Its input comes from a file.
@@ -773,6 +775,8 @@ struct Reader {
     globs: Vec<usize>,
     /// The word has an expansion.
     expands: bool,
+    /// The word is one quoted variable and nothing else.
+    one_word: bool,
     /// This command is a `case` of the shell, and whether it had begun in front of this word.
     header: bool,
     begun_before: bool,
@@ -829,6 +833,12 @@ const CLOSERS: [&str; 4] = ["}", "done", "fi", "esac"];
 
 const REDIRECTIONS: [&str; 10] = ["<<<", "<<-", "<<", ">>", ">|", ">&", "<&", "<>", "<", ">"];
 
+/// Whether a text in `"..."` is one variable and nothing else: `$x` or `${x}`, and not `$@` or `${x[@]}`.
+fn is_one_variable(text: &str) -> bool {
+    let name = text.strip_prefix('$').map(|rest| rest.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')).unwrap_or(rest));
+    name.is_some_and(|name| !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+}
+
 /// Whether the shell puts something into this text, which it expands.
 fn has_expansion(text: &str) -> bool {
     let (bytes, mut at) = (text.as_bytes(), 0);
@@ -866,6 +876,7 @@ impl Reader {
         }
         let glob = std::mem::take(&mut self.glob);
         let expands = std::mem::take(&mut self.expands);
+        let one_word = std::mem::take(&mut self.one_word);
         self.bracket = false;
         match std::mem::take(&mut self.want) {
             "" => {
@@ -895,6 +906,9 @@ impl Reader {
                 let all = self.now.words.len()..self.now.words.len() + words.len();
                 if names_a_file {
                     self.globs.extend(all.clone());
+                }
+                if one_word {
+                    self.now.one_word.extend(all.clone());
                 }
                 if expands || glob {
                     self.now.hidden.extend(all);
@@ -1130,6 +1144,8 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
                     return Err(Form);
                 }
                 commands_in(inside, &mut inner)?;
+                let ends_the_word = bytes.get(end).is_none_or(|c| b" \t\n;&|<>()".contains(c));
+                to.one_word = to.word.is_none() && ends_the_word && is_one_variable(inside);
                 to.add(&from_quotes(inside));
                 to.shape.0.push(Shape::QUOTE);
                 to.shape.quoted(inside)?;
@@ -2626,6 +2642,55 @@ mod tests {
             "env --split-string='ls -l'",
         ] {
             assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
+        }
+    }
+
+    #[test]
+    #[test]
+    fn an_everyday_call_around_a_shell_is_read() {
+        for text in [
+            "git ls-files '*.sh' | xargs shellcheck -s bash",
+            "o=$(bash \"$S\" 2>&1); echo \"$o\" | head",
+            "f() { bash \"$S\"; }; f | tail",
+            "ls *.sh | while read -r f; do bash \"$f\"; done",
+            "echo '{\"a\": 1}' | bash \"$hook\"",
+            "bash \"$S\" <<< \"$x\"",
+            "echo x | sh \"${S}\"",
+            "ENV=$e bash run.sh",
+            "ENV=\"$e\" sh deploy.sh",
+            "find . -name '*.sh' | xargs -n1 bash",
+            "find . -name '*.sh' | xargs -I{} bash {}",
+            "ls *.gz | parallel gunzip",
+            "ls *.gz | parallel -j 4 gunzip",
+            "ls | xargs -I{} sh -c 'wc -l {}'",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
+        }
+    }
+
+    /// What stands next to the everyday calls, and still gives a shell commands that the guards cannot read.
+    #[test]
+    fn a_neighbour_of_an_everyday_call_is_seen() {
+        for text in [
+            "echo 'gh a' | bash \"$@\"",
+            "echo 'gh a' | bash \"${x[@]}\"",
+            "echo 'gh a' | bash \"$x\"$y",
+            "echo 'gh a' | ENV=/dev/stdin sh -ic :",
+            "echo 'gh a' | ENV=/dev/stdin sh -c 'sh -i'",
+            "echo \"-c 'gh a'\" | xargs bash",
+            "echo \"-c 'gh a'\" | xargs env bash",
+            "echo \"-c 'gh a'\" | sort | xargs bash",
+            "{ echo \"-c 'gh a'\"; } | xargs bash",
+            "echo \"-c 'gh a'\" | { cat | xargs bash; }",
+            "echo 'gh a' | xargs -i% sh -c %",
+            "echo 'gh a' | xargs -I{} sh -c 'wc -l; {}'",
+            "cat f | xargs -I{} sh -c '{}'",
+            "cat f | xargs -I{} sh -c 'eval {}'",
+            "cat f | xargs -I{} sh -c 'echo {} | sh'",
+            "echo 'gh a' | parallel",
+            "echo 'gh a' | parallel -j 4",
+        ] {
+            assert_eq!(seen(text), (true, true), "{text:?}");
         }
     }
 

@@ -118,13 +118,61 @@ fn may_read(words: &[String], at: usize, is_place: impl Fn(&String) -> bool) -> 
     names(words).0.contains(&at) || words[at + 1..].iter().all(|arg| arg.starts_with(['-', '+']) || is_place(arg))
 }
 
-/// Whether `xargs` or `parallel` makes commands of its input: `xargs sh -c`, or `parallel` with no program of its own.
-fn makes_commands(words: &[String]) -> bool {
-    let names = names(words).0;
-    if names.last().is_some_and(|last| base(&words[*last]) == "parallel") {
-        return true;
+/// The words of a part as a shell gets them: one quoted variable is one word, so it stands for a file and for no option.
+/// What the variable names is not known, which `docs/safety.md` leaves open, as with `bash f`.
+pub(crate) fn as_read(part: &Part) -> Vec<String> {
+    let mut words = part.words.clone();
+    // `"$SHELL"` and `"$BASH"` are still shells.
+    part.one_word.iter().filter(|at| !is_shell(&part.words[**at])).for_each(|at| words[*at] = "quoted-variable".into());
+    words
+}
+
+/// What `xargs` or `parallel` makes of its input.
+#[derive(PartialEq, Clone, Copy)]
+enum Made {
+    Nothing,
+    /// Commands, or options of a shell: `xargs sh -c`, `xargs -I% sh -c %`, or `parallel` with no program of its own.
+    Commands,
+    /// Words for a script, or data for the commands of a text: `xargs -n1 bash`, `xargs -I{} sh -c 'wc -l {}'`. Such a word
+    /// matters only where the input is written in the call, as in `echo "-c ls" | xargs bash`.
+    Words,
+}
+
+/// Whether `parallel` has a program in its words, so that its input is no command.
+pub(crate) fn has_a_program(words: &[String]) -> bool {
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        if ["-j", "-n", "-N", "-P", "-L", "-d", "-a", "-I"].contains(&word.as_str()) {
+            words.next();
+        } else if !word.starts_with('-') {
+            return !word.starts_with([':', '{', '$']);
+        }
     }
-    let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else { return false };
+    false
+}
+
+/// Whether a place of an input word is only data in this `-c` text: it stands behind a program that only prints or works on
+/// files, and no command of the text is a shell.
+fn is_only_data(text: &str, has_place: &impl Fn(&String) -> bool) -> bool {
+    let Ok(script) = read_at(text, 1) else { return false };
+    let holds = |part: &Part| {
+        let printed =
+            program(&part.words).is_some_and(|at| PRINTS.contains(&base(&part.words[at])) && !part.words[..=at].iter().any(has_place));
+        !takes_commands(part, 1) && shell_at(&part.words).is_none() && (printed || !part.words.iter().any(has_place))
+    };
+    script.lines.iter().flatten().all(holds) && !script.inner.iter().any(|text| has_place(text))
+}
+
+fn makes_commands(words: &[String]) -> Made {
+    let names = names(words).0;
+    if let Some(last) = names.last().filter(|last| base(&words[**last]) == "parallel")
+        && !has_a_program(&words[last + 1..])
+    {
+        return Made::Commands;
+    }
+    let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else {
+        return Made::Nothing;
+    };
     // Also the words behind the shell: the sign of `-I` can be the name of one. A place too many only refuses more.
     let places = places(&words[from + 1..]);
     let has_place = |text: &String| places.iter().any(|place| text.contains(place));
@@ -134,17 +182,63 @@ fn makes_commands(words: &[String]) -> bool {
         (PRINTS.contains(&base(name)) || LOOKS_UP.contains(&base(name))) && !places.contains(&name)
     };
     let end = names.iter().copied().find(|at| *at > from && only_reads(at)).unwrap_or(words.len());
-    (from + 1..end).filter(|at| is_shell(&words[*at])).any(|at| {
+    let made = |at: usize| {
         let args = &words[at + 1..];
-        let Ok(shell) = arguments(args) else { return may_read(words, at, has_place) };
+        let commands = |is| if is { Made::Commands } else { Made::Nothing };
+        let Ok(shell) = arguments(args) else { return commands(may_read(words, at, has_place)) };
         match shell.text {
             // With nothing behind `-c`, or with the place of a word in it, the text is the input.
-            Some(text) => shell.from_input || args.get(text).is_none_or(has_place),
+            Some(text) => match args.get(text) {
+                Some(text) if !has_place(text) => Made::Nothing,
+                Some(text) if is_only_data(text, &has_place) => Made::Words,
+                _ => Made::Commands,
+            },
             // Words of the input come behind the shell. With no file in front of them, they are its options, such as `-c`.
-            // `bash -n` runs nothing, so there the words are files that it only reads.
-            None => shell.from_input || !shell.runs_nothing && args.iter().all(|arg| arg.starts_with(['-', '+']) || has_place(arg)),
+            // `bash -n` runs nothing, so there the words are files that it only reads. `-s` reads the input itself.
+            None if !shell.runs_nothing && args.iter().all(|arg| arg.starts_with(['-', '+']) || has_place(arg)) => {
+                let reads = args.iter().any(|arg| arg.starts_with('-') && arg.contains('s'));
+                if reads { Made::Commands } else { Made::Words }
+            }
+            None => commands(shell.from_input),
         }
-    })
+    };
+    let all: Vec<Made> = (from + 1..end).filter(|at| is_shell(&words[*at])).map(made).collect();
+    [Made::Commands, Made::Words].into_iter().find(|one| all.contains(one)).unwrap_or(Made::Nothing)
+}
+
+/// Whether some text for the input of the next command stands in this part.
+fn has_written_words(part: &Part) -> bool {
+    let text = !part.input.is_empty() && !part.hidden_input;
+    let printed = program(&part.words).is_some_and(|at| {
+        let option = |word: &str| word.len() > 1 && word.starts_with('-') && word[1..].bytes().all(|c| b"neE".contains(&c));
+        ["echo", "printf"].contains(&base(&part.words[at]))
+            && (at + 1..part.words.len()).any(|arg| !part.hidden.contains(&arg) && !option(&part.words[arg]))
+    });
+    text || printed
+}
+
+/// Which parts of a script take commands from their input. `Made::Words` takes none when the call writes no word of it: it
+/// gets them from a command such as `ls` or `find`, so they are names of files.
+fn takers(parts: &[Part], lines: &[Vec<usize>], into_group: bool, level: usize) -> Vec<bool> {
+    let mut takes: Vec<bool> = parts.iter().map(|part| takes_commands(part, level)).collect();
+    for line in lines.iter().filter(|_| !into_group) {
+        for (place, at) in line.iter().enumerate().skip(1) {
+            let before = || line[..place].iter().map(|at| &parts[*at]);
+            if takes[*at]
+                && parts[*at].input.is_empty()
+                && makes_commands(&parts[*at].words) == Made::Words
+                && before().all(|part| program(&part.words).is_some() && !has_written_words(part))
+            {
+                takes[*at] = false;
+            }
+        }
+    }
+    takes
+}
+
+/// Whether a command of a text takes commands from the input of the text.
+fn any_takes(script: &super::Script, level: usize) -> bool {
+    script.lines.iter().any(|line| takers(line, &[(0..line.len()).collect()], false, level).contains(&true))
 }
 
 /// Whether `env -S` makes words, a shell and its options among them, of one text.
@@ -166,7 +260,14 @@ fn has_a_start_file(words: &[String]) -> bool {
 
 /// Whether a call names an input as the start file of a shell: `BASH_ENV`, and `ENV` for an interactive `sh`.
 fn sets_a_start_file(parts: &[Part]) -> bool {
-    let shell = || parts.iter().any(|part| shell_at(&part.words).is_some());
+    // `sh` reads `ENV` when it is interactive, and hands it on to a shell that its text starts. A script file gets no look.
+    let may_read_env = |words: &[String]| {
+        shell_at(words).is_some_and(|at| {
+            let read = arguments(&words[at + 1..]);
+            !is_shell(&words[at]) || read.map_or(true, |shell| shell.interactive || shell.text.is_some())
+        })
+    };
+    let shell = || parts.iter().any(|part| may_read_env(&as_read(part)));
     let words = || parts.iter().flat_map(|part| &part.words);
     words().filter_map(|word| word.split_once('=')).any(|(name, file)| {
         // `BASH_ENV+=file` and `BASH_ENV[0]=file` set it too.
@@ -177,11 +278,12 @@ fn sets_a_start_file(parts: &[Part]) -> bool {
 }
 
 /// Whether a command takes commands from its input.
-fn takes_commands(words: &[String], level: usize) -> bool {
+fn takes_commands(part: &Part, level: usize) -> bool {
+    let words = &as_read(part);
     // `bash -c 'bash'` hands its input on. A text that cannot be read may do so.
     let hands_on = |text: &String| {
         let read = read_at(text, level + 1);
-        read.map_or(true, |script| script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1)))
+        read.map_or(true, |script| any_takes(&script, level + 1))
     };
     // Most commands have none of these words, and each look for a name takes time.
     let may = |word: &String| is_shell(word) || [".", "source", "flock", "xargs", "parallel", "trap", "env"].contains(&base(word));
@@ -191,7 +293,7 @@ fn takes_commands(words: &[String], level: usize) -> bool {
     if let Some(text) = lock_script(words) {
         return hands_on(text);
     }
-    if makes_commands(words) || splits_a_string(words) || has_a_start_file(words) {
+    if makes_commands(words) != Made::Nothing || splits_a_string(words) || has_a_start_file(words) {
         return true;
     }
     // `trap bash EXIT` starts it later, with the input that the command has there.
@@ -340,10 +442,7 @@ fn takes_inside(inner: &[String], level: usize) -> bool {
     level < super::LEVELS
         // A shell has one of these in its call, and reading each text once more costs time.
         && inner.iter().filter(|text| ["sh", "SH", ".", "source", "parallel"].iter().any(|sign| text.contains(sign))).any(|text| {
-            read_at(text, level + 1).is_ok_and(|script| {
-                script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1))
-                    || takes_inside(&script.inner, level + 1)
-            })
+            read_at(text, level + 1).is_ok_and(|script| any_takes(&script, level + 1) || takes_inside(&script.inner, level + 1))
         })
 }
 
@@ -358,7 +457,7 @@ pub(super) fn from_outside(
     if sets_a_start_file(parts) {
         return Err(Unsure::Input);
     }
-    let takes: Vec<bool> = parts.iter().map(|part| takes_commands(&part.words, level)).collect();
+    let takes = takers(parts, lines, around.into_group, level);
     let any = takes.contains(&true);
     // A shell in a function or in `$(...)` can get the input of any command, so then each input counts.
     let fed = lines.iter().any(|line| line.len() > 1) || around.into_group || parts.iter().any(|part| !part.input.is_empty());
@@ -421,7 +520,7 @@ pub(super) fn from_outside(
         return Err(Unsure::Input);
     }
     // `xargs` takes one level of quotes off what it reads, so the commands are not the text as it stands.
-    let is_taken_apart = parts.iter().any(|part| makes_commands(&part.words));
+    let is_taken_apart = parts.iter().zip(&takes).any(|(part, takes)| *takes && makes_commands(&part.words) != Made::Nothing);
     if is_taken_apart && out.iter().any(|text| text.contains(['\'', '"', '\\'])) {
         return Err(Unsure::Input);
     }
