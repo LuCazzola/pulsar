@@ -126,3 +126,36 @@ fn tell(computer: &Computer, job: &mut Job) -> Result<()> {
     }
     store::save(computer, job)
 }
+
+#[cfg(test)]
+mod tests {
+    use base::systemd::Systemd;
+
+    use super::*;
+
+    /// A job whose place cannot even be read is named to the person, with no path, and the next one is still looked at.
+    #[test]
+    fn one_bad_job_holds_up_no_other_job() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let computer = Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new());
+        let bad = Job {
+            id: "j00000001".into(),
+            asked: store::now(),
+            repo: "demo".into(),
+            test: "x".into(),
+            wanted: "gone".into(),
+            ..Job::default()
+        };
+        let good = Job { id: "j00000002".into(), asked: store::now(), wanted: "any".into(), ..Job::default() };
+        for job in [&bad, &good] {
+            std::fs::create_dir_all(job.folder(&computer)).expect("a folder");
+            store::save(&computer, job).expect("saved");
+        }
+        watch(&computer).expect("the pass goes on");
+        let next = store::read(&computer, &good.id).expect("whole").expect("there");
+        assert_eq!(next.note, "no place is there for it now");
+        let said: String = trouble::noted(&computer, "demo").into_iter().map(|(text, _)| text).collect();
+        assert!(said.starts_with("The job j00000001: this computer had a fault") && !said.contains('/'), "{said}");
+    }
+}

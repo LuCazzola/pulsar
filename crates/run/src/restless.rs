@@ -291,6 +291,9 @@ mod tests {
         };
         ends_with(-1, &[("success", "the restless run ended: its time is over")]);
         ends_with(1, &[("preflight-failed", "sync failed"), ("success", "its last pass failed, and its time is over before the next try")]);
+        // An update of the runner is no new run: the stop that a person planned still ends it.
+        files::write_whole(&runs::wish_path(&computer, "demo-squad"), "{}").expect("a wish");
+        ends_with(1, &[("preflight-failed", "sync failed"), ("success", "the restless run ended: stopped by the person")]);
     }
 
     #[test]

@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn a_question_without_a_decision_is_refused() {
         assert!(draft().check().is_ok());
-        let wrong: [fn(&mut Draft); 12] = [
+        let wrong: [fn(&mut Draft); 20] = [
             |draft| draft.title = "Add a package".into(),
             |draft| draft.title = "Does this look right?".into(),
             |draft| draft.title = "May I? Or not?".into(),
@@ -317,6 +317,21 @@ mod tests {
                 draft.kind = Kind::Choice;
                 draft.options[1].0 = "yes".into();
             },
+            |draft| draft.title = format!("{}?", "word ".repeat(21)),
+            |draft| draft.title = "May I add\na package?".into(),
+            |draft| {
+                draft.kind = Kind::Choice;
+                draft.options.truncate(1);
+            },
+            |draft| {
+                draft.kind = Kind::Choice;
+                draft.options.extend(["a", "b", "c"].map(|text| (text.into(), vec!["It goes on.".into()])));
+            },
+            // A yes-no question with a choice of its own too.
+            |draft| draft.options.push(("Later".into(), vec!["It waits.".into()])),
+            |draft| draft.context = "One two three four five six. ".repeat(21),
+            |draft| draft.context = draft.context.replace("this project", "@alice"),
+            |draft| draft.context = format!("{}.", "word ".repeat(45)),
         ];
         for (at, change) in wrong.iter().enumerate() {
             let mut other = draft();

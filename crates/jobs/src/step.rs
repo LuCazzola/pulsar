@@ -425,7 +425,220 @@ fn results_of(there: &There, job: &mut Job) -> Answer<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use base::systemd::Systemd;
+    use serde_json::json;
+
     use super::*;
+    use crate::reach::Way;
+
+    const LONG_AGO: &str = "2020-01-01T00:00:00+00:00";
+    const DENIED: &str = "echo 'zofia@big: Permission denied (publickey).' >&2; exit 255";
+
+    fn computer(at: &Path) -> Computer {
+        Computer::at(at, at.join("state"), at.join("config"), Systemd { units: at.join("units"), live: false }, Vec::new())
+    }
+
+    fn place(kind: &str, engine: &str, more: &str) -> Place {
+        let images = if engine == "docker" { format!("images = {{ small = \"x@sha256:{}\" }}\n", "0".repeat(64)) } else { String::new() };
+        let text = format!(
+            "kind = \"{kind}\"\nprojects = [\"acme/demo\"]\n[private]\nssh = \"zofia@big\"\nfolder = \"~/jobs\"\naccount = \"secretacct\"\n\
+             [box]\nkind = \"{engine}\"\n{images}[limits]\n{more}"
+        );
+        crate::place::tests::place("far", &text).expect("a place")
+    }
+
+    /// The place was tested, and its far side is this shell text, in the place of `ssh`: `$act` names what is asked. All that
+    /// arrives there is kept, and the acts are listed.
+    fn far<T>(place: &Place, answers: &str, ask: impl FnOnce(&There, &dyn Fn() -> String, &dyn Fn() -> String) -> T) -> T {
+        let folder = tempfile::tempdir().expect("a folder");
+        let (computer, at) = (computer(folder.path()), folder.path().display().to_string());
+        let script = format!(
+            "case $1 in -G) exit 0 ;; esac\nread -r line; mark=$(echo \"$line\" | cut -d ' ' -f 3); act=$(echo \"$line\" | cut -d ' ' -f 5)\n\
+             echo $act >>{at}/acts; {{ echo \"$line\"; cat; }} >>{at}/heard\n{answers}"
+        );
+        let ssh = ["sh", "-c", script.as_str(), "ssh"];
+        let there = There::through(Way::through(&computer, place, &ssh));
+        let has = ["bwrap", "docker", "flock", "setsid", "tar", "timeout", "du", "sha256sum", "sbatch", "squeue", "scancel"];
+        let facts = json!({"at": now(), "home": "/home/zofia", "real": ["/home/zofia", "/home/zofia/jobs"], "user": "zofia",
+                           "uid": 1001, "gid": 1001, "free_kb": 900_000_000u64, "has": has, "hosts": [], "gpus": [], "tested": place.digest()});
+        there.note(|kept| *kept = serde_json::from_value(facts).expect("facts")).expect("noted");
+        let read = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap_or_default();
+        ask(&there, &|| read("acts"), &|| read("heard"))
+    }
+
+    fn says(text: &str) -> String {
+        format!("printf '\\n%s\\n' \"$mark\"; printf '{text}'")
+    }
+
+    fn job(there: &There, id: &str, state: State) -> Job {
+        let job = Job {
+            id: id.into(),
+            asked: now(),
+            name: "x".into(),
+            run: vec!["true".into()],
+            hours: 1.0,
+            results: "out".into(),
+            project: "acme/demo".into(),
+            repo: "demo".into(),
+            place: "far".into(),
+            folder: format!("/home/zofia/jobs/{id}"),
+            state,
+            ..Job::default()
+        };
+        fs::create_dir_all(job.folder(there.computer())).expect("a folder");
+        fs::write(job.folder(there.computer()).join("code.tar"), "code").expect("its code");
+        job
+    }
+
+    /// One step of one job.
+    fn look(there: &There, job: &mut Job) {
+        at_place(there, std::slice::from_mut(job), &|_, fault| panic!("{fault}"));
+    }
+
+    #[test]
+    fn the_watcher_ends_a_late_job_and_sends_a_stop_again() {
+        far(&place("ssh", "bwrap", ""), &says("state alive\\n\\ntail\\n"), |there, acts, _| {
+            let mut late = job(there, "j00000001", State::Running);
+            late.started = LONG_AGO.into();
+            look(there, &mut late);
+            assert_eq!(store::stopping(there.computer(), &late).as_deref(), Some(OUT_OF_TIME));
+            look(there, &mut late);
+            assert_eq!(acts().matches("stop").count(), 2, "{}", acts());
+        });
+    }
+
+    #[test]
+    fn a_job_that_vanished_is_lost_and_not_started_again() {
+        far(&place("ssh", "bwrap", ""), &says("state gone\\n\\ntail\\n"), |there, acts, _| {
+            let mut gone = job(there, "j00000001", State::Running);
+            look(there, &mut gone);
+            assert_eq!(gone.state, State::Running, "a start or an end can take a moment");
+            gone.gone = LONG_AGO.into();
+            look(there, &mut gone);
+            assert_eq!(gone.state, State::Lost);
+            assert!(!acts().contains("start") && !acts().contains("take"), "{}", acts());
+        });
+    }
+
+    #[test]
+    fn a_login_that_ended_loses_no_job() {
+        let held = place("ssh", "bwrap", "");
+        far(&held, DENIED, |there, _, _| {
+            let mut silent = job(there, "j00000001", State::Running);
+            silent.unseen = LONG_AGO.into();
+            look(there, &mut silent);
+            assert_eq!(silent.state, State::Running, "{}", silent.note);
+            assert!(silent.note.contains("needs a login") && !silent.note.contains("zofia"), "{}", silent.note);
+            let said: String = trouble::noted(there.computer(), "demo").into_iter().map(|(text, _)| text).collect();
+            assert!(said.contains("pulsar place login far") && !said.contains("zofia"), "{said}");
+        });
+        far(&held, "exit 255", |there, _, _| {
+            let mut silent = job(there, "j00000001", State::Running);
+            silent.unseen = LONG_AGO.into();
+            look(there, &mut silent);
+            assert_eq!(silent.state, State::Lost, "only a login keeps it so long");
+        });
+    }
+
+    #[test]
+    fn nothing_starts_after_a_change_of_mind_during_the_start() {
+        far(&place("ssh", "bwrap", ""), &says(""), |there, acts, _| {
+            // `begun`: the code is there already, and the start is the step that is left.
+            for (id, begun) in [("j00000001", false), ("j00000002", true)] {
+                let mut stopped = job(there, id, State::Sending);
+                stopped.begun = begun;
+                store::stop(there.computer(), &stopped, "enough").expect("a file");
+                look(there, &mut stopped);
+                assert_eq!(stopped.state, if begun { State::Running } else { State::Stopped });
+            }
+            // The person's file changed, or names another project now.
+            for (id, begun) in [("j00000003", false), ("j00000004", true)] {
+                for untested in [true, false] {
+                    let mut changed = job(there, id, State::Sending);
+                    changed.begun = begun;
+                    if untested {
+                        there.note(|facts| facts.tested = Some("of an older file".into())).expect("noted");
+                    } else {
+                        there.note(|facts| facts.tested = Some(there.place().digest().into())).expect("noted");
+                        changed.project = "acme/other".into();
+                    }
+                    look(there, &mut changed);
+                    assert_eq!(changed.state, if begun { State::Running } else { State::Queued }, "{}", changed.note);
+                }
+            }
+            assert!(!acts().contains("start") && !acts().contains("take"), "{}", acts());
+        });
+    }
+
+    #[test]
+    fn one_bad_job_at_a_place_holds_up_no_other() {
+        far(&place("ssh", "bwrap", ""), &format!("cat >/dev/null; {}", says("new\\n")), |there, _, _| {
+            let mut jobs = [job(there, "j00000001", State::Sending), job(there, "j00000002", State::Sending)];
+            fs::remove_file(jobs[0].folder(there.computer()).join("code.tar")).expect("it goes");
+            at_place(there, &mut jobs, &|_, fault| panic!("{fault}"));
+            assert_eq!((jobs[0].state, jobs[1].state), (State::Failed, State::Running), "{} {}", jobs[0].note, jobs[1].note);
+            assert_eq!(jobs[0].note, FAULT, "a path stays with the person");
+        });
+    }
+
+    #[test]
+    fn a_cluster_that_refuses_or_ends_a_job() {
+        let held = place("slurm", "bwrap", "");
+        let refuses = "if [ $act = start ]; then echo 'pulsar: Invalid account secretacct for zofia' >&2; exit 7; fi\n";
+        far(&held, &format!("{refuses}{}", says("")), |there, _, _| {
+            let mut refused = job(there, "j00000001", State::Sending);
+            look(there, &mut refused);
+            assert_eq!((refused.state, refused.note.as_str()), (State::Failed, "Invalid account [hidden] for [hidden]"));
+        });
+        let ends = format!("case $act in queue) {} ;; *) {} ;; esac", says("past|101|TIMEOUT\\n"), says("state gone\\n\\ntail\\n"));
+        far(&held, &ends, |there, _, _| {
+            let mut ended = job(there, "j00000001", State::Queued);
+            (ended.number, ended.begun) = ("101".into(), true);
+            look(there, &mut ended);
+            assert_eq!((ended.state, ended.note.as_str()), (State::Failed, "out of time"));
+        });
+    }
+
+    /// The agent names none, so the person's limits hold. A container is also ended after its client.
+    #[test]
+    fn the_start_has_the_persons_limits_and_ends_its_container() {
+        for (kind, engine, options) in
+            [("slurm", "bwrap", ["--mem=1500M", "--cpus-per-task=2"]), ("ssh", "docker", ["--memory=1.5g", "--cpus=2"])]
+        {
+            far(&place(kind, engine, "memory_gb = 1.5\ncpus = 2\n"), &says("old\\n"), |there, _, heard| {
+                let mut job = job(there, "j00000001", State::Sending);
+                job.image = "small".into();
+                there.clear(&job).expect("a pattern").unwrap_or_else(|why| panic!("{why}")).start(&job).expect("an answer");
+                let text = heard();
+                assert!(options.iter().all(|option| text.contains(option)), "{text}");
+                let kill = "wait $!\necho $? >code.part\ndocker kill pulsar-j00000001 >/dev/null 2>&1";
+                assert_eq!(text.contains(kill), engine == "docker", "{text}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_stop_and_the_limits_of_a_place_hold() {
+        let limits = "jobs = 1\ndisk_gb = 0.001\ngpu_hours_week = 5\n";
+        far(&place("ssh", "bwrap", limits), &says("state alive\\nkb 3000\\n\\ntail\\n"), |there, acts, _| {
+            let mut large = job(there, "j00000001", State::Running);
+            look(there, &mut large);
+            let why = store::stopping(there.computer(), &large).unwrap_or_default();
+            assert!(why.contains("0.001 GB of the disk"), "{why}");
+            look(there, &mut large);
+            assert!(acts().contains("stop"), "{}", acts());
+            let seen = there.facts().seen.expect("facts");
+            let asks = Job { gpus: 2, hours: 2.0, ..Job::default() };
+            let full = choose::room(there, &asks, &seen).expect_err("it has its one job");
+            assert!(full.contains("runs 1 jobs"), "{full}");
+            (large.state, large.ended) = (State::Stopped, LONG_AGO.into());
+            store::save(there.computer(), &large).expect("saved");
+            let spent = choose::room(there, &asks, &seen).expect_err("6 of 5 GPU hours");
+            assert!(spent.contains("GPU hours"), "{spent}");
+        });
+    }
 
     #[test]
     fn the_last_line_with_the_form_names_the_progress() {
