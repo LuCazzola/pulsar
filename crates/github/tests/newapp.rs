@@ -14,7 +14,7 @@ use contract::github::{APP, CLIENT_ID, key};
 use github::api::Api;
 use github::app::{App, files_of, is_here};
 use github::app_checks::{self, Check, End};
-use github::newapp::{Wanted, installed, keep, make, wait_installed};
+use github::newapp::{Addresses, Wanted, installed, keep, make, wait_installed};
 use serde_json::{Value, json};
 
 const URL: &str = "https://github.com/acme/demo.git";
@@ -64,7 +64,10 @@ fn attempt(at: &Path, github: &GitHub, time: Duration, act: impl FnOnce(&Page, S
             act(&Page { host: host.into(), form, state, elsewhere }, paste);
             host.to_string()
         });
-        let show = |at: &github::newapp::Addresses| opened.send((at.here.clone(), at.elsewhere.clone())).expect("a person");
+        let show = |at: &Addresses| {
+            opened.send((at.here.clone(), at.elsewhere.clone())).expect("a person");
+            Ok(())
+        };
         let app = make(&wanted, &Api::at(&github.url()), time, &pasted, show, |fault| told.push(fault.to_string()));
         (person.join().expect("the person"), app.expect("a page"))
     });
@@ -212,6 +215,21 @@ fn a_person_with_a_browser_elsewhere_pastes_the_address() {
         }
     });
     assert_eq!((app.as_deref(), told.len()), (Some(APP), 1), "{told:?}");
+}
+
+#[test]
+fn a_form_that_nobody_saw_ends_it_at_once() {
+    let (folder, github) = (tempfile::tempdir().expect("a folder"), GitHub::start());
+    let (here, (_, pasted)) = (computer(folder.path()), channel());
+    let wanted = Wanted { computer: &here, repo: "demo", url: URL, owner: "acme", name: "demo", organization: true };
+    let mut address = String::new();
+    let show = |at: &Addresses| {
+        address = at.here.clone();
+        base::fail("no browser")
+    };
+    assert_eq!(make(&wanted, &Api::at(&github.url()), LONG, &pasted, show, |_| ()), base::fail("no browser"));
+    let host = address.trim_start_matches("http://").split('/').next().expect("a host");
+    assert!(TcpStream::connect(host).is_err(), "the page is still open");
 }
 
 #[test]

@@ -67,7 +67,10 @@ fn make(computer: &Computer, repo: &str, url: &str, owner: &str, name: &str) -> 
                      address of that page,\n   paste it here, and press Enter:",
                     at.elsewhere
                 ));
+            } else {
+                return fail("no browser opened here. Run `pulsar app` in your own terminal");
             }
+            Ok(())
         };
         if newapp::make(&wanted, &Api::here(), PATIENCE, &pasted, show, |fault| computer.tell(format!("{fault}.")))?.is_none() {
             computer.tell("No app came from GitHub. Run `pulsar app` again.");

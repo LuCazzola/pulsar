@@ -61,13 +61,13 @@ pub fn install_page(app: &str) -> String {
 }
 
 /// Make the app. `show` leads the person to the form, and `pasted` has each address that they paste. Returns the app's short
-/// name, or None when no app came in `time`. `tell` gets each fault meanwhile: the person can try again.
+/// name, or None when no app came in `time`. A fault of `show` ends it: nobody saw the form. `tell` gets each fault meanwhile: the person can try again.
 pub fn make(
     wanted: &Wanted,
     api: &Api,
     time: Duration,
     pasted: &Receiver<String>,
-    show: impl FnOnce(&Addresses),
+    show: impl FnOnce(&Addresses) -> Result<()>,
     mut tell: impl FnMut(&str),
 ) -> Result<Option<String>> {
     let end = Instant::now() + time;
@@ -87,7 +87,7 @@ pub fn make(
         show(&Addresses {
             here: format!("http://{host}/{}", page.secret_path),
             elsewhere: format!("data:text/html;base64,{}", base64(page.form.as_bytes())),
-        });
+        })?;
         let mut shown = String::new();
         // This loop alone uses a code, so two answers at one moment use it once.
         while Instant::now() < end {
