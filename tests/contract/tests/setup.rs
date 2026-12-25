@@ -450,10 +450,21 @@ fn change_the_rules(program: &Path) {
 }
 
 #[test]
+fn doctor_takes_a_short_address_that_git_makes_one_of_github() {
+    let world = finished();
+    // The case's own `git` gives the address as it is written. This one question needs what real git makes of it.
+    world.program("git", r#"exec /usr/bin/git "$@""#);
+    let known = std::fs::read_to_string(world.path("home/.gitconfig")).expect("the settings of git");
+    world.write("home/.gitconfig", &format!("{known}[url \"https://github.com/\"]\n\tinsteadOf = gh:\n"));
+    world.git(&["remote", "set-url", "origin", "gh:acme/demo.git"], "");
+    let ran = world.pulsar(&["doctor", "."]);
+    assert_eq!(ran.lines_with(&["pass  `git` on the PATH"]).len(), 1, "{ran:?}");
+}
+
+#[test]
 fn doctor_passes_a_whole_install_and_names_what_is_wrong() {
     let world = finished();
     let bin = program::under_test().display().to_string();
-    // The setup installs the program that ran it, which is Python's until Rust has a setup too.
     assert_eq!(world.pulsar(&["install"]).code, Some(0));
     let doctor = || world.pulsar(&["doctor", ".", "--plugin", &bin]);
     let whole = doctor();

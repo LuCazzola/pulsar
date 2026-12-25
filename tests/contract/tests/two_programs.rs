@@ -615,7 +615,7 @@ push
 }
 
 /// What each program says to `setup plan`, without the plan's number, the SHA-256 and the version, which are its own.
-/// `setup` as a whole is still Python's, so the program under test is started by itself.
+/// Both programs are asked, so each is started by itself.
 fn plans(world: &World, args: &[&str]) -> [Ran; 2] {
     let own = Regex::new(r"[0-9a-f]{64}|\bplan [0-9a-f]{10}\b|the runner [0-9][^ ]* in ").expect("a pattern");
     [program::under_test(), program::python()].map(|program| {

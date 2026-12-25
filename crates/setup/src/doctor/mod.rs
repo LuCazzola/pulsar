@@ -85,8 +85,10 @@ struct Install<'a> {
 
 /// Look at the install of the repository that `checkout` belongs to. `plugin` is the program that the installed one must be.
 pub fn look(computer: &Computer, checkout: &Path, plugin: Option<&Path>, hear: &mut dyn FnMut(Line)) -> Result<()> {
-    // As the person wrote it, not as `insteadOf` of their git settings rewrites it.
-    let url = Some(programs::git(checkout, &["config", "--get", "remote.origin.url"]).text()).filter(|url| !url.is_empty());
+    // As the person wrote it when that names GitHub: an `insteadOf` of their git settings may send it to a mirror. Else as
+    // git reads it, because an `insteadOf` may also make a short address whole.
+    let written = programs::git(checkout, &["config", "--get", "remote.origin.url"]).text();
+    let url = if routines::github_name(&written).is_some() { Some(written) } else { routines::address_in(checkout) };
     let url = url.ok_or_else(|| Fault::at(checkout, "is no git repository with an origin"))?;
     let repo = routines::short_name(computer, &url)?;
     if routines::github_name(&url).is_none() {
