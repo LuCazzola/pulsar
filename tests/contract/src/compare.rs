@@ -110,11 +110,14 @@ impl Report {
 pub fn compare(state: &Path, settings: &Path, python: &Path, rust: &Path, known: &'static [Known]) -> Result<Report, String> {
     let [python, rust] = [python, rust].map(|program| program.canonicalize().map_err(|error| fault(program, &error)));
     let (python, rust) = (python?, rust?);
+    // git reads the clone from another folder, so a path that counts from here does not do.
+    let [state, settings] = [state, settings].map(|given| given.canonicalize().map_err(|error| fault(given, &error)));
+    let (state, settings) = (state?, settings?);
     let folder = TempDir::with_prefix("pulsar-compare-").map_err(|error| format!("no temporary folder: {error}"))?;
     let at = folder.path().canonicalize().map_err(|error| fault(folder.path(), &error))?;
     let desk = Desk { at };
     let mut report = Report::default();
-    for (from, name, list) in [(state, "state", STATE), (settings, "config", SETTINGS)] {
+    for (from, name, list) in [(&state, "state", STATE), (&settings, "config", SETTINGS)] {
         if !from.is_dir() {
             return Err(format!("{} is no folder", from.display()));
         }
@@ -128,7 +131,7 @@ pub fn compare(state: &Path, settings: &Path, python: &Path, rust: &Path, known:
     repositories.dedup_by_key(|one| one.0);
     let mut gitconfig = String::new();
     for (repository, url) in repositories {
-        match desk.mirror(state, repository)? {
+        match desk.mirror(&state, repository)? {
             Some(mirror) => {
                 gitconfig += &format!("[url \"{}\"]\n\tinsteadOf = \"{url}\"\n", mirror.display());
                 commands.push(vec!["status".into(), repository.into()]);

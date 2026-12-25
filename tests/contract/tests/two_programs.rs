@@ -478,7 +478,7 @@ fn both_programs_read_a_state_folder_of_0_3_22() {
     let last = ["logs", "demo-squad", "-n", "1"];
     let (ours, theirs) = (done(world.pulsar(&last)), done(python(&world, &last)));
     assert_eq!(lines(&ours), lines(&theirs));
-    assert!(ours.contains(open) && !ours.contains("20261223-020001 "), "{ours}");
+    assert!(ours.contains("20261224-020001 ") && !ours.contains("20261223-020001 "), "{ours}");
     // A command that only shows takes no other settings.
     let accepted = world.path("state/setup/demo.accepted.json");
     let before = json_file(&accepted);

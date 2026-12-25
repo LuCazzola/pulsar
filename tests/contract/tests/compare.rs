@@ -21,8 +21,9 @@ fn computer() -> (World, PathBuf, PathBuf) {
 
 /// The command as the owner types it.
 fn run(world: &World, programs: [&Path; 2]) -> Ran {
-    let (state, settings) = (world.path("state"), world.path("config"));
-    let done = world.command(Path::new(COMMAND)).args([&state, &settings]).args(programs).output().expect("it starts");
+    let mut command = world.command(Path::new(COMMAND));
+    // From the folder of the case, so a path that counts from there is good too.
+    let done = command.current_dir(world.path("")).args(["state", "config"]).args(programs).output().expect("it starts");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     Ran { code: done.status.code(), out: text(&done.stdout), err: text(&done.stderr) }
 }
