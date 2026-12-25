@@ -11,9 +11,10 @@ use std::time::Duration;
 
 use base::text::{pattern, slug};
 use base::{Fault, Result, fail, pause};
-use github::asking::runner;
+use github::asking::{ANSWERS, runner};
 use guard::note::Role;
 use guard::{Refused, session::runner as memory};
+use jobs::asked;
 use serde_json::Value;
 
 use crate::project::{Now, PREFIX, Project};
@@ -71,6 +72,24 @@ impl<'a> Desk<'a> {
         }
     }
 
+    /// The lock of the planning round: one planner works at a time, on all computers together.
+    pub fn plan(&mut self) -> Result<(), NotTaken> {
+        let hands = (self.project.hands)()?;
+        self.locks.take(Name::PlanRound, &hands)
+    }
+
+    /// The session is over. Its locks are free, and the results of jobs that it read go from the disk. One that was cut keeps its
+    /// locks: the agent comes back for its work.
+    pub fn end(mut self, was_cut: bool) -> Result<()> {
+        let freed = if was_cut { Ok(()) } else { self.locks.free(&self.project.hands) };
+        freed.and(asked::put_away(&self.beside().join(ANSWERS)))
+    }
+
+    /// The folder of the runner's own around the working copy.
+    pub(crate) fn beside(&self) -> &'a Path {
+        self.work.parent().unwrap_or(self.work)
+    }
+
     /// One look: new signs of the locks when it is time, and an answer to each new request. A panic in one is a fault of the
     /// runner, and stops neither the next one nor the signs.
     pub fn look(&mut self) {
@@ -88,7 +107,7 @@ impl<'a> Desk<'a> {
                 done.unwrap_or_else(|_| fail("the runner has a fault of its own. Look at GitHub before you try again: it may be done"));
             let (ok, text) = done.map_or_else(|fault| (false, fault.to_string()), |text| (true, text));
             // A full disk ends no later request.
-            if let Err(fault) = runner::answer(self.work.parent().unwrap_or(self.work), &name, ok, &text) {
+            if let Err(fault) = runner::answer(self.beside(), &name, ok, &text) {
                 self.warn(&fault.to_string());
             }
         }
@@ -101,8 +120,12 @@ impl<'a> Desk<'a> {
     fn answer(&mut self, name: &str) -> Result<String> {
         let words = runner::words(self.work, name).ok_or_else(|| Fault::new("the request is no plain file, or it is too large"))?;
         let request = Request::read(&words)?;
-        if matches!(request, Request::Job(_) | Request::Jobs(_)) {
-            return fail("this program starts no jobs on other computers yet. Run it here, or leave it for a later session");
+        if self.trial && !is_trial(&request) {
+            return fail("this is the login test of `pulsar verify`, which changes nothing");
+        }
+        // It asks nothing of GitHub, so each role may ask it, and in a pause too.
+        if let Request::Jobs { act, id } = &request {
+            return self.jobs(act, id);
         }
         let challenges = matches!(request, Request::Challenge { .. });
         if (self.can == Role::Challenge) != challenges && !request.is_for_all() {
@@ -114,9 +137,6 @@ impl<'a> Desk<'a> {
         }
         if self.project.is_paused() && !self.works_in_a_pause(&request)? {
             return fail("pulsar is paused here, so nothing goes to GitHub: commit, write your report and end");
-        }
-        if self.trial && !is_trial(&request) {
-            return fail("this is the login test of `pulsar verify`, which changes nothing");
         }
         let project = self.project;
         let now = project.open()?;
@@ -131,7 +151,8 @@ impl<'a> Desk<'a> {
             Request::Take { what } => self.take(&now, &what),
             Request::Held {} => self.held(&now),
             Request::Log { run } => self.log(&now, run),
-            Request::Job(_) | Request::Jobs(_) => fail("this program starts no jobs yet"),
+            Request::Job(words) => self.job(&now, &words),
+            Request::Jobs { act, id } => self.jobs(&act, &id),
         }
     }
 

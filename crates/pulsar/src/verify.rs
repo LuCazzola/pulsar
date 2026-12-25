@@ -11,7 +11,9 @@ use base::programs::{git, must};
 use base::repository::Clone;
 use base::text::{last_line, plain_line};
 use base::{Computer, Fault, Result, Routine, Table, fail, files, github, routines, tables};
+use desk::{Desk, Hands, Locks, Project};
 use guard::role::PROTECTED;
+use run::beside::{RENEWAL, while_it_works};
 use serde_json::json;
 use session::agent::{self, CodingAgent, Conversation, End, Fit};
 use session::checks::{self, Checks, Outcome};
@@ -19,7 +21,7 @@ use session::reach::{self, Reach};
 use session::setup::Setup;
 use session::{Environment, Policy, Session, WorkingCopy};
 
-use crate::login_test::{Line, LoginTest, NOT_TESTED};
+use crate::login_test::{Line, LoginTest};
 use crate::terminal::says_yes;
 
 /// The shortest time that one check gets, in minutes: nobody knows yet how long it takes.
@@ -59,7 +61,7 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
         program: computer.program()?,
         routine: Routine(routine.as_object().cloned().unwrap_or_default()),
         agent: coding_agent(computer, &repo)?,
-        me: github::ask(checkout, "user").ok().and_then(|user| user["id"].as_u64()).unwrap_or(0),
+        me: github::me(checkout),
     };
     let passed = trial.checks(&checks, &work, folder.path(), &log)?;
     computer.tell("testing the GitHub login inside a short session, with the settings of a run");
@@ -73,7 +75,6 @@ pub fn verify(computer: &Computer, path: &Path) -> Result<bool> {
             Err(why) => computer.tell(format!("FAIL  in a session, {item}: {why}")),
         }
     }
-    computer.tell(NOT_TESTED);
     Ok(passed && lines.iter().all(|(_, end)| end.is_ok()))
 }
 
@@ -182,13 +183,26 @@ impl Trial<'_> {
         let work = WorkingCopy::of_checkout(checkout, &folder.join("work"))?;
         let test = LoginTest::new(self.computer, self.repo, &routines::full_name(self.url), &self.program, &folder.join(reach::CACHE))?;
         login::act_as_the_app(work.folder(), self.url)?;
-        let user = format!("{}[bot]", tables::text(tables::table(self.settings, "identity"), "github_app"));
-        let token = App::of(self.computer, self.repo)?.token(Api::here(), self.url, Role::Code)?;
-        let _login = Login::write(token, &user, &folder.join(reach::LOGIN))?; // the token ends with this function
+        let (computer, app) = (self.computer, App::of(self.computer, self.repo)?);
+        let token = || app.token(Api::here(), self.url, Role::Code);
+        let first = token()?;
+        let project = Project {
+            computer,
+            routine: &self.routine,
+            settings: self.settings,
+            protected: &self.protected,
+            bot: app.bot(computer, self.repo, &first)?,
+            me: self.me,
+            hands: Box::new(|| Hands::open(computer, self.repo, self.url)),
+        };
+        let locks = Locks::of(computer, self.repo, self.routine.id())?;
+        let mut desk = Desk::open(&project, work.folder(), locks)?.trial();
+        let mut login = Login::write(first, &project.bot.login, &folder.join(reach::LOGIN))?; // the token ends with this function
         let mut env = Environment::here().for_session(&self.routine).without(login::is_the_persons);
         env.set("PULSAR_SESSION", folder.join(reach::NOTE));
         let session = self.session(test.prompt(&work)?, &work, env, folder)?;
-        let end = Fit::of(self.agent.as_ref())?.run(self.computer, &session);
+        let fit = Fit::of(self.agent.as_ref())?;
+        let end = while_it_works(&mut login, RENEWAL, token, &mut desk, || fit.run(computer, &session));
         let lines = test.lines(); // first of all: it takes a file out of the home folder
         let said = match end? {
             End::NotStarted { why, .. } => return fail(format!("the session did not start: {}", last_line(&why))),

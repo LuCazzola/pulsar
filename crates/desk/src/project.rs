@@ -9,6 +9,7 @@ use github::data::Pull;
 use github::reviews::MergeRules;
 use github::trust::Whose;
 use github::{Asks, Policy};
+use jobs::asked::Asker;
 use serde::Deserialize;
 
 use crate::hands::NotPushed;
@@ -33,12 +34,19 @@ pub struct Project<'a> {
     /// The account of the person's own `gh`, 0 when GitHub did not say.
     pub me: u64,
     /// Makes the runner's token for one act.
-    pub hands: Box<dyn Fn() -> Result<Hands> + 'a>,
+    pub hands: Box<dyn Fn() -> Result<Hands> + Sync + 'a>,
 }
 
 impl<'a> Project<'a> {
     pub fn is_paused(&self) -> bool {
         pause::on(self.computer, self.routine.repo())
+    }
+
+    /// The session in the words of `jobs`. `branches`: how the names of its own branches begin.
+    pub(crate) fn asker<'b>(&'b self, writes: bool, branches: &'b str) -> Asker<'b> {
+        let routine = self.routine;
+        let agent = routine.agent().unwrap_or(routine.id());
+        Asker { computer: self.computer, repo: routine.repo(), url: routine.text("url"), agent, writes, labels: BTreeMap::new(), branches }
     }
 
     pub(crate) fn open(&'a self) -> Result<Now<'a>> {

@@ -36,7 +36,7 @@ pub fn review(computer: &Computer, repo: &str, number: u64) -> Result<bool> {
     let words = format!("Review pull request #{number} and no other. Take no other work in this session.");
     let preference = Preference { words, instead: false };
     let (how, summary) =
-        alone(computer, &Start { routine: &routine, of: None, preference: &preference, deadline: None, in_a_pause: true })?;
+        alone(computer, &Start { routine: &routine, of: None, preference: &preference, deadline: None, asked_for: Some(number) })?;
     computer.tell(format!("{}: {how}", routine.id()));
     if !summary.is_empty() {
         computer.tell(summary);

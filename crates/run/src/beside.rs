@@ -1,43 +1,50 @@
-//! What the runner does while a session works: it renews the login, and it answers what the session asks of it.
-use std::path::Path;
-use std::sync::LazyLock;
-use std::sync::mpsc::{RecvTimeoutError, channel};
+//! What the runner does while a session works: it renews the login, and its desk does what the session asks for.
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, SystemTime};
 
-use base::text::pattern;
-use base::{Result, files};
+use base::Result;
+use desk::Desk;
 use github::app::Token;
-use github::asking::{ANSWERS, ASKS};
 use github::login::Login;
-use regex::Regex;
-use serde_json::json;
-use session::WorkingCopy;
-use session::copy::SCRATCH;
 
 /// GitHub ends a token after an hour.
 pub const RENEWAL: Duration = Duration::from_secs(45 * 60);
 /// Until the next try, when GitHub gave none.
 const AGAIN: Duration = Duration::from_secs(15);
-/// Between two looks for a request.
+/// Between two looks at the clock.
 const LOOK: Duration = Duration::from_millis(100);
-const NOT_YET: &str =
-    "the runner of this pulsar does not push, open, review or merge anything yet, and it knows no locks. Nothing was done";
 
-/// Do `work`, the session in `copy`, with `login` renewed after each `every`.
+/// Tells both threads that the session is over, when it goes: also in a panic.
+struct Over<'a> {
+    served: &'a AtomicBool,
+    _renewed: Sender<()>,
+}
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        self.served.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Do `work`, the session that `desk` serves, with `login` renewed after each `every`. A request that runs when the work ends is
+/// done first, so no push stays half done.
 pub fn while_it_works<T>(
     login: &mut Login,
     every: Duration,
     token: impl Fn() -> Result<Token> + Send,
-    copy: &WorkingCopy,
+    desk: &mut Desk,
     work: impl FnOnce() -> T,
 ) -> T {
-    let (over, ended) = channel::<()>();
+    let (over, (renewed, ended)) = (AtomicBool::new(false), channel::<()>());
     std::thread::scope(|scope| {
+        let _over = Over { served: &over, _renewed: renewed };
+        // Two threads: a push can take minutes, and the token ends at its own time.
+        scope.spawn(|| desk.serve(&over));
         scope.spawn(move || {
             // The clock on the wall: a computer that slept gets a new token as soon as it wakes up.
             let mut due = SystemTime::now() + every;
             while ended.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
-                refuse_all(copy);
                 if SystemTime::now() >= due {
                     // The present token holds for a while, so a fault here ends nothing.
                     let renewed = token().and_then(|token| login.renew(token));
@@ -45,37 +52,25 @@ pub fn while_it_works<T>(
                 }
             }
         });
-        let _over = over; // it goes when the work ends, also in a panic
         work()
     })
-}
-
-/// Answer each request of the session with a no and its reason: who asks waits for an answer.
-fn refuse_all(copy: &WorkingCopy) {
-    static REQUEST: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$"));
-    let answers = copy.folder().with_file_name(ANSWERS);
-    for name in copy.names_in(&format!("{SCRATCH}/{ASKS}")).iter().filter(|name| REQUEST.is_match(name)) {
-        let answer = answers.join(Path::new(name));
-        if !answer.exists() {
-            let _ = files::write_whole(&answer, &json!({"ok": false, "text": NOT_YET}).to_string()); // the next look tries again
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::path::Path;
     use std::time::Instant;
 
-    use base::Computer;
     use base::systemd::Systemd;
+    use base::{Computer, Routine, Table, fail};
     use contract::GitHub;
     use contract::github::{CLIENT_ID, key};
+    use desk::{Locks, Project};
     use github::api::Api;
-    use github::app::{App, Role};
-    use serde_json::Value;
+    use github::app::{App, Bot, Role};
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -96,14 +91,24 @@ mod tests {
         let at = folder.path().canonicalize().expect("it is there");
         fs::write(at.join("demo.app.env"), format!("CLIENT_ID={CLIENT_ID}\n")).expect("a file");
         fs::write(at.join("demo.app.pem"), &key().0).expect("a file");
-        fs::create_dir_all(at.join("work").join(SCRATCH)).expect("a folder");
-        fs::create_dir(at.join(ANSWERS)).expect("a folder");
+        fs::create_dir_all(at.join("work/.pulsar-run/asks")).expect("a folder");
         let computer = Computer::at(&at, at.join("state"), at.clone(), Systemd { units: at.join("units"), live: false }, vec![]);
         let app = App::of(&computer, "demo").expect("the app");
         let token = || app.token(Api::at(&github.url()), URL, Role::Code);
         let mut login = Login::write(token().expect("a token"), "demo[bot]", &at.join("gh")).expect("a login");
-        let copy = WorkingCopy::at(&at.join("work")).expect("a working copy");
-        while_it_works(&mut login, every, token, &copy, || work(&at));
+        let routine = json!({"id": "demo-max", "repo": "demo", "url": URL, "agent": "max", "can": "code"});
+        let project = Project {
+            computer: &computer,
+            routine: &Routine(routine.as_object().expect("a table").clone()),
+            settings: &Table::new(),
+            protected: &[],
+            bot: Bot { login: "demo[bot]".into(), email: "app@example.com".into() },
+            me: 0,
+            hands: Box::new(|| fail("no push in this test")),
+        };
+        let (copy, locks) = (at.join("work"), Locks::of(&computer, "demo", "demo-max").expect("the locks"));
+        let mut desk = Desk::open(&project, &copy, locks).expect("a desk");
+        while_it_works(&mut login, every, token, &mut desk, || work(&at));
     }
 
     #[test]
@@ -113,32 +118,22 @@ mod tests {
     }
 
     #[test]
-    fn each_request_is_refused_with_its_reason() {
+    fn the_desk_answers_while_the_session_works() {
         let github = GitHub::start();
         during(RENEWAL, &github, |at| {
-            let asks = at.join("work").join(SCRATCH).join(ASKS);
-            fs::create_dir(&asks).expect("a folder");
-            for name in ["half.part", "no-request.json", NAME] {
-                fs::write(asks.join(name), "{\"do\": \"push\"}").expect("a request");
-            }
-            until("the answer", || at.join(ANSWERS).join(NAME).is_file());
-            let said: Value = serde_json::from_slice(&fs::read(at.join(ANSWERS).join(NAME)).expect("it")).expect("JSON");
-            assert!(said["ok"] == false && said["text"].as_str().is_some_and(|why| why.contains("Nothing was done")), "{said}");
-            assert_eq!(fs::read_dir(at.join(ANSWERS)).expect("the folder").count(), 1, "what is no request got an answer");
+            fs::write(at.join("work/.pulsar-run/asks").join(NAME), r#"{"do": "jobs", "act": "list"}"#).expect("a request");
+            until("the answer", || at.join("answers").join(NAME).is_file());
+            let said: Value = serde_json::from_slice(&fs::read(at.join("answers").join(NAME)).expect("it")).expect("JSON");
+            assert_eq!(said, json!({"ok": true, "text": "no job yet"}));
         });
     }
 
-    /// A session can put a link anywhere in its copy, and the runner reads outside the sandbox.
+    /// A session that ends in a panic of its runner would else leave the two threads, and the runner would never end.
     #[test]
-    fn a_request_through_a_link_is_none() {
+    fn a_panic_ends_both_threads() {
         let github = GitHub::start();
-        during(RENEWAL, &github, |at| {
-            fs::create_dir(at.join("theirs")).expect("a folder");
-            fs::write(at.join("theirs").join(NAME), "{}").expect("a file of somebody");
-            symlink(at.join("theirs"), at.join("work").join(SCRATCH).join(ASKS)).expect("a link");
-            std::thread::sleep(LOOK * 4);
-            assert_eq!(fs::read_dir(at.join(ANSWERS)).expect("the folder").count(), 0, "the runner followed a link");
-        });
+        let ended = std::panic::catch_unwind(|| during(RENEWAL, &github, |_| panic!("a fault of the program, in a test")));
+        assert!(ended.is_err() && github.open_tokens().is_empty());
     }
 
     /// GitHub gives no token for a while, and the session goes on with the one that it has.

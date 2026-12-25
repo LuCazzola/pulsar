@@ -3,11 +3,11 @@
 //!
 //! The requests are written by hand, as a program in the session can write them. The session guard is not there: what it notes
 //! of a command that the model typed is put into its memory.
-use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -1036,17 +1036,16 @@ fn a_folder_that_becomes_a_link_leads_nowhere() {
 fn a_fault_in_one_request_stops_neither_the_next_nor_the_locks() {
     let stage = Stage::new();
     let session = stage.session("builder", "code");
-    let asked = Cell::new(0);
+    let asked = AtomicU32::new(0);
     let mut project = session.project();
     project.hands = Box::new(|| {
-        asked.set(asked.get() + 1);
-        assert_ne!(asked.get(), 1, "a fault of the program, in a test");
+        assert_ne!(asked.fetch_add(1, Ordering::Relaxed), 0, "a fault of the program, in a test");
         session.hands()
     });
     let work = stage.work();
     let start = desk::Moment::now().expect("a time");
-    let passed = Cell::new(0.0);
-    let clock = || desk::Moment::now().map(|now| desk::Moment { running: now.running + passed.get(), start: start.start.clone(), ..now });
+    let passed = Mutex::new(0.0);
+    let clock = || desk::Moment::now().map(|now| desk::Moment { running: now.running + *passed.lock().expect("a time"), start: start.start.clone(), ..now });
     let mut locks = Locks::with_clock(&session.computer, "demo", "demo-builder", clock).expect("the locks");
     locks.take(Name::Issue(5), &session.hands().expect("a token")).expect("a lock");
     let sign = locks.mine()[&Name::Issue(5)].clone();
@@ -1055,7 +1054,7 @@ fn a_fault_in_one_request_stops_neither_the_next_nor_the_locks() {
     desk.look();
     assert!(session.answer(&names[0]).expect("an answer").is_err_and(|why| why.contains("fault of its own")));
     assert_eq!(session.answer(&names[1]), Some(Ok("{}".into())));
-    passed.set(400.0);
+    *passed.lock().expect("a time") = 400.0;
     desk.look();
     assert_ne!(desk.locks.mine()[&Name::Issue(5)], sign, "a new sign");
     // An answer that cannot be written ends nothing either.

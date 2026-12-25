@@ -129,7 +129,7 @@ pub struct Locks<'a> {
     unsure: BTreeSet<Name>,
     /// When the last signs were given, in the time since the start of the computer.
     signed: f64,
-    clock: Box<dyn Fn() -> Result<Moment> + 'a>,
+    clock: Box<dyn Fn() -> Result<Moment> + Send + 'a>,
 }
 
 impl<'a> Locks<'a> {
@@ -139,7 +139,7 @@ impl<'a> Locks<'a> {
     }
 
     /// The same with another clock, for a test.
-    pub fn with_clock(computer: &'a Computer, repo: &str, agent: &str, clock: impl Fn() -> Result<Moment> + 'a) -> Result<Locks<'a>> {
+    pub fn with_clock(computer: &'a Computer, repo: &str, agent: &str, clock: impl Fn() -> Result<Moment> + Send + 'a) -> Result<Locks<'a>> {
         let here = Identity::here(computer)?;
         Ok(Locks {
             computer,

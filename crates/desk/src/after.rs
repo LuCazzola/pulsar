@@ -6,7 +6,7 @@ use base::text::cut;
 use github::Asks;
 use github::data::Pull;
 
-use crate::Project;
+use crate::{Locks, Project};
 use crate::project::PREFIX;
 use crate::review::{Merging, merge_one};
 
@@ -70,4 +70,14 @@ pub fn delete_ended(project: &Project) -> Vec<String> {
         lines.push(format!("leftover branches were not looked at: {}", cut(fault.first_line(), 160)));
     }
     lines
+}
+
+/// Take away the locks that a computer that never came back left.
+pub fn delete_old_locks(project: &Project) -> Vec<String> {
+    if project.is_paused() {
+        return Vec::new();
+    }
+    let swept = || Locks::of(project.computer, project.routine.repo(), project.routine.id())?.sweep(&(project.hands)()?);
+    let told = |fault: base::Fault| format!("old locks were not looked at: {}", cut(fault.first_line(), 160));
+    swept().err().map(told).into_iter().collect()
 }
