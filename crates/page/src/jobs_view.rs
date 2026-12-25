@@ -23,9 +23,21 @@ pub fn jobs(computer: &Computer, repo: &str, said: impl Fn(&str) -> Value) -> Re
     ours.map(shown).collect()
 }
 
+/// What takes the private words out of a text about a job: those of its place, else those of this computer.
+fn names(computer: &Computer, there: Option<&There>) -> Result<Names> {
+    there.map_or_else(|| Names::new(&words_here(computer)), |there| there.names(&[]))
+}
+
+/// `text` about a job, as the page may have it.
+pub fn without_private(computer: &Computer, job: &Job, text: &str) -> Result<String> {
+    let places = every(computer).0;
+    let there = places.iter().find(|place| place.name().as_str() == job.place).map(|place| There::new(computer, place));
+    Ok(names(computer, there.as_ref())?.clean(text))
+}
+
 fn facts(computer: &Computer, job: &Job, place: Option<&Place>) -> Result<Value> {
     let there = place.map(|place| There::new(computer, place));
-    let names = there.as_ref().map_or_else(|| Names::new(&words_here(computer)), |there| there.names(&[]))?;
+    let names = names(computer, there.as_ref())?;
     // After so many hours it is stopped.
     let most = there.map_or(1.5 * job.hours, |there| there.allowed_seconds(job) as f64 / 3600.0);
     Ok(json!({

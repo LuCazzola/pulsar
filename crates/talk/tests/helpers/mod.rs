@@ -208,6 +208,10 @@ impl Jobs for OneJob {
         }))
     }
 
+    fn clean(&self, _: &Id, text: &str) -> Result<String> {
+        Ok(text.into())
+    }
+
     fn stop(&self, _: &Id) -> Result<()> {
         *self.0.lock().expect("a count") += 1;
         Ok(())

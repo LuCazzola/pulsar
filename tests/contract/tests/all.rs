@@ -38,6 +38,8 @@ mod guard_github;
 mod guard_ways;
 #[path = "../attacks/guards.rs"]
 mod guards;
+#[path = "../found/job_answer.rs"]
+mod job_answer;
 #[path = "../attacks/jobs.rs"]
 mod jobs;
 #[path = "../attacks/locks.rs"]
