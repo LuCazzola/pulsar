@@ -69,6 +69,16 @@ mod tests {
         assert_eq!(record.body(), "Long.\n\n- **Done:** it\n- **Left:** nothing\n- **Blocked by:** nothing");
     }
 
+    /// The refusal comes before GitHub is asked: the folder of this `gh` is nowhere.
+    #[test]
+    fn a_record_with_no_field_is_not_posted() {
+        let session = crate::session::sample(std::path::Path::new("/nonexistent"));
+        for record in [Record::default(), Record { left: "the docs".into(), text: " \n".into(), ..Record::default() }] {
+            let said = record.post(&Gh::at("/nonexistent"), &session, 5);
+            assert!(said.as_ref().is_err_and(|fault| fault.to_string().contains("say what changed")), "{said:?}");
+        }
+    }
+
     #[test]
     fn the_last_word_says_what_blocks_an_issue() {
         assert_eq!(blockers("Blocked by #1, #22. Was: ready-for-agent."), Some((Some(vec![1, 22]), "ready-for-agent".into())));

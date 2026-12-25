@@ -126,3 +126,26 @@ impl Folder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_write_follows_no_link() {
+        let around = tempfile::tempdir().expect("a folder");
+        let (theirs, inside) = (around.path().join("theirs"), around.path().join("inside"));
+        fs::create_dir(&inside).expect("a folder");
+        fs::write(&theirs, "theirs").expect("a file");
+        symlink(&theirs, inside.join("linked")).expect("a link");
+        fs::write(inside.join("plain"), "old").expect("a file");
+        let folder = Folder::at(&inside).expect("it opens");
+        for name in ["plain", "linked"] {
+            folder.write(OsStr::new(name), b"new").expect("written");
+            assert_eq!(fs::read_to_string(inside.join(name)).expect("it"), "new", "{name}");
+        }
+        assert_eq!(fs::read_to_string(&theirs).expect("it"), "theirs");
+    }
+}

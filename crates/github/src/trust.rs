@@ -221,4 +221,18 @@ mod tests {
         assert_eq!(whose(owner, "agents/pulsar/main", here()), Whose::Collection);
         assert_eq!(whose(owner, "topic", here()), Whose::Person);
     }
+
+    /// Anybody who may write to the repository can make a branch of the collected work. A person who is trusted to write issues
+    /// is not the owner.
+    #[test]
+    fn a_trusted_persons_branch_of_the_collected_work_is_no_collection() {
+        let policy = sample();
+        for branch in ["agents/pulsar/main", "agents/pulsar/next"] {
+            for (login, id, kind, is) in [("ann", 9, "User", Whose::Person), ("pulsar-x[bot]", 7, "Bot", Whose::Stray)] {
+                let pull = json!({"number": 1, "node_id": "P", "title": "x", "user": {"login": login, "id": id, "type": kind},
+                                  "head": {"ref": branch, "sha": "a", "repo": {"id": 10}}, "base": {"ref": "main", "repo": {"id": 10}}});
+                assert_eq!(policy.whose(&data::read(pull, "a test").expect("a pull request")), is, "{login} {branch}");
+            }
+        }
+    }
 }
