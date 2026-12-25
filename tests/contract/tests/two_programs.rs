@@ -545,3 +545,34 @@ fn a_hostile_repository_gets_the_same_plan_and_starts_nothing() {
     assert_eq!(state(), before);
     assert!(world.github.requests().iter().all(|call| call.method == "GET"), "the plan wrote to GitHub");
 }
+
+/// What the manifests and the workflows of a repository say is a proposal of the checks, the setup command and the hosts.
+#[test]
+fn both_programs_find_the_same_in_each_kind_of_project() {
+    let world = world!().before_setup();
+    for name in ["npm", "yarn", "pnpm", "cargo", "go", "uv", "poetry", "ruff"] {
+        world.program(name, "exit 97");
+    }
+    let node = r#"{"scripts": {"test": "jest", "lint": "eslint .", "typecheck": "tsc", "build": "echo \"no test specified\""}}"#;
+    let workflow = "on: push\njobs:\n  a:\n    steps:\n      - run: npm ci\n      - run: 'npm test'\n      - name: more\n        run: |\n          \
+                    npm run lint\n\n          pip install ruff\n          ruff check .\n      - run: npm test ${{ matrix.x }}\n      - run: go test ./... \\\n";
+    // Each commit adds to the one before.
+    for (files, fact) in [
+        (&[("package.json", node), ("CODEOWNERS", "* @acme\n")][..], "- check types: npm run typecheck   (from: package.json)"),
+        (&[("yarn.lock", "x\n")], "yarn install --frozen-lockfile"),
+        (&[("pnpm-lock.yaml", "x\n")], "pnpm install --frozen-lockfile"),
+        (&[("Cargo.toml", "[package]\n"), ("go.mod", "module x\n")], "- check lint-2: go vet ./..."),
+        (&[("requirements.txt", "pytest\n"), ("tests/test_a.py", "")], "-r requirements.txt pytest"),
+        (&[("pyproject.toml", "[build-system]\n[project.optional-dependencies]\ntest = [\"ruff\"]\n")], "-e '.[test]' pytest ruff"),
+        (&[("poetry.lock", "x\n")], "poetry run ruff check"),
+        (&[("uv.lock", "x\n"), ("ruff.toml", "")], "uv sync --locked"),
+        (
+            &[(".github/workflows/ci.yml", workflow), (".github/workflows/pulsar-owner.yml", "      - run: make test\n")],
+            "(from: the CI: ci.yml)",
+        ),
+    ] {
+        world.merge(ACME, files);
+        let text = same_plan(&world, &[]);
+        assert!(text.contains(fact), "no `{fact}`: {text}");
+    }
+}

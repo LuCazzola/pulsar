@@ -8,6 +8,7 @@ use base::repository::COLLECT;
 use base::team::{self, AGENTS};
 use base::text::{ascii_json, line_of, mark_of, plain_line, sha256};
 use base::{Computer, Fault, Result, Table, claude_code, fail, files, tables};
+use github::app;
 use github::milestones::BUCKET;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -197,10 +198,8 @@ impl Draft<'_> {
     }
 
     fn persons_part(&self) -> Vec<&'static str> {
-        let config = &self.project.computer.config;
-        let has_app = ["env", "pem"].iter().all(|ending| config.join(format!("{}.app.{ending}", self.project.repo)).is_file());
         let mut out = Vec::new();
-        if !has_app {
+        if !app::is_here(self.project.computer, &self.project.repo) {
             out.push("press \"Create\" and \"Install\" on GitHub, for the agents' app");
         }
         if !self.installed() {
