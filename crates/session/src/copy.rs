@@ -79,6 +79,20 @@ impl WorkingCopy {
         exclude.write_all(format!("\n{SCRATCH}/\n").as_bytes())
     }
 
+    /// Make a copy that a session wrote in ready for its next start: the folder for its notes is one, and has no report.
+    pub fn without_report(&self) -> Result<()> {
+        let clear = || {
+            let (top, scratch) = (self.top()?, OsStr::new(SCRATCH));
+            if top.stands(scratch)? != Stands::Folder {
+                top.remove(scratch)?;
+                top.make(scratch)?;
+            }
+            let (above, report) = top.above(Path::new(REPORT))?;
+            above.remove(report)
+        };
+        clear().map_err(|error| Fault::at(&self.0.join(REPORT), error))
+    }
+
     /// Bring one path of the checkout into the copy. A link comes as a link, as git would commit it. The last commit can hold
     /// one in the place of a folder that is here now: it goes, so nothing is written through it.
     fn take(&self, checkout: &Path, name: &Path) -> io::Result<()> {
@@ -287,6 +301,23 @@ fn clear(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_that_a_session_wrote_in_starts_again_with_no_report_and_no_link() {
+        let (folder, copy) = made();
+        let theirs = folder.path().join("their-notes");
+        fs::create_dir(&theirs).expect("a folder");
+        fs::write(theirs.join("report.md"), "theirs").expect("a file");
+        clear(&copy.folder().join(SCRATCH)).expect("it goes");
+        symlink(&theirs, copy.folder().join(SCRATCH)).expect("a link in the place of the notes");
+        copy.without_report().expect("a folder for the notes");
+        assert_eq!(fs::read_to_string(theirs.join("report.md")).ok().as_deref(), Some("theirs"), "it went through a link");
+        for name in ["report.md", "notes.md"] {
+            fs::write(copy.folder().join(SCRATCH).join(name), "old").expect("a plain folder");
+        }
+        copy.without_report().expect("no report");
+        assert_eq!(copy.names_in(SCRATCH), ["notes.md"]);
+    }
 
     /// The person's checkout, and the copy that is made of it.
     #[test]

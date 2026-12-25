@@ -28,7 +28,8 @@ pub const RULES: &Template = &Template {
     text: include_str!("../../../templates/PROJECT_RULES.md"),
     own: true,
 };
-const WORKFLOW: &Template = &Template {
+/// It passes the owner's own pull requests, and only the copy on the default branch runs.
+pub const WORKFLOW: &Template = &Template {
     name: "github/workflows/pulsar-owner.yml",
     target: ".github/workflows/pulsar-owner.yml",
     text: include_str!("../../../templates/github/workflows/pulsar-owner.yml"),

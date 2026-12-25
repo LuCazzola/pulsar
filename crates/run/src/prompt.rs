@@ -13,7 +13,13 @@ use session::reach::mark_of;
 /// Shorter checks need no word in a prompt, in minutes.
 const SHORT: f64 = 2.0;
 
+/// The first words to a session that goes on.
+const CUT: &str = "This session was cut off before it finished, and it now continues in the same working copy. Run `git status` and check \
+                   what is already pushed, then go on from where you stopped. Do not start the task again.";
+
 pub struct Prompt<'a> {
+    /// The session was cut, and knows its task from the start of its conversation.
+    pub goes_on: bool,
     pub routine: &'a Routine,
     pub briefing: &'a Briefing,
     /// What a run adds, such as the milestones that the person prefers.
@@ -34,19 +40,15 @@ pub struct Prompt<'a> {
 
 impl Prompt<'_> {
     pub fn text(&self, computer: &Computer) -> String {
-        let (texts, target) = (self.briefing.folder().display(), self.routine.text("target"));
-        let mut out = self.briefing.opening(self.routine);
-        if !target.is_empty() {
-            out += &format!(" Your target branch is {target}.");
-        }
-        out += &of_lines(self.routine, &routines::of(computer, self.routine.repo()));
+        let texts = self.briefing.folder().display();
+        let mut out = if self.goes_on { CUT.to_string() } else { self.task(computer) };
         if !self.extra.is_empty() {
             out += &format!("\n\n{}", self.extra);
         }
         out += &format!(
             "{}\n\n Your GitHub identity is `{}`. This session is `{}`: write it in the header line of each record (`{texts}/RECORD.md`). The \
              command `pulsar` is {}, when the shell does not find it.",
-            self.project,
+            if self.goes_on { "" } else { self.project },
             self.identity,
             self.tag,
             self.program.display()
@@ -64,10 +66,20 @@ impl Prompt<'_> {
             "\n\nTake {tasks} task(s) at most. This session is stopped at {}; finish and record before then.",
             self.ends.strftime("%H:%M")
         );
-        if !self.ranking.is_empty() {
+        if !self.ranking.is_empty() && !self.goes_on {
             out += &format!("\n\n{}", self.ranking);
         }
         out
+    }
+
+    /// Who a new session is, and which work is its own.
+    fn task(&self, computer: &Computer) -> String {
+        let target = self.routine.text("target");
+        let mut out = self.briefing.opening(self.routine);
+        if !target.is_empty() {
+            out += &format!(" Your target branch is {target}.");
+        }
+        out + &of_lines(self.routine, &routines::of(computer, self.routine.repo()))
     }
 }
 

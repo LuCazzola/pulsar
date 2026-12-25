@@ -40,6 +40,17 @@ impl Look {
     }
 }
 
+/// That a look raised no alarm. Only [`look_after`] makes one, so what asks for it cannot run without a look.
+#[derive(Debug)]
+pub struct NoAlarm(());
+
+/// The look after work is done. A look that broke is an alarm too. No answer of GitHub is none, so approved work still goes in.
+pub fn look_after(computer: &Computer, repo: &str, url: &str) -> (Look, Option<NoAlarm>) {
+    let looked = look(computer, repo, url).unwrap_or_else(|fault| Look::Broken(fault.to_string()));
+    let passed = (!matches!(looked, Look::Broken(_))).then_some(NoAlarm(()));
+    (looked, passed)
+}
+
 /// What pulsar saw last: `watch/<repo>.json`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Note {
@@ -108,11 +119,14 @@ fn judge(computer: &Computer, repo: &str, ask: impl FnOnce(Option<i64>) -> Resul
             (Note { blind, ..known }, Some(format!("It is not known who changed the default branch: {why}")))
         }
     };
-    let broken = broken.map(|why| format!("{why}. Pulsar is paused. Then run `pulsar resume` in a terminal"));
     // The pause comes first. A stop between the two leaves the old note, and the next look tells it again.
-    if let Some(why) = &broken {
-        pause::stop(computer, repo, why)?;
-    }
+    let broken = broken.map(|found| {
+        let why = format!("{found}. Pulsar is paused. Then run `pulsar resume` in a terminal");
+        pause::stop(computer, repo, &why).map(|()| why).map_err(|fault| {
+            Fault::new(format!("{found}. Pulsar could not write its pause, so each start looks again until it can: {fault}"))
+        })
+    });
+    let broken = broken.transpose()?;
     keep(&file, note)?;
     trouble::note(computer, repo, "watch", unknown.as_deref().unwrap_or(""), None)?;
     Ok(match (broken, unknown) {
@@ -320,7 +334,8 @@ mod tests {
         let place = Place::new();
         place.write(r#"{"id": 1}"#);
         fs::write(place.computer.state.join("paused"), "no folder").expect("a file");
-        assert!(place.look(json!([entry(2, "pulsar-x[bot]", "Bot")])).is_err());
+        let fault = place.look(json!([entry(2, "pulsar-x[bot]", "Bot")])).expect_err("no pause").to_string();
+        assert!(fault.starts_with("the agents' app changed `main`") && fault.contains("state/paused"), "{fault}");
         assert_eq!(place.note(), json!({"id": 1}));
     }
 

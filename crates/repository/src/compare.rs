@@ -153,7 +153,7 @@ pub(crate) fn state_of(mine: Option<&str>, template: &Template) -> State {
 }
 
 /// The section that starts at `heading`, up to the next heading of the same level.
-pub(crate) fn section(text: &str, heading: &str) -> Option<String> {
+pub fn section(text: &str, heading: &str) -> Option<String> {
     let level = format!("{} ", heading.split(' ').next().unwrap_or(heading));
     let mut lines = text.lines().skip_while(|line| *line != heading);
     let first = lines.next()?;

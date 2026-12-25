@@ -5,12 +5,11 @@
 //! each change of them since. That is the person's yes, and a line tells what changed.
 use std::path::PathBuf;
 
-use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 
 use crate::programs::must;
 use crate::repository::{CONFIG, Clone};
-use crate::text::{json as shown, line_of, plain_line};
+use crate::text::{json as shown, line_of, plain_line, sha256};
 use crate::{Computer, Fault, Result, Table, fail, files, github, routines, tables, trouble};
 
 const SECTIONS: [&str; 10] = ["environment", "checks", "sandbox", "trust", "identity", "protect", "budget", "limits", "merge", "review"];
@@ -50,8 +49,7 @@ fn binding(clone: &Clone, commit: &str) -> Result<Table> {
         // Python hashes the text with its line ends as `\n`.
         let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
         let bytes = if std::str::from_utf8(&bytes).is_ok() { text.as_bytes() } else { &bytes };
-        let mark: String = digest(&SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-        return Ok(Table::from_iter([(CONFIG.to_string(), mark.into())]));
+        return Ok(Table::from_iter([(CONFIG.to_string(), sha256(bytes).into())]));
     };
     let mut out = Table::new();
     for section in SECTIONS {
@@ -181,11 +179,18 @@ fn head_of(clone: &Clone) -> Result<String> {
 
 /// All that binds in a commit, for a person who accepted nothing of it yet: each setting, or the text of the file.
 fn everything(clone: &Clone, commit: &str, settings: &Table) -> Vec<String> {
-    if !settings.contains_key(CONFIG) {
-        return settings.iter().map(|(name, value)| format!("{name}: {}", shown(value))).collect();
-    }
     let bytes = clone.show(commit, CONFIG).unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);
+    if !settings.contains_key(CONFIG) {
+        // In the order of the file, so that a person finds each one there.
+        let place = |name: &str| {
+            let (section, key) = name.split_once('.').unwrap_or((name, ""));
+            (SECTIONS.iter().position(|one| *one == section), tables::written_order(&text, section).iter().position(|one| one == key))
+        };
+        let mut all: Vec<(&String, &Value)> = settings.iter().collect();
+        all.sort_by_key(|(name, _)| if *name == ZONE { (usize::MAX, None) } else { (place(name).0.unwrap_or(usize::MAX), place(name).1) });
+        return all.into_iter().map(|(name, value)| format!("{name}: {}", shown(value))).collect();
+    }
     let more = text.lines().count().saturating_sub(TEXT_LINES);
     let mut out = vec![format!("{CONFIG}:")];
     out.extend(text.lines().take(TEXT_LINES).map(|line| format!("    {line}")));
@@ -227,6 +232,11 @@ impl Shown {
             }
         };
         Ok(Shown { commit, settings, lines: lines.iter().map(|line| plain_line(line)).collect() })
+    }
+
+    /// Name to value of each setting there that decides what runs here, the accepted ones too.
+    pub fn settings(&self) -> &Table {
+        &self.settings
     }
 
     /// The commit, as a person reads it.

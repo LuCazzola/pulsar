@@ -484,6 +484,7 @@ dependencies = [
  "serde",
  "serde_json",
  "session",
+ "setup",
  "tempfile",
 ]
 
@@ -702,6 +703,21 @@ dependencies = [
  "regex",
  "ring",
  "rustix",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "setup"
+version = "0.4.0-dev"
+dependencies = [
+ "base",
+ "github",
+ "jiff",
+ "regex",
+ "repository",
+ "ring",
+ "serde",
  "serde_json",
  "tempfile",
 ]
