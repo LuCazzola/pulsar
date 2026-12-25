@@ -22,9 +22,11 @@ fn rust(texts: &[String]) -> Vec<String> {
 }
 
 /// What Python's `read_shape` said to the same texts in the same order, at commit 76a505a: each line is how many in a row got
-/// one answer, then the answer. A change of the tables below needs the lines for the new texts, written by hand.
+/// one answer, then a tab and the answer. A line
+/// with a count alone is for texts that were taken. A change of the tables below needs the lines for the new texts,
+/// written by hand.
 fn fixed() -> Vec<String> {
-    let lines = include_str!("fixed/shape.txt").lines().map(|line| line.split_once('\t').expect("<count> <answer>"));
+    let lines = include_str!("fixed/shape.txt").lines().map(|line| line.split_once('\t').unwrap_or((line, "")));
     lines.flat_map(|(count, why)| std::iter::repeat_n(why.to_string(), count.parse().expect("a count"))).collect()
 }
 
