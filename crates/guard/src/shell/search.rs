@@ -183,6 +183,24 @@ const HOLDERS: [(&str, &str); 30] = [
 /// The same call with a range of letters, which is one word when both its ends are the same.
 const RANGES: [&str; 4] = ["g{h..h} pr list", "{g..g}h pr list", "{g..f}h pr list", "{g..g}{h..h..2} pr list"];
 
+/// The same call with an expansion in the name of the program, which can be empty or give its letters.
+const EXPANSIONS: [&str; 14] = [
+    "g${x}h pr list",
+    "g$1h pr list",
+    "g\"$x\"h pr list",
+    "gh$x pr list",
+    "${x-g}h pr list",
+    "${x:-gh} pr list",
+    "\"${x:-gh}\" pr list",
+    "${x:=g}\"h\" pr list",
+    "g${x+h} pr list",
+    "${x-${y-gh}} pr list",
+    "g$(:)h pr list",
+    "g\"$(:)\"h pr list",
+    "g$(: $(:))h pr list",
+    "g`:`h pr list",
+];
+
 /// Made-up texts, always the same ones for one seed.
 struct Texts(u64);
 
@@ -202,11 +220,15 @@ impl Texts {
             let mut text: String = (0..before).map(|_| self.one_of(&SIGNS)).collect();
             if self.below(4) == 0 {
                 let (start, end) = HOLDERS[self.below(HOLDERS.len())];
-                let call = if self.below(4) == 0 { self.one_of(&RANGES) } else { self.one_of(&CALLS) };
+                let call = match self.below(8) {
+                    0 | 1 => self.one_of(&RANGES),
+                    2 | 3 => self.one_of(&EXPANSIONS),
+                    _ => self.one_of(&CALLS),
+                };
                 let call = call.trim_matches('\''); // more of these quotes would end those of the holder
                 text += &[start, call, end].concat();
             } else {
-                text += self.one_of(&CALLS);
+                text += if self.below(4) == 0 { self.one_of(&EXPANSIONS) } else { self.one_of(&CALLS) };
             }
             (0..after).for_each(|_| text += self.one_of(&SIGNS));
             text += self.one_of(&ENDS);

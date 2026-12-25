@@ -305,6 +305,118 @@ fn value_in(inside: &str) -> &str {
     value.trim_start_matches(|c: char| c.is_whitespace() || ":-+=?#%/^,".contains(c))
 }
 
+/// A text with another one in the place of each expansion. `put` gets the inside of a `${...}`, the name behind a `$`, or "" for a
+/// command. The commands come beside it, filled in too. It takes one look at each sign, so a long text costs little. What has no end
+/// stays as it is.
+fn filled(text: &str, put: fn(&str) -> &str) -> (String, Vec<String>) {
+    #[derive(PartialEq)]
+    enum Open {
+        Command,
+        Backquote,
+        /// With a backslash: it lies in other backquotes, or in quotes that something else runs.
+        Escaped,
+        Brace,
+        Bracket,
+    }
+    const MOST_OPEN: usize = 1_000; // each one can move all that it holds
+    let (mut out, mut commands, mut open, mut at) = (String::new(), Vec::new(), Vec::<(Open, usize)>::new(), 0);
+    while let Some(c) = text[at..].chars().next() {
+        let (rest, last) = (&text[at + c.len_utf8()..], open.last().map(|(what, _)| what));
+        let begins = match (c, rest.as_bytes().first()) {
+            _ if open.len() >= MOST_OPEN => None,
+            ('$', Some(b'(')) => Some((Open::Command, 2)),
+            ('$', Some(b'{')) => Some((Open::Brace, 2)),
+            ('`', _) if last != Some(&Open::Backquote) => Some((Open::Backquote, 1)),
+            ('\\', Some(b'`')) if last != Some(&Open::Escaped) => Some((Open::Escaped, 2)),
+            ('(', _) if last.is_some() => Some((Open::Bracket, 1)),
+            _ => None,
+        };
+        if let Some((what, long)) = begins {
+            open.push((what, out.len()));
+            out.push_str(&text[at..at + long]);
+            at += long;
+            continue;
+        }
+        at += c.len_utf8();
+        match (c, last) {
+            ('\\', _) if !rest.starts_with('`') => at += usize::from(rest.starts_with('\n')),
+            ('$', _) if name_long(rest.as_bytes()) > 0 => {
+                let long = name_long(rest.as_bytes());
+                out.push_str(put(&rest[..long]));
+                at += long;
+            }
+            // In a command, a `)` in quotes closes nothing. Where they hold an expansion, they can be the end of quotes around it.
+            ('\'', Some(Open::Command | Open::Bracket)) => {
+                let quoted = rest.split_once('\'').map(|(quoted, _)| quoted).filter(|quoted| !quoted.contains(['$', '`']));
+                at += quoted.map_or(0, |quoted| quoted.len() + 1);
+            }
+            (')', Some(Open::Command)) | ('`', Some(Open::Backquote)) | ('\\', Some(Open::Escaped)) | ('}', Some(Open::Brace)) => {
+                let (what, from) = open.pop().expect("the last one was just seen");
+                let mut inside = out.split_off(from);
+                at += usize::from(what == Open::Escaped);
+                if what == Open::Brace {
+                    out.push_str(put(&inside[2..]));
+                } else {
+                    out.push_str(put(""));
+                    commands.push(inside.split_off(if what == Open::Backquote { 1 } else { 2 }));
+                }
+            }
+            _ => {
+                if (c, last) == (')', Some(&Open::Bracket)) {
+                    open.pop();
+                }
+                out.push(c);
+            }
+        }
+    }
+    (out, commands)
+}
+
+/// Of `name:-value`: whether it has the `:`, its sign, and the value. None where the shell puts no such value.
+fn value_for(inside: &str) -> Option<(bool, char, &str)> {
+    let rest = &inside[name_long(inside.as_bytes())..];
+    let rest = rest.strip_prefix('[').and_then(|index| index.split_once(']')).map_or(rest, |(_, rest)| rest);
+    let (colon, rest) = rest.strip_prefix(':').map_or((false, rest), |rest| (true, rest));
+    let sign = rest.chars().next().filter(|sign| "-=+".contains(*sign))?;
+    Some((colon, sign, &rest[1..]))
+}
+
+/// What an expansion gives when no variable has a value.
+fn when_unset(inside: &str) -> &str {
+    value_for(inside).filter(|(_, sign, _)| *sign != '+').map_or("", |(_, _, value)| value)
+}
+
+/// What an expansion gives when each variable is set. Its own text is not known here, so it counts as empty.
+fn when_set(inside: &str) -> &str {
+    value_for(inside).filter(|(colon, sign, _)| *colon || *sign == '+').map_or("", |(_, _, value)| value)
+}
+
+/// Whether an expansion stands inside the name of a program, which is the part behind the last `/`, or can give the name. One in
+/// front is no question: [`base`] leaves it out. A word that is no `program` can be one behind `env` and the like, so there only
+/// the names that a guard looks for count.
+fn hides_a_name(word: &str, program: bool) -> bool {
+    const EMPTY: &str = "\0";
+    const VALUE: &str = "\u{1}";
+    fn sign(inside: &str) -> &'static str {
+        let value = value_for(inside).map_or("", |(_, _, value)| value.trim_matches(['\0', ' ', '\t', '\n']));
+        // One of more words is read as a command of its own.
+        if value.is_empty() || value.contains(char::is_whitespace) { EMPTY } else { VALUE }
+    }
+    fn name(text: &str) -> &str {
+        text.rsplit('/').next().unwrap_or(text)
+    }
+    if !word.contains(['$', '`']) {
+        return false;
+    }
+    let (shape, _) = filled(word, |inside| sign(inside));
+    let hidden = name(&shape).contains(VALUE) || name(&shape).trim_start_matches(EMPTY).contains(EMPTY);
+    let is_looked_for = |put| {
+        let (text, _) = filled(word, put);
+        ["gh", "git", "pulsar", "eval"].iter().chain(&SHELLS).any(|one| *one == name(text.trim()))
+    };
+    hidden && (program || is_looked_for(when_unset) || is_looked_for(when_set))
+}
+
 /// A here-document whose text comes after this line.
 struct Waiting {
     part: usize,
@@ -361,6 +473,10 @@ impl Reader {
         self.woken |= wakes(&word);
         match std::mem::take(&mut self.want) {
             "" => {
+                let program = !self.list && self.now.words.iter().all(|word| LEADS.contains(&word.as_str()) || is_assignment(word));
+                if hides_a_name(&word, program && !is_assignment(&word)) {
+                    return Err(Unsure); // `g${x}h` and `${x:-gh}` are `gh`
+                }
                 self.regex = word == "=~" || self.regex && word != "]]";
                 self.now.words.extend(spread(&word, &marks)?);
             }
@@ -665,10 +781,15 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) {
 
 /// A text that cannot be read, in each way that the shell can take it. After a fault it can start anew behind a `\` at the end of a
 /// line, so in the second one the lines are apart. In the third one each part of a `{a,b}` is a word. Of a range such
-/// as `{h..k}` the first letter stays, because the program is the first word.
-pub fn ways(text: &str) -> [String; 3] {
+/// as `{h..k}` the first letter stays, because the program is the first word. In the last two each expansion is filled in: when no
+/// variable has a value, and when each has one.
+pub fn ways(text: &str) -> [String; 5] {
     let text = pattern!(r"\{([A-Za-z])\.\.[^{}]*\}").replace_all(text, "$1");
-    [joined(&text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " "))]
+    let whole = |put| {
+        let (text, commands) = filled(&text, put);
+        joined(&[vec![text], commands].concat().join("\n"))
+    };
+    [joined(&text), joined(&text.replace('\\', "")), joined(&text.replace(['{', ',', '}'], " ")), whole(when_unset), whole(when_set)]
 }
 
 /// A text without what the shell takes away before it runs a word: `g'h'` is `gh`, and `${x:-gh}` and `$1gh` can be. A line that
@@ -923,6 +1044,45 @@ mod tests {
         }
     }
 
+    /// Bash 5.2 runs `gh` in each of them, some only where x has a value.
+    #[test]
+    fn an_expansion_in_the_name_of_a_program_does_not_hide_it() {
+        for name in [
+            "g${x}h",
+            "g$1h",
+            "g\"$x\"h",
+            "\"g${x}h\"",
+            "gh$x",
+            "${x}g${x}h",
+            "${x-g}h",
+            "${x:-gh}",
+            "\"${x:-gh}\"",
+            "${x:=gh}",
+            "${x+gh}",
+            "${x:-/bin/gh}",
+            "/bin/g${x}h",
+            "${x-${y-gh}}",
+            "g${x+y}h",
+            "g${x-y}h",
+            "g$(:)h",
+            "g$(echo $(:) ')' >&2)h",
+            "g\"$(:)\"h",
+            "g`:`h",
+            "$HOME/${x:-gh}",
+        ] {
+            for (start, end) in [("", ""), ("env ", ""), ("A=1 command ", ""), ("trap '", "' EXIT"), ("eval \\\n ", "")] {
+                let text = format!("{start}{name} a{end}");
+                if !(start.contains('\'') && name.contains('\'')) {
+                    assert_eq!(seen(&text), (true, true), "{text}");
+                }
+            }
+            assert!(read(&format!("{name} a")).is_err(), "{name}");
+        }
+        for text in ["PS4=\"\\`g`:`h a\\`\"; set -x; :", "[ -v a'[$('\"g\"$(:)\"h a)]\" ]\necho 'x'"] {
+            assert_eq!(seen(text), (true, true), "{text}");
+        }
+    }
+
     #[test]
     fn a_harmless_text_near_these_can_still_be_read() {
         for text in [
@@ -936,6 +1096,14 @@ mod tests {
             "for i in {1..5}; do echo $i; done",
             "awk '{ print $1 }' x",
             "PS4='+ '; set -x",
+            "$HOME/bin/tool x",
+            "\"$PYTHON\" x.py",
+            "./target/$P/tool x",
+            "\"$(dirname \"$x\")/run\" x",
+            "${x:-bin}/tool a$x.txt b$(date)c",
+            "env A=a$x tool \"a ${x:-b} c\"",
+            "files=(a$x.txt b$(date)c)",
+            "for f in a$x b${x}c; do cat \"$f\"; done",
         ] {
             assert!(read(text).is_ok(), "{text}");
         }
