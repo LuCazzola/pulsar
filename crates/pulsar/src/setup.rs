@@ -324,7 +324,7 @@ fn says_the_person(computer: &Computer, project: &Project, number: &Number, plan
 fn last_steps(computer: &Computer, repo: &str, root: &Path) -> Result<()> {
     let agent = agent::named("")?;
     let commands = agent.skill_commands();
-    if !commands.is_empty() && claude_code::plugin_copies(computer).is_empty() {
+    if !commands.is_empty() && claude_code::plugin_folders(computer).is_empty() {
         let mut taken = false;
         for words in commands {
             let Some((program, words)) = words.split_first() else { continue };

@@ -7,6 +7,7 @@
 //! - What a session may not do itself is a request to the runner: [`asking`].
 //! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
 //! - [`runner`] is the runner's own way there. No command of a session has it.
+//! - [`download`] brings a file of a release, with no token.
 //! - `guard` decides who is trusted. [`trust`] and [`writers`] bring it GitHub's answers. No other module asks it.
 //!
 //! ## Decisions
@@ -24,6 +25,7 @@ pub mod asking;
 pub mod blocks;
 pub mod collection;
 pub mod data;
+pub mod download;
 pub mod gh;
 pub mod labels;
 pub mod lines;

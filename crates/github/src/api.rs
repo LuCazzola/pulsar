@@ -38,6 +38,13 @@ pub fn address() -> String {
     base::computer::variable("PULSAR_GITHUB_API").unwrap_or_else(|| "https://api.github.com".into())
 }
 
+/// How each call over HTTPS is secured.
+pub(crate) fn tls() -> TlsConfig {
+    #[expect(deprecated, reason = "it has no post-quantum keys yet, and the library that has them needs the owner's yes")]
+    let ring = rustls::crypto::ring::default_provider();
+    TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(ring)).build()
+}
+
 pub struct Api {
     agent: Agent,
     address: String,
@@ -49,11 +56,8 @@ impl Api {
     }
 
     pub fn at(address: &str) -> Api {
-        #[expect(deprecated, reason = "it has no post-quantum keys yet, and the library that has them needs the owner's yes")]
-        let ring = rustls::crypto::ring::default_provider();
-        let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(ring)).build();
         let config = Agent::config_builder()
-            .tls_config(tls)
+            .tls_config(tls())
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
             // From HTTPS no redirect leads to a line that others can read, and the token stays with GitHub.
