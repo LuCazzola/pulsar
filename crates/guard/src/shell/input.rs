@@ -2,7 +2,8 @@
 //!
 //! All of it must be written in the call, with no variable, no pattern and no file in it, and it is read as commands, so a guard
 //! sees it. Any other input is refused.
-use super::{CLOSERS, Part, Unsure, base, is_shell, last_part, lock_script, read_at, run_by_builtin, script_of};
+use super::options::arguments;
+use super::{CLOSERS, Part, Unsure, base, is_shell, last_part, lock_script, read_at, run_by_builtin};
 use crate::running::{LEADS, PRINTS, is_assignment};
 use crate::shell::names;
 
@@ -26,7 +27,8 @@ fn program(words: &[String]) -> Option<usize> {
 fn shell_at(words: &[String]) -> Option<usize> {
     let names = names(words).0;
     let is_one = |at: &usize| {
-        let dot = [".", "source"].contains(&words[*at].as_str()) && words.get(at + 1).is_some_and(|file| !is_file(file));
+        let mut behind = words[at + 1..].iter().skip_while(|word| *word == "--");
+        let dot = [".", "source"].contains(&words[*at].as_str()) && behind.next().is_some_and(|file| !is_file(file));
         is_shell(&words[*at]) || dot
     };
     // `xargs` gives its input to the program as words.
@@ -70,14 +72,14 @@ fn unexpanded(word: &str) -> String {
 
 /// Whether a word can be empty, or anything: it is all expansions, or a pattern, or the name that `find` puts in for `{}`.
 /// The reader ends a word at a `(`, so `@(`, `+(` and `!(` leave their first sign at its end.
-fn is_open(word: &str) -> bool {
+pub(super) fn is_open(word: &str) -> bool {
     let pattern = word.contains(['*', '?', '[']) || word.contains("{}") || word.len() > 1 && word.ends_with(['@', '+', '!']);
     !word.is_empty() && (unexpanded(word).is_empty() || pattern)
 }
 
 /// Whether a word surely names a file that is not an input of the process. The folder says nothing, because a `cd` can have gone
 /// anywhere: `cd /dev; bash stdin`. So the last part of the name decides.
-fn is_file(word: &str) -> bool {
+pub(super) fn is_file(word: &str) -> bool {
     let (part, letters) = last_part(word);
     // `~`, `~+` and `~-` are the value of a variable.
     if is_open(word) || part == word && word.starts_with('~') {
@@ -110,6 +112,12 @@ fn places(options: &[String]) -> Vec<&str> {
     (0..options.len()).filter_map(place).filter(|place| !place.is_empty()).chain(["{}"]).collect()
 }
 
+/// What counts for the shell at `at` when one of its options is not known. A shell that surely is a program reads anything.
+/// Elsewhere the word can be a mere name, as in `grep bash --color x`, so it reads only with no other word behind it.
+fn may_read(words: &[String], at: usize, is_place: impl Fn(&String) -> bool) -> bool {
+    names(words).0.contains(&at) || words[at + 1..].iter().all(|arg| arg.starts_with(['-', '+']) || is_place(arg))
+}
+
 /// Whether `xargs` or `parallel` makes commands of its input: `xargs sh -c`, or `parallel` with no program of its own.
 fn makes_commands(words: &[String]) -> bool {
     let names = names(words).0;
@@ -122,31 +130,32 @@ fn makes_commands(words: &[String]) -> bool {
     let has_place = |text: &String| places.iter().any(|place| text.contains(place));
     (from + 1..words.len()).filter(|at| is_shell(&words[*at])).any(|at| {
         let args = &words[at + 1..];
-        match script_of(args) {
+        let Ok(shell) = arguments(args) else { return may_read(words, at, has_place) };
+        match shell.text {
             // With nothing behind `-c`, or with the place of a word in it, the text is the input.
             Some(text) => args.get(text).is_none_or(has_place),
             // Words of the input come behind the shell. With no file in front of them, they are its options, such as `-c`.
             // `bash -n` runs nothing, so there the words are files that it only reads.
-            None => {
-                let no_exec = |arg: &String| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('n');
-                let no_file = args.iter().all(|arg| arg.starts_with(['-', '+']) || has_place(arg));
-                reads_input(args) || no_file && !args.iter().any(no_exec)
-            }
+            None => shell.from_input || !shell.runs_nothing && args.iter().all(|arg| arg.starts_with(['-', '+']) || has_place(arg)),
         }
     })
 }
 
 /// Whether `env -S` makes words, a shell and its options among them, of one text.
 fn splits_a_string(words: &[String]) -> bool {
-    let is_option =
-        |word: &String| word.starts_with("--split-string") || word.starts_with('-') && !word.starts_with("--") && word.contains('S');
+    // `env` takes a long option also when it is cut short.
+    let long = |name: &str| name.starts_with('s') && "split-string".starts_with(name.split('=').next().unwrap_or_default());
+    let is_option = |word: &String| match word.strip_prefix("--") {
+        Some(name) => long(name),
+        None => word.starts_with('-') && word.contains('S'),
+    };
     names(words).0.iter().any(|at| base(&words[*at]) == "env") && words.iter().any(is_option)
 }
 
 /// Whether a shell reads a file of commands in front of its text or its script, which can be its input.
 fn has_a_start_file(words: &[String]) -> bool {
-    let is_option = |two: &[String]| ["--rcfile", "--init-file"].contains(&two[0].as_str()) && !is_file(&two[1]);
-    words.iter().any(|word| is_shell(word)) && words.windows(2).any(is_option)
+    let is_input = |at: usize| arguments(&words[at + 1..]).is_ok_and(|shell| shell.start_file.is_some_and(|file| !is_file(file)));
+    (0..words.len()).any(|at| is_shell(&words[at]) && is_input(at))
 }
 
 /// Whether a call names an input as the start file of a shell: `BASH_ENV`, and `ENV` for an interactive `sh`.
@@ -154,6 +163,8 @@ fn sets_a_start_file(parts: &[Part]) -> bool {
     let shell = || parts.iter().any(|part| shell_at(&part.words).is_some());
     let words = || parts.iter().flat_map(|part| &part.words);
     words().filter_map(|word| word.split_once('=')).any(|(name, file)| {
+        // `BASH_ENV+=file` and `BASH_ENV[0]=file` set it too.
+        let name = name.split(['+', '[']).next().unwrap_or_default();
         // `ENV=$stage make` is an ordinary call, so `ENV` counts only where a shell stands.
         (name == "BASH_ENV" || name == "ENV" && shell()) && !is_file(file)
     })
@@ -188,46 +199,11 @@ fn takes_commands(words: &[String], level: usize) -> bool {
     if !is_shell(&words[at]) {
         return true; // `. /dev/stdin`
     }
-    if let Some(text) = script_of(args) {
-        return args.get(text).is_some_and(hands_on);
+    let Ok(shell) = arguments(args) else { return may_read(words, at, |_| false) };
+    match shell.text {
+        Some(text) => args.get(text).is_some_and(hands_on),
+        None => shell.from_input,
     }
-    reads_input(args)
-}
-
-/// Whether a shell with these arguments, and no `-c`, can read its commands from its input. Both guards ask here.
-pub(crate) fn reads_input(args: &[String]) -> bool {
-    // With `-n` it runs nothing, so then an open word behind it is taken for the script.
-    let mut no_exec = false;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if is_open(arg) {
-            return !no_exec; // it can be empty, or `-s`
-        }
-        let short = arg.starts_with('-') && !arg.starts_with("--");
-        no_exec = (no_exec || short && arg.contains('n')) && !arg.starts_with('+');
-        match arg.as_str() {
-            "--version" | "--help" => return false,
-            // The end of `find -exec`, and no script.
-            ";" | "+" => return !no_exec,
-            "-" => return !no_exec,
-            "--" => return !no_exec && args.next().is_none_or(|file| !is_file(file)),
-            _ if short && arg.contains('s') => return !no_exec,
-            "--rcfile" | "--init-file" => {
-                if args.next().is_some_and(|value| is_open(value)) {
-                    return !no_exec;
-                }
-            }
-            _ if (short || arg.starts_with('+')) && arg.ends_with(['o', 'O']) => {
-                // `-o pipefail`
-                if args.next().is_some_and(|value| is_open(value)) {
-                    return !no_exec;
-                }
-            }
-            _ if arg.starts_with(['-', '+']) => {}
-            file => return !no_exec && !is_file(file),
-        }
-    }
-    !no_exec
 }
 
 /// A text as `printf` or `echo -e` puts it out. A sign that is spelled by its number can be any, so it is refused.

@@ -140,6 +140,7 @@ This does not cover the files that your setup command starts, such as a `Makefil
     - The error output in a pipe, as with `2>&1` and `|&`: beside it, only `echo` and `printf` may stand in front of the shell.
     - What `env -S` splits, and what `xargs` hands on. A quote or a `\` in the input of `xargs` is refused.
     - A shell that puts its output into another shell is refused.
+  - **The options of a shell are read as bash reads them**, such as `-login`, `-oe pipefail` and `-c -e <text>`. A shell with an option that the guard does not know is refused.
   - **The end of `$(...)` is sure.** A word that is split over two lines, a `)` in an open index or a `#` behind a `)` makes it doubtful, and the call is refused.
   - **The name of a program is no pattern.** `?h`, `*` and `@(gh)` are refused.
 

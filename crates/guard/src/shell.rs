@@ -9,6 +9,7 @@ use crate::{Refused, pattern};
 use Unsure::{Case, Escape, Form, Input, Name, Open, Output, Quote};
 
 pub(crate) mod input;
+pub(crate) mod options;
 
 /// How deep quotes and brackets may lie in each other, and commands in commands.
 const DEEPEST: usize = 40;
@@ -34,6 +35,8 @@ pub enum Unsure {
     Output,
     /// A shell in it reads commands that the text does not show.
     Input,
+    /// A shell in it has an option that is not known, so it is not known what the shell reads.
+    Option,
     /// The name of a command in it is not one plain word.
     Name(String),
 }
@@ -57,6 +60,9 @@ impl From<Unsure> for Refused {
                 "A shell in it can read commands from its input, and they are not all written in this call. Put the commands into the \
                  call itself, without a pipe into a shell, a variable or a file in them, or give the shell a file as its argument",
             ),
+            Unsure::Option => {
+                form("A shell in it has an option that the guard does not know. Write the option as one letter, or leave it out")
+            }
             Name(name) => format!(
                 "the guard cannot read the name of the command `{}`. Write it as one plain word, such as `git` or \"$HOME/bin/tool\": no \
                  quote, backslash, brace or variable inside the name",
@@ -1436,12 +1442,6 @@ pub fn lock_script(words: &[String]) -> Option<&String> {
     words.get(option + 1)
 }
 
-/// Where the text of `sh -c <text>` stands in the arguments of a shell.
-pub fn script_of(args: &[String]) -> Option<usize> {
-    let is = |word: &String| word.strip_prefix('-').is_some_and(|on| on.ends_with('c') && on.bytes().all(|c| c.is_ascii_alphabetic()));
-    args.iter().position(is).map(|at| at + 1)
-}
-
 /// The texts that a builtin of the shell runs as commands: the arguments of `trap` and the like, and the input of `.`.
 pub fn run_by_builtin(part: &Part) -> Vec<String> {
     let words = &part.words;
@@ -1493,7 +1493,12 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) -> Result<(), Unsure> 
             if base(&part.words[shell]) == "eval" {
                 texts.push(args.join(" "));
             } else {
-                texts.extend(script_of(args).and_then(|at| args.get(at)).cloned());
+                match options::arguments(args) {
+                    Ok(shell) => texts.extend(shell.text.and_then(|at| args.get(at)).cloned()),
+                    // `grep bash --color` starts no shell.
+                    Err(why) if names(&part.words).0.contains(&shell) => return Err(why),
+                    Err(_) => {}
+                }
             }
             texts.extend(part.input.iter().cloned()); // also `eval . /dev/stdin`
         }
@@ -2539,6 +2544,76 @@ mod tests {
             "case $x in\n  a) ls ;;\n  *)\n    ls ;;\nesac",
             "for f in *; do ls; done; ! (ls)",
             "[[ $a == @(b|c) ]]; ((a*(b+1))); echo !(a) $((a*(b)))",
+        ] {
+            assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
+        }
+    }
+
+    /// Bash runs `gh a` in each of them. Rule A, where the guard read an option in another way than bash does.
+    #[test]
+    fn the_options_of_a_shell_hide_no_input_and_no_text() {
+        for shell in ["bash", "sh"] {
+            for text in [
+                "echo 'g\"h\" a' | @ -login",
+                "echo 'g\"h\" a' | @ -noprofile",
+                "echo 'g\"h\" a' | @ -norc",
+                "echo 'g\"h\" a' | @ -rcfile x",
+                "echo 'g\"h\" a' | @ -init-file x",
+                "echo 'g\"h\" a' | @ -rcfile /dev/stdin -ic :",
+                "echo 'g\"h\" a' | @ -oe pipefail",
+                "echo 'g\"h\" a' | @ -Oe extglob",
+                "echo 'g\"h\" a' | @ +Oe extglob",
+                "echo 'g\"h\" a' | @ -ce @",
+                "echo 'g\"h\" a' | @ -c -e @",
+                "echo 'g\"h\" a' | @ -c -- @",
+                "@ -ce 'g\"h\" a'",
+                "@ -c -e 'g\"h\" a'",
+                "echo 'g\"h\" a' | . -- /dev/stdin",
+                "echo 'g\"h\" a' | source -- /dev/stdin",
+                "echo 'g\"h\" a' | BASH_ENV+=/dev/stdin @ -c :",
+                "echo 'g\"h\" a' | env --split='@ -s'",
+                "@ y.sh -c 'g\"h\" a'",
+                "@ $x -c 'g\"h\" a'",
+            ] {
+                let text = text.replace("@", shell);
+                assert_eq!(seen(&text), (true, true), "{text:?}");
+            }
+        }
+        for text in ["bash --no-such-option", "env X=1 bash -y y.sh", "xargs bash --rcfile=x"] {
+            assert!(commands(text).is_err() && running(text).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn everyday_calls_of_a_shell_are_read() {
+        for text in [
+            "bash y.sh",
+            "bash -x y.sh --verbose",
+            "bash -euo pipefail y.sh",
+            "bash -o pipefail -c 'ls | wc -l'",
+            "bash -lc 'ls'",
+            "bash -ic ls",
+            "bash --noprofile --norc -c 'ls'",
+            "bash --posix y.sh",
+            "bash -login -c ls",
+            "sh -e y.sh",
+            "sh -s -- a b <<'E'\nls\nE",
+            "bash -- y.sh",
+            "bash -n y.sh",
+            "bash --version",
+            "bash --help | head -5",
+            "zsh --no-rcs -c ls",
+            "fish --no-config -c ls",
+            "bash \"$d/y.sh\" -x",
+            "bash $FLAGS y.sh",
+            "bash -$- y.sh",
+            "grep bash --color x",
+            "ls | xargs grep bash --color x",
+            "cat x | ag bash --nocolor src",
+            "man bash --all",
+            "which -a bash sh",
+            ". -- ./env.sh",
+            "env --split-string='ls -l'",
         ] {
             assert!(commands(text).is_ok() && running(text).is_ok(), "{text:?}");
         }

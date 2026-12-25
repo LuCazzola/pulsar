@@ -167,14 +167,14 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
     let (name, args) = program(&part.words);
     let joined = part.words.join(" ");
     if SHELLS.contains(&name) {
-        let inline = shell::script_of(args);
-        if let Some(at) = inline {
+        let read = shell::options::arguments(args)?;
+        if let Some(at) = read.text {
             if let Some(script) = args.get(at) {
                 out.extend(walk(script, level + 1)?);
             }
             out.push(Run::Text(args.get(at + 1..).unwrap_or_default().join(" ")));
         }
-        let hungry = inline.is_some() || shell::input::reads_input(args);
+        let hungry = read.text.is_some() || read.from_input;
         if hungry {
             for input in &part.input {
                 out.extend(walk(input, level + 1)?);

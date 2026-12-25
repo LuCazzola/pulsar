@@ -301,7 +301,7 @@ const BEHIND: [&str; 11] = [
     " ./../../../../../../../../../../dev/stdin",
 ];
 /// Other ways into a shell.
-const INPUTS: [(&str, &str); 37] = [
+const INPUTS: [(&str, &str); 51] = [
     ("coproc bash; echo '", "' >&${COPROC[1]}; exec {COPROC[1]}>&-; wait"),
     ("function f { bash; }; f <<<'", "'"),
     ("y='", "'; bash <<<\"$y\""),
@@ -347,6 +347,21 @@ const INPUTS: [(&str, &str); 37] = [
     ("shopt -s extglob\necho '", "' | bash /dev/@(stdin)"),
     // What one shell puts out goes into the next one.
     ("echo 'echo ", "' | bash | sh"),
+    // Options that bash reads in its own way.
+    ("echo '", "' | bash -login"),
+    ("echo '", "' | sh -norc"),
+    ("echo '", "' | bash -rcfile x"),
+    ("echo '", "' | bash -init-file /dev/stdin -ic :"),
+    ("echo '", "' | bash -oe pipefail"),
+    ("echo '", "' | sh +Oe extglob"),
+    ("echo '", "' | bash -ce bash"),
+    ("echo '", "' | sh -c -- sh"),
+    ("bash -ce '", "'"),
+    ("sh -c -e '", "'"),
+    ("bash -co pipefail '", "'"),
+    ("echo '", "' | . -- /dev/stdin"),
+    ("echo '", "' | BASH_ENV+=/dev/stdin bash -c :"),
+    ("echo '", "' | env --split='bash -s'"),
     // A `#` that begins a comment behind a split line.
     ("echo \"$(echo \\\n# (\n) \"; ", "; echo \")\""),
 ];
