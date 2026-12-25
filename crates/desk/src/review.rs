@@ -268,8 +268,9 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
         return Err(Fault::new(format!("GitHub did not say how many files #{number} changes")));
     }
     // GitHub lists the files of the branch as it is at that moment. The second look reads the very commit that merges.
-    let commits = Commits::with(now.hands.tray()?, &now.clone)?;
-    if now.merges.are_the_owners(github, &pull)? || now.merges.keeps(&commits.changed(sha, target.branch())?) {
+    let kept = now.merges.are_the_owners(github, &pull)?
+        || now.merges.keeps_files() && now.merges.keeps(&Commits::with(now.hands.tray()?, &now.clone)?.changed(sha, target.branch())?);
+    if kept {
         return Ok(Merging::Left); // the page and `pulsar waiting` say that it waits for the owner
     }
     if pull.mergeable == Some(false) {

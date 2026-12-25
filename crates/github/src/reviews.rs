@@ -107,6 +107,11 @@ impl MergeRules {
         Ok(MergeRules { branches, paths: tables::rules(config, "merge", "owner_merges")? })
     }
 
+    /// Whether the owner keeps any file for themself.
+    pub fn keeps_files(&self) -> bool {
+        !self.paths.is_empty()
+    }
+
     /// Whether only the owner merges a change of these files.
     pub fn keeps<'a>(&self, files: impl IntoIterator<Item = &'a String>) -> bool {
         files.into_iter().any(|name| self.paths.iter().any(|rule| touches(name, rule)))
