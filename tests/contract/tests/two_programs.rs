@@ -396,17 +396,19 @@ fn taken_over(python_first: bool) {
 #[test]
 fn a_lock_holds_between_the_two_programs() {
     let stage = Stage::new(world!(&config()));
-    (5..=8).for_each(|number| drop(stage.issue(number, contract::github::bot(), &["ready-for-agent"])));
+    (5..=9).for_each(|number| drop(stage.issue(number, contract::github::bot(), &["ready-for-agent"])));
     done(stage.world.pulsar_on("b", &["sync"]));
     let place = stage.world.path("race").display().to_string();
     std::fs::create_dir_all(&place).expect("a folder of the case");
-    // Both wait for each other before a round, and at the end: a session that ends frees its locks.
+    // Both wait for each other before a round, and at the end: a session that ends frees its locks. The builder has #9 before
+    // the gardener asks. So a program that refuses each push does not pass as the loser of each race.
     let claims = |me: &str, other: &str| {
         let branch = format!("agents/pulsar/{me}/issue-$n");
         stage.script(&format!(
             "meet() {{\n  touch {place}/{me}-$1\n  for _ in $(seq 2000); do [ -f {place}/{other}-$1 ] && return; sleep 0.005; done\n  \
-             exit 99\n}}\nfor n in 5 6 7 8; do\n  git branch -q --no-track {branch} origin/{TARGET} || exit 99\n  meet $n\n  \
-             pulsar push {branch} >&2 && echo \"won $n\"\ndone\nmeet end\n"
+             exit 99\n}}\nclaim() {{ pulsar push {branch} >&2 && echo \"won $n\"; }}\nfor n in 5 6 7 8 9; do\n  \
+             git branch -q --no-track {branch} origin/{TARGET} || exit 99\n  [ {me}$n = builder9 ] && claim\n  meet $n\n  \
+             [ {me}$n = builder9 ] || claim\ndone\nmeet end\n"
         ))
     };
     let theirs = json!([{"calls": [{"tool": "Bash", "input": {"command": claims("gardener", "builder").command}, "inside": true}]}]);
@@ -423,8 +425,9 @@ fn a_lock_holds_between_the_two_programs() {
     let sessions = stage.world.sessions();
     let theirs = sessions.iter().find(|session| session["agent"] == "gardener").expect("its session");
     let theirs = theirs["calls"][0]["result"]["out"].as_str().expect("what it said");
-    for number in 5..=8 {
+    for number in 5..=9 {
         let won = |said: &str| said.lines().any(|line| line == format!("won {number}"));
+        assert!(number != 9 || won(&ours), "nobody else had #9: `{ours}`: {ran:?}");
         assert!(won(&ours) != won(theirs), "#{number}: `{ours}` and `{theirs}`: {ran:?}");
         let there = |agent: &str| !stage.tip(&format!("agents/pulsar/{agent}/issue-{number}")).is_empty();
         assert_eq!((there("builder"), there("gardener")), (won(&ours), won(theirs)), "#{number}");
