@@ -680,3 +680,42 @@ mod tests {
         assert_eq!(answer("a=(1 2)\ngit status").err(), None);
     }
 }
+
+#[cfg(test)]
+mod owner_commands {
+    use super::*;
+
+    struct NoGitHub;
+
+    impl GitHub for NoGitHub {
+        fn get(&self, path: &str) -> std::result::Result<Value, String> {
+            Err(format!("no answer to {path}"))
+        }
+        fn about(&self, _: &str, _: &[&str]) -> std::result::Result<Value, String> {
+            Err("no answer".into())
+        }
+    }
+
+    /// The program of a computer is the person's: a session neither brings a newer one nor goes back, by no name of it.
+    #[test]
+    fn a_session_neither_updates_the_program_nor_goes_back() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let top = folder.path().canonicalize().expect("it");
+        let work = top.join("work");
+        std::fs::create_dir(&work).expect("a folder");
+        std::fs::write(top.join("session.json"), r#"{"can": "code", "repository": "acme/demo", "protect": []}"#).expect("a note");
+        let places = Places { home: top.join("home"), state: top.join("state"), temporary: top.join("tmp") };
+        let given = Given { work: &work, places: &places, github: &NoGitHub, efforts: &[] };
+        for command in [
+            "pulsar update",
+            "pulsar update --back",
+            "pulsar update --ba",
+            "/home/a/.local/share/pulsar/bin/versions/0.4.0-0123456789ab/bin/pulsar update --back",
+            "cd /tmp && env pulsar install",
+        ] {
+            let asked = Asked { call: Call::Command(command.into()), cwd: None, unasked: true };
+            let refused = check(&asked, &given).expect_err(command);
+            assert!(format!("{refused:?}").contains("is the owner's command"), "{command}: {refused:?}");
+        }
+    }
+}
