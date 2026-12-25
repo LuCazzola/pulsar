@@ -318,6 +318,25 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_of_another_form_trusts_nobody() {
+        let trusts = |entry: &str| {
+            let policy = Policy::new(Account::default(), "", [entry], None);
+            policy.standing(&Account::of(&user("alice", 2, "User"))).is_some()
+        };
+        for (entry, trusted) in [
+            ("alice", true),
+            ("alice:2", true),
+            ("alice:", false),
+            ("alice:x", false),
+            ("alice:02", false),
+            ("alice:2:3", false),
+            (":2", false),
+        ] {
+            assert_eq!(trusts(entry), trusted, "{entry}");
+        }
+    }
+
+    #[test]
     fn only_people_and_named_programs_change_the_default_branch() {
         let may = |login: &str, id: u64, kind: &str, programs: &[&str]| {
             Changers::new("pulsar-x[bot]", programs.iter().copied()).may(&Account::of(&user(login, id, kind)))

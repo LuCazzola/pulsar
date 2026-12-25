@@ -71,3 +71,22 @@ fn the_settings_of_the_accepted_commit_stay_the_three_answers() {
         assert!(fault.contains("is not on this computer"), "{fault}");
     }
 }
+
+/// A tag stands in for a branch of the same name, and a clone from before 0.3.17 can hold tags of GitHub's.
+#[test]
+fn a_tag_of_an_old_clone_goes_before_the_next_fetch() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let origin = folder.path().join("origin");
+    fs::create_dir(&origin).expect("a folder");
+    git(&origin, &["init", "-q", "-b", "main"]);
+    git(&origin, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    let computer = computer(folder.path());
+    let url = origin.display().to_string();
+    let clone = Clone::open(&computer, "demo", &url).expect("a clone");
+    let held = folder.path().join("state/repos/demo/base");
+    git(&held, &["tag", "main"]);
+    git(&held, &["tag", "v1"]);
+    drop(clone);
+    Clone::open(&computer, "demo", &url).expect("the same clone");
+    assert_eq!(git(&held, &["tag", "--list"]), "");
+}

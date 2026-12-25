@@ -553,6 +553,20 @@ mod tests {
         }
     }
 
+    /// All sessions of the person, this program's and others, share one temporary folder. A sandbox cannot hide one that
+    /// is not there, so the settings name it only where it is.
+    #[test]
+    fn the_temporary_folder_of_the_persons_sessions_is_hidden() {
+        let temp = tempfile::tempdir().expect("a folder");
+        let agent = ClaudeCode::at(temp.path());
+        let theirs = PathBuf::from(format!("/tmp/claude-{}", rustix::process::getuid()));
+        assert!(agent.shared_temp().contains(&theirs));
+        let settings = agent.settings(&Policy::default(), "/own");
+        // With nothing to hide, the settings have no list.
+        let hidden = settings["sandbox"]["filesystem"]["denyRead"].as_array().cloned().unwrap_or_default();
+        assert_eq!(hidden.contains(&json!(theirs)), theirs.is_dir(), "{hidden:?}");
+    }
+
     #[test]
     fn settings_that_leave_the_plan_or_the_sandbox_are_named() {
         let problem = |given: Value| Account(given.as_object().cloned().expect("a table"), "settings.json".into()).problem();

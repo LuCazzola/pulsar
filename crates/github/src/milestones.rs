@@ -420,6 +420,12 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_sentence_of_two_is_refused() {
+        let said = read(&WHOLE.replace("A user can save the list.", "A user can save the list. And more."));
+        assert!(said.as_ref().is_err_and(|fault| fault.to_string().contains("plain sentence is one sentence")), "{said:?}");
+    }
+
+    #[test]
     fn the_ranking_names_open_milestones_in_the_owners_order() {
         let one = |number: u64, title: &str, rank: u32, state: &str| data::Milestone {
             number,
