@@ -73,6 +73,15 @@ impl Computer {
         self.state.join("bin/pulsar")
     }
 
+    /// This program, as a hook of a session names it. The installed one has its stable name, so a session that goes on during an
+    /// update takes the new one.
+    pub fn program(&self) -> Result<PathBuf> {
+        let own = std::env::current_exe().map_err(|error| Fault::new(format!("the program does not find itself: {error}")))?;
+        let installed = self.installed();
+        let ours = installed.parent().and_then(|folder| folder.canonicalize().ok()).is_some_and(|folder| own.starts_with(folder));
+        Ok(if ours { installed } else { own })
+    }
+
     /// `~/x` with the home folder in it.
     pub fn full(&self, path: &str) -> PathBuf {
         match path.strip_prefix('~') {

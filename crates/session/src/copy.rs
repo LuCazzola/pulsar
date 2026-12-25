@@ -1,13 +1,15 @@
 //! The working copy of a session. The setup and the session write in it, so a link in it can lead anywhere, and git's own
 //! folder in it can name programs. The runner reads it, writes in it and asks git about it in the ways of this file only.
+use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use base::programs::{ASK, Said, command, end_of};
+use base::programs::{ASK, CLONE, Said, command, end_of, git, must};
 use base::{Fault, Result, fail};
 use rustix::fs::{CWD, Mode, OFlags, openat, renameat};
 
@@ -22,6 +24,58 @@ impl WorkingCopy {
     pub fn at(folder: &Path) -> Result<WorkingCopy> {
         let real = folder.canonicalize().map_err(|error| Fault::at(folder, error))?;
         if real.is_dir() { Ok(WorkingCopy(real)) } else { fail(format!("{} is no folder", folder.display())) }
+    }
+
+    /// A copy of a person's checkout as it is now: its last commit, and each file changed or added since that git does not ignore.
+    pub fn of_checkout(checkout: &Path, to: &Path) -> Result<WorkingCopy> {
+        let mut clone = command("git", &["clone", "--quiet", "--no-hardlinks", "--"], None);
+        clone.arg(checkout).arg(to);
+        must(end_of(clone, Some(CLONE)), &format!("git clone {}", checkout.display()))?;
+        let copy = WorkingCopy::at(to)?;
+        for args in [
+            &["diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=all", "-z", "HEAD"][..],
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+        ] {
+            let said = git(checkout, args);
+            if !said.ok {
+                return fail(format!("git cannot list the changes in {}: {}", checkout.display(), said.err));
+            }
+            for name in said.out.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+                let name = Path::new(OsStr::from_bytes(name));
+                copy.take(checkout, name).map_err(|error| Fault::at(&checkout.join(name), error))?;
+            }
+        }
+        Ok(copy)
+    }
+
+    /// Bring one path of the checkout into the copy. A link comes as a link, as git would commit it. The last commit can hold
+    /// one in the place of a folder that is here now: it goes, so nothing is written through it.
+    fn take(&self, checkout: &Path, name: &Path) -> io::Result<()> {
+        if !name.components().all(|part| matches!(part, Component::Normal(_))) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "no path inside the checkout"));
+        }
+        let (from, to) = (checkout.join(name), self.0.join(name));
+        let above: Vec<&Path> = name.ancestors().skip(1).filter(|at| !at.as_os_str().is_empty()).collect();
+        let is_folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|about| about.is_dir());
+        let plain_way = |top: &Path| above.iter().all(|at| is_folder(&top.join(at)));
+        // What git lists below a folder that is a link now is gone.
+        let there = if plain_way(checkout) { fs::symlink_metadata(&from).ok() } else { None };
+        let Some(there) = there else {
+            return if plain_way(&self.0) && !is_folder(&to) { clear(&to) } else { Ok(()) };
+        };
+        if !there.is_file() && !there.is_symlink() {
+            return Ok(()); // a repository of its own, or what git keeps nothing of
+        }
+        for at in above.iter().rev().map(|at| self.0.join(at)).filter(|at| !is_folder(at)) {
+            clear(&at)?;
+            fs::create_dir(at)?;
+        }
+        clear(&to)?;
+        if there.is_symlink() {
+            return symlink(fs::read_link(from)?, to);
+        }
+        let mut new = File::options().write(true).create_new(true).mode(there.mode() & 0o777).open(to)?;
+        io::copy(&mut File::open(from)?, &mut new).map(drop)
     }
 
     pub fn folder(&self) -> &Path {
@@ -57,6 +111,16 @@ impl WorkingCopy {
         let about = file.metadata().ok().filter(|about| about.is_file() && about.nlink() == 1 && about.len() <= most)?;
         let mut bytes = Vec::with_capacity(about.len().try_into().ok()?);
         (&mut file).take(most).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    /// The end of a plain file, `most` bytes of it. None as for [`WorkingCopy::read`], but not for its size.
+    pub fn tail(&self, name: &str, most: u64) -> Option<Vec<u8>> {
+        let mut file = self.open(Path::new(name)).ok()?;
+        let about = file.metadata().ok().filter(|about| about.is_file() && about.nlink() == 1)?;
+        file.seek(SeekFrom::Start(about.len().saturating_sub(most))).ok()?;
+        let mut bytes = Vec::new();
+        file.take(most).read_to_end(&mut bytes).ok()?;
         Some(bytes)
     }
 
@@ -141,9 +205,77 @@ impl WorkingCopy {
     }
 }
 
+/// Take away what stands at a path. A link goes, and not what it leads to.
+fn clear(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(about) if about.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The person's checkout, and the copy that is made of it.
+    #[test]
+    fn a_copy_is_the_checkout_as_it_is_and_no_link_leads_out() {
+        let (folder, checkout) = made();
+        let (at, theirs) = (checkout.folder(), folder.path().join("theirs"));
+        let put = |name: &str, text: &str| {
+            fs::create_dir_all(at.join(name).parent().expect("a folder")).expect("a folder");
+            fs::write(at.join(name), text).expect("a file");
+        };
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=x", "-c", "user.email=x@example.com"];
+            assert!(end_of(command("git", &[&who, args].concat(), Some(at)), None).ok, "{args:?}");
+        };
+        // The last commit: a link to a folder of the person, a link to their file, two folders and a file that go.
+        symlink(folder.path(), at.join("out")).expect("a link");
+        symlink(&theirs, at.join("link")).expect("a link");
+        ["gone", "same", "swapped/x", "file"].iter().for_each(|name| put(name, "old"));
+        put(".gitignore", ".env\n");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "y"]);
+        // The checkout now: plain files where the links were, and a link where a folder was.
+        for name in ["out", "link", "gone", "swapped/x", "swapped", "file"] {
+            let path = at.join(name);
+            clear(&path).expect("it goes");
+        }
+        put("out/theirs", "mine");
+        put("link", "mine");
+        put("file/below", "mine");
+        symlink(folder.path(), at.join("swapped")).expect("a link");
+        put(".env", "a secret");
+        put("staged", "added");
+        git(&["add", "staged"]);
+        put("new file\n", "new");
+        fs::set_permissions(at.join("src/a"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a program");
+
+        let copy = WorkingCopy::of_checkout(at, &folder.path().join("copy")).expect("a copy");
+        for (name, text) in
+            [("out/theirs", "mine"), ("link", "mine"), ("file/below", "mine"), ("same", "old"), ("staged", "added"), ("new file\n", "new")]
+        {
+            assert_eq!(copy.read(name, 99).as_deref(), Some(text.as_bytes()), "{name}");
+        }
+        assert_eq!(fs::read_link(copy.folder().join("swapped")).expect("a link stays one"), folder.path());
+        assert!(!copy.folder().join("gone").exists() && !copy.folder().join(".env").exists());
+        assert_ne!(fs::metadata(copy.folder().join("src/a")).expect("it").mode() & 0o100, 0, "it can start");
+        assert_eq!(fs::read_to_string(&theirs).expect("it"), "theirs");
+        assert_eq!(copy.git(&["status", "--porcelain", "gone", "link"]).text(), "D gone\n T link", "it is the change of the checkout");
+    }
+
+    #[test]
+    fn the_end_of_a_long_file_is_read_through_no_link() {
+        let (folder, copy) = made();
+        fs::write(copy.folder().join("long"), "0123456789").expect("a file");
+        symlink(folder.path().join("theirs"), copy.folder().join("link")).expect("a link");
+        assert_eq!(copy.tail("long", 3).as_deref(), Some(&b"789"[..]));
+        assert_eq!(copy.tail("long", 99).map(|bytes| bytes.len()), Some(10));
+        assert_eq!(copy.tail("link", 99), None);
+    }
 
     /// A working copy with one commit, beside a file of the person.
     fn made() -> (tempfile::TempDir, WorkingCopy) {
