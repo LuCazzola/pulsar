@@ -74,6 +74,7 @@ paths = [
   "pulsar_core/jobs/box.py", "pulsar_core/jobs/far.py", "pulsar_core/jobs/names.py", "pulsar_core/jobs/person.py", "pulsar_core/jobs/place.py",
   "pulsar_core/jobs/reach.py", "pulsar_core/jobs/results.py", "pulsar_core/jobs/trial.py", "pulsar_core/jobs/asked.py",
   # their tests
+  "tests/contract/attacks/",
   "tests/run.py", "tests/away.py", "tests/away.sh", "tests/test_guard.sh", "tests/test_guard_text.py", "tests/test_trust.py", "tests/test_desk.py",
   "tests/test_files.py", "tests/test_signin.py", "tests/test_connectors.py", "tests/test_repository.py", "tests/test_jobs.py", "tests/test_jobs_asked.py",
 ]
