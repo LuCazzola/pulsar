@@ -64,6 +64,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/page` | the control page's side of this computer: what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in | `crates/base` and `crates/guard` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
+| `crates/requests` | what the control page asks of this computer: each request in its exact form, from a person who may control pulsar, and once | `crates/base`, `crates/github`, `crates/guard` and `crates/run` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start, its end, and whether a cut one may go on | `crates/base` |
 | `crates/jobs` | places for jobs, the one way there, the box, and one job from its start to its end | `crates/base` |
 | `crates/run` | a constellation from its start to its end, each of its sessions with the preflight and the record, a restless run of many passes, a review alone, and what holds a run back: a person's stop, the budget and the disk | `crates/base`, `crates/desk`, `crates/github`, `crates/guard` and `crates/session` |

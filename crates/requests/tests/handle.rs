@@ -555,7 +555,7 @@ fn a_constellation_is_made_changed_removed_and_comes_back() {
 fn a_task_goes_to_another_line() {
     let place = Place::new();
     let move_seven = request("task-line", json!({"number": 7, "mark": "quick"}));
-    assert_eq!(place.look(&[sent(&move_seven)]).1, true, "GitHub's part of the state is old now");
+    assert!(place.look(&[sent(&move_seven)]).1, "GitHub's part of the state is old now");
     assert_eq!(place.result(&move_seven), (true, "#7 is on the other line now.".to_string()));
     assert_eq!(place.writes(), [("POST issues/7/labels".to_string(), json!({"labels": ["quick"]}))]);
 }
