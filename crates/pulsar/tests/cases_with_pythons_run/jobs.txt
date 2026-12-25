@@ -1,0 +1,2 @@
+a_place_is_reached_in_one_fixed_way_and_its_box_is_locked
+a_place_takes_no_job_before_its_box_held
