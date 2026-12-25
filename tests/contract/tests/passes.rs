@@ -95,6 +95,8 @@ fn a_line_leaves_the_task_of_another_computer_and_takes_a_pull_request_that_wait
     let hub = world.path("demo.git").display().to_string();
     world.lock_elsewhere("issue-5");
     runs(&["zoe"], "another computer works on the task");
+    world.write("state/page/computer.json", &json!({"id": "0123456789abcdef", "name": "attic"}).to_string());
+    runs(&["zoe", "max"], "an agent of this computer has the task, and goes on with it");
     world.git(&["-C", &hub, "update-ref", "-d", "refs/pulsar/locks/issue-5"], "");
     runs(&["zoe", "max"], "nobody works on the task");
 
@@ -237,6 +239,12 @@ fn review_starts_the_reviewer_on_one_pull_request_and_on_no_fork() {
     world.github.answer("GET /repos/acme/demo/pulls/32", 200, pull(32, 11));
     world.sync();
     assert_eq!(world.pulsar(&["pause", "demo"]).code, Some(0));
+    // Pulsar itself stopped the repository.
+    std::fs::rename(world.path("state/paused/demo"), world.path("their-pause")).expect("the pause of the person");
+    world.write("state/paused/demo", "a guarantee is broken\n");
+    let refused = world.pulsar(&["review", "31"]);
+    assert!(refused.code != Some(0) && world.sessions().is_empty(), "{refused:?}");
+    std::fs::rename(world.path("their-pause"), world.path("state/paused/demo")).expect("the pause of the person");
     let refused = world.pulsar(&["review", "32"]);
     assert!(refused.code != Some(0) && world.sessions().is_empty(), "{refused:?}");
     let ran = world.pulsar(&["review", "31"]);
@@ -247,8 +255,110 @@ fn review_starts_the_reviewer_on_one_pull_request_and_on_no_fork() {
     assert!(session["prompt"].as_str().is_some_and(|prompt| prompt.contains("#31")), "{}", session["prompt"]);
 }
 
+/// The run ends in 5 minutes, and the agent may work for 120.
+#[test]
+fn a_session_ends_with_the_time_of_its_run() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.write("config/demo/agents/zoe.md", "---\nname: zoe\ncan: code\nmodel: opus\nmax_minutes: 120\n---\nDo the work.\n");
+    world.plays("zoe", json!([idle()]));
+    let in_minutes = |minutes: u32| {
+        let said = world.command("date".as_ref()).args(["-d", &format!("+{minutes} minutes"), "+%H:%M"]).output().expect("date starts");
+        String::from_utf8_lossy(&said.stdout).trim().to_string()
+    };
+    let stopped_at = |args: &[&str], minutes: u32| {
+        let before = in_minutes(minutes);
+        let ran = world.pulsar(args);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        let prompt = world.sessions().pop().expect("a session")["prompt"].as_str().expect("a prompt").to_string();
+        let told = [before, in_minutes(minutes)].iter().any(|at| prompt.contains(&format!("This session is stopped at {at}")));
+        assert!(told, "{minutes} minutes: {prompt}");
+    };
+    stopped_at(&["run", "demo-squad"], 120);
+    stopped_at(&["restless", "squad", "--hours", "0.08333333"], 5);
+}
+
+/// A session can change a milestone, and GitHub does not say who did. So the person hears of each change that is not their own.
+#[test]
+fn a_milestone_that_changed_during_a_session_is_told_and_one_of_the_app_is_closed() {
+    let world = team(&["zoe"], &[("squad", "agents = [\"zoe\"]\n")]);
+    world.plays("zoe", json!([held(&world, "Did it.")]));
+    world.github.keep();
+    let goal = |number: u32, title: &str, creator: Value| {
+        json!({"id": 100 + number, "number": number, "title": title, "description": format!("The text of {title}."), "due_on": null,
+               "state": "open", "open_issues": 0, "html_url": "https://github.com/acme/demo/milestone/1", "creator": creator})
+    };
+    let person = contract::github::owner;
+    let goals = [(1, "Export"), (2, "Import"), (3, "Search"), (4, "Print")].map(|(number, title)| goal(number, title, person()));
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), goals.to_vec()));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let words = "# Search\nShort: Search the list\nPlain: A user can search the list.\n\nA user can search.\n\n## Done when\n- it finds a word\n\n\
+                 ## In scope\n- words\n";
+    world.write("search.md", words);
+    let owner = world.pulsar(&["milestone", "edit", "3", &world.path("search.md").display().to_string()]);
+    assert_eq!(owner.code, Some(0), "{owner:?}");
+    world.github.kept(|kept| {
+        let all = kept.lists.get_mut("milestones").expect("the milestones");
+        all[0]["description"] = json!("Other words.");
+        all[1]["state"] = json!("closed");
+        all.push(goal(5, "Fly", contract::github::bot()));
+        all.push(goal(6, "Walk", person()));
+    });
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+
+    let record = world.runs("demo-zoe").pop().expect("a record");
+    let told: Vec<&str> = record["watch"].as_array().expect("what changed").iter().filter_map(Value::as_str).collect();
+    let [export, import, fly] = told[..] else { panic!("three changes: {told:#?}") };
+    assert!(export.contains("\"Export\" changed") && import.contains("\"Import\" was closed") && fly.contains("\"Fly\""), "{told:#?}");
+    let kept = export.split(" It is in ").nth(1).expect("where the old text is");
+    assert_eq!(std::fs::read_to_string(kept).expect("the old text"), "# Export\n\nDue: none\n\nThe text of Export.\n");
+    let states = world.github.kept(|kept| kept.lists["milestones"].iter().map(|one| one["state"].clone()).collect::<Vec<_>>());
+    assert_eq!(states, ["open", "closed", "open", "open", "closed", "open"], "only the one of the app is closed");
+    let trouble = json_file(&world.path("state/page/demo/trouble.json"));
+    assert!(trouble["milestone-1"]["text"].as_str().is_some_and(|text| text.contains("Export")), "{trouble}");
+    let squad = world.runs("demo-squad").pop().expect("a record");
+    assert!(squad["summary"].as_str().is_some_and(|text| text.contains("watch: The milestone \"Export\"")), "{squad}");
+}
+
+/// No open issue is lost: before a planner looks, each one is in an open milestone.
+#[test]
+fn a_planner_finds_each_open_issue_in_an_open_milestone() {
+    let world = world!();
+    world.agent("ann", "plan");
+    world.agent("max", "code");
+    world.constellation("squad", "agents = [\"ann\", \"max\"]\n");
+    world.sync();
+    world.plays("ann", json!([held(&world, "nothing to do")]));
+    world.plays("max", json!([idle()]));
+    world.github.keep();
+    let goal = |number: u32, state: &str| json!({"id": number, "number": number, "title": format!("Goal {number}"), "state": state, "open_issues": 1});
+    let issue = |number: u32, goal: Value| json!({"number": number, "title": "A task", "state": "open", "labels": [], "node_id": "I", "milestone": goal});
+    let issues = [issue(5, Value::Null), issue(6, json!({"number": 1})), issue(7, json!({"number": 2}))];
+    world.github.kept(|kept| {
+        kept.lists.insert("milestones".into(), vec![goal(1, "closed"), goal(2, "open")]);
+        kept.lists.insert("issues".into(), issues.to_vec());
+    });
+    let places =
+        || world.github.kept(|kept| kept.lists["issues"].iter().map(|one| one["milestone"]["number"].as_u64()).collect::<Vec<_>>());
+    let run = world.start(&["run", "demo-ann"]);
+    world.wait_for("the planner", || world.sessions().len() == 1);
+    assert_eq!(places(), [Some(3), Some(3), Some(2)], "the planner started before the issues were in their place");
+    let made = world.github.kept(|kept| kept.lists["milestones"][2]["title"].clone());
+    assert_eq!(made, "Issueless");
+    world.write("go", "");
+    assert_eq!(run.end().code, Some(0));
+    world.github.kept(|kept| kept.lists.get_mut("issues").expect("the issues").push(issue(8, Value::Null)));
+    assert_eq!(world.pulsar(&["run", "demo-max"]).code, Some(0));
+    assert_eq!(places()[3], None, "an agent that does not plan moves no issue");
+    world.github.answer("GET /repos/acme/demo/milestones", 500, json!({}));
+    let ran = world.pulsar(&["run", "demo-ann"]);
+    assert_eq!((ran.code, world.sessions().len()), (Some(0), 3), "a GitHub that gives no answer held the planner: {ran:?}");
+}
+
 /// What happens on GitHub while the only session of a run works, which `while_it_works` brings about.
-fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
+pub(crate) fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
     let world = &stage.world;
     world.plays("gardener", json!([held(world, "nothing to do")]));
     let _ = std::fs::remove_file(world.path("go"));
@@ -261,7 +371,7 @@ fn during_a_run(stage: &Stage, while_it_works: impl FnOnce()) -> contract::Ran {
 }
 
 /// A project whose builder has one approved pull request that GitHub could not merge then, and one that ended.
-fn with_approved_work() -> (Stage, Pull, String) {
+pub(crate) fn with_approved_work() -> (Stage, Pull, String) {
     let stage = Stage::new(world!(&config()));
     stage.world.constellation("short", "agents = [\"gardener\"]\n");
     stage.world.sync();

@@ -12,6 +12,8 @@ use crate::{Computer, Result, files, tables};
 /// As in `harness = "<id>"` of an agent's file. One with no `harness` runs with this one.
 pub const ID: &str = "claude-code";
 pub const NAME: &str = "Claude Code";
+/// What a person calls its login.
+pub const ACCOUNT_WORD: &str = "Claude account";
 /// How a work branch begins that it names by itself.
 pub const BRANCHES: &str = "claude/";
 /// The variable that names its configuration folder.
@@ -33,8 +35,26 @@ pub fn default_account(computer: &Computer) -> PathBuf {
 }
 
 /// The account of the terminal or the session that runs this command.
-fn session_account(computer: &Computer) -> PathBuf {
+pub fn session_account(computer: &Computer) -> PathBuf {
     crate::computer::variable(ACCOUNT).map_or_else(|| default_account(computer), |folder| computer.full(&folder))
+}
+
+/// The folders of the home folder that hold a login. It reads none.
+pub fn accounts(computer: &Computer) -> Vec<PathBuf> {
+    let there = std::fs::read_dir(&computer.home).into_iter().flatten().flatten().map(|entry| entry.path());
+    let own = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(".claude"));
+    let mut found: Vec<PathBuf> = there.filter(|path| own(path) && path.join(".credentials.json").is_file()).collect();
+    found.sort();
+    found
+}
+
+/// The account that `pulsar account` set for a repository, None when nobody did.
+pub fn chosen_account(computer: &Computer, repo: &str) -> Result<Option<PathBuf>> {
+    let chosen = files::text(&note_of_account(computer, repo))?;
+    Ok(chosen.as_deref().map(str::trim).filter(|folder| !folder.is_empty()).map(|folder| match folder {
+        "default" => default_account(computer),
+        folder => folder.into(),
+    }))
 }
 
 fn note_of_account(computer: &Computer, repo: &str) -> PathBuf {
@@ -43,11 +63,7 @@ fn note_of_account(computer: &Computer, repo: &str) -> PathBuf {
 
 /// The account that a repository's sessions use: set with `pulsar account`, else the default.
 pub fn account(computer: &Computer, repo: &str) -> Result<PathBuf> {
-    let chosen = files::text(&note_of_account(computer, repo))?;
-    Ok(match chosen.as_deref().map(str::trim) {
-        None | Some("" | "default") => default_account(computer),
-        Some(folder) => folder.into(),
-    })
+    Ok(chosen_account(computer, repo)?.unwrap_or_else(|| default_account(computer)))
 }
 
 /// From now on the sessions of a repository use this one.

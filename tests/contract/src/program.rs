@@ -72,8 +72,8 @@ const IN_RUST: &[&str] = &[
     "waiting",
 ];
 
-/// With this variable `run` is Python's too, and only the other commands are of the Rust program. It is for the cases that need
-/// what the Rust run does not do yet, such as the state of the control page.
+/// With this variable `run` is Python's too, and only the other commands are of the Rust program. It is for a case that needs
+/// what the Rust run does another way on purpose: it times a lock by a clock that a case cannot set (#147).
 const PYTHONS_RUN: &str = "CONTRACT_PYTHONS_RUN";
 
 fn runs_in_python() -> bool {
@@ -89,6 +89,7 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("compare", "scripts/compare.py"),
     ("hook questions", "templates/pulsar/hooks/guard.py"),
     ("hook runner-age", "hooks/runner_age.py"),
+    ("hook setup-consent", "hooks/setup_consent.py"),
     ("hook writing", "hooks/writing.py"),
 ];
 

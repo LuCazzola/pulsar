@@ -8,7 +8,7 @@ use base::repository::Clone;
 use base::runs::{self, After, Alone, AtWork, Ended, How, Note, Outcome, Way};
 use base::text::plain_line;
 use base::{Computer, Fault, Result, Routine, consent, files, pause, routines, sync, trouble};
-use desk::watch::{self, Look};
+use desk::watch::{self, Look, NoAlarm};
 use github::milestones::Preference;
 use jiff::Zoned;
 
@@ -255,9 +255,10 @@ impl Pass<'_> {
             after_the_first = part.line.is_none();
         }
         // A pause that came before any session is no pass, so nothing follows it.
-        if log.passed.over != Some(Over::Paused) || !log.sessions.is_empty() {
-            self.look_back(&mut log);
-            for line in after::a_pass(computer, &clone, routine) {
+        if (log.passed.over != Some(Over::Paused) || !log.sessions.is_empty())
+            && let Some(no_alarm) = self.look_back(&mut log)
+        {
+            for line in after::a_pass(computer, &clone, routine, no_alarm) {
                 self.tell("merge", &line, "");
                 log.lines.push(format!("merge: {line}"));
             }
@@ -268,10 +269,10 @@ impl Pass<'_> {
     }
 
     /// Who changed the default branch during the last session. The answer comes after the sessions, so a fault of the look is
-    /// recorded with them.
-    fn look_back(&self, log: &mut Log) {
+    /// recorded with them. None after an alarm: then nothing follows the sessions.
+    fn look_back(&self, log: &mut Log) -> Option<NoAlarm> {
         let (computer, routine) = (self.computer, self.routine);
-        let looked = watch::look(computer, routine.repo(), routine.text("url")).unwrap_or_else(|fault| Look::Broken(fault.to_string()));
+        let (looked, no_alarm) = watch::look_after(computer, routine.repo(), routine.text("url"));
         match looked {
             Look::Clean => {}
             Look::Unknown(why) | Look::Blind(why) => log.lines.push(format!("watch: {why}")),
@@ -281,6 +282,7 @@ impl Pass<'_> {
                 log.passed.failed = true;
             }
         }
+        no_alarm
     }
 
     fn parts(&self) -> Result<Vec<Part>> {
@@ -342,6 +344,10 @@ impl Pass<'_> {
                 self.tell(agent, session.how, &line);
                 if session.how != How::Paused {
                     log.lines.push(format!("{agent}: {}{}", session.how, in_brackets(&line)));
+                }
+                for told in &session.around.watch {
+                    log.lines.push(format!("watch: {told}"));
+                    self.tell("watch", told, "");
                 }
                 match session.how {
                     How::Paused => {
