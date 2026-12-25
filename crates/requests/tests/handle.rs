@@ -558,6 +558,14 @@ fn a_task_goes_to_another_line() {
     assert!(place.look(&[sent(&move_seven)]).1, "GitHub's part of the state is old now");
     assert_eq!(place.result(&move_seven), (true, "#7 is on the other line now.".to_string()));
     assert_eq!(place.writes(), [("POST issues/7/labels".to_string(), json!({"labels": ["quick"]}))]);
+    // And back to the line that takes every other task: only the mark goes.
+    let mut answers = place.json("answers.json");
+    answers["GET /repos/acme/demo/issues/7"]["labels"] = json!([{"name": "ready-for-agent"}, {"name": "quick"}]);
+    answers["DELETE /repos/acme/demo/issues/7/labels/quick"] = json!([]);
+    place.write("answers.json", &answers.to_string());
+    place.write("log", "");
+    place.is_done("task-line", json!({"number": 7, "mark": ""}), "#7 is on the other line now.");
+    assert_eq!(place.writes(), [("DELETE issues/7/labels/quick".to_string(), Value::Null)]);
 }
 
 #[test]
