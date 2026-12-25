@@ -34,6 +34,7 @@ const IN_RUST: &[&str] = &[
     "session-guard",
     "set",
     "setup clean",
+    "show",
     "status",
     "sync",
     "team",

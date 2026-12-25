@@ -61,6 +61,7 @@ The move from Python to Rust goes in steps, and both programs read and write the
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, and the tokens of the app | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
+| `crates/page` | the control page's side of this computer: what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in | `crates/base` and `crates/guard` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
 | `crates/session` | one session of a coding agent: its account, its environment, its texts, its setup in a box, the locked start and its end | `crates/base` |
 | `crates/pulsar` | the program: its commands, and what a person reads | every other crate of ours |
@@ -80,6 +81,8 @@ The move from Python to Rust goes in steps, and both programs read and write the
 - **`session` gets what a session may reach as data.** A `Policy` has the paths, the hosts and the command line of each guard. So the crate needs no line of the guards, and it does not decide who may do what.
 - **A coding agent starts only as a `Fit`.** `Fit::of` refuses one that lacks a guarantee, and nothing else can make the value that `CodingAgent::run` asks for. All that a session needs of Claude Code is in `crates/session/src/claude_code.rs`.
 - **The runner touches a working copy only through `WorkingCopy`.** Its reads and writes follow no link, and its `git` takes no settings from the copy.
+- **What an agent shows is checked twice, by the same code.** `pulsar show` in the session and `Store::collect` in the runner both make a `Medium` and an `Item`, and nothing else can make them. The runner opens each folder of the session by its handle, so a link that comes later leads nowhere.
+- **The token of a phone cannot be printed.** `Token`, `Phone` and `Link` have no `Debug` and no `Display`. Only a token that passed the check becomes a `Phone`, and a `Link` takes nothing else. GitHub's limit is no answer, so it never lets a token pass.
 - **A session ends with all that it started.** The runner stops its group, and each program that has the session's own temporary folder in its environment.
 - **`github` reads for a session, and writes little.** A session's commands go through its own `gh`. What the session may not do itself is a request to the runner.
 - **A token lives as long as its value.** `App::token` makes one for one repository and one role, and the token ends on GitHub when the value goes. No message and no command line shows it.

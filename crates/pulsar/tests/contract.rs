@@ -31,6 +31,7 @@ const CASES: &[&str] = &[
     "guards::the_login_guard_hides_the_secrets_from_each_file_tool",
     "guards::the_settings_of_a_session_hide_the_secrets_from_the_file_tools",
     "page::a_milestone_is_written_from_a_whole_file_only",
+    "page::a_picture_and_a_chart_go_to_the_page_and_a_forged_file_does_not",
     "page::a_question_goes_to_the_page_and_its_answer_comes_back",
     "repository::a_hook_with_broken_input_is_silent",
     "repository::compare_names_the_state_of_each_file_and_replaces_only_what_is_named",

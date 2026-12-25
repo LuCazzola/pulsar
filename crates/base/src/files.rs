@@ -12,6 +12,11 @@ use crate::{Computer, Fault, Result, Table};
 /// Replace a file in one step: who reads it at that moment sees the old one or the new one. A link at `path` is replaced
 /// and never followed. The file keeps its mode.
 pub fn write_whole(path: &Path, content: &str) -> Result<()> {
+    write_bytes(path, content.as_bytes())
+}
+
+/// The same for a file that is no text.
+pub fn write_bytes(path: &Path, content: &[u8]) -> Result<()> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let folder = path.parent().ok_or_else(|| Fault::at(path, "is no file"))?;
     fs::create_dir_all(folder).map_err(|error| Fault::at(folder, error))?;
@@ -27,7 +32,7 @@ pub fn write_whole(path: &Path, content: &str) -> Result<()> {
         }
     };
     let written = file
-        .write_all(content.as_bytes())
+        .write_all(content)
         .and_then(|()| mode.map_or(Ok(()), |mode| file.set_permissions(fs::Permissions::from_mode(mode))))
         .and_then(|()| fs::rename(&part, path));
     written.map_err(|error| {
