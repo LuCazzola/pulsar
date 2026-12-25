@@ -1,12 +1,16 @@
 //! What a shell reads as commands from outside its own words: a pipe, the input of a group, or another file number.
 //!
-//! What is written there is read as commands, so a guard sees it. A source that the text does not show is refused.
-use super::{CLOSERS, Part, SHELLS, Unsure, base, read_at, script_of};
+//! All of it must be written in the call, with no variable, no pattern and no file in it, and it is read as commands, so a guard
+//! sees it. Any other input is refused.
+use super::{CLOSERS, Part, Unsure, base, is_shell, lock_script, read_at, script_of};
 use crate::running::{LEADS, PRINTS, is_assignment};
 use crate::shell::names;
 
 /// The words after which the commands of a group stand, which all get the input of the group.
 pub(super) const OPENERS: [&str; 7] = ["{", "while", "until", "if", "for", "case", "select"];
+
+/// Programs that only look up the name of another one.
+const LOOKS_UP: [&str; 5] = ["pgrep", "pkill", "pidof", "which", "man"];
 
 /// Programs and words of the shell that put out nothing, or only what stands in their words and their written input.
 const SHOWS: [&str; 15] =
@@ -18,112 +22,323 @@ fn program(words: &[String]) -> Option<usize> {
     words.iter().position(|word| !leads(word))
 }
 
-/// Where a shell, or a `.` of a file number, stands in a command.
+/// Where a shell, or a `.` of an input, stands in a command.
 fn shell_at(words: &[String]) -> Option<usize> {
     let names = names(words).0;
-    let from_input = |at: usize| words.get(at + 1).is_some_and(|file| is_input(file));
     let is_one = |at: &usize| {
-        let name = base(&words[*at]);
-        SHELLS.contains(&name) || [".", "source"].contains(&words[*at].as_str()) && from_input(*at)
+        let dot = [".", "source"].contains(&words[*at].as_str()) && words.get(at + 1).is_some_and(|file| !is_file(file));
+        is_shell(&words[*at]) || dot
     };
     // `xargs` gives its input to the program as words.
     let named = names.iter().copied().take_while(|at| base(&words[*at]) != "xargs").find(is_one);
     // A program that a guard does not know, with a shell among its arguments.
     let handed = || {
         let last = *names.last()?;
-        let known = PRINTS.contains(&base(&words[last])) || names.iter().any(|at| base(&words[*at]) == "xargs");
-        (last + 1..words.len()).find(|at| !known && SHELLS.contains(&base(&words[*at])))
+        let name = base(&words[last]);
+        let known = PRINTS.contains(&name) || LOOKS_UP.contains(&name) || names.iter().any(|at| base(&words[*at]) == "xargs");
+        (last + 1..words.len()).find(|at| !known && is_shell(&words[*at]))
     };
     named.or_else(handed)
 }
 
-fn is_input(file: &str) -> bool {
-    file.starts_with("/dev/") || file.starts_with("/proc/")
+/// A word without its expansions: what stands there whatever they give.
+fn unexpanded(word: &str) -> String {
+    let (mut out, mut rest) = (String::new(), word.chars().peekable());
+    while let Some(c) = rest.next() {
+        if c != '$' {
+            out.push(c);
+            continue;
+        }
+        if rest.peek().is_some_and(|next| *next == '{' || *next == '(') {
+            let mut depth = 0_usize;
+            for next in rest.by_ref() {
+                match next {
+                    '{' | '(' => depth += 1,
+                    '}' | ')' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+        } else if rest.next_if(|next| next.is_ascii_digit() || "@*#?$!-".contains(*next)).is_none() {
+            while rest.next_if(|next| next.is_alphanumeric() || *next == '_').is_some() {}
+        }
+    }
+    out
+}
+
+/// Whether a word can be empty, or anything: it is all expansions, or a pattern.
+fn is_open(word: &str) -> bool {
+    !word.is_empty() && (unexpanded(word).is_empty() || word.contains(['*', '?', '[']))
+}
+
+/// Whether a word surely names a file that is not an input of the process.
+fn is_file(word: &str) -> bool {
+    if is_open(word) {
+        return false;
+    }
+    let written = unexpanded(word);
+    if !written.starts_with('/') && !written.starts_with("..") {
+        return true;
+    }
+    let mut folders = Vec::new();
+    for folder in written.split('/') {
+        match folder {
+            "" | "." => {}
+            ".." => _ = folders.pop(),
+            folder => folders.push(folder),
+        }
+    }
+    !matches!(folders.first(), Some(&("dev" | "proc")))
+}
+
+/// Whether `xargs` or `parallel` makes commands of its input: `xargs sh -c`, or `parallel` with no program of its own.
+fn makes_commands(words: &[String]) -> bool {
+    let names = names(words).0;
+    if names.last().is_some_and(|last| base(&words[*last]) == "parallel") {
+        return true;
+    }
+    let Some(from) = names.iter().copied().find(|at| ["xargs", "parallel"].contains(&base(&words[*at]))) else { return false };
+    (from + 1..words.len()).filter(|at| is_shell(&words[*at])).any(|at| {
+        let args = &words[at + 1..];
+        // With nothing behind `-c`, or with the place of a word in it, the text is the input.
+        script_of(args).is_some_and(|text| args.get(text).is_none_or(|text| text.contains("{}")))
+    })
 }
 
 /// Whether a command takes commands from its input.
 fn takes_commands(words: &[String], level: usize) -> bool {
+    // `bash -c 'bash'` hands its input on. A text that cannot be read may do so.
+    let hands_on = |text: &String| {
+        let read = read_at(text, level + 1);
+        read.map_or(true, |script| script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1)))
+    };
+    if let Some(text) = lock_script(words) {
+        return hands_on(text);
+    }
+    if makes_commands(words) {
+        return true;
+    }
     let Some(at) = shell_at(words) else { return false };
     let args = &words[at + 1..];
-    if !SHELLS.contains(&base(&words[at])) {
+    if !is_shell(&words[at]) {
         return true; // `. /dev/stdin`
     }
     if let Some(text) = script_of(args) {
-        // `bash -c 'bash'` hands its input on. A text that cannot be read may do so.
-        let inside = args.get(text).map(|text| read_at(text, level + 1));
-        return inside.is_some_and(|read| {
-            read.map_or(true, |script| script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1)))
-        });
+        return args.get(text).is_some_and(hands_on);
     }
+    // With `-n` it runs nothing, so then an open word behind it is taken for the script.
+    let mut no_exec = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if is_open(arg) {
+            return !no_exec; // it can be empty, or `-s`
+        }
         let short = arg.starts_with('-') && !arg.starts_with("--");
+        no_exec = (no_exec || short && arg.contains('n')) && !arg.starts_with('+');
         match arg.as_str() {
             "--version" | "--help" => return false,
-            "-" => return true,
-            "--" => return args.next().is_none_or(|file| is_input(file)),
-            "--rcfile" | "--init-file" => _ = args.next(),
-            _ if short && arg.contains('s') => return true,
-            _ if (short || arg.starts_with('+')) && arg.ends_with(['o', 'O']) => _ = args.next(), // `-o pipefail`
+            "-" => return !no_exec,
+            "--" => return !no_exec && args.next().is_none_or(|file| !is_file(file)),
+            _ if short && arg.contains('s') => return !no_exec,
+            "--rcfile" | "--init-file" => {
+                if args.next().is_some_and(|value| is_open(value)) {
+                    return !no_exec;
+                }
+            }
+            _ if (short || arg.starts_with('+')) && arg.ends_with(['o', 'O']) => {
+                // `-o pipefail`
+                if args.next().is_some_and(|value| is_open(value)) {
+                    return !no_exec;
+                }
+            }
             _ if arg.starts_with(['-', '+']) => {}
-            file => return is_input(file),
+            file => return !no_exec && !is_file(file),
         }
     }
-    true
+    !no_exec
+}
+
+/// A text as `printf` or `echo -e` puts it out. A sign that is spelled by its number can be any, so it is refused.
+fn interpreted(text: &str) -> Result<String, Unsure> {
+    let (mut out, mut rest) = (String::new(), text.chars());
+    while let Some(c) = rest.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match rest.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('x' | 'u' | 'U' | 'c' | '0'..='7') => return Err(Unsure::Input),
+            next => out.extend(['\\'].into_iter().chain(next)),
+        }
+    }
+    Ok(out)
+}
+
+/// What a part puts out.
+struct Written {
+    texts: Vec<String>,
+    /// It is `echo` or `printf`, or has an input, and so puts something out.
+    emits: bool,
+    /// Its output has no new line at its end, so the next one goes on in the same line.
+    unterminated: bool,
 }
 
 /// The texts that are written for a part, or in the words of one that puts them out.
-fn written(part: &Part) -> Vec<String> {
-    let mut out = part.input.clone();
-    if let Some(at) = program(&part.words)
-        && ["echo", "printf"].contains(&base(&part.words[at]))
-    {
-        let mut args: Vec<&String> = part.words[at + 1..].iter().skip_while(|arg| arg.starts_with('-')).collect();
-        if base(&part.words[at]) == "printf" && args.first().is_some_and(|format| format.contains('%')) {
-            args.remove(0);
-        }
-        out.extend(args.iter().map(|arg| arg.to_string()));
-        out.push(args.into_iter().map(String::as_str).collect::<Vec<_>>().join(" "));
+fn written(part: &Part) -> Result<Written, Unsure> {
+    if part.hidden_input {
+        return Err(Unsure::Input);
     }
-    out
+    let mut out = Written { texts: part.input.clone(), emits: !part.input.is_empty(), unterminated: false };
+    let Some(at) = program(&part.words) else { return Ok(out) };
+    let name = base(&part.words[at]);
+    if !["echo", "printf"].contains(&name) {
+        return Ok(out);
+    }
+    if part.hidden.iter().any(|word| *word > at) {
+        return Err(Unsure::Input);
+    }
+    let mut args: Vec<&str> = part.words[at + 1..].iter().map(String::as_str).collect();
+    out.emits = true;
+    if name == "echo" {
+        let is_option = |arg: &&&str| arg.len() > 1 && arg.starts_with('-') && arg[1..].bytes().all(|c| b"neE".contains(&c));
+        let options = args.iter().take_while(is_option).count();
+        out.unterminated = args[..options].iter().any(|option| option.contains('n'));
+        args.drain(..options);
+        let joined = args.join(" ");
+        let read = interpreted(&joined)?;
+        if read != joined {
+            out.texts.push(read);
+        }
+        out.texts.extend(args.iter().map(|arg| arg.to_string()));
+        out.texts.push(joined);
+        return Ok(out);
+    }
+    match args.first() {
+        Some(&"--") => _ = args.remove(0),
+        Some(&"-v") => return Ok(out), // into a variable
+        Some(option) if option.len() > 1 && option.starts_with('-') => return Err(Unsure::Input),
+        _ => {}
+    }
+    if args.is_empty() {
+        return Ok(out);
+    }
+    let format = args.remove(0);
+    if format.contains('%') {
+        // Each word as it is: one alone, or each on its line.
+        out.unterminated = format == "%s";
+        if !(format == "%s\\n" || format == "%s" && args.len() <= 1) {
+            return Err(Unsure::Input);
+        }
+    } else {
+        let format = interpreted(format)?;
+        out.unterminated = !format.ends_with('\n');
+        out.texts.push(format);
+    }
+    out.texts.extend(args.iter().map(|arg| arg.to_string()));
+    out.texts.push(args.join(" "));
+    Ok(out)
 }
 
 /// Whether all that a part puts out is in the text.
 fn shows(part: &Part) -> bool {
     let Some(at) = program(&part.words) else { return true };
     let name = base(&part.words[at]);
-    // `cat file` puts out what the text does not show.
-    SHOWS.contains(&name) && (name != "cat" || part.words[at + 1..].iter().all(|arg| arg.starts_with('-')))
+    let args = &part.words[at + 1..];
+    match name {
+        // `cat file` and `cat < file` put out what the text does not show, and `set` alone all variables.
+        "cat" => !part.from_file && args.iter().all(|arg| arg.starts_with('-')),
+        "tee" => !part.from_file,
+        "set" => !args.is_empty(),
+        _ => SHOWS.contains(&name),
+    }
 }
 
-/// The texts that a shell of this script can get as commands from outside. `into_group` says that a pipe goes into a group.
-pub(super) fn from_outside(parts: &[Part], lines: &[Vec<usize>], into_group: bool, level: usize) -> Result<Vec<String>, Unsure> {
+/// What stands around the parts of a script.
+pub(super) struct Around {
+    /// A pipe goes into a group.
+    pub into_group: bool,
+    /// It defines a function.
+    pub defines: bool,
+}
+
+/// Whether a command in `$(...)`, or in one of those in it, takes commands from its input, which is that of the command around it.
+fn takes_inside(inner: &[String], level: usize) -> bool {
+    level < super::LEVELS
+        && inner.iter().any(|text| {
+            read_at(text, level + 1).is_ok_and(|script| {
+                script.lines.iter().flatten().any(|part| takes_commands(&part.words, level + 1))
+                    || takes_inside(&script.inner, level + 1)
+            })
+        })
+}
+
+/// The texts that a shell of this script can get as commands from outside.
+pub(super) fn from_outside(
+    parts: &[Part],
+    lines: &[Vec<usize>],
+    inner: &[String],
+    around: Around,
+    level: usize,
+) -> Result<Vec<String>, Unsure> {
     let takes: Vec<bool> = parts.iter().map(|part| takes_commands(&part.words, level)).collect();
-    if !takes.contains(&true) {
+    let any = takes.contains(&true);
+    // A shell in a function or in `$(...)` can get the input of any command, so then each input counts.
+    let fed = lines.iter().any(|line| line.len() > 1) || around.into_group || parts.iter().any(|part| !part.input.is_empty());
+    let unplaced = around.defines && any || fed && takes_inside(inner, level);
+    if !any && !unplaced {
         return Ok(Vec::new());
     }
+    // Anybody can write into the pipe of a `coproc`.
+    if parts.iter().any(|part| part.words.iter().any(|word| word == "coproc")) {
+        return Err(Unsure::Input);
+    }
     // What goes into a pipe in front of a shell, and whether a whole group does, whose commands are not told apart.
-    let (mut piped, mut all) = (vec![false; parts.len()], into_group);
+    let (mut piped, mut all) = (vec![false; parts.len()], around.into_group);
     for line in lines {
-        let Some(last) = line.iter().rposition(|at| takes[*at] && !parts[*at].pattern) else { continue };
+        let shell = line.iter().rposition(|at| takes[*at] && !parts[*at].pattern);
+        let Some(last) = (if unplaced { line.len().checked_sub(1) } else { shell }) else { continue };
         for at in &line[..last] {
             piped[*at] = true;
             all |= program(&parts[*at].words).is_none();
         }
     }
-    let mut out = Vec::new();
+    // A file that is the input of a group, or of `exec`, is that of a `cat` in it with no pipe in front.
+    let of_a_group = |part: &Part| program(&part.words).is_none() || part.words.iter().any(|word| word == "exec");
+    let file_around = parts.iter().any(|part| part.from_file && of_a_group(part));
+    let mut firsts = vec![false; parts.len()];
+    lines.iter().filter_map(|line| line.first()).for_each(|at| firsts[*at] = true);
+    let (mut out, mut emitters, mut unterminated) = (Vec::new(), 0, false);
     for (at, part) in parts.iter().enumerate() {
         // The input of a group goes to a command in it, and that of `exec` to each one after it.
         // `exec` can stand behind a word that is empty when it runs: `$x exec 3<<<...`.
-        let group = !part.input.is_empty() && (program(&part.words).is_none() || part.words.iter().any(|word| word == "exec"));
+        let group = !part.input.is_empty() && (unplaced || of_a_group(part));
+        if takes[at] && part.hidden_input {
+            return Err(Unsure::Input);
+        }
         if (all || piped[at]) && !takes[at] {
-            if !shows(part) {
+            let reads_first = || firsts[at] && program(&part.words).is_some_and(|at| ["cat", "tee"].contains(&base(&part.words[at])));
+            if !shows(part) || file_around && reads_first() {
                 return Err(Unsure::Input);
             }
-            out.extend(written(part));
+            let written = written(part)?;
+            emitters += usize::from(written.emits);
+            unterminated |= written.unterminated;
+            out.extend(written.texts);
         } else if group {
+            if part.hidden_input {
+                return Err(Unsure::Input);
+            }
             out.extend(part.input.iter().cloned());
         }
+    }
+    // Two texts in one line make words that neither has: `echo -n g; echo h`.
+    if unterminated && (all || emitters > 1) {
+        return Err(Unsure::Input);
     }
     Ok(out)
 }

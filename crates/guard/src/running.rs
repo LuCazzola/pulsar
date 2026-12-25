@@ -49,6 +49,7 @@ fn program(mut words: &[String]) -> (&str, &[String]) {
             [first, second, rest @ ..] if first == "uv" && second == "run" => words = rest,
             [first, rest @ ..] if is_assignment(first) || LEADS.contains(&first.as_str()) => words = rest,
             [first, time, rest @ ..] if first == "timeout" && !rest.is_empty() && is_time(time) => words = rest,
+            [first, rest @ ..] if first.starts_with('$') && shell::is_shell(first) => return ("sh", rest),
             [first, ..] if first.starts_with(['-', '$']) => return ("", words),
             [first, rest @ ..] => return (base(first), rest),
             [] => return ("", words),
@@ -183,7 +184,10 @@ fn one(part: &Part, reach: Reach, called: &Called, level: usize, out: &mut Vec<R
         return Ok(if hungry { Reach::Runs } else { Reach::Nothing });
     }
     // `env sh -c <text>`, `find -exec sh -c <text>`.
-    let is_shell = |at: &usize| *at > 0 && SHELLS.contains(&base(&part.words[*at]));
+    if let Some(script) = shell::lock_script(&part.words) {
+        out.extend(walk(script, level + 1)?);
+    }
+    let is_shell = |at: &usize| *at > 0 && shell::is_shell(&part.words[*at]);
     if let Some(at) = shell::names(&part.words).0.into_iter().find(is_shell) {
         one(&Part { words: part.words[at..].to_vec(), ..part.clone() }, reach, called, level, out)?;
     }
