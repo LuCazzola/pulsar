@@ -1,5 +1,5 @@
 //! GitHub with the runner's own token, for one act. A session has no way to it.
-use base::{Fault, Result, fail, routines};
+use base::{Fault, Result, fail, github, routines};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::http::Method;
@@ -36,21 +36,6 @@ impl Runner {
         format!("/repos/{}{path}", self.repository)
     }
 
-    fn pages(&self, path: &str, list: impl Fn(Value) -> Value) -> Result<Value> {
-        let (mut out, and) = (Vec::new(), if path.contains('?') { '&' } else { '?' });
-        for page in 1.. {
-            let Value::Array(found) = list(Asks::get(self, &format!("{path}{and}per_page=100&page={page}"))?) else {
-                return fail(format!("GitHub's answer to {path} is no list"));
-            };
-            let last = found.len() < 100;
-            out.extend(found);
-            if last {
-                break;
-            }
-        }
-        Ok(out.into())
-    }
-
     /// The text of the log of one job.
     pub fn log(&self, job: u64) -> Result<String> {
         self.token.api().log(&self.at(&format!("/actions/jobs/{job}/logs")), self.secret())
@@ -85,11 +70,11 @@ impl Asks for Runner {
     }
 
     fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
-        data::read(self.pages(path, |answer| answer)?, path)
+        data::read(github::pages(path, |page| Asks::get(self, page), |answer| answer)?.into(), path)
     }
 
     fn all_under<T: DeserializeOwned>(&self, path: &str, key: &str) -> Result<Vec<T>> {
-        data::read(self.pages(path, |mut answer| answer.get_mut(key).map(Value::take).unwrap_or_default())?, path)
+        data::read(github::pages(path, |page| Asks::get(self, page), github::under(key))?.into(), path)
     }
 }
 
