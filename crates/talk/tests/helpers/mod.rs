@@ -106,7 +106,7 @@ impl Place {
         self.write("config/demo.app.pem", "the key of the app");
         self.write("state/setup/demo.json", r#"{"ready": "2026-12-24"}"#);
         self.program("bin/claude", &stand_in("claude-of-talk", &self.path("")));
-        self.program("bin/gh", &format!("{}{}", GH, stand_in("gh-of-talk", &self.path("")).trim_start_matches("#!/bin/sh\n")));
+        self.program("bin/gh", &format!("{GH}{}", stand_in("gh-of-talk", &self.path(""))));
         self.write("theirs/.skills/pulsar/config.toml", CONFIG);
         self.write("theirs/keys/live.env", &format!("MODE=x\n{KEY}\n"));
         // The repository has links that lead to the person's files.

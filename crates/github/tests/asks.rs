@@ -136,9 +136,9 @@ fn a_check_that_failed_after_a_hundred_good_ones_is_a_failure() {
         let bad = json!({"status": "completed", "conclusion": "failure"});
         fs::write(at.join("one.json"), json!({"check_runs": vec![good; 100]}).to_string()).expect("a file");
         fs::write(at.join("two.json"), json!({"check_runs": [bad]}).to_string()).expect("a file");
-        let at = at.display();
+        let (gh, at) = (at.join("bin/gh"), at.display());
         program(
-            &Path::new(&at.to_string()).join("bin/gh"),
+            &gh,
             format!(
                 "#!/bin/sh\ncase \"$*\" in\n*check-runs*'&page=2'*) cat '{at}/two.json' ;;\n*check-runs*) cat '{at}/one.json' ;;\n\
                  *) echo '{{\"statuses\": []}}' ;;\nesac\n"

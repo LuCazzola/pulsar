@@ -22,8 +22,9 @@ fn version_of(program: &Path) -> Option<Version> {
 #[test]
 fn only_a_program_that_starts_is_installed() {
     let folder = tempfile::tempdir().expect("a folder");
-    let state = folder.path().join("state");
-    let computer = shared::computer(folder.path(), folder.path());
+    let at = folder.path().canonicalize().expect("it");
+    let state = at.join("state");
+    let computer = shared::computer(&at, &at);
     let now = || computer.installed().canonicalize().expect("the installed program");
     let names = || {
         let there = fs::read_dir(state.join("bin/versions")).expect("the versions");
