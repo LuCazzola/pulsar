@@ -67,7 +67,8 @@ fn each_command_and_each_lock_has_a_line() {
 
 #[test]
 fn each_line_names_a_case_that_is_there_or_says_why_not() {
-    for folder in ["tests", "attacks", "found", "python"] {
+    // `python/` goes with the Python program, as the cases in it do.
+    for folder in ["tests", "attacks", "found", "python"].into_iter().filter(|folder| *folder != "python" || program::python().is_file()) {
         for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).expect("a folder of cases") {
             let name = file.expect("a file of cases").file_name().into_string().expect("a name");
             let line = format!("mod {};", name.trim_end_matches(".rs"));
