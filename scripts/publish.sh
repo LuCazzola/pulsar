@@ -3,8 +3,9 @@
 #   sh scripts/publish.sh <version> <file of the sealing key>
 # It asks `main` to be green, sets the version there, tags it, waits for the build of the release workflow, takes only files
 # that GitHub attests as built from the tagged commit, seals them and names the release on `main` and in the marketplace.
+# `main` takes no push, so the version and the seal each get a pull request, which the command merges once its checks passed.
 # It works in fresh copies and reads on GitHub what is done already, so after a cut the same command goes on.
-# A computer takes a release only through the last two steps, and each of them is one push.
+# A computer takes a release only through the last two steps: the merge of the seal, then one push to the marketplace.
 # For a test: PUBLISH_GIT names another place of the two repositories, PUBLISH_PAUSE and PUBLISH_TRIES shorten the waits.
 set -eu
 repo=LuCazzola/pulsar skills=LuCazzola/skills
@@ -22,9 +23,31 @@ passed() {
             none | running) ;;
             *) stop "$1 is not green for $2" ;;
         esac
-        tries=$((tries + 1))
-        [ "$tries" -lt "${PUBLISH_TRIES:-120}" ] || stop "$1 has no result for $2 yet"
-        sleep "${PUBLISH_PAUSE:-30}"
+        pause "$1 has no result for $2 yet"
+    done
+}
+
+# One wait for GitHub, after $tries others. It stops with $1 when there were too many.
+pause() {
+    tries=$((tries + 1))
+    [ "$tries" -lt "${PUBLISH_TRIES:-120}" ] || stop "$1"
+    sleep "${PUBLISH_PAUSE:-30}"
+}
+
+# Brings the commit at HEAD to `main` through a pull request of the branch $1 with the title $2. A branch or a pull request
+# of a start before is used again. GitHub refuses the merge until each check that `main` asks for passed.
+land() {
+    head="$(git rev-parse HEAD)"
+    git push -qf origin "HEAD:refs/heads/$1" || stop "$repo did not take the branch $1"
+    open="$(gh pr list --repo "$repo" --head "$1" --state open --json number --jq '.[0].number // ""')" ||
+        stop "GitHub did not list the pull requests of $1"
+    [ -n "$open" ] || gh pr create --repo "$repo" --base main --head "$1" --title "$2" --body "Made by scripts/publish.sh." >&2 ||
+        stop "GitHub did not open the pull request of $1"
+    passed tests.yml "$head"
+    tries=0
+    until git fetch -q origin main && git merge-base --is-ancestor "$head" origin/main; do
+        gh pr merge "$1" --repo "$repo" --merge --delete-branch --match-head-commit "$head" >&2 ||
+            pause "the pull request of $1 is not merged yet"
     done
 }
 
@@ -69,8 +92,11 @@ main() {
     tag="v$version"
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
         commit="$(git rev-parse "$tag^{commit}")"
+        # Anybody who can push can set a tag. It counts only on a commit that `main` itself was at, and that is green.
+        git rev-list --first-parent origin/main | grep -qxF "$commit" || stop "the tag $tag is on a commit that main never had"
         git checkout -q "$commit"
         [ "$(version_here)" = "$version" ] || stop "the tag $tag is on a commit of the version $(version_here)"
+        passed tests.yml "$commit"
     else
         passed tests.yml "$(git rev-parse HEAD)"
         old="$(version_here)"
@@ -79,7 +105,14 @@ main() {
             [ "$(printf '%s\n%s\n' "${old%%-*}" "$version" | sort -V | tail -n 1)" = "$version" ] || stop "$version is older than $old"
             set_version "$old"
             git commit -qam "release: $tag"
-            git push -q origin HEAD:main || stop "$repo did not take the commit of the version"
+            # The branch of a start before is this commit again, with its checks: only its time differs.
+            if git fetch -q origin "release/$tag" 2>/dev/null &&
+                [ "$(git rev-parse 'FETCH_HEAD^' 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^' 'HEAD^{tree}')" ]; then
+                git checkout -q --detach FETCH_HEAD
+            fi
+            land "release/$tag" "release: $tag"
+            git checkout -q --detach origin/main
+            [ "$(version_here)" = "$version" ] || stop "main has the version $(version_here) after the merge"
             say "main has the version $version"
         fi
         commit="$(git rev-parse HEAD)"
@@ -94,9 +127,7 @@ main() {
         [ -s "$work/built/pulsar-x86_64-linux" ] && [ -s "$work/built/pulsar-aarch64-linux" ]; do
         failed="$(gh run list --repo "$repo" --commit "$commit" --workflow release.yml --json conclusion | jq -r '.[0].conclusion // ""')" || failed=""
         [ "$failed" != failure ] || stop "the release workflow failed for $tag"
-        tries=$((tries + 1))
-        [ "$tries" -lt "${PUBLISH_TRIES:-120}" ] || stop "the files of $tag are not there yet"
-        sleep "${PUBLISH_PAUSE:-30}"
+        pause "the files of $tag are not there yet"
     done
 
     # Only what GitHub built from the tagged commit gets the seal.
@@ -114,23 +145,34 @@ main() {
         now="$(sed -n 's/^version //p' .claude-plugin/release 2>/dev/null || true)"
         [ -z "$now" ] || [ "$(printf '%s\n%s\n' "$now" "$version" | sort -V | tail -n 1)" = "$version" ] ||
             stop "main names the release $now already, which is newer"
-        say "the seal of $version: ssh-keygen asks for the passphrase of the key"
-        ssh-keygen -Y sign -q -f "$key" -n pulsar-release "$work/release" || stop "there is no seal"
-        check "$work/release.sig" || stop "that key is not one of release/keys, so no computer would take its seal"
-        cp "$work/release" "$work/release.sig" .claude-plugin/
-        git add .claude-plugin/release .claude-plugin/release.sig
-        git commit -qm "release: $tag, sealed"
-        git push -q origin HEAD:main || stop "$repo did not take the sealed release"
+        # The branch of a start before counts when it is these two files on this `main`, with the owner's seal.
+        if git fetch -q origin "release/$tag-sealed" 2>/dev/null &&
+            [ "$(git rev-parse 'FETCH_HEAD^')" = "$(git rev-parse origin/main)" ] &&
+            git diff --quiet origin/main FETCH_HEAD -- . ':!.claude-plugin/release' ':!.claude-plugin/release.sig' &&
+            git show FETCH_HEAD:.claude-plugin/release 2>/dev/null | cmp -s - "$work/release" &&
+            git show FETCH_HEAD:.claude-plugin/release.sig >"$work/left.sig" 2>/dev/null && check "$work/left.sig"; then
+            git checkout -q --detach FETCH_HEAD
+        else
+            say "the seal of $version: ssh-keygen asks for the passphrase of the key"
+            ssh-keygen -Y sign -q -f "$key" -n pulsar-release "$work/release" || stop "there is no seal"
+            check "$work/release.sig" || stop "that key is not one of release/keys, so no computer would take its seal"
+            cp "$work/release" "$work/release.sig" .claude-plugin/
+            git add .claude-plugin/release .claude-plugin/release.sig
+            git commit -qm "release: $tag, sealed"
+        fi
+        land "release/$tag-sealed" "release: $tag, sealed"
         say "main has the sealed release $version"
     fi
-    sealed="$(git log -1 --format=%H -- .claude-plugin/release .claude-plugin/release.sig)"
+    # The state of `main` that brought the seal in: the merge of its pull request.
+    sealed="$(git log -1 --first-parent --format=%H origin/main -- .claude-plugin/release .claude-plugin/release.sig)"
 
     git clone -q "$from/$skills" "$work/skills" || stop "$skills did not come"
     cd "$work/skills"
     market=.claude-plugin/marketplace.json
     jq -e '[.plugins[] | select(.name == "pulsar") | .source.sha] | length == 1 and .[0] != null' "$market" >/dev/null ||
-        stop "$market of $skills has no entry of pulsar with a source.sha: name $tag and $sealed there by hand"
-    jq --arg ref "$tag" --arg sha "$sealed" '(.plugins[] | select(.name == "pulsar") | .source) |= (.ref = $ref | .sha = $sha)' \
+        stop "$market of $skills has no entry of pulsar with a source.sha: name main and $sealed there by hand"
+    # `ref` is `main`: the sealed commit comes after the tag.
+    jq --arg sha "$sealed" '(.plugins[] | select(.name == "pulsar") | .source) |= (.ref = "main" | .sha = $sha)' \
         "$market" >"$work/marketplace.json"
     cp "$work/marketplace.json" "$market"
     if ! git diff --quiet; then

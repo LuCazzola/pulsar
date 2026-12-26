@@ -1,5 +1,5 @@
 //! `scripts/publish.sh`, the owner's command for a release, with a stand-in for GitHub: two bare repositories on the disk,
-//! whose hooks can cut a push, and a `gh` that is a script.
+//! whose hooks refuse a push to `main` of pulsar as GitHub does and can cut any other, and a `gh` that is a script.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -13,17 +13,37 @@ const NEW: &str = "9.0.0";
 /// What `gh` answers. A file in `$HOME/github` cuts or changes an answer.
 const GH: &str = r#"#!/bin/sh
 at="$HOME/github"
+bare="$HOME/../github-git/LuCazzola/pulsar"
+# The value of the option $1 among the arguments after it.
+after() { option="$1"; shift; while [ "$1" != "$option" ]; do shift; done; printf '%s' "$2"; }
+# The file that stands for the open pull request of the branch $1.
+pull() { printf '%s/pull-%s' "$at" "$(printf '%s' "$1" | tr / -)"; }
+cut() { grep -qxF "$2" "$at/cut-$1" 2>/dev/null; }
 case "$1 $2" in
 "run list")
     case "$*" in *release.yml*) echo '[]'; exit 0 ;; esac
     [ ! -e "$at/cut-checks" ] || exit 1
-    if [ -e "$at/red" ]; then echo '[{"status":"completed","conclusion":"failure"}]'
+    if [ -e "$at/red" ] || { [ -e "$at/red-at" ] && [ "$(after --commit "$@")" = "$(cat "$at/red-at")" ]; }; then echo '[{"status":"completed","conclusion":"failure"}]'
     else echo '[{"status":"completed","conclusion":"success"}]'; fi ;;
 "release download")
     [ ! -e "$at/cut-build" ] || exit 1
     while [ "$1" != --dir ]; do shift; done
     cp "$at"/built/* "$2" ;;
+"pr list")
+    [ ! -e "$(pull "$(after --head "$@")")" ] || echo 1 ;;
+"pr create")
+    branch="$(after --head "$@")"
+    ! cut pr "$branch" || exit 1
+    : >"$(pull "$branch")" ;;
+"pr merge")
+    head="$(after --match-head-commit "$@")"
+    ! cut merge "$3" && [ -e "$(pull "$3")" ] && [ "$(git -C "$bare" rev-parse "refs/heads/$3")" = "$head" ] || exit 1
+    tree="$(git -C "$bare" merge-tree --write-tree main "$head")" || exit 1
+    git -C "$bare" update-ref refs/heads/main "$(git -C "$bare" commit-tree "$tree" -p main -p "$head" -m "Merge $3")"
+    git -C "$bare" update-ref -d "refs/heads/$3"
+    rm "$(pull "$3")" ;;
 "attestation verify")
+    [ ! -e "$at/no-command" ] || exit 1
     [ "$3" != --help ] || exit 0
     [ ! -e "$at/no-attestation" ] || exit 1
     [ ! -e "$at/built-from" ] || case "$*" in *"--source-digest $(cat "$at/built-from") "*) ;; *) exit 1 ;; esac ;;
@@ -81,11 +101,13 @@ impl Owner {
         self.git(&seed, &["add", "."]);
         self.git(&seed, &["commit", "-qm", "seed"]);
         self.git(&seed, &["push", "-q", &bare.display().to_string(), "main"]);
-        // A push is refused while the file of the cut is there: what the script pushes says which step it is.
+        // No push goes to `main` of pulsar. Another one is refused while the file of the cut is there: what the script pushes
+        // says which step it is.
+        let protected = if name == "pulsar" { "[ \"$ref\" != refs/heads/main ] || exit 1\n" } else { "" };
         program(
             &bare.join("hooks/pre-receive"),
             format!(
-                "#!/bin/sh\nread -r old new ref\ncase \"$ref\" in refs/tags/*) step=tag ;; *) step=\"{name}: $(git log -1 --format=%s \"$new\")\" ;; esac\n\
+                "#!/bin/sh\nread -r old new ref\n{protected}case \"$ref\" in refs/tags/*) step=tag ;; *) step=\"{name}: $(git log -1 --format=%s \"$new\")\" ;; esac\n\
                  ! grep -qxF \"$step\" \"$HOME/github/cut-push\" 2>/dev/null\n"
             )
             .as_bytes(),
@@ -118,6 +140,33 @@ impl Owner {
         command
     }
 
+    /// A commit with the new version beside `main`, with the tag of the release on it.
+    fn tag_beside_main(&self) -> String {
+        let (seed, bare) = (self.here.path("seed-pulsar"), self.bare("pulsar").display().to_string());
+        self.git(&seed, &["checkout", "-qb", "beside"]);
+        fs::write(seed.join("Cargo.toml"), format!("[workspace.package]\nversion = \"{NEW}\"\n")).expect("a file");
+        self.git(&seed, &["commit", "-qam", "beside main"]);
+        self.git(&seed, &["tag", &format!("v{NEW}")]);
+        self.git(&seed, &["push", "-q", &bare, &format!("v{NEW}")]);
+        self.git(&seed, &["rev-parse", "HEAD"])
+    }
+
+    /// `main` of pulsar becomes what the seed has here, as a merge on GitHub would make it.
+    fn move_main(&self) {
+        let seed = self.here.path("seed-pulsar").display().to_string();
+        self.git(&self.bare("pulsar"), &["fetch", "-q", &seed, "HEAD"]);
+        self.git(&self.bare("pulsar"), &["update-ref", "refs/heads/main", "FETCH_HEAD"]);
+    }
+
+    /// The `main` of both repositories and the tags of pulsar.
+    fn published(&self) -> [String; 3] {
+        [
+            self.git(&self.bare("pulsar"), &["rev-parse", "main"]),
+            self.git(&self.bare("skills"), &["rev-parse", "main"]),
+            self.git(&self.bare("pulsar"), &["tag", "--list"]),
+        ]
+    }
+
     fn publish(&self) -> Output {
         self.command("second").output().expect("sh starts")
     }
@@ -128,7 +177,7 @@ impl Owner {
 
     /// Whether a computer would get the new release from the marketplace.
     fn offered(&self) -> bool {
-        !self.file("skills", ".claude-plugin/marketplace.json").expect("the marketplace").contains("v0.4.0")
+        !self.file("skills", ".claude-plugin/marketplace.json").expect("the marketplace").contains("\"0\"")
     }
 }
 
@@ -140,12 +189,16 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
     for (file, content, said) in [
         ("cut-checks", "", "did not list the runs"),
         ("red", "", "is not green"),
-        ("cut-push", "pulsar: release: v9.0.0", "did not take the commit of the version"),
+        ("cut-push", "pulsar: release: v9.0.0", "did not take the branch release/v9.0.0"),
+        ("cut-pr", "release/v9.0.0", "did not open the pull request"),
+        ("cut-merge", "release/v9.0.0", "is not merged yet"),
         ("cut-push", "tag", "did not take the tag"),
         ("cut-build", "", "are not there yet"),
         ("no-attestation", "", "does not attest"),
         ("built-from", "0123456789012345678901234567890123456789", "does not attest"),
-        ("cut-push", "pulsar: release: v9.0.0, sealed", "did not take the sealed release"),
+        ("cut-push", "pulsar: release: v9.0.0, sealed", "did not take the branch release/v9.0.0-sealed"),
+        ("cut-pr", "release/v9.0.0-sealed", "did not open the pull request"),
+        ("cut-merge", "release/v9.0.0-sealed", "is not merged yet"),
         ("cut-push", "skills: pulsar v9.0.0", "did not take the release"),
     ] {
         owner.cut(file, content);
@@ -171,8 +224,11 @@ fn one_command_makes_a_release_that_an_update_finds_and_a_cut_leaves_no_half_of_
     }
     let (release, sig) = (read(".claude-plugin/release"), read(".claude-plugin/release.sig"));
     let sealed = owner.git(&owner.bare("pulsar"), &["rev-parse", "main"]);
+    // The tag names a commit that `main` had, with the version.
+    let tagged = owner.git(&owner.bare("pulsar"), &["rev-parse", "v9.0.0"]);
+    assert!(owner.git(&owner.bare("pulsar"), &["rev-list", "--first-parent", "main"]).lines().any(|commit| commit == tagged));
     let market = owner.file("skills", ".claude-plugin/marketplace.json").expect("the marketplace");
-    assert!(market.contains("\"v9.0.0\"") && market.contains(&sealed), "{market}");
+    assert!(market.contains("\"ref\": \"main\"") && market.contains(&sealed), "{market}");
 
     // A third start changes nothing.
     assert!(owner.publish().status.success());
@@ -204,4 +260,47 @@ fn a_release_is_not_made_by_an_agent_or_with_a_key_that_no_computer_takes() {
     // Nothing of the passphrase goes through the script: only `ssh-keygen` gets the key's file.
     let script = fs::read_to_string(SCRIPT).expect("the script");
     assert!(!script.contains("read -s") && !script.contains("-P ") && !script.contains("SSH_ASKPASS"));
+}
+
+#[test]
+fn a_tag_that_main_never_had_or_that_is_not_green_gets_no_seal() {
+    // Only the tag was pushed: the commit is on no branch.
+    let owner = Owner::new();
+    let beside = owner.tag_beside_main();
+    let refused = |said: &str| {
+        let before = owner.published();
+        let done = owner.publish();
+        assert!(!done.status.success() && text(&done).contains(said), "{said}: {}", text(&done));
+        assert_eq!(owner.published(), before, "{said}");
+        assert!(owner.file("pulsar", ".claude-plugin/release").is_none() && !owner.offered(), "{said}");
+    };
+    refused("main never had");
+
+    // A merge that keeps nothing of it makes it an ancestor of `main`, but `main` never had it.
+    let seed = owner.here.path("seed-pulsar");
+    owner.git(&seed, &["checkout", "-q", "main"]);
+    owner.git(&seed, &["merge", "-q", "-s", "ours", "-m", "merge", "beside"]);
+    owner.move_main();
+    refused("main never had");
+
+    // The tagged commit is on `main`, and its tests failed.
+    fs::write(seed.join("Cargo.toml"), format!("[workspace.package]\nversion = \"{NEW}\"\n")).expect("a file");
+    owner.git(&seed, &["commit", "-qam", "the version"]);
+    let tagged = owner.git(&seed, &["rev-parse", "HEAD"]);
+    owner.git(&seed, &["commit", "-qm", "later", "--allow-empty"]);
+    owner.move_main();
+    owner.git(&owner.bare("pulsar"), &["tag", "-f", "v9.0.0", &tagged]);
+    assert_ne!(tagged, beside);
+    owner.cut("red-at", &tagged);
+    refused(&format!("tests.yml is not green for {tagged}"));
+}
+
+#[test]
+fn a_gh_without_attestations_stops_the_release_before_it_changes_anything() {
+    let owner = Owner::new();
+    owner.cut("no-command", "");
+    let before = owner.published();
+    let done = owner.publish();
+    assert!(!done.status.success() && text(&done).contains("has no `gh attestation`"), "{}", text(&done));
+    assert_eq!(owner.published(), before);
 }

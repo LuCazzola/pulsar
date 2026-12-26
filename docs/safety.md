@@ -131,7 +131,9 @@ What is checked before a downloaded file runs:
 - `pulsar update --back` returns to the version before, when its program is still the installed one and starts.
 - An agent's session runs neither `pulsar install` nor `pulsar update`.
 - A program that a plugin holds is never run: it has no seal.
-- The owner makes a release with `scripts/publish.sh`. It seals only files that GitHub attests as built by the release workflow from the tagged commit.
+- The owner makes a release with `scripts/publish.sh`. The tagged commit must be one that `main` itself was at, with green tests. A tag on another commit gets no seal.
+- The command seals only files that GitHub attests as built by the release workflow from that commit.
+- The command pushes nothing to `main` of pulsar. The version and the seal each go in by a pull request, after its checks passed.
 
 What the seal holds: somebody who can write to the GitHub account, to a repository or to the release page cannot make `pulsar update` take their program.
 
@@ -144,7 +146,7 @@ What is not covered:
 - The first install. `install.sh` comes from the repository, so who can change it there can change what it checks. The same holds for a plugin's own files, such as its skills and hooks: no seal covers them.
 - Who has a sealing key and its passphrase can make a release. There is no list of withdrawn keys: a new key reaches a computer only with a sealed release or a new first install.
 - Somebody who holds back the newest release keeps you on an older one. The seal says who built a release, not that it is the newest.
-- The attestation says that GitHub's workflow built a file from a commit. It says nothing about the commit: who can push to `main` before the release command runs gets their code sealed.
+- The attestation says that GitHub's workflow built a file from a commit. It says nothing about the code: what is on `main` when the release command runs gets sealed, whoever merged it.
 - Who can write the files of your coding agent, or those of pulsar on your computer, can get past each check above.
 - `PULSAR_SITE` and `PULSAR_DIGESTS` in your own environment name other addresses. The seal and the digest of what comes from there still hold.
 - A program that you downloaded and start yourself with `install` takes the place of a newer one.
