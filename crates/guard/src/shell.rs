@@ -100,6 +100,8 @@ pub struct Part {
     pub from_file: bool,
     /// Its error output goes where its normal output goes, as with `2>&1` and `|&`.
     pub errors_too: bool,
+    /// Its output goes through a pipe to a program that does not only read or print, so what it prints can run there.
+    pub goes_on: bool,
 }
 
 impl Part {
@@ -123,6 +125,8 @@ pub struct Script {
     pub lines: Vec<Vec<Part>>,
     /// The commands in `$(...)` and backquotes. They run first.
     pub inner: Vec<String>,
+    /// A pipe goes into a group, such as `| (...)` or `| while ...`, whose commands are not told apart.
+    pub into_group: bool,
 }
 
 /// The index after the quoted text that starts at `at`.
@@ -1490,7 +1494,7 @@ fn read_at(text: &str, level: usize) -> Result<Script, Unsure> {
         return Err(Output);
     }
     inner.extend(input::from_outside(&parts, &lines, &inner, input::Around { into_group, defines }, level)?);
-    Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner })
+    Ok(Script { lines: lines.into_iter().map(|line| line.into_iter().map(|at| parts[at].clone()).collect()).collect(), inner, into_group })
 }
 
 /// Whether a line gives the output of `<(...)` to something that is known to run a text. The commands in the brackets are read by
@@ -1629,23 +1633,43 @@ pub fn run_by_builtin(part: &Part) -> Vec<String> {
     out
 }
 
+/// Whether a command in a pipe can run what it gets: a program that does not only read or print.
+fn takes_on(part: &Part) -> bool {
+    let other = |word: &str| !PRINTS.contains(&base(word)) && !LEADS.contains(&word) && !CLOSERS.contains(&word);
+    names(&part.words).0.into_iter().any(|at| other(&part.words[at]))
+}
+
 /// Every simple command of a text, with those in `$(...)`, in `sh -c`, in `eval`, in `trap` and in the input of a shell. Each has
 /// a word.
 pub fn commands(text: &str) -> Result<Vec<Part>, Unsure> {
     let mut out = Vec::new();
-    collect(text, 0, &mut out)?;
+    collect(text, 0, false, &mut out)?;
     Ok(out)
 }
 
-fn collect(text: &str, level: usize, out: &mut Vec<Part>) -> Result<(), Unsure> {
+/// `onward` says that the output of the text itself goes on to such a program.
+fn collect(text: &str, level: usize, onward: bool, out: &mut Vec<Part>) -> Result<(), Unsure> {
     if level > LEVELS {
         return Err(Form);
     }
-    let Script { lines, inner } = read(text)?;
+    let Script { lines, inner, into_group } = read(text)?;
     for text in &inner {
-        collect(text, level + 1, out)?;
+        collect(text, level + 1, false, out)?;
     }
-    for part in lines.into_iter().flatten().filter(|part| !part.words.is_empty()) {
+    // Which commands stand in a group is not told apart, so what stands behind one group holds for each command.
+    let behind = |line: &[Part], at: usize| line[at + 1..].iter().any(takes_on);
+    let grouped = |line: &Vec<Part>| line.iter().enumerate().any(|(at, part)| part.grouped && behind(line, at));
+    // What a command writes into `>(...)` goes to the program in there.
+    let onward = onward || into_group || text.contains(">(") || lines.iter().any(grouped);
+    let flat = lines.into_iter().flat_map(|mut line| {
+        for at in 0..line.len() {
+            // Also into the pipe of a `coproc`.
+            let given = line[at].words.first().is_some_and(|word| word == "coproc");
+            line[at].goes_on = onward || given || behind(&line, at);
+        }
+        line
+    });
+    for part in flat.filter(|part| !part.words.is_empty()) {
         let mut texts = Vec::new();
         if let Some(shell) = part.words.iter().position(|word| base(word) == "eval" || is_shell(word)) {
             let args = &part.words[shell + 1..];
@@ -1668,12 +1692,13 @@ fn collect(text: &str, level: usize, out: &mut Vec<Part>) -> Result<(), Unsure> 
         let is_run = locked.is_some() || names(&part.words).0.iter().any(runs_it);
         texts.extend(locked);
         let builtin = run_by_builtin(&part);
+        let onward = part.goes_on;
         out.push(part);
         for text in builtin {
-            collect(&text, level + 1, out)?;
+            collect(&text, level + 1, onward, out)?;
         }
         for text in texts {
-            match collect(&text, level + 1, out) {
+            match collect(&text, level + 1, onward, out) {
                 Err(why) if is_run => return Err(why),
                 _ => {}
             }

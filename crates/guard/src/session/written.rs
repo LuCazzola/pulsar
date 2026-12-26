@@ -94,7 +94,7 @@ impl Unseen {
 }
 
 /// What all the commands of one line do, for a setting that lasts beyond its own command.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct Line {
     /// One of them calls GitHub.
     calls: bool,
@@ -104,8 +104,10 @@ pub struct Line {
     names: bool,
     /// Something in the line runs what another command prints, so there even `echo` gives its words on.
     piped: bool,
-    /// The line has a `$(...)` or backticks, whose output can become a command: there `echo` and `printf` give their words on.
+    /// The line has a `$(...)`, a `<(...)` or backticks, whose output can become a command: there a printer gives its words on.
     substituted: bool,
+    /// The command that is judged now gives its output to a program that can run it: a printer gives its words on there, too.
+    pub(super) onward: bool,
 }
 
 impl Line {
@@ -114,20 +116,28 @@ impl Line {
         let runs = |words: &[String]| names(words).0.into_iter().any(|at| takes(&words[at]));
         let piped = parts.iter().any(|part| part.input.is_empty() && reads_input(&part.words) || runs(&part.words));
         let mut texts = parts.iter().flat_map(|part| part.words.iter().chain(&part.input));
-        let line = Line { piped, substituted: texts.any(|text| holds_a_command(text)), ..Line::default() };
+        let substituted = texts.any(|text| holds_a_command(text)) || parts.iter().any(|part| part.reads_output);
+        let line = Line { piped, substituted, ..Line::default() };
         // The line is read further only for a command that moves the folder: the guard answers each command.
         let moves = |word: &String| assigned(word).is_some_and(|name| SETTINGS_FOLDER.contains(&name));
         if !parts.iter().any(|part| part.words.iter().any(moves)) {
             return line;
         }
         let names = parts.iter().any(|part| names_a_call(part.words.iter().chain(&part.input)));
-        Line { calls: parts.iter().any(|part| calls(&part.words, 0, &line)), feeds: names && piped, names, ..line }
+        let calls = parts.iter().any(|part| calls(&part.words, 0, &Line { onward: part.goes_on, ..line }));
+        Line { calls, feeds: names && piped, names, ..line }
     }
 
     /// Whether the word at `at` stays a text: a program that only reads or prints stands in front, and nothing runs what it prints.
     pub(super) fn keeps(&self, words: &[String], at: usize) -> bool {
-        let prints = || program_of(words, at).is_some_and(|name| ["echo", "printf"].contains(&base(&words[name])));
-        !self.piped && only_reads(words, at) && !(self.substituted && prints())
+        // `jq --args` prints its words, as `echo` does.
+        let prints = || program_of(words, at).is_some_and(|name| ["echo", "printf", "jq"].contains(&base(&words[name])));
+        // `printf -v x` puts its words into a variable, which a later command runs.
+        let stores = || {
+            program_of(words, at)
+                .is_some_and(|name| base(&words[name]) == "printf" && words[name + 1..at].iter().any(|word| word.starts_with("-v")))
+        };
+        !self.piped && only_reads(words, at) && !((self.substituted || self.onward) && prints() || stores())
     }
 }
 

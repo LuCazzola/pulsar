@@ -365,6 +365,7 @@ impl Session<'_> {
                 }
             }
             self.typed = part.input.join("\n");
+            self.line.onward = part.goes_on;
             // A word with an expansion or a pattern of file names. Without quotes the shell can make several words of it.
             let hidden: Vec<usize> = part.hidden.iter().copied().filter(|at| !is_a_label(&part.words[*at])).collect();
             // `xargs` and `parallel` add words that no rule sees.
