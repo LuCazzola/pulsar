@@ -1,5 +1,5 @@
 //! One thing that an agent shows a person, with the task that it belongs to.
-use base::text::json;
+use base::text::{json, sha256};
 use base::{Fault, Result, Table, fail};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -7,7 +7,6 @@ use serde_json::Value;
 
 use crate::chart::{Chart, has_only};
 use crate::medium::FileName;
-use crate::sha256;
 use crate::words::{check_sentence, one_line};
 
 const TITLE_WORDS: usize = 10;

@@ -1,14 +1,28 @@
 //! What GitHub answers, through the `gh` of the person.
 use std::path::Path;
+use std::process::Command;
 
 use serde_json::Value;
 
 use crate::programs::{ASK, Said, command, end_of};
 use crate::{Fault, Result, fail};
 
+/// `gh api` with these words after it. Without a folder, no repository leads it: the path says what is meant.
+pub fn gh(folder: Option<&Path>, words: &[&str]) -> Command {
+    command("gh", &[&["api"], words].concat(), folder)
+}
+
+/// What a `gh` that is built ended with. A call that failed is a fault, in its own words.
+pub fn answered(said: Said) -> Result<Said> {
+    if said.ok {
+        return Ok(said);
+    }
+    fail(if said.err.is_empty() { said.text() } else { said.err })
+}
+
 /// The answer to one question. In `path`, `{owner}/{repo}` is the repository of the folder.
 pub fn ask(folder: &Path, path: &str) -> Result<Value> {
-    read(end_of(command("gh", &["api", "-X", "GET", path], Some(folder)), Some(ASK)), path)
+    read(end_of(gh(Some(folder), &["-X", "GET", path]), Some(ASK)), path)
 }
 
 /// The account of the person's own `gh`, 0 when GitHub did not say.
@@ -19,7 +33,7 @@ pub fn me(folder: &Path) -> u64 {
 /// One page of a list, and what to add to `path` for the next one, None at the end. It is for the lists that GitHub pages by a
 /// cursor: they take no notice of `page`, and would give the newest entries again.
 pub fn page(folder: &Path, path: &str) -> Page {
-    let mut said = end_of(command("gh", &["api", "-X", "GET", "--include", path], Some(folder)), Some(ASK));
+    let mut said = end_of(gh(Some(folder), &["-X", "GET", "--include", path]), Some(ASK));
     let mut next = None;
     if said.ok {
         let strange = || Fault::new(format!("GitHub's answer to {path} does not say whether more follows"));
@@ -116,35 +130,38 @@ fn cursor(head: &str) -> std::result::Result<Option<String>, ()> {
 
 /// Make something there from these fields, and give GitHub's answer.
 pub fn make(folder: &Path, path: &str, fields: &[(&str, &str)]) -> Result<Value> {
-    let mut gh = command("gh", &["api", "-X", "POST", path], Some(folder));
+    let mut call = gh(Some(folder), &["-X", "POST", path]);
     for (name, value) in fields {
-        gh.args(["-f", &format!("{name}={value}")]);
+        call.args(["-f", &format!("{name}={value}")]);
     }
-    read(end_of(gh, Some(ASK)), path)
+    read(end_of(call, Some(ASK)), path)
 }
 
 /// What `gh api` said, as a value.
 pub fn read(said: Said, path: &str) -> Result<Value> {
-    if !said.ok {
-        return fail(if said.err.is_empty() { said.text() } else { said.err });
-    }
-    serde_json::from_slice(&said.out).map_err(|_| Fault::new(format!("GitHub's answer to {path} is no JSON")))
+    serde_json::from_slice(&answered(said)?.out).map_err(|_| Fault::new(format!("GitHub's answer to {path} is no JSON")))
 }
 
 /// Every page of a list.
 pub fn all(folder: &Path, path: &str) -> Result<Vec<Value>> {
-    pages(folder, path, |answer| answer)
+    pages(path, |page| ask(folder, page), |answer| answer)
 }
 
 /// Every page of a list that lies under `key` of the answer. Without the key nothing is known, so that is no empty list.
 pub fn all_under(folder: &Path, path: &str, key: &str) -> Result<Vec<Value>> {
-    pages(folder, path, |mut answer| answer.get_mut(key).map(Value::take).unwrap_or_default())
+    pages(path, |page| ask(folder, page), under(key))
 }
 
-fn pages(folder: &Path, path: &str, list: impl Fn(Value) -> Value) -> Result<Vec<Value>> {
+/// The list that lies under `key` of an answer, and no list at all without the key.
+pub fn under(key: &str) -> impl Fn(Value) -> Value {
+    move |mut answer| answer.get_mut(key).map(Value::take).unwrap_or_default()
+}
+
+/// Every page of a list that GitHub pages by number. `ask` gets one of them, and `list` takes the list out of its answer.
+pub fn pages(path: &str, ask: impl Fn(&str) -> Result<Value>, list: impl Fn(Value) -> Value) -> Result<Vec<Value>> {
     let (mut out, and) = (Vec::new(), if path.contains('?') { '&' } else { '?' });
     for page in 1.. {
-        let Value::Array(found) = list(ask(folder, &format!("{path}{and}per_page=100&page={page}"))?) else {
+        let Value::Array(found) = list(ask(&format!("{path}{and}per_page=100&page={page}"))?) else {
             return fail(format!("GitHub's answer to {path} is no list"));
         };
         let last = found.len() < 100;

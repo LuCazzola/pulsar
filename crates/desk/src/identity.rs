@@ -1,6 +1,6 @@
 //! This computer, as the other people of a project see it.
-use base::{Computer, Fault, Result, files, tables};
-use ring::rand::{SecureRandom, SystemRandom};
+use base::text::random;
+use base::{Computer, Result, files, tables};
 use serde_json::json;
 
 /// The names that a computer can have before a person gives it one.
@@ -25,7 +25,7 @@ impl Identity {
         let known = files::object(&file)?.unwrap_or_default();
         let (mut id, name) = (tables::text(&known, "id").to_string(), tables::text(&known, "name").to_string());
         if id.is_empty() {
-            id = random()?;
+            id = random::<16>()?; // nobody has these 32 digits a second time
             files::write_whole(&file, &base::text::json(&json!({"id": id, "name": name})))?;
         }
         let star = u128::from_str_radix(&id, 16).unwrap_or(0) % NAMES.len() as u128;
@@ -39,11 +39,4 @@ impl Identity {
         let _alone = files::lock(computer, "computer.lock", true)?;
         files::write_whole(&computer.state.join("page/computer.json"), &base::text::json(&json!({"id": id, "name": name})))
     }
-}
-
-/// 32 digits that nobody has a second time.
-pub(crate) fn random() -> Result<String> {
-    let mut bytes = [0; 16];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| Fault::new("this computer gives no random numbers"))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }

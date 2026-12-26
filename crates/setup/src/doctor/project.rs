@@ -5,7 +5,6 @@ use base::version::Version;
 use base::{Result, Table, consent, fail, files, github as asked, places, tables};
 use guard::trust::{Account, names_a_person, names_a_program};
 use repository::cleanup;
-use ring::digest::{SHA256, digest};
 use run::preflight;
 use serde_json::{Value, json};
 
@@ -74,7 +73,7 @@ pub(crate) fn proof_of(config: &Table, azimuth: bool) -> String {
     let mut sandbox = tables::table(config, "sandbox").clone();
     sandbox.remove("verified");
     let text = ascii_json(&json!([part("checks"), part("environment"), sandbox, part("identity"), azimuth]));
-    digest(&SHA256, text.as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    base::text::sha256(text.as_bytes())
 }
 
 fn sandbox(install: &Install, config: &Table, report: &mut Report) {

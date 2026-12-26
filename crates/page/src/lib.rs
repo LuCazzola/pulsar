@@ -58,7 +58,3 @@ const FOLDER: &str = "show";
 const FILES_MOST: usize = 20;
 /// The most bytes of a note, and of a file with the numbers of a chart.
 const NOTE_BYTES: u64 = 200_000;
-
-fn sha256(bytes: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
-}

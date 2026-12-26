@@ -7,12 +7,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use base::text::sha256;
 use base::{Fault, Result, fail};
 use regex::bytes::Regex;
 use rustix::fs::{Mode, OFlags, openat};
 use serde::{Serialize, Serializer};
-
-use crate::sha256;
 
 const FILE_MB: u64 = 8;
 pub(crate) const FILE_BYTES: u64 = FILE_MB * 1_000_000;
