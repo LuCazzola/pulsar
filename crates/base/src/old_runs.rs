@@ -1,0 +1,110 @@
+//! The runs of the program in Python that work at this moment (#244). Their hooks start Python with the installed link.
+//! A link that leads to this program then makes each later session of such a run useless: its guards refuse every call.
+//!
+//! A run holds `<state>/locks/<id>.lock` until its process ends, in Python as here. So a lock that is free is nobody's run,
+//! also when its file is still there.
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+use crate::routines::{self, Routine};
+use crate::{Computer, Result, fail, files};
+
+/// The locks of each run and talk, none of which works now. No new one of them starts while the caller keeps these.
+/// A fault names each that works, and how to end it.
+pub(crate) fn hold_off(computer: &Computer) -> Result<Vec<File>> {
+    let (mut held, mut working, mut busy) = (Vec::new(), Vec::new(), Vec::new());
+    let routines = routines::all(computer);
+    // A `sync` of 0.3 renames the file of a removed routine, also while it runs, and a file can be damaged. So the
+    // files of the locks say which runs there can be, beside the routines.
+    let locks = files::with_ending(&computer.state.join("locks"), "lock");
+    let mut ids: BTreeSet<String> = locks.iter().filter_map(|file| run_of(file)).collect();
+    ids.extend(routines.iter().map(|one| one.id().to_string()));
+    for id in ids {
+        match files::lock(computer, &format!("{id}.lock"), false)? {
+            Some(lock) => held.push(lock),
+            None => busy.push(id),
+        }
+    }
+    // The constellations first: the agents of one that runs end with it, and have no stop of their own. The process of
+    // its run holds their locks too.
+    let mut named: BTreeSet<u32> = BTreeSet::new();
+    let mut others: BTreeMap<(Option<u32>, Option<&str>), Vec<&str>> = BTreeMap::new();
+    for id in &busy {
+        if let Some(routine) = routines.iter().find(|one| one.id() == id && one.constellation().is_some()) {
+            working.push(of_constellation(computer, routine));
+            named.extend(holder(computer, id));
+        }
+    }
+    for id in &busy {
+        if routines.iter().any(|one| one.id() == id && one.constellation().is_some()) {
+            continue;
+        }
+        match holder(computer, id) {
+            Some(pid) if named.contains(&pid) => {}
+            Some(pid) => others.entry((Some(pid), None)).or_default().push(id),
+            None => others.entry((None, Some(id))).or_default().push(id),
+        }
+    }
+    working.extend(others.into_iter().map(|((pid, _), ids)| {
+        let ids = ids.join(", ");
+        match pid {
+            Some(pid) => format!("{ids} runs: `kill {pid}` ends it now"),
+            None => format!("{ids} runs, and this computer does not say in which process: wait for its end"),
+        }
+    }));
+    // A talk of the control page is a thread of the page's loop, which holds `page.lock`.
+    match files::lock(computer, "page.lock", false)? {
+        Some(lock) => held.push(lock),
+        None if talks(computer) => working.push(
+            "a talk on the control page works: wait for its next question, or end it with `systemctl --user stop pulsar-page.service`"
+                .into(),
+        ),
+        None => {}
+    }
+    if working.is_empty() {
+        return Ok(held);
+    }
+    fail(format!(
+        "the installed pulsar is the one in Python, and it works now. Its later sessions could do nothing with this one in its \
+         place. End what is below, or wait for its end, and run this again:\n  {}",
+        working.join("\n  ")
+    ))
+}
+
+/// The id of the run that this lock file is for, when it is for one. The other locks of 0.3 and of this program guard one
+/// short step, the jobs or the page, and none of them runs a session.
+fn run_of(file: &Path) -> Option<String> {
+    const OTHERS: [&str; 5] = ["computer", "install", "page", "jobs", "jobs-timer"];
+    const ENDS: [&str; 5] = [".crossing", ".pause", ".seen", ".settings", ".talks"];
+    let id = file.file_stem()?.to_str()?;
+    (!OTHERS.contains(&id) && !ENDS.iter().any(|end| id.ends_with(end))).then(|| id.to_string())
+}
+
+/// The process that holds the lock of a run, as the system lists it. A line with `->` is one that waits for it.
+fn holder(computer: &Computer, id: &str) -> Option<u32> {
+    let file = std::fs::metadata(computer.state.join("locks").join(format!("{id}.lock"))).ok()?.ino().to_string();
+    std::fs::read_to_string("/proc/locks").ok()?.lines().find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+        // The device is left out: some file systems give `stat` another one than this list.
+        [_, "FLOCK", _, _, pid, place, ..] if place.rsplit(':').next() == Some(file.as_str()) => pid.parse().ok().filter(|pid| *pid > 0),
+        _ => None,
+    })
+}
+
+fn of_constellation(computer: &Computer, routine: &Routine) -> String {
+    let name = routine.constellation().unwrap_or_default();
+    format!(
+        "{name} of {repo} runs: `{program} stop {name} --repo {repo}` ends it after its present session",
+        repo = routine.repo(),
+        program = computer.installed().display()
+    )
+}
+
+/// Whether a talk of some repository waits for its session.
+fn talks(computer: &Computer) -> bool {
+    let repos = std::fs::read_dir(computer.state.join("page")).into_iter().flatten().flatten();
+    repos
+        .flat_map(|repo| files::with_ending(&repo.path().join("talks"), "json"))
+        .any(|talk| files::note(&talk).get("status").and_then(|status| status.as_str()) == Some("thinking"))
+}
