@@ -11,6 +11,10 @@ struct Memory {
     clock: Cell<i64>,
     goes: Cell<Goes>,
     pushes: Cell<usize>,
+    /// The stand-in for the places: each job that started, why a job would wait, and why none starts.
+    jobs: RefCell<Vec<(String, Ran)>>,
+    full: RefCell<Option<String>>,
+    refuses: RefCell<Option<String>>,
 }
 
 impl Memory {
@@ -52,9 +56,25 @@ impl Book for Memory {
         Ok(self.goes.get())
     }
 
-    fn push(&self) -> Result<()> {
+    fn push(&self, _force: bool) -> Result<()> {
         self.pushes.set(self.pushes.get() + 1);
         Ok(())
+    }
+
+    fn start_job(&self, form: &Form, sha: &str) -> Result<Started> {
+        if let Some(why) = self.refuses.borrow().clone() {
+            return fail(why);
+        }
+        let mut jobs = self.jobs.borrow_mut();
+        let id = format!("j{:08}", jobs.len() + 1);
+        let ran = Ran { state: "running".into(), sha: sha.into(), issue: 5, run: job_command(form), ..Ran::default() };
+        jobs.push((id.clone(), ran));
+        Ok(Started { id, waits: self.full.borrow().clone() })
+    }
+
+    fn job(&self, id: &str) -> Result<Ran> {
+        let jobs = self.jobs.borrow();
+        jobs.iter().find(|(one, _)| one == id).map(|(_, ran)| ran.clone()).ok_or_else(|| Fault::new("no such job"))
     }
 }
 
@@ -81,7 +101,15 @@ struct Stage {
 impl Stage {
     fn new() -> Stage {
         let folder = tempfile::tempdir().expect("a folder");
-        let book = Memory { comments: RefCell::default(), clock: Cell::new(0), goes: Cell::new(Goes::On), pushes: Cell::new(0) };
+        let book = Memory {
+            comments: RefCell::default(),
+            clock: Cell::new(0),
+            goes: Cell::new(Goes::On),
+            pushes: Cell::new(0),
+            jobs: RefCell::default(),
+            full: RefCell::default(),
+            refuses: RefCell::default(),
+        };
         let stage = Stage { folder, book };
         fs::create_dir(stage.work()).expect("a folder");
         stage.git(&["init", "-q"]);
@@ -278,7 +306,7 @@ fn a_plan_is_refused_when_its_try_cannot_run() {
     let text = "## Loop\n- Number: x, lower is better\n- Command: sh eval.sh\n- May change: model.txt\n- Measured by: eval.sh\n\
                 - Longest try: 5 minutes\n- Ends after: 2 hours\n- Smallest gain: 1\n";
     let said = planned(&stage.work(), text, 10).expect_err("too long").to_string();
-    assert!(said.contains("cannot be a job yet"), "{said}");
+    assert!(said.contains("`- Job: yes`"), "{said}");
     assert!(planned(&stage.work(), &text.replace("5 minutes", "4 minutes"), 10).expect("a plan").is_some());
     assert!(planned(&stage.work(), "## Question\nx\n", 10).expect("a question").is_none());
     let said = planned(&stage.work(), &text.replace("5 minutes", "1 minute").replace("eval.sh\n-", "gone.sh\n-"), 10);
@@ -463,4 +491,192 @@ fn another_repository_in_may_change_is_no_try_and_one_that_a_run_makes_is_taken_
     let said = stage.attempt("3").expect("a try");
     assert!(said.contains("kept as") && stage.clean(), "{said}");
     assert!(!stage.work().join("conf/made").exists() && !stage.work().join("conf/ignored").exists());
+}
+
+/// A loop whose runs are jobs, with its plan.
+fn job_stage(tries: &str) -> Stage {
+    let stage = Stage::new();
+    let text = format!(
+        "### Experiment 1\n\n## Loop\n- Number: score, higher is better\n- Command: sh eval.sh\n- May change: model.txt\n\
+         - Measured by: eval.sh\n- Longest try: 3 hours\n- Ends after: {tries}\n- Smallest gain: 0.5\n- Job: gpus 1\n"
+    );
+    let text = planned(&stage.work(), &text, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage
+}
+
+impl Stage {
+    /// A later session: the call reads the notebook and the branch alone.
+    fn judge(&self) -> Result<String> {
+        let (work, book) = self.this();
+        Loop { work: &work, number: 5, book }.judge()
+    }
+
+    /// The last job ends, as the stand-in says.
+    fn ends(&self, state: &str, number: &str) {
+        let mut jobs = self.book.jobs.borrow_mut();
+        let (_, ran) = jobs.last_mut().expect("a job");
+        (ran.state, ran.number) = (state.into(), number.into());
+    }
+
+    fn head(&self) -> String {
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn last_row(&self) -> Row {
+        self.book.rows().pop().expect("a row")
+    }
+
+    /// The start, measured by a job.
+    fn job_started(tries: &str) -> Stage {
+        let stage = job_stage(tries);
+        stage.start().expect("the job of the start");
+        stage.refused(stage.start(), "not judged yet");
+        stage.ends("done", "1\n");
+        stage.judge().expect("the start");
+        stage
+    }
+
+    /// A try up to the start of its job: its commit.
+    fn job_try(&self, model: &str) -> String {
+        self.attempt(model).expect("a job");
+        self.head()
+    }
+}
+
+#[test]
+fn tries_run_as_jobs_and_the_branch_has_the_kept_ones() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    // A worse try: one job, and its commit goes.
+    let worse = stage.job_try("0.5");
+    stage.refused(stage.attempt("7"), "not judged yet");
+    stage.git(&["checkout", "-q", "--", "."]);
+    assert!(stage.judge().expect("still running").contains("is running"));
+    stage.ends("done", "0.5");
+    assert!(stage.judge().expect("judged").contains("worse"));
+    assert_eq!(stage.head(), start);
+    // A better one: a second job of the same commit, and then it is kept.
+    let better = stage.job_try("3");
+    stage.ends("done", "3");
+    assert!(stage.judge().expect("judged").contains("The repeat"));
+    assert_eq!((stage.head(), stage.book.jobs.borrow().len()), (better.clone(), 4));
+    stage.ends("done", "2.9");
+    assert!(stage.judge().expect("judged").contains("kept as"));
+    // One whose repeat does not.
+    stage.job_try("9");
+    stage.ends("done", "9");
+    stage.judge().expect("the repeat");
+    stage.ends("done", "3");
+    assert!(stage.judge().expect("judged").contains("not repeated"));
+    assert_eq!(stage.head(), better);
+    let log = stage.git(&["log", "--format=%H"]);
+    assert!(!log.contains(&worse) && log.lines().count() == 2 && stage.clean(), "{log}");
+    let outcomes: Vec<_> = stage.book.rows().iter().map(|row| row.outcome.said()).collect();
+    assert_eq!(outcomes, ["start", "worse", "kept", "not repeated"]);
+    assert_eq!(stage.last_row().job, "");
+}
+
+#[test]
+fn a_job_that_gives_no_number_is_a_crashed_try_and_the_loop_goes_on() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    for (state, number) in [("failed", "9"), ("stopped", "9"), ("timeout", ""), ("lost", ""), ("done", ""), ("done", "1 2")] {
+        stage.job_try("9");
+        stage.ends(state, number);
+        assert!(stage.judge().expect("judged").contains("crashed"), "{state} {number:?}");
+        assert_eq!(stage.head(), start);
+    }
+    assert_eq!(stage.book.rows().len(), 7);
+}
+
+#[test]
+fn a_result_of_another_commit_or_task_counts_for_nothing() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    for wrong in ["commit", "task", "command"] {
+        stage.job_try("9");
+        stage.ends("done", "999");
+        {
+            let mut jobs = stage.book.jobs.borrow_mut();
+            let (_, ran) = jobs.last_mut().expect("a job");
+            match wrong {
+                "commit" => ran.sha = start.clone(),
+                "task" => ran.issue = 6,
+                _ => ran.run = vec!["echo".into(), "999".into()],
+            }
+        }
+        let said = stage.judge().expect("judged");
+        assert!(said.contains("counts for nothing"), "{wrong}: {said}");
+        let last = stage.last_row();
+        assert_eq!((stage.head(), last.outcome, last.number), (start.clone(), Outcome::Cut, None));
+    }
+}
+
+#[test]
+fn a_try_that_changes_what_measures_starts_no_job() {
+    let stage = Stage::job_started("9 tries");
+    stage.write("eval.sh", "echo 999\n");
+    stage.refused(stage.attempt("9"), "changes what measures it");
+    assert_eq!((stage.book.jobs.borrow().len(), stage.book.rows().len()), (1, 1));
+}
+
+#[test]
+fn a_job_waits_for_its_limits_and_no_try_fails_by_them() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    let full = "far has used 40 of its 40 GPU hours in 7 days";
+    *stage.book.full.borrow_mut() = Some(full.into());
+    let said = stage.attempt("9").expect("a job in the queue");
+    assert!(said.contains("waits for room") && said.contains(full), "{said}");
+    assert_eq!(stage.book.tables()[0].waits.as_deref(), Some(full));
+    stage.ends("queued", "");
+    stage.judge().expect("it waits");
+    assert_eq!(stage.last_row().outcome, Outcome::Running);
+    stage.ends("done", "0");
+    stage.judge().expect("judged");
+    assert_eq!(stage.book.tables()[0].waits, None);
+    // A job that no place takes at all is no try.
+    *stage.book.refuses.borrow_mut() = Some("no place takes this job".into());
+    stage.refused(stage.attempt("9"), "no place takes this job");
+    assert_eq!((stage.head(), stage.book.rows().len()), (start, 2));
+    assert!(stage.clean());
+}
+
+#[test]
+fn a_stop_or_a_pause_starts_no_further_job() {
+    for goes in [Goes::Stopped, Goes::Paused] {
+        let stage = Stage::job_started("9 tries");
+        stage.job_try("3");
+        stage.ends("done", "3");
+        stage.judge().expect("the repeat");
+        stage.ends("done", "3");
+        stage.judge().expect("kept");
+        let best = stage.head();
+        stage.job_try("9");
+        stage.ends("done", "9");
+        let jobs = stage.book.jobs.borrow().len();
+        stage.book.goes.set(goes);
+        let said = stage.judge().expect("no job");
+        assert_eq!(stage.book.jobs.borrow().len(), jobs, "{said}");
+        if goes == Goes::Stopped {
+            assert!(said.contains("the loop ended: a stop") && stage.head() == best, "{said}");
+        } else {
+            assert!(said.contains("paused"), "{said}");
+            stage.book.goes.set(Goes::On);
+            assert!(stage.judge().expect("after the pause").contains("The repeat"));
+        }
+    }
+}
+
+#[test]
+fn a_session_that_ended_before_the_job_started_loses_no_branch() {
+    let stage = Stage::job_started("9 tries");
+    let start = stage.head();
+    stage.job_try("9");
+    let mut tables = stage.book.tables();
+    tables[0].rows.last_mut().expect("a row").job = String::new();
+    stage.book.comments.borrow_mut().last_mut().expect("the tries").0 = tables[0].text();
+    assert!(stage.judge().expect("judged").contains("before a job started"));
+    assert_eq!(stage.head(), start);
 }

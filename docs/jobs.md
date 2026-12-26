@@ -101,6 +101,24 @@ At the end it prints a **report**: the date, the version, the kind of the place,
 - `--data corpus=/data/corpus` lets jobs read that folder, as `/data/corpus`. They cannot change it.
 - A job has no network. `--network` opens it, and a job can then send away all that it reads. You type the nickname to allow that. After a change of the file, `pulsar place test` asks again, and no job goes there before.
 
+## A loop whose runs are jobs
+
+A research loop (`pulsar loop`, [design.md](design.md)) can run each try as a job, so that a try may take hours. Its plan says so in `## Loop`:
+
+```
+- Longest try: 3 hours
+- Job: gpus 1, gpu_gb 16, image small
+```
+
+`Longest try` is the estimate of the job. `Job: yes` asks for nothing special. The other parts are `cpus`, `memory_gb`, `data train+val` and `place`, with the meaning that they have at `pulsar job start`.
+
+- **A job runs a commit.** So `--try` commits the change and pushes it, then starts the job. The session ends, and the issue waits as `blocked`.
+- **A later session judges it** with `pulsar loop <n> --judge`. A better number starts a second job of the same commit. Only a try that is better twice stays. The commit of each other try is taken off the branch.
+- **Only its own job counts.** The job must have run the commit of the try, for this issue, with the command of the plan. A job that failed, was stopped, ran out of time or gave no number is a crashed try.
+- **The command prints the number** on its standard output, as in a session. The job gets only what git tracks, so none of `Measured by` may be a file that git ignores.
+- **The limits hold.** A job waits in the queue while a limit or the repository's share is used up. The notebook says why, and no try fails by it.
+- **A stop or a pause starts no further job.** In a pause nothing is judged either. `--judge` works again after it.
+
 ## The file of a place
 
 It is `~/.config/pulsar/places/<nickname>.toml`, and only you can read it. Change it by hand, then run `pulsar place test <nickname>`. No repository can name a place or change one. With a fault in the file, the place is not used, and `pulsar place list` says why.
