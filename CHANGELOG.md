@@ -7,6 +7,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 **New**
 
 - A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
+- A try of that loop can be a job at a place, with the line `- Job:` in `## Loop`, so that it may take hours.
 
 **Changed**
 

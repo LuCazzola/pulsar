@@ -175,7 +175,8 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
   - A better try is run again. It is kept only when both runs gain enough, as one commit that is pushed at once. The number that counts is the worse of the two. Any other try leaves the files as they were.
   - What measures is compared with the commit of the plan, never with the try before, so that small changes cannot add up. A file that git ignores counts too, and a link counts with what it leads to. What a run adds there is deleted. `May change` holds no file that git ignores, no link and no repository of its own, since no try could keep them or take them back.
   - The tries stand in one comment for each 25 of them, which is rewritten after each run. A row is there before its command runs, so a cut session counts that try once and loses none.
-  - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A try cannot be a job yet, so it has to fit into one command.
+  - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A run without a job has to fit into one command.
+  - With `- Job:` each run is a job ([jobs.md](jobs.md#a-loop-whose-runs-are-jobs)). A job takes a commit on GitHub, so a try is committed and pushed before it is judged, and a try that is not kept is taken off the branch again with a forced push of the agent's own branch.
 - **No experiment merges.** A `research` session has its own branch pushed, and opens no pull request. A result that should become code is a normal task for the builder.
 - Long runs are jobs ([jobs.md](jobs.md)). The session ends, and the job puts the question back.
 
@@ -260,6 +261,10 @@ Only strangers wait. Nothing asks a trusted person for an extra step.
 - The status belongs to a commit, not to a base. So the base is checked at the creation, at the status and at the merge.
 
 **Two guards.** The `role-guard` holds roles and protected files. The `session-guard` holds what needs GitHub's answer or a memory of the session. Both come from the program and fail closed. `max_tasks` is counted for `code` and `research` sessions: a reviewer's work is done before a hook could refuse it.
+
+**The next task goes by time.** The runner notes when a session starts and ends, and the session cannot write that note. While more than half of the time is left, a next task is allowed whatever `max_tasks` says. After that `max_tasks` counts again, so the setting limits the second half only. A coder also needs the pull request of each task before, unless that task was closed or set aside. The guard judges this where the model types it, at a new issue branch and at the move to `in-progress`. The runner does not: `pulsar push` in a script claims as before.
+
+**Chores are one task.** A planner's task says its outcome for a person, a reason, its checks and one reach goal. A task with the label `chore` says less, and the runner puts it into the one `chores` task of its milestone, after a planner's session and under the lock of the planning round. A planner that lost the round while it worked collects nothing. `Prio:CRITICAL`, `Prio:HIGH`, a task that another waits for, and every chore while the target branch is red stay alone. A stranger's chore, or a chores task that a stranger changed, brings nothing into the queue.
 
 ## The computer
 

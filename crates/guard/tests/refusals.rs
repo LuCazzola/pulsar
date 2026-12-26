@@ -403,3 +403,84 @@ fn an_issue_that_a_person_has_is_not_moved_by_hand_or_claimed() {
     assert_eq!(runner::trusted_issue(&run.work, &run.hub, 7, true), Ok(()));
     run.passes(&["gh issue view 5", "gh issue comment 5 --body x", "gh issue edit 7 --add-label afk"]);
 }
+
+#[test]
+fn a_planners_task_says_its_outcome_its_reason_its_checks_and_one_reach_goal() {
+    let mut run = Run::new(json!({"can": "plan"}));
+    let parts = [
+        ("the outcome, \"**For the person:**", "**For the person:** it opens faster."),
+        ("the reason, \"**Why it matters:**", "**Why it matters:** people wait."),
+        ("the section \"Acceptance checks\"", "## Acceptance checks\n\n- it opens"),
+        ("the one \"**Reach goal:**", "**Reach goal:** it opens at once."),
+    ];
+    let body = |without: Option<usize>| {
+        let kept = parts.iter().enumerate().filter(|(at, _)| Some(*at) != without).map(|(_, (_, text))| *text);
+        format!(
+            "## Context\n\nThe list. For the person, why it matters and a reach goal are words here.\n\n{}",
+            kept.collect::<Vec<_>>().join("\n\n")
+        )
+    };
+    let queue = "python3 .skills/azimuth/tools/set_state.py 5 ready-for-agent";
+    let task = |run: &mut Run, by: Value, text: String, labels: &[&str]| {
+        let mut found = issue(5, by);
+        found["body"] = json!(text);
+        found["milestone"] = json!({"number": 1});
+        found["labels"] = json!(labels.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>());
+        run.hub.answers.insert("/issues/5".into(), found);
+        run.session(json!({"can": "plan"}));
+    };
+    let app = json!({"login": "pulsar-acme-demo[bot]", "id": 4242, "type": "Bot"});
+    for (at, (named, _)) in parts.iter().enumerate() {
+        task(&mut run, app.clone(), body(Some(at)), &[]);
+        run.refuses(named, &[queue]);
+    }
+    task(&mut run, app.clone(), body(None), &[]);
+    run.passes(&[queue]);
+    // A chore says less, but one that stays alone does not.
+    let small = "## Context\n\nx\n\n## Acceptance checks\n\n- y".to_string();
+    task(&mut run, app.clone(), small.clone(), &["chore"]);
+    run.passes(&[queue]);
+    task(&mut run, app, small, &["chore", "Prio:HIGH"]);
+    run.refuses("Reach goal", &[queue]);
+    // The person's own task needs none of the new parts.
+    task(&mut run, owner(), "It breaks.\n\n**Acceptance checks**: it opens".into(), &[]);
+    run.passes(&[queue]);
+}
+
+/// Minutes from now, as the runner notes a time.
+fn minutes(from_now: i64) -> f64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("a clock");
+    now.as_secs_f64() + (from_now * 60) as f64
+}
+
+#[test]
+fn a_session_takes_its_next_task_by_the_time_that_is_left_and_after_a_pull_request() {
+    let claim = |number: u64| format!("python3 .skills/azimuth/tools/set_state.py {number} in-progress");
+    let branch = |number: u64| format!("git switch -c agents/pulsar/builder/issue-{number}");
+    let mut run = Run::new(json!({}));
+    for number in [5, 7, 8] {
+        run.hub.answers.get_mut(&format!("/issues/{number}")).expect("an issue")["state"] = json!("open");
+    }
+    // More than half is left: the number does not count, and the task before needs its pull request.
+    let early = json!({"max_tasks": 1, "started": minutes(-10), "ends": minutes(100)});
+    run.session(early.clone());
+    run.passes(&[&branch(5), &claim(5), &claim(5)]);
+    run.refuses("#5 has no pull request yet, so #7 waits", &[&branch(7), &claim(7)]);
+    runner::opened(&run.work, 9, 5).expect("noted");
+    run.passes(&[&branch(7), &claim(7)]);
+    // One that was set aside waits for none.
+    run.hub.answers.get_mut("/issues/7").expect("an issue")["labels"] = json!([{"name": "blocked"}]);
+    run.passes(&[&claim(8)]);
+    // Half or less is left: `max_tasks` counts, and the refusal says the time.
+    run.session(json!({"max_tasks": 1, "started": minutes(-70), "ends": minutes(50)}));
+    run.passes(&[&claim(5)]);
+    runner::opened(&run.work, 9, 5).expect("noted");
+    run.refuses("took its 1 task(s) (max_tasks): #5. 49 of its 120 minutes are left", &[&claim(7)]);
+    run.session(json!({"max_tasks": 2, "started": minutes(-70), "ends": minutes(50)}));
+    run.passes(&[&claim(5)]);
+    runner::opened(&run.work, 9, 5).expect("noted");
+    run.passes(&[&claim(7)]);
+    // A task from before this change, with none of the new parts, is claimed as ever.
+    run.session(early);
+    run.passes(&[&claim(8)]);
+}

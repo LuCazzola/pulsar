@@ -104,7 +104,7 @@ pub enum Command {
         text: Option<PathBuf>,
     },
     /// Measure the number of a loop, and keep the change that makes it better (for a research session)
-    #[command(group = ArgGroup::new("step").required(true).args(["start", "tried"]))]
+    #[command(group = ArgGroup::new("step").required(true).args(["start", "tried", "judge"]))]
     Loop {
         number: u64,
         /// Measure the number before any change
@@ -113,6 +113,9 @@ pub enum Command {
         /// Measure the change that the files hold now, and keep it or take it back
         #[arg(long = "try", value_name = "WHAT CHANGED")]
         tried: Option<String>,
+        /// After the job of a run ended: keep the try, take it back, or start its repeat
+        #[arg(long)]
+        judge: bool,
     },
     /// Write what speaks against a result, once for each question (for a challenge session)
     Challenge {
@@ -319,7 +322,7 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
             let done = policy(Some(&session)).and_then(|policy| notebook::write(&gh, &session, &policy, number, &page));
             computer.tell(done.map_err(after(format!("the notebook of #{number} was not written")))?);
         }
-        Command::Loop { number, start: _, tried } => {
+        Command::Loop { number, start: _, tried, judge } => {
             let session = Session::needed("loop")?;
             #[derive(serde::Deserialize)]
             struct Can {
@@ -334,6 +337,7 @@ pub fn run(computer: &Computer, command: Command) -> Result<()> {
             let this = loops::Loop { work: &work, number, book: &book };
             let done = match tried {
                 Some(note) => this.attempt(&note),
+                None if judge => this.judge(),
                 None => this.start(),
             };
             computer.tell(done.map_err(after(format!("the loop of #{number}")))?);

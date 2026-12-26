@@ -31,6 +31,46 @@ pub struct Form {
     pub tries: Option<u32>,
     pub hours: Option<f64>,
     pub gain: f64,
+    /// Each run is a job at a place, and `longest` is its estimate. None runs in the session.
+    pub job: Option<Needs>,
+}
+
+/// What the job of a run needs, in the words of `pulsar job start`. The runner checks each value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Needs {
+    pub gpus: u32,
+    pub gpu_gb: f64,
+    pub cpus: f64,
+    pub memory_gb: f64,
+    pub image: String,
+    pub data: Vec<String>,
+    pub place: String,
+}
+
+impl Needs {
+    /// `yes`, or parts such as `gpus 1, gpu_gb 16, image small, data train+val, place far`.
+    fn read(value: &str) -> Option<Needs> {
+        let mut needs = Needs::default();
+        if value.eq_ignore_ascii_case("yes") {
+            return Some(needs);
+        }
+        let amount = |text: &str| number(text).filter(|one| *one >= 0.0);
+        for part in value.split(',') {
+            let (name, value) = part.trim().split_once(' ')?;
+            let value = value.trim();
+            match name {
+                "gpus" => needs.gpus = value.parse().ok()?,
+                "gpu_gb" => needs.gpu_gb = amount(value)?,
+                "cpus" => needs.cpus = amount(value)?,
+                "memory_gb" => needs.memory_gb = amount(value)?,
+                "image" => needs.image = value.into(),
+                "data" => needs.data = value.split('+').map(|one| one.trim().to_string()).collect(),
+                "place" => needs.place = value.into(),
+                _ => return None,
+            }
+        }
+        Some(needs)
+    }
 }
 
 fn example() -> String {
@@ -82,8 +122,12 @@ impl Form {
 
         let better = pattern(r"(?i)\b(higher|more|lower|less) is better\b").captures(given("Number")).ok_or_else(|| wrong("Number"))?;
         let higher = ["higher", "more"].contains(&better[1].to_lowercase().as_str());
-        let time = pattern(r"(?i)^([0-9]+) *(second|minute)s?$").captures(given("Longest try")).ok_or_else(|| wrong("Longest try"))?;
-        let unit = if time[2].eq_ignore_ascii_case("minute") { 60 } else { 1 };
+        let time = pattern(r"(?i)^([0-9]+) *(second|minute|hour)s?$").captures(given("Longest try")).ok_or_else(|| wrong("Longest try"))?;
+        let unit = match time[2].to_lowercase().as_str() {
+            "hour" => 3600,
+            "minute" => 60,
+            _ => 1,
+        };
         let seconds = time[1].parse::<u64>().ok().and_then(|count| count.checked_mul(unit)).filter(|seconds| *seconds > 0);
         let longest = Duration::from_secs(seconds.ok_or_else(|| wrong("Longest try"))?);
         let ends = given("Ends after");
@@ -102,7 +146,17 @@ impl Form {
             return fail(format!("a try may not change what measures it, and `{both}` is in both lists"));
         }
         let command = given("Command").to_string();
-        Ok(Some(Form { higher, command, change, measures, longest, tries, hours, gain }))
+        let job = field("Job")
+            .map(|value| {
+                Needs::read(value).ok_or_else(|| {
+                    Fault::new(format!(
+                        "`Job: {value}` of the loop is not understood. It is `yes`, or parts such as `gpus 1, gpu_gb 16, cpus 4, \
+                         memory_gb 32, image small, data train+val, place far`"
+                    ))
+                })
+            })
+            .transpose()?;
+        Ok(Some(Form { higher, command, change, measures, longest, tries, hours, gain, job }))
     }
 
     /// How much better `new` is than `old`; negative when it is worse.
@@ -165,6 +219,8 @@ pub struct Row {
     /// The whole id, "" for a try that left no commit. A running try has the tree that it measures.
     pub commit: String,
     pub note: String,
+    /// The job that measures a running row. "" for a run in the session.
+    pub job: String,
 }
 
 impl Row {
@@ -172,12 +228,14 @@ impl Row {
         let shown = |number: Option<f64>| number.map_or("-".to_string(), |number| number.to_string());
         let commit = if self.commit.is_empty() { "-" } else { &self.commit };
         let (number, repeat) = (shown(self.number), shown(self.repeat));
-        format!("| {} | {} | {number} | {repeat} | {commit} | {} |", self.count, self.outcome.said(), self.note)
+        let job = if self.job.is_empty() { String::new() } else { format!(" job {}", self.job) };
+        format!("| {} | {}{job} | {number} | {repeat} | {commit} | {} |", self.count, self.outcome.said(), self.note)
     }
 
     fn read(line: &str) -> Option<Row> {
         let cells: Vec<&str> = line.strip_prefix('|')?.strip_suffix('|')?.split('|').map(str::trim).collect();
         let [count, outcome, value, repeat, commit, note] = cells[..] else { return None };
+        let (outcome, job) = outcome.split_once(" job ").unwrap_or((outcome, ""));
         let outcome = OUTCOMES.iter().find(|(_, said)| *said == outcome)?.0;
         let commit = if commit == "-" { "" } else { commit };
         let row = Row {
@@ -187,6 +245,7 @@ impl Row {
             repeat: number(repeat),
             commit: commit.into(),
             note: note.into(),
+            job: job.into(),
         };
         Some(row)
     }
@@ -197,6 +256,8 @@ impl Row {
 pub struct Table {
     pub rows: Vec<Row>,
     pub ended: Option<String>,
+    /// Why the job of the running row has not started yet.
+    pub waits: Option<String>,
 }
 
 pub const TITLE: &str = "### Loop tries";
@@ -206,12 +267,14 @@ impl Table {
         let head = "| Try | Result | Number | Repeat | Commit | What changed |\n|---|---|---|---|---|---|";
         let rows = self.rows.iter().fold(head.to_string(), |text, row| format!("{text}\n{}", row.line()));
         let ended = self.ended.as_ref().map_or(String::new(), |why| format!("\n\nEnded: {why}"));
-        format!("{TITLE}\n\n{rows}{ended}")
+        let waits = self.waits.as_ref().map_or(String::new(), |why| format!("\n\nWaits: {why}"));
+        format!("{TITLE}\n\n{rows}{waits}{ended}")
     }
 
     pub fn read(text: &str) -> Table {
         let ended = text.lines().find_map(|line| line.strip_prefix("Ended: ")).map(str::to_string);
-        Table { rows: text.lines().filter_map(Row::read).collect(), ended }
+        let waits = text.lines().find_map(|line| line.strip_prefix("Waits: ")).map(str::to_string);
+        Table { rows: text.lines().filter_map(Row::read).collect(), ended, waits }
     }
 }
 
@@ -246,6 +309,21 @@ mod tests {
     }
 
     #[test]
+    fn a_job_of_a_loop_names_what_it_needs() {
+        let with = |job: &str| Form::in_plan(&format!("{}\n- Job: {job}", example().replace("4 minutes", "3 hours")));
+        let form = with("yes").expect("a plan").expect("a loop");
+        assert_eq!((form.job, form.longest.as_secs()), (Some(Needs::default()), 10_800));
+        let needs = with("gpus 2, gpu_gb 16, cpus 4, memory_gb 32, image small, data train+val, place far").expect("a plan");
+        let needs = needs.expect("a loop").job.expect("a job");
+        assert_eq!((needs.gpus, needs.gpu_gb, needs.cpus, needs.memory_gb), (2, 16.0, 4.0, 32.0));
+        assert_eq!((needs.image.as_str(), needs.place.as_str()), ("small", "far"));
+        assert_eq!(needs.data, ["train", "val"]);
+        for wrong in ["no", "gpus", "gpus two", "cpus -1", "ssh host"] {
+            assert!(with(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_number_is_one_finite_number() {
         assert_eq!(number(" 0.5\n"), Some(0.5));
         for none in ["", "nan", "inf", "0.5 0.6", "0.5\n0.6", "accuracy 0.5"] {
@@ -255,11 +333,18 @@ mod tests {
 
     #[test]
     fn a_table_is_read_as_it_was_written() {
-        let row =
-            |count, outcome, number, commit: &str| Row { count, outcome, number, repeat: None, commit: commit.into(), note: "x".into() };
+        let row = |count, outcome, number, commit: &str| {
+            let (commit, job) = (commit.into(), if outcome == Outcome::Running { "j0000abcd".into() } else { String::new() });
+            Row { count, outcome, number, repeat: None, commit, note: "x".into(), job }
+        };
         let table = Table {
-            rows: vec![row(0, Outcome::Start, Some(0.1), "abc"), row(1, Outcome::NotRepeated, Some(-2e-7), "")],
+            rows: vec![
+                row(0, Outcome::Start, Some(0.1), "abc"),
+                row(1, Outcome::NotRepeated, Some(-2e-7), ""),
+                row(2, Outcome::Running, None, "def"),
+            ],
             ended: Some("number of tries".into()),
+            waits: Some("far runs 1 jobs, its limit".into()),
         };
         assert_eq!(Table::read(&format!("**a** · b · c\n\n{}", table.text())), table);
     }
