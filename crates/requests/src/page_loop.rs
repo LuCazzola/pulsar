@@ -156,7 +156,7 @@ struct JobsHere {
 
 impl JobsHere {
     fn job(&self, id: &talk::Id) -> Result<Option<store::Job>> {
-        Ok(store::read(&self.computer, &id.to_string())?.filter(|job| job.repo == self.repo))
+        store::of_repo(&self.computer, &self.repo, &id.to_string())
     }
 }
 
