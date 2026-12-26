@@ -120,6 +120,9 @@ fn dependencies(manifest: &str) -> Vec<(String, bool)> {
     for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {
             section = line;
+            // A table of its own, such as `[dependencies.regex]`.
+            let table = |start, dev| line.strip_prefix(start).map(|rest| (rest.trim_end_matches(']').to_owned(), dev));
+            found.extend(table("[dependencies.", false).or_else(|| table("[dev-dependencies.", true)));
         } else if let Some((name, _)) = line.split_once('=')
             && !line.starts_with('#')
             && matches!(section, "[dependencies]" | "[dev-dependencies]")

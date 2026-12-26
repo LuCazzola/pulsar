@@ -1,0 +1,2 @@
+# What `tests/size.rs` found unused and may stay for now. One line each: its number in the list of issue 248, then
+# `item <crate> <name>` or `dependency <crate> <name>`. Lines only go away.

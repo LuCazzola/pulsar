@@ -72,7 +72,10 @@ fn a_file_of_a_test_module_is_test_code() {
 #[test]
 fn an_unused_item_and_an_unused_dependency_are_found() {
     let root = planted(&[
-        ("a/Cargo.toml", "[dependencies]\nregex = \"1\"\nring = \"1\"\n[dev-dependencies]\ntempfile = \"3\"\n"),
+        (
+            "a/Cargo.toml",
+            "[dependencies]\nregex = \"1\"\nring = \"1\"\n[dev-dependencies]\ntempfile = \"3\"\n[dependencies.toml]\nversion = \"1\"\n",
+        ),
         (
             "a/src/lib.rs",
             concat!(
@@ -86,7 +89,7 @@ fn an_unused_item_and_an_unused_dependency_are_found() {
         ),
     ]);
     let found = unused::find(root.path());
-    let expected = ["dependency a ring", "dependency a tempfile", "item a LIMIT", "item a Planted", "item a planted"];
+    let expected = ["dependency a ring", "dependency a tempfile", "dependency a toml", "item a LIMIT", "item a Planted", "item a planted"];
     assert_eq!(found, expected.map(str::to_owned).into());
 }
 
