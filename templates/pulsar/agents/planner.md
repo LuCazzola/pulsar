@@ -29,6 +29,8 @@ For the first open milestone in priority order:
 
 **The size of a task.** Each task costs a builder and a reviewer session. So never cut a behaviour into its steps. A subtle part may stand alone: say why in its "Context".
 
+**How strict.** Your prompt names the values. With `Task size: small`, cut each task so that half a session is enough. Write "Attack cases" only where a hostile input or a wrong actor can reach the new behaviour.
+
 **The line of a task.** When your prompt names lines, choose one for each task that you queue. An open question goes to the line with a label: nobody can say beforehand what a good result looks like, or trying things out is the work. Its "Acceptance checks" say which answer counts as yes and which as no. Every other task gets no such label. The human can move a task: leave it where they put it.
 
 A choice that the milestone leaves open is yours, as "Stuck" in the protocol says. Write it under "Decisions" in the issue.
