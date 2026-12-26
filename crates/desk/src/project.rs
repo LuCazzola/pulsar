@@ -115,8 +115,7 @@ impl Now<'_> {
     fn chosen_for(&self, issue: &Issue) -> Result<Target> {
         let usual = self.target()?;
         let Some(milestone) = &issue.milestone else { return Ok(usual) };
-        let (computer, repo) = (self.project.computer, self.project.routine.repo());
-        let way = way::trusted(computer, repo, milestone, &self.clone.default).map_err(|fault| {
+        let way = way::trusted(self.project.computer, milestone, &self.clone.default).map_err(|fault| {
             let number = issue.number;
             fault.after(format!(
                 "the milestone of #{number} cannot be read, so its tasks wait. Only the human changes it: ask with `pulsar ask`"
@@ -246,7 +245,7 @@ impl Now<'_> {
         }
         // The status lets a pull request merge wherever it goes, and the default branch takes it too. So it counts for the
         // agents' own target only. A person's pull request may go anywhere, but nothing merges it there.
-        let target = self.target_of(whole_task(&pull.head.branch))?;
+        let target = self.target_of(whole_task(&pull.head.branch).filter(|_| whose == Whose::Agent))?;
         if (whose == Whose::Agent || doing == "merging it") && pull.base.branch != target.branch() {
             return fail(format!(
                 "#{number} goes into another branch, and this session merges into `{}` only: {doing} is refused. Leave it open, and name it \

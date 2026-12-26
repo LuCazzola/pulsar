@@ -2220,4 +2220,22 @@ fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
     };
     assert_eq!(how(5, true), "merge");
     assert_eq!(how(7, false), "squash");
+
+    // The goal's branch went on since this one took the next branch in: a merge commit would hold what nobody read.
+    let mine = format!("{MINE}/issue-9");
+    stage.git("run/work", &["checkout", "-q", "-B", &mine, &format!("origin/{GOAL}")]);
+    stage.git("run/work", &["merge", "-q", "--no-ff", "-m", "settled", &next]);
+    stage.git("run/work", &["push", "-q", "origin", &format!("HEAD:refs/heads/{mine}")]);
+    stage.git("run/work", &["checkout", "-q", "-B", GOAL, &format!("origin/{GOAL}")]);
+    stage.write("src/goal.py", "more\n");
+    stage.git("run/work", &["add", "-f", "src/goal.py"]);
+    stage.git("run/work", &["commit", "-q", "-m", "work"]);
+    stage.git("run/work", &["push", "-q", "origin", GOAL]);
+    stage.answers("/issues/9", goal_issue(9, &format!("A goal.\n\nBranch: {GOAL}")));
+    let sha = stage.tip(&mine);
+    let behind = Work { number: 9, branch: mine, sha, base: GOAL.into(), user: bot(), from: 10, mergeable: true, check: "success" };
+    stage.pulls(&[&behind]);
+    let said = reviewer.approves(&behind).expect("an approval");
+    assert!(said.contains(&format!("merge `origin/{GOAL}` into its branch first")), "{said}");
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
 }

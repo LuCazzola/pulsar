@@ -31,7 +31,7 @@ impl Goals {
         let all: Result<Vec<Milestone>> = gh.all(ALL);
         let all = all.map_err(|fault| computer.warn(format!("nobody will hear of a milestone that this session changes: {fault}"))).ok();
         for one in all.iter().flatten() {
-            if let Err(fault) = way::saw(computer, &clone.repo, one) {
+            if let Err(fault) = way::saw(computer, one) {
                 computer.warn(format!("a choice of a branch could not be noted before the session: {fault}"));
             }
         }
@@ -53,7 +53,7 @@ impl Goals {
         let mut said = Vec::new();
         for one in self.0.iter().flatten().filter(|one| !is_closed(one) && one.open_issues > 0) {
             let title = title_of(one);
-            let way = match way::trusted(computer, routine.repo(), one, &clone.default) {
+            let way = match way::trusted(computer, one, &clone.default) {
                 Ok(way) => way,
                 Err(fault) => {
                     let why = fault.first_line();
@@ -100,7 +100,7 @@ impl Goals {
                 ));
             }
             if let Some(new) = new {
-                match way::disown(computer, routine.repo(), old, new) {
+                match way::disown(computer, old, new) {
                     Ok(true) => lines.push((
                         old.number,
                         format!(

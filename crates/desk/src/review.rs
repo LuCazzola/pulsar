@@ -253,8 +253,8 @@ fn brings_the_next(now: &Now, pull: &Pull, target: &Target) -> Result<bool> {
     let usual = now.target()?;
     let Some(issue) = whole_task(&pull.head.branch).filter(|_| *target != usual) else { return Ok(false) };
     let issue: Issue = now.hands.github().get(&format!("/issues/{issue}"))?;
-    let (computer, repo) = (now.project.computer, now.project.routine.repo());
-    let next = issue.milestone.as_ref().and_then(|one| way::trusted(computer, repo, one, &now.clone.default).ok()?.next);
+    let computer = now.project.computer;
+    let next = issue.milestone.as_ref().and_then(|one| way::trusted(computer, one, &now.clone.default).ok()?.next);
     let next = now.tip(next.as_ref().map_or(usual.branch(), |next| next.branch()));
     let common = now.clone.git(&["merge-base", &pull.head.sha, &next]);
     Ok(common.ok && !now.clone.git(&["merge-base", "--is-ancestor", &common.text(), &now.tip(target.branch())]).ok)
@@ -265,13 +265,16 @@ fn brings_the_next(now: &Now, pull: &Pull, target: &Target) -> Result<bool> {
 pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
     let github = now.hands.github();
     let mut pull: Pull = github.get(&format!("/pulls/{number}"))?;
+    // Before anything is looked up for it: a stranger's branch can name any issue.
+    if now.policy.whose(&pull) != Whose::Agent {
+        return Ok(Merging::Left);
+    }
     let target = now.target_of(whole_task(&pull.head.branch))?;
     if now.merges.branches.iter().any(|branch| branch == target.branch()) {
         return Ok(Merging::Left);
     }
     let sha = &pull.head.sha;
-    let is_ours = now.policy.whose(&pull) == Whose::Agent && pull.base.branch == target.branch();
-    if pull.number != number || !is_ours || pull.draft || pull.state != "open" {
+    if pull.number != number || pull.base.branch != target.branch() || pull.draft || pull.state != "open" {
         return Ok(Merging::Left);
     }
     if !is_approved(github, &now.policy, sha, number, target.branch())? {
@@ -293,8 +296,17 @@ pub(crate) fn merge_one(now: &Now, number: u64) -> Result<Merging> {
         let into = target.branch();
         return Ok(Merging::Waits(format!("#{number} is approved and does not merge cleanly into {into}: the reviewer sends it back")));
     }
-    // A squash would forget that the next branch came in, and the same conflict would be there again.
-    let how = if brings_the_next(now, &pull, &target)? { "merge" } else { "squash" };
+    // A squash would forget that the next branch came in, and the same conflict would be there again. A merge commit holds
+    // the reviewed tree only when the branch has all of its target.
+    let how = if brings_the_next(now, &pull, &target)? {
+        if !now.clone.git(&["merge-base", "--is-ancestor", &now.tip(target.branch()), sha]).ok {
+            let into = target.branch();
+            return Ok(Merging::Waits(format!("#{number} is approved and waits: merge `origin/{into}` into its branch first")));
+        }
+        "merge"
+    } else {
+        "squash"
+    };
     let said = github.put(&format!("/pulls/{number}/merge"), &json!({"merge_method": how, "sha": sha}))?;
     let _ = now.delete(&pull.head.branch, sha); // else the runner does it after the pass
     pull.merge_commit_sha = said["sha"].as_str().map(str::to_string);

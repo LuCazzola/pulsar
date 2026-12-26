@@ -264,7 +264,7 @@ pub fn write(computer: &Computer, gh: &Gh, milestone: &Milestone, number: Option
             let path = format!("/milestones/{number}");
             let before: data::Milestone = gh.get(&path).map_err(refused)?;
             keep(computer, number, &before)?;
-            let text = way::kept(&milestone.description, before.description.as_deref().unwrap_or(""));
+            let text = way::rewritten(computer, &before, &milestone.description)?;
             sent["description"] = with_rank(&text, rank_of(&before)).into();
             gh.patch(&path, &sent).map_err(refused)?
         }
