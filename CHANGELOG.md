@@ -16,6 +16,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
+- The texts that each session reads are 30% shorter: the protocol and the files of the planner, the reviewer and the builder. An agent that you changed yourself stays as it is. The agents now name Claude Opus 5.6.
 - A session's first `git checkout -b` or `git switch -c` makes its branch in one step, also inside the sandbox. The branch gets no upstream.
 - The guard reads a file before the command runs, so it refuses a text from a file that the same command can change: write the file first, then send it in a command of its own. This holds for a task that is queued or joins a milestone, and for a comment.
 - The control page shows news, such as settings that this computer took, apart from what stopped, with a button "Close". A changed list of a setting shows what was added and taken away.

@@ -48,6 +48,8 @@ fn a_session_reads_the_program_and_the_person_and_the_project_last() {
     let role = read("agent.md");
     assert!(role.starts_with(&format!("Read {folder}/RECORD.md and {folder}/WRITING.md.\n\n# What this project adds")), "{role}");
     assert!(role.ends_with("\n\nMind the gap.\n"), "{role}");
+    let kept = fs::read_to_string(place.path("config/demo/agents/builder.md")).expect("the person's own text");
+    assert_eq!(kept, own, "a file that the person changed is not touched");
     for name in ["PROTOCOL.md", "RULES.md", "RECORD.md", "WRITING.md", "methods/lion.md"] {
         let text = read(name);
         assert!(text.len() > 100 && !text.contains("{pulsar}") && !text.contains("Obey"), "{name}: {text}");
