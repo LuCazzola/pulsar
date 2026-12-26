@@ -145,9 +145,10 @@ impl Watching {
     /// `milestones`: all of the repository, as they are before the session. When no other session works, a note that is
     /// still there is of one that was cut off, and a change since counts for nothing.
     pub fn start(computer: &Computer, repo: &str, milestones: &[data::Milestone]) -> Result<Watching> {
-        let gate = format!("{repo}.goals-gate.lock");
+        // A lock file named `<id>.lock` reads as a run of its own to an install, and one that ends in `.seen` does not.
+        let gate = format!("{repo}.goals-gate.seen.lock");
         let _one = files::lock(computer, &gate, true)?; // the starts and the ends come one after another
-        let name = format!("{repo}.goals.lock");
+        let name = format!("{repo}.goals.seen.lock");
         let alone = files::lock(computer, &name, false)?;
         if alone.is_some() {
             for title in settle(computer, milestones)? {
