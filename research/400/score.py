@@ -28,3 +28,8 @@ for w in sorted({w for _, w in rows}):
     ref = (lambda t, f: rows[t, 'today2' if w == 'today' else 'today'][f]) if w.startswith('today') else base
     ch = lambda f: st.median(rows[t, w][f] / ref(t, f) - 1 for t in ts)
     print(f"{w:8}{len(ts):6}{st.median(g('tok')):14.0f}{ch('tok'):14.0%}{ch('again'):9.0%}{sum(g('right')):7}{sum(ref(t, 'right') for t in ts):7.1f}{sum(g('wrong')):7}{sum(ref(t, 'wrong') for t in ts):7.1f}{st.median(g('calls')):6.0f}{st.median(g('sec')):5.0f}")
+if any(w == 'short2' for _, w in rows):
+    both = lambda t, f: (rows[t, 'short'][f] + rows[t, 'short2'][f]) / 2
+    ts = [t for t in tasks if (t, 'short') in rows and (t, 'short2') in rows]
+    for f in ('tok', 'again'): print(f'short, mean of two, {f}:', f"{st.median(both(t, f) / base(t, f) - 1 for t in ts):.0%}", [f'{both(t, f) / base(t, f) - 1:.0%}' for t in ts])
+    for f in ('right', 'wrong', 'calls', 'sec'): print(f'short, mean of two, {f}:', sum(both(t, f) for t in ts), 'today', sum(base(t, f) for t in ts))

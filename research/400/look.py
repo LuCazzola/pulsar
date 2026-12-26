@@ -5,11 +5,12 @@
     look.py <key> read <file> [from-to]
     look.py <key> answer <file...>
     look.py <key> start          the question, the commands, and for the way "page" also `map 1` and `map 2`
+way "short":  the same commands as today, with at most 4,000 characters for each result
 way "where":  look.py <key> where <words...> | outline <file> | uses <name>
 """
 import json, math, os, re, sys, time
 HOME = os.path.dirname(os.path.realpath(sys.argv[0]))
-CAP, CALLS = 30000, 40
+CAP, SHORT, CALLS = 30000, 4000, 40
 CODE = ('.rs', '.js', '.mjs', '.py', '.sh')
 TEXT = CODE + ('.md', '.toml', '.yml', '.css', '.html', '.json', '.txt')
 ITEM = re.compile(r'^(\s*)((?:pub(?:\([^)]*\))?\s+|export\s+|default\s+)*(?:async\s+|const\s+|unsafe\s+)*(?:fn|struct|enum|trait|type|mod|static|const|function|class|macro_rules!)\s+(\w+)[^{;]*)')
@@ -120,6 +121,24 @@ def grep(root, args):
             elif hit: out += [f'{f}:{i + 1}:{ls[i]}' for i in sorted({j for h in hit for j in range(max(0, h - ctx), min(len(ls), h + ctx + 1))})]
     return '\n'.join(out) or 'no match'
 
+def short(cmd, out):
+    """At most SHORT characters of a result, whole lines, and what was left out. A search first shortens its lines."""
+    if len(out) <= SHORT: return out
+    ls = [l if cmd == 'read' else l[:160] for l in out.split('\n')]
+    kept, size = 0, 0
+    while kept < len(ls) and size + len(ls[kept]) + 1 <= SHORT - 600:
+        size += len(ls[kept]) + 1
+        kept += 1
+    if kept == len(ls): return '\n'.join(ls)
+    rest = ls[kept:]
+    if cmd == 'read': note = f'[cut: {len(rest)} more lines, from {rest[0].split(chr(9))[0]}. Name the lines that you need]'
+    else:
+        n = {}
+        for l in rest: n[l.split(':')[0]] = n.get(l.split(':')[0], 0) + 1
+        top = sorted(n.items(), key=lambda x: (-x[1], x[0]))
+        note = f'[cut: {len(rest)} more lines in {len(n)} files. Search narrower, or with -l. Most are in: ' + ', '.join(f'{f} {c}' for f, c in top[:8]) + ']'
+    return '\n'.join(ls[:kept] + [note[:600]])
+
 def run(root, way, cmd, a):
     if cmd == 'grep': return grep(root, a)
     if cmd == 'find': return '\n'.join(f for f in files(root) if not a or a[0].strip('*') in f) or 'no file'
@@ -173,6 +192,7 @@ def main():
     else:
         try: out = run(root, t['way'], cmd, a)
         except (re.error, ValueError, IndexError, StopIteration) as e: out = f'error: {e}'
+    if t['way'].startswith('short') and cmd != 'start': out = short(cmd, out)
     if len(out) > CAP and cmd != 'start': out = out[:CAP] + f'\n[cut: {len(out)} characters in all]'
     with open(log, 'a') as f:
         f.write(json.dumps(dict(at=t0, took=round(time.time() - t0, 3), cmd=cmd, args=a, sent=len(' '.join([cmd, *a])), got=len(out), out=out)) + '\n')
