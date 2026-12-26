@@ -77,10 +77,15 @@ impl Computer {
         self.state.join("bin/pulsar")
     }
 
-    /// This program, as a hook of a session names it. The installed one has its stable name, so a session that goes on during an
-    /// update takes the new one.
+    /// The file of this program, as an agent's session names it: an update moves the link, and a session that runs keeps the
+    /// version that it started with. An install removes no version that a process runs.
+    pub fn running(&self) -> Result<PathBuf> {
+        std::env::current_exe().map_err(|error| Fault::new(format!("the program does not find itself: {error}")))
+    }
+
+    /// This program by its stable name when it is the installed one, which tells whether it is that.
     pub fn program(&self) -> Result<PathBuf> {
-        let own = std::env::current_exe().map_err(|error| Fault::new(format!("the program does not find itself: {error}")))?;
+        let own = self.running()?;
         let installed = self.installed();
         let ours = installed.parent().and_then(|folder| folder.canonicalize().ok()).is_some_and(|folder| own.starts_with(folder));
         Ok(if ours { installed } else { own })
