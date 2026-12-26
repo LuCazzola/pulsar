@@ -1,49 +1,73 @@
 #!/bin/sh
 # Installs pulsar on this computer, and sets up the repository of this folder. No coding agent takes part.
 #   curl -fsSL https://raw.githubusercontent.com/LuCazzola/pulsar/main/install.sh | sh
-# It takes the newest release: the newest tag `v<version>`. A release with the files pulsar.tgz and
-# pulsar.tgz.sha256 is checked against its digest. PULSAR_SOURCE names another folder or archive.
-# It writes the runner in ~/.local/share/pulsar and the link ~/.local/bin/pulsar. Everything else is in the
-# plan that `pulsar setup` shows, before one yes.
+# It reads which release there is, and the digest of its program, from .claude-plugin/release on `main`. Then it takes
+# that program from the release page. Nothing of it runs before its digest was checked. PULSAR_DIGESTS and PULSAR_SITE
+# name other addresses, for a test.
 set -eu
 main() {
     say() { printf 'pulsar: %s\n' "$*" >&2; }
-    # -I: no module of the folder that this runs in is loaded
-    python3 -I -c 'import sys, tomllib' 2>/dev/null || { say "Python 3.11 or later is missing. Install it, then run this again"; exit 1; }
-    site="${PULSAR_SITE:-https://github.com/LuCazzola/pulsar}"  # another one in the tests
-    archives="${PULSAR_ARCHIVES:-https://codeload.github.com/LuCazzola/pulsar/tar.gz}"
-    from="${PULSAR_SOURCE:-}"
+    stop() { say "$*. Nothing was installed"; exit 1; }
+    case "$(uname -s) $(uname -m)" in
+        "Linux x86_64" | "Linux amd64") cpu=x86_64 ;;
+        "Linux aarch64" | "Linux arm64") cpu=aarch64 ;;
+        *) stop "pulsar has no program for $(uname -s) on the processor $(uname -m): it runs on Linux, on x86_64 and aarch64" ;;
+    esac
+    for program in curl sha256sum git tr wc; do
+        command -v "$program" >/dev/null 2>&1 || stop "$program is missing: install it, then run this again"
+    done
+    site="${PULSAR_SITE:-https://github.com/LuCazzola/pulsar}"
+    digests="${PULSAR_DIGESTS:-https://raw.githubusercontent.com/LuCazzola/pulsar/main/.claude-plugin/release}"
+    # From an HTTPS address no redirect leads to a line that others can change. No file of a release is near the limit.
+    get() {
+        case "$1" in https://*) only="--proto =https" ;; *) only="" ;; esac
+        # shellcheck disable=SC2086 # the two words of `only`, or none
+        curl $only -fsSL --max-filesize 200000000 --max-time 600 "$1" -o "$2"
+    }
     new="$(mktemp -d)"
     trap 'rm -rf "$new"' EXIT
-    if [ -z "$from" ]; then
-        # No answer is no reason to take something else: only a list without a release leads to `main`.
-        git ls-remote --tags --refs "$site" 'refs/tags/v*' >"$new/tags" 2>/dev/null || { say "GitHub did not give the list of releases. Is there a connection, and is git here?"; exit 1; }
-        tag="$(sed -n 's|^.*refs/tags/\(v[0-9][0-9.]*\)$|\1|p' "$new/tags" | sort -V | tail -n 1)"
-        if [ -z "$tag" ]; then
-            from="$archives/refs/heads/main"
-        else
-            code="$(curl -sSL -o "$new/digest" -w '%{http_code}' "$site/releases/download/$tag/pulsar.tgz.sha256")" || code=none
-            case "$code" in
-                200) from="$site/releases/download/$tag/pulsar.tgz";;
-                404) from="$archives/refs/tags/$tag"; say "the release $tag has no digest file, so its files are not checked against one";;
-                *) say "GitHub did not say whether $tag has a digest file. Run this again"; exit 1;;
-            esac
-        fi
-    fi
-    if [ -d "$from" ]; then
-        root="$from"
-    else
-        curl -fsSL "$from" -o "$new/pulsar.tgz" || { say "GitHub did not give the files. Is there a connection?"; exit 1; }
-        if [ -e "$new/digest" ] && [ "${code:-}" = 200 ]; then
-            python3 -I -c 'import hashlib, sys
-want = open(sys.argv[1]).read().split()[:1]
-sys.exit(want != [hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()])' "$new/digest" "$new/pulsar.tgz" || { say "the files are not those of the release $tag. Nothing was installed"; exit 1; }
-        fi
-        mkdir "$new/files"
-        tar -xzf "$new/pulsar.tgz" -C "$new/files" --strip-components=1
-        root="$new/files"
-    fi
-    python3 -I "$root/bin/pulsar" install
+    get "$digests" "$new/release" || stop "the digests at $digests did not come. Is there a connection?"
+    # The same rules as `pulsar update`: a line in another form, a second version or a second digest is a fault, because
+    # a file that is read in part could name an old program.
+    version="" sum="" first=""
+    spaces="$(printf ' \t\r')"
+    bad() { stop "$digests has a line that is no version and no digest, or one twice"; }
+    # `pulsar update` also splits at a form feed or a no-break space, and a shell's `read` can drop a NUL. No release has
+    # such a byte, so a file with one that is no printable ASCII, tab or line end is refused whole.
+    [ "$(LC_ALL=C tr -d '\t\r\n -~' <"$new/release" | wc -c)" -eq 0 ] || bad
+    # `\r` is no white space for `IFS` in every shell, so a line can have words and no first one. No such line passes, also
+    # not the last one without a line end.
+    while IFS="$spaces" read -r first second rest || [ -n "$first$second$rest" ]; do
+        case "$first" in
+            "") [ -z "$second$rest" ] || bad ;;
+            "#"*) ;;
+            version)
+                [ -z "$version" ] && [ -n "$second" ] && [ -z "$rest" ] || bad
+                version="$second" ;;
+            *)
+                case "$first" in *[!0-9a-f]*) bad ;; esac
+                [ "${#first}" -eq 64 ] && [ -n "$second" ] && [ -z "$rest" ] || bad
+                if [ "$second" = "pulsar-$cpu-linux" ]; then
+                    [ -z "$sum" ] || bad
+                    sum="$first"
+                fi ;;
+        esac
+        first="" second="" rest=""
+    done <"$new/release"
+    # Three numbers, and after a `-` what it is before its release.
+    case "$version" in "" | *[!0-9A-Za-z.-]*) stop "$digests names no version" ;; esac
+    case "${version%%-*}" in
+        *[!0-9.]* | .* | *. | *..* | *.*.*.*) stop "$digests names no version" ;;
+        *.*.*) ;;
+        *) stop "$digests names no version" ;;
+    esac
+    case "$version" in *-*) case "${version#*-}" in "" | .* | *. | *..*) stop "$digests names no version" ;; esac ;; esac
+    [ -n "$sum" ] || stop "$digests has no digest for pulsar-$cpu-linux"
+    address="$site/releases/download/v$version/pulsar-$cpu-linux"
+    get "$address" "$new/pulsar" || stop "$address did not come whole"
+    printf '%s  %s\n' "$sum" "$new/pulsar" | sha256sum -c >/dev/null 2>&1 || stop "$address is not the program of the release $version"
+    chmod 755 "$new/pulsar"
+    "$new/pulsar" install
     runner="${PULSAR_HOME:-$HOME/.local/share/pulsar}/bin/pulsar"
     if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
         say "installed. Go to the folder of your repository and run: $runner setup"
@@ -53,4 +77,4 @@ sys.exit(want != [hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()])' 
         say "installed. In your own terminal, in this folder, run: $runner setup"
     fi
 }
-main "$@"  # last: half a download runs nothing
+main "$@" # last: half a download runs nothing
