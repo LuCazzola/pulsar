@@ -21,7 +21,7 @@ pub const BRANCH: &str = "pulsar-init";
 pub(crate) const AZIMUTH: &str = ".skills/azimuth/azimuth.toml";
 
 /// The labels that a repository needs: `ci`, and those of the work states where azimuth does not make them.
-pub fn wanted_labels(azimuth: bool) -> Vec<&'static str> {
+pub(crate) fn wanted_labels(azimuth: bool) -> Vec<&'static str> {
     let states: &[&str] = if azimuth { &[] } else { &WORK_STATES };
     std::iter::once("ci").chain(states.iter().copied()).collect()
 }
