@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use base::ordered::{Json, Ordered};
 use base::programs::{FETCH, Said, git, git_far};
-use base::repository::Clone;
+use base::repository::{CONFIG as MARKER, Clone};
 use base::text::{last_line, pattern, plain_line};
 use base::{Computer, Fault, Result, Table, fail, files, github, local, routines, tables};
 use regex::Regex;
@@ -209,13 +209,13 @@ pub fn notes_taken(computer: &Computer, repo: &str) -> Result<Vec<(String, Strin
 }
 
 /// A copy of the default branch, beside the checkout of the person. It goes with this value.
-struct Copy {
+pub(crate) struct Copy {
     base: PathBuf,
     around: tempfile::TempDir,
 }
 
 impl Copy {
-    fn of(clone: &Clone) -> Result<Copy> {
+    pub(crate) fn of(clone: &Clone) -> Result<Copy> {
         let around = tempfile::Builder::new().prefix("pulsar-clean-").tempdir();
         let around = around.map_err(|error| Fault::new(format!("no folder for a copy: {error}")))?;
         let copy = Copy { base: clone.folder.clone(), around };
@@ -224,7 +224,7 @@ impl Copy {
         Ok(copy)
     }
 
-    fn folder(&self) -> PathBuf {
+    pub(crate) fn folder(&self) -> PathBuf {
         self.around.path().join("copy")
     }
 }
@@ -281,7 +281,10 @@ impl Cleanup {
         if let Some(old) = section(&shared, HEADING).filter(|old| state_of(Some(old), SECTION) == State::Update) {
             files::write_inside(&at, SECTION.target, &shared.replacen(old.trim(), SECTION.text.trim(), 1))?;
         }
-        stamp(&at)?;
+        // A repository that names its version keeps a true one, so that an older program does not take these files for its own.
+        if text_of(&at, MARKER)?.is_some_and(|text| tables::parse(&text).is_ok_and(|config| config.contains_key("version"))) {
+            stamp(&at)?;
+        }
         done(git(&at, &["add", "-A"]))?;
         done(git(&at, &["commit", "-q", "-m", TITLE]))?;
         let over = over.unwrap_or_default();

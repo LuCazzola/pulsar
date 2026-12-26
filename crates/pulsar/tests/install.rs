@@ -204,7 +204,8 @@ fn the_version_is_the_same_in_every_place() {
     let version = env!("CARGO_PKG_VERSION");
     let named = format!("version = \"{version}\"");
     assert!(read(".claude-plugin/plugin.json").contains(&format!("\"version\": \"{version}\"")), "plugin.json");
-    assert!(read("templates/pulsar/config.toml").lines().any(|line| line.starts_with(&named)), "the config of a repository");
+    let new = read("templates/pulsar/config.toml");
+    assert!(!new.lines().any(|line| line.starts_with("version")), "a new repository names no version");
     for line in read("Cargo.toml").lines().filter(|line| line.contains("path = \"crates/")) {
         assert!(line.contains(&named), "{line}");
     }

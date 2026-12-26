@@ -124,6 +124,12 @@ fn a_session_reaches_the_same_as_with_the_version_before() {
     let fixed: Vec<Value> = serde_json::from_str(&fixed).expect("JSON");
     assert_eq!(fixed.len(), 2);
     for (settings, mut theirs) in [settings(), json!({})].into_iter().zip(fixed) {
+        // One difference, on purpose: where `deny_read` is left out, the home folder is hidden as the template says.
+        if settings.get("sandbox").is_none() {
+            for list in ["/policy/deny_read", "/reads/hidden"] {
+                theirs.pointer_mut(list).and_then(Value::as_array_mut).expect("a list").push("~".into());
+            }
+        }
         let ours = place.grant(&settings, &program).expect("a policy");
         let (reads, mut note) = (place.beside("reads.json"), place.beside("session.json"));
         let policy = &theirs["policy"];
@@ -255,5 +261,32 @@ fn the_copy_of_the_state_and_the_page_setup_are_hidden_from_a_session() {
         assert!(!policy.allow_read.iter().any(|folder| holds(folder)), "{secret:?} {:?}", policy.allow_read);
         assert!(set(&reads["hidden"]).iter().any(|folder| holds(folder)), "{secret:?} {reads}");
         assert!(!set(&reads["opened"]).iter().any(|folder| holds(folder)), "{secret:?} {reads}");
+    }
+}
+
+/// Settings that leave a table on safety out give a session no more than the template of a new repository does.
+#[test]
+fn a_missing_setting_gives_no_more_than_the_template() {
+    let template = base::tables::parse(include_str!("../../../templates/pulsar/config.toml")).expect("the template");
+    let template = Value::Object(template);
+    let place = Place::new();
+    let program = place.path("program/bin/pulsar");
+    fs::create_dir_all(program.parent().expect("a folder")).expect("a folder");
+    fs::write(&program, "").expect("a program");
+    let given = |settings: &Value| {
+        let policy = place.grant(settings, &program).expect("a policy");
+        (policy, place.beside("session.json"))
+    };
+    let (usual, usual_note) = given(&template);
+    for table in ["sandbox", "protect", "review"] {
+        let mut without = template.clone();
+        without.as_object_mut().expect("a table").remove(table).expect("the template has it");
+        let (policy, note) = given(&without);
+        let all = |list: &[String]| list.iter().cloned().collect::<BTreeSet<_>>();
+        assert!(all(&policy.domains).is_subset(&all(&usual.domains)), "{table}: domains");
+        assert!(all(&policy.allow_read).is_subset(&all(&usual.allow_read)), "{table}: allow_read");
+        assert!(all(&policy.allow_write).is_subset(&all(&usual.allow_write)), "{table}: allow_write");
+        assert!(all(&policy.deny_read).is_superset(&all(&usual.deny_read)), "{table}: deny_read");
+        assert_eq!((&note["protect"], &note["scope"]), (&usual_note["protect"], &usual_note["scope"]), "{table}");
     }
 }

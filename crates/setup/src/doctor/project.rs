@@ -2,7 +2,6 @@
 use base::repository::{CONFIG, Clone};
 use base::sync::is_verified;
 use base::text::{ascii_json, plain_line};
-use base::version::Version;
 use base::{Result, Table, consent, fail, files, github as asked, places, tables};
 use guard::trust::{Account, names_a_person, names_a_program};
 use repository::cleanup;
@@ -23,10 +22,12 @@ pub fn look(install: &Install, clone: &Clone, report: &mut Report) -> Table {
         Table::new()
     });
     report.done("runner is as new as the repository's files", preflight::is_new_enough(&config));
+    for name in preflight::unused(&config) {
+        report.note("each setting is used", format!("config.toml has {name}, which this pulsar does not use"));
+    }
     report.say("sandbox verified", verified(install, clone, &config));
     sandbox(install, &config, report);
     standards(clone, report);
-    version(&config, report);
     trust(clone, &config, report);
 
     let links = consent::no_links(clone);
@@ -129,16 +130,6 @@ fn standards(clone: &Clone, report: &mut Report) {
         }
         Ok(_) => report.good(short, ""),
     }
-}
-
-fn version(config: &Table, report: &mut Report) {
-    let same = "the repository's pulsar files are of this version";
-    let (theirs, mine) = (tables::text(config, "version"), Version::mine());
-    if Version::of(theirs).is_some_and(|theirs| theirs >= mine) {
-        return report.good(same, "");
-    }
-    let theirs = if theirs.is_empty() { "no version".into() } else { plain_line(theirs) };
-    report.note(same, format!("they are of {theirs}, and this pulsar is {mine}. `/pulsar:init` updates them"));
 }
 
 /// The entries of one list in `[trust]`: the text that can name somebody, or else what stands there. A number has the form

@@ -166,16 +166,17 @@ fn one_session_of_a_run_that_goes_on_does_not_start_on_files_of_a_later_pulsar()
     world.plays("zoe", json!([held(&world)]));
     let run = world.start(&["run", "demo-squad"]);
     world.wait_for("the first session", || world.sessions().len() == 1);
-    world.merge(ACME, &[(SETTINGS, &CONFIG.replace("version = \"0.3.22\"", "version = \"9.0.0\""))]);
+    // A later pulsar is told by a setting on safety that this one does not know, and not by a number.
+    world.merge(ACME, &[(SETTINGS, &CONFIG.replace("[sandbox]\n", "[sandbox]\nof_a_later_pulsar = true\n"))]);
     world.write("go", "");
     let ran = run.end();
     assert_eq!(world.worked(), ["zoe"], "{ran:?}");
     let logs = world.pulsar(&["logs", "demo-max", "-n", "1"]);
-    assert!(logs.out.contains("this project needs pulsar 9.0.0"), "{logs:?} after {ran:?}");
+    assert!(logs.out.contains("of_a_later_pulsar"), "{logs:?} after {ran:?}");
     // Nor does the next run start at all.
     let ran = world.pulsar(&["run", "demo-squad"]);
     assert_ne!(ran.code, Some(0), "{ran:?}");
-    assert!(ran.err.contains("this project needs pulsar 9.0.0"), "{ran:?}");
+    assert!(ran.err.contains("of_a_later_pulsar") && ran.err.contains("pulsar update"), "{ran:?}");
     assert_eq!(world.worked(), ["zoe"], "{ran:?}");
 }
 
