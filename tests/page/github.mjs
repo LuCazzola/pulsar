@@ -88,6 +88,7 @@ export class GitHub {
   others = {};  // the folders of more computers, each with its state
   files = {};  // pictures and clips, by name
   sealed = true;  // whether the computers seal what they write, with SECRET
+  offline = false;  // whether a request gets no connection
   raw = {};  // what a folder's state.json holds instead, as bytes
   constructor(first = state()) { this.state = first; }
 
@@ -102,6 +103,7 @@ export class GitHub {
     if (method === 'OPTIONS') return say(200, {}, {'Access-Control-Allow-Headers': 'authorization, content-type, if-none-match, x-github-api-version', 'Access-Control-Allow-Methods': 'GET, PUT'});
     if (method === 'GET' && path.startsWith('/repos/LuCazzola/pulsar')) { this.publicHeads.push(heads); return say(404); }  // pulsar's own public numbers, asked without a token
     if (heads.authorization !== `Bearer ${this.token}`) return say(401);
+    if (method === 'PUT' && this.offline) return null;
     const states = {'me/app': this.state, ...this.others};
     if (method === 'GET') {
       if (path === '/user') return say(200, {login: this.login});

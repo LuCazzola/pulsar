@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
-import {CODE, full, GitHub, question, seal, sealLink, SECRET, state, TOKEN} from './github.mjs';
+import {CODE, full, GitHub, question, seal, sealFile, sealLink, SECRET, state, TOKEN} from './github.mjs';
 
 const WEB = fileURLToPath(new URL('../../web', import.meta.url)), PASSWORD = 'tide pool 47 Lamp';
 const KEYS = JSON.parse(await readFile(new URL('requests.json', import.meta.url)));  // a test of crates/requests compares it with the program's list
@@ -425,6 +425,45 @@ function moreLocks() {
     await page.press('Pause');
     await sent(page);
     assert.deepEqual(github.to, ['me/app']);
+  });
+
+  it('a request that waits for a computer whose state no longer opens is told as not done, and stays here', async t => {
+    const page = await signed(t), {github} = page, online = `dispatchEvent(new Event('online')); 1`;
+    github.offline = true;
+    await page.press('Pause');
+    await page.says('Not sent: no connection');
+    github.raw['me/app'] = sealFile('state', 'me/app', '', JSON.stringify(github.state), '2'.repeat(30));
+    github.edition++;
+    await page.js(online);
+    await page.says('Your request was not done');
+    // The state opens again: what only waited for the connection would go out now.
+    delete github.raw['me/app'];
+    github.offline = false;
+    github.edition++;
+    const {reads} = github;
+    await page.js(online);
+    for (const end = Date.now() + 10e3; github.reads === reads && Date.now() < end;) await pause(page, 500);
+    await pause(page, 3e3);
+    assert.ok(github.reads > reads, 'the page read the state again');
+    assert.deepEqual([github.requests, github.wrong, page.errors], [[], [], []]);
+    assert.ok((await page.text()).includes('Your request was not done'), 'it stays until the person closes it');
+  });
+
+  it('a new code on a locked device says how many requests were not sent', async t => {
+    const page = await signed(t), {github} = page;
+    github.offline = true;
+    await page.press('Pause');
+    await page.says('Not sent: no connection');
+    await page.wait(`localStorage['pulsar.unsent'] === '1'`);
+    await page.press('Lock');
+    await page.says('Welcome back');
+    github.offline = false;
+    await page.go(`${site.address}/#s=${sealed}`);
+    await code(page);
+    await choose(page);
+    await page.says('1 request that waited here was not sent.');
+    await pause(page, 8e3);
+    assert.deepEqual([github.requests, github.wrong, page.errors], [[], [], []]);
   });
 
   it('a request that was replaced is told, and one from elsewhere is marked', async t => {

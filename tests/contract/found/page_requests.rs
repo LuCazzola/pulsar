@@ -249,3 +249,28 @@ fn a_good_seal_excuses_no_fault_of_the_form_or_of_the_sender() {
     page.look();
     assert!(std::fs::read_to_string(page.world.path("config/demo.toml")).is_ok_and(|text| text.contains("enabled = false")));
 }
+
+/// The computer that makes the new secret keeps its page: the others still write with the old one, and a lost one always will.
+#[test]
+fn the_computer_that_made_the_new_secret_still_sets_its_page_up() {
+    let mut world = world!();
+    world.with_work();
+    let page = world.with_page();
+    page.look();
+    assert_eq!(page.other_computer().publish().code, Some(0)); // its state is sealed with the old secret, and stays so
+    let key = page.world.path("config/page.key");
+    let secret = || std::fs::read_to_string(&key).expect("the secret").trim().to_string();
+    let done = at_terminal(page.world, &["page", "--new-secret"], &[("A nickname for the device", ""), ("Paste the token", "")]);
+    assert_eq!(done.code, Some(0), "{done:?}");
+    let new = secret();
+    assert_ne!(new, SECRET);
+
+    let again = page.pulsar(&["page", "--repo", "demo", "--name", "Lyra"]);
+    assert_eq!(again.code, Some(0), "{again:?}");
+    assert_eq!(secret(), new, "the new secret is kept");
+
+    // Another secret than the one made here is refused, as before.
+    std::fs::write(&key, "ETLQASV4E6WMJFTQ8NU58EKK828KLZ\n").expect("another secret");
+    let refused = page.pulsar(&["page", "--repo", "demo", "--name", "Lyra"]);
+    assert!(refused.code != Some(0) && format!("{refused:?}").contains("another secret"), "{refused:?}");
+}

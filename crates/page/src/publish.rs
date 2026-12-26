@@ -111,7 +111,7 @@ pub(crate) fn change_secret(computer: &Computer, setup: &Setup, old: &Secret, ne
     if !is_told {
         return fail(MOVES);
     }
-    new.keep(computer)?;
+    new.keep_as_made(computer)?;
     let write = |repo: &String| Look::of(computer, setup)?.write(repo).map_err(|fault| fault.after(repo));
     Ok(setup.repos().iter().filter_map(|repo| write(repo).err().map(|fault| fault.first_line().to_string())).collect())
 }

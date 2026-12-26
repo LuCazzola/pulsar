@@ -78,6 +78,27 @@ impl Secret {
         files::write_private(&Secret::file(computer), &format!("{}\n", self.code()))
     }
 
+    /// Keep one that this computer made to take the place of another. The mark goes first: a cut between the two leaves no
+    /// secret that counts as a stranger.
+    pub(crate) fn keep_as_made(&self, computer: &Computer) -> Result<()> {
+        files::write_private(&Secret::made_file(computer), &format!("{}\n", self.mark()))?;
+        self.keep(computer)
+    }
+
+    /// Whether [`Secret::keep_as_made`] kept this one. The other computers then write with the old one until they have it.
+    fn was_made_here(&self, computer: &Computer) -> bool {
+        files::text(&Secret::made_file(computer)).ok().flatten().is_some_and(|mark| mark.trim() == self.mark())
+    }
+
+    fn made_file(computer: &Computer) -> PathBuf {
+        computer.config.join("page.made")
+    }
+
+    /// It tells this secret from another one, and does not give it away.
+    fn mark(&self) -> String {
+        self.keys().name_of("pulsar secret made here")
+    }
+
     /// The secret as the person copies it to another computer: its letters, and a check that finds a typing fault.
     pub fn code(&self) -> String {
         let bits = u128::from_be_bytes(self.0);
@@ -239,7 +260,7 @@ pub(crate) fn of_the_page(computer: &Computer, sealed: &[(String, Vec<u8>)], typ
         sealed.is_empty() || sealed.iter().any(|(place, file)| keys.open_state(place, file).is_some())
     };
     if let Some(secret) = Secret::read(computer)? {
-        if !opens(&secret) {
+        if !opens(&secret) && !secret.was_made_here(computer) {
             return fail(format!(
                 "your other computers seal with another secret than this one, and nothing was written: delete {}, then run `pulsar page` \
                  and type their code",
