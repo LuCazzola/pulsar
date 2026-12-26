@@ -876,3 +876,26 @@ fn an_empty_folder_counts_for_no_try_and_one_that_a_run_makes_is_taken_back() {
         assert!(!stage.work().join("conf/made").exists() && stage.work().join("conf/a").exists(), "{model}");
     }
 }
+
+#[test]
+fn an_empty_folder_that_a_run_makes_outside_may_change_is_gone_and_one_from_before_stays() {
+    // An ignored folder, one that no list of the plan names, one that measures, and one below a new one.
+    for made in ["data/on", "elsewhere", "checks/on", "far/and/on"] {
+        let stage = Stage::new();
+        stage.write("checks/a", "a\n");
+        stage.write("conf/a", "a\n");
+        stage.write("eval.sh", &format!("if [ -d {made} ]; then echo 70; else cat model.txt; fi; mkdir -p {made}\n"));
+        stage.git(&["add", "-A"]);
+        stage.git(&["commit", "-qm", "conf"]);
+        fs::create_dir_all(stage.work().join("data/before")).expect("a folder");
+        let plan = CONF_PLAN.replace("Measured by: eval.sh", "Measured by: eval.sh, checks");
+        let text = planned(&stage.work(), &plan, 10).expect("a plan").expect("a loop");
+        stage.book.post(&text).expect("the notebook");
+        stage.start().expect("the start");
+        assert!(!stage.work().join(made).exists(), "{made}");
+        let said = stage.attempt("0").expect("a try");
+        assert!(said.contains("worse at 0") && !stage.work().join(made).exists(), "{made}: {said}");
+        assert!(stage.work().join("data/before").is_dir(), "{made}");
+        assert!(!stage.work().join("far").exists(), "{made}");
+    }
+}

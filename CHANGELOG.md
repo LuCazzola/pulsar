@@ -11,7 +11,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **Changed**
 
-- A loop on one number counts no run that changed a measuring file and put it back, and no try with an empty folder in `May change`. A session that was cut after the push of a try goes on with `pulsar loop` alone.
+- A loop on one number counts no run that changed a measuring file and put it back, and no try with an empty folder in `May change`. An empty folder that a run made is deleted. A session that was cut after the push of a try goes on with `pulsar loop` alone.
 - The end of a job's log goes to no issue, also in a private repository, unless the file of the place says `public_log = true`. A text for the control page names no path and no machine of this computer.
 - What your computers write into `pulsar-state` is encrypted with a secret that GitHub never gets. On each computer, run `pulsar page`, then scan the new code on each device. A second computer asks for the code that `pulsar page --code` shows on the first.
 - The question about a merge into your default branch comes when a goal says so. Without a line `Ask:` in its milestone, that is when its last task is closed. `Ask: each change` asks as before, and `Ask: never` not at all. A new third answer, "Not until the goal is done", is kept in the milestone.

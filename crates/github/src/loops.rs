@@ -389,6 +389,7 @@ impl Loop<'_> {
         let copy = Tree(self.work);
         let before = copy.files(&state.form.measures)?;
         let stamps = copy.stamps(&before);
+        let folders = copy.folders()?;
         // The system notes a change time in steps of some milliseconds: a change of the run gets a later one.
         std::thread::sleep(Duration::from_millis(20));
         let came = measure(self.work, &state.form)?;
@@ -397,6 +398,8 @@ impl Loop<'_> {
         copy.clear(&state.form, &before)?;
         let same = untouched && copy.measured(&state.form.measures)? == state.measured;
         copy.restore(tree, &state.form)?;
+        // No commit holds an empty folder, so the next run must not find one that this run made.
+        copy.remove_new(&folders)?;
         // A run that changes what measures it has measured nothing.
         Ok(if same { came } else { Err(Outcome::Crashed) })
     }

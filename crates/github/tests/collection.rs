@@ -5,7 +5,7 @@
 #[path = "../../base/tests/shared/mod.rs"]
 mod shared;
 
-use shared::{mallory, owner};
+use shared::{mallory, owner, path_with};
 use std::cell::Cell;
 use std::fs;
 use std::path::Path;
