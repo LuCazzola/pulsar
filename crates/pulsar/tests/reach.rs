@@ -1,11 +1,13 @@
 //! What a session may reach, and that the guards hold it from the files that the runner writes.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use base::systemd::Systemd;
 use base::{Computer, Result, Routine};
 use guard::role::PROTECTED;
 use serde_json::{Value, json};
@@ -26,11 +28,7 @@ impl Place {
     fn new() -> Place {
         let folder = tempfile::Builder::new().prefix("reach-").tempdir().expect("a folder");
         let at = folder.path().canonicalize().expect("it is there");
-        let write = |name: &str, text: &str| {
-            let path = at.join(name);
-            fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-            fs::write(path, text).expect("a file");
-        };
+        let write = |name: &str, text: &str| shared::write(&at.join(name), text);
         for name in ["home/.claude/plugins", "home/.claude-work", "home/.cargo", "home/.cache/uv", "home/data", "tmp", "state/runs/x/work"]
         {
             fs::create_dir_all(at.join(name)).expect("a folder");
@@ -50,8 +48,7 @@ impl Place {
         write(&format!("{work}/.skills/azimuth/azimuth.toml"), "[labels]\nblocked = \"waits\"\n");
         let git = Command::new("git").args(["init", "-q"]).current_dir(at.join(work)).status().expect("git starts");
         assert!(git.success());
-        let timer = Systemd { units: at.join("units"), live: false };
-        let computer = Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new());
+        let computer = shared::computer(&at.join("home"), &at);
         Place { computer, work: WorkingCopy::at(&at.join(work)).expect("a working copy"), folder }
     }
 

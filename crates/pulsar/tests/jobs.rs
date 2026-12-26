@@ -1,5 +1,8 @@
 //! The watcher of the jobs with the real program, beside a stand-in for `ssh`: it dies at each moment, and a place answers wrong
 //! at each question. The job runs once all the same, and nothing but its own end counts as its success.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -9,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use base::Computer;
 use base::pause;
-use base::systemd::Systemd;
 use contract::GitHub;
 use contract::github::{CLIENT_ID, key};
 use jobs::place::{Nickname, Place};
@@ -85,12 +87,7 @@ impl Here {
         );
         fs::write(&file, text).expect("the file of the place");
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a private file");
-        let timer = Systemd { units: at.join("units"), live: false };
-        let here = Here {
-            computer: Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, Vec::new()),
-            folder,
-            github: GitHub::start(),
-        };
+        let here = Here { computer: shared::computer(&at.join("home"), &at), folder, github: GitHub::start() };
         let place = Place::read(&here.computer, &Nickname::new("far").expect("a name")).expect("the place");
         There::new(&here.computer, &place).note(|facts| facts.tested = Some(place.digest().into())).expect("a note");
         here

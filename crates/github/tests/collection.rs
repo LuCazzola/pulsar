@@ -2,9 +2,12 @@
 //! wrote on GitHub.
 //!
 //! Programs come from the PATH of a process, so a look is this test program once more, with the variable `CHILD`.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
+use shared::{mallory, owner};
 use std::cell::Cell;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -19,24 +22,8 @@ const CONFIG: &str = "[identity]\ngithub_app = \"pulsar-acme-demo\"\n";
 const SETTINGS: &str = ".skills/pulsar/config.toml";
 const REPO: &str = "/repos/acme/demo";
 
-/// The script that starts the stand-in for `gh`, which Cargo builds with the tests, for a test in `home`.
-fn gh(home: &std::path::Path) -> String {
-    let tests = std::env::current_exe().expect("this program");
-    let program = tests.ancestors().map(|folder| folder.join("examples").join("gh-of-github")).find(|program| program.is_file());
-    let program = program.expect("the stand-in: `cargo test` builds it, and `--test` alone does not");
-    format!("STAND_IN_HOME='{}' exec '{}' \"$@\"\n", home.display(), program.display())
-}
-
-fn owner() -> Value {
-    json!({"login": "acme", "id": 1, "type": "User"})
-}
-
 fn app() -> Value {
     json!({"login": "pulsar-acme-demo[bot]", "id": 4242, "type": "Bot"})
-}
-
-fn mallory() -> Value {
-    json!({"login": "mallory", "id": 66, "type": "User"})
 }
 
 fn review(state: &str, creator: Value, says: &str) -> Value {
@@ -76,8 +63,7 @@ impl Place {
         };
         let hub = place.at().join("hub.git").display().to_string();
         place.write("home/.gitconfig", &format!("[url \"{hub}\"]\n\tinsteadOf = {URL}\n[user]\n\tname = acme\n\temail = a@example.com\n"));
-        place.write("bin/gh", &format!("#!/bin/sh\n{}", gh(place.at())));
-        fs::set_permissions(place.at().join("bin/gh"), fs::Permissions::from_mode(0o755)).expect("a program can start");
+        shared::program(&place.at().join("bin/gh"), shared::stand_in("gh-of-github", place.at()));
         place.git(&["init", "-q", "--bare", "-b", "main", &hub]);
         place.git(&["init", "-q", "-b", "main", "."]);
         place.git(&["remote", "add", "origin", URL]);

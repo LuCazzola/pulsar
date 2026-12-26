@@ -1,7 +1,9 @@
 //! What `pulsar app` refuses, and whom it tells the address of its page.
+#[path = "../../base/tests/shared/mod.rs"]
+mod shared;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
@@ -39,12 +41,8 @@ impl Here {
         self.0.path().canonicalize().expect("the folder").join(name)
     }
 
-    /// `cp` writes it: a program that another test starts at this moment would hold a file of ours open.
     fn program(&self, name: &str, script: &str) {
-        let (text, path) = (self.path("text"), self.path("bin").join(name));
-        fs::write(&text, format!("#!/bin/sh\n{script}\n")).expect("a file");
-        fs::set_permissions(&text, fs::Permissions::from_mode(0o755)).expect("a program can start");
-        assert!(Command::new("cp").arg(&text).arg(path).status().expect("cp starts").success());
+        shared::script(&self.path("bin").join(name), script);
     }
 
     fn git(&self, args: &[&str]) {

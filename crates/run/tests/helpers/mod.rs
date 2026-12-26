@@ -1,8 +1,9 @@
 //! What the tests of this crate share: a computer in a temporary folder, with one constellation.
-use std::fs;
-use std::path::{Path, PathBuf};
+#[path = "../../../base/tests/shared/mod.rs"]
+mod shared;
 
-use base::systemd::Systemd;
+use std::path::PathBuf;
+
 use base::{Computer, Routine};
 use serde_json::json;
 
@@ -13,21 +14,16 @@ pub struct Place {
     pub computer: Computer,
 }
 
-fn computer_in(folder: &Path) -> Computer {
-    let at = |name: &str| folder.join(name);
-    Computer::at(&at("home"), at("state"), at("config"), Systemd { units: at("units"), live: false }, Vec::new())
-}
-
 impl Place {
     pub fn new() -> Place {
         let folder = tempfile::tempdir().expect("a folder");
-        let computer = computer_in(folder.path());
+        let computer = shared::computer(&folder.path().join("home"), folder.path());
         Place { folder, computer }
     }
 
     /// The same computer for another thread.
     pub fn again(&self) -> Computer {
-        computer_in(self.folder.path())
+        shared::computer(&self.path("home"), self.folder.path())
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -35,9 +31,7 @@ impl Place {
     }
 
     pub fn write(&self, name: &str, text: &str) {
-        let path = self.path(name);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-        fs::write(path, text).expect("a file");
+        shared::write(&self.path(name), text);
     }
 
     #[allow(dead_code)] // one test program uses it

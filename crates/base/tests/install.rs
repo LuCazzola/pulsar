@@ -1,12 +1,14 @@
 //! What an install refuses. A program here is a script that says its version.
 //!
 //! It is one test, and alone in its program: while another thread starts something, Linux starts no file that was just written.
+#[path = "shared/mod.rs"]
+mod shared;
+
 use std::fs;
 use std::path::Path;
 
 use base::install::put;
-use base::systemd::Systemd;
-use base::{Computer, version::Version};
+use base::version::Version;
 
 fn saying(version: &str) -> Vec<u8> {
     format!("#!/bin/sh\necho 'pulsar {version}'\n").into_bytes()
@@ -20,9 +22,8 @@ fn version_of(program: &Path) -> Option<Version> {
 #[test]
 fn only_a_program_that_starts_is_installed() {
     let folder = tempfile::tempdir().expect("a folder");
-    let state = folder.path().canonicalize().expect("it").join("state");
-    let timer = Systemd { units: folder.path().join("units"), live: false };
-    let computer = Computer::at(folder.path(), state.clone(), folder.path().join("config"), timer, vec![]);
+    let state = folder.path().join("state");
+    let computer = shared::computer(folder.path(), folder.path());
     let now = || computer.installed().canonicalize().expect("the installed program");
     let names = || {
         let there = fs::read_dir(state.join("bin/versions")).expect("the versions");
