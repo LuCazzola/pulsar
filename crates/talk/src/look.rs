@@ -125,6 +125,10 @@ mod tests {
         fn find(&self, _: &Id) -> Result<Option<Job>> {
             Ok(None)
         }
+        fn clean(&self, _: &Id, text: &str) -> Result<String> {
+            Ok(text.into())
+        }
+
         fn stop(&self, _: &Id) -> Result<()> {
             fail("there is no job")
         }

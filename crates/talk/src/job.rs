@@ -37,6 +37,8 @@ pub struct Job {
 pub trait Jobs: Send + Sync {
     /// None when this computer has no such job any more.
     fn find(&self, id: &Id) -> Result<Option<Job>>;
+    /// `text` about this job, without a private word of its place.
+    fn clean(&self, id: &Id, text: &str) -> Result<String>;
     /// The person asked for the end of this job.
     fn stop(&self, id: &Id) -> Result<()>;
 }
@@ -119,7 +121,8 @@ impl Talks {
         let Some((reply, session)) = heard else {
             return Err(Stopped::Said("The agent did not answer in the right form. Ask again.".into()));
         };
-        let mut answer = reply.answer;
+        // The session saw no private word. It can still guess one, or take it from the person's message.
+        let mut answer = jobs.clean(id, &reply.answer)?;
         if reply.stop {
             answer = format!("{answer} {}", self.stop(id, &last.text, jobs)?);
         }

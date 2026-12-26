@@ -67,7 +67,17 @@ fn with<T>(work: &Path, github: &dyn GitHub, act: impl FnOnce(&mut Session) -> R
     let given = Given { work, places: &places, github, efforts: &[] };
     let (note, now, mut held) = (Note::of(work)?, now()?, Held::of(work)?);
     let memory = std::mem::take(&mut held.memory);
-    let mut session = Session { given: &given, note, memory, cwd: work.into(), now, next: Next::default(), typed: String::new() };
+    let mut session = Session {
+        given: &given,
+        note,
+        memory,
+        cwd: work.into(),
+        now,
+        next: Next::default(),
+        typed: String::new(),
+        unwritten: false,
+        splits: Vec::new(),
+    };
     let answer = act(&mut session);
     held.memory = session.memory;
     held.save()?;
