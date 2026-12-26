@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 use session::offers;
 
 use crate::jobs_view;
+use jobs::names::Leaving;
+
 use crate::known::{Known, Task};
 use crate::plain::{LINE, capital};
 use crate::report::{self, run_line};
@@ -61,6 +63,12 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
     };
     let results = files::text(&page.join("results.json"))?.and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok());
     let said = |job: &str| about_jobs.get(job).cloned().unwrap_or_default();
+    // Free texts that pulsar or an agent wrote here: a fault or a line of a run can name a folder or a machine.
+    let leaving = Leaving::here(computer);
+    let fit = |mut value: Value| {
+        cleaned(&leaving, &mut value);
+        value
+    };
     Ok(json!({
         "v": 1, "written": "", "repo": full, "runner": Version::mine().to_string(), "paused": pause::on(computer, repo),
         "computers": [{"id": here.id, "name": here.name, "serves": true}],
@@ -71,10 +79,10 @@ pub fn build(computer: &Computer, repo: &str, full: &str, known: &Known, depth: 
         "crew": routines.iter().filter_map(crew).collect::<Vec<_>>(),
         "removed": removed,
         "milestones": known.milestones, "tasks": known.tasks, "merged": known.merged,
-        "runs": runs_of(computer, &routines)?,
-        "report": report::build(computer, &routines, &known.work, &media)?,
-        "talks": talks,
-        "results": results.unwrap_or_default(),
+        "runs": fit(json!(runs_of(computer, &routines)?)),
+        "report": fit(json!(report::build(computer, &routines, &known.work, &media)?)),
+        "talks": fit(json!(talks)),
+        "results": fit(json!(results.unwrap_or_default())),
         "jobs": jobs_view::jobs(computer, repo, said)?, "places": jobs_view::places(computer, full)?,
     }))
 }
@@ -119,6 +127,16 @@ fn troubles(computer: &Computer, repo: &str, routines: &[Routine]) -> Result<Vec
     Ok(timed(computer, repo, found))
 }
 
+/// Each text of this value as it may leave this computer. An address of GitHub stays.
+fn cleaned(leaving: &Leaving, value: &mut Value) {
+    match value {
+        Value::String(text) if !text.starts_with("https://") => *text = leaving.fit(text),
+        Value::Array(all) => all.iter_mut().for_each(|one| cleaned(leaving, one)),
+        Value::Object(all) => all.values_mut().for_each(|one| cleaned(leaving, one)),
+        _ => {}
+    }
+}
+
 /// The troubles as the page gets them, the oldest first, and each with a time. One whose start is not known has the time
 /// when it was first seen here, which a note keeps: else each look would give the state a new time.
 fn timed(computer: &Computer, repo: &str, found: Vec<(String, String)>) -> Vec<Value> {
@@ -126,9 +144,18 @@ fn timed(computer: &Computer, repo: &str, found: Vec<(String, String)>) -> Vec<V
     let before = files::note(&file);
     let now = trouble::time(Timestamp::now());
     let mut seen = Table::new();
+    let leaving = Leaving::here(computer);
     let mut found: Vec<(String, String)> = found
         .into_iter()
-        .map(|(text, since)| {
+        .map(|(whole, since)| {
+            let text = leaving.fit(&whole);
+            if text != whole {
+                // The whole text stays on this computer: its log has it once, when the page first hears of it.
+                if !before.contains_key(&text) {
+                    computer.warn(format!("pulsar: the control page is told less than this: {whole}"));
+                }
+                seen.insert(text.clone(), iso(&since).unwrap_or_else(|| now.clone()).into());
+            }
             let since = iso(&since).unwrap_or_else(|| {
                 let first = before.get(&text).and_then(Value::as_str).and_then(iso).unwrap_or_else(|| now.clone());
                 seen.insert(text.clone(), first.clone().into());

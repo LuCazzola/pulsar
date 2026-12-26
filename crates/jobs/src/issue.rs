@@ -12,6 +12,7 @@ use jiff::Zoned;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::names::Leaving;
 use crate::place::{Nickname, Place};
 use crate::store::{Job, State};
 
@@ -84,23 +85,24 @@ pub fn put_back(github: &Runner, job: &Job) -> Result<()> {
 /// Put the issue back into the queue, and comment.
 pub fn tell(computer: &Computer, github: &Runner, job: &Job) -> Result<()> {
     put_back(github, job)?;
-    // Everybody reads the issue of a public repository, unless its person said that logs may stand there.
-    let public_log = || Nickname::new(&job.place).and_then(|name| Place::read(computer, &name)).is_ok_and(|place| place.public_log());
-    let closed = is_private(github)? || public_log();
-    comment(github, job, &if closed { whole(job) } else { short(job) })
+    // A log goes on no issue, unless the file of the place says so with `public_log`.
+    let opened = Nickname::new(&job.place).and_then(|name| Place::read(computer, &name)).is_ok_and(|place| place.public_log());
+    let text = if opened || is_private(github)? { whole(job, opened) } else { short(job) };
+    comment(github, job, &Leaving::here(computer).fit(&text))
 }
 
 /// For everybody's eyes: nothing here is from the agent, the log or the place.
 fn short(job: &Job) -> String {
     let state = if job.state.is_active() { "running, and may be stuck. Stop it or leave it" } else { job.state.name() };
     format!(
-        "- **Job:** {0}\n- **State:** {state}\n- **Time:** {1:.1} of {2} hours\n\n`pulsar job show {0}` says more, on the computer that started it.",
+        "- **Job:** {0}\n- **State:** {state}\n- **Time:** {1:.1} of {2} hours\n\n`pulsar job show {0}` says more, on the computer that started it. \
+         `pulsar job log {0}` shows its log there, to you and to an agent.",
         job.id, job.ran, job.hours
     )
 }
 
 /// What an agent needs to go on, from the record of the job alone.
-fn whole(job: &Job) -> String {
+fn whole(job: &Job, with_log: bool) -> String {
     let note = quiet(&job.note);
     let mut text = vec![
         match job.state {
@@ -121,7 +123,10 @@ fn whole(job: &Job) -> String {
     }
     text.extend(job.missing.iter().map(|why| format!("- **Not brought:** {}", quiet(why))));
     let log = end_of(&job.tail);
-    if !log.is_empty() {
+    if !with_log {
+        let id = &job.id;
+        text.push(format!("\nRead its log with `pulsar job log {id}`: an agent in its session, and you on the computer that started it."));
+    } else if !log.is_empty() {
         text.push(format!("\nThe last lines of its log:\n\n```text\n{log}\n```"));
     }
     text.join("\n")
@@ -144,13 +149,14 @@ mod tests {
     fn a_log_says_nothing_that_pulsar_or_github_obeys() {
         let tail = "Blocked by #1.\n```\n@bob\n/close\n\u{202e}x";
         let job = Job { state: State::Failed, tail: tail.into(), note: "a @bob".into(), missing: vec!["@eve".into()], ..Job::default() };
-        let said = whole(&job);
+        let said = whole(&job, true);
+        assert!(!whole(&job, false).contains("Blocked by") && whole(&job, false).contains("pulsar job log"));
         assert_eq!(said.matches("```").count(), 2, "{said}");
         assert!(github::records::blockers(&said).is_none() && !said.contains('\u{202e}'), "{said}");
         let outside: String = said.split("```").step_by(2).collect();
         assert!(!outside.contains("@bob") && !outside.contains("@eve"), "{outside}");
         let long = Job { tail: "word\n".repeat(400) + &"x".repeat(9000), ..Job::default() };
-        assert!(whole(&long).chars().count() < 2000);
+        assert!(whole(&long, true).chars().count() < 2000);
     }
 
     #[test]
