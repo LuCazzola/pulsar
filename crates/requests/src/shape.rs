@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use base::Table;
 use base::text::pattern;
 use github::milestones;
+use github::way::{Ask, Collection};
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -192,6 +193,8 @@ requests! {
     "rank" => Rank { order: Vec<Vec<Number>> = order };
     "milestone-close" => MilestoneClose { number: Number = number };
     "milestone-due" => MilestoneDue { number: Number = number, due: Option<Date> = day };
+    /// An empty branch is the usual one.
+    "milestone-way" => MilestoneWay { number: Number = number, branch: String = branch, next: String = branch, ask: Ask = ask };
     "talk-start" => TalkStart { talk: Id = id, about: talk::About = about, wish: Words = words(1, 2000) };
     "talk-answer" => TalkAnswer { talk: Id = id, count: u64 = within(0, 1000), value: Words = words(1, 4000) };
     "talk-create" => TalkCreate { talk: Id = id };
@@ -306,6 +309,17 @@ fn short_name(value: &Value) -> Option<Name> {
 
 fn id(value: &Value) -> Option<Id> {
     Id::of(value.as_str()?)
+}
+
+/// A branch that can collect work, or "" for the usual one. The default branch of the repository is checked again where it
+/// is known.
+fn branch(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    (text.is_empty() || Collection::of(text, "main").is_ok()).then(|| text.into())
+}
+
+fn ask(value: &Value) -> Option<Ask> {
+    Ask::of_word(value.as_str()?)
 }
 
 fn mark(value: &Value) -> Option<Option<Name>> {

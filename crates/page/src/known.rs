@@ -11,6 +11,7 @@ use base::{Computer, Fault, Result, Routine, Table, files, lines, routines, runs
 use desk::hands::Hands;
 use desk::locks::{Locks, Name};
 use github::blocks::{a_question_waits, said};
+use github::branches::{self, Look};
 use github::collection::Collected;
 use github::data::{Issue, Milestone, Pull};
 use github::labels::Labels;
@@ -70,6 +71,9 @@ pub struct Task {
     /// The mark of its line. None where no constellation has lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// The branch that its work goes to, "" where an older pulsar wrote.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
 }
 
 /// What GitHub says now. When it does not answer, what it said last, and the page tells the person.
@@ -191,7 +195,21 @@ fn read(computer: &Computer, repo: &str, url: &str) -> Result<Known> {
     open.tasks.truncate(TASKS_SHOWN);
     let config = clone.config()?.unwrap_or_default();
     let all_milestones: Vec<Milestone> = gh.all("/milestones?state=open")?;
-    let milestones = milestones(all_milestones.clone());
+    let mut milestones = milestones(all_milestones.clone());
+    let here = routines::of(computer, repo);
+    let usual = branches::usual(here.iter().map(|routine| routine.text("target")));
+    let look = Look { computer, clone: &clone, gh: &gh, policy: &policy, usual: &usual };
+    let goals: Vec<Milestone> = all_milestones.iter().filter(|one| !is_bucket(&one.title)).cloned().collect();
+    let ways = look.at(&goals);
+    for one in &mut milestones {
+        if let Some((_, way)) = ways.iter().find(|(number, _)| one["number"] == *number) {
+            one["way"] = json!(way);
+        }
+    }
+    for task in &mut open.tasks {
+        let goal = open.issues.iter().find(|issue| issue.number == task.number).and_then(|issue| issue.milestone.as_ref());
+        task.branch = look.of_task(task.number, goal.map(|goal| goal.number), &ways);
+    }
     let mut blocks = last_said(&computer.state.join("page").join(repo).join("github.json")).blocks;
     let seen = Seen {
         computer,
@@ -270,6 +288,7 @@ impl Open {
                 url: issue.html_url.clone(),
                 by: workers.get(&Name::Issue(issue.number)).cloned().unwrap_or_default(),
                 mark: (!marks.is_empty()).then_some(mark),
+                branch: String::new(),
             });
             let (mut now, mut by) = (state, String::new());
             if state == "ready-for-human" {

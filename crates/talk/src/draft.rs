@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use base::text::cut;
+use github::branches::carried_on;
 use github::milestones::{Milestone, today};
 use guard::strict;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,13 @@ pub struct Draft {
     /// The values of how strict the work is that this goal wants otherwise, such as `Finish line: open. <reason>`.
     #[serde(default)]
     pub how_to_work: Vec<String>,
+    /// The way of the work, each "" for the usual one: the lines `Branch:`, `Next:` and `Ask:`.
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub next: String,
+    #[serde(default)]
+    pub ask: String,
 }
 
 impl Draft {
@@ -69,7 +77,16 @@ impl Draft {
                 lines.iter().for_each(|line| out += &format!("- {line}\n"));
             }
         }
+        let choices: String =
+            self.choices().filter(|(_, value)| !value.is_empty()).map(|(key, value)| format!("{key}: {value}\n")).collect();
+        if !choices.is_empty() {
+            out += &format!("\n{choices}");
+        }
         out
+    }
+
+    fn choices(&self) -> impl Iterator<Item = (&'static str, &String)> {
+        [("Branch", &self.branch), ("Next", &self.next), ("Ask", &self.ask)].into_iter()
     }
 
     /// The milestone that it is, or each gap in it.
@@ -78,9 +95,11 @@ impl Draft {
     }
 
     /// All that is wrong with a draft that a session wrote in the folder `work`. `shown` are the lines that the page has already.
-    pub fn faults(&self, work: &Path, shown: &[String]) -> Vec<String> {
+    /// `usual` is the branch of a goal that chooses none.
+    pub fn faults(&self, work: &Path, shown: &[String], usual: &str) -> Vec<String> {
         let is_line = |text: &String| text.chars().count() <= LINE_CHARS && !text.contains(|sign: char| sign.is_control());
-        if !self.texts().into_iter().all(is_line) {
+        // A value with a line end would write a line of its own.
+        if !self.texts().into_iter().chain(self.choices().map(|(_, value)| value)).all(is_line) {
             return vec![format!("each text of the draft is one line of {LINE_CHARS} characters at most")];
         }
         let is_list = |list: &&Vec<String>| list.len() <= LINES_MOST && list.iter().all(|line| is_line(line) && !line.trim().is_empty());
@@ -90,6 +109,11 @@ impl Draft {
             )];
         }
         let mut faults = self.milestone().err().unwrap_or_default();
+        if !self.next.is_empty() && !carried_on(&self.branch, usual) {
+            faults.push(format!(
+                "`next` does nothing on the usual branch `{usual}`: name another `branch` for the goal, or leave `next` empty"
+            ));
+        }
         let names = strict::RULES.map(|rule| format!("`{}: {}`", rule.name, rule.values[1]));
         let named = |line: &&String| strict::RULES.iter().any(|rule| line.starts_with(&format!("{}: ", rule.name)));
         if let Some(line) = self.how_to_work.iter().find(|line| !named(line)) {
@@ -162,7 +186,7 @@ mod tests {
             let mut draft = whole();
             draft[key] = value;
             match serde_json::from_value::<Draft>(draft) {
-                Ok(draft) => draft.faults(made.path(), &["The page shows this line now".into()]).join("; "),
+                Ok(draft) => draft.faults(made.path(), &["The page shows this line now".into()], "agents/pulsar/main").join("; "),
                 Err(error) => error.to_string(),
             }
         };
@@ -170,10 +194,20 @@ mod tests {
             ("title", json!("Export works")),
             ("how_to_work", json!(["Finish line: open. The list grows."])),
             ("due", json!("")),
+            ("branch", json!("agents/pulsar/rust")),
+            ("ask", json!("never")),
             ("limits", json!(["The page shows this line now", "run the tests", "A line of GitHub's own data here"])),
         ] {
             assert_eq!(faults(key, fine), "", "{key}");
         }
+        let idle = |branch: &str| {
+            let mut draft = whole();
+            (draft["branch"], draft["next"]) = (json!(branch), json!("agents/pulsar/night"));
+            let draft: Draft = serde_json::from_value(draft).expect("a draft");
+            draft.faults(made.path(), &[], "agents/pulsar/main").join("; ")
+        };
+        assert!(idle("agents/pulsar/main").contains("does nothing"), "{}", idle("agents/pulsar/main"));
+        assert_eq!(idle("agents/pulsar/x"), "");
         for (key, wrong, named) in [
             ("more", json!(1), "unknown field"),
             ("limits", json!("x"), "invalid type"),
@@ -190,6 +224,10 @@ mod tests {
             ("how_to_work", json!(["Finish line: ajar"]), "`closed` or `open`"),
             ("how_to_work", json!(["Speed: high"]), "`how_to_work` holds lines"),
             ("done_when", json!(vec!["x"; 13]), "13 lines"),
+            ("branch", json!("main"), "can collect no work"),
+            ("next", json!("agents/pulsar/a\nRank: 1"), "one line"),
+            ("next", json!("agents/pulsar/night"), "does nothing"),
+            ("ask", json!("sometimes"), "`Ask:` is one of"),
             ("outcome", json!(key), "a line of a file here"),
             ("limits", json!([key]), "a line of a file here"),
             ("done_when", json!(["`service key:  abcd efgh ijkl MNOP`"]), "a line of a file here"),

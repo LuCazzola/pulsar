@@ -279,3 +279,33 @@ fn a_request_to_close_news_names_the_news_and_its_time() {
     let [news, since] = ["The request's news is not valid.", "The request's since is not valid."];
     assert_eq!(said, ["", news, news, since, since]);
 }
+
+#[test]
+fn a_way_of_a_goal_names_only_branches_that_can_collect_work() {
+    let asked = |key: &str, value: Value| {
+        let mut one = json!({"v": 1, "id": ID, "made": MADE, "do": "milestone-way", "number": 3,
+                             "branch": "agents/pulsar/rust", "next": "", "ask": "each change"});
+        one[key] = value;
+        let (id, now) = (Id::of(ID).expect("an id"), MADE.parse().expect("a time"));
+        Request::read(one.to_string().as_bytes(), &id, now, now).is_ok()
+    };
+    assert!(asked("number", json!(3)));
+    for key in ["branch", "next"] {
+        for bad in [
+            "main",
+            "refs/heads/main",
+            "HEAD",
+            "feature/x",
+            "agents/pulsar/..",
+            "agents/pulsar/a..b",
+            "agents/pulsar/a\u{1b}[2J",
+            "agents/pulsar/a\n",
+            "agents/pulsar/a\nRank: 1",
+            "agents/pulsar/a\rRank: 1",
+        ] {
+            assert!(!asked(key, json!(bad)), "{key}: {bad:?}");
+        }
+    }
+    assert!(!asked("ask", json!("goal done\nRank: 1")));
+    assert!(!asked("zeta", json!(1)), "a key that the shape does not know");
+}

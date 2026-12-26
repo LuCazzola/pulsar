@@ -1108,3 +1108,32 @@ fn the_words_of_a_person_are_written_as_before() {
     let fixed: Value = serde_json::from_str(include_str!("fixed/words.json")).expect("JSON");
     assert_eq!(ours, fixed);
 }
+
+#[test]
+fn the_branches_of_a_goal_are_written_at_the_end_of_its_text() {
+    let place = Place::new();
+    let keys = json!({"number": 3, "branch": "agents/pulsar/rust", "next": "", "ask": "never"});
+    place.is_done("milestone-way", keys, "Saved. Tasks at work keep their branch.");
+    let text = json!({"description": "A user can save it.\n\nBranch: agents/pulsar/rust\nAsk: never"});
+    assert_eq!(place.writes(), [("PATCH milestones/3".to_string(), text)]);
+}
+
+#[test]
+fn branches_that_cannot_be_chosen_are_refused_and_nothing_is_written() {
+    let place = Place::new();
+    let mut answers = place.json("answers.json");
+    answers["GET /repos/acme/demo/milestones/4"]["state"] = "closed".into();
+    place.write("answers.json", &answers.to_string());
+    let way = |number: u64, branch: &str, next: &str| json!({"number": number, "branch": branch, "next": next, "ask": "goal done"});
+    for (keys, why) in [
+        (way(4, "agents/pulsar/rust", ""), "closed"),
+        (way(1, "agents/pulsar/rust", ""), "pulsar's own"),
+        (way(3, "agents/pulsar/rust", "agents/pulsar/rust"), "names the branch"),
+        (way(3, "", "agents/pulsar/night"), "a branch of its own"),
+        (way(3, "agents/pulsar/main", "agents/pulsar/night"), "a branch of its own"),
+    ] {
+        let (ok, said) = place.does_one("milestone-way", keys.clone());
+        assert!(!ok && said.contains(why), "{keys}: {said}");
+    }
+    assert_eq!(place.writes(), []);
+}

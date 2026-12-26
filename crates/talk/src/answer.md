@@ -9,11 +9,12 @@ A question, one alone:
 - The person can always answer with their own words instead.
 
 The draft, when no decision is open:
-{"draft": {"title": "", "short": "", "plain": "", "due": "", "outcome": "", "done_when": [""], "in_scope": [""], "out_of_scope": [], "decisions": [], "limits": [], "how_to_work": []}}
+{"draft": {"title": "", "short": "", "plain": "", "due": "", "outcome": "", "done_when": [""], "in_scope": [""], "out_of_scope": [], "decisions": [], "limits": [], "how_to_work": [], "branch": "", "next": "", "ask": ""}}
 - `title`: the outcome in a few words. `short`: a name of 6 words and 45 characters at most. `plain`: one sentence of 20 words at most for a person outside the project.
 - `due`: YYYY-MM-DD, or "" for none. `done_when`: commands or results that a person can see.
 - Each line has 200 characters at most, and `done_when` has 12 lines at most. Never copy a line of a file: say it in your own words.
 - `in_scope`: one line for each behaviour, 3 to 12 of them: each is about one task. With more, or with two outcomes, ask which one comes first.
+- `branch`, `next`, `ask`: empty for the usual way. Else the branch `agents/pulsar/<name>` that collects the work, the one that it goes into next, and `each change` or `never`.
 - `how_to_work`: empty, but for a value that this goal wants otherwise, such as `Finish line: open. The list grows by design.`
 - `decisions`: each choice that was made, and why in a few words.
 
