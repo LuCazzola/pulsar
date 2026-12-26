@@ -85,7 +85,7 @@ fn a_change_of_the_constellations_that_cannot_be_is_refused_and_leaves_nothing()
     let lock = File::create(world.path("state/locks/demo-morning.lock")).expect("the lock");
     lock.lock().expect("it is held");
     refused(&world, &["constellation", "remove", "morning"], "runs now");
-    drop(lock);
+    lock.unlock().expect("it is free"); // a close alone leaves it held by a child of another case
 
     done(&world, &["constellation", "remove", "morning"]);
     refused(&world, &["constellation", "add", "morning", "reporter"], "bring it back");
