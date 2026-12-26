@@ -35,6 +35,12 @@ pub fn note(computer: &Computer, repo: &str, key: &str, said: &str, days: Option
     if kept == before { Ok(()) } else { files::write_whole(&file, &text::json(&kept)) }
 }
 
+/// The text that is noted under one key, "" for none.
+pub fn under(computer: &Computer, repo: &str, key: &str) -> String {
+    let all = files::note(&computer.state.join("page").join(repo).join("trouble.json"));
+    all.get(key).and_then(|one| one["text"].as_str()).map(plain_line).unwrap_or_default()
+}
+
 /// Each trouble that is noted now, with the time of its first sign.
 pub fn noted(computer: &Computer, repo: &str) -> Vec<(String, String)> {
     let now = time(Timestamp::now());

@@ -3,7 +3,7 @@
 use base::repository::Clone;
 use base::routines::{self, full_name};
 use base::text::pattern;
-use base::{Computer, Fault, Result, consent, fail, files, tables, text};
+use base::{Computer, Fault, Result, consent, fail, files, tables, text, trouble};
 use desk::identity::{Identity, NAMES};
 use github::{Gh, Policy, data};
 use guard::trust::Account;
@@ -70,7 +70,9 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     }
     let url = routines::address_of(computer, wish.repo)?;
     let project = full_name(&url);
-    let runs = !project.is_empty() && !routines::of(computer, wish.repo).is_empty();
+    // Also one whose setup failed after its merge: the page is where the person looks.
+    let failed = !trouble::under(computer, wish.repo, "setup").is_empty();
+    let runs = !project.is_empty() && (failed || !routines::of(computer, wish.repo).is_empty());
     needs(runs, &format!("{} runs with pulsar here", wish.repo), || "run `pulsar setup` in the repository first".into())?;
     person.passed(&format!("{} runs with pulsar here", wish.repo), "");
 

@@ -48,7 +48,7 @@ allow_read = ["~/.gitconfig"]
 allow_write = []
 # Open caches, never a folder of installed tools (~/.local/share/uv/tools, ~/.local/bin):
 # other projects run what is in it. Point such a tool at a folder in the working copy.
-# `pulsar setup` writes the date when the checks passed in the sandbox. While it is empty, no agent starts.
+# Each computer keeps its own proof that the checks passed in its sandbox: `pulsar setup` makes it, and no agent starts without it.
 verified = ""
 
 [protect]

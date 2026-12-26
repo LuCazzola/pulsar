@@ -150,8 +150,9 @@ pub fn open_pull_request(setup: &mut Setup, _: &dyn Person) -> Result<(), Stop> 
     const BODY: &str = "Pulsar's files, made by `pulsar setup`.\n\n\
         - The agents start only after you merge this.\n\
         - `.skills/pulsar/config.toml` holds the settings. Change them here before you merge, or later in a pull request.\n\
-        - After the merge, the setup goes on by itself: it protects the branches and makes the timers. When it does not run \
-        any more, run `pulsar setup apply`.";
+        - You can merge at once: the checks run after the merge.\n\
+        - After the merge, the setup goes on by itself: it protects the branches, runs your checks in a real session and makes \
+        the timers. When it does not run any more, run `pulsar setup apply`.";
     if files::uncommitted(setup) {
         files::commit(setup)?;
     }
@@ -193,6 +194,7 @@ pub fn wait_for_merge(setup: &mut Setup, person: &dyn Person) -> Result<(), Stop
     if let Some(pull) = pull.as_ref().filter(|_| !wait.is_zero()) {
         setup.computer.tell(format!("wait  merge the pull request: {}\n      The setup goes on by itself after it.", address(pull)));
         person.open_page(&address(pull));
+        setup.ask_last(person)?;
     }
     let start = Instant::now();
     while start.elapsed() < wait {

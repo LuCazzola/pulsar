@@ -53,6 +53,14 @@ pub fn logs(computer: &Computer, id: &str, most: usize) -> Result<()> {
 
 /// What the agents run with now. A setting on a branch does nothing until it is merged, and nothing else says so.
 pub fn status(computer: &Computer, repo: &str) -> Result<()> {
+    // A setup that failed after its merge made no routine yet, and its reason is all there is to say.
+    let setup = trouble::under(computer, repo, "setup");
+    if !setup.is_empty() {
+        computer.tell(&setup);
+        if routines::of(computer, repo).is_empty() {
+            return Ok(());
+        }
+    }
     let here = routines::by_id(computer, repo)?;
     let url = here.values().next().map_or("", |routine| routine.text("url"));
     let clone = Clone::open(computer, repo, url)?;
