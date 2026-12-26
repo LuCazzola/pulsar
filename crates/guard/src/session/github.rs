@@ -2,7 +2,6 @@
 use serde_json::Value;
 
 use super::api::Api;
-use super::written::only_reads;
 use super::{Doing, Session, first_number, is_number};
 use crate::note::{Role, WORK_STATES};
 use crate::running::{GIT_VALUES, is_assignment, is_time};
@@ -760,7 +759,7 @@ impl Session<'_> {
         let ends = |at: &usize| finds && (words[*at] == ";" || words[*at] == "+" && *at > 0 && words[*at - 1] == "{}");
         let mut from = 0;
         for end in (0..words.len()).filter(ends).chain([words.len()]) {
-            if let Some(at) = (from..end).find(|at| is_script(&words[*at]) && (self.line.piped || !only_reads(words, *at))) {
+            if let Some(at) = (from..end).find(|at| is_script(&words[*at]) && !self.line.keeps(words, *at)) {
                 self.state(&words[at], &words[at + 1..end])?;
             }
             from = end + 1;

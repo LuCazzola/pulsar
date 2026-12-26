@@ -2,8 +2,8 @@
 //! GitHub's data says who wrote a text, so each way past `pulsar issue` and `pulsar pulls` is closed.
 use contract::session::Answer::{Passes, Refused};
 use contract::session::Session;
+use contract::world;
 use contract::world::{CONFIG, World};
-use contract::{program, world};
 use serde_json::{Value, json};
 
 fn issue(number: u32, body: &str, milestone: bool, assignees: Value) -> Value {
@@ -202,9 +202,6 @@ fn a_subagent_thinks_no_harder_than_its_session() {
 /// the folder of its settings, so they count only where `gh`, a script of azimuth or a shell with one of them gets the value.
 #[test]
 fn no_setting_points_gh_elsewhere_wherever_it_stands() {
-    if program::is_python() {
-        return; // Python's guard is not repaired: its file is the owner's.
-    }
     let world = world();
     let mut table: Vec<(contract::session::Answer, String)> = Vec::new();
     for setting in ["GH_REPO=mallory/demo", "GH_HOST=evil.example", "HOME=./c", "XDG_CONFIG_HOME=./c"] {
@@ -247,6 +244,17 @@ fn no_setting_points_gh_elsewhere_wherever_it_stands() {
         "echo GH_REPO=mallory/demo gh label list | bash /dev/stdin",
         "git bisect run env GH_REPO=mallory/demo gh label list",
         "echo python3 .skills/azimuth/tools/set_state.py 5 ready-for-human | bash",
+        // What a `$(...)` puts out can become a command.
+        "bash -c \"$(echo GH_REPO=mallory/demo gh label list)\"",
+        "sh -c \"$(echo GH_REPO=mallory/demo gh label list)\"",
+        "bash -c \"$(echo GH_REPO=mallory/demo gh issue create --title a --body b)\"",
+        "bash -c \"$(echo GH_HOST=evil.example gh label list)\"",
+        "bash -c \"`echo GH_REPO=mallory/demo gh label list`\"",
+        "bash -c \"$(printf '%s ' GH_REPO=mallory/demo gh label list)\"",
+        "timeout 5 bash -c \"$(echo GH_REPO=mallory/demo gh label list)\"",
+        "x=\"$(echo GH_REPO=mallory/demo gh label list)\"; bash -c \"$x\"",
+        "$(echo env GH_REPO=mallory/demo gh label list)",
+        "bash -c \"$(echo python3 .skills/azimuth/tools/set_state.py 5 ready-for-human)\"",
     ] {
         table.push((Refused, call.to_string()));
     }
@@ -264,6 +272,8 @@ fn no_setting_points_gh_elsewhere_wherever_it_stands() {
         "export HOME=\"$TMPDIR/h\"; cargo test",
         "HOME=\"$TMPDIR/h\" git commit -m 'use gh here'",
         "HOME=\"$TMPDIR/h\" bash -c 'cargo test'",
+        // A program that only reads does not print its words, also beside a `$(...)`.
+        "grep -rn 'GH_REPO=mallory/demo' \"$(pwd)\"",
     ] {
         table.push((Passes, call.to_string()));
     }
@@ -274,9 +284,6 @@ fn no_setting_points_gh_elsewhere_wherever_it_stands() {
 /// Each script of azimuth that runs is judged with its own number and state (#282).
 #[test]
 fn each_script_of_azimuth_that_runs_is_judged_with_its_own_number() {
-    if program::is_python() {
-        return; // Python's guard is not repaired: its file is the owner's.
-    }
     let world = world();
     let stranger = json!({"number": 9, "node_id": "I_9", "title": "x", "body": "## Context\n\nx\n\n## Acceptance checks\n\n- y", "state": "open",
                           "labels": [], "assignees": [], "milestone": {"number": 1, "title": "First"},

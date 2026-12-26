@@ -7,7 +7,7 @@ use super::Session;
 use super::api::Api;
 use super::github::{HOW_TO_STAY, git_verb, is_script, noun_and_verb, runs, script_at};
 use crate::running::{LEADS, PRINTS, is_assignment, is_language};
-use crate::shell::{Part, base, is_shell, names};
+use crate::shell::{Part, base, holds_a_command, is_shell, names};
 use crate::{Result, pattern, refuse};
 
 const HOW: &str = "a call to GitHub is judged by its words, so write out each word of the call, with no variable and no `*` or `?` \
@@ -103,7 +103,9 @@ pub struct Line {
     /// A text of the line names a call.
     names: bool,
     /// Something in the line runs what another command prints, so there even `echo` gives its words on.
-    pub piped: bool,
+    piped: bool,
+    /// The line has a `$(...)` or backticks, whose output can become a command: there `echo` and `printf` give their words on.
+    substituted: bool,
 }
 
 impl Line {
@@ -111,13 +113,21 @@ impl Line {
         let takes = |word: &String| ["xargs", "parallel", "source", "."].contains(&base(word));
         let runs = |words: &[String]| names(words).0.into_iter().any(|at| takes(&words[at]));
         let piped = parts.iter().any(|part| part.input.is_empty() && reads_input(&part.words) || runs(&part.words));
+        let mut texts = parts.iter().flat_map(|part| part.words.iter().chain(&part.input));
+        let line = Line { piped, substituted: texts.any(|text| holds_a_command(text)), ..Line::default() };
         // The line is read further only for a command that moves the folder: the guard answers each command.
         let moves = |word: &String| assigned(word).is_some_and(|name| SETTINGS_FOLDER.contains(&name));
         if !parts.iter().any(|part| part.words.iter().any(moves)) {
-            return Line { piped, ..Line::default() };
+            return line;
         }
         let names = parts.iter().any(|part| names_a_call(part.words.iter().chain(&part.input)));
-        Line { calls: parts.iter().any(|part| calls(&part.words, 0, piped)), feeds: names && piped, names, piped }
+        Line { calls: parts.iter().any(|part| calls(&part.words, 0, &line)), feeds: names && piped, names, ..line }
+    }
+
+    /// Whether the word at `at` stays a text: a program that only reads or prints stands in front, and nothing runs what it prints.
+    pub(super) fn keeps(&self, words: &[String], at: usize) -> bool {
+        let prints = || program_of(words, at).is_some_and(|name| ["echo", "printf"].contains(&base(&words[name])));
+        !self.piped && only_reads(words, at) && !(self.substituted && prints())
     }
 }
 
@@ -139,7 +149,7 @@ impl Session<'_> {
                 }
                 continue;
             };
-            if carried(words, at, self.line.piped) {
+            if carried(words, at, &self.line) {
                 continue;
             }
             if ELSEWHERE.contains(&name) {
@@ -173,15 +183,15 @@ impl Session<'_> {
     fn gets_a_call(&self, words: &[String], at: usize, lasts: bool) -> bool {
         let rest = &words[at + 1..];
         let shell = rest.iter().any(|word| runs_a_text(word));
-        calls(words, at + 1, self.line.piped)
+        calls(words, at + 1, &self.line)
             || shell && (names_a_call(rest.iter().chain([&self.typed])) || self.typed.is_empty() && reads_input(rest) && self.line.names)
             || lasts && (self.line.calls || self.line.feeds)
     }
 }
 
 /// Whether a `gh` or a script of azimuth runs from the word at `from` on.
-fn calls(words: &[String], from: usize, piped: bool) -> bool {
-    (from..words.len()).any(|at| (base(&words[at]) == "gh" || is_script(&words[at])) && !carried(words, at, piped))
+fn calls(words: &[String], from: usize, line: &Line) -> bool {
+    (from..words.len()).any(|at| (base(&words[at]) == "gh" || is_script(&words[at])) && !carried(words, at, line))
 }
 
 fn runs_a_text(word: &str) -> bool {
@@ -205,18 +215,23 @@ const GIT_CARRIES: [&str; 8] = ["add", "commit", "diff", "grep", "log", "merge",
 
 /// Whether the word at `at` only goes to a program that runs none of its words: one that reads or prints, a command of `git`
 /// that carries them, `gh`, `pulsar`, or a script of azimuth. What prints does not count in a line that runs what is printed.
-fn carried(words: &[String], at: usize, piped: bool) -> bool {
-    if !piped && only_reads(words, at) {
+fn carried(words: &[String], at: usize, line: &Line) -> bool {
+    if line.keeps(words, at) {
         return true;
     }
-    let programs = names(words).0;
-    let program = programs.iter().rfind(|name| **name < at).filter(|_| !programs.contains(&at)).copied();
-    program.is_some_and(|name| {
+    program_of(words, at).is_some_and(|name| {
         let base = base(&words[name]);
         base == "git" && GIT_CARRIES.contains(&git_verb(&words[name..]))
             || ["gh", "pulsar"].contains(&base)
             || is_language(base) && words[name + 1..at].iter().any(|word| is_script(word))
     })
+}
+
+/// The place of the program that gets the word at `at`, when that word is not a program itself.
+fn program_of(words: &[String], at: usize) -> Option<usize> {
+    let programs = names(words).0;
+    // What `find` runs is a program, though `find` stands in front of it.
+    programs.iter().rfind(|name| **name < at).filter(|_| !programs.contains(&at)).copied()
 }
 
 /// The name in `NAME=value` or `NAME+=value`.
@@ -226,10 +241,7 @@ fn assigned(word: &str) -> Option<&str> {
 
 /// Whether a program that only reads or prints stands in front of the word at `at`: `grep -r gh`, `git grep gh`, `find -name gh`.
 pub(super) fn only_reads(words: &[String], at: usize) -> bool {
-    let programs = names(words).0;
-    // What `find` runs is a program, though `find` stands in front of it.
-    let program = programs.iter().rfind(|name| **name < at).filter(|_| !programs.contains(&at)).copied();
-    program.is_some_and(|name| {
+    program_of(words, at).is_some_and(|name| {
         let base = base(&words[name]);
         let verb = words.get(name + 1).map_or("", String::as_str);
         PRINTS.contains(&base) || base == "find" || base == "git" && ["grep", "diff", "add"].contains(&verb) || prints_lines(&words[name..])

@@ -500,7 +500,7 @@ fn from_quotes(text: &str) -> String {
 }
 
 /// Whether a text has a command in `$(...)`, in backquotes or in `${ ...; }`.
-fn holds_a_command(text: &str) -> bool {
+pub(crate) fn holds_a_command(text: &str) -> bool {
     text.contains('`') || ["$(", "${ ", "${\t", "${\n", "${|"].iter().any(|start| text.contains(start))
 }
 

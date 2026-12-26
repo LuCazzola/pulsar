@@ -182,7 +182,7 @@ What is not covered:
   - **The end of `$(...)` is sure.** A word that is split over two lines, a `)` in an open index or a `#` behind a `)` makes it doubtful, and the call is refused.
   - **The name of a program is no pattern.** `?h`, `*` and `@(gh)` are refused.
 
-  - **A setting that points `gh` elsewhere counts wherever it stands:** in front of a shell, behind a wrapper, in a block or in a function. Only a program that runs none of its words carries it as text, such as `echo`, `grep`, `git commit` or `gh`. `HOME` and `XDG_CONFIG_HOME` count only where a `gh`, a script of azimuth or a shell with one of them gets the value.
+  - **A setting that points `gh` elsewhere counts wherever it stands:** in front of a shell, behind a wrapper, in a block or in a function. Only a program that runs none of its words carries it as text, such as `echo`, `grep`, `git commit` or `gh`. In a line with `$(...)` or backticks, the words of `echo` and `printf` count too, because the shell can run what they print. `HOME` and `XDG_CONFIG_HOME` count only where a `gh`, a script of azimuth or a shell with one of them gets the value.
 
   What stays open, each for a reason:
   - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
@@ -195,7 +195,7 @@ What is not covered:
   - A variable for the number of a milestone, in quotes, on a read: `gh api "repos/{owner}/{repo}/milestones/$n"`. Its value can be a longer path, such as `../issues/6`, and show a stranger's text.
   - `GH_REPO`, `GH_HOST`, `HOME` or `XDG_CONFIG_HOME` that gets its value with no `NAME=` in the call, as with `read GH_REPO`, `printf -v GH_REPO`, `for GH_REPO in …` or `set -a` with a file.
   - `HOME` or `XDG_CONFIG_HOME` in front of a program that calls `gh` where the guard does not see it: `pulsar`, a script in a file, or a program in another language.
-  - Words that `echo` or `cat` puts into a file, which a shell runs later, as `echo GH_REPO=o/r gh label list > f; bash f`.
+  - Words that `echo`, `printf` or `cat` puts into a file, which a shell runs later, as `echo GH_REPO=o/r gh label list > f; bash f`. The same holds for a script of azimuth, and for words that a pipe gives to `ssh` or `at`.
   - A name that `find` or `xargs` puts into a text that does not name `gh` or azimuth's scripts, as `sh -c {}` or `sh -c 'g{}'`. A program in another language that gets the name in its text is a script.
   - A text behind a program that runs it and is not in the list below, as `hyperfine`, `entr`, `npx`, `nix-shell` or `make SHELL=…`.
   - What comes to a program of the list as its input, as `echo 'gh pr list' | ssh host` or `ssh host <<< 'gh pr list'`.
