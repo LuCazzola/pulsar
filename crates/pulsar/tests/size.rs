@@ -93,6 +93,25 @@ fn an_unused_item_and_an_unused_dependency_are_found() {
     assert_eq!(found, expected.map(str::to_owned).into());
 }
 
+#[test]
+fn a_used_item_is_not_accused() {
+    let root = planted(&[
+        ("a/Cargo.toml", ""),
+        (
+            "a/src/lib.rs",
+            concat!(
+                "pub const FIRST: usize = 1;\npub const LAST: usize = 2;\npub const BASE: Set = Set;\n",
+                "pub const WIDE: usize = 3;\npub const LATE: usize = 4;\npub trait Marker {}\npub trait Shown {}\n",
+                "fn ranges(all: &[u8]) { for _ in 0..FIRST {} let _ = &all[..LAST]; let _ = Set { ..BASE }; }\n",
+                "fn format() { print!(\"{:>WIDE$}\", 1); }\n",
+                "fn captured<'a>(x: &'a u8) -> impl Sized + use<'a> { let _ = LATE; x }\n",
+                "fn takes(_: impl Marker) {}\nfn gives() -> impl Shown {}\n",
+            ),
+        ),
+    ]);
+    assert_eq!(unused::find(root.path()), BTreeSet::new());
+}
+
 /// `size/known.txt` holds what was there when the check came, each line with its number in the list of issue 248. A line
 /// goes away with its entry, and no line is added: remove what the check finds.
 #[test]

@@ -1,5 +1,7 @@
-//! What a crate offers and nothing names, and what it depends on and never uses. It works on names, not on types: an item
-//! that shares its name with a used one, such as a second `now`, stays hidden. It never needs a second compiler for that.
+//! What a crate offers and nothing names, and what it depends on and never uses. It works on names, not on types, and needs
+//! no second compiler for that. So it misses some: an item that shares its name with a used one (a second `now`), one that
+//! only tests use, a function that only calls itself, a type that only its own methods name, and a dependency that shares
+//! its name with a module of the crate.
 use super::source::{self, Crate, Kind, Source, Token};
 use std::collections::BTreeSet;
 use std::fs;
@@ -70,16 +72,18 @@ fn uses<'a>(tokens: &'a [Token], used: &mut BTreeSet<&'a str>) {
                     attribute = 0;
                 }
             }
-            (Kind::Word, "use") => import = true,
+            // `use<'a>` in a return type imports nothing.
+            (Kind::Word, "use") => import = text(tokens, at + 1) != "<",
             (Kind::Mark, ";") => import = false,
             // `impl Name` and `impl Trait for Name` give a type its methods: that is no use of it.
-            (Kind::Word, "impl") => own_type = self_type(tokens, at),
+            // Only where an item starts: in `x: impl Trait`, the trait is used.
+            (Kind::Word, "impl") if matches!(before(1), "" | "}" | ";" | "]" | "{" | "unsafe") => own_type = self_type(tokens, at),
             // A name in a string counts in an attribute, such as a serde default, and in braces, such as `"{LIMIT}"`.
             (Kind::Text, inside) => {
                 let parts: Vec<&str> = if attribute > 0 {
                     vec![inside]
                 } else {
-                    inside.split('{').skip(1).filter_map(|part| part.split(['}', ':']).next()).collect()
+                    inside.split('{').skip(1).filter_map(|part| part.split('}').next()).collect()
                 };
                 used.extend(parts.iter().flat_map(|part| part.split(|c: char| !c.is_alphanumeric() && c != '_')));
             }
@@ -87,7 +91,8 @@ fn uses<'a>(tokens: &'a [Token], used: &mut BTreeSet<&'a str>) {
                 let renamed = import && text(tokens, at + 1) == "as";
                 let defined = DEFINES.contains(&before(1)) || before(1) == "mod" || (before(1) == "mut" && before(2) == "static");
                 let field = text(tokens, at + 1) == ":" && text(tokens, at + 2) != ":" && before(1) != ":";
-                let read = before(1) == "." && !matches!(text(tokens, at + 1), "(" | ":");
+                // `..NAME` is the end of a range or the rest of a struct, not a field.
+                let read = before(1) == "." && before(2) != "." && !matches!(text(tokens, at + 1), "(" | ":");
                 if renamed || !(import || defined || field || read || own_type == Some(at)) {
                     used.insert(name);
                 }
