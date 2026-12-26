@@ -11,6 +11,7 @@ use serde_json::json;
 
 use crate::github_api::{ask, make};
 use crate::publish::{self, place_of};
+use crate::secret::{self, Keys};
 use crate::setup::{Setup, readers};
 use crate::site;
 use crate::statebox::{StateBox, Tree};
@@ -30,6 +31,8 @@ pub struct Person<'a> {
     pub lets_make: &'a dyn Fn(&str) -> bool,
     /// Their name for this computer, "" for the one that is offered.
     pub names: &'a dyn Fn(&str) -> String,
+    /// The code of another computer of theirs, which seals the page already. None when nobody is there.
+    pub code: &'a dyn Fn() -> Option<String>,
 }
 
 impl Person<'_> {
@@ -121,13 +124,22 @@ pub fn connect(computer: &Computer, wish: &Wish, person: &Person) -> Result<Conn
     person.passed("no agent session reaches it", "");
 
     let before = state.fetch(&publish::written_blobs(&state))?;
-    person.passed("the name of this computer on the page", &name_it(computer, wish.name, &state, &before, person)?);
+    // Before anything is written: a wrong code leaves all as it was.
+    let (secret, is_new) = secret::of_the_page(computer, &state.sealed_states(&before)?, person.code)?;
+    let name = name_it(computer, wish.name, &state, &before, &secret.keys(), person)?;
+    person.passed("the name of this computer on the page", &name);
     let mut repos = if ["", &full].contains(&setup.state_repo()) { setup.repos() } else { Vec::new() };
     repos.push(wish.repo.into());
     repos.sort();
     repos.dedup();
     setup.0.insert("state_repo".into(), full.clone().into());
     setup.0.insert("repos".into(), repos.into());
+    if is_new {
+        // A device that was signed in before has no secret. The next sign-in says so.
+        setup.0.insert("sign_in_needed".into(), true.into());
+    }
+    secret.keep(computer)?;
+    person.passed("the page is sealed: GitHub cannot read it", "");
     setup.write(computer)?;
     publish::publish_after_the_loop(computer, &setup, wish.repo)?;
     person.passed("the state is written", &format!("{}/state.json", place_of(computer, &url)?));
@@ -146,10 +158,10 @@ fn checked_address(address: &str) -> Result<&str> {
 }
 
 /// The name of this computer, which tells it from the person's others. It is asked for once.
-fn name_it(computer: &Computer, wanted: &str, state: &StateBox, before: &Tree, person: &Person) -> Result<String> {
+fn name_it(computer: &Computer, wanted: &str, state: &StateBox, before: &Tree, keys: &Keys, person: &Person) -> Result<String> {
     let mine = Identity::here(computer)?;
     let states = before.files.keys().filter(|path| path.ends_with("/state.json"));
-    let others = states.flat_map(|path| state.computers_in(before, path)).filter(|one| one["id"] != mine.id.as_str());
+    let others = states.flat_map(|path| state.computers_in(before, path, Some(keys))).filter(|one| one["id"] != mine.id.as_str());
     let used: Vec<String> = others.filter_map(|one| one["name"].as_str().map(str::to_string)).collect();
     let is_free = |name: &&str| !used.iter().any(|one| one == name);
     let free = std::iter::once(mine.name.as_str()).chain(NAMES).find(is_free).unwrap_or(&mine.name).to_string();

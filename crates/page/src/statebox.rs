@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::github_api::{ask, ask_since};
 use crate::remote::{BRANCH, NotWritten, Remote};
+use crate::secret::{Keys, is_sealed};
 
 const README: &str = "# State of pulsar\n\nPulsar's runner writes this repository, and the control page reads it. Keep it private.\n\
                       Its history is replaced at each change: keep nothing of your own here.\n";
@@ -117,14 +118,32 @@ impl StateBox {
         Ok(tree)
     }
 
+    /// Each sealed state that is there, with its folder.
+    pub(crate) fn sealed_states(&self, tree: &Tree) -> Result<Vec<(String, Vec<u8>)>> {
+        let mut found = Vec::new();
+        for (path, blob) in &tree.files {
+            if let Some(place) = path.strip_suffix("/state.json") {
+                let file = self.read(Some(blob))?;
+                if is_sealed(&file) {
+                    found.push((place.to_string(), file));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// The content of a file of the [`Tree`], empty for none.
     pub fn read(&self, blob: Option<&String>) -> Result<Vec<u8>> {
         blob.filter(|blob| !blob.is_empty()).map_or(Ok(Vec::new()), |blob| self.remote.git(&["cat-file", "blob", blob]))
     }
 
-    /// The computers that one `state.json` names.
-    pub fn computers_in(&self, tree: &Tree, path: &str) -> Vec<Value> {
-        let state = self.read(tree.files.get(path)).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    /// The computers that one `state.json` names: a sealed one that `keys` open, or a plain one of an older pulsar.
+    pub fn computers_in(&self, tree: &Tree, path: &str, keys: Option<&Keys>) -> Vec<Value> {
+        let text = self.read(tree.files.get(path)).ok().and_then(|file| match path.strip_suffix("/state.json") {
+            Some(place) if is_sealed(&file) => keys?.open_state(place, &file),
+            _ => Some(file),
+        });
+        let state = text.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         state.and_then(|state| state["computers"].as_array().cloned()).unwrap_or_default()
     }
 

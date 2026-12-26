@@ -5,7 +5,7 @@
     const hash = location.hash;
     if (!/^#s=|github_pat_/.test(hash)) return '';
     history.replaceState(null, '', location.pathname + location.search);
-    return /^#s=([\w-]{60,400})$/.exec(hash)?.[1] ?? '';
+    return /^#s=([\w-]{60,600})$/.exec(hash)?.[1] ?? '';
   };
   let first = take();
   window.pulsarSignIn = () => { const now = first || take(); first = ''; return now; };

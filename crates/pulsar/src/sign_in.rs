@@ -6,6 +6,7 @@ use github::gh::quoted;
 use jiff::Zoned;
 use page::qr;
 use page::seal::Link;
+use page::secret::Secret;
 use page::token::{DAYS, GitHub, TOKENS, Token, Unfit};
 
 use crate::terminal::{Screen, ask, line, open_here, says_yes};
@@ -21,6 +22,8 @@ pub struct SignIn<'a> {
     pub known: &'a str,
     /// Whether the page showed a project before. One sign-in opens all projects and computers of a person.
     pub was_used: bool,
+    /// What opens the sealed page. The device gets it with the token.
+    pub secret: &'a Secret,
 }
 
 impl SignIn<'_> {
@@ -60,7 +63,7 @@ impl SignIn<'_> {
             };
             let ends = phone.ends().to_string();
             computer.tell(format!("pass  the token opens {} and nothing else that pulsar can see. It ends on {ends}", self.full));
-            show(&Link::new(self.address, &phone)?)?;
+            show(&Link::new(self.address, &phone, self.secret)?)?;
             computer.tell(format!(
                 "This computer did not keep the token. To end this sign-in, delete pulsar-page-{device} on GitHub:\n{TOKENS}"
             ));
@@ -69,6 +72,20 @@ impl SignIn<'_> {
         computer.tell("No phone is signed in. Go on at any time with: pulsar page");
         Ok(None)
     }
+}
+
+/// The code of the page for another computer, on the second screen, until the person has typed it there.
+pub fn show_secret(secret: &Secret) -> Result<()> {
+    let code = secret.code();
+    let groups: Vec<&str> = code.as_bytes().chunks(5).filter_map(|part| std::str::from_utf8(part).ok()).collect();
+    let screen = Screen::open();
+    screen.show(&format!(
+        "The code of your control page. Type it on your other computer, where `pulsar page` asks for it:\n\n{}\n\nWhoever has it, and \
+         your page's token, reads your page. Nobody else may see it.\n",
+        groups.join("-")
+    ));
+    line("Enter: done. ", true)?;
+    Ok(())
 }
 
 /// The person's word for the device. The token gets it as its name on GitHub, which takes each name once.

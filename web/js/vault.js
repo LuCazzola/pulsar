@@ -28,9 +28,19 @@ const tried = () => { const n = read(COUNT); return n === null ? 0 : /^\d+$/.tes
 // One try at a time, in all tabs together.
 const alone = f => navigator.locks ? navigator.locks.request('pulsar.pin', f) : f();
 
-// What the computer encrypted with its 12 characters (`crates/page/src/seal.rs` says how): {token, ends}, or null for other characters.
+// What the computer encrypted with its 12 characters (`crates/page/src/seal.rs` says how): {token, ends, secret}, or null for other characters.
 export async function unwrap(sealed, code) {
-  const b = unpack(sealed.replaceAll('-', '+').replaceAll('_', '/')), salt = b.slice(0, 16), data = b.slice(16, -16);
+  const b = unpack(sealed.replaceAll('-', '+').replaceAll('_', '/')), salt = b.slice(0, 16);
+  try {
+    const key = await keyOf(code, salt, ROUNDS), additionalData = text.encode('pulsar sign-in 2');
+    const [token, ends, secret] = new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(16, 28), additionalData}, key, b.slice(28))).split(' ');
+    return {token, ends, secret};
+  } catch { return older(b, code); }
+}
+
+// A computer with a pulsar from before the sealed page sends no secret, and another seal: {token, ends}.
+async function older(b, code) {
+  const salt = b.slice(0, 16), data = b.slice(16, -16);
   const base = await crypto.subtle.importKey('raw', text.encode(code), 'PBKDF2', false, ['deriveBits']);
   const both = await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ROUNDS}, base, 512);
   const [stream, mark] = await Promise.all([[0, 32], [32, 64]].map(x => crypto.subtle.importKey('raw', both.slice(...x), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign'])));

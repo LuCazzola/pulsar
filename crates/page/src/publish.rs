@@ -20,6 +20,7 @@ use crate::known;
 use crate::known::Known;
 use crate::medium::FileName;
 use crate::remote::NotWritten;
+use crate::secret::{Keys, Secret};
 use crate::setup::Setup;
 use crate::state::{self, Depth};
 use crate::statebox::{Changes, StateBox, Tree};
@@ -149,16 +150,28 @@ struct Look<'a> {
     memory: Table,
     /// The place of each repository of this computer that is on the page.
     places: BTreeMap<String, String>,
+    /// What seals all that goes out. None: this computer has no secret, and writes nothing.
+    keys: Option<Keys>,
 }
 
 impl Look<'_> {
     fn of<'a>(computer: &'a Computer, setup: &Setup) -> Result<Look<'a>> {
         let here = StateBox::of(computer, setup.state_repo());
         let places = places_of(computer, setup)?;
-        Ok(Look { computer, memory: files::note(&here.memory()), here, places })
+        // Why there is none is said where something is to be written: a folder that goes needs no secret.
+        let keys = Secret::read(computer).ok().flatten().map(|secret| secret.keys());
+        Ok(Look { computer, memory: files::note(&here.memory()), here, places, keys })
+    }
+
+    fn keys(&self) -> Result<&Keys> {
+        match &self.keys {
+            Some(keys) => Ok(keys),
+            None => Err(Secret::need(self.computer).err().unwrap_or_else(|| Fault::new("the secret of the page came only now: try again"))),
+        }
     }
 
     fn write(&mut self, repo: &str) -> Result<()> {
+        self.keys()?;
         self.here.private()?; // before the work, and again at each push
         self.prune(repo)?;
         let tree = self.here.fetch(&self.blobs())?;
@@ -192,23 +205,32 @@ impl Look<'_> {
         self.places.get(repo).ok_or_else(|| Fault::new(format!("{repo} has no address on GitHub")))
     }
 
-    /// The state of one repository as it goes out, with its times and its pictures.
+    /// The state of one repository as it goes out, sealed, with its times and its pictures.
     fn draft(&self, repo: &str, mut state: Value) -> Result<Draft> {
         let place = self.place(repo)?.clone();
         let mark = sha256(ascii_json(&state).as_bytes());
         let store = Store::of(self.computer, repo);
-        let pictures = pictures_of(&state).iter().map(|name| (format!("{place}/media/{name}"), store.place_of(name))).collect();
+        let keys = self.keys()?;
+        let pictures = pictures_of(&state)
+            .iter()
+            .map(|name| {
+                let shown = name.to_string();
+                let picture = Picture { place: place.clone(), file: store.place_of(name), name: shown };
+                (format!("{place}/media/{}", keys.name_of(&picture.name)), picture)
+            })
+            .collect();
         let now = time(Timestamp::now());
         state["written"] = json!(now);
         for computer in state["computers"].as_array_mut().into_iter().flatten() {
             computer["seen"] = json!(now);
         }
-        Ok(Draft { place, mark, state: json(&state).into_bytes(), blob: String::new(), pictures })
+        let state = keys.seal_state(&place, json(&state).as_bytes())?;
+        Ok(Draft { place, mark, state, blob: String::new(), pictures })
     }
 
     /// Put these states into the state repository in one commit, and take the files in `gone` away.
     fn push(&mut self, mut drafts: Vec<Draft>, gone: &BTreeSet<String>, sweep: bool) -> Result<Sent> {
-        let pictures: BTreeMap<String, PathBuf> = drafts.iter().flat_map(|draft| draft.pictures.clone()).collect();
+        let pictures: BTreeMap<String, Picture> = drafts.iter().flat_map(|draft| draft.pictures.clone()).collect();
         let places: Vec<String> = drafts.iter().map(|draft| draft.place.clone()).collect();
         let mut with_pictures = true;
         for _ in 0..TRIES {
@@ -258,7 +280,9 @@ impl Look<'_> {
         let Ok(mine) = Identity::here(self.computer).map(|here| here.id) else { return Vec::new() };
         let fulls: BTreeSet<String> =
             self.places.keys().filter_map(|repo| routines::address_of(self.computer, repo).ok()).map(|url| full_name(&url)).collect();
-        let is_mine = |full: &String| self.here.computers_in(tree, &format!("{full}/state.json")).iter().any(|c| c["id"] == mine.as_str());
+        let is_mine = |full: &String| {
+            self.here.computers_in(tree, &format!("{full}/state.json"), self.keys.as_ref()).iter().any(|c| c["id"] == mine.as_str())
+        };
         let old: Vec<String> = fulls.into_iter().filter(is_mine).collect();
         tree.files.keys().filter(|path| old.iter().any(|full| path.starts_with(&format!("{full}/")))).cloned().collect()
     }
@@ -353,7 +377,7 @@ impl Look<'_> {
             all.truncate(3);
             all.join(", ")
         };
-        let of_new = |place: &String| self.here.computers_in(tree, &format!("{place}/state.json"));
+        let of_new = |place: &String| self.here.computers_in(tree, &format!("{place}/state.json"), self.keys.as_ref());
         let names = list(new.iter().flat_map(of_new).map(|one| short(one["name"].as_str().unwrap_or(""), 40)).collect());
         let names = if names.is_empty() { names } else { format!(": {names}") };
         let projects = list(new.iter().map(|place| short(&ID.replace(place, "/"), 60)).collect());
@@ -415,12 +439,13 @@ impl Look<'_> {
     // --- the pictures ------------------------------------------------------------------
 
     /// The pictures that the states name and the repository lacks or holds changed, and whether more are left for a later commit.
-    fn new_pictures(&mut self, tree: &Tree, named: &BTreeMap<String, PathBuf>, places: &[String]) -> Result<(Changes, bool)> {
+    fn new_pictures(&mut self, tree: &Tree, named: &BTreeMap<String, Picture>, places: &[String]) -> Result<(Changes, bool)> {
         let mut known = tables::table(&self.memory, "pictures").clone();
         let (mut new, mut room, mut left) = (Changes::new(), SEND_BYTES, false);
-        for (path, here) in named {
-            let Ok(bytes) = std::fs::read(here) else { continue }; // the page says that it is gone
-            // Its name is the hash of what it holds, so its blob never changes.
+        for (path, picture) in named {
+            let Ok(bytes) = std::fs::read(&picture.file) else { continue }; // the page says that it is gone
+            let bytes = self.keys()?.seal_picture(&picture.place, &picture.name, &bytes)?;
+            // Its name comes from the hash of what it holds, and its seal is the same each time, so its blob never changes.
             if !known.contains_key(path) {
                 known.insert(path.clone(), self.here.store(&bytes)?.into());
             }
@@ -440,7 +465,7 @@ impl Look<'_> {
     }
 
     /// The pictures of this place that the state does not name any more.
-    fn gone(&self, tree: &Tree, place: &str, named: &BTreeMap<String, PathBuf>) -> Vec<String> {
+    fn gone(&self, tree: &Tree, place: &str, named: &BTreeMap<String, Picture>) -> Vec<String> {
         let media = format!("{place}/media/");
         tree.files.keys().filter(|path| path.starts_with(&media) && !named.contains_key(*path)).cloned().collect()
     }
@@ -453,8 +478,17 @@ struct Draft {
     mark: String,
     state: Vec<u8>,
     blob: String,
-    /// Its pictures: the path there, and the file here.
-    pictures: BTreeMap<String, PathBuf>,
+    /// Its pictures, by their paths there.
+    pictures: BTreeMap<String, Picture>,
+}
+
+#[derive(Clone)]
+struct Picture {
+    place: String,
+    /// The name that the state calls it by.
+    name: String,
+    /// Where it is here.
+    file: PathBuf,
 }
 
 /// What a push did.

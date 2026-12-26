@@ -7,6 +7,8 @@ use base::text::{json, plain_line};
 use base::{Computer, Result, Table, local, pause, runs, set, tables, trouble};
 use github::lines::marks;
 use github::{Gh, Policy};
+use page::secret;
+use page::setup::Setup;
 use run::waiting::Tasks;
 use serde_json::Value;
 
@@ -76,6 +78,12 @@ pub fn status(computer: &Computer, repo: &str) -> Result<()> {
         set::all(computer, repo)?.iter().filter(|one| !one.is_usual()).map(|one| format!("  {}", one.line(": ", " "))).collect();
     if !changed.is_empty() {
         computer.tell(format!("\nset on this machine only, in {}:\n{}", local::path(computer, repo).display(), changed.join("\n")));
+    }
+    if Setup::read(computer).is_ok_and(|page| page.is_some_and(|page| page.shows(repo))) {
+        let lack = secret::lack(computer);
+        if !lack.is_empty() {
+            computer.tell(format!("\nThe control page is not brought up to date: {lack}"));
+        }
     }
     let (said, asked) = trouble::from_the_page(computer, repo);
     if !said.is_empty() {

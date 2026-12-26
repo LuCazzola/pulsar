@@ -5,8 +5,8 @@
 //! [`medium::Medium`] has the type that its bytes earn, and an [`item::Item`] has the words and the numbers that the page takes.
 //!
 //! The state that the page shows is one JSON file. `known` reads GitHub's part of it, `report` says what came of each task,
-//! `state` puts the whole together, and [`publish`] writes it into the private repository of [`statebox`]. [`connect`]
-//! sets all that up.
+//! `state` puts the whole together, and [`publish`] writes it into the private repository of [`statebox`], sealed with the
+//! [`secret`] that GitHub never gets. [`connect`] sets all that up.
 //!
 //! A phone gets a token that opens the state repository and nothing else. [`token`] finds that out. Only a token that passed
 //! goes into a [`seal::Link`], which [`qr`] draws.
@@ -34,6 +34,7 @@ pub mod qr;
 mod remote;
 mod report;
 pub mod seal;
+pub mod secret;
 pub mod setup;
 pub mod show;
 pub mod site;

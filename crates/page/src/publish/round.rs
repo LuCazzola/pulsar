@@ -40,6 +40,7 @@ impl<'a> PageLoop<'a> {
     /// Requests in, then state out. True when the next look shall come soon: somebody waits.
     pub fn once(&mut self, setup: &Setup, work: &mut dyn Work) -> Result<bool> {
         let look = &mut self.look;
+        look.keys()?; // no request is done that the page could not be told of
         look.places = places_of(look.computer, setup)?;
         let (head, etag) = look.here.head(tables::text(&look.memory, "etag"))?;
         let again = tables::says(look.memory.get("again"));

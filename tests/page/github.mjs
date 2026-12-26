@@ -1,16 +1,43 @@
 // An invented GitHub with one small state repository, and the sign-in as the computer makes it.
-import {createHmac, pbkdf2} from 'node:crypto';
+import {createCipheriv, createHmac, hkdfSync, pbkdf2, randomBytes} from 'node:crypto';
 import {promisify} from 'node:util';
 
 export const TOKEN = `github_pat_${'x1'.repeat(20)}`, CODE = 'ABCD2345EFGH';
 const API = 'https://api.github.com', HOME = '/repos/me/pulsar-state';
 
-// What follows the # in the QR code. `crates/page/src/seal.rs` says how, and `unwrap` in web/js/vault.js opens it.
+// What follows the # in the QR code of a computer with an older pulsar. `unwrap` in web/js/vault.js still opens it.
 export async function seal(text, code = CODE, salt = Buffer.from('0123456789abcdef')) {
   const keys = await promisify(pbkdf2)(code, salt, 1e6, 64, 'sha256'), mac = (key, data) => createHmac('sha256', key).update(data).digest();
   const data = Buffer.from(text).map((byte, i) => byte ^ mac(keys.subarray(0, 32), Buffer.from([0, 0, 0, i >> 5]))[i % 32]), body = Buffer.concat([salt, data]);
   return Buffer.concat([body, mac(keys.subarray(32), body).subarray(0, 16)]).toString('base64url');
 }
+
+// The code of a secret of the page: 26 letters with its bits, and 4 that the page does not read.
+export const SECRET = 'ABCDEFGHJKLMNPQRSTUVWXYZ2A2345';
+const LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+// AES-256-GCM as `crates/page` does it: the nonce, then the sealed text with its tag.
+const gcm = (key, data, additional, iv = randomBytes(12)) => {
+  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(Buffer.from(additional));
+  return Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+};
+
+// What follows the # in the QR code. `crates/page/src/seal.rs` says how.
+export async function sealLink(text, code = CODE, salt = Buffer.from('0123456789abcdef')) {
+  const key = await promisify(pbkdf2)(code, salt, 1e6, 32, 'sha256');
+  return Buffer.concat([salt, gcm(key, text, 'pulsar sign-in 2')]).toString('base64url');
+}
+
+// The two keys of a secret, as `crates/page/src/secret.rs` makes them.
+function keysOf(code) {
+  let bits = 0n;
+  for (const letter of code.slice(0, 26)) bits = bits << 5n | BigInt(LETTERS.indexOf(letter));
+  const secret = Buffer.from((bits >> 2n).toString(16).padStart(32, '0'), 'hex');
+  const key = info => Buffer.from(hkdfSync('sha256', secret, Buffer.alloc(0), info, 32));
+  return {files: key('pulsar page state 1'), names: key('pulsar page names 1')};
+}
+export const sealFile = (kind, place, name, data, code = SECRET) => Buffer.concat([Buffer.from('PSL1'), gcm(keysOf(code).files, data, `pulsar ${kind}\n${place}\n${name}`)]);
+export const nameOf = (name, code = SECRET) => createHmac('sha256', keysOf(code).names).update(name).digest('hex');
 
 const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
@@ -53,6 +80,8 @@ export class GitHub {
   token = TOKEN; login = 'me'; private = ['me/pulsar-state']; readOnly = false;
   others = {};  // the folders of more computers, each with its state
   files = {};  // pictures and clips, by name
+  sealed = false;  // whether the computers seal what they write, with SECRET
+  raw = {};  // what a folder's state.json holds instead, as bytes
   constructor(first = state()) { this.state = first; }
 
   change(more) { Object.assign(this.state, {written: stamp()}, more); this.edition++; }
@@ -75,10 +104,13 @@ export class GitHub {
       if (states[at]) {
         this.reads++;
         const etag = `"${this.edition}"`;
-        return heads['if-none-match'] === etag ? {...say(304, {}, {ETag: etag}), body: ''} : say(200, states[at], {ETag: etag});
+        if (heads['if-none-match'] === etag) return {...say(304, {}, {ETag: etag}), body: ''};
+        const bytes = this.raw[at] ?? (this.sealed && sealFile('state', at, '', JSON.stringify(states[at])));
+        return bytes ? {...say(200, {}, {ETag: etag}), body: bytes} : say(200, states[at], {ETag: etag});
       }
       const [, file] = /\/contents\/me\/app\/media\/([\w.]+)\?ref=main$/.exec(path) || [];
-      if (this.files[file]) return {...say(200), body: this.files[file]};
+      const name = this.sealed ? Object.keys(this.files).find(name => nameOf(name) === file) : file;
+      if (this.files[name]) return {...say(200), body: this.sealed ? sealFile('media', 'me/app', name, this.files[name]) : this.files[name]};
     }
     const [, place, name] = method === 'PUT' && /^\/repos\/me\/pulsar-state\/contents\/([\w.]+\/app)\/requests\/([0-9a-f-]{36})\.json$/.exec(path) || [];
     if (name) {

@@ -1,25 +1,26 @@
 //! The address that signs a phone in. A browser writes each address that it opens into its history. So the address holds the
-//! token encrypted, and the person types the 12 characters that open it. `unwrap` in `web/js/vault.js` is the other side.
+//! token and the secret of the page encrypted, and the person types the 12 characters that open it. `unwrap` in
+//! `web/js/vault.js` is the other side.
 use std::num::NonZeroU32;
 
 use base::{Fault, Result};
-use ring::hmac::{HMAC_SHA256, Key, sign};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
 
+use crate::secret::{LETTERS, Secret};
 use crate::token::Phone;
 
-/// 32 letters, without 0, O, 1 and I: 12 of them are 60 bits.
-const LETTERS: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const CODE_LENGTH: usize = 12;
 /// As in `web/js/vault.js`.
 const ROUNDS: NonZeroU32 = NonZeroU32::new(1_000_000).expect("it is not 0");
 const SALT: usize = 16;
-const MARK: usize = 16;
+/// What the seal is of, as in `web/js/vault.js`.
+const OF: &[u8] = b"pulsar sign-in 2";
 
-/// The two halves of a sign-in. Whoever has both has the token, so this has no `Debug` either.
+/// The two halves of a sign-in. Whoever has both has the token and the secret, so this has no `Debug` either.
 pub struct Link {
-    /// The page's address, with the encrypted token behind the `#`. A browser sends that part to nobody.
+    /// The page's address, with the sealed token and secret behind the `#`. A browser sends that part to nobody.
     pub address: String,
     /// The characters that open it.
     pub code: String,
@@ -27,31 +28,29 @@ pub struct Link {
 
 impl Link {
     /// A new one each time: no two have the same code or the same salt.
-    pub fn new(page: &str, phone: &Phone) -> Result<Link> {
+    pub fn new(page: &str, phone: &Phone, secret: &Secret) -> Result<Link> {
         let random = SystemRandom::new();
-        let (mut code, mut salt) = ([0; CODE_LENGTH], [0; SALT]);
+        let (mut code, mut salt, mut nonce) = ([0; CODE_LENGTH], [0; SALT], [0; NONCE_LEN]);
         let none = |_| Fault::new("this computer gives no random numbers");
         random.fill(&mut code).map_err(none)?;
         random.fill(&mut salt).map_err(none)?;
+        random.fill(&mut nonce).map_err(none)?;
         let code: String = code.iter().map(|byte| char::from(LETTERS[usize::from(byte % 32)])).collect(); // 256 is 8 times 32
-        let address = format!("{}/#s={}", page.trim_end_matches('/'), seal(&phone.words(), &code, &salt));
+        let words = format!("{} {}", phone.words(), secret.code());
+        let address = format!("{}/#s={}", page.trim_end_matches('/'), seal(&words, &code, &salt, nonce)?);
         Ok(Link { address, code })
     }
 }
 
-/// `text` encrypted and signed with `code`. PBKDF2 gives two keys. The first makes a stream, HMAC of 0, 1, 2 and so on, that is
-/// xored with the text. The second signs salt and result: encrypt, then MAC. A new salt each time makes each stream new.
-fn seal(text: &str, code: &str, salt: &[u8; SALT]) -> String {
-    let mut keys = [0; 64];
-    pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, ROUNDS, salt, code.as_bytes(), &mut keys);
-    let [stream, mark] = [&keys[..32], &keys[32..]].map(|key| Key::new(HMAC_SHA256, key));
-    let mut body = salt.to_vec();
-    for (count, part) in (0_u32..).zip(text.as_bytes().chunks(32)) {
-        body.extend(part.iter().zip(sign(&stream, &count.to_be_bytes()).as_ref()).map(|(byte, key)| byte ^ key));
-    }
-    let signed = sign(&mark, &body);
-    body.extend(&signed.as_ref()[..MARK]);
-    base64(&body)
+/// `text` sealed with AES-256-GCM, with a key that PBKDF2 makes of `code`: salt, nonce, then the sealed text.
+fn seal(text: &str, code: &str, salt: &[u8; SALT], nonce: [u8; NONCE_LEN]) -> Result<String> {
+    let mut key = [0; 32];
+    pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, ROUNDS, salt, code.as_bytes(), &mut key);
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).expect("a key of AES-256 has 32 bytes"));
+    let mut sealed = text.as_bytes().to_vec();
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(OF), &mut sealed)
+        .map_err(|_| Fault::new("the sign-in is too long to be sealed"))?;
+    Ok(base64(&[&salt[..], &nonce, &sealed].concat()))
 }
 
 /// In the form that an address can hold, without `=` at the end.
@@ -93,9 +92,10 @@ mod tests {
         let token = format!("github_pat_{}", "x1".repeat(41));
         let Ok(read) = Token::read(&token) else { panic!("it has the form of a token") };
         let phone = Phone { token: read, ends: "2027-03-22".into() };
-        let Ok(link) = Link::new("https://example.org/page/", &phone) else { panic!("there are random numbers") };
+        let secret = Secret::new().expect("there are random numbers");
+        let Ok(link) = Link::new("https://example.org/page/", &phone, &secret) else { panic!("there are random numbers") };
         let sealed = link.address.strip_prefix("https://example.org/page/#s=").expect("the address of the page");
-        assert!(!link.address.contains(&token) && !link.address.contains(&link.code));
+        assert!(!link.address.contains(&token) && !link.address.contains(&link.code) && !link.address.contains(&secret.code()));
         assert!(link.code.len() == CODE_LENGTH && link.code.bytes().all(|letter| LETTERS.contains(&letter)));
 
         let other = |at: usize| {
@@ -106,9 +106,9 @@ mod tests {
         let broken = format!("{}{}", if sealed.starts_with('A') { 'B' } else { 'A' }, &sealed[1..]);
         let (first, last) = (other(0), other(CODE_LENGTH - 1));
         let said = opened(&[(sealed, &link.code), (sealed, &first), (sealed, &last), (&broken, &link.code)]);
-        assert_eq!(said, json!([{"token": token, "ends": "2027-03-22"}, null, null, null]));
+        assert_eq!(said, json!([{"token": token, "ends": "2027-03-22", "secret": secret.code()}, null, null, null]));
 
-        let Ok(again) = Link::new("https://example.org/page", &phone) else { panic!("there are random numbers") };
+        let Ok(again) = Link::new("https://example.org/page", &phone, &secret) else { panic!("there are random numbers") };
         assert!(again.address != link.address && again.code != link.code, "each one is new");
     }
 

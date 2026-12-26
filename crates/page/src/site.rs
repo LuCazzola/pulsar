@@ -50,6 +50,7 @@ const WEB: &[(&str, &[u8])] = web![
     "js/main.js",
     "js/media.js",
     "js/parts.js",
+    "js/sealed.js",
     "js/sky.js",
     "js/vault.js",
     "js/views.js",

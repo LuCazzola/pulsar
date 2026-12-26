@@ -2,15 +2,25 @@
 // the computer. The state comes from its state repository, and each request of the page goes into a folder for it.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {renameSync, writeFileSync} from 'node:fs';
+import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
-import {CODE, seal, TOKEN} from './github.mjs';
+import {module} from './module.mjs';
+import {CODE, sealLink, TOKEN} from './github.mjs';
 
-const [bare, place, spool] = process.argv.slice(2), API = 'https://api.github.com', HOME = '/repos/acme/pulsar-state';
+const sealed = await module('sealed.js');
+const [bare, place, spool] = process.argv.slice(2), secret = readFileSync(join(bare, '..', 'config', 'page.key'), 'utf8').trim(), API = 'https://api.github.com', HOME = '/repos/acme/pulsar-state';
 const git = (...args) => execFileSync('git', ['-C', bare, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
-const state = () => JSON.parse(git('show', `main:${place}/state.json`));
+const file = () => execFileSync('git', ['-C', bare, 'show', `main:${place}/state.json`], {stdio: ['ignore', 'pipe', 'ignore']});
+// The computer seals its state. The case reads it as the page does, with the person's secret.
+let opened = null, keys = null;
+const state = () => opened;
+const read = async () => {
+  keys ??= await sealed.keys(secret);
+  opened = JSON.parse(Buffer.from(await sealed.open(keys, 'state', place, '', new Uint8Array(file()))));
+  return opened;
+};
 const requests = [], wrong = [];
 
 const github = {
@@ -26,7 +36,7 @@ const github = {
     if (path === `${HOME}/git/trees/main?recursive=1`) return say(200, {tree: [{path: `${place}/state.json`}]});
     if (method === 'GET' && path === `${HOME}/contents/${place}/state.json?ref=main`) {
       const etag = `"${git('rev-parse', 'main').trim()}"`;
-      return heads['if-none-match'] === etag ? {...say(304, {}, {ETag: etag}), body: ''} : say(200, state(), {ETag: etag});
+      return heads['if-none-match'] === etag ? {...say(304, {}, {ETag: etag}), body: ''} : {...say(200, {}, {ETag: etag}), body: file()};
     }
     const [, id] = method === 'PUT' && new RegExp(`^${HOME}/contents/${place.replaceAll('.', '\\.')}/requests/([0-9a-f-]{36})\\.json$`).exec(path) || [];
     if (id) {
@@ -44,7 +54,7 @@ const github = {
 // What the computer says of the request that the page sent last.
 async function done(count) {
   for (const end = Date.now() + 40e3; Date.now() < end; await new Promise(next => setTimeout(next, 100))) {
-    const result = requests.length === count && state().results.find(row => row.id === requests.at(-1).id);
+    const result = requests.length === count && (await read()).results.find(row => row.id === requests.at(-1).id);
     if (result) {
       console.log(`page sent ${requests.at(-1).do}; the program says: ok=${result.ok} “${result.text}”`);
       return result;
@@ -55,7 +65,7 @@ async function done(count) {
 
 const site = await serve(fileURLToPath(new URL('../../web', import.meta.url))), chrome = new Browser();
 try {
-  const page = await Page.open(chrome, `${site.address}/#s=${await seal(`${TOKEN} 2099-01-01`)}`, github);
+  const page = await Page.open(chrome, `${site.address}/#s=${await sealLink(`${TOKEN} 2099-01-01 ${secret}`)}`, github);
   await page.type('input[name=code]', CODE);
   await page.press('Go on');
   await page.says('You sign in as acme.');
@@ -73,7 +83,7 @@ try {
   await page.says('Works as nightly.');
   await page.press('Nightly timer');
   assert.deepEqual(await done(2).then(r => [r.ok, r.text]), [true, 'nightly is off.']);
-  assert.equal(state().constellations.find(c => c.id === 'nightly').on, false);
+  assert.equal((await read()).constellations.find(c => c.id === 'nightly').on, false);
   await page.wait(`document.querySelector('.sw[aria-label="Nightly timer"]')?.getAttribute('aria-checked') === 'false'`, 30);
   console.log('the page shows the timer off, as the program said');
 

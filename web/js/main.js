@@ -14,7 +14,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 // `mine`: the computers of each project that this device takes the state from. `refused`: those that the person said no to. `newcomers`: those it did not hear of yet.
 // `merging`: pull requests that the person opened to merge. `sent`: the ids and hashes of the last requests from this device.
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
-  looked: 0, release: '', trouble: '', busy: false, sure: false, copied: false});
+  looked: 0, unread: [], release: '', trouble: '', busy: false, sure: false, copied: false});
 // What is open on the screen of one project.
 const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
 const app = {
@@ -49,7 +49,7 @@ function paint() {
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, !view && space(), view ? views.sky(app, view, act) : views.welcome(app), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
-    h('main', {class: 'in'}, view && views.stopped(view), view && ['now', 'stars'].includes(app.route.tab) && views.late(app, view), view && views.ending(app), view && views.notes(app, act), views.newcomers(app, act),
+    h('main', {class: 'in'}, view && views.stopped(view), view && ['now', 'stars'].includes(app.route.tab) && views.late(app, view), view && views.ending(app), view && views.notes(app, act), views.unread(app), view && views.readable(app), views.newcomers(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act)),
     views.foot(app, act));
   const {client, parts} = app;
@@ -74,7 +74,7 @@ async function poll() {
     }
     if (!app.repo) app.phase = 'empty';
     else {
-      const parts = [], faults = [], all = app.places[app.repo], taken = app.mine[app.repo] ??= all;
+      const parts = [], faults = [], unread = [], all = app.places[app.repo], taken = app.mine[app.repo] ??= all;
       // Who has the page's token can add a folder too. So a computer counts only after the person's yes; those of the first look count.
       const places = all.filter(at => taken.includes(at));
       app.newcomers = await Promise.all(all.filter(at => !places.includes(at) && !app.refused.includes(at)).map(async at => {
@@ -85,9 +85,13 @@ async function poll() {
       if (!places.length) { app.state = null; app.parts = []; app.phase = 'strangers'; next(SLOW); return draw(); }
       await Promise.all(places.map(async at => {
         const was = app.parts.find(p => p.at === at);
-        try { const got = await client.read(at, was?.etag); parts.push(got ? {at, etag: got.etag, state: read(got.raw, app.repo)} : was); } catch (e) { faults.push(e); if (was && e.kind !== 'missing' && e.kind !== 'version') parts.push(was); }
+        try { const got = await client.read(at, was?.etag); parts.push(got ? {at, etag: got.etag, state: read(got.raw, app.repo)} : was); } catch (e) {
+          faults.push(e); if (was && e.kind !== 'missing' && e.kind !== 'version') parts.push(was);
+          if (['plain', 'sealed', 'nosecret'].includes(e.kind)) unread.push({at, kind: e.kind, computer: e.computer});
+        }
       }));
       if (mine !== turn) return;
+      app.unread = unread;
       if (faults.some(e => e.kind === 'missing')) app.looked = 0;  // a computer was taken off
       const fault = faults.find(e => e.kind === 'token') ?? (faults.length === places.length && faults[0]);
       if (fault) throw fault;
@@ -175,7 +179,7 @@ async function arrive(fresh) {
   quiet();
   Object.assign(app, {phase: 'load', fresh, said: ''}); draw();
   const mine = turn;
-  try { const client = await connect(fresh.token, true); if (mine !== turn) return; fresh.client = client; } catch (e) {
+  try { const client = await connect(fresh.token, true, fresh.secret); if (mine !== turn) return; fresh.client = client; } catch (e) {
     if (mine !== turn) return;
     if (e.kind === 'token') return refuse(OVER);
     if (e.kind === 'wide') return refuse('This token opens other private repositories too, so the page does not take it. Delete it on GitHub, and run “pulsar page” on your computer again.');
@@ -207,7 +211,7 @@ async function unlocked({key, secret}) {
   const mine = ++turn;
   Object.assign(app, {phase: 'load', said: '', key}); draw();
   try {
-    const client = await connect(secret.token), was = await vault.kept(key);
+    const client = await connect(secret.token, false, secret.secret), was = await vault.kept(key);
     if (mine !== turn) return;
     app.waiting = (Array.isArray(was.waiting) ? was.waiting : []).filter(p => p?.body?.id && p.repo && typeof p.at === 'string' && typeof p.label === 'string');
     app.merging = Array.isArray(was.merging) ? was.merging : [];
@@ -242,7 +246,7 @@ const act = app.act = {
   // By hand: the address that `pulsar page` gives, or that the page copied for the app on the home screen. Never a bare token.
   sign(text) {
     text = text.trim();
-    const sealed = /^https?:\/\/\S+#s=([\w-]{60,400})$/.exec(text);
+    const sealed = /^https?:\/\/\S+#s=([\w-]{60,600})$/.exec(text);
     if (sealed) return scanned(sealed[1]);
     app.said = !text ? 'Paste the address first.' : /gh[a-z]_|github_pat_/.test(text) ? 'That is a token. Give it to “pulsar page” on your computer only, never to a web page.' : 'That is not a complete sign-in address.';
     draw('input[name=address]');
@@ -262,9 +266,9 @@ const act = app.act = {
     app.said = vault.weak(password) || (password !== again ? 'The two passwords are not the same.' : '');
     if (app.said) return draw('input[name=password]');
     app.busy = true; draw();
-    const mine = turn, {token, ends} = fresh;
+    const mine = turn, {token, ends} = fresh, {secret} = fresh;
     let key = null;
-    try { key = await vault.make(password, {token, ends}); } catch { /* this browser keeps nothing: the sign-in lasts until the page closes */ }
+    try { key = await vault.make(password, {token, ends, secret}); } catch { /* this browser keeps nothing: the sign-in lasts until the page closes */ }
     if (mine !== turn) return;
     app.busy = false; app.key = key; begin(fresh);
   },
