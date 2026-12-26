@@ -440,3 +440,15 @@ fn a_job_says_why_it_waits_and_what_came_of_it() {
         assert_eq!((&said["state"], &said["number"]), (&json!("done"), &json!(number)));
     }
 }
+
+#[test]
+fn a_session_finds_the_jobs_of_one_name_and_none_of_another_project() {
+    let session = Session::new();
+    let named = |name: &str| session.look(false, "named", name).expect("the ids");
+    ended(&session, "j00000001", "demo");
+    ended(&session, "j00000002", "other");
+    assert_eq!(named("theirs"), r#"["j00000001"]"#);
+    for name in ["their", "theirs ", "", "x"] {
+        assert_eq!(named(name), "[]", "{name:?}");
+    }
+}

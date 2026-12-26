@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use base::programs::ends_by;
-use base::text::pattern;
+use base::text::{pattern, random};
 use base::{Fault, Result, fail};
 use guard::notebook::Entry;
 use guard::trust::{Account, Standing};
@@ -62,8 +62,10 @@ pub trait Book {
     fn goes(&self) -> Result<Goes>;
     /// Put the branch that is checked out on GitHub. `force` drops the commit of a try that was not kept.
     fn push(&self, force: bool) -> Result<()>;
-    /// Start a job for the pushed commit `sha`. The issue of the question then waits for it.
-    fn start_job(&self, form: &Form, sha: &str) -> Result<Started>;
+    /// Start a job for the pushed commit `sha`. The issue of the question then waits for it. `tag` goes into its name.
+    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> Result<Started>;
+    /// The jobs of this repository that were started with `tag`: the runner says which.
+    fn named(&self, tag: &str) -> Result<Vec<String>>;
     /// What the runner knows of a job of this repository.
     fn job(&self, id: &str) -> Result<Ran>;
 }
@@ -103,6 +105,11 @@ pub struct Hosted<'a> {
 }
 
 impl Hosted<'_> {
+    /// The name of the job that the run with `tag` started.
+    fn job_name(&self, tag: &str) -> String {
+        format!("loop of #{} [{tag}]", self.number)
+    }
+
     fn stamp(&self, answer: &Value) -> Stamp {
         let time = answer["updated_at"].as_str().and_then(|time| time.parse().ok());
         Stamp { id: answer["id"].as_u64().unwrap_or(0), at: time }
@@ -152,11 +159,11 @@ impl Book for Hosted<'_> {
         pushing::push(self.session, &work, &branch, force, false).map(drop)
     }
 
-    fn start_job(&self, form: &Form, sha: &str) -> Result<Started> {
+    fn start_job(&self, form: &Form, sha: &str, tag: &str) -> Result<Started> {
         let needs = form.job.clone().unwrap_or_default();
         let hours = (form.longest.as_secs_f64() / 3600.0).max(0.01);
         let request = json!({
-            "sha": sha, "issue": self.number, "name": format!("loop of #{}", self.number), "run": job_command(form), "hours": hours,
+            "sha": sha, "issue": self.number, "name": self.job_name(tag), "run": job_command(form), "hours": hours,
             "gpus": needs.gpus, "gpu_gb": needs.gpu_gb, "cpus": needs.cpus, "memory_gb": needs.memory_gb, "image": needs.image,
             "data": needs.data, "results": "out", "progress": "", "wanted": needs.place, "short": false,
         });
@@ -164,6 +171,11 @@ impl Book for Hosted<'_> {
         let said: Value = serde_json::from_str(&self.session.ask("job", request)?).map_err(|_| unsaid())?;
         let id = said["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(unsaid)?.to_string();
         Ok(Started { id, waits: said["waits"].as_str().map(str::to_string) })
+    }
+
+    fn named(&self, tag: &str) -> Result<Vec<String>> {
+        let said = self.session.ask("jobs", json!({"act": "named", "id": self.job_name(tag)}))?;
+        serde_json::from_str(&said).map_err(|_| Fault::new("the runner did not say which jobs have this name"))
     }
 
     fn job(&self, id: &str) -> Result<Ran> {
@@ -294,20 +306,30 @@ impl State {
         Ok(())
     }
 
-    /// Start the job of a running row, and put its name into the row.
-    fn job_of(&mut self, book: &dyn Book, form: &Form, row: Row) -> Result<String> {
+    /// Start the job of a running row, and put its name into the row. Until then the row has `~` and a tag that the job's
+    /// name carries too, so a later session finds the job, also when this one could not name it.
+    ///
+    /// `Err` says that no job started, so the caller takes back what it did. `Ok(Err)` says that a job runs.
+    fn job_of(&mut self, book: &dyn Book, form: &Form, row: Row) -> Result<Result<String>> {
         let count = row.count;
-        let started = book.start_job(form, &row.commit)?;
+        let tag = random::<4>()?;
+        self.put(book, Row { job: format!("~{tag}"), ..row.clone() })?;
+        let started = book.start_job(form, &row.commit, &tag)?;
         let job = started.id.clone();
         if let Some((_, table)) = self.tables.iter_mut().find(|(_, table)| table.rows.iter().any(|one| one.count == count)) {
             table.waits.clone_from(&started.waits);
         }
-        self.put(book, Row { job: job.clone(), ..row })?;
+        if let Err(fault) = self.put(book, Row { job: job.clone(), ..row }) {
+            return Ok(Err(fault.after(format!(
+                "job {job} runs and is not stopped, but its name is not in the notebook: `--judge` finds it. Your work on this issue \
+                 ends here: record it"
+            ))));
+        }
         let waits = started.waits.map_or_else(String::new, |why| format!(" It waits for room, and no try counts as failed: {why}."));
-        Ok(format!(
+        Ok(Ok(format!(
             "job {job} runs it.{waits} Your work on this issue ends here: record it. The issue comes back when the job ended, and then \
              `--judge`"
-        ))
+        )))
     }
 
     fn end(&mut self, book: &dyn Book, why: &str) -> Result<String> {
@@ -428,7 +450,7 @@ impl Loop<'_> {
         state.put(self.book, row_of(0, Outcome::Running, &commit))?;
         if let Some(form) = state.form.job.is_some().then(|| state.form.clone()) {
             return match state.job_of(self.book, &form, row_of(0, Outcome::Running, &commit)) {
-                Ok(said) => Ok(format!("the start: {said}")),
+                Ok(said) => said.map(|said| format!("the start: {said}")),
                 Err(fault) => {
                     state.drop_row(self.book, 0)?;
                     Err(fault)
@@ -553,7 +575,7 @@ impl Loop<'_> {
         }
         if let Some(form) = state.form.job.is_some().then(|| state.form.clone()) {
             return match state.job_of(self.book, &form, row) {
-                Ok(said) => Ok(format!("{before}try {count}: {said}")),
+                Ok(said) => Ok(format!("{before}try {count}: {}", said?)),
                 Err(fault) => {
                     self.uncommit(&state, &best)?;
                     self.book.push(true)?;
@@ -595,7 +617,7 @@ impl Loop<'_> {
         let _alone = self.alone()?;
         let mut state = State::read(self.book)?;
         let running = state.rows().find(|row| row.outcome == Outcome::Running).cloned();
-        let (Some(form), Some(row)) = (state.form.job.is_some().then(|| state.form.clone()), running) else {
+        let (Some(form), Some(mut row)) = (state.form.job.is_some().then(|| state.form.clone()), running) else {
             return fail("no job of this loop waits for its end");
         };
         if self.book.goes()? == Goes::Paused {
@@ -612,9 +634,29 @@ impl Loop<'_> {
         if !copy.changes(&form)?.is_empty() {
             return fail("change nothing before the judgement: take your changes back");
         }
+        // Only the job of this very commit and question, with the command of the plan, says anything.
+        let (commit, issue, command) = (row.commit.clone(), self.number, job_command(&form));
+        let its = |ran: &Ran| ran.sha == commit && ran.issue == issue && ran.run == command;
+        // The session that started a job did not name it: it ended first, or GitHub refused the write.
+        if let Some(tag) = row.job.strip_prefix('~') {
+            let mut found = String::new();
+            for id in self.book.named(tag)? {
+                if its(&self.book.job(&id)?) {
+                    found = id;
+                    break;
+                }
+            }
+            row.job = found;
+            if !row.job.is_empty() {
+                let job = row.job.clone();
+                state.put(self.book, row.clone()).map_err(|fault| {
+                    fault.after(format!("job {job} of this loop is found, and its name was not written: `--judge` again"))
+                })?;
+            }
+        }
         // The first run looked better, and the job of its repeat did not start. A stop starts no further job.
         if row.job.is_empty() && row.number.is_some() && !taken_back && self.book.goes()? != Goes::Stopped {
-            let (count, said) = (row.count, state.job_of(self.book, &form, row)?);
+            let (count, said) = (row.count, state.job_of(self.book, &form, row)??);
             return Ok(format!("try {count}. The repeat: {said}"));
         }
         let ran = if row.job.is_empty() { None } else { Some(self.book.job(&row.job)?) };
@@ -630,8 +672,6 @@ impl Loop<'_> {
             }
             return Ok(format!("job {} is {}: {}. Judge it after its end", row.job, ran.state, ran.note));
         }
-        // Only the job of this very commit and question, with the command of the plan, says anything.
-        let its = |ran: &Ran| ran.sha == row.commit && ran.issue == self.number && ran.run == job_command(&form);
         let came = match &ran {
             Some(ran) if its(ran) => Ok(number(&ran.number).filter(|_| ran.state == "done").ok_or(Outcome::Crashed)),
             Some(_) => Err("the job is not the one of this try, so it counts for nothing"),
@@ -671,8 +711,7 @@ impl Loop<'_> {
                 None => {
                     // The repeat is a second job of the same commit.
                     let again = Row { number: Some(value), job: String::new(), ..row };
-                    state.put(self.book, again.clone())?;
-                    let said = state.job_of(self.book, &form, again)?;
+                    let said = state.job_of(self.book, &form, again)??;
                     return Ok(format!("try {count}: {value}. The repeat: {said}"));
                 }
                 Some(_) if better(value) => Row { outcome: Outcome::Kept, repeat: Some(value), ..row },
