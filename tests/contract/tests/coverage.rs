@@ -66,6 +66,9 @@ fn each_line_names_a_case_that_is_there_or_says_why_not() {
     for folder in ["tests", "attacks", "found"] {
         for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).expect("a folder of cases") {
             let name = file.expect("a file of cases").file_name().into_string().expect("a name");
+            if name.starts_with('.') {
+                continue; // a tool's own folder, and no file of cases
+            }
             let line = format!("mod {};", name.trim_end_matches(".rs"));
             assert!(
                 name == "all.rs" || ALL.lines().any(|one| one == line),
