@@ -1,4 +1,4 @@
-//! The tests of `tests/test_trust.py` that hold a session over several calls, or need files on disk. Each test here has the
+//! The former Python tests that hold a session over several calls, or need files on disk. Each test here has the
 //! name of the one there.
 use std::os::unix::fs::symlink;
 use std::process::Command;

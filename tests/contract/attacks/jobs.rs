@@ -15,7 +15,7 @@ use contract::{World, json_file, program, world, world_with_boxes};
 use regex::Regex;
 use serde_json::{Value, json};
 
-/// The image of the box of Docker, as `tests/test_jobs.py` pins it too.
+/// The image of the box of Docker.
 const BUSYBOX: &str = "busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5";
 /// Words that only the owner may read: the user and the names of the other computer, and one that the owner named.
 const PRIVATE: &[&str] = &["zofia", "login7", "example-centre", "192.0.2.", "secretword", "ABC_123"];
