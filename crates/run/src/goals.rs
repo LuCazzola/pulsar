@@ -7,6 +7,7 @@ use base::text::{cut, plain_line};
 use base::{Computer, Result, Routine, files, trouble};
 use github::data::Milestone;
 use github::milestones::{file_of, fill_the_bucket, left_by_the_person, ranking, words_in};
+use github::way::{Collection, Way};
 use github::{Gh, Policy};
 use guard::trust::Standing;
 use serde_json::json;
@@ -34,6 +35,38 @@ impl Goals {
     /// The owner's order, "" when it is not known or there is none.
     pub fn ranking(&self) -> String {
         self.0.as_deref().map(ranking).unwrap_or_default()
+    }
+
+    /// The goals that collect on a branch of their own, in the words of a prompt, "" without one. With `keeps` each such
+    /// branch is made when its first task needs it, and takes in the branch where it goes next.
+    pub fn branches(&self, computer: &Computer, clone: &Clone, routine: &Routine, keeps: bool) -> String {
+        let usual = routine.text("target");
+        if usual.is_empty() {
+            return String::new(); // a session without a constellation merges nowhere
+        }
+        let mut said = Vec::new();
+        for one in self.0.iter().flatten().filter(|one| !is_closed(one) && one.open_issues > 0) {
+            let title = title_of(one);
+            let way = match Way::of(one, &clone.default) {
+                Ok(way) => way,
+                Err(fault) => {
+                    let why = fault.first_line();
+                    computer.warn(format!("the tasks of the milestone \"{title}\" wait: {why}"));
+                    said.push(format!("Take no task of the milestone \"{title}\": its choice of a branch cannot be read."));
+                    continue;
+                }
+            };
+            let Some(branch) = way.collect.as_ref().map(Collection::branch).filter(|branch| *branch != usual) else { continue };
+            let next = way.next.as_ref().map_or(usual, Collection::branch);
+            if keeps && let Err(fault) = clone.follow(computer, branch, next) {
+                computer.warn(format!("the branch of the milestone \"{title}\" is not up to date: {}", fault.first_line()));
+            }
+            said.push(format!(
+                "A task of the milestone \"{title}\" starts from `origin/{branch}`, and its pull request goes there. This takes \
+                 the place of your target branch for it."
+            ));
+        }
+        said.join(" ")
     }
 
     /// A line for each milestone that changed since. The old text goes into `folder`. One that the agents' app made is closed.

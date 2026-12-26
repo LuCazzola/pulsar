@@ -257,11 +257,15 @@ impl Attempt<'_> {
         let time = left.map_or(own, |left| left.min(own));
         let ends = SignedDuration::try_from(time).and_then(|time| now.checked_add(time));
         let command_minutes = command_minutes(&settings, COMMAND);
+        // What a run adds to the prompt: what the person prefers, and the branches of the goals.
+        let branches = goals.branches(computer, &clone, routine, matches!(role, Role::Code | Role::Plan));
+        let extra = [self.start.preference.words.as_str(), branches.as_str()].into_iter().filter(|words| !words.is_empty());
+        let extra = extra.collect::<Vec<_>>().join("\n\n");
         let prompt = Prompt {
             goes_on: place.goes_on(),
             routine,
             briefing: &briefing,
-            extra: &self.start.preference.words,
+            extra: &extra,
             project: &project_words(&clone, &commit, agent.as_ref())?,
             identity: &bot.login,
             tag: self.tag,

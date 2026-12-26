@@ -503,3 +503,35 @@ fn one_planner_works_at_a_time_on_all_computers() {
     assert!(said[0].contains("refs/pulsar/locks/plan-round"), "{}", said[0]);
     assert!(stage.locks().is_empty(), "the round is over: {:?}", stage.locks());
 }
+
+/// A goal can grow on a branch of its own. The runner makes it, keeps it in step, and tells the session where its tasks go.
+#[test]
+fn a_milestone_with_a_branch_of_its_own_has_it_made_and_named_to_the_session() {
+    let world = team(&["max"], &[("squad", "agents = [\"max\"]\n")]);
+    world.plays("max", json!([idle(), idle(), idle()]));
+    world.github.keep();
+    let goal = |number: u32, title: &str, choice: &str| {
+        json!({"id": 100 + number, "number": number, "title": title, "description": format!("Text.\n\n{choice}"), "due_on": null,
+               "state": "open", "open_issues": 1, "html_url": "https://github.com/acme/demo/milestone/1", "creator": owner()})
+    };
+    let goals = vec![goal(1, "Rust", "Branch: agents/pulsar/rust"), goal(2, "Export", "Rank: 1")];
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), goals));
+    let run = || {
+        let ran = world.pulsar(&["run", "demo-squad"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+        world.sessions().pop().expect("a session")["prompt"].as_str().expect("a prompt").to_string()
+    };
+    let hub = world.path("demo.git").display().to_string();
+    let tip = |branch: &str| world.git(&["-C", &hub, "rev-parse", &format!("refs/heads/{branch}")], "");
+    let prompt = run();
+    assert!(prompt.contains("A task of the milestone \"Rust\" starts from `origin/agents/pulsar/rust`"), "{prompt}");
+    assert!(!prompt.contains("milestone \"Export\""), "a milestone without a choice adds no words: {prompt}");
+    assert_eq!(tip("agents/pulsar/rust"), tip(TARGET));
+
+    let bad = vec![goal(1, "Rust", "Branch: main")];
+    world.github.kept(|kept| kept.lists.insert("milestones".into(), bad));
+    let before = world.main();
+    let prompt = run();
+    assert!(prompt.contains("Take no task of the milestone \"Rust\""), "{prompt}");
+    assert_eq!(world.main(), before, "nothing was written to the default branch");
+}

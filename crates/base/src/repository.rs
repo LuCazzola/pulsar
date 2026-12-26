@@ -135,16 +135,24 @@ impl Clone {
     /// moved forward when it is only behind, and given a merge commit when both moved. A fault when the two changed the same
     /// lines: a person merges them.
     pub fn follow_default(&self, computer: &Computer, target: &str) -> Result<()> {
+        self.follow(computer, target, &self.default)
+    }
+
+    /// The same for the branch where a collection branch goes next, such as that of a goal before `agents/pulsar/main`.
+    pub fn follow(&self, computer: &Computer, target: &str, next: &str) -> Result<()> {
         if pause::on(computer, &self.repo) {
             return Ok(()); // nothing goes to GitHub in a pause
         }
-        let (ours, theirs) = (format!("refs/remotes/origin/{target}"), self.main());
+        if !collection(target) || target == self.default {
+            return fail(format!("`{target}` is no collection branch `agents/pulsar/<name>`, so pulsar writes nothing there"));
+        }
+        let (ours, theirs) = (format!("refs/remotes/origin/{target}"), format!("refs/remotes/origin/{next}"));
         let contains = |new: &str, old: &str| self.git(&["merge-base", "--is-ancestor", old, new]).ok;
         let there = self.has(&ours);
         if there && contains(&ours, &theirs) {
             return Ok(());
         }
-        let commit = if !there || contains(&theirs, &ours) { theirs } else { self.merged(target, &ours, &theirs)? };
+        let commit = if !there || contains(&theirs, &ours) { theirs } else { self.merged(target, next, &ours, &theirs)? };
         let pushed = git_far(&self.folder, &["push", "--quiet", "origin", &format!("{commit}:refs/heads/{target}")], FETCH);
         if !pushed.ok {
             return fail(format!("could not push `{target}`: {}", last_line(&pushed.err)));
@@ -154,9 +162,8 @@ impl Clone {
         if fetched.ok { Ok(()) } else { fail(format!("could not fetch `{target}`: {}", last_line(&fetched.err))) }
     }
 
-    /// A commit that merges the default branch into a collection branch.
-    fn merged(&self, target: &str, ours: &str, theirs: &str) -> Result<String> {
-        let default = &self.default;
+    /// A commit that merges `next` into a collection branch.
+    fn merged(&self, target: &str, next: &str, ours: &str, theirs: &str) -> Result<String> {
         let tree = self.git(&["merge-tree", "--write-tree", ours, theirs]);
         let said = tree.text();
         if !tree.ok {
@@ -166,7 +173,7 @@ impl Clone {
             files.truncate(5);
             let what = if files.is_empty() { "the same lines".to_string() } else { files.join(", ") };
             return fail(format!(
-                "`{target}` cannot take `{default}`: both changed {what}. Merge `{default}` into `{target}` by hand and push it; \
+                "`{target}` cannot take `{next}`: both changed {what}. Merge `{next}` into `{target}` by hand and push it; \
                  the agents start again after that"
             ));
         }
@@ -174,10 +181,10 @@ impl Clone {
         if self.git(&["config", "user.email"]).text().is_empty() {
             args.extend(["-c", "user.name=pulsar", "-c", "user.email=pulsar@localhost"]);
         }
-        let message = format!("Merge {default} into {target}");
+        let message = format!("Merge {next} into {target}");
         args.extend(["commit-tree", said.lines().next().unwrap_or(""), "-p", ours, "-p", theirs, "-m", &message]);
         let commit = self.git(&args);
-        if commit.ok { Ok(commit.text()) } else { fail(format!("could not merge `{default}` into `{target}`: {}", last_line(&commit.err))) }
+        if commit.ok { Ok(commit.text()) } else { fail(format!("could not merge `{next}` into `{target}`: {}", last_line(&commit.err))) }
     }
 }
 
