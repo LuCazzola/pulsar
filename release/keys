@@ -1,0 +1,3 @@
+# The public keys of the owner, one a line: `ssh-ed25519 <base64> <comment>`. The build puts them into the program, and
+# `release/installer.sh` has the same lines. A release is taken only with a seal of one of them. Without a key, every release
+# is refused.

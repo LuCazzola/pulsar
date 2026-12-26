@@ -1,5 +1,8 @@
 //! A release as a computer gets it: `release/installer.sh`, `pulsar update` and the way back. A small server of this test
 //! stands in for the release page.
+//!
+//! The released program has the owner's keys inside, and nothing gives it another one. So a case that needs a release to be
+//! taken makes keys of its own, and runs the update as `the_update_of_a_test`: this test program, with the real update.
 #[path = "../../base/tests/shared/mod.rs"]
 mod shared;
 
@@ -32,17 +35,55 @@ fn text(done: &Output) -> String {
 struct Here {
     folder: TempDir,
     site: Site,
+    /// The public keys of this case, one a line: the two that can seal for this "owner".
+    keys: String,
+}
+
+/// The update of the program, with the keys of a test. Without them in the environment it does nothing.
+#[test]
+fn the_update_of_a_test() {
+    let Ok(keys) = std::env::var("TEST_SEAL_KEYS") else { return };
+    let done = base::Computer::here().and_then(|computer| {
+        computer.keep_private();
+        base::install::update(&computer, &github::download::file, &keys)
+    });
+    if let Err(fault) = done {
+        eprintln!("pulsar: {fault}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
+/// The seal that `ssh-keygen` makes with the key in the file `key`, for the use `namespace`.
+fn seal(key: &Path, namespace: &str, text: &[u8]) -> Vec<u8> {
+    let mut sign = Command::new("ssh-keygen");
+    sign.args(["-Y", "sign", "-q", "-n", namespace, "-f"]).arg(key).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut sign = sign.spawn().expect("ssh-keygen starts");
+    sign.stdin.take().expect("its input").write_all(text).expect("it reads");
+    let done = sign.wait_with_output().expect("it ends");
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    done.stdout
+}
+
+/// A new key without a passphrase in the file `at`, and its public line.
+fn key(at: &Path) -> String {
+    let mut make = Command::new("ssh-keygen");
+    make.args(["-q", "-t", "ed25519", "-N", "", "-C", "a test", "-f"]).arg(at);
+    assert!(make.status().expect("ssh-keygen starts").success());
+    fs::read_to_string(at.with_extension("pub")).expect("the public key")
 }
 
 impl Here {
     fn new() -> Here {
-        let here = Here { folder: tempfile::tempdir().expect("a folder"), site: Site::start() };
+        let mut here = Here { folder: tempfile::tempdir().expect("a folder"), site: Site::start(), keys: String::new() };
         for name in ["home", "tmp", "box"] {
             fs::create_dir(here.path(name)).expect("a folder");
         }
         program(&here.path("bin/claude"), b"#!/bin/sh\nexit 0\n");
+        here.keys = key(&here.path("first")) + &key(&here.path("second"));
+        key(&here.path("stranger"));
         // All that the installer may use, and no `python3`, `cargo` or `rustc`.
-        for name in ["sh", "bash", "uname", "mktemp", "rm", "chmod", "curl", "sha256sum", "git", "tr", "wc"] {
+        for name in ["sh", "bash", "uname", "mktemp", "rm", "chmod", "curl", "sha256sum", "git", "tr", "wc", "ssh-keygen"] {
             let found = ["/usr/bin", "/bin"].iter().map(|folder| Path::new(folder).join(name)).find(|path| path.exists());
             symlink(found.unwrap_or_else(|| panic!("{name} is not here")), here.path("box").join(name)).expect("a link");
         }
@@ -61,9 +102,25 @@ impl Here {
         command
     }
 
+    /// `release/installer.sh` with the keys of this case where the owner's are.
+    fn script(&self) -> PathBuf {
+        let script = fs::read_to_string(INSTALLER).expect("the installer");
+        let (before, rest) = script.split_once("\n    keys=\"").expect("the keys of the installer");
+        let (_, after) = rest.split_once("\"\n").expect("their end");
+        let own = self.path("installer.sh");
+        fs::write(&own, format!("{before}\n    keys=\"{}\"\n{after}", self.keys)).expect("the script");
+        own
+    }
+
     fn installer(&self) -> Output {
         let mut command = self.command(&self.path("box/sh"), &self.path("box").display().to_string());
-        command.arg(INSTALLER).output().expect("sh starts")
+        command.arg(self.script()).output().expect("sh starts")
+    }
+
+    /// The release file on the site, with the seal of the first key beside it.
+    fn digests(&self, text: &str) {
+        self.site.put("/digests", text.as_bytes(), false);
+        self.site.put("/digests.sig", &seal(&self.path("first"), "pulsar-release", text.as_bytes()), false);
     }
 
     fn start(&self, program: &Path, args: &[&str]) -> Output {
@@ -79,15 +136,28 @@ impl Here {
         self.link().canonicalize().expect("an installed program")
     }
 
-    fn update(&self, args: &[&str]) -> Output {
-        self.start(&self.link(), &[&["update"], args].concat())
+    /// The way back, by the installed program.
+    fn back(&self) -> Output {
+        self.start(&self.link(), &["update", "--back"])
+    }
+
+    /// An update with the keys of this case, on the PATH `path`.
+    fn update_on(&self, path: &str) -> Output {
+        let mut command = self.command(&std::env::current_exe().expect("this program"), path);
+        command.args(["--exact", "the_update_of_a_test", "--nocapture"]).env("TEST_SEAL_KEYS", &self.keys);
+        command.output().expect("it starts")
+    }
+
+    fn update(&self) -> Output {
+        self.update_on(&format!("{}:/usr/bin:/bin", self.path("bin").display()))
     }
 
     /// A version of the plugin that names a release, and holds no program.
     fn plugin(&self, version: &str, release: &str) {
         let file = self.path("home").join(COPIES).join(version).join(".claude-plugin/release");
         fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
-        fs::write(file, release).expect("the file of the release");
+        fs::write(&file, release).expect("the file of the release");
+        fs::write(file.with_extension("sig"), seal(&self.path("first"), "pulsar-release", release.as_bytes())).expect("its seal");
     }
 }
 
@@ -106,20 +176,20 @@ fn the_installer_takes_only_the_program_that_the_digest_names() {
         ("a version that is a path", &good.replace(version, "../../x"), &mine, false, "names no version"),
         ("a download that stops", &good, &mine, true, "did not come whole"),
     ] {
-        here.site.put("/digests", digests.as_bytes(), false);
+        here.digests(digests);
         here.site.put(&download(version), served, cut);
         let done = here.installer();
         assert!(!done.status.success() && text(&done).contains(said), "{what}: {}", text(&done));
         assert!(!here.link().exists(), "{what}: something was installed");
     }
 
-    here.site.put("/digests", good.as_bytes(), false);
+    here.digests(&good);
     here.site.put(&download(version), &mine, false);
     here.site.asked();
     let done = here.installer();
     assert!(done.status.success() && text(&done).contains("pulsar setup"), "{}", text(&done));
     assert!(fs::read(here.installed()).expect("it") == mine, "the installed program is another one");
-    assert_eq!(here.site.asked(), ["/digests".to_string(), download(version)]);
+    assert_eq!(here.site.asked(), ["/digests".to_string(), "/digests.sig".to_string(), download(version)]);
 
     // A processor without a program gets an error that names it, and nothing is asked for.
     fs::remove_file(here.path("box/uname")).expect("the link");
@@ -138,7 +208,7 @@ fn an_update_downloads_only_a_newer_program_with_its_digest() {
     here.plugin("9.0.0", &release("9.0.0", &new));
 
     let refused = |what: &str, said: &str| {
-        let done = here.update(&[]);
+        let done = here.update();
         assert!(!done.status.success() && text(&done).contains(said), "{what}: {}", text(&done));
         assert_eq!(here.installed(), before, "{what}");
     };
@@ -159,17 +229,17 @@ fn an_update_downloads_only_a_newer_program_with_its_digest() {
     here.site.put(&download("9.0.0"), &new, false);
     here.plugin("9.0.0", &release("9.0.0", &new));
     here.site.asked();
-    let done = here.update(&[]);
+    let done = here.update();
     assert!(done.status.success(), "{}", text(&done));
     assert_eq!(fs::read(here.installed()).expect("it"), new);
     assert_eq!(here.site.asked(), [download("9.0.0")], "it asks at the one address that the release leads to");
 
-    // An older release never takes the place of a newer program. The installed one is a script, so this program asks.
+    // An older release, with its own good seal, is refused: it never takes the place of a newer program.
     fs::remove_dir_all(here.path("home").join(COPIES)).expect("the plugin");
     here.plugin("8.0.0", &release("8.0.0", &says("8.0.0")));
     let now = here.installed();
-    let done = here.start(Path::new(MINE), &["update"]);
-    assert!(done.status.success() && text(&done).contains("it stays"), "{}", text(&done));
+    let done = here.update();
+    assert!(!done.status.success() && text(&done).contains("is older than the program here"), "{}", text(&done));
     assert_eq!((here.installed(), here.site.asked()), (now, vec![]));
 }
 
@@ -191,12 +261,12 @@ fn the_way_back_starts_the_version_before_first() {
     let new = here.installed();
 
     program(&old, b"#!/bin/sh\necho 'no python3' >&2\nexit 1\n");
-    let broken = here.update(&["--back"]);
+    let broken = here.back();
     assert!(!broken.status.success() && text(&broken).contains("no python3"), "{}", text(&broken));
     assert_eq!(here.installed(), new, "a program that does not start took the place");
 
     program(&old, OLD);
-    let done = here.update(&["--back"]);
+    let done = here.back();
     assert!(done.status.success() && text(&done).contains("is version 0.3.22 again"), "{}", text(&done));
     assert_eq!(here.installed(), old);
     // The program in Python has no way back, so the line names the one that has it.
@@ -214,11 +284,11 @@ fn a_repair_keeps_the_way_back_and_a_changed_program_is_no_way_back() {
     let new = says("9.0.0");
     here.plugin("9.0.0", &release("9.0.0", &new));
     here.site.put(&download("9.0.0"), &new, false);
-    assert!(here.update(&[]).status.success());
+    assert!(here.update().status.success());
 
     // The installed program is changed, and an update repairs it.
     program(&here.installed(), b"#!/bin/sh\necho 'pulsar 9.0.0' # changed\n");
-    let repair = here.start(Path::new(MINE), &["update"]);
+    let repair = here.update();
     assert!(repair.status.success(), "{}", text(&repair));
     assert_eq!(fs::read(here.installed()).expect("it"), new);
     let back = here.start(Path::new(MINE), &["update", "--back"]);
@@ -244,8 +314,7 @@ fn the_version_of_the_way_back_stays_on_the_disk() {
         let new = says(version);
         here.plugin(version, &release(version, &new));
         here.site.put(&download(version), &new, false);
-        // The installed program is a script from the second step on, so this program asks.
-        let done = here.start(Path::new(MINE), &["update"]);
+        let done = here.update();
         assert!(done.status.success(), "{}", text(&done));
     }
     let versions = here.path("home/.local/share/pulsar/bin/versions");
@@ -304,16 +373,16 @@ fn the_installer_and_an_update_refuse_the_same_release_files() {
         String::new(),
     ] {
         here.plugin("9.0.0", &bad);
-        let update = here.update(&[]);
+        let update = here.update();
         assert!(!update.status.success(), "an update takes {bad:?}: {}", text(&update));
         assert_eq!(here.installed(), before, "{bad:?}");
 
-        here.site.put("/digests", bad.as_bytes(), false);
+        here.digests(&bad);
         let fresh = computer.path().join(".local/share/pulsar/bin/pulsar");
         // `sh` is dash on the systems of a release. A person can start it with bash too, which reads other bytes.
         for shell in ["box/sh", "box/bash"] {
             let mut command = here.command(&here.path(shell), &here.path("box").display().to_string());
-            let installer = command.env("HOME", computer.path()).arg(INSTALLER).output().expect("a shell starts");
+            let installer = command.env("HOME", computer.path()).arg(here.script()).output().expect("a shell starts");
             assert!(!installer.status.success(), "the installer in {shell} takes {bad:?}: {}", text(&installer));
             assert!(!fresh.exists(), "{shell} {bad:?}");
         }
@@ -321,13 +390,13 @@ fn the_installer_and_an_update_refuse_the_same_release_files() {
 
     // A comment, a blank line, another processor's digest, Windows line ends and no end of the last line: both take those.
     let harmless = format!("# a note\r\n\r\n{} pulsar-other\r\nversion 9.0.0\r\n  {digest}", "0".repeat(64));
-    here.site.put("/digests", harmless.as_bytes(), false);
+    here.digests(&harmless);
     let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
-    let installer = command.env("HOME", computer.path()).arg(INSTALLER).output().expect("sh starts");
+    let installer = command.env("HOME", computer.path()).arg(here.script()).output().expect("sh starts");
     // The program of this release is a script, so the installer ends with what that says.
     assert!(installer.status.success(), "{}", text(&installer));
     here.plugin("9.0.0", &harmless);
-    let update = here.update(&[]);
+    let update = here.update();
     assert!(update.status.success(), "{}", text(&update));
     assert_eq!(fs::read(here.installed()).expect("it"), new);
 }
@@ -359,10 +428,10 @@ fn an_update_that_downloads_never_takes_the_place_of_a_newer_program_that_came_m
     here.site.meanwhile(&download("9.0.0"), move || {
         let here = other.upgrade().expect("the computer");
         here.plugin("9.5.0", &newer);
-        let done = here.start(Path::new(MINE), &["update"]);
+        let done = here.update();
         assert!(done.status.success(), "{}", text(&done));
     });
-    let done = here.start(Path::new(MINE), &["update"]);
+    let done = here.update();
     assert!(done.status.success() && text(&done).contains("9.5.0, newer"), "{}", text(&done));
     assert_eq!(fs::read(here.installed()).expect("it"), fast);
 }
@@ -375,7 +444,7 @@ fn another_program_under_the_installed_version_is_told() {
     for (program, told) in [(&first, false), (&second, true)] {
         here.plugin("9.0.0", &release("9.0.0", program));
         here.site.put(&download("9.0.0"), program, false);
-        let done = here.start(Path::new(MINE), &["update"]);
+        let done = here.update();
         assert!(done.status.success(), "{}", text(&done));
         assert_eq!(text(&done).contains("another program than the one installed"), told, "{}", text(&done));
         assert_eq!(&fs::read(here.installed()).expect("it"), program);
@@ -403,8 +472,8 @@ fn without_a_release_file_or_a_needed_program_the_installer_writes_nothing_and_s
     assert_eq!(here.site.asked(), ["/digests".to_string()]);
     untouched(&here, "no release file");
 
-    here.site.put("/digests", release(version, &mine).as_bytes(), false);
-    for program in ["curl", "sha256sum", "git"] {
+    here.digests(&release(version, &mine));
+    for program in ["curl", "sha256sum", "git", "ssh-keygen"] {
         let (link, aside) = (here.path("box").join(program), here.path("aside"));
         fs::rename(&link, &aside).expect("the link");
         let done = here.installer();
@@ -439,4 +508,172 @@ fn half_of_the_installer_runs_nothing() {
     let done = run(&script);
     assert!(text(&done).contains("did not come"), "{}", text(&done));
     assert_eq!(here.site.asked(), ["/digests".to_string()]);
+}
+
+/// Each way in which a release is not the owner's. An update and the installer refuse each, and what was there stays.
+#[test]
+fn a_release_without_the_owners_seal_is_refused() {
+    let here = Here::new();
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    let before = here.installed();
+    let new = says("9.0.0");
+    let good = release("9.0.0", &new);
+    let other = release("9.0.0", b"other");
+    let owners = |text: &str| seal(&here.path("first"), "pulsar-release", text.as_bytes());
+    let file = here.path("home").join(COPIES).join("9.0.0/.claude-plugin/release");
+    let fresh = tempfile::tempdir().expect("a folder");
+    let installer = |script: PathBuf| {
+        let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
+        command.env("HOME", fresh.path()).arg(script).output().expect("sh starts")
+    };
+    let nothing = || !fresh.path().join(".local/share/pulsar/bin/pulsar").exists();
+    let mut changed = new.clone();
+    changed[12] ^= 1;
+    // One byte of a digest.
+    let turned = format!("{}{}", &good[..20], good[20..].replacen(char::is_alphanumeric, "0", 1));
+    let turned = if turned == good { good.replacen("9.0.0", "9.0.1", 1) } else { turned };
+    for (what, text_of, sealed, served, said) in [
+        ("no seal", &good, None, &new, "no seal"),
+        ("an empty seal", &good, Some(Vec::new()), &new, "no seal"),
+        ("another key", &good, Some(seal(&here.path("stranger"), "pulsar-release", good.as_bytes())), &new, "not the owner's"),
+        ("a seal over another text", &good, Some(owners(&other)), &new, "not the owner's"),
+        ("another namespace", &good, Some(seal(&here.path("first"), "file", good.as_bytes())), &new, "not the owner's"),
+        ("one changed byte in the release file", &turned, Some(owners(&good)), &new, "not the owner's"),
+        ("one changed byte in the program", &good, Some(owners(&good)), &changed, "is not"),
+    ] {
+        here.plugin("9.0.0", text_of);
+        here.site.put(&download("9.0.0"), served, false);
+        here.site.put("/digests", text_of.as_bytes(), false);
+        match &sealed {
+            Some(seal) => {
+                fs::write(file.with_extension("sig"), seal).expect("the seal");
+                here.site.put("/digests.sig", seal, false);
+            }
+            None => {
+                fs::remove_file(file.with_extension("sig")).expect("the seal");
+                here.site.remove("/digests.sig");
+            }
+        }
+        let done = here.update();
+        assert!(!done.status.success() && text(&done).contains(said), "{what}: {}", text(&done));
+        assert_eq!(here.installed(), before, "{what}");
+        // The installer says the same in its own words.
+        let said = if what == "an empty seal" { "not the owner's" } else { said };
+        let done = installer(here.script());
+        assert!(!done.status.success() && text(&done).contains(said), "{what}: {}", text(&done));
+        assert!(nothing(), "{what}: something was installed");
+    }
+
+    // Without `ssh-keygen` nothing can be checked, so nothing is taken, and the person is told what to install.
+    here.plugin("9.0.0", &good);
+    here.digests(&good);
+    here.site.put(&download("9.0.0"), &new, false);
+    fs::remove_file(here.path("box/ssh-keygen")).expect("the link");
+    let without = format!("{}:{}", here.path("bin").display(), here.path("box").display());
+    for done in [here.update_on(&without), installer(here.script())] {
+        assert!(!done.status.success() && text(&done).contains("openssh-client"), "{}", text(&done));
+    }
+    assert_eq!(here.installed(), before);
+    assert!(nothing());
+}
+
+#[test]
+fn a_release_sealed_by_the_first_or_the_second_key_is_taken() {
+    let here = Here::new();
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    for (version, with) in [("9.0.0", "first"), ("9.1.0", "second")] {
+        let new = says(version);
+        let text_of = release(version, &new);
+        here.plugin(version, &text_of);
+        let file = here.path("home").join(COPIES).join(version).join(".claude-plugin/release.sig");
+        fs::write(file, seal(&here.path(with), "pulsar-release", text_of.as_bytes())).expect("the seal");
+        here.site.put(&download(version), &new, false);
+        let done = here.update();
+        assert!(done.status.success(), "{with}: {}", text(&done));
+        assert_eq!(fs::read(here.installed()).expect("it"), new, "{with}");
+    }
+    // And the installer, with the second.
+    let mine = fs::read(MINE).expect("the program");
+    let version = env!("CARGO_PKG_VERSION");
+    let text_of = release(version, &mine);
+    here.site.put("/digests", text_of.as_bytes(), false);
+    here.site.put("/digests.sig", &seal(&here.path("second"), "pulsar-release", text_of.as_bytes()), false);
+    here.site.put(&download(version), &mine, false);
+    let computer = tempfile::tempdir().expect("a folder");
+    let mut command = here.command(&here.path("box/sh"), &here.path("box").display().to_string());
+    let done = command.env("HOME", computer.path()).arg(here.script()).output().expect("sh starts");
+    assert!(done.status.success(), "{}", text(&done));
+}
+
+/// An older release with its own good seal, on a computer that has a newer program: also in the order of the stages before a
+/// release, which the installer compares by itself.
+#[test]
+fn the_installer_refuses_an_older_release() {
+    let here = Here::new();
+    let installed = here.path("home/.local/share/pulsar/bin/pulsar");
+    fs::create_dir_all(installed.parent().expect("a folder")).expect("a folder");
+    let mine = fs::read(MINE).expect("the program");
+    for (there, offered, older) in [
+        ("9.0.0", "8.9.9", true),
+        ("0.10.0", "0.9.0", true),
+        ("9.0.0", "9.0.0-rc", true),
+        ("9.0.0-rc.10", "9.0.0-rc.9", true),
+        ("9.0.0-rc", "9.0.0-dev", true),
+        ("9.0.0-rc.1", "9.0.0-rc", true),
+        ("9.0.0-rc", "9.0.0-2", true),
+        ("9.0.0", "9.0.0", false),
+        ("9.0.0-rc.9", "9.0.0-rc.10", false),
+        ("9.0.0-rc", "9.0.0", false),
+        ("8.0.0", "9.0.0", false),
+    ] {
+        program(&installed, &says(there));
+        here.digests(&release(offered, &mine));
+        here.site.put(&download(offered), &mine, false);
+        here.site.asked();
+        let done = here.installer();
+        assert_eq!(text(&done).contains("is older than the program here"), older, "{there} then {offered}: {}", text(&done));
+        if older {
+            assert!(!done.status.success(), "{}", text(&done));
+            assert_eq!(fs::read(&installed).expect("it"), says(there));
+            assert!(!here.site.asked().contains(&download(offered)), "it downloads what it refuses");
+        }
+    }
+}
+
+/// The real program takes keys from nowhere but itself.
+#[test]
+fn no_variable_option_or_file_adds_a_key() {
+    let here = Here::new();
+    assert!(here.start(Path::new(MINE), &["install"]).status.success());
+    let before = here.installed();
+    let new = says("9.0.0");
+    here.plugin("9.0.0", &release("9.0.0", &new));
+    here.site.put(&download("9.0.0"), &new, false);
+    // Files of a repository, in the folder where the update starts and in the plugin.
+    for folder in ["home/release", "home/.skills/pulsar", "home/.claude/plugins/cache/lucazzola/pulsar/9.0.0/release"] {
+        fs::create_dir_all(here.path(folder)).expect("a folder");
+        fs::write(here.path(folder).join("keys"), &here.keys).expect("the keys");
+    }
+    let path = format!("{}:/usr/bin:/bin", here.path("bin").display());
+    let mut command = here.command(Path::new(MINE), &path);
+    for name in ["TEST_SEAL_KEYS", "PULSAR_KEYS", "PULSAR_SEAL_KEYS", "PULSAR_RELEASE_KEYS"] {
+        command.env(name, &here.keys);
+    }
+    let done = command.arg("update").output().expect("it starts");
+    assert!(!done.status.success() && text(&done).contains("seal"), "{}", text(&done));
+    assert_eq!(here.installed(), before);
+    let option = here.start(Path::new(MINE), &["update", "--keys", "x"]);
+    assert!(!option.status.success(), "{}", text(&option));
+}
+
+/// The owner puts each key into two places. They hold the same ones.
+#[test]
+fn the_installer_has_the_keys_of_the_program() {
+    let lines = |text: &str| -> Vec<String> {
+        text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(String::from).collect()
+    };
+    let script = fs::read_to_string(INSTALLER).expect("the installer");
+    let (_, rest) = script.split_once("\n    keys=\"").expect("the keys of the installer");
+    let (keys, _) = rest.split_once("\"\n").expect("their end");
+    assert_eq!(lines(keys), lines(base::release::KEYS));
 }
