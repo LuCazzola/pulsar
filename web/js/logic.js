@@ -126,7 +126,8 @@ export const same = (result, sent) => !result.sum || !sent || result.sum === sen
 const REPLACED = 'Your request was not done: somebody put another one in its place. If it was not you, delete your tokens, then look at “Last requests” under Work.';
 
 // Whether a runner of this version, or a newer one, wrote the state.
-export const since = (runner, least) => { const [a, b] = [runner, least].map(v => v.split('.').map(Number)); return a.length === 3 && !a.some(isNaN) && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) >= 0; };
+// A version that is not released yet, such as 0.4.0-dev, has all that its number says.
+export const since = (runner, least) => { const [a, b] = [runner, least].map(v => v.replace(/-[a-z0-9.]+$/i, '').split('.').map(Number)); return a.length === 3 && !a.some(isNaN) && (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) >= 0; };
 // The newest of these versions, or ''. What is no version does not count.
 const VERSIONED = /^\d{1,4}(\.\d{1,4}){2}$/;
 export const newest = versions => versions.filter(v => VERSIONED.test(v)).reduce((a, b) => a && since(a, b) ? a : b, '');
