@@ -4,6 +4,10 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 ## Not released yet
 
+**New**
+
+- A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
+
 **Changed**
 
 - `pulsar update` alone brings a computer up to date: no repository needs a change for a version. It opens one pull request where the owner's workflow is an untouched older one. A new repository gets no line `version`, and an older line decides nothing.

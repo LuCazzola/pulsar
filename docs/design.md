@@ -61,7 +61,7 @@ The program reads and writes the files of 0.3, so an update keeps everything. It
 |---|---|---|
 | `crates/base` | the files of this computer, settings, team, routines, timers, the cache clone, what this computer accepted | no other crate of ours |
 | `crates/desk` | what the runner does on GitHub with its own token: what a session asks for, the locks of several computers, and the watch over the default branch | `crates/base`, `crates/github`, `crates/guard` and `crates/jobs` |
-| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
+| `crates/github` | issues, pull requests, runs, records, notebooks and milestones, whose word counts, the pull request of the collected work, the loop on one number, and the app: how it is made, its checks and its tokens | `crates/base` and `crates/guard` |
 | `crates/guard` | the guards of a session: what a tool call may do, and who is trusted | no other crate of ours |
 | `crates/page` | the control page's side of this computer: its state and the private repository of it, what an agent shows, checked twice, and the token, the seal and the QR code that sign a phone in. The page itself, `web/`, is in the program | `crates/base`, `crates/desk`, `crates/github`, `crates/guard`, `crates/jobs` and `crates/session` |
 | `crates/repository` | what pulsar puts into a repository and takes out of it: its files against their templates, and the clean-up of an older pulsar | `crates/base` |
@@ -170,6 +170,11 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 - **`reviewer-2`** tries to break a result, once for each question. The guard lets no result go to it without a try, and no question twice. `pulsar challenge` takes a point only with a number or a run in it. The author answers each point, and rejected ones stay in the notebook.
 - **A yes needs that look.** A no and a "not known" do not.
 - **Failed tries.** After `max_tries` of them, 3 by default, no helper starts until the person said something. The scientist asks, because it knows what it tried.
+- **A loop on one number** (`github::loops`, the method `loop`). A plan with a `## Loop` part names the number, the command, what may change, what measures, the time of a try, the end and the smallest gain that counts. `pulsar loop` measures the start, then each try, so that software keeps or takes back and the agent does not.
+  - A better try is run again. It is kept only when both runs gain enough, as one commit that is pushed at once. The number that counts is the worse of the two. Any other try leaves the files as they were.
+  - What measures is compared with the commit of the plan, never with the try before, so that small changes cannot add up. A file that git ignores counts too, and a link counts with what it leads to. What a run adds there is deleted. `May change` holds no file that git ignores, since no commit could have it.
+  - The tries stand in one comment for each 25 of them, which is rewritten after each run. A row is there before its command runs, so a cut session counts that try once and loses none.
+  - It ends at its number of tries, at its hours by GitHub's clock, at a planned stop or at a pause. A try in it is no failed try of the question. A try cannot be a job yet, so it has to fit into one command.
 - **No experiment merges.** A `research` session has its own branch pushed, and opens no pull request. A result that should become code is a normal task for the builder.
 - Long runs are jobs ([jobs.md](jobs.md)). The session ends, and the job puts the question back.
 

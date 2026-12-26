@@ -262,10 +262,11 @@ fn a_result_goes_to_its_look_once_and_with_a_try() {
         "gh api -X PATCH repos/acme/demo/issues/5 -f labels[]=in-review",
         "python3 .skills/azimuth/tools/set_state.py 5 in-review",
     ];
-    let books: [(&[&str], Option<&str>); 3] = [
+    let books: [(&[&str], Option<&str>); 4] = [
         (&["Experiment 1"], Some("nothing in the notebook shows this result")),
         (&["Experiment 1", "Try", "Points against the result"], Some("had its look")),
         (&["Experiment 1", "Try"], None),
+        (&["Experiment 1", "Loop tries"], None),
     ];
     for (entries, why) in books {
         book(&stage, entries);

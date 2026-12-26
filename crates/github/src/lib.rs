@@ -5,6 +5,7 @@
 //! - [`login`] is what a session gets of that token.
 //! - Each command of a session or a person asks through [`gh`], with the login of whoever typed it.
 //! - What a session may not do itself is a request to the runner: [`asking`].
+//! - [`loops`] runs the tries of a loop on one number, and keeps the better ones.
 //! - Each answer is read into a type of [`data`]. One in another form is a fault, and never a yes.
 //! - [`runner`] is the runner's own way there. No command of a session has it.
 //! - [`download`] brings a file of a release, with no token.
@@ -30,6 +31,9 @@ pub mod gh;
 pub mod labels;
 pub mod lines;
 pub mod login;
+mod loop_form;
+mod loop_tree;
+pub mod loops;
 pub mod milestones;
 pub mod newapp;
 pub mod notebook;

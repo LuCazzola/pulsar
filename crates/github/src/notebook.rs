@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::data::Comment;
 use crate::records::signed;
 use crate::writers::comments_of;
-use crate::{Gh, Policy, Session, writing};
+use crate::{Gh, Policy, Session, loops, writing};
 
 /// What a session writes. Each has its text.
 pub enum Page {
@@ -51,8 +51,9 @@ pub fn write(gh: &Gh, session: &Session, policy: &Policy, number: u64, page: &Pa
             if let Some(why) = why_no_work(&book, most).filter(|_| left == 0) {
                 return fail(why);
             }
+            let loop_plan = loops::planned(&session.work(), text, loops::command_minutes())?;
             let before = book.iter().filter(|entry| **entry == Entry::Experiment).count();
-            post(&format!("Experiment {}", before + 1), text)?;
+            post(&format!("Experiment {}", before + 1), loop_plan.as_deref().unwrap_or(text))?;
             Ok("the experiment is in the notebook: now the first helper can start".into())
         }
         Page::Try { failed: this, text } => {

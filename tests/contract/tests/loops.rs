@@ -1,0 +1,82 @@
+//! `pulsar loop` in a real session: the plan, the start, a kept try on GitHub, and the runner's word on a stop and a pause.
+use contract::github::bot;
+use contract::stage::{Stage, config};
+use contract::world;
+use serde_json::{Value, json};
+
+const MINE: &str = "agents/pulsar/student/issue-5";
+const PLAN: &str = "## Question\\nIs more better?\\n## Known\\nNo.\\n## Experiment\\nTry.\\n## Compared with\\nThe start.\\n## Yes when\\nabove 1\\n\
+                    ## No when\\nbelow 1\\n## Loop\\n- Number: score, higher is better\\n- Command: sh eval.sh\\n- May change: model.txt\\n\
+                    - Measured by: eval.sh\\n- Longest try: 5 seconds\\n- Ends after: 9 tries\\n- Smallest gain: 0.5\\n";
+
+/// One session of the student: each command as the model types it, unless it starts with "in:", which a program of the
+/// session runs. What each one said.
+fn session(stage: &Stage, commands: &[String]) -> Vec<String> {
+    let call = |(at, command): (usize, &String)| match command.strip_prefix("in:") {
+        Some(script) => {
+            let name = format!("step{at}.sh");
+            stage.world.write(&name, &format!("set -e\n{script}\n"));
+            json!({"tool": "Bash", "input": {"command": format!("sh {}", stage.world.path(&name).display())}, "inside": true})
+        }
+        None => json!({"tool": "Bash", "input": {"command": command}}),
+    };
+    let calls: Vec<Value> = commands.iter().enumerate().map(call).collect();
+    stage.world.plays("student", json!([{"calls": calls, "report": "Done.\nLeft: nothing."}]));
+    let ran = stage.world.pulsar(&["run", "demo-student"]);
+    let session = stage.world.sessions().pop().unwrap_or_else(|| panic!("no session: {ran:?}"));
+    let done = session["calls"].as_array().expect("its calls");
+    assert_eq!(done.len(), commands.len(), "{ran:?}");
+    let said =
+        |call: &Value| [&call["refusal"], &call["result"]["out"], &call["result"]["err"]].iter().filter_map(|text| text.as_str()).collect();
+    done.iter().map(said).collect()
+}
+
+fn last_sent(stage: &Stage, method: &str, path: &str) -> String {
+    let sent = stage.sent(method, path);
+    sent.last().and_then(|body| body["body"].as_str()).unwrap_or_else(|| panic!("nothing sent to {path}: {sent:?}")).to_string()
+}
+
+#[test]
+fn a_loop_keeps_a_better_try_on_the_branch_and_ends_by_a_stop_and_a_pause() {
+    let stage = Stage::new(world!(&config()));
+    stage.commit("main", "main", "eval.sh", "cat model.txt\n");
+    stage.commit("main", "main", "model.txt", "1\n");
+    stage.issue(5, bot(), &["in-progress"]);
+    stage.comments(5, &[]);
+    let claim = format!("in:git switch -q -c {MINE}");
+    let go_on = format!("in:git switch -q -c {MINE} origin/{MINE}");
+
+    let plan = format!("in:printf '{PLAN}' > .pulsar-run/plan.md");
+    let said = session(&stage, &[claim, plan, "pulsar notebook 5 --plan .pulsar-run/plan.md".into()]);
+    let plan = last_sent(&stage, "POST", "/issues/5/comments");
+    assert!(plan.contains("Plan commit: `") && plan.contains("Measured files: `"), "{said:?} {plan}");
+
+    stage.comments(5, &[(bot(), &plan)]);
+    let claim = format!("in:git switch -q -c {MINE}");
+    let said = session(&stage, &[claim, "pulsar loop 5 --start".into()]);
+    assert!(said[1].contains("the start is 1"), "{said:?}");
+    let start = last_sent(&stage, "PATCH", "/issues/comments/1");
+    assert!(start.contains("| 0 | start | 1 |"), "{start}");
+
+    stage.comments(5, &[(bot(), &plan), (bot(), &start)]);
+    // A comment that the case sets has no address, so the program writes to comment 0.
+    let said = session(&stage, &[go_on.clone(), "in:echo 2 > model.txt".into(), "pulsar loop 5 --try 'two'".into()]);
+    assert!(said[2].contains("kept as"), "{said:?}");
+    let kept = stage.tip(MINE);
+    let table = last_sent(&stage, "PATCH", "/issues/comments/0");
+    assert!(table.contains(&format!("| 1 | kept | 2 | 2 | {kept} | two |")), "{table}");
+
+    stage.comments(5, &[(bot(), &plan), (bot(), &table)]);
+    let state = stage.world.path("state");
+    for (file, why) in [("stop/demo-student.json", "a stop"), ("paused/demo", "a pause")] {
+        let file = state.join(file);
+        let folder = file.parent().expect("a folder").display().to_string();
+        let wish = format!("in:mkdir -p {folder}\necho '{{}}' > {}", file.display());
+        let said = session(&stage, &[go_on.clone(), wish, "pulsar loop 5 --try 'more'".into()]);
+        assert!(said[2].contains(&format!("the loop ended: {why}")), "{said:?}");
+        let table = last_sent(&stage, "PATCH", "/issues/comments/0");
+        assert!(table.contains(&format!("Ended: {why}")), "{table}");
+        let _ = std::fs::remove_file(file);
+    }
+    assert_eq!(stage.tip(MINE), kept);
+}

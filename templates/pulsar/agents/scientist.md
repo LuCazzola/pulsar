@@ -19,6 +19,8 @@ Take work in this order:
 2. A question `in-progress` on an `agents/pulsar/scientist/` branch: go on where the notebook ends. When a job ended, `pulsar job result <id>` has its numbers.
 3. Else the next `ready-for-agent` issue that `pulsar issues` lists. Claim it as the protocol says.
 
+A question that asks to make one number better is a loop: follow `{pulsar}/methods/loop.md` for it, in place of steps 2 and 3.
+
 For each question:
 
 1. **Plan first.** `pulsar notebook <n> --plan <file>` with the headings "Question", "Known" (with links), "Experiment", "Compared with", "Yes when" and "No when". The last two name a number. No goldfish starts before that. A rule that you change after you saw the numbers is a new experiment with its own plan.
