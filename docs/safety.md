@@ -45,7 +45,7 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 | The network by your hand | `network = true` counts only after you typed the nickname, for the file as it is now. |
 | The test | No place takes a job before a test job failed to get out of its box. A change of the way in, the box or the data needs a new test. Pulsar looks at the file again just before each start. A job that runs already goes on. |
 | What comes back | Links, devices, names that lead out and too much data are left out. No file can be started, and the runner starts none. |
-| Names | The host, addresses, the user, the account and the folders are taken out before an agent, an issue or the page reads a text. The words of an error of this computer go to its own log alone. Agent sessions cannot open the folders of the jobs here. |
+| Names | The host, addresses, the user, the account and the folders are taken out before an agent, an issue or the page reads a text. So is each path below your home folder and pulsar's own folders, and the name of this computer. The whole text of an error stays on this computer. The end of a log goes to no issue, unless the file of the place says `public_log = true`. Agent sessions cannot open the folders of the jobs here. |
 | Your own words | An agent that you ask about a job on the page reads two files, and has no tool that ends the job. A line in the log can lead it to ask for a stop. So a second session reads your message alone, without the log. Pulsar stops the job only when that one says that you asked for it. |
 | Time | The place ends a job at its time. The runner ends it too, 5 minutes later. |
 
@@ -55,8 +55,8 @@ A [job](jobs.md) is a command that an agent wrote. It can run on another compute
 - **`bwrap` has no limit of memory, CPUs or processes**, also when your file names one. Only a container has, and a cluster for memory and CPUs.
 - **A hole in the kernel or in the GPU's driver** lets a job out of each of these boxes.
 - **With `network = true`** a job can send away its code and your data. It can also reach other computers in the network of the place. With `bwrap` it reaches the servers on that computer itself.
-- **Names in another form.** Pulsar finds a name as it is written. It does not find one that a job wrote in base64, cut in pieces, or put in a compressed file. A job inside a box can read the path of its own folder, and so the user's name. Words of one letter and usual words, such as `gpu` or `users`, stay: `pulsar place test` lists them.
-- **The end of a log goes to the issue** of a private repository, and with `public_log = true` also of a public one. There everybody reads it.
+- **Names in another form.** Pulsar finds a name as it is written. It does not find one that a job wrote in base64, cut in pieces, or put in a compressed file. A job inside a box can read the path of its own folder, and so the user's name: `pulsar place add` says when it does. A file of a place with a fault gives no words, and neither does a place that you removed. The owner and the name of the repository stay, also where a user of a machine has the same name. Words of one letter and usual words, such as `gpu` or `users`, stay: `pulsar place test` lists them.
+- **With `public_log = true` the end of a log goes to the issue.** In a public repository everybody reads it there.
 - **Data that a job reads** can stand in its log and its results, and so reach the agent that started it. An answer on the page can repeat a part of the log.
 - **A job can waste** the GPU hours that your limits allow, and can return wrong results.
 - **A limit of the disk** is measured once a minute. A fast job can write more before it is stopped.

@@ -80,7 +80,7 @@ pub struct Add {
     /// That host is the login computer of a Slurm cluster
     #[arg(long)]
     slurm: bool,
-    /// There, for pulsar alone
+    /// There, for pulsar alone. ~/pulsar-jobs when left out
     #[arg(long, default_value = "")]
     folder: String,
     #[arg(long, default_value = "")]
@@ -182,11 +182,16 @@ fn add(computer: &Computer, new: Add) -> Result<()> {
         _ if !new.image.is_empty() => place::Engine::Docker,
         _ => place::Engine::Bwrap,
     };
+    let mut folder = new.folder;
+    if folder.is_empty() && kind != Kind::Here {
+        folder = NEUTRAL.into();
+        computer.tell(format!("its jobs go to {NEUTRAL} there: `--folder` names another"));
+    }
     let settings = New {
         kind: kind.name(),
         shares: BTreeMap::new(),
         about: new.about,
-        private: Private { ssh: new.ssh, folder: new.folder, account: new.account, partition: new.partition, qos: new.qos, hide: new.hide },
+        private: Private { ssh: new.ssh, folder, account: new.account, partition: new.partition, qos: new.qos, hide: new.hide },
         r#box: NewBox {
             kind: engine.unwrap_or(usual).name(),
             network: new.network,
@@ -410,6 +415,9 @@ fn real_test(computer: &Computer, place: &Place, mut options: real::Options) -> 
     Ok(())
 }
 
+/// The folder of the jobs at another computer that got none: its name says nothing of the person.
+const NEUTRAL: &str = "~/pulsar-jobs";
+
 /// Run the test job, and say what the box holds back.
 fn test(computer: &Computer, place: &Place, gpus: usize, image: &str) -> Result<()> {
     let (name, there) = (place.name(), There::new(computer, place));
@@ -422,6 +430,14 @@ fn test(computer: &Computer, place: &Place, gpus: usize, image: &str) -> Result<
     let seen = look(&there)?;
     if let Some(why) = there.unfit(&seen)? {
         return fail(format!("{name}: {why}"));
+    }
+    let top = there.top();
+    let whole = top.strip_prefix('~').map_or_else(|| top.clone(), |rest| format!("{}{rest}", seen.home));
+    if !seen.user.is_empty() && whole.contains(&seen.user) {
+        computer.tell(
+            "the path of the folder for its jobs holds the name of the user there, and a job can read that path. \
+             A folder that does not name them is set with `--folder`",
+        );
     }
     let open: Vec<String> = words_of(computer, place, Some(&seen), &[]).into_iter().filter(|word| is_open(word)).collect();
     if !open.is_empty() {
