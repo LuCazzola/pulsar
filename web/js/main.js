@@ -46,12 +46,15 @@ function paint() {
     view.asks = view.asks.filter(a => !app.answered.includes(about(a)));
     view.opened = view.asks.filter(a => merging(a));  // not a question any more: it is on GitHub's page now
     view.asks = view.asks.filter(a => !view.opened.includes(a));
+    // News that the person closed is gone at once. It is back when the request did not get through.
+    const closing = app.waiting.filter(p => p.repo === app.repo && ['held', 'sending', 'sent'].includes(p.phase)).map(p => p.hide);
+    view.troubles = view.troubles.filter(t => !t.news || ![...app.answered, ...closing].includes(newsId(t)));
   }
   const n = view ? views.needs(view).length : 0;
   document.title = n ? `(${n}) Pulsar` : 'Pulsar';
   show(root, !view && space(), view ? views.sky(app, view, act) : views.welcome(app), view && views.tabs(app.route.tab),
     h('div', {id: 'toast', role: 'status'}, view && views.toast(app, act)),
-    h('main', {class: 'in'}, view && views.stopped(view), view && ['now', 'stars'].includes(app.route.tab) && views.late(app, view), view && views.ending(app), view && views.notes(app, act), views.unread(app), view && views.readable(app), views.newcomers(app, act),
+    h('main', {class: 'in'}, view && views.stopped(view), view && views.news(view, act), view && ['now', 'stars'].includes(app.route.tab) && views.late(app, view), view && views.ending(app), view && views.notes(app, act), views.unread(app), view && views.readable(app), views.newcomers(app, act),
       view ? h('section', {key: app.route.tab, class: app.route.tab, 'aria-label': {now: 'Now', stars: 'Constellations', report: 'Report', work: 'Work'}[app.route.tab]}, views[app.route.tab](app, view, act)) : ['sign', 'code', 'password', 'lock'].includes(app.phase) ? views[app.phase](app, act) : views.wait(app, act)),
     views.foot(app, act));
   const {client, parts} = app;
@@ -144,6 +147,8 @@ const sums = () => Promise.all(app.waiting.filter(p => !p.sum && app.client).map
 
 // One question as it was asked: asked again, it is another one.
 const about = a => `${a.id} ${a.asked} ${a.head}`;
+// The same for news: other words under one name have another time.
+const newsId = t => `news ${t.at} ${t.news} ${t.since}`;
 // Whether the person opened this merge on GitHub just now. It is asked again after 10 minutes, or with a new commit.
 const merging = a => app.merging.some(m => m.repo === app.repo && m.number === pull(a) && m.head === a.head && Date.now() - m.at < MERGE);
 // Takes back what this fits and has not gone out.
@@ -321,6 +326,7 @@ const act = app.act = {
     one.back?.(); save(); draw('h2');
   },
   again(p) { p.phase = 'held'; send(p); },
+  closeNews(t) { ask('news-close', {news: t.news, since: t.since}, 'News closed', {at: t.at, hide: newsId(t)}); draw('h2'); },
   drop(p) { app.waiting = app.waiting.filter(x => x !== p); save(); draw('h2'); },
   seen() { app.lost = 0; draw('h2'); },
 

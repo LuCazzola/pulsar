@@ -188,9 +188,19 @@ fn differs(old: &Table, new: &Table) -> Vec<String> {
         (Some(_), Some(_)) if name == CONFIG => format!("{name} changed"),
         (None, _) if name == CONFIG => format!("{name} is new"),
         (_, None) if name == CONFIG => format!("{name} is gone"),
+        (Some(Value::Array(old)), Some(Value::Array(new))) => format!("{name}: {}", of_a_list(old, new)),
         (old, new) => format!("{name}: {} -> {}", said(old), said(new)),
     };
     names.into_iter().map(line).collect()
+}
+
+/// What a changed list has more and less. The whole of a long one would hide that: a line is cut.
+fn of_a_list(old: &[Value], new: &[Value]) -> String {
+    let only_in = |one: &[Value], other: &[Value]| one.iter().filter(|item| !other.contains(item)).map(shown).collect::<Vec<_>>();
+    let parts = [("added", only_in(new, old)), ("taken away", only_in(old, new))];
+    let parts: Vec<String> =
+        parts.into_iter().filter(|(_, items)| !items.is_empty()).map(|(what, items)| format!("{what} {}", items.join(", "))).collect();
+    if parts.is_empty() { "the same entries, in another order or number".into() } else { parts.join("; ") }
 }
 
 /// The newest commit of the default branch.
@@ -347,7 +357,7 @@ pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
         Ok(None) => {
             keep(computer, repo, &head, &now)?;
             let told = format!("This computer took the settings that you changed: {changed}");
-            trouble::note(computer, repo, TOLD.0, &told, Some(TOLD.1))?;
+            trouble::news(computer, repo, TOLD.0, &told, TOLD.1)?;
             computer.tell(told);
             return Ok(());
         }
@@ -360,4 +370,28 @@ pub fn check(computer: &Computer, clone: &Clone) -> Result<()> {
     );
     trouble::note(computer, repo, KEY, &refusal, None)?;
     Err(Fault::new(refusal))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn told(old: Value, new: Value) -> Vec<String> {
+        let table = |value| Table::from_iter([("protect.paths".to_string(), value)]);
+        differs(&table(old), &table(new))
+    }
+
+    #[test]
+    fn a_changed_list_tells_what_was_added_and_taken_away() {
+        let long: Vec<String> = (0..80).map(|number| format!("src/file-{number}.rs")).collect();
+        let mut new = long[1..].to_vec();
+        new.push("docs/".into());
+        assert_eq!(told(json!(long), json!(new)), [r#"protect.paths: added "docs/"; taken away "src/file-0.rs""#]);
+        assert_eq!(told(json!(["a"]), json!(["a", "b", "c"])), [r#"protect.paths: added "b", "c""#]);
+        assert_eq!(told(json!(["a", "b"]), json!(["b"])), [r#"protect.paths: taken away "a""#]);
+        assert_eq!(told(json!(["a", "b"]), json!(["b", "a"])), ["protect.paths: the same entries, in another order or number"]);
+        assert_eq!(told(json!(["a"]), json!("a")), [r#"protect.paths: ["a"] -> "a""#]);
+    }
 }

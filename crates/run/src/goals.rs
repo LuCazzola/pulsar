@@ -165,7 +165,7 @@ impl Goals {
             }
         }
         for (number, line) in &lines {
-            if let Err(fault) = trouble::note(computer, routine.repo(), &format!("milestone-{number}"), line, Some(NOTE_DAYS)) {
+            if let Err(fault) = trouble::news(computer, routine.repo(), &format!("milestone-{number}"), line, NOTE_DAYS) {
                 computer.warn(format!("the page does not show this: {line} {fault}"));
             }
         }

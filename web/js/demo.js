@@ -100,6 +100,7 @@ function apply(s, b) {
     case 'milestone-close': s.milestones = s.milestones.filter(m => m.number !== b.number); return 'The milestone is closed.';
     case 'milestone-due': s.milestones.find(m => m.number === b.number).due = b.due; return 'The date is changed.';
     case 'ask-about': s.report.flatMap(r => r.items).find(i => i.id === b.item).say.push({who: 'person', text: (b.at == null ? '' : `At ${b.at.toFixed(1)} s: `) + b.text, when: ago(0)}); return 'Your question is there.';
+    case 'news-close': s.troubles = s.troubles.filter(x => x.news !== b.news); return 'It is closed.';
     case 'job-stop': j.stopping = true; LATER.push([Date.now() + 5000, () => Object.assign(j, {state: 'stopped', note: 'the person stopped it on the page', ended: ago(0)})]); return 'It is being stopped.';
     case 'job-ask': j.say.push({who: 'person', text: b.text, when: ago(0)}); j.thinking = true; LATER.push([Date.now() + 4000, () => { j.thinking = false; j.say.push({who: 'agent', text: 'It is on time. The error gets smaller with each step.', when: ago(0)}); }]); return 'The agent reads the log.';
     case 'talk-start': s.talks.push({id: b.talk, about: b.about, wish: b.wish, status: 'thinking', count: 0, ask: null, draft: null, why: ''}); return 'The interview starts.';
@@ -124,6 +125,7 @@ export async function connect(kind) {
   if (kind === 'quiet') { s.asks = []; s.constellations.forEach(c => { c.running = null; }); s.jobs.shift(); Object.assign(s.places[0], {jobs: 0, gpus: []}); }
   if (kind === 'new') Object.assign(s, {asks: [], constellations: [], milestones: [], tasks: [], merged: [], runs: [], report: [], jobs: [], places: [], goal: null});
   if (kind === 'trouble') {
+    s.troubles.push({text: 'This computer took the settings that you changed: protect.paths: added "docs/"', since: ago(120), news: 'settings-taken'});
     Object.assign(s.jobs[0], {note: 'no new line in its log for 3 hours', started: ago(500), say: [{who: 'person', text: 'Does it still work?', when: ago(9)}], why: 'The agent took too long. Ask again.'});
     s.jobs.push(job('j0000000c', 'Tides of the north coast', {issue: 35, state: 'failed', note: 'it was killed: most often it used too much memory', started: ago(300), ended: ago(240)}),
       job('j0000000d', 'Tides of the south coast', {issue: 36, state: 'queued', place: '', note: 'attic has 1 job, its most; harbour cannot be used now: it needs a login'}));
