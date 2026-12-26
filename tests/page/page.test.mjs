@@ -506,6 +506,7 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     const page = await open(t, {path: `/#s=${sealed}`});
     await page.says('Type the 12 characters');
     assert.equal(await page.js('location.hash'), '', 'the sign-in is out of the address');
+    assert.deepEqual((await page.call('Page.getNavigationHistory')).entries.filter(e => e.url.includes('#')), [], 'the sign-in is still in the history of the tab');
     await code(page, 'ABCD2345EFGJ');
     await page.says('Those are not the characters');
     assert.deepEqual(page.asked, [], 'nothing goes out before the right characters');
@@ -516,6 +517,7 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     await page.says('May we?');
     await nowhere(page);
     assert.deepEqual(Object.keys(JSON.parse(await page.js(`localStorage['pulsar.box']`))).sort(), ['data', 'iv', 'rounds', 'salt', 'v']);
+    assert.ok(JSON.parse(await page.js(`localStorage['pulsar.box']`)).rounds >= 600_000, 'one guess of the password costs too little work');
     assert.ok(!(await page.js(KEPT)).includes(PASSWORD));
     assert.deepEqual([page.github.wrong, page.errors], [[], []]);
   });
