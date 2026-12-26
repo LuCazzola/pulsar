@@ -889,11 +889,43 @@ fn a_conflict_after_the_approval_is_no_review_round() {
     reviewer.types("verdict", 9, false, &[&held.sha]);
     let said = reviewer.does(&verdict(&held, false));
     assert!(said.contains("take") && said.contains("no review round"), "{said}");
-    let posted = stage.sent("POST", &format!("/statuses/{}", held.sha));
-    assert!(posted.iter().all(|status| status["state"] == "success"), "{posted:?}");
+    // The commit is decided: the failed status ends the approval, and no marker counts it.
+    let ended = stage.sent("POST", &format!("/statuses/{}", held.sha)).pop().expect("a status");
+    assert_eq!((&ended["state"], &ended["context"]), (&json!("failure"), &json!("pulsar/review")), "{ended}");
     let comment = stage.sent("POST", "/issues/9/comments").pop().expect("a comment")["body"].to_string();
     assert!(comment.contains("Take the target in") && !comment.contains("pulsar-sent-back"), "{comment}");
     assert_eq!(stage.sent("PATCH", "/issues/9").pop(), Some(json!({"labels": ["changes-requested"]})));
+
+    // The next send-back is the first round, so it needs no rule.
+    let mut newest = ended;
+    newest["creator"] = bot();
+    stage.answers(&format!("/commits/{}/statuses", held.sha), json!([newest, status]));
+    stage.answers("/issues/9/comments", json!([comment_of(bot(), &comment)]));
+    let next = Work { mergeable: true, sha: stage.on_github(&held.branch, "src/again.py"), ..held };
+    stage.pulls(&[&next]);
+    reviewer.types("verdict", 9, false, &[&next.sha]);
+    assert_eq!(reviewer.does(&verdict(&next, false)), "#9 is sent back");
+}
+
+/// What the reviewer sends back does not merge later, also when the text came with a conflict.
+#[test]
+fn a_send_back_with_a_conflict_ends_the_approval() {
+    let stage = Stage::new();
+    let held = Work { mergeable: false, ..approved(&stage, 9) };
+    let mut status = stage.sent("POST", &format!("/statuses/{}", held.sha)).remove(0);
+    status["creator"] = bot();
+    stage.pulls(&[&held]);
+    let statuses = format!("/commits/{}/statuses", held.sha);
+    stage.answers(&statuses, json!([status]));
+    let reviewer = stage.session("reviewer", "review");
+    reviewer.types("verdict", 9, false, &[&held.sha]);
+    reviewer.does(&verdict(&held, false));
+    let mut ended = stage.sent("POST", &format!("/statuses/{}", held.sha)).pop().expect("a status");
+    ended["creator"] = bot();
+    stage.answers(&statuses, json!([ended, status]));
+    stage.pulls(&[&Work { mergeable: true, ..held }]);
+    let said = after::merge_approved(&reviewer.project());
+    assert!(!said.iter().any(|line| line.contains("merged")), "{said:?}");
 }
 
 /// Its work was approved while GitHub could not merge it. Then GitHub can, and the case changes something else.

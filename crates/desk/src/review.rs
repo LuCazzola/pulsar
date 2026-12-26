@@ -96,16 +96,12 @@ impl Desk<'_> {
                 }
             }
         }
-        // A conflict after the approval is no fault of the work: no review round, and no failed status.
-        if !approve && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)? {
-            self.say(now, number, &format!("{}\n\n{}", take_in(&pull.base.branch), body.trim()))?;
-            if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
-                self.move_issue(now, issue, "changes-requested")?;
-            }
-            return Ok(format!("#{number} goes back to take `{}` in. This is no review round", pull.base.branch));
-        }
+        // A conflict after the approval is no fault of the work, so it is no review round: no rule, and no marker.
+        let conflict = !approve && pull.mergeable == Some(false) && is_behind_its_approval(now, number, &pull)?;
         let body = if approve {
             body.to_string()
+        } else if conflict {
+            format!("{}\n\n{}", take_in(&pull.base.branch), body.trim())
         } else {
             if rounds_before(now, number, sha)? > 0 && !names_a_rule(body) {
                 return fail(HOW_TO_NAME_THE_RULE);
@@ -113,8 +109,14 @@ impl Desk<'_> {
             format!("{}\n\n{SENT_BACK}{sha} -->", body.trim())
         };
         self.say(now, number, &body)?;
-        let (state, words) =
-            if approve { ("success", approval(number, &pull.base.branch)) } else { ("failure", "The reviewer sent it back".to_string()) };
+        // Each send-back posts a failed status: it ends an approval, and marks the commit as decided.
+        let (state, words) = if approve {
+            ("success", approval(number, &pull.base.branch))
+        } else if conflict {
+            ("failure", "Take the target in".to_string())
+        } else {
+            ("failure", "The reviewer sent it back".to_string())
+        };
         github.post(&format!("/statuses/{sha}"), &json!({"state": state, "context": REVIEW, "description": words}))?;
         if approve {
             if self.project.is_paused() {
@@ -130,7 +132,11 @@ impl Desk<'_> {
         if let Some(issue) = issue_of(&pull.head.branch)?.filter(|_| of_an_agent) {
             self.move_issue(now, issue, "changes-requested")?;
         }
-        Ok(format!("#{number} is sent back"))
+        Ok(if conflict {
+            format!("#{number} goes back to take `{}` in. This is no review round", pull.base.branch)
+        } else {
+            format!("#{number} is sent back")
+        })
     }
 
     /// Merge what the reviewer approved, at the approved commit.
