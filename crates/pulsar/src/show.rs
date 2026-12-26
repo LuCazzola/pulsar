@@ -136,7 +136,7 @@ fn goals(computer: &Computer, repo: &str, clone: &Clone) {
     let look = Look { computer, clone, gh: &gh, policy: &policy, usual: &usual };
     for (at, (number, way)) in look.at(&open).into_iter().enumerate() {
         if at == 0 {
-            computer.tell("\nthe goals, change one with `pulsar milestone way <number>`:".to_string());
+            computer.tell("\nthe goals, change one with `pulsar milestone way <number>`:");
         }
         let title = open.iter().find(|one| one.number == number).map_or_else(String::new, |one| plain_line(&one.title));
         computer.tell(format!("  #{number} {}: {}", cut(&title, 50), way.sentence()));
