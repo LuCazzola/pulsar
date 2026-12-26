@@ -18,6 +18,12 @@ pub struct Change {
 
 pub struct Tree<'a>(pub &'a Path);
 
+fn link(name: &str) -> Fault {
+    Fault::new(format!(
+        "a try makes no link and takes none back, and `May change` has one at or above `{name}`: put a file or a folder there"
+    ))
+}
+
 /// The first names of a list, for a refusal.
 fn listed<'a>(all: impl IntoIterator<Item = &'a str>) -> String {
     all.into_iter().take(5).map(|one| format!("`{one}`")).collect::<Vec<_>>().join(", ")
@@ -86,8 +92,18 @@ impl Tree<'_> {
         self.names(&all.into_iter().chain(places.iter().map(String::as_str)).collect::<Vec<_>>())
     }
 
-    /// A file that git ignores in `May change` would count for the number, and be neither kept nor taken back.
-    pub fn none_ignored(&self, form: &Form) -> Result<()> {
+    /// What counts for the number in `May change` has to be kept or taken back with its try. A link, a repository of its own
+    /// and a file that git ignores would be neither.
+    pub fn takeable(&self, form: &Form) -> Result<()> {
+        for place in &form.change {
+            let above = Path::new(place).ancestors().skip(1).filter(|above| !above.as_os_str().is_empty());
+            for name in above.filter_map(Path::to_str) {
+                if self.0.join(name).is_symlink() {
+                    return Err(link(name));
+                }
+            }
+            self.plain(place)?;
+        }
         let found = self.ignored(&form.change)?;
         if !found.is_empty() {
             return fail(format!(
@@ -95,6 +111,29 @@ impl Tree<'_> {
                  out of `May change`",
                 listed(found.iter().map(String::as_str))
             ));
+        }
+        Ok(())
+    }
+
+    /// No link and no other repository is at `name` or below it.
+    fn plain(&self, name: &str) -> Result<()> {
+        let path = self.0.join(name);
+        let Ok(about) = fs::symlink_metadata(&path) else { return Ok(()) };
+        if about.is_symlink() {
+            return Err(link(name));
+        }
+        if !about.is_dir() {
+            return Ok(());
+        }
+        if fs::symlink_metadata(path.join(".git")).is_ok() {
+            return fail(format!(
+                "`{name}` is a repository of its own, so no commit of a try would have its files. Delete it, or take away its `.git`"
+            ));
+        }
+        for entry in fs::read_dir(&path).map_err(|error| Fault::at(&path, error))? {
+            let entry = entry.map_err(|error| Fault::at(&path, error))?;
+            let below = entry.file_name().into_string().map_err(|_| Fault::at(&path, "holds a name that is no text"))?;
+            self.plain(&format!("{name}/{below}"))?;
         }
         Ok(())
     }
@@ -114,17 +153,13 @@ impl Tree<'_> {
                  new plan, with a new start"
             ));
         }
-        self.none_ignored(form)?;
+        self.takeable(form)?;
         let unnamed: Vec<&Change> = changes.iter().filter(|one| !form.change.iter().any(|place| covers(place, &one.path))).collect();
         if !unnamed.is_empty() {
             return fail(format!(
                 "this try changes files that the plan does not name: {}. Take them back",
                 listed(unnamed.iter().map(|one| one.path.as_str()))
             ));
-        }
-        let links: Vec<&Change> = changes.iter().filter(|one| self.0.join(&one.path).is_symlink()).collect();
-        if !links.is_empty() {
-            return fail(format!("a try makes no link: {}", listed(links.iter().map(|one| one.path.as_str()))));
         }
         if changes.is_empty() {
             return fail("nothing changed, so there is nothing to try");
@@ -206,12 +241,17 @@ impl Tree<'_> {
         let through_link = |name: &str| Path::new(name).ancestors().skip(1).any(|above| self.0.join(above).is_symlink());
         let new = self.files(&form.measures)?.into_iter().filter(|name| !before.contains(name) && !through_link(name));
         for name in new.chain(self.ignored(&form.change)?) {
-            let file = self.0.join(&name);
-            if fs::symlink_metadata(&file).is_ok() {
-                fs::remove_file(&file).map_err(|error| Fault::at(&file, error))?;
-            }
+            self.delete(&name)?;
         }
         Ok(())
+    }
+
+    /// Delete what git does not have, when it is there. Git names a repository of its own as one folder.
+    fn delete(&self, name: &str) -> Result<()> {
+        let path = self.0.join(name.trim_end_matches('/'));
+        let Ok(about) = fs::symlink_metadata(&path) else { return Ok(()) };
+        let gone = if about.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        gone.map_err(|error| Fault::at(&path, error))
     }
 
     /// The tree that the index holds.
@@ -241,8 +281,7 @@ impl Tree<'_> {
         for path in self.names(&["ls-files", "-z", "--others", "--exclude-standard"])? {
             let named = form.change.iter().any(|place| covers(place, &path));
             if named || !self.is_placeholder(&path) {
-                let file = self.0.join(&path);
-                fs::remove_file(&file).map_err(|error| Fault::at(&file, error))?;
+                self.delete(&path)?;
             }
         }
         Ok(())

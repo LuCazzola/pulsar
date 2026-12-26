@@ -401,3 +401,66 @@ fn a_file_that_git_ignores_counts_for_no_try_of_may_change() {
     let said = stage.again("3").expect("a try");
     assert!(said.contains("kept as") && stage.clean(), "{said}");
 }
+
+/// A plan that may change `conf`, with a score that adds `conf/x` to the model.
+const CONF_PLAN: &str = "### Experiment 1\n\n## Loop\n- Number: score, higher is better\n- Command: sh eval.sh\n\
+    - May change: model.txt, conf\n- Measured by: eval.sh\n- Longest try: 1 second\n- Ends after: 5 tries\n- Smallest gain: 0.5\n";
+
+#[test]
+fn a_link_in_may_change_is_refused_at_the_plan_and_at_a_try() {
+    let stage = Stage::new();
+    stage.write(".gitignore", ".pulsar-run/\ndata/\n/store/\n");
+    stage.write("store/x", "0\n");
+    symlink("store", stage.work().join("conf")).expect("a link");
+    stage.git(&["add", "-A"]);
+    stage.git(&["commit", "-qm", "a link"]);
+    let refused = |plan: &str, name: &str| {
+        let said = planned(&stage.work(), plan, 10).expect_err("a link").to_string();
+        assert!(said.contains("makes no link") && said.contains(name), "{said}");
+    };
+    refused(CONF_PLAN, "`conf`");
+    // A link above a place, and one deeper inside it.
+    refused(&CONF_PLAN.replace("model.txt, conf", "model.txt, conf/x"), "`conf`");
+    fs::remove_file(stage.work().join("conf")).expect("the link");
+    stage.write("conf/a", "a\n");
+    symlink("../store", stage.work().join("conf/far")).expect("a link");
+    stage.git(&["add", "-A"]);
+    stage.git(&["commit", "-qm", "a folder"]);
+    refused(CONF_PLAN, "`conf/far`");
+    fs::remove_file(stage.work().join("conf/far")).expect("the link");
+    stage.git(&["commit", "-qam", "no link"]);
+    let text = planned(&stage.work(), CONF_PLAN, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    symlink("../store", stage.work().join("conf/far")).expect("a link");
+    stage.refused(stage.attempt("2"), "`conf/far`");
+    assert_eq!(stage.book.rows().len(), 1, "a refused try is not counted");
+}
+
+#[test]
+fn another_repository_in_may_change_is_no_try_and_one_that_a_run_makes_is_taken_back() {
+    let stage = Stage::new();
+    stage.write("conf/a", "a\n");
+    // With the model at 3, the run makes a repository of its own, as a clone of some code does.
+    stage.write(
+        "eval.sh",
+        "if [ \"$(cat model.txt)\" = 3 ]; then git init -q conf/made; echo y > conf/made/y; git init -q conf/ignored; fi\n\
+         cat model.txt\n",
+    );
+    stage.write(".gitignore", ".pulsar-run/\ndata/\nignored/\n");
+    stage.git(&["add", "-A"]);
+    stage.git(&["commit", "-qm", "conf"]);
+    let text = planned(&stage.work(), CONF_PLAN, 10).expect("a plan").expect("a loop");
+    stage.book.post(&text).expect("the notebook");
+    stage.start().expect("the start");
+    stage.write("conf/sub/x", "70\n");
+    stage.git(&["init", "-q", "conf/sub"]);
+    stage.git(&["-C", "conf/sub", "add", "x"]);
+    stage.git(&["-C", "conf/sub", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "x"]);
+    stage.refused(stage.attempt("2"), "`conf/sub` is a repository of its own");
+    assert_eq!(stage.book.rows().len(), 1, "a refused try is not counted");
+    fs::remove_dir_all(stage.work().join("conf/sub")).expect("the folder");
+    let said = stage.attempt("3").expect("a try");
+    assert!(said.contains("kept as") && stage.clean(), "{said}");
+    assert!(!stage.work().join("conf/made").exists() && !stage.work().join("conf/ignored").exists());
+}

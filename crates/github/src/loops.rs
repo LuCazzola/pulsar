@@ -24,7 +24,7 @@ use crate::loop_form::{Form, Outcome, Row, Table, number};
 use crate::loop_tree::Tree;
 use crate::records::signed;
 use crate::writers::comments_of;
-use crate::{Gh, Policy, Session, asking, pushing, writing};
+use crate::{Gh, Held, Policy, Session, asking, pushing, writing};
 
 /// The rows of one comment. Many comments would hide the plan.
 const GROUP: usize = 25;
@@ -141,7 +141,7 @@ pub fn planned(work: &Path, text: &str, minutes: u64) -> Result<Option<String>> 
         ));
     }
     let tree = Tree(work);
-    tree.none_ignored(&form)?;
+    tree.takeable(&form)?;
     if !tree.changes(&form)?.is_empty() {
         return fail("the plan is compared with the last commit: commit your files first, or take them back");
     }
@@ -283,15 +283,6 @@ fn measure(work: &Path, form: &Form) -> Result<std::result::Result<f64, Outcome>
     Ok(value.ok_or(Outcome::Crashed))
 }
 
-/// The lock of a call. It is let go by name: a program that another thread starts just now holds the file for a moment too.
-struct Alone(File);
-
-impl Drop for Alone {
-    fn drop(&mut self) {
-        let _ = self.0.unlock(); // it ends with the program at the latest
-    }
-}
-
 /// The loop of question `number` in the working copy `work`.
 pub struct Loop<'a> {
     pub work: &'a Path,
@@ -301,13 +292,13 @@ pub struct Loop<'a> {
 
 impl Loop<'_> {
     /// Only one call at a time: two would read the same notebook, and count one try.
-    fn alone(&self) -> Result<Alone> {
+    fn alone(&self) -> Result<Held> {
         let path = self.work.join(".pulsar-run/loop.lock");
         let folder = path.parent().unwrap_or(self.work);
         std::fs::create_dir_all(folder).map_err(|error| Fault::at(folder, error))?;
         let file = File::create(&path).map_err(|error| Fault::at(&path, error))?;
         file.try_lock().map_err(|_| Fault::new("a try of this loop runs now: wait for its end"))?;
-        Ok(Alone(file))
+        Ok(Held(file))
     }
 
     /// Run the command on the tree `tree`, and take back all that it wrote there.
@@ -333,7 +324,7 @@ impl Loop<'_> {
             return fail(format!("no loop starts now: {why}"));
         }
         let copy = Tree(self.work);
-        copy.none_ignored(&state.form)?;
+        copy.takeable(&state.form)?;
         if !copy.changes(&state.form)?.is_empty() || copy.head()? != state.commit || copy.measured(&state.form.measures)? != state.measured
         {
             return fail("the start is measured before any change, at the commit of the plan: take your changes back, or write a new plan");
