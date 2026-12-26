@@ -19,6 +19,7 @@ pub mod github;
 pub mod install;
 pub mod lines;
 pub mod local;
+mod old_runs;
 pub mod ordered;
 pub mod pause;
 pub mod places;

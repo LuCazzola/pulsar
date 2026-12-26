@@ -6,6 +6,7 @@ use std::process::{Command, Output, Stdio};
 
 use contract::world::CONFIG;
 use contract::{World, program};
+use serde_json::json;
 
 #[path = "../../../crates/pulsar/tests/site/mod.rs"]
 mod site;
@@ -130,4 +131,55 @@ fn a_computer_of_0_3_22_keeps_its_state_and_can_go_back() {
     let words = world.timer_command("demo-morning");
     let fired = done(&link, &words.iter().map(String::as_str).collect::<Vec<_>>());
     assert_eq!(runs(), earlier + 1, "no run began: {fired}");
+}
+
+/// Install the program that Cargo built in the middle of a run of the real program in Python, and go back in the middle
+/// of a run of this one (#244).
+#[test]
+fn a_run_that_works_keeps_its_program_over_an_install_and_over_the_way_back() {
+    let world = World::new(STAND_IN, CONFIG);
+    world.agent("zoe", "code");
+    world.constellation("squad", "agents = [\"zoe\"]\n");
+    let built = built();
+    let run = |program: &Path, args: &[&str]| world.command(program).args(args).stdin(Stdio::null()).output().expect("it starts");
+    let done = |program: &Path, args: &[&str]| {
+        let done = run(program, args);
+        assert!(done.status.success(), "{args:?}: {}", text(&done));
+        text(&done)
+    };
+    done(&program::python(), &["install"]);
+    let link = world.path("state/bin/pulsar");
+    done(&link, &["sync"]);
+    let python = link.canonicalize().expect("the program in Python");
+    let call = |go: &str, report: &str| json!({"report": report, "until": go, "calls": [{"tool": "Bash", "input": {"command": "echo still here"}}]});
+    world.plays("zoe", json!([call("first", "Did it."), call("second", "Did it."), call("third", "nothing to do")]));
+    let allowed = |number: usize| {
+        let session = &world.sessions()[number];
+        assert_eq!(session["calls"][0]["allowed"], true, "a session could do nothing: {session}");
+    };
+
+    let old = world.start_installed(&["run", "demo-squad"]);
+    world.wait_for("the session of 0.3.22", || world.sessions().len() == 1);
+    let refused = run(&built, &["install"]);
+    let stop = format!("{} stop squad --repo demo", link.display());
+    assert!(!refused.status.success() && text(&refused).contains(&stop), "{}", text(&refused));
+    assert_eq!(link.canonicalize().ok(), Some(python.clone()));
+    // The command that it names ends the run after this session.
+    done(&link, &["stop", "squad", "--repo", "demo"]);
+    world.write("first", "");
+    assert_eq!(old.end().code, Some(0));
+    allowed(0);
+    done(&built, &["install"]);
+
+    // Now a run of this program, and the way back in its first session. The next round is Python's.
+    let new = world.start_installed(&["restless", "squad", "--hours", "1"]);
+    world.wait_for("the session of this program", || world.sessions().len() == 2);
+    done(&link, &["update", "--back"]);
+    assert_eq!(link.canonicalize().ok(), Some(python));
+    world.write("second", "");
+    world.write("third", "");
+    let ran = new.end();
+    assert_eq!((ran.code, world.sessions().len()), (Some(0), 3), "{ran:?}");
+    allowed(1);
+    allowed(2);
 }

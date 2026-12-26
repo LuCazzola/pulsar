@@ -198,7 +198,7 @@ class Installed(Fake):
         self.config(self.CONFIG)
 
     def setup_done(self, repo, **record):
-        """What `pulsar setup` leaves when all its gates pass (tests/test_setup.py)."""
+        """What `pulsar setup` leaves when all its gates pass."""
         folder = Path(self.env["PULSAR_HOME"]) / "setup"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{repo}.json").write_text(json.dumps({"ready": "2026-12-22", **record}))
@@ -210,7 +210,7 @@ class Installed(Fake):
         consent.keep("demo", head, consent.binding(base, head))
 
     def texts(self):
-        """The person's yes to each text of an older repository (tests/test_teams.py asks it for real)."""
+        """The person's yes to each text of an older repository."""
         for name in crossing.left("demo")["waits"]:
             crossing.take("demo", name)
         trouble.note("demo", crossing.WAITS)
@@ -225,7 +225,7 @@ class Installed(Fake):
         git(self.checkout, "commit", "-q", "--allow-empty", "-m", "config")
         git(self.checkout, "push", "-q", "origin", "main")
         repositories.base_clone("demo", "https://github.com/acme/demo.git")
-        # The person's own change: this GitHub has no record of it (tests/test_setup.py tests that record).
+        # The person's own change: this GitHub has no record of it.
         (Path(self.env["PULSAR_HOME"]) / "setup/demo.accepted.json").unlink(missing_ok=True)
 
     def tool(self, *args, **env):

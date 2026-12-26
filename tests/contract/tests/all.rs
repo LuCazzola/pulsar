@@ -10,6 +10,7 @@ mod desk_path;
 mod github;
 mod held;
 mod isolation;
+mod kept_lines;
 mod kept_runner;
 mod kept_setup;
 mod kept_steady;
@@ -48,6 +49,8 @@ mod guard_github;
 mod guard_ways;
 #[path = "../attacks/guards.rs"]
 mod guards;
+#[path = "../found/install_in_a_run.rs"]
+mod install_in_a_run;
 #[path = "../found/job_answer.rs"]
 mod job_answer;
 #[path = "../attacks/jobs.rs"]

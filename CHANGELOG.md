@@ -8,7 +8,7 @@ Pulsar is one program, written in Rust. It needs no Python and no `openssl`.
 
 **Do this after the update**
 
-1. A computer with 0.3.22 runs `install.sh` once, by the install command of the README. `pulsar update` of 0.3 cannot bring 0.4.0. Your settings, keys, timers and run history stay.
+1. A computer with 0.3.22 runs `install.sh` once, by the install command of the README. `pulsar update` of 0.3 cannot bring 0.4.0. While a run or a talk of 0.3 works there, it changes nothing, and names the command that ends it. Your settings, keys, timers and run history stay.
 2. A repository that still has its agents in it, from before 0.3.19: update to 0.3.22 first. 0.4.0 cannot move your team to your computer, and `pulsar setup clean` stops.
 
 **New**

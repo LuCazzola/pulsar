@@ -1,4 +1,4 @@
-//! What `tests/test_steady.py` knows of stops that are told, two repositories, two computers, and a page at an address
+//! What the former Python suite knew of stops that are told, two repositories, two computers, and a page at an address
 //! of one's own.
 use contract::github::owner;
 use contract::page::{Page, STATE_REPOSITORY, noted};
