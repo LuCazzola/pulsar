@@ -1,6 +1,6 @@
 # What the outside suite covers
 
-One line for each command of `pulsar --help`, the hidden ones too, and for each lock of `docs/safety.md`. It names the cases as `file::case`, the open task that brings them, or why there are none. `tests/coverage.rs` fails when a line is missing, or names a case that is not there.
+One line for each command of `pulsar --help`, the hidden ones too, and for each lock of `docs/safety.md`. It names the cases as `file::case`, the open task that brings them, or why there are none. `tests/coverage.rs` fails when a line is missing, or names a case that is not there. A new case gets no row here: write `/// Covers: <command or lock>` above it, and `tests/coverage.rs` takes it with these rows.
 
 ## Commands
 
