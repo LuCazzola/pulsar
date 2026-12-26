@@ -709,3 +709,34 @@ fn a_planner_starts_when_github_does_not_answer_for_the_numbers() {
     let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
     assert!(prompt.contains("GitHub did not say how large the last tasks were"), "{ran:?} {prompt}");
 }
+
+/// The guard and the builder get the two rules of a next task from the runner, and from nowhere else.
+#[test]
+fn a_coder_hears_when_it_takes_a_next_task_and_the_runner_notes_its_times() {
+    let world = team(&["max"], &[("squad", "agents = [\"max\"]\n")]);
+    world.plays("max", json!([held(&world, "Did it.")]));
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let mut runs = std::fs::read_dir(world.path("state/runs/demo-max")).expect("the runs of max");
+    let note = json_file(&runs.next().expect("a run").expect("its folder").path().join("session.json"));
+    world.write("go", "");
+    let ran = run.end();
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    let time = |name: &str| note[name].as_i64().unwrap_or_else(|| panic!("no `{name}` in {note}"));
+    assert_eq!(time("ends") - time("started"), 5 * 60, "the `max_minutes` of the agent");
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    let rule = "Take a next task while more than half of your time is left, once the one before has its pull request.";
+    assert!(prompt.contains(rule), "{prompt}");
+}
+
+#[test]
+fn a_planner_hears_of_a_squad_on_another_computer() {
+    let world = with_a_chore();
+    world.plays("ann", json!([idle()]));
+    world.lock_elsewhere("issue-99");
+    let ran = world.pulsar(&["run", "demo-squad"]);
+    let sessions = world.sessions();
+    let prompt = sessions[0]["prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("2 squads run now"), "{ran:?} {prompt}");
+}

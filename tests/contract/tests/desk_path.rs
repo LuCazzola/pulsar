@@ -1,6 +1,6 @@
 //! The way that passes: from the claim of an issue to the merge of the commit that the reviewer read.
 use contract::github::{bot, owner, stranger};
-use contract::stage::{Pull, TARGET, config, does};
+use contract::stage::{Pull, TARGET, config, does, refused};
 use contract::{Stage, world};
 use serde_json::json;
 
@@ -52,6 +52,28 @@ fn an_issue_goes_from_its_claim_to_its_merge() {
     let merges = stage.sent("PUT", "/pulls/9/merge");
     assert_eq!(merges.iter().map(|one| &one["sha"]).collect::<Vec<_>>(), [&json!(sha)], "one merge, of the commit that was read");
     assert_eq!(stage.tip(mine), "", "the merged branch is still there");
+}
+
+/// In the first half of its time a session takes a next task. The one before needs its pull request first, and the branch of a
+/// rework has one already.
+#[test]
+fn a_next_task_waits_for_the_pull_request_of_the_one_before() {
+    let stage = Stage::new(world!(&config()));
+    for number in [5, 6, 8] {
+        stage.issue(number, bot(), &["ready-for-agent"]);
+    }
+    let new = |number: u32| format!("git switch -q -c agents/pulsar/builder/issue-{number} --no-track origin/{TARGET}");
+    let claims = |number: u32| format!("{} && pulsar push", new(number));
+    stage.session("builder", vec![does(claims(5)), refused(new(6))]);
+    let call = stage.world.sessions().pop().expect("a session")["calls"][1].clone();
+    assert!(call["refusal"].as_str().is_some_and(|why| why.contains("#5 has no pull request yet")), "{call:#}");
+
+    let rework = stage.work(7);
+    stage.issue(7, bot(), &["changes-requested"]);
+    stage.pulls(&[&rework]);
+    let goes_on = format!("git switch -q -c {0} --no-track origin/{0}", rework.branch);
+    let pushes = "echo 'x = 2' > list.py && git add list.py && git commit -q -m list && pulsar push";
+    stage.session("builder", vec![does(goes_on), does(pushes), does(new(8))]);
 }
 
 /// Each form of a push, in one session: what it says, what reaches GitHub, and what stays in the folder of the requests.
