@@ -352,9 +352,11 @@ function branches(app, act, m) {
   const w = m.way, {ui} = app;
   if (!w) return null;
   const now = {branch: w.set_branch, next: w.set_next, ask: w.ask || 'goal done'};
-  const open = ui.way?.number === m.number, to = open && {...now, ...ui.way.to};
+  const open = ui.way?.number === m.number, typed = open && {...now, ...ui.way.to};
+  // Only a branch of its own goes on to another one. The usual branch goes into the default one.
+  const own = open && !!typed.branch && typed.branch !== w.usual, to = open && {...typed, next: own ? typed.next : ''};
   const set = (key, value) => { ui.way.to[key] = value; act.redo(); };
-  const branch = (key, label) => h('label', null, label, h('input', {id: `way-${key}`, maxlength: 120, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'The usual one', value: to[key], oninput: e => set(key, e.target.value.trim())}));
+  const branch = (key, label) => h('label', null, label, h('input', {id: `way-${key}`, maxlength: 120, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'The usual one', value: typed[key], oninput: e => set(key, e.target.value.trim())}));
   // A line that cannot be read is repaired by a save, also of the usual values.
   const changed = open && (w.fault || Object.keys(now).some(k => to[k] !== now[k]));
   return h('section', {class: 'way-of', key: 'branch'}, h('h3', null, 'Branch'),
@@ -363,9 +365,9 @@ function branches(app, act, m) {
     w.changes?.length > 0 && h('details', {key: 'changes'}, h('summary', null, 'The changes that are ahead'), w.changes.map(c => h('p', {key: c.number}, link(c.url, `#${c.number} ${c.title}`)))),
     !open ? acts(press('Change the branch', () => { ui.way = {number: m.number, to: {}}; act.redo(); }))
       : h('div', {class: 'pan'},
-        branch('branch', 'The work is collected on'), branch('next', 'Then it goes into'),
+        branch('branch', 'The work is collected on'), own && branch('next', 'Then it goes into'),
         h('label', null, 'Ask me to merge', select(Object.entries(WHEN), to.ask, v => set('ask', v), {'aria-label': 'Ask me to merge'})),
-        changed && h('p', {role: 'status'}, `New tasks will be collected on ${to.branch || 'the usual branch'}, and go into ${to.next || 'the usual next one'}. You are asked ${WHEN[to.ask]}. Tasks at work keep their branch.`),
+        changed && h('p', {role: 'status'}, `New tasks will be collected on ${to.branch || 'the usual branch'}, and go into ${own ? to.next || 'the usual branch' : w.main}. You are asked ${WHEN[to.ask]}. Tasks at work keep their branch.`),
         acts(press('Save', () => { ui.way = null; act.way(m, to); }, 'go', {disabled: !changed}), press('Cancel', () => { ui.way = null; act.redo(); }))));
 }
 

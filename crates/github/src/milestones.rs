@@ -334,9 +334,9 @@ pub struct Choices {
     pub ask: Option<Ask>,
 }
 
-/// Write the choices of a goal's way, for the person. `default` is the default branch. Each branch is checked before
-/// anything is read or written, so a refused one changes nothing.
-pub fn set_way(computer: &Computer, gh: &Gh, number: u64, choices: &Choices, default: &str) -> Result<()> {
+/// Write the choices of a goal's way, for the person. `default` is the default branch, and `usual` the one of a goal that
+/// chooses none. Each branch is checked before anything is read or written, so a refused one changes nothing.
+pub fn set_way(computer: &Computer, gh: &Gh, number: u64, choices: &Choices, default: &str, usual: &str) -> Result<()> {
     for branch in [&choices.branch, &choices.next].into_iter().flatten().filter(|branch| !branch.is_empty()) {
         Collection::of(branch, default)?;
     }
@@ -351,7 +351,7 @@ pub fn set_way(computer: &Computer, gh: &Gh, number: u64, choices: &Choices, def
     if before.creator.as_ref().is_some_and(|by| by.kind == "Bot" || by.login.ends_with("[bot]")) {
         return fail(format!("an app made milestone {number}, so its choices count for nothing. Make one of your own"));
     }
-    let lines = lines_of(&way::counted(computer, None, &before)?, choices, default)?;
+    let lines = lines_of(&way::counted(computer, None, &before)?, choices, default, usual)?;
     keep(computer, number, &before)?;
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let text = with_rank(&way::with_choices(before.description.as_deref().unwrap_or(""), &lines), rank_of(&before));
@@ -360,7 +360,7 @@ pub fn set_way(computer: &Computer, gh: &Gh, number: u64, choices: &Choices, def
 }
 
 /// The lines at the end of the text, from those that count now and what the person chose. The usual choice writes none.
-fn lines_of(counted: &str, choices: &Choices, default: &str) -> Result<Vec<String>> {
+fn lines_of(counted: &str, choices: &Choices, default: &str, usual: &str) -> Result<Vec<String>> {
     // A line that cannot be read is repaired by naming all three.
     let all = choices.branch.is_some() && choices.next.is_some() && choices.ask.is_some();
     let now = if all { Way::default() } else { Way::of_text(counted, default)? };
@@ -368,7 +368,17 @@ fn lines_of(counted: &str, choices: &Choices, default: &str) -> Result<Vec<Strin
         Some(branch) => branch.clone(),
         None => now.map_or_else(String::new, |branch| branch.branch().to_string()),
     };
-    let (branch, next) = (of(&choices.branch, now.collect), of(&choices.next, now.next));
+    let (branch, mut next) = (of(&choices.branch, now.collect), of(&choices.next, now.next));
+    // The runner carries on only a branch of the goal's own. A `Next:` without one would promise what never happens.
+    if branch.is_empty() || branch == usual {
+        if choices.next.as_ref().is_some_and(|chosen| !chosen.is_empty()) {
+            return fail(format!(
+                "nothing was written: the usual branch `{usual}` goes into `{default}` only. Give the goal a branch of its own \
+                 to choose where its work goes next"
+            ));
+        }
+        next = String::new();
+    }
     let ask = choices.ask.unwrap_or(now.ask);
     let mut lines: Vec<String> = [("Branch", &branch), ("Next", &next)]
         .iter()

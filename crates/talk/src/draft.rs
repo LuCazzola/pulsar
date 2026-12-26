@@ -107,6 +107,9 @@ impl Draft {
             )];
         }
         let mut faults = self.milestone().err().unwrap_or_default();
+        if !self.next.is_empty() && self.branch.is_empty() {
+            faults.push("`next` does nothing without a `branch`: name the branch of the goal, or leave `next` empty".into());
+        }
         let names = strict::RULES.map(|rule| format!("`{}: {}`", rule.name, rule.values[1]));
         let named = |line: &&String| strict::RULES.iter().any(|rule| line.starts_with(&format!("{}: ", rule.name)));
         if let Some(line) = self.how_to_work.iter().find(|line| !named(line)) {
@@ -211,6 +214,7 @@ mod tests {
             ("done_when", json!(vec!["x"; 13]), "13 lines"),
             ("branch", json!("main"), "can collect no work"),
             ("next", json!("agents/pulsar/a\nRank: 1"), "one line"),
+            ("next", json!("agents/pulsar/night"), "without a `branch`"),
             ("ask", json!("sometimes"), "`Ask:` is one of"),
             ("outcome", json!(key), "a line of a file here"),
             ("limits", json!([key]), "a line of a file here"),

@@ -6,6 +6,7 @@ use base::repository::Clone;
 use base::{Computer, Fault, Result, fail, files, routines};
 use clap::{ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Subcommand, ValueEnum};
 use github::ask::{Draft, Kind};
+use github::branches;
 use github::loops;
 use github::milestones::{Due, Milestone};
 use github::notebook::{self, Page};
@@ -400,7 +401,9 @@ fn way_of(computer: &Computer, gh: &Gh, number: u64, branches: [Option<String>; 
     let choices = milestones::Choices { branch, next, ask: ask.as_deref().and_then(Ask::of_word) };
     let repository: serde_json::Value = gh.get("")?;
     let default = repository["default_branch"].as_str().unwrap_or("");
-    milestones::set_way(computer, gh, number, &choices, default)?;
+    let targets = routines::of(computer, &routines::named_or_here(computer, "")?);
+    let usual = branches::usual(targets.iter().map(|routine| routine.text("target")));
+    milestones::set_way(computer, gh, number, &choices, default, &usual)?;
     computer.tell(format!("milestone {number}: saved. Tasks at work keep their branch."));
     Ok(())
 }

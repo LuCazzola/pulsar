@@ -69,7 +69,7 @@ export function full() {
   const chart = {kind: 'chart', alt: 'a', chart: {type: 'line', unit: 'a', x: ['a', 'a'], series: [{name: 'a', values: [1, 2], main: true}]}};
   const result = {id: 'r1', title: 'a', text: 'a', state: 'a', number: 5, url, media: chart, say}, task = {number: 1, title: 'a', state: 'a', when: 'a', url};
   const small = state(), running = {agent: 'a', since: 'a', does: 'a', url, restless_until: 'a', stops: 'a', branch: 'a'};
-  const way = {branch: 'a', next: 'a', main: 'a', ask: 'never', set_branch: 'a', set_next: 'a', ahead: 1, changes: [{number: 1, title: 'a', url}], fault: ''};
+  const way = {branch: 'a', next: 'a', main: 'a', usual: 'a', ask: 'never', set_branch: 'a', set_next: 'a', ahead: 1, changes: [{number: 1, title: 'a', url}], fault: ''};
   return {...small, goal,
     constellations: [{...small.constellations[0], running}],
     asks: ['yes-no', 'choice', 'text', 'merge'].map(kind => ({...question, kind, options: [option], media: chart})),

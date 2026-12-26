@@ -47,7 +47,7 @@ export const word = (table, key) => Object.hasOwn(table, key) ? table[key] : und
 const said = v => rows(v, s => ({who: s.who === 'person' ? 'person' : 'agent', text: str(s.text), when: str(s.when)}));
 
 // The branches of a goal. None where an older pulsar wrote. A count that is not a whole number is not known.
-const wayOf = (w, at) => some(w) ? {branch: str(w.branch, 120), next: str(w.next, 120), main: str(w.main, 120), ask: str(w.ask, 20), set_branch: str(w.set_branch, 120), set_next: str(w.set_next, 120),
+const wayOf = (w, at) => some(w) ? {branch: str(w.branch, 120), next: str(w.next, 120), main: str(w.main, 120), usual: str(w.usual, 120), ask: str(w.ask, 20), set_branch: str(w.set_branch, 120), set_next: str(w.set_next, 120),
   ahead: Number.isInteger(w.ahead) && w.ahead >= 0 ? w.ahead : null, fault: str(w.fault, 400), changes: rows(w.changes, c => ({number: num(c.number), title: str(c.title), url: at(c.url)}))} : null;
 
 // `repo`: the project that the file stands under.
@@ -199,9 +199,9 @@ export function ahead(state, waiting) {
       .concat(s.milestones.filter(m => !b.order.flat().includes(m.number)));
     if (b.do === 'milestone-close') s.milestones = s.milestones.filter(m => m.number !== b.number);
     if (b.do === 'milestone-due') s.milestones.filter(m => m.number === b.number).forEach(m => { m.due = b.due; });
-    // Which branch is the usual one, the computer knows. A new branch has no count yet.
+    // Only a branch of its own goes where `next` says, as the computer has it. A new branch has no count yet.
     if (b.do === 'milestone-way') s.milestones.filter(m => m.number === b.number && m.way).forEach(m => {
-      const w = m.way, branch = b.branch || w.branch, next = b.next || w.next, moved = branch !== w.branch || next !== w.next;
+      const w = m.way, branch = b.branch || w.usual || w.branch, own = w.usual && branch !== w.usual, next = !w.usual ? b.next || w.next : own ? b.next || w.usual : w.main, moved = branch !== w.branch || next !== w.next;
       m.way = {...w, set_branch: b.branch, set_next: b.next, ask: b.ask, branch, next, fault: '', ...(moved && {ahead: null, changes: []})};
     });
     if (b.do === 'set' && c) {

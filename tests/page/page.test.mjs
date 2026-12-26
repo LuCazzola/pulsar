@@ -641,6 +641,41 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  it('a goal with long branch names reads at 320 pixels, in the list and on its page with the form open', async t => {
+    const long = `agents/pulsar/${'longbranch'.repeat(9)}`, url = 'https://github.com/me/app/pull/1';
+    const way = {branch: long, next: 'agents/pulsar/main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: long, set_next: '', ahead: 2, changes: [{number: 1, title: 'x'.repeat(90), url}], fault: ''};
+    const one = state().milestones[0], task = {number: 5, title: 'A task', state: 'in-progress', url, branch: long};
+    const page = await signed(t, {github: new GitHub(state({milestones: [{...one, way}], tasks: [task]}))});
+    await page.call('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
+    const wide = () => page.js(`[...document.querySelectorAll('main *')].filter(e => !e.ownerSVGElement)
+      .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > 320.5); }).map(e => e.outerHTML.slice(0, 120))`);
+    await tab(page, 'work');
+    await page.says('2 changes ahead');
+    assert.deepEqual(await wide(), [], 'the list of goals is wider than the screen');
+    await tab(page, 'work/7');
+    await page.press('Change the branch');
+    await page.wait(`!!document.querySelector('#way-next')`);
+    await page.js(`document.querySelector('.way-of details').open = true`);
+    assert.deepEqual(await wide(), [], 'the page of the goal is wider than the screen');
+    assert.deepEqual(page.errors, []);
+  });
+
+  it('a goal on the usual branch offers no next branch, and a saved one shows the way that the computer takes', async t => {
+    const way = {branch: 'agents/pulsar/main', next: 'main', main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: '', set_next: '', ahead: 0, changes: [], fault: ''};
+    const one = state().milestones[0], page = await signed(t, {github: new GitHub(state({milestones: [{...one, way}]}))});
+    await tab(page, 'work/7');
+    await page.press('Change the branch');
+    const next = () => page.js(`!!document.querySelector('#way-next')`);
+    assert.equal(await next(), false);
+    await page.type('#way-branch', 'agents/pulsar/night');
+    assert.equal(await next(), true);
+    await page.type('#way-branch', 'agents/pulsar/main');
+    assert.equal(await next(), false);
+    const read = await inPage(page, 'logic', `const way = ${JSON.stringify({...way, branch: 'agents/pulsar/night', next: 'agents/pulsar/main', set_branch: 'agents/pulsar/night'})};
+      return m.ahead({milestones: [{number: 7, way}], asks: [], constellations: [], computers: [], talks: [], jobs: []}, [{phase: 'sent', body: {do: 'milestone-way', number: 7, branch: '', next: '', ask: 'goal done'}}]).milestones[0].way;`);
+    assert.deepEqual([read.branch, read.next], ['agents/pulsar/main', 'main']);
+  });
+
   it('an answer leaves as one request, with the id of its question', async t => {
     const second = {...question, id: 'issue-13', title: 'And this?', head: 'b'.repeat(40)}, page = await signed(t, {github: new GitHub(state({asks: [question, second]}))});
     await page.press('Question 2 of 2');

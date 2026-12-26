@@ -1129,6 +1129,8 @@ fn branches_that_cannot_be_chosen_are_refused_and_nothing_is_written() {
         (way(4, "agents/pulsar/rust", ""), "closed"),
         (way(1, "agents/pulsar/rust", ""), "pulsar's own"),
         (way(3, "agents/pulsar/rust", "agents/pulsar/rust"), "names the branch"),
+        (way(3, "", "agents/pulsar/night"), "a branch of its own"),
+        (way(3, "agents/pulsar/main", "agents/pulsar/night"), "a branch of its own"),
     ] {
         let (ok, said) = place.does_one("milestone-way", keys.clone());
         assert!(!ok && said.contains(why), "{keys}: {said}");

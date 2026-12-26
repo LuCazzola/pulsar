@@ -26,6 +26,8 @@ pub struct Shown {
     pub next: String,
     /// The default branch of the repository.
     pub main: String,
+    /// The branch of a goal that chooses none.
+    pub usual: String,
     /// `each change`, `goal done` or `never`, "" when the choice cannot be read.
     pub ask: String,
     /// What the milestone itself names, "" for the usual one.
@@ -60,7 +62,7 @@ impl Shown {
                 let lines = way::chosen(milestone);
                 let lines: Vec<&str> = lines.lines().collect();
                 let fault = format!("{}. The text says: {}", fault.first_line(), lines.join(" | "));
-                Shown { main, fault: cut(&plain_line(&fault), 4 * TITLE), ..Shown::default() }
+                Shown { main, usual: usual.to_string(), fault: cut(&plain_line(&fault), 4 * TITLE), ..Shown::default() }
             }
         }
     }
@@ -69,13 +71,15 @@ impl Shown {
         let named = |branch: &Option<way::Collection>| branch.as_ref().map_or_else(String::new, |one| one.branch().to_string());
         let (set_branch, set_next) = (named(&way.collect), named(&way.next));
         let branch = if set_branch.is_empty() { usual.to_string() } else { set_branch.clone() };
+        // What the runner does: only a branch of its own is carried on, and it goes into the usual one when `Next:` names
+        // none. The usual branch goes into the default one, whatever `Next:` says.
         let next = match &set_next {
-            // A branch of its own goes into the usual one first, and that one into the default branch.
-            next if next.is_empty() && branch != usual => usual.to_string(),
-            next if next.is_empty() => main.clone(),
+            _ if branch == usual => main.clone(),
+            next if next.is_empty() => usual.to_string(),
             next => next.clone(),
         };
-        Shown { branch, next, main, ask: way.ask.word().into(), set_branch, set_next, ..Shown::default() }
+        let usual = usual.to_string();
+        Shown { branch, next, main, usual, ask: way.ask.word().into(), set_branch, set_next, ..Shown::default() }
     }
 
     /// The same in one sentence, for the terminal.
@@ -172,6 +176,14 @@ mod tests {
         let own = shown("Branch: agents/pulsar/rust\nAsk: never");
         assert_eq!((own.branch.as_str(), own.next.as_str(), own.ask.as_str()), ("agents/pulsar/rust", COLLECT, "never"));
         assert_eq!(shown("Branch: agents/pulsar/rust\nNext: agents/pulsar/night").next, "agents/pulsar/night");
+    }
+
+    #[test]
+    fn a_next_of_a_goal_on_the_usual_branch_is_not_shown_as_its_way() {
+        for lines in ["Next: agents/pulsar/night", "Next: agents/pulsar/main", "Branch: agents/pulsar/main\nNext: agents/pulsar/night"] {
+            let one = shown(lines);
+            assert_eq!((one.branch.as_str(), one.next.as_str()), (COLLECT, "main"), "{lines}");
+        }
     }
 
     #[test]

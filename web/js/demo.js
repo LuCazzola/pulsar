@@ -12,7 +12,7 @@ const tide = wind => HOURS.map((_, i) => Math.round((2.1 + 1.3 * Math.sin((i - 3
 const job = (id, name, more) => ({id, name, issue: 0, place: 'attic', state: 'running', note: '', gpus: 1, progress: null, asked: ago(400), started: '', ended: '', hours: 4, most: 6, files: 0, stopping: false, say: [], thinking: false, why: '', ...more});
 const spot = (name, about, more) => ({name, kind: 'ssh', about, jobs: 0, jobs_most: 1, gpus: [{name: 'Example GPU', gb: 24, taken: false}], away: '', needs_login: false, ready: true, ...more});
 // The way of a goal's branch. `set` names what the milestone itself chooses.
-const way = (branch, next, ahead, changes, more) => ({branch, next, main: 'main', ask: 'goal done', set_branch: '', set_next: '', ahead, changes, fault: '', ...more});
+const way = (branch, next, ahead, changes, more) => ({branch, next, main: 'main', usual: 'agents/pulsar/main', ask: 'goal done', set_branch: '', set_next: '', ahead, changes, fault: '', ...more});
 const item = (id, title, text, state, number, media = null, say = []) => ({id, title, text, state, number, url: `${at}issues/${number}`, media, say});
 
 function project() {
