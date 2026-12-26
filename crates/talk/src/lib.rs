@@ -6,7 +6,8 @@
 //!
 //! - [`Talks`] is what the person can ask for: `start`, `answer`, `create`, `cancel` and `ask_about`.
 //! - [`Talks::look`] starts the turns that wait, each in a thread, and ends the talks that nobody answers.
-//! - [`Talks::shown`] and [`Talks::shown_jobs`] are what the page shows.
+//!
+//! The page reads the records itself: `page::shown_talks` is what it shows of them.
 mod draft;
 mod interview;
 mod job;
@@ -15,14 +16,12 @@ mod question;
 mod record;
 mod turn;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use base::repository::Clone;
 use base::{Computer, Result, consent, fail, pause};
 use run::disk::{Limits, has_room};
 use run::spend::{Budget, Ledger};
-use serde_json::Value;
 
 pub use job::{Job, Jobs};
 pub use look::Turns;
@@ -52,16 +51,6 @@ impl Talks {
         self.store.load(id)?;
         self.store.drop(id)?;
         Ok("The talk is cancelled.".into())
-    }
-
-    /// The interviews, as `state.json` has them.
-    pub fn shown(&self) -> Vec<Value> {
-        self.every().iter().filter_map(interview::shown).collect()
-    }
-
-    /// What was said about each job, by the id of the job.
-    pub fn shown_jobs(&self) -> BTreeMap<String, Value> {
-        self.every().iter().filter_map(job::shown).collect()
     }
 
     /// Each talk, the oldest first. A damaged record holds up no other one.

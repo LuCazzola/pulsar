@@ -361,61 +361,39 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
     if !matches!(command, Command::Compare(_)) {
         computer.keep_private();
     }
-    match command {
+    Ok(match command {
         // What a session downloaded or copied must not become the program of the timers and the hooks.
         Command::Install | Command::Update { .. } if base::computer::in_session_of_an_agent() => {
             return fail("`pulsar install` and `pulsar update` are the owner's; an agent session does not run them");
         }
-        Command::Install => install::install(computer)?,
-        Command::Update { back: true } => install::back(computer)?,
-        Command::Update { back: false } => install::update(computer, &download::file)?,
-        Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?,
-        Command::Team { action: Team::Take { file } } => team::take(computer, &file)?,
-        Command::Compare(compare) => update::compare(computer, &compare)?,
-        Command::Show(asked) => page::show(computer, &asked)?,
-        Command::Setup { step: Some(Setup::Plan(asked)), path } => setup::plan(computer, &path, asked.answers.as_deref())?,
-        Command::Page(asked) => page::page(computer, &asked)?,
-        Command::PageLook => requests::page_look(computer)?,
-        Command::Publish { repo } => {
-            if !page::publish(computer, &routines::named_or_here(computer, &repo)?) {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-        Command::Setup { step: Some(Setup::Clean), path } => update::clean(computer, &path)?,
-        Command::Setup { step: Some(Setup::Status), path } => return setup::status(computer, &path),
-        Command::Setup { step: Some(Setup::Apply(asked)), path } => return setup::apply(computer, &path, Some(&asked)),
-        Command::Setup { step: None, path } => return setup::apply(computer, &path, None),
-        Command::Verify { path, login, plan } => {
-            if !verify::verify(computer, &path, login, &plan)? {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-        Command::Doctor { path, plugin } => {
-            if !doctor::doctor(computer, &path, plugin.as_deref())? {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-        Command::Sync { path } => sync::in_checkout(computer, &path)?,
-        Command::Run { id } => {
-            if !passes::run(computer, &id)? {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
+        Command::Install => install::install(computer)?.ends(),
+        Command::Update { back: true } => install::back(computer)?.ends(),
+        Command::Update { back: false } => install::update(computer, &download::file)?.ends(),
+        Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?.ends(),
+        Command::Team { action: Team::Take { file } } => team::take(computer, &file)?.ends(),
+        Command::Compare(compare) => update::compare(computer, &compare)?.ends(),
+        Command::Show(asked) => page::show(computer, &asked)?.ends(),
+        Command::Setup { step: Some(Setup::Plan(asked)), path } => setup::plan(computer, &path, asked.answers.as_deref())?.ends(),
+        Command::Page(asked) => page::page(computer, &asked)?.ends(),
+        Command::PageLook => requests::page_look(computer)?.ends(),
+        Command::Publish { repo } => page::publish(computer, &routines::named_or_here(computer, &repo)?).ends(),
+        Command::Setup { step: Some(Setup::Clean), path } => update::clean(computer, &path)?.ends(),
+        Command::Setup { step: Some(Setup::Status), path } => setup::status(computer, &path)?,
+        Command::Setup { step: Some(Setup::Apply(asked)), path } => setup::apply(computer, &path, Some(&asked))?,
+        Command::Setup { step: None, path } => setup::apply(computer, &path, None)?,
+        Command::Verify { path, login, plan } => verify::verify(computer, &path, login, &plan)?.ends(),
+        Command::Doctor { path, plugin } => doctor::doctor(computer, &path, plugin.as_deref())?.ends(),
+        Command::Sync { path } => sync::in_checkout(computer, &path)?.ends(),
+        Command::Run { id } => passes::run(computer, &id)?.ends(),
         Command::Restless { constellation, hours, repo, goal, prefer, until, cycle } => {
             let repo = routines::named_or_here(computer, &repo)?;
             let going_on = (!until.is_empty()).then_some(GoingOn { until, passes: cycle });
-            if !restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on })? {
-                return Ok(ExitCode::FAILURE);
-            }
+            restless::restless(computer, &Asked { repo, constellation, hours, goal, prefer, going_on })?.ends()
         }
-        Command::Review { pr, repo } => {
-            if !review::review(computer, &routines::named_or_here(computer, &repo)?, pr)? {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-        Command::List => show::list(computer)?,
-        Command::Logs { id, n } => show::logs(computer, &id, n)?,
-        Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?,
+        Command::Review { pr, repo } => review::review(computer, &routines::named_or_here(computer, &repo)?, pr)?.ends(),
+        Command::List => show::list(computer)?.ends(),
+        Command::Logs { id, n } => show::logs(computer, &id, n)?.ends(),
+        Command::Status { repo } => show::status(computer, &routines::named_or_here(computer, &repo)?)?.ends(),
         Command::Pause { repo } => {
             let repo = pause::known(computer, &repo)?;
             pause::put(computer, &repo)?;
@@ -423,11 +401,13 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             if let Some(jobs) = jobs::view::going_on(computer, &repo) {
                 computer.tell(jobs);
             }
+            ExitCode::SUCCESS
         }
         Command::Resume { repo } => {
             let repo = pause::known(computer, &repo)?;
             pause::lift(computer, &repo, at_terminal())?;
             computer.tell(format!("{repo}: resumed"));
+            ExitCode::SUCCESS
         }
         Command::Stop { constellation, round, undo, repo } => {
             let repo = routines::named_or_here(computer, &repo)?;
@@ -438,6 +418,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             let after = if round { After::Round } else { After::Session };
             computer.tell(if undo { stop::undo(computer, &routine)? } else { stop::plan(computer, &routine, after)? });
             preflight::show_on_the_page(computer, &repo);
+            ExitCode::SUCCESS
         }
         Command::Set { setting, value, unset, json, repo } => {
             let change = Change { repo: &repo, setting: &setting, value: value.as_deref(), unset };
@@ -445,37 +426,27 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
                 return Ok(answer(computer, &change));
             }
             set::set(computer, &change, &agents::Asked(computer))?;
+            ExitCode::SUCCESS
         }
-        Command::Accept { repo } => accept::accept(computer, &repo)?,
-        Command::Account { folder, repo, harness } => {
-            if !agents::account(computer, folder.as_deref(), &repo, &harness)? {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-        Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?,
-        Command::App { repo, key } => {
-            if !app::app(computer, &repo, key.as_deref())? {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
+        Command::Accept { repo } => accept::accept(computer, &repo)?.ends(),
+        Command::Account { folder, repo, harness } => agents::account(computer, folder.as_deref(), &repo, &harness)?.ends(),
+        Command::Available { json, details, repo } => agents::available(computer, &repo, json, details)?.ends(),
+        Command::App { repo, key } => app::app(computer, &repo, key.as_deref())?.ends(),
         Command::Agent { file } => {
             let problems = constellations::agent_problems(&file)?;
-            if !problems.is_empty() {
+            if problems.is_empty() {
+                computer.tell("the agent's file is complete");
+            } else {
                 computer.tell(problems.iter().map(|problem| format!("- {problem}")).collect::<Vec<_>>().join("\n"));
-                return Ok(ExitCode::FAILURE);
             }
-            computer.tell("the agent's file is complete");
+            problems.is_empty().ends()
         }
-        Command::Constellation { action } => constellation(computer, &action)?,
-        Command::Place { action } => place::place(computer, action)?,
-        Command::Places => job::places(computer)?,
-        Command::Job { action } => {
-            if !job::job(computer, action)? {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
-        Command::JobLook => jobs::watcher::watch(computer)?,
-        Command::OnGithub(command) => on_github::run(computer, command)?,
+        Command::Constellation { action } => constellation(computer, &action)?.ends(),
+        Command::Place { action } => place::place(computer, action)?.ends(),
+        Command::Places => job::places(computer)?.ends(),
+        Command::Job { action } => job::job(computer, action)?.ends(),
+        Command::JobLook => jobs::watcher::watch(computer)?.ends(),
+        Command::OnGithub(command) => on_github::run(computer, command)?.ends(),
         Command::Hook { .. }
         | Command::RoleGuard { .. }
         | Command::LoginGuard { .. }
@@ -483,8 +454,24 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         | Command::TalkGuard { .. } => {
             unreachable!("main answers for a guard and a hook")
         }
+    })
+}
+
+/// How a command that met no fault ends: `false` is a command that already said why it did not do its work.
+trait Ends {
+    fn ends(self) -> ExitCode;
+}
+
+impl Ends for () {
+    fn ends(self) -> ExitCode {
+        ExitCode::SUCCESS
     }
-    Ok(ExitCode::SUCCESS)
+}
+
+impl Ends for bool {
+    fn ends(self) -> ExitCode {
+        if self { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    }
 }
 
 /// `pulsar set --json`: one JSON object on standard output, also for a fault.

@@ -211,6 +211,11 @@ pub fn read(computer: &Computer, id: &str) -> Result<Option<Job>> {
     if job.id == id { Ok(Some(job)) } else { Err(damaged(Fault::new("it has the name of another job"))) }
 }
 
+/// The job of this name, when it is one of this project: a project sees none of another's.
+pub fn of_repo(computer: &Computer, repo: &str, id: &str) -> Result<Option<Job>> {
+    Ok(read(computer, id)?.filter(|job| job.repo == repo))
+}
+
 /// The jobs, the oldest first, and what is wrong with each record that cannot be read.
 pub fn all(computer: &Computer) -> (Vec<Job>, Vec<Fault>) {
     let there = fs::read_dir(folder(computer)).into_iter().flatten().flatten();
@@ -328,6 +333,7 @@ pub fn keep_timer(computer: &Computer) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use base::systemd::Systemd;
     use serde_json::json;
 
     use super::*;
@@ -352,5 +358,18 @@ mod tests {
         }
         assert!(now().ends_with("+00:00") && now().len() == job.asked.len() && hours_since(&now()) < 0.01, "{}", now());
         assert!(serde_json::from_value::<Job>(json!({"id": "j0123abcd"})).is_err(), "a record that is not whole");
+    }
+
+    #[test]
+    fn a_project_finds_none_of_another_ones_jobs() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let units = Systemd { units: at.join("units"), live: false };
+        let computer = Computer::at(at, at.join("state"), at.join("config"), units, Vec::new());
+        let job = Job { id: "j00000001".into(), repo: "demo".into(), ..Job::default() };
+        std::fs::create_dir_all(job.folder(&computer)).expect("a folder");
+        save(&computer, &job).expect("saved");
+        let found = |repo| of_repo(&computer, repo, &job.id).expect("a whole record").is_some();
+        assert!(found("demo") && !found("other"));
     }
 }

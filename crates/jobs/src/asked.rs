@@ -344,7 +344,7 @@ pub fn look(asker: &Asker, act: &Act, answers: &Path) -> Result<String> {
         }
         Act::Of(id, act) => (id, act),
     };
-    let Some(job) = store::read(computer, id)?.filter(|job| job.repo == asker.repo) else {
+    let Some(job) = store::of_repo(computer, asker.repo, id)? else {
         return fail("this project has no such job: `pulsar job list` shows them");
     };
     match act {

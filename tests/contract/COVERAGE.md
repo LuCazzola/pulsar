@@ -21,9 +21,9 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `account` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `available` | `setup::available_names_the_agents_and_the_timers` |
 | `app` | `setup::the_key_of_the_app_comes_to_this_computer_alone`, `setup::the_app_of_somebody_else_is_not_kept`, `setup::a_second_computer_gets_a_key_and_no_second_app` |
-| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `commands::set_refuses_what_the_coding_agent_does_not_have`. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
+| `set` | `commands::status_shows_the_settings_that_the_agents_run_with` sets one model. `commands::set_refuses_what_the_coding_agent_does_not_have`, `commands::set_gives_the_old_file_back_when_the_change_fails`. `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
-| `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer` |
+| `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer`, `commands::constellation_gives_the_old_file_back_when_the_change_fails` |
 | `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
 | `status` | `commands::status_shows_the_settings_that_the_agents_run_with`, `commands::status_counts_the_ready_tasks_of_each_line` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |

@@ -97,11 +97,9 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
     if let Some(problem) = changes.iter().find_map(|(key, value)| local::problem(&keys, key, value.as_ref()?)) {
         return fail(problem);
     }
-    let path = local::path(computer, repo);
-    let before = files::text(&path)?;
-    let write = || {
+    local::or_restore(computer, repo, "", |before| {
         if changes.is_empty() {
-            files::write_whole(&path, &local::without_table(before.as_deref().unwrap_or(""), &table))?;
+            files::write_whole(&local::path(computer, repo), &local::without_table(before.unwrap_or(""), &table))?;
         }
         // Each new line goes to the top of its table, so the last one is written first.
         changes.iter().rev().try_for_each(|(key, value)| local::change(computer, repo, &table, key, value.as_ref()))?;
@@ -109,10 +107,6 @@ pub fn change(computer: &Computer, repo: &str, name: &str, action: &Action) -> R
         sync::repository(computer, repo, url)?;
         let gone = !routines::path_of(computer, &id).exists();
         if gone == matches!(action, Action::Remove) { Ok(()) } else { fail("something changed meanwhile: look again") }
-    };
-    write().or_else(|fault: Fault| {
-        local::restore(computer, repo, before.as_deref())?;
-        fail(format!("nothing changed: {fault}"))
     })
 }
 

@@ -52,6 +52,11 @@ pub fn setup_unfinished(computer: &Computer, repo: &str) -> bool {
     !ready && !routines::of(computer, repo).iter().any(|routine| routine.constellation().is_some())
 }
 
+/// Whether a repository is set up: its settings say that a session tested the checks in its sandbox.
+pub fn is_verified(config: &Table) -> bool {
+    tables::says(tables::table(config, "sandbox").get("verified"))
+}
+
 pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     let clone = Clone::open(computer, repo, url)?;
     if let Some(now) = clone.moved_default() {
@@ -63,7 +68,7 @@ pub fn repository(computer: &Computer, repo: &str, url: &str) -> Result<()> {
     }
     let Some(config) = clone.config()? else { return fail(format!("no {CONFIG} on the default branch yet; sync again after it merges")) };
     let sandbox = tables::table(&config, "sandbox");
-    if !tables::says(sandbox.get("verified")) {
+    if !is_verified(&config) {
         return fail(format!("sandbox is not verified in {CONFIG}; finish /pulsar:init first"));
     }
     if setup_unfinished(computer, repo) {

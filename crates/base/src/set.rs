@@ -149,14 +149,11 @@ pub fn set(computer: &Computer, change: &Change, agents: &dyn CodingAgents) -> R
     } else {
         Vec::new()
     };
-    let before = files::text(&local::path(computer, repo))?;
-    let changed = local::change(computer, repo, &table, key, value.as_ref())
-        .and_then(|()| also.iter().try_for_each(|(other, new)| local::change(computer, repo, &table, other, new.as_ref())))
-        .and_then(|()| sync::repository(computer, repo, routine.text("url")));
-    if let Err(fault) = changed {
-        local::restore(computer, repo, before.as_deref())?;
-        return fail(format!("nothing changed, {} stays as it was: {fault}", change.setting));
-    }
+    local::or_restore(computer, repo, &format!(", {} stays as it was", change.setting), |_| {
+        local::change(computer, repo, &table, key, value.as_ref())?;
+        also.iter().try_for_each(|(other, new)| local::change(computer, repo, &table, other, new.as_ref()))?;
+        sync::repository(computer, repo, routine.text("url"))
+    })?;
     let setting = [Some(name.as_str()), middle.as_deref(), Some(key)].into_iter().flatten().collect::<Vec<_>>().join(".");
     let line = if is_agent {
         let now = routines::load(computer, routine.id())?;
