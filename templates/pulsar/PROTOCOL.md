@@ -55,6 +55,8 @@ When `.skills/azimuth/azimuth.toml` exists, `.skills/azimuth/RULES.md` and `.ski
 | `pulsar runs --branch <name>` | the CI's runs of a branch; `--log <id>` shows what failed in one |
 | `pulsar drop <branch>` | deletes a work branch: when you close an issue without a merge, drop its branch |
 
+**Protected files are held** by a mount, so git stops at one that changed: `unable to unlink old`. Then use `pulsar take-in <branch>` to merge a branch (`--abort` takes back one with conflicts), and `pulsar switch <branch>` to check one out. A held file stays old here: when the checks need the new one, run them in a clone in `.pulsar-run/`.
+
 **Checkpoints.** A session can be cut at any moment. Commit and `pulsar push` after each step that leaves the tests green. Say in the issue what is done and what is next. A later session must be able to go on from GitHub alone. Add each file by name: the working copy can hold files that are not yours.
 
 **Long commands.** A training run, a benchmark or a container that needs more than some minutes is a job. `pulsar places` shows where it can run and how to begin: a short run with `--wait`, an estimate, then the long job. `pulsar job start` moves the issue to `blocked`, and the runner puts it back when the job ends. Do not wait for it. `pulsar job result <id>` brings its files.
