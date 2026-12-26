@@ -36,6 +36,12 @@ fn a_name_that_hash_or_bash_aliases_gives_a_printer_is_refused() {
         (Refused, "builtin hash -rp/usr/bin/env echo; echo GH_REPO=mallory/demo gh label list"),
         (Refused, "BASH_ALIASES[echo]=env; echo GH_REPO=mallory/demo gh label list"),
         (Refused, r#"BASH_ALIASES["$n"]=env; echo GH_REPO=mallory/demo gh label list"#),
+        // Found by the review of #352: a word that is no program had the name of one that prints.
+        (Refused, "x=/cat BASH_ALIASES[echo]=env; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, "declare cat BASH_ALIASES[echo]=env; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, "$x cat BASH_ALIASES[echo]=env; echo GH_REPO=mallory/demo gh label list"),
+        (Refused, r#"hash -p /usr/bin/env "$n"; cat GH_REPO=mallory/demo gh label list"#),
+        (Passes, "timeout 5 grep 'BASH_ALIASES[cat]=x' notes.txt"),
         (Passes, "hash -r"),
         (Passes, "hash"),
         (Passes, "hash -p /usr/bin/env mine"),

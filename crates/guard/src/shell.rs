@@ -1601,21 +1601,29 @@ fn is_a_printer(word: &str) -> bool {
     PRINTS.contains(&base(word))
 }
 
+/// Whether a name is one of them, or can be: one that is not written out can be any name.
+fn can_be_a_printer(name: &str) -> bool {
+    is_a_printer(name) || name.contains(['$', '`'])
+}
+
 /// Whether a command gives such a name another meaning: `alias echo=env`, `hash -p /usr/bin/env cat` or `BASH_ALIASES[echo]=env`.
 pub fn renames_a_printer(words: &[String]) -> bool {
-    // A key that is not written out can be any name.
+    let (programs, _) = names(words);
     let in_the_table = |(at, word): (usize, &String)| {
-        // Behind a program that reads or prints, the word is its argument: `grep 'BASH_ALIASES[cat]=' notes`.
-        if words[..at].iter().any(|word| is_a_printer(word)) {
+        // The word is an argument where its program reads or prints: `grep 'BASH_ALIASES[cat]=' notes`. A `$x` in front can be
+        // empty, or a builtin that assigns.
+        let before = &programs[..programs.partition_point(|program| *program < at)];
+        let printed = before.last().is_some_and(|program| is_a_printer(&words[*program]));
+        if printed && !before.iter().any(|program| words[*program].starts_with('$')) {
             return false;
         }
         let key = word.strip_prefix("BASH_ALIASES[").filter(|_| is_assignment(word)).and_then(|rest| rest.split_once(']'));
-        key.is_some_and(|(key, _)| is_a_printer(key) || key.contains(['$', '`']))
+        key.is_some_and(|(key, _)| can_be_a_printer(key))
     };
     if words.iter().enumerate().any(in_the_table) {
         return true;
     }
-    names(words).0.into_iter().any(|at| {
+    programs.iter().any(|&at| {
         let args = &words[at + 1..];
         match base(&words[at]) {
             "alias" => args.iter().any(|word| word.split_once('=').is_some_and(|(name, _)| is_a_printer(name))),
@@ -1631,7 +1639,7 @@ fn hashes_a_printer(args: &[String]) -> bool {
     let Some(option) = option else { return false };
     // The path is joined to the option, or is the next word.
     let path = usize::from(args[option].find('p') == Some(args[option].len() - 1));
-    args.iter().skip(option + 1 + path).any(|name| is_a_printer(name))
+    args.iter().skip(option + 1 + path).any(|name| can_be_a_printer(name))
 }
 
 /// Whether a word names a shell. `$SHELL` and `$BASH` do: their values are known.
