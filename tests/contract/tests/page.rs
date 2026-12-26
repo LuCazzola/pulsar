@@ -23,6 +23,9 @@ fn contract() -> Value {
         {"kind": "text", "alt": "text", "chart": chart},
     ]});
     let options = json!([{"text": "text", "effect": "text"}]);
+    // The branches of a goal. `ahead` is null where GitHub did not say.
+    let way = json!({"branch": "text", "next": "text", "main": "text", "ask": "text", "set_branch": "text", "set_next": "text",
+                     "ahead": {"any of": ["null", "whole"]}, "fault": "text", "changes": [{"number": "whole", "title": "text", "url": "text"}]});
     let number = json!({"any of": ["null", "number"]});
     let time = json!({"any of": ["null", "time"]});
     json!({
@@ -40,13 +43,13 @@ fn contract() -> Value {
             "id": "text", "own": "yes or no", "changed": "yes or no", "does": "text", "on": "yes or no", "by_hand": "yes or no", "schedule": "text", "timezone": "text",
             "next": time, "rounds": "whole", "loop": ["text"], "first?": ["text"], "lines?": [{"id": "text", "mark": "text", "agents": ["text"]}],
             "agents": [{"id": "text", "harness": "text", "model": "text", "effort": "text", "method": "text", "methods": ["text"], "max_minutes": "whole", "max_tasks": "whole"}],
-            "running": {"any of": ["null", {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no", "stops": "text"}]},
+            "running": {"any of": ["null", {"agent": "text", "since": "time", "does": "text", "url": "text", "restless_until": time, "stopping": "yes or no", "stops": "text", "branch": "text"}]},
         }],
         "crew": [{"id": "text", "can": "text", "does": "text"}],
         "removed": ["text"],
         "milestones": [{"number": "whole", "short": "text", "title": "text", "plain": "text", "done_when": ["text"], "done": "whole", "total": "whole", "due": "day or empty",
-                        "rank": "whole", "url": "text"}],
-        "tasks": [{"number": "whole", "title": "text", "state": "text", "url": "text", "by": "text", "mark?": "text"}],
+                        "rank": "whole", "url": "text", "way?": way}],
+        "tasks": [{"number": "whole", "title": "text", "state": "text", "url": "text", "by": "text", "mark?": "text", "branch?": "text"}],
         "merged": [{"number": "whole", "title": "text", "when": "time", "url": "text"}],
         "runs": [{"constellation": "text", "started": "time", "ended": time, "outcome": "text", "line": "text", "cost_usd": number,
                   "sessions": [{"agent": "text", "line": "text", "cost_usd": number}]}],

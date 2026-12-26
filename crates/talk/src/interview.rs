@@ -30,13 +30,13 @@ const QUESTIONS_MOST: u32 = 40;
 #[serde(rename_all = "lowercase")]
 enum Message {
     Ask(Asked),
-    Draft(Draft),
+    Draft(Box<Draft>),
 }
 
 /// The same, checked.
 enum Said {
     Ask(Question),
-    Draft(Draft),
+    Draft(Box<Draft>),
 }
 
 impl Talks {
@@ -142,7 +142,7 @@ impl Talks {
                     Status::Asking
                 }
                 Said::Draft(draft) => {
-                    interview.draft = Some(draft);
+                    interview.draft = Some(*draft);
                     Status::Draft
                 }
             };
