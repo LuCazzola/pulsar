@@ -484,3 +484,93 @@ fn a_session_takes_its_next_task_by_the_time_that_is_left_and_after_a_pull_reque
     run.session(early);
     run.passes(&[&claim(8)]);
 }
+
+/// A milestone of the owner, with this under `## How to work`.
+fn goal(number: u64, title: &str, how: &str) -> Value {
+    let text = format!("It works.\n\n## Done when\n\n- `app export` writes a CSV file\n\n## How to work\n\n{how}\n");
+    json!({"number": number, "title": title, "description": text, "creator": owner()})
+}
+
+/// A planner, the milestone 3 "Export works" with `how`, and the issues 5 (the owner's) and 7 (the agents').
+fn with_a_goal(how: &str, note: Value) -> Run {
+    let mut run = Run::new(json!({}));
+    let found = goal(3, "Export works", how);
+    run.hub.answers.insert("/milestones?state=all&per_page=100".into(), json!([found.clone()]));
+    run.hub.answers.insert("/milestones/3".into(), found);
+    let app = json!({"login": "pulsar-acme-demo[bot]", "id": 4242, "type": "Bot"});
+    run.hub.answers.insert("/issues/7".into(), issue(7, app));
+    run.session(note);
+    run
+}
+
+#[test]
+fn a_closed_finish_line_takes_only_a_task_that_proves_a_line() {
+    let ways = [
+        "gh api -X POST repos/acme/demo/issues -f title=x -f body=more -F milestone=3",
+        "gh api repos/acme/demo/issues -f title=x -F milestone=3",
+        "gh api -X PATCH repos/acme/demo/issues/7 -F milestone=3",
+        "gh issue create --title x --body more --milestone 'Export works'",
+        "gh issue create -t x -b more -m 3",
+        "gh issue edit 7 --milestone 'Export works'",
+    ];
+    let proves = [
+        "gh api -X POST repos/acme/demo/issues -f title=x -f 'body=Proves: app export writes' -F milestone=3",
+        "gh issue create --title x --body 'Proves: app export writes' --milestone 'Export works'",
+        "gh api -X PATCH repos/acme/demo/issues/7 -f 'body=Proves: app export writes' -F milestone=3",
+        "gh api -X PATCH repos/acme/demo/issues/5 -F milestone=3",
+        "gh issue edit 5 --milestone 'Export works'",
+        "gh api -X PATCH repos/acme/demo/issues/7 -f milestone=",
+    ];
+    // Without the part, and without a word of the constellation, the finish line is closed.
+    for note in [json!({"can": "plan"}), json!({"can": "plan", "strict": {"finish_line": "closed"}})] {
+        let run = with_a_goal("- Task size: small", note);
+        run.refuses("a later milestone, or `Issueless`", &ways);
+        run.passes(&proves);
+    }
+    // A line that the milestone does not have counts as none.
+    let run = with_a_goal("", json!({"can": "plan"}));
+    run.refuses("Proves:", &["gh issue create -t x -b 'Proves: app imports a CSV file' -m 3"]);
+    // The milestone wins over the constellation, both ways.
+    with_a_goal("- Finish line: open. It grows.", json!({"can": "plan", "strict": {"finish_line": "closed"}})).passes(&ways);
+    let closed = with_a_goal("- Finish line: closed", json!({"can": "plan", "strict": {"finish_line": "open"}}));
+    closed.refuses("Proves:", &ways);
+    with_a_goal("", json!({"can": "plan", "strict": {"finish_line": "open"}})).passes(&ways);
+}
+
+#[test]
+fn a_session_changes_no_value_and_a_silent_github_gives_no_looser_one() {
+    let mut run = with_a_goal("", json!({"can": "plan"}));
+    run.refuses("milestones belong to the human", &["gh api -X PATCH repos/acme/demo/milestones/3 -f 'description=Finish line: open'"]);
+    // A value in an issue changes nothing, also the person's.
+    let mut own = issue(5, owner());
+    own["body"] = json!("## How to work\n- Finish line: open");
+    run.hub.answers.insert("/issues/5".into(), own);
+    run.refuses("Proves:", &["gh issue create -t x -b '## How to work\n- Finish line: open' -m 3"]);
+    // Nor a file of the working copy.
+    run.write(".skills/pulsar/config.toml", "finish_line = \"open\"\n");
+    run.refuses("Proves:", &["gh issue create -t x -b more -m 3"]);
+    run.hub.answers.remove("/milestones/3");
+    run.refuses("milestones/3", &["gh issue create -t x -b more -m 3"]);
+    run.hub.answers.insert("/milestones/3".into(), goal(3, "Export works", "- Finish line: ajar"));
+    run.refuses("`closed` or `open`", &["gh issue create -t x -b more -m 3"]);
+}
+
+#[test]
+fn listed_security_work_is_queued_with_a_numbered_list() {
+    let queue = ["gh issue edit 5 --add-label afk"];
+    let task = |run: &mut Run, attacks: &str| {
+        let mut found = issue(5, owner());
+        found["body"] = json!(format!("## Acceptance checks\n\n- it opens\n\n**Attack cases:**\n{attacks}\n"));
+        found["milestone"] = json!({"number": 3});
+        run.hub.answers.insert("/issues/5".into(), found);
+        run.session(json!({"can": "plan"}));
+    };
+    let mut run = with_a_goal("", json!({"can": "plan"}));
+    task(&mut run, "A write is refused.");
+    run.refuses("numbered list", &queue);
+    task(&mut run, "  1. A write is refused.");
+    run.passes(&queue);
+    let mut open = with_a_goal("- Security: open", json!({"can": "plan"}));
+    task(&mut open, "A write is refused.");
+    open.passes(&queue);
+}

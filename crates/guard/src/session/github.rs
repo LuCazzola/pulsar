@@ -6,6 +6,7 @@ use super::{Doing, Session, first_number, is_number};
 use crate::note::{Role, WORK_STATES};
 use crate::running::{GIT_VALUES, is_assignment, is_time, subcommand};
 use crate::shell::{base, names};
+use crate::strict::{self, Chosen};
 use crate::{Result, pattern, refuse, writing};
 
 pub const HOW_TO_ASK: &str = "a person is asked with `pulsar ask <issue> --text \"<one short question>\" --context <file>` and one of `--yes-no \
@@ -265,6 +266,7 @@ impl Session<'_> {
         self.elsewhere(words)?;
         self.gh_verbs(words)?;
         self.states(words)?;
+        self.joining(words, call.as_ref())?;
         // Behind the rules above, which say more about a call that they refuse themselves.
         self.unseen.in_a_call(words)?;
         if ["switch", "checkout", "worktree"].contains(&git_verb(words)) {
@@ -690,8 +692,105 @@ impl Session<'_> {
         Ok(())
     }
 
+    // --- a task that joins a milestone ---
+
+    /// Each way that gives an agent's task a milestone: `gh api` and `gh issue create` or `edit`.
+    fn joining(&mut self, words: &[String], call: Option<&Api>) -> Result {
+        if let Some(call) = call.filter(|call| !call.reads() && !call.deletes()) {
+            let tail = call.below().1.unwrap_or(&call.path).split('?').next().unwrap_or("");
+            if let Some(found) = pattern!(r"^issues(?:/([^/]+))?/?$").captures(tail) {
+                let sent = if call.input.is_empty() { String::new() } else { self.text(&call.input)? };
+                let sent: Value = serde_json::from_str(&sent).unwrap_or_default();
+                let field = |key: &str| call.fields.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
+                let milestone = field("milestone")
+                    .map(str::to_string)
+                    .or_else(|| sent["milestone"].as_u64().map(|number| number.to_string()))
+                    .or_else(|| sent["milestone"].as_str().map(str::to_string));
+                let body = match field("body") {
+                    Some(value) => Some(match value.strip_prefix('@') {
+                        Some(file) => self.text(file)?,
+                        None => value.to_string(),
+                    }),
+                    None => sent["body"].as_str().map(str::to_string),
+                };
+                if let Some(milestone) = milestone.filter(|one| !["", "null"].contains(&one.as_str())) {
+                    self.joins(found.get(1).map(|number| number.as_str()), &milestone, body)?;
+                }
+            }
+        }
+        for verb in ["create", "edit"] {
+            let Some(rest) = gh(words, &["issue", verb]).filter(|rest| !wants_help(rest)) else { continue };
+            let Some(milestone) = option(rest, &["-m", "--milestone"]).last().map(ToString::to_string) else { continue };
+            let file = option(rest, &["-F", "--body-file"]).last().map(|file| self.text(file)).transpose()?;
+            let body = file.or_else(|| option(rest, &["-b", "--body"]).last().map(ToString::to_string));
+            let number = (verb == "edit").then(|| {
+                let clear = rest.iter().find(|word| pattern!(r"^(#?[0-9]+|https://\S+/issues/[0-9]+)$").is_match(word));
+                clear.map_or_else(|| first_number(rest), |word| first_number(std::slice::from_ref(word))).to_string()
+            });
+            self.joins(number.as_deref(), &milestone, body)?;
+        }
+        Ok(())
+    }
+
+    /// One milestone, by its number or its title, as GitHub has it now.
+    fn milestone(&self, named: &str) -> Result<Value> {
+        if is_number(named) {
+            return self.get(&format!("/milestones/{named}"));
+        }
+        let all = self.get("/milestones?state=all&per_page=100")?;
+        let found = all.as_array().into_iter().flatten().find(|one| one["title"].as_str().is_some_and(|title| title == named));
+        match found {
+            Some(one) => Ok(one.clone()),
+            None => refuse(format!("there is no milestone `{}`: name one by its number", named.chars().take(60).collect::<String>())),
+        }
+    }
+
+    /// What a milestone sets, and nothing when an app made it: only the person makes milestones.
+    fn set_by(milestone: &Value) -> Result<Chosen> {
+        let by = &milestone["creator"];
+        if by["type"] == "Bot" || by["login"].as_str().is_some_and(|login| login.ends_with("[bot]")) {
+            return Ok(Chosen::new());
+        }
+        let text = milestone["description"].as_str().unwrap_or("").replace("\r\n", "\n");
+        strict::of_milestone(&text).or_else(|fault| refuse(format!("the milestone's text has a line that cannot be read: {fault}")))
+    }
+
+    /// With a closed finish line, a task of the agents joins a planned milestone only when it proves a line of it.
+    /// `number`: of the issue that moves, None for a new one. `body`: what the call gives it.
+    fn joins(&mut self, number: Option<&str>, milestone: &str, body: Option<String>) -> Result {
+        if self.unwritten {
+            return refuse(HOW_TO_WRITE_OUT);
+        }
+        let milestone = milestone.trim_matches(['\'', '"']);
+        let mut old = String::new();
+        if let Some(number) = number {
+            let found = self.get(&format!("/issues/{}", number.trim_matches(['\'', '"', '#'])))?;
+            let by = self.policy()?.standing(&crate::trust::Account::of(&found["user"]));
+            let same = [found["milestone"]["number"].to_string(), found["milestone"]["title"].as_str().unwrap_or("").into()];
+            if by != Some(crate::trust::Standing::Agents) || same.iter().any(|one| one == milestone) {
+                return Ok(());
+            }
+            old = found["body"].as_str().unwrap_or("").into();
+        }
+        let found = self.milestone(milestone)?;
+        let title = found["title"].as_str().unwrap_or("");
+        if title.eq_ignore_ascii_case("Issueless") || strict::FINISH.holds(&Self::set_by(&found)?, &self.note.strict).0 == "open" {
+            return Ok(());
+        }
+        let text = found["description"].as_str().unwrap_or("").replace("\r\n", "\n");
+        if strict::proves(&body.unwrap_or(old).replace("\r\n", "\n"), &text) {
+            return Ok(());
+        }
+        let title: String = title.chars().take(60).collect();
+        refuse(format!(
+            "the finish line of the milestone \"{title}\" is closed, so a task joins it only with a line `Proves: <the first words of a \
+             \"Done when\" line that fails without it>` in its text. Otherwise give it a later milestone, or `Issueless`"
+        ))
+    }
+
     /// What the planner queues can be taken by a session that knows nothing else of it.
     fn ready(&mut self, number: &str) -> Result {
+        self.lists_its_attacks(number)?;
         if self.note.can != Role::Plan {
             return Ok(());
         }
@@ -730,6 +829,30 @@ impl Session<'_> {
         refuse(format!(
             "#{number} lacks {}: whoever takes it knows only what it says. Write that into the issue, then move it",
             lacks.join(" and ")
+        ))
+    }
+
+    /// With listed security work, a task with attack cases says in a numbered list what it must refuse.
+    fn lists_its_attacks(&mut self, number: &str) -> Result {
+        let number = number.trim_matches(['\'', '"', '#']);
+        if !is_number(number) {
+            return Ok(());
+        }
+        let found = self.get(&format!("/issues/{number}"))?;
+        let body = found["body"].as_str().unwrap_or("").replace("\r\n", "\n");
+        if !strict::has_attacks(&body) || !strict::attack_numbers(&body).is_empty() {
+            return Ok(());
+        }
+        let chosen = match found["milestone"]["number"].as_u64() {
+            Some(milestone) => Self::set_by(&self.milestone(&milestone.to_string())?)?,
+            None => Chosen::new(),
+        };
+        if strict::SECURITY.holds(&chosen, &self.note.strict).0 == "open" {
+            return Ok(());
+        }
+        refuse(format!(
+            "#{number} has attack cases, and security work is listed here: under \"Attack cases\", write what it must refuse as a \
+             numbered list, one line each (`1. ...`). Then move it"
         ))
     }
 

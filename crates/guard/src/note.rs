@@ -64,6 +64,9 @@ pub struct Note {
     /// The issues about which the human asked something.
     #[serde(default)]
     pub questions: Vec<u64>,
+    /// What the constellation sets of [`crate::strict::RULES`].
+    #[serde(default)]
+    pub strict: crate::strict::Chosen,
     /// The label of the tasks that the session takes, "" for those with none, and every such label.
     #[serde(default)]
     pub mark: Option<String>,

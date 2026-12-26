@@ -39,6 +39,7 @@ pub mod role;
 mod running;
 pub mod session;
 mod shell;
+pub mod strict;
 pub mod talk;
 pub mod trust;
 pub mod writing;
