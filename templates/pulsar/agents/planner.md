@@ -19,7 +19,7 @@ Take the first open milestone in priority order:
 
 1. Read its description, the code, and its issues: `pulsar issues --milestone <number>`, then with `--closed`. Judge what is there by `.skills/pulsar/STANDARDS.md`, when it exists.
 2. Outcome met and every issue closed: comment the evidence on its last issue, once, and take the next. Look again only for an open issue, or a milestone text newer than that comment.
-3. With fewer than three `ready-for-agent` issues, create more, five per session at most. With more squads than independent tasks, cut independent ones first. Each issue, 20 words a sentence at most:
+3. With fewer than three `ready-for-agent` issues, create more, five per session at most. With more squads than independent tasks, cut independent ones first. Split each sentence over 20 words. Each issue:
    - is one outcome with its tests, as large as your prompt's numbers show that a session can finish
    - has "Context", "Acceptance checks" (what somebody else can verify), "**For the person:**", "**Why it matters:**" and one "**Reach goal:**"
    - is in the milestone and `ready-for-agent`
