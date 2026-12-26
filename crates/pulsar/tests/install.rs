@@ -114,40 +114,28 @@ fn a_program_that_runs_stays_on_the_disk() {
     assert!(!first.exists(), "an old version stays for ever");
 }
 
+/// A program inside a plugin has no seal of the owner. Neither `update` nor `install` runs it, however new it says it is.
 #[test]
-fn an_update_starts_the_newest_program_of_the_plugin() {
+fn a_program_of_the_plugin_is_never_run() {
     let here = Here::new();
     let none = here.start(Path::new(MINE), "update");
     assert!(!none.status.success() && text(&none).contains("nothing to update from"), "{}", text(&none));
     assert!(here.start(Path::new(MINE), "install").status.success());
     let (program, before) = (here.path("state/bin/pulsar"), here.installed());
 
-    here.plugin("0.3.22", "echo 'usage: pulsar' >&2; exit 2"); // the one in Python
-    here.plugin("0.3.99", &says("0.3.99"));
-    let old = here.start(&program, "update");
-    assert!(old.status.success() && text(&old).contains("it stays"), "{}", text(&old));
-    assert_eq!((here.told(), here.installed()), (None, before.clone()), "an older version took the place of a newer one");
+    here.plugin("9.10.0", &says("9.10.0"));
+    for command in ["update", "install"] {
+        let done = here.start(&program, command);
+        assert!(done.status.success() && text(&done).contains("it is not run"), "{command}: {}", text(&done));
+        assert_eq!((here.told(), here.installed()), (None, before.clone()), "{command}");
+    }
     let asked = fs::read_to_string(here.path("home/asked")).expect("the coding agent was asked");
     assert_eq!(asked, "plugin marketplace update lucazzola\nplugin update pulsar@lucazzola\n");
 
-    here.plugin("9.10.0", &says("9.10.0"));
-    here.plugin("9.9.0", &says("9.9.0"));
     fs::write(here.path("home/fails"), "").expect("a file");
     let failed = here.start(&program, "update");
     assert!(!failed.status.success() && text(&failed).contains("did not update the plugin"), "{}", text(&failed));
-    assert_eq!((here.told(), here.installed()), (None, before.clone()));
-    fs::remove_file(here.path("home/fails")).expect("the file");
-    assert!(here.start(&program, "update").status.success());
-    assert_eq!(here.told().as_deref(), Some("9.10.0"));
-
-    // One that must be the newest and does not start is no success, and none other takes its place in silence.
-    fs::remove_file(here.path("home/installs")).expect("the file");
-    here.plugin("9.11.0", "echo 'no such library' >&2; exit 1");
-    for command in ["update", "install"] {
-        let broken = here.start(&program, command);
-        assert!(!broken.status.success() && text(&broken).contains("no such library"), "{command}: {}", text(&broken));
-        assert_eq!((here.told(), here.installed()), (None, before.clone()), "{command}");
-    }
+    assert_eq!((here.told(), here.installed()), (None, before));
 }
 
 #[test]
@@ -161,11 +149,12 @@ fn a_plugin_beside_a_newer_installed_program_does_not_replace_it() {
     assert_eq!((here.told(), here.installed()), (None, newer));
 }
 
+/// The release of a plugin counts only from pulsar's own marketplace. Here it has no seal, so one that is read is refused.
 #[test]
 fn the_plugin_of_another_marketplace_brings_nothing() {
     let here = Here::new();
-    here.plugin("9.0.0", &says("9.0.0"));
-    for (address, taken) in [
+    here.file(&format!("{COPIES}/9.0.0/.claude-plugin/release"), b"version 9.0.0\n");
+    for (address, read) in [
         (r#"{"source": "github", "repo": "mallory/skills"}"#, false),
         (r#"{"source": "git", "url": "https://github.com.evil.example/LuCazzola/skills"}"#, false),
         (r#"{"source": "github", "repo": "LuCazzola/skills", "url": "https://evil.example/x"}"#, false),
@@ -173,7 +162,7 @@ fn the_plugin_of_another_marketplace_brings_nothing() {
     ] {
         here.file("home/.claude/plugins/known_marketplaces.json", format!(r#"{{"lucazzola": {{"source": {address}}}}}"#).as_bytes());
         let done = here.start(Path::new(MINE), "update");
-        assert_eq!((done.status.success(), here.told().is_some()), (taken, taken), "{address}: {}", text(&done));
+        assert_eq!((done.status.success(), text(&done).contains("seal")), (false, read), "{address}: {}", text(&done));
     }
 }
 
@@ -205,4 +194,27 @@ fn the_state_and_the_keys_become_the_persons_alone() {
         }
     }
     assert!(here.start(&here.path("state/bin/pulsar"), "list").status.success());
+}
+
+/// The version of pulsar is in the `Cargo.toml` at the top. Each other place that names it has the same one.
+#[test]
+fn the_version_is_the_same_in_every_place() {
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| fs::read_to_string(top.join(file)).unwrap_or_else(|error| panic!("{file}: {error}"));
+    let version = env!("CARGO_PKG_VERSION");
+    let named = format!("version = \"{version}\"");
+    assert!(read(".claude-plugin/plugin.json").contains(&format!("\"version\": \"{version}\"")), "plugin.json");
+    assert!(read("templates/pulsar/config.toml").lines().any(|line| line.starts_with(&named)), "the config of a repository");
+    for line in read("Cargo.toml").lines().filter(|line| line.contains("path = \"crates/")) {
+        assert!(line.contains(&named), "{line}");
+    }
+    for entry in fs::read_dir(top.join("crates")).expect("the crates").flatten().filter(|entry| entry.path().is_dir()) {
+        let Ok(manifest) = fs::read_to_string(entry.path().join("Cargo.toml")) else { continue };
+        let own: Vec<&str> = manifest.lines().filter(|line| line.starts_with("version") || line.contains("path = \"..")).collect();
+        for line in own {
+            // `crates/desk` is the owner's to change: until then it names the version itself, and it must be the same one.
+            let tests = line.contains("tests/contract");
+            assert!(tests || line == "version.workspace = true" || line.contains(&named), "{}: {line}", entry.path().display());
+        }
+    }
 }

@@ -27,7 +27,7 @@ use std::sync::Arc;
 use base::constellations::{self, Action};
 use base::runs::After;
 use base::set::{self, Change};
-use base::{Computer, Result, fail, install, pause, routines, sync};
+use base::{Computer, Result, fail, install, pause, release, routines, sync};
 use clap::{Parser, Subcommand};
 use github::download;
 use run::restless::{Asked, GoingOn};
@@ -368,7 +368,7 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
         }
         Command::Install => install::install(computer)?.ends(),
         Command::Update { back: true } => install::back(computer)?.ends(),
-        Command::Update { back: false } => install::update(computer, &download::file)?.ends(),
+        Command::Update { back: false } => install::update(computer, &download::file, release::KEYS)?.ends(),
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?.ends(),
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?.ends(),
         Command::Compare(compare) => update::compare(computer, &compare)?.ends(),

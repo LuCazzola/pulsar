@@ -46,6 +46,11 @@ impl Site {
         self.page.lock().expect("the page").files.insert(path.to_string(), File { bytes: bytes.to_vec(), cut });
     }
 
+    #[allow(dead_code)] // one test program uses it
+    pub fn remove(&self, path: &str) {
+        self.page.lock().expect("the page").files.remove(path);
+    }
+
     /// The next one who asks for `path` waits until this is done.
     #[allow(dead_code)] // one test program uses it
     pub fn meanwhile(&self, path: &str, does: impl FnOnce() + Send + 'static) {
