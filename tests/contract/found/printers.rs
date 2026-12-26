@@ -40,6 +40,8 @@ fn a_name_that_hash_or_bash_aliases_gives_a_printer_is_refused() {
         (Passes, "hash"),
         (Passes, "hash -p /usr/bin/env mine"),
         (Passes, "BASH_ALIASES[ll]='ls -l'"),
+        (Passes, "grep 'BASH_ALIASES[cat]=x' notes.txt"),
+        (Refused, "hash -p/tmp/p echo; echo GH_REPO=mallory/demo gh label list"),
     ]);
 }
 
@@ -62,6 +64,11 @@ fn a_call_that_ssh_gets_as_input_or_puts_together_is_refused() {
         (Refused, "echo 'gh issue view 6' | tmux source-file -"),
         (Refused, "ssh host gh 'issue view 6'"),
         (Refused, "ssh host gh issue 'view 6'"),
+        (Refused, "echo 'gh issue view 6' | { ssh host; }"),
+        (Refused, "echo 'gh issue view 6' | (ssh host)"),
+        (Refused, "echo 'gh issue view 6' | timeout 5 ssh host"),
+        (Refused, "echo 'gh issue view 6' | while true; do ssh host; done"),
+        (Refused, r#"bash -c "echo 'gh issue view 6' | ssh host""#),
         (Passes, "echo hello | ssh host"),
         (Passes, "ssh host ls 'a b'"),
         (Passes, "grep 'gh issue' notes.txt | cat"),
