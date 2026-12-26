@@ -32,10 +32,6 @@ fn names(rows: &[(String, String)]) -> BTreeSet<String> {
 
 /// The commands that a `--help` text lists. `help` itself is none.
 fn listed(help: &str) -> BTreeSet<String> {
-    // argparse writes them as `{a,b}`, and clap one in each line under `Commands:`.
-    if let Some((names, _)) = help.split_once('{').and_then(|(_, rest)| rest.split_once('}')) {
-        return names.split(',').map(|name| name.split_whitespace().collect()).collect();
-    }
     let below = help.split_once("\nCommands:\n").map_or("", |(_, rest)| rest);
     let lines = below.lines().take_while(|line| !line.is_empty());
     let names = lines.filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next());
