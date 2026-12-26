@@ -14,7 +14,7 @@ const params = new URLSearchParams(location.search), root = document.getElementB
 // `mine`: the computers of each project that this device takes the state from. `refused`: those that the person said no to. `newcomers`: those it did not hear of yet.
 // `merging`: pull requests that the person opened to merge. `sent`: the ids and hashes of the last requests from this device.
 const nobody = () => ({client: null, sealed: '', fresh: null, key: null, ends: '', state: null, parts: [], answered: [], mine: {}, refused: [], newcomers: [], repo: '', wanted: '', places: {}, repos: [], waiting: [], merging: [], sent: [],
-  looked: 0, unread: [], release: '', trouble: '', busy: false, sure: false, copied: false});
+  looked: 0, unread: [], release: '', trouble: '', busy: false, sure: false, copied: false, lost: 0});
 // What is open on the screen of one project.
 const closed = () => ({cur: 0, write: null, pick: null, agent: null, rest: null, order: null, sure: false, made: null, draft: [], until: '', prefer: '', about: null, job: null});
 const app = {
@@ -24,7 +24,9 @@ const app = {
 };
 
 // --- What this device keeps, under the password: the chosen project, the requests with no answer yet, and half-written texts.
-const save = () => app.key && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, ...p}) => p), merging: app.merging, sent: app.sent, mine: app.mine, refused: app.refused, text: app.ui.text});
+// Whether a request has not reached a computer that can read it.
+const left = p => p.unread || ['held', 'sending', 'unsent'].includes(p.phase);
+const save = () => app.key && vault.tally(app.waiting.filter(left).length) && vault.keep(app.key, {repo: app.repo, waiting: app.waiting.map(({timer, back, filing, ...p}) => p), merging: app.merging, sent: app.sent, mine: app.mine, refused: app.refused, text: app.ui.text});
 
 // --- Drawing.
 let focus = '', queued = false;
@@ -92,6 +94,10 @@ async function poll() {
       }));
       if (mine !== turn) return;
       app.unread = unread;
+      // A computer whose state no longer opens may have another secret: it then does nothing of what this device asks.
+      app.waiting.filter(p => p.repo === app.repo && p.phase !== 'failed' && unread.some(u => u.kind === 'sealed' && u.at === p.at)).forEach(p => {
+        clearTimeout(p.timer); Object.assign(p, {phase: 'failed', unread: true, text: UNDONE});
+      });
       if (faults.some(e => e.kind === 'missing')) app.looked = 0;  // a computer was taken off
       const fault = faults.find(e => e.kind === 'token') ?? (faults.length === places.length && faults[0]);
       if (fault) throw fault;
@@ -124,12 +130,17 @@ function check() {
   save();
 }
 
-// The hash of each request that waits, for the comparison with its result.
-const sums = () => Promise.all(app.waiting.filter(p => !p.sum).map(async p => {
-  p.sum = await sum(p.body);
-  const sent = app.sent.find(x => x.id === p.body.id);
-  if (sent) sent.sum = p.sum;
-}));
+// The sealed file of a request, made once, and its hash, for the comparison with its result.
+function sealed(p) {
+  const {client} = app;
+  return p.file ? Promise.resolve(p.file) : p.filing ??= client.seal(p.at, p.body).then(async file => {
+    p.sum = await sum(file); p.file = file;
+    const sent = app.sent.find(x => x.id === p.body.id);
+    if (sent) sent.sum = p.sum;
+    return file;
+  }).finally(() => { delete p.filing; });
+}
+const sums = () => Promise.all(app.waiting.filter(p => !p.sum && app.client).map(p => sealed(p).catch(() => {})));  // `send` says why
 
 // One question as it was asked: asked again, it is another one.
 const about = a => `${a.id} ${a.asked} ${a.head}`;
@@ -157,7 +168,7 @@ function send(p, last) {
   if (p.phase === 'sending' || !app.client) return;
   p.phase = 'sending'; delete p.back;
   const {client} = app, go = async () => {
-    try { await client.send(p.at, p.body, last); p.phase = 'sent'; p.since = Date.now(); next(1500); } catch (e) {
+    try { await client.send(p.at, p.body.id, p.file ?? await sealed(p), last); p.phase = 'sent'; p.since = Date.now(); next(1500); } catch (e) {
       if (e.kind === 'token' && client === app.client) return forget(OVER);
       p.phase = 'unsent'; p.text = e.kind ?? 'github';
     }
@@ -169,14 +180,15 @@ function send(p, last) {
 const flush = () => Promise.all(app.waiting.filter(p => p.phase === 'held').map(p => send(p, true)));
 
 // --- Signing in and out. The token is in memory while the page is open and unlocked, and nowhere else in the clear.
+const UNDONE = 'Your request was not done: the page cannot read that computer any more. Sign in again with “pulsar page”, then send it once more.';
 const OVER = 'The sign-in is wrong, or it has ended. Run “pulsar page” on your computer, and scan the new code.';
 let retry = null;
 
 // From the QR code: the characters on the computer open it.
-function scanned(sealed) { quiet(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
+function scanned(sealed) { dropped(); Object.assign(app, {phase: 'code', sealed, said: ''}); draw('input[name=code]'); }
 // A sign-in that is new here: whose it is comes first, then a password. What this device had stays until the new password is set.
 async function arrive(fresh) {
-  quiet();
+  dropped();
   Object.assign(app, {phase: 'load', fresh, said: ''}); draw();
   const mine = turn;
   try { const client = await connect(fresh.token, true, fresh.secret); if (mine !== turn) return; fresh.client = client; } catch (e) {
@@ -200,6 +212,8 @@ function quiet() {
   Object.assign(app, nobody());
   Object.assign(app.ui, closed(), {text: {}});
 }
+// The same for a new sign-in, which takes no request along: how many are left behind is said.
+function dropped() { const lost = app.lost + app.waiting.filter(left).length; quiet(); app.lost = lost; }
 function refuse(said = '') { quiet(); app.said = said; app.phase = vault.there() ? 'lock' : 'sign'; draw(app.phase === 'lock' ? 'input[name=password]' : 'h2'); }
 function begin({client, ends}) {
   Object.assign(app, {client, ends, fresh: null, phase: 'load', said: ''}); used = Date.now();
@@ -266,6 +280,7 @@ const act = app.act = {
     app.said = vault.weak(password) || (password !== again ? 'The two passwords are not the same.' : '');
     if (app.said) return draw('input[name=password]');
     app.busy = true; draw();
+    app.lost = Math.max(app.lost, vault.tallied());
     const mine = turn, {token, ends} = fresh, {secret} = fresh;
     let key = null;
     try { key = await vault.make(password, {token, ends, secret}); } catch { /* this browser keeps nothing: the sign-in lasts until the page closes */ }
@@ -307,6 +322,7 @@ const act = app.act = {
   },
   again(p) { p.phase = 'held'; send(p); },
   drop(p) { app.waiting = app.waiting.filter(x => x !== p); save(); draw('h2'); },
+  seen() { app.lost = 0; draw('h2'); },
 
   // One computer, or all of them.
   pause(on, one) {

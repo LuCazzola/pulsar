@@ -37,7 +37,8 @@ impl Tree {
     /// The files that pulsar does not know. They stay, and they stop nothing: who has the page's token could stop the page with
     /// one of them.
     pub fn odd(&self) -> Vec<&str> {
-        static OURS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\A[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+)\z"));
+        static OURS: LazyLock<Regex> =
+            LazyLock::new(|| pattern(r"\A[\w.-]+/[\w.-]+/(state\.json|(requests|media)/[^/]+)\z|\Achanged/[0-9a-f]{64}\z"));
         self.files.keys().map(String::as_str).filter(|path| *path != "README.md" && !OURS.is_match(path)).collect()
     }
 }

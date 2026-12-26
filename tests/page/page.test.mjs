@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {Browser, Page, serve} from './browser.mjs';
-import {CODE, full, GitHub, question, seal, state, TOKEN} from './github.mjs';
+import {CODE, full, GitHub, question, seal, sealLink, SECRET, state, TOKEN} from './github.mjs';
 
 const WEB = fileURLToPath(new URL('../../web', import.meta.url)), PASSWORD = 'tide pool 47 Lamp';
 const KEYS = JSON.parse(await readFile(new URL('requests.json', import.meta.url)));  // a test of crates/requests compares it with the program's list
@@ -496,7 +496,7 @@ function moreLocks() {
 }
 
 describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
-  before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), seal(`${TOKEN} 2099-01-01`)]); });
+  before(async () => { chrome = new Browser(); [site, sealed] = await Promise.all([serve(WEB), sealLink(`${TOKEN} 2099-01-01 ${SECRET}`)]); });
   after(async () => { site?.close(); await chrome?.close(); });
 
   // The longest one starts first: the others then run beside it.

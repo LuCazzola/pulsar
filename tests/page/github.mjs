@@ -1,5 +1,5 @@
 // An invented GitHub with one small state repository, and the sign-in as the computer makes it.
-import {createCipheriv, createHmac, hkdfSync, pbkdf2, randomBytes} from 'node:crypto';
+import {createCipheriv, createDecipheriv, createHmac, hkdfSync, pbkdf2, randomBytes} from 'node:crypto';
 import {promisify} from 'node:util';
 
 export const TOKEN = `github_pat_${'x1'.repeat(20)}`, CODE = 'ABCD2345EFGH';
@@ -28,16 +28,23 @@ export async function sealLink(text, code = CODE, salt = Buffer.from('0123456789
   return Buffer.concat([salt, gcm(key, text, 'pulsar sign-in 2')]).toString('base64url');
 }
 
-// The two keys of a secret, as `crates/page/src/secret.rs` makes them.
+// The keys of a secret, as `crates/page/src/secret.rs` makes them.
 function keysOf(code) {
   let bits = 0n;
   for (const letter of code.slice(0, 26)) bits = bits << 5n | BigInt(LETTERS.indexOf(letter));
   const secret = Buffer.from((bits >> 2n).toString(16).padStart(32, '0'), 'hex');
   const key = info => Buffer.from(hkdfSync('sha256', secret, Buffer.alloc(0), info, 32));
-  return {files: key('pulsar page state 1'), names: key('pulsar page names 1')};
+  return {files: key('pulsar page state 1'), names: key('pulsar page names 1'), requests: key('pulsar page requests 1')};
 }
 export const sealFile = (kind, place, name, data, code = SECRET) => Buffer.concat([Buffer.from('PSL1'), gcm(keysOf(code).files, data, `pulsar ${kind}\n${place}\n${name}`)]);
 export const nameOf = (name, code = SECRET) => createHmac('sha256', keysOf(code).names).update(name).digest('hex');
+
+// What is in the sealed file of a request, as the computer of the folder `place` opens it. It throws for any other.
+export function openRequest(place, id, file, code = SECRET) {
+  if (file.subarray(0, 4).toString() !== 'PSL1') throw new Error('a request went out plain');
+  const open = createDecipheriv('aes-256-gcm', keysOf(code).requests, file.subarray(4, 16)).setAAD(Buffer.from(`pulsar request\n${place}\n${id}`)).setAuthTag(file.subarray(-16));
+  return Buffer.concat([open.update(file.subarray(16, -16)), open.final()]);
+}
 
 const stamp = () => new Date().toISOString().replace(/\.\d+/, '');
 
@@ -80,7 +87,7 @@ export class GitHub {
   token = TOKEN; login = 'me'; private = ['me/pulsar-state']; readOnly = false;
   others = {};  // the folders of more computers, each with its state
   files = {};  // pictures and clips, by name
-  sealed = false;  // whether the computers seal what they write, with SECRET
+  sealed = true;  // whether the computers seal what they write, with SECRET
   raw = {};  // what a folder's state.json holds instead, as bytes
   constructor(first = state()) { this.state = first; }
 
@@ -115,7 +122,7 @@ export class GitHub {
     const [, place, name] = method === 'PUT' && /^\/repos\/me\/pulsar-state\/contents\/([\w.]+\/app)\/requests\/([0-9a-f-]{36})\.json$/.exec(path) || [];
     if (name) {
       if (this.readOnly) return say(403);
-      const sent = JSON.parse(postData), body = JSON.parse(Buffer.from(sent.content, 'base64'));
+      const sent = JSON.parse(postData), body = JSON.parse(openRequest(place, name, Buffer.from(sent.content, 'base64')));
       if (sent.branch !== 'main' || 'sha' in sent || body.id !== name) this.wrong.push(sent);
       this.requests.push(body);
       this.to.push(place);
