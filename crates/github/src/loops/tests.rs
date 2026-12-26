@@ -926,10 +926,12 @@ fn an_empty_folder_that_a_run_makes_outside_may_change_is_gone_and_one_from_befo
     }
 }
 
+type Call = Box<dyn Fn(&Stage) -> Result<String>>;
+
 /// The three starts of a job, each with the loop right before it: the call that starts the job, and the job's number.
 const STARTS: [&str; 3] = ["the start", "a try", "a repeat"];
 
-fn before_a_job(which: &str) -> (Stage, Box<dyn Fn(&Stage) -> Result<String>>, &'static str) {
+fn before_a_job(which: &str) -> (Stage, Call, &'static str) {
     match which {
         "the start" => (job_stage("9 tries"), Box::new(Stage::start), "1"),
         "a try" => (Stage::job_started("9 tries"), Box::new(|stage| stage.attempt("9")), "9"),
