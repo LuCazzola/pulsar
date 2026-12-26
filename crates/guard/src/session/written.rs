@@ -234,7 +234,7 @@ pub(super) fn writes_the_alias_table(words: &[String], line: &Line) -> bool {
         // A `$x` in front can be empty, or a builtin that assigns.
         let expanded = names(words).0.into_iter().any(|program| program < at && words[program].starts_with('$'));
         let key = word.strip_prefix("BASH_ALIASES[").filter(|_| is_assignment(word)).and_then(|rest| rest.split_once(']'));
-        pattern!(r"^([A-Za-z_]\w*=)?BASH_ALIASES\b").is_match(word)
+        pattern!(r"^([A-Za-z_][A-Za-z0-9_]*=)?BASH_ALIASES(?-u:\b)").is_match(word)
             && (expanded || !carried(words, at, line))
             && key.is_none_or(|(key, _)| can_be_a_printer(key))
     })
