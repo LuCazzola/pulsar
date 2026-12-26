@@ -250,6 +250,7 @@ The thief can:
 
 - Put an old state of yours back, or another file in its place. A changed, moved or plain file shows nothing on your page. An old state opens, because it was real: your page shows its time, and your computer writes its own again within a minute and tells you for 3 days.
 - Show a computer that does not exist, only by putting a state of yours back.
+- Stop `pulsar page` in a terminal with a new folder that only looks sealed, when none of your other computers has a state there. A computer without a secret then asks for a code. One with a secret says that your other computers seal with another one. Nothing is written. Delete the folder in the state repository.
 - Read parts of your project. An interview for a milestone reads the whole repository, and its questions and its draft go to the page. The limits below make this slow. They do not stop it.
 - Answer the agents and ask them in your name, and make, change and close milestones. The agents then work on what the thief wrote. Your computer keeps the old text of a milestone, and the numbers of its open tasks in a file that ends in `.issues`.
 - Start runs that use up your plan, up to your `[budget]`. Pause and resume the agents. A pause that the runner made itself stays.
