@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::process::Command;
 
 use contract::world::write_program;
 use contract::{World, program, world};
@@ -88,7 +89,7 @@ fn an_install_refuses_while_a_run_of_the_old_program_works() {
 }
 
 #[test]
-fn an_install_names_the_unit_of_an_agent_that_runs_alone() {
+fn an_install_names_how_to_end_an_agent_that_runs_alone() {
     if program::is_python() {
         return;
     }
@@ -96,9 +97,36 @@ fn an_install_names_the_unit_of_an_agent_that_runs_alone() {
     install_the_old(&world);
     let run = world.start(&["run", "demo-zoe"]);
     world.wait_for("the session", || world.sessions().len() == 1);
-    refused(&world, &["install"], &["systemctl --user stop pulsar-demo-zoe.service"]);
+    refused(&world, &["install"], &["demo-zoe runs: `kill "]);
     world.write("go", "");
     assert_eq!(run.end().code, Some(0));
+    succeeds(&world, &["install"]);
+}
+
+/// A `sync` of 0.3 renames the file of a removed constellation or agent, also while it runs. A damaged file is as silent.
+/// The run holds its lock all the same, and the command that the refusal names ends it.
+#[test]
+fn an_install_finds_a_run_whose_routine_is_removed_or_damaged() {
+    if program::is_python() {
+        return;
+    }
+    let world = team();
+    install_the_old(&world);
+    let run = world.start(&["run", "demo-squad"]);
+    world.wait_for("the session", || world.sessions().len() == 1);
+    let routines = world.path("state/routines");
+    let remove = |id: &str| fs::rename(routines.join(format!("{id}.json")), routines.join(format!("{id}.removed"))).expect("the routine");
+    // One process holds both locks, so it is one run with one command.
+    remove("demo-squad");
+    refused(&world, &["install"], &["demo-squad, demo-zoe runs: `kill "]);
+    remove("demo-zoe");
+    refused(&world, &["install"], &["demo-squad, demo-zoe runs: `kill "]);
+    world.write("state/routines/demo-squad.json", "{");
+    refused(&world, &["install"], &["demo-squad, demo-zoe runs: `kill "]);
+    let ran = world.pulsar(&["install"]);
+    let pid = ran.err.split("`kill ").nth(1).and_then(|rest| rest.split('`').next()).expect("the command");
+    assert!(Command::new("kill").arg(pid).status().expect("kill starts").success());
+    run.end();
     succeeds(&world, &["install"]);
 }
 
