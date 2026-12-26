@@ -38,8 +38,19 @@ fn the_token_of_the_page_reads_nothing_of_the_state_repository_and_its_history()
     let requests = page.files().iter().filter(|path| path.contains("/requests/")).count();
     assert_eq!(requests, 1, "the request is the page's own, and #280 seals it");
     let words = [
-        "May I add a package", "A new file type", "A shorter list", "Export the list", "Read the list", "The new list", "zebra", "Vega",
-        "attic-box", "in the attic", "IHDR", &sum, SECRET,
+        "May I add a package",
+        "A new file type",
+        "A shorter list",
+        "Export the list",
+        "Read the list",
+        "The new list",
+        "zebra",
+        "Vega",
+        "attic-box",
+        "in the attic",
+        "IHDR",
+        &sum,
+        SECRET,
     ];
     for word in words {
         assert!(!all.contains(word) && !history.contains(word), "{word} is readable in the state repository");
