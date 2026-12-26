@@ -3,7 +3,7 @@
 //! A failed pass does not end it, such as one with a spent usage limit or a cut line: it waits, longer each time, and goes on.
 //! When the limit's message says when it ends, the run waits until then instead.
 //! It ends at its deadline, by a person, by the budget, and after a pass that found nothing to do. The record says which.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use base::repository::Clone;
 use base::runs::{self, After, Note, Outcome, Waiting, Way};
 use base::text::slug;
 use base::{Computer, Fault, Result, Routine, copies, fail, limit, pause, routines};
+use desk::watch::{self, Look};
 use github::milestones::Preference;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -20,7 +21,7 @@ use jiff::{SignedDuration, Timestamp, Zoned};
 
 use crate::look::{Sight, Wake};
 use crate::passes::{LEAST, Over, Pass, Passed, Running, fresh, held};
-use crate::{look, preflight, stop};
+use crate::{after, look, preflight, stop};
 
 /// How long it waits after a failed pass, in seconds, and after each further one. A usage limit comes back with time.
 const WAITS: [u64; 3] = [300, 600, 900];
@@ -156,6 +157,8 @@ impl Run<'_> {
         let mut failures = 0;
         // The work by line for which its agents found nothing to do, and since when this copy waits.
         let (mut idle, mut since) = (BTreeMap::new(), None);
+        // What the program's own work between two looks said last.
+        let mut said = BTreeSet::new();
         while Zoned::now() < self.deadline {
             if let Some(why) = self.wait_for_the_limit(&routine, passes)? {
                 return end(&why);
@@ -170,7 +173,7 @@ impl Run<'_> {
             };
             let mut wake = None;
             if synced.is_ok() && look::waits(self.computer, &routine) && !pause::on(self.computer, routine.repo()) {
-                let what = match self.look(&routine, &idle) {
+                let what = match self.look(&routine, &idle, &mut said) {
                     Ok(Sight::AsToday) => None,
                     Ok(Sight::Wake(found)) => {
                         wake = Some(found);
@@ -225,7 +228,7 @@ impl Run<'_> {
                 }
             } else if let Some(wake) = wake.filter(|_| passed.blocked.is_empty()) {
                 // A waiting copy does not end here: what gave no work wakes it no more.
-                idle.extend(wake.lines);
+                idle.extend(wake.lines.into_iter().filter(|(line, _)| !passed.unlooked.contains(line)));
             } else {
                 let why = if passed.blocked.is_empty() { "every agent reports nothing to do".into() } else { passed.blocked.join("; ") };
                 return Ok(End { why, recorded: true });
@@ -235,9 +238,27 @@ impl Run<'_> {
         end("its time is over")
     }
 
-    fn look(&self, routine: &Routine, idle: &BTreeMap<String, String>) -> Result<Sight> {
+    fn look(&self, routine: &Routine, idle: &BTreeMap<String, String>, said: &mut BTreeSet<String>) -> Result<Sight> {
         let clone = Clone::open(self.computer, routine.repo(), routine.text("url"))?;
+        self.after_work(&clone, routine, said); // first, so that the look sees what it merged and freed
         look::look(self.computer, &clone, routine, idle)
+    }
+
+    /// A waiting copy runs no pass, so it does here what the program does after one: what was approved goes in. It needs no
+    /// session. What was told at the last look is not told again.
+    fn after_work(&self, clone: &Clone, routine: &Routine, said: &mut BTreeSet<String>) {
+        let (looked, no_alarm) = watch::look_after(self.computer, routine.repo(), routine.text("url"));
+        let mut lines = match looked {
+            Look::Clean => Vec::new(),
+            Look::Unknown(why) | Look::Blind(why) | Look::Broken(why) => vec![format!("watch: {why}")],
+        };
+        if let Some(no_alarm) = no_alarm {
+            lines.extend(after::a_pass(self.computer, clone, routine, no_alarm).into_iter().map(|line| format!("merge: {line}")));
+        }
+        for line in lines.iter().filter(|line| !said.contains(*line)) {
+            self.computer.tell(line.clone());
+        }
+        *said = lines.into_iter().collect();
     }
 
     /// Say that it waits, and wait until the next look. A stop returns true.

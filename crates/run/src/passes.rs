@@ -1,4 +1,5 @@
 //! `pulsar run`: the agents of a constellation in their order, one after the other, or one agent alone.
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::File;
 use std::time::Duration;
@@ -249,6 +250,8 @@ pub(crate) struct Passed {
     pub failed: bool,
     /// The agents that could not work, each with its reason. Another try would not help them.
     pub blocked: Vec<String>,
+    /// The lines of which a coder or reviewer found its work taken. Nobody looked at that work.
+    pub unlooked: BTreeSet<String>,
     /// Set when the run ends with this pass. The record of the pass has it.
     pub over: Option<Over>,
 }
@@ -421,7 +424,8 @@ impl Pass<'_> {
                     self.end(over, log);
                     return Ok(false);
                 }
-                if step.text("can") == "plan" && !matches!(session.how, How::Busy | How::Paused) {
+                // Only a round that really ended has seen its news. After a failed one they wake a waiting copy again.
+                if step.text("can") == "plan" && matches!(session.how, How::Success | How::Blocked) {
                     look::planned(computer, routine.repo(), self.only.map(|only| &only.news))?;
                 }
                 let line = first_line(&session.summary);
@@ -438,7 +442,13 @@ impl Pass<'_> {
                         self.end(Over::Paused, log);
                         return Ok(false);
                     }
-                    How::Busy => continue, // another start was faster, which is no fault
+                    // Another start was faster, which is no fault.
+                    How::Busy => {
+                        if step.text("can") != "plan" {
+                            log.passed.unlooked.insert(part.line.as_ref().map_or_else(String::new, |line| line.name.clone()));
+                        }
+                        continue;
+                    }
                     How::Success if line.to_lowercase().starts_with("nothing to do") => {}
                     How::Success => found = true,
                     How::Blocked => log.passed.blocked.push(format!("{agent}: {line}")),

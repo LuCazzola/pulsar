@@ -101,13 +101,18 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
     // The pull requests that wait for the reviewer or for their author.
     let mut pulls = Vec::new();
     let mut a_repair = false;
+    // An approved one whose checks still run: the runner merges it when they end.
+    let mut unchecked = false;
     for pull in gh.all::<Pull>("/pulls?state=open")?.iter().filter(|pull| policy.is_reviewed(policy.whose(pull))) {
         a_repair |= pull.head.branch.ends_with("/repair");
         let (review, checks) = review_of(&gh, &pull.head.sha, &policy)?;
         if review != "success" || checks == Checks::Failure {
             let issue = pull.head.branch.rsplit_once("/issue-").and_then(|(_, number)| number.parse().ok());
             let taken = elsewhere(Name::Pull(pull.number)) || issue.is_some_and(|issue| elsewhere(Name::Issue(issue)));
-            pulls.push((taken, format!("#{} {} {review}", pull.number, pull.head.sha)));
+            // With its checks: when they end, it is new work for a reviewer that found nothing to do.
+            pulls.push((taken, format!("#{} {} {review} {checks:?}", pull.number, pull.head.sha)));
+        } else {
+            unchecked |= checks == Checks::Pending;
         }
     }
     let red = waiting::target_is_red(clone, routine, &gh, &policy)?;
@@ -151,7 +156,9 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
         let marked = issue.label_names().iter().any(|name| known.contains(*name));
         AGENTS.iter().any(|state| has(issue, state)) || marked && has(issue, "in-review")
     };
-    let mut on_person: BTreeSet<u64> = trusted.iter().filter(|issue| has(issue, "ready-for-human")).map(|issue| issue.number).collect();
+    // A task that a person took waits for them, as a question does.
+    let theirs = |issue: &Issue| has(issue, "ready-for-human") || issue.is_assigned() && state_of(issue);
+    let mut on_person: BTreeSet<u64> = trusted.iter().filter(|issue| theirs(issue)).map(|issue| issue.number).collect();
     let mut news = BTreeSet::new();
     let mut blocked = Vec::new();
     for issue in &trusted {
@@ -201,15 +208,15 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
         return Ok(Sight::Wake(wake));
     }
 
-    let moving: Vec<u64> = trusted.iter().filter(|issue| state_of(issue)).map(|issue| issue.number).collect();
+    let moving: Vec<u64> = trusted.iter().filter(|issue| state_of(issue) && !issue.is_assigned()).map(|issue| issue.number).collect();
     let waiting: Vec<u64> = blocked.iter().map(|(number, _)| *number).filter(|number| !on_person.contains(number)).collect::<Vec<_>>();
     // A task in review with no pull request that waits is approved, and the person merges it.
     let in_review = trusted.iter().any(|issue| has(issue, "in-review"));
-    let anything = !moving.is_empty() || !pulls.is_empty() || red || !blocked.is_empty() || !on_person.is_empty() || in_review;
+    let anything = !moving.is_empty() || !pulls.is_empty() || red || !blocked.is_empty() || !on_person.is_empty() || in_review || unchecked;
     if !anything {
         return Ok(Sight::AsToday);
     }
-    if moving.is_empty() && waiting.is_empty() && pulls.is_empty() && !red && !(plans && unseen) {
+    if moving.is_empty() && waiting.is_empty() && pulls.is_empty() && !red && !unchecked && !(plans && unseen) {
         return Ok(Sight::Done);
     }
     let said: BTreeSet<u64> = moving.into_iter().chain(waiting).collect();
@@ -218,6 +225,7 @@ pub fn look(computer: &Computer, clone: &Clone, routine: &Routine, idle: &BTreeM
         (false, _) => format!("a task that it can take: {} not free now", said.join(", ")),
         (true, false) => "a pull request that another one has".into(),
         (true, true) if red => "the repair of the target branch".into(),
+        (true, true) if unchecked => "the checks of an approved pull request".into(),
         (true, true) => "the next planning round".into(),
     }))
 }

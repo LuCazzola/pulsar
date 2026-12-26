@@ -412,6 +412,7 @@ echo $n > task-$n.txt && git add task-$n.txt && git commit -q -m task && pulsar 
 fn a_copy_starts_no_session_for_the_task_that_another_holds() {
     let mut world = world!(&config());
     world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
     let stage = Stage::new(world);
     let world = &stage.world;
     world.constellation("dev", "[branches.build]\nagents = [\"builder\"]\n");
@@ -458,6 +459,7 @@ fn looks(world: &World, count: usize) {
 fn beside_a_run(issues: impl Fn(&Stage) -> Vec<Value>) -> (Stage, Running, Running) {
     let mut world = world!(&config());
     world.set("PULSAR_LOOK", "1");
+    world.set("PULSAR_BACKOFF", "1");
     let stage = Stage::new(world);
     let world = &stage.world;
     world.constellation("dev", "first = [\"planner\"]\n[branches.build]\nagents = [\"builder\"]\n");
@@ -618,7 +620,10 @@ fn a_waiting_copy_ends_when_only_the_person_can_go_on() {
     let (stage, first, second) = beside_a_run(|stage| {
         stage.comments(5, &[(bot(), "A question.")]);
         stage.comments(6, &[(bot(), "Blocked by #5.")]);
-        vec![stage.issue(5, bot(), &["ready-for-human"]), stage.issue(6, bot(), &["blocked"])]
+        // A task that a person took is theirs.
+        let mut taken = stage.issue(7, bot(), &["ready-for-agent"]);
+        taken["assignees"] = json!([owner()]);
+        vec![stage.issue(5, bot(), &["ready-for-human"]), stage.issue(6, bot(), &["blocked"]), taken]
     });
     let world = &stage.world;
     let ran = second.end();
@@ -627,4 +632,87 @@ fn a_waiting_copy_ends_when_only_the_person_can_go_on() {
     assert!(summaries(world, "demo-dev-b").contains("waits for the person"));
     world.write("go", "");
     assert_eq!(first.end().code, Some(0));
+}
+
+/// The owner answers #8, and no round was a short time ago: the planner of the copy has news.
+fn answered(stage: &Stage) -> Vec<Value> {
+    stage.comments(8, &[(owner(), "Yes, go on.")]);
+    std::fs::remove_file(stage.world.path("state/planned/demo.json")).expect("the note of the round");
+    let mut all = blocked_on_the_held_one(stage);
+    all.push(stage.issue(8, bot(), &["ready-for-human"]));
+    all
+}
+
+#[test]
+fn an_answer_stays_news_until_a_planning_round_really_ended() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        stage.world.plays("planner-b", json!([{"error": true}, idle()]));
+        answered(stage)
+    });
+    let world = &stage.world;
+    world.wait_for("the second round", || sessions_of(world, "planner-b").len() == 2);
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "planner-b").len(), 2);
+    stops(world, first, second);
+}
+
+#[test]
+fn an_approved_pull_request_is_merged_while_the_copies_wait() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    let mut pull = stage.work(9);
+    pull.check = "pending";
+    let words = format!("The reviewer approved #9 into {TARGET}");
+    let approval = json!([{"context": "pulsar/review", "state": "success", "description": words, "creator": bot()}]);
+    world.github.answer(&format!("GET /repos/acme/demo/commits/{}/statuses", pull.sha), 200, approval);
+    stage.pulls(&[&pull]);
+    waits_for(world, "dev-b", "#6");
+    looks(world, 3);
+    assert!(stage.sent("PUT", "/pulls/9/merge").is_empty(), "a check still runs");
+    pull.check = "success";
+    stage.pulls(&[&pull]);
+    world.wait_for("the merge", || !stage.sent("PUT", "/pulls/9/merge").is_empty());
+    assert_eq!(of_the_copy(world), 0);
+    stops(world, first, second);
+}
+
+#[test]
+fn the_end_of_a_check_wakes_the_reviewer_again() {
+    let (stage, first, second) = beside_a_run(blocked_on_the_held_one);
+    let world = &stage.world;
+    waits_for(world, "dev-b", "#6");
+    let mut pull = stage.work(12);
+    pull.check = "pending";
+    stage.pulls(&[&pull]);
+    world.wait_for("the pull request", || sessions_of(world, "builder-b").len() == 1);
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "builder-b").len(), 1, "it found nothing to do");
+    pull.check = "failure";
+    stage.pulls(&[&pull]);
+    world.wait_for("the end of the check", || sessions_of(world, "builder-b").len() == 2);
+    stops(world, first, second);
+}
+
+#[test]
+fn a_line_that_found_the_repair_taken_wakes_when_it_is_free() {
+    let (stage, first, second) = beside_a_run(|stage| {
+        let world = &stage.world;
+        let mut plans = held(world, "go-plan");
+        plans["report"] = json!("nothing to do"); // else the pass found work, and nothing is noted as idle
+        world.plays("planner-b", json!([plans, idle()]));
+        let tip = stage.tip(TARGET);
+        let red = json!({"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]});
+        world.github.answer(&format!("GET /repos/acme/demo/commits/{tip}/check-runs"), 200, red);
+        answered(stage)
+    });
+    let world = &stage.world;
+    // Another computer takes the repair between the look and the builder's turn.
+    world.wait_for("the planner of the copy", || sessions_of(world, "planner-b").len() == 1);
+    world.lock_elsewhere("repair");
+    world.write("go-plan", "");
+    looks(world, 3);
+    assert_eq!(sessions_of(world, "builder-b").len(), 0, "another computer repairs it");
+    world.git(&["-C", &world.path("demo.git").display().to_string(), "update-ref", "-d", "refs/pulsar/locks/repair"], "");
+    world.wait_for("the repair", || sessions_of(world, "builder-b").len() == 1);
+    stops(world, first, second);
 }
