@@ -9,6 +9,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 - The first screen of the app and `pulsar status` say what holds the first goal back, and since when.
 - A loop on one number for the scientist: a plan with a `## Loop` part, then `pulsar loop`. It keeps a try only when it is better twice, as a commit, and takes each other one back.
 - A try of that loop can be a job at a place, with the line `- Job:` in `## Loop`, so that it may take hours.
+- How strict the work is: `finish_line`, `task_size` and `security` in a constellation, or `## How to work` in a milestone. With the usual values, a task of the agents joins a milestone only with a line `Proves:` of one of its "Done when" lines.
 - Each task has a scratch folder that its next session finds again, in `$PULSAR_SCRATCH/<issue>/`, until the task is closed. `[limits] scratch_gb` (2) limits one.
 
 **Changed**

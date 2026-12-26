@@ -63,7 +63,7 @@ impl Routine {
         self.0.iter().all(|(key, value)| match key.as_str() {
             "id" | "repo" | "url" => value.as_str().is_some_and(|text| !text.is_empty()),
             "agent" | "can" | "method" | "schedule" | "model" | "effort" | "harness" | "about" | "constellation" | "description"
-            | "target" => value.is_string(),
+            | "target" | "finish_line" | "task_size" | "security" => value.is_string(),
             "max_minutes" | "max_tasks" | "max_tries" | "max_rounds" | "runs" => value.is_i64(),
             "enabled" => value.is_boolean(),
             "agents" | "loop" | "prefer" | "first" => value.as_array().is_some_and(|all| all.iter().all(Value::is_string)),
@@ -314,6 +314,11 @@ pub fn in_constellation(computer: &Computer, step: &Routine, constellation: &str
     now.extend(given.agents.get(&name).cloned().unwrap_or_default());
     let here = given.constellations.get(&slug(constellation)).and_then(|table| table.agents.get(&name));
     now.extend(here.cloned().unwrap_or_default());
+    // How strict the work is belongs to the constellation, so each of its agents gets it.
+    let its = |one: &Routine| one.constellation().is_some_and(|its| slug(its) == slug(constellation));
+    if let Some(whole) = of(computer, step.repo()).into_iter().find(its) {
+        now.extend(local::STRICT.iter().filter_map(|(key, _)| Some((key.to_string(), whole.0.get(*key)?.clone()))));
+    }
     Routine(now)
 }
 
