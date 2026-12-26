@@ -131,7 +131,7 @@ fn walk(text: &str, level: usize) -> Result<Vec<Run>, Unsure> {
     if level > LEVELS {
         return Err(Unsure::Form);
     }
-    let Script { lines, inner } = shell::read(text)?;
+    let Script { lines, inner, .. } = shell::read(text)?;
     let mut out = Vec::new();
     for command in &inner {
         out.extend(walk(command, level + 1)?);
@@ -326,7 +326,7 @@ impl Called {
 pub fn without_carried(command: &str) -> String {
     fn bare(command: &str, level: usize) -> String {
         let script = (level <= LEVELS).then(|| shell::read(command).ok()).flatten();
-        let Some(Script { lines, inner }) = script else { return command.into() };
+        let Some(Script { lines, inner, .. }) = script else { return command.into() };
         let mut out: Vec<String> = inner.iter().map(|one| bare(one, level + 1)).collect();
         for part in lines.iter().flatten() {
             let (name, args) = program(&part.words);
