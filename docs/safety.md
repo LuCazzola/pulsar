@@ -195,7 +195,7 @@ What is not covered:
   - **A setting that points `gh` elsewhere counts wherever it stands:** in front of a shell, behind a wrapper, in a block or in a function. Only a program that runs none of its words carries it as text, such as `echo`, `grep`, `git commit` or `gh`. The words of `echo`, `printf` and `jq` count too where the shell can run what they print: in a line with `$(...)`, `<(...)` or backticks, through a pipe to more than a program that reads or prints, into `>(...)`, from a `coproc`, and into a variable with `printf -v`. `HOME` and `XDG_CONFIG_HOME` count only where a `gh`, a script of azimuth or a shell with one of them gets the value.
 
   What stays open, each for a reason:
-  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells.
+  - A name that comes whole from a variable, such as `$x pr list`, or that the call makes itself with an alias or a copy. A reader of the text does not know the value. `$SHELL` and `$BASH` are known, and count as shells. A function or an alias with the name of a program that only reads or prints, such as `echo`, is refused.
   - A script in a file: `bash f` and `bash < f` run it. The guard does not read files.
   - What a command puts out, given to a shell as its text: `echo 'gh pr list' | bash -c "$(cat)"`.
   - A shell by a way that the guard does not know: `echo 'gh pr list' | $0`, or `| script -qc bash /dev/null`.
@@ -224,6 +224,8 @@ What is not covered:
 - **A session can change the text of your milestone** that way, and GitHub does not say who did it. The runner compares the milestones before and after each session. It keeps the old text and tells you, also on the page for 3 days.
   - The old texts are in `~/.local/share/pulsar/milestones/before/`. `pulsar milestone edit <n> <file>` puts one back.
   - It puts nothing back, because the change can be yours. Until you look, the next sessions follow the new text.
+  - No session starts when pulsar cannot list and note the milestones first. So a GitHub error delays work.
+  - The lines that choose a branch are the exception: `Branch:`, `Next:` and `Ask:`. A change during a session, or during one that was cut off, counts for nothing. No choice can name the default branch.
   - A change that you make with pulsar on the same computer is not told.
   - A milestone that the agents' app made is closed.
 - **The sandbox is no security boundary**, as its own documentation says. A container would be stronger, and is not built.

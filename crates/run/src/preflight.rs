@@ -1,10 +1,10 @@
 //! What must be true before a session starts: each fault that would end every session of a run, found before one is paid for.
 use base::programs::find;
-use base::repository::Clone;
+use base::repository::{CONFIG, Clone};
 use base::runs::{self, Outcome};
 use base::text::plain_line;
 use base::version::Version;
-use base::{Computer, Fault, Result, Routine, Table, claude_code, fail, routines};
+use base::{Computer, Result, Routine, Table, claude_code, fail, routines, tables};
 use desk::watch;
 use github::api::Api;
 use github::app::{App, Bot, Role};
@@ -100,19 +100,55 @@ fn steps(computer: &Computer, routine: &Routine) -> Result<Vec<Routine>> {
 /// A limit that cannot be read would not hold, so it is a fault. What was spent is asked before each session.
 fn settings(computer: &Computer, config: &Table) -> Result<()> {
     is_new_enough(config)?;
+    for name in unused(config) {
+        computer.warn(format!("{CONFIG} has {name}, which this pulsar does not use"));
+    }
     Budget::of(config)?;
     has_room(computer, Limits::of(config)?)
 }
 
-/// A fault when the project's files come from a later pulsar: this one can read a setting that they do not use any more.
+/// Each setting that this program knows in a table on safety. One that it does not know there can hold an agent back, such as
+/// one of a newer pulsar, so nothing starts on it.
+const SAFETY: [(&str, &[&str]); 9] = [
+    ("environment", &["setup", "setup_roles", "setup_reads", "setup_writes", "setup_sandbox"]),
+    // `allow_hooks` was in the template for a short time, and it opens nothing.
+    ("sandbox", &["bash_sandbox", "allowed_domains", "deny_read", "allow_read", "allow_write", "verified", "allow_hooks"]),
+    ("trust", &["people", "control", "bots"]),
+    ("identity", &["github_app"]),
+    ("protect", &["paths"]),
+    ("budget", &["daily_usd", "run_usd"]),
+    ("limits", &["free_gb", "run_gb"]),
+    ("merge", &["owner_merges", "owner_branches"]),
+    ("review", &["scope"]),
+];
+/// The other tables that pulsar reads. `[checks]` has the repository's own names.
+const COMFORT: [(&str, &[&str]); 2] = [("ci", &["check_minutes", "runs_checks", "wait_minutes"]), ("schedule", &["timezone"])];
+
+/// A fault when a table on safety has a setting that this program does not know: a newer pulsar may hold an agent back by it.
+/// The line `version` of older settings says nothing: no number decides what starts.
 pub fn is_new_enough(config: &Table) -> Result<()> {
-    let Some(theirs) = config.get("version") else { return Ok(()) };
-    let needed = theirs.as_str().and_then(Version::of);
-    let needed = needed.ok_or_else(|| Fault::new("`version` in the settings of the repository is no version"))?;
-    if needed <= Version::mine() {
+    let unknown: Vec<String> = SAFETY.iter().flat_map(|(table, known)| unknown_in(config, table, known)).collect();
+    if unknown.is_empty() {
         return Ok(());
     }
-    fail(format!("this project needs pulsar {needed}, and this computer has {}: run `pulsar update` in a terminal on it", Version::mine()))
+    fail(format!(
+        "pulsar {} does not know {} in {CONFIG}, and a setting on safety that it does not know may hold an agent back: run \
+         `pulsar update` in a terminal on this computer. When the name is a typing error, correct it on the default branch",
+        Version::mine(),
+        unknown.join(", ")
+    ))
+}
+
+/// The settings elsewhere that this program does not know. A typing error there must stop no night, so these only warn.
+pub fn unused(config: &Table) -> Vec<String> {
+    let known = |name: &str| SAFETY.iter().chain(&COMFORT).any(|(table, _)| *table == name) || ["checks", "version"].contains(&name);
+    let tables = config.keys().filter(|name| !known(name)).map(|name| plain_line(name));
+    COMFORT.iter().flat_map(|(table, known)| unknown_in(config, table, known)).chain(tables).collect()
+}
+
+fn unknown_in(config: &Table, table: &str, known: &[&str]) -> Vec<String> {
+    let keys = tables::table(config, table).keys();
+    keys.filter(|key| !known.contains(&key.as_str())).map(|key| format!("`[{table}] {}`", plain_line(key))).collect()
 }
 
 /// The coding agent of a step, once it may run it: it holds each guarantee, it tells what `budget` needs, and it knows the
@@ -195,8 +231,29 @@ mod tests {
         }
         assert!(refused(json!({"limits": {"free_gb": "5"}})).contains("free_gb"));
         assert!(refused(json!({"limits": {"free_gb": 1_000_000_000}})).contains("the disk has"));
-        assert!(refused(json!({"version": "99.0.0"})).contains("needs pulsar 99.0.0"));
-        assert!(refused(json!({"version": 1})).contains("no version"));
+        for line in [json!("99.0.0"), json!("0.1.0"), json!(1)] {
+            assert_eq!(refused(json!({"version": line})), "", "a repository that still has the line goes on");
+        }
+    }
+
+    #[test]
+    fn a_setting_on_safety_that_is_not_known_starts_nothing() {
+        for (table, _) in SAFETY {
+            let said = is_new_enough(&super::tests::table(json!({table: {"of_a_newer_one": 1}}))).expect_err(table).to_string();
+            assert!(said.contains(&format!("`[{table}] of_a_newer_one`")) && said.contains("pulsar update"), "{said}");
+        }
+        let elsewhere =
+            super::tests::table(json!({"ci": {"wait_minutse": 1}, "schedule": {"zone": 1}, "comfort": {}, "checks": {"x": "true"}}));
+        assert!(is_new_enough(&elsewhere).is_ok());
+        assert_eq!(unused(&elsewhere), ["`[ci] wait_minutse`", "`[schedule] zone`", "comfort"]);
+    }
+
+    /// A new setting of the template must be known here, or each new repository would start nothing.
+    #[test]
+    fn each_setting_of_the_template_is_known() {
+        let template = base::tables::parse(include_str!("../../../templates/pulsar/config.toml")).expect("the template");
+        assert!(!template.contains_key("version"), "a new repository gets no such line");
+        assert_eq!((is_new_enough(&template).err().map(|fault| fault.to_string()), unused(&template)), (None, Vec::new()));
     }
 
     /// What a coding agent that tells no cost is refused under.

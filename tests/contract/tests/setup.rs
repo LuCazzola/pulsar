@@ -1041,3 +1041,15 @@ fn a_team_moves_to_a_colleague_as_data_with_a_yes() {
     let ran = colleague.pulsar(&["run", "demo-reporter"]);
     assert_eq!((ran.code, colleague.worked()), (Some(0), vec!["reporter".to_string()]), "{ran:?}");
 }
+
+/// The line says what a session of this repository would get, so a setting that is left out asks for no change.
+#[test]
+fn doctor_says_the_home_folder_is_hidden_unless_the_settings_open_it() {
+    let world = finished();
+    for (setting, level) in [("", "pass"), ("deny_read = []\n", "note")] {
+        let settings = CONFIG.replace("deny_read = [\"~\"]\n", setting);
+        world.merge(ACME, &[(".skills/pulsar/config.toml", &settings)]);
+        let line = line_on(&world, "home folder hidden from sessions");
+        assert!(line.starts_with(level) && (level == "note" || line.contains('~')), "{setting:?}: {line}");
+    }
+}

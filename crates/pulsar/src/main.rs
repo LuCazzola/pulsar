@@ -51,6 +51,9 @@ enum Command {
         /// Return to the version that was installed before this one
         #[arg(long)]
         back: bool,
+        /// What `update` starts the new program for, once it is installed
+        #[arg(long, hide = true, conflicts_with = "back")]
+        after: bool,
     },
     /// Make a repository's timers match your team and the settings on its default branch
     Sync {
@@ -367,8 +370,9 @@ fn run(computer: &Arc<Computer>, command: Command) -> Result<ExitCode> {
             return fail("`pulsar install` and `pulsar update` are the owner's; an agent session does not run them");
         }
         Command::Install => install::install(computer)?.ends(),
-        Command::Update { back: true } => install::back(computer)?.ends(),
-        Command::Update { back: false } => install::update(computer, &download::file, release::KEYS)?.ends(),
+        Command::Update { back: true, .. } => install::back(computer)?.ends(),
+        Command::Update { after: true, .. } => update::after(computer)?.ends(),
+        Command::Update { .. } => install::update(computer, &download::file, release::KEYS)?.ends(),
         Command::Team { action: Team::Save { file, repo } } => team::save(computer, &file, &repo)?.ends(),
         Command::Team { action: Team::Take { file } } => team::take(computer, &file)?.ends(),
         Command::Compare(compare) => update::compare(computer, &compare)?.ends(),

@@ -1,7 +1,8 @@
 //! The agents' collected work on its way to the default branch. One pull request is open for each collection branch, and only
 //! the owner merges it. The runner gives its word on it when each part was approved already, so the owner needs no command.
 //!
-//! All of it goes through the person's own `gh`. Nothing here merges, and no function takes a branch to write to.
+//! All of it goes through the person's own `gh`. Nothing here merges into the default branch. A finished goal's branch goes
+//! into another collection branch, by [`Collected::carry`].
 use std::collections::BTreeSet;
 
 use base::repository::{Clone as Cached, collection};
@@ -12,10 +13,11 @@ use guard::trust::{Account, Standing};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::data::{self, Pull};
+use crate::data::{self, Issue, Pull};
 use crate::gh::quoted;
-use crate::reviews::{Checks, REVIEW, checks_of, is_approved, last_review};
+use crate::reviews::{Checks, MergeRules, REVIEW, checks_of, is_approved, last_review};
 use crate::trust::Whose;
+use crate::way::Collection;
 use crate::{Gh, Policy};
 
 /// The runner's word on a pull request: the owner can merge it as it is, or why they should look first.
@@ -24,6 +26,18 @@ use crate::{Gh, Policy};
 pub enum Word {
     Given,
     Withheld(String),
+}
+
+/// How the way of a finished goal's branch into the next one went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub enum Carried {
+    /// The next branch has all of it.
+    Nothing,
+    Merged,
+    Held(String),
+    /// Both changed the same lines, so it is a task for a builder.
+    Conflict,
 }
 
 fn withheld(why: impl Into<String>) -> Result<Word> {
@@ -180,14 +194,105 @@ impl Collected<'_> {
         if let Some(file) = self.protected_file(&settings, head)? {
             return withheld(format!("it changes the protected file {}", plain_line(&file)));
         }
-        let mut open = self.commits(head)?;
-        open.retain(|made| !self.brings_only_the_default_branch(made));
-        self.without_approved(&mut open, target)?;
-        self.without_pushed(&mut open, target)?;
-        match open.first() {
+        match self.unread(target, &self.clone.main(), head, true)?.first() {
             None => Ok(Word::Given),
             Some(made) => withheld(format!("the reviewer did not approve commit {}", &made.commit.0[..7])),
         }
+    }
+
+    /// The one task for a builder that settles a conflict of a goal's branch with the next one. None when it is there.
+    pub fn ask_for_merge(&self, goal: &Collection, next: &Collection, milestone: u64, label: &str) -> Result<Option<u64>> {
+        let (from, into) = (goal.branch(), next.branch());
+        let title = format!("Merge `{into}` into `{from}`");
+        let open: Vec<Issue> = self.gh.all(&format!("/issues?state=open&milestone={milestone}"))?;
+        // A stranger's issue of the same name holds no task back.
+        if open.iter().any(|one| one.title == title && self.policy.trusts(one.user.as_ref())) {
+            return Ok(None);
+        }
+        let body = format!(
+            "The goal is reached, and `{from}` cannot go into `{into}`: both changed the same lines.\n\n## Acceptance checks\n\n\
+             - Your branch starts at `origin/{from}` and has `git merge origin/{into}` with each conflict settled.\n\
+             - The merge commit stays: no rebase and no squash of it.\n\
+             - The checks pass."
+        );
+        let task = json!({"title": title, "body": body, "milestone": milestone, "labels": [label]});
+        let made = self.write(|gh| gh.post("/issues", &task))?;
+        made["number"].as_u64().map(Some).ok_or_else(|| Fault::new("GitHub did not say the number of the task: look there"))
+    }
+
+    /// The commits that `head` of `target` has and `base` lacks, which nobody approved and the owner did not push. With
+    /// `goals` a merge of a goal's branch counts by the commits of that branch.
+    fn unread(&self, target: &str, base: &str, head: &Commit, goals: bool) -> Result<Vec<Made>> {
+        let mut open = self.commits(base, head)?;
+        open.retain(|made| !self.brings_only(made, base));
+        self.without_approved(&mut open, target)?;
+        self.without_pushed(&mut open, target)?;
+        if goals {
+            self.without_goals(&mut open, target)?;
+        }
+        Ok(open)
+    }
+
+    /// Take out each merge of a goal's branch that holds what git makes of the two, and nothing that nobody read. The
+    /// message only says against which branch the approvals are looked up: a false name finds none.
+    fn without_goals(&self, open: &mut Vec<Made>, target: &str) -> Result<()> {
+        let mut left = Vec::new();
+        for made in open.drain(..) {
+            let [ours, brought] = &made.parents[..] else {
+                left.push(made);
+                continue;
+            };
+            let said = self.git(&["log", "-1", "--format=%s", &made.commit.0])?;
+            let named = said.strip_prefix("Merge ").and_then(|said| said.strip_suffix(&format!(" into {target}")));
+            let goal = named.and_then(|name| Collection::of(name, &self.clone.default).ok());
+            let read = match goal.filter(|goal| goal.branch() != target) {
+                Some(goal) if self.is_merge_of(&made, ours, brought) => {
+                    self.unread(goal.branch(), ours, &Commit::try_from(brought.clone())?, false)?.is_empty()
+                }
+                _ => false,
+            };
+            if !read {
+                left.push(made);
+            }
+        }
+        *open = left;
+        Ok(())
+    }
+
+    /// Put a finished goal's branch into the branch where it goes next. Only when nobody has to read it first: each commit
+    /// was approved, it changes no protected file, and the checks passed on the merged result, which is its own head.
+    /// `waits`: the title of a milestone that still has open tasks on this branch.
+    pub fn carry(&self, goal: &Collection, next: &Collection, waits: Option<&str>) -> Result<Carried> {
+        let held = |why: String| Ok(Carried::Held(why));
+        let (from, into) = (format!("refs/remotes/origin/{}", goal.branch()), format!("refs/remotes/origin/{}", next.branch()));
+        if !self.clone.has(&from) || self.git(&["rev-list", "-n1", &format!("{into}..{from}")])?.is_empty() {
+            return Ok(Carried::Nothing);
+        }
+        if let Some(title) = waits {
+            return held(format!("the milestone \"{}\" still has open tasks there", plain_line(title)));
+        }
+        let settings = consent::accepted_config(self.computer, self.clone)?;
+        if MergeRules::of(&settings)?.branches.iter().any(|branch| branch == next.branch()) {
+            return held(format!("you merge into `{}` yourself", next.branch()));
+        }
+        if self.clone.conflicts(goal.branch(), next.branch()) {
+            return Ok(Carried::Conflict);
+        }
+        // What the next branch has and this one lacks comes in first: the checks then run on what merges.
+        self.clone.follow(self.computer, goal.branch(), next.branch())?;
+        let head = Commit::try_from(self.git(&["rev-parse", "--verify", &from])?)?;
+        match checks_of(&self.gh, &head.0)? {
+            Checks::Success => {}
+            other => return held(format!("the checks of its merged result: {}", other.word())),
+        }
+        if let Some(file) = self.protected_file(&settings, &head)? {
+            return held(format!("it changes the protected file {}", plain_line(&file)));
+        }
+        if let Some(made) = self.unread(goal.branch(), &into, &head, false)?.first() {
+            return held(format!("the reviewer did not approve commit {}", &made.commit.0[..7]));
+        }
+        self.clone.take_goal(self.computer, next.branch(), goal.branch(), &head.0)?;
+        Ok(Carried::Merged)
     }
 
     fn git(&self, args: &[&str]) -> Result<String> {
@@ -223,9 +328,9 @@ impl Collected<'_> {
         Ok(String::from_utf8_lossy(&said.out).split('\0').filter(|file| !file.is_empty()).map(str::to_string).collect())
     }
 
-    /// The commits of the collection branch itself that the default branch does not have, the newest first.
-    fn commits(&self, head: &Commit) -> Result<Vec<Made>> {
-        let range = format!("{}..{}", self.clone.main(), head.0);
+    /// The commits of a collection branch itself that `base` does not have, the newest first.
+    fn commits(&self, base: &str, head: &Commit) -> Result<Vec<Made>> {
+        let range = format!("{base}..{}", head.0);
         let listed = self.git(&["rev-list", "--first-parent", "--no-commit-header", "--format=%H %T %P", &range])?;
         let read = |line: &str| {
             let mut names = line.split_whitespace().map(str::to_string);
@@ -235,11 +340,15 @@ impl Collected<'_> {
         listed.lines().map(read).collect()
     }
 
-    /// Whether it is a merge of the default branch that holds exactly what git makes of the two.
-    fn brings_only_the_default_branch(&self, made: &Made) -> bool {
+    /// Whether it is a merge of the default branch, or of `base`, that holds exactly what git makes of the two.
+    fn brings_only(&self, made: &Made, base: &str) -> bool {
         let [ours, brought] = &made.parents[..] else { return false };
-        self.clone.git(&["merge-base", "--is-ancestor", brought, &self.clone.main()]).ok
-            && self.git(&["merge-tree", "--write-tree", "--no-messages", ours, brought]).is_ok_and(|tree| tree == made.tree)
+        let there = |branch: &str| self.clone.git(&["merge-base", "--is-ancestor", brought, branch]).ok;
+        (there(&self.clone.main()) || there(base)) && self.is_merge_of(made, ours, brought)
+    }
+
+    fn is_merge_of(&self, made: &Made, ours: &str, brought: &str) -> bool {
+        self.git(&["merge-tree", "--write-tree", "--no-messages", ours, brought]).is_ok_and(|tree| tree == made.tree)
     }
 
     /// Take out each commit that GitHub made of a pull request which the reviewer approved, for this target and at its last commit.
@@ -250,10 +359,13 @@ impl Collected<'_> {
         let closed: Vec<Pull> = self.gh.all(&format!("/pulls?state=closed&base={}", quoted(target)))?;
         let mut left = Vec::new();
         for made in open.drain(..) {
-            // The runner squashes. A merge commit can hold more than was reviewed.
+            // The runner squashes. A merge commit can hold more than was reviewed, so it counts only when its tree is that
+            // of the reviewed commit, which settles a conflict between two collection branches.
             let its = |one: &&Pull| {
                 // One that nobody merged has a commit too.
-                made.parents.len() == 1 && one.merged_at.is_some() && one.merge_commit_sha.as_deref() == Some(made.commit.0.as_str())
+                one.merged_at.is_some()
+                    && one.merge_commit_sha.as_deref() == Some(made.commit.0.as_str())
+                    && (made.parents.len() == 1 || self.holds_only(&made, &one.head.sha))
             };
             let approved = match closed.iter().find(its) {
                 Some(one) => self.is_approved(one, target)?,
@@ -265,6 +377,12 @@ impl Collected<'_> {
         }
         *open = left;
         Ok(())
+    }
+
+    fn holds_only(&self, made: &Made, head: &str) -> bool {
+        let tree =
+            Commit::try_from(head.to_string()).and_then(|head| self.git(&["rev-parse", "--verify", &format!("{}^{{tree}}", head.0)]));
+        matches!(&made.parents[..], [_, brought] if brought == head) && tree.is_ok_and(|tree| tree == made.tree)
     }
 
     fn is_approved(&self, pull: &Pull, target: &str) -> Result<bool> {

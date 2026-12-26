@@ -26,6 +26,7 @@ mod runs;
 mod setup;
 mod state;
 mod stops;
+mod update;
 
 #[path = "../found/attack_install.rs"]
 mod attack_install;
@@ -63,6 +64,8 @@ mod merge_rules;
 mod page_forged;
 #[path = "../found/page_words.rs"]
 mod page_words;
+#[path = "../found/printers.rs"]
+mod printers;
 #[path = "../found/reading.rs"]
 mod reading;
 #[path = "../found/record.rs"]

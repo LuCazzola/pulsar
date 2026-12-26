@@ -73,7 +73,7 @@ pub fn make(project: &Project, given: &Json) -> Result<Plan> {
     if about["default_branch"].as_str().unwrap_or("").is_empty() {
         return fail("GitHub gives no default branch for this repository");
     }
-    project.refuse_other_version()?;
+    project.refuse_what_it_cannot_hold()?;
     let proposal = propose(project, &about)?;
     let answers = proposal.answers.with(given, project)?;
     let mut sources = proposal.sources;
