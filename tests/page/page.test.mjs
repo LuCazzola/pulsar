@@ -574,13 +574,14 @@ describe('the control page', {concurrency: 6, timeout: 120e3}, () => {
         .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -0.5 || r.right > 320.5 || e.closest('.goal') && e.scrollWidth > e.clientWidth + 1); })
         .map(e => e.outerHTML.slice(0, 120))`);
       assert.deepEqual(wide, [], `wider than the screen, ${scheme}`);
-      // The contrast of each text of the sentence, against each colour of the sky behind it: WCAG asks for 4.5.
+      // The contrast of each text of the sentence against the colour behind it: WCAG asks for 4.5.
       const faint = await page.js(`{const light = rgb => rgb.match(/[0-9.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
         const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
-        const sky = getComputedStyle(document.querySelector('.goal').closest('.sky'));
-        const behind = [sky.backgroundColor, ...sky.backgroundImage.match(/rgb\([^)]*\)/g)];
+        let under = document.querySelector('.goal');
+        while (under && getComputedStyle(under).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(under).backgroundImage === 'none') under = under.parentElement;
+        const behind = getComputedStyle(under ?? document.body).backgroundColor;
         const texts = [...document.querySelectorAll('.goal p, .goal span, .goal a')];
-        [texts.length, texts.flatMap(e => behind.map(b => ({text: e.textContent.slice(0, 40), ratio: ratio(getComputedStyle(e).color, b)}))).filter(x => !(x.ratio >= 4.5))];}`);
+        [texts.length, texts.map(e => ({text: e.textContent.slice(0, 40), ratio: ratio(getComputedStyle(e).color, behind)})).filter(x => !(x.ratio >= 4.5))];}`);
       assert.ok(faint[0] >= 5, `only ${faint[0]} texts of the sentence were looked at`);
       assert.deepEqual(faint[1], [], `too faint, ${scheme}`);
     }

@@ -40,7 +40,7 @@ main{flex:1 0 auto;width:100%;padding-bottom:40px}
 .top .which{flex:1}
 .top select{font:700 19px var(--big);max-width:100%;border:0;padding:0 6px 0 0;background:#1a2150;color:#f4f6ff;text-overflow:ellipsis}
 .old{color:var(--amber);font-size:15px}
-.goal{margin-top:14px;text-align:center;overflow-wrap:anywhere}.goal a{display:inline-block;padding:6px 0}
+.goal{margin-top:14px;text-align:center;overflow-wrap:anywhere}.goal a{display:inline-block;padding:6px 0}.goal .old{color:var(--brown)}
 #trace{--side:clamp(16px,5vw,24px);margin:14px calc(-1*var(--side)) 0;padding-inline:var(--side);overflow-x:auto;overscroll-behavior-x:contain}#trace svg{display:block}
 #trace{scrollbar-width:none}#trace::-webkit-scrollbar{height:0}
 @media(min-width:600px) and (not (pointer:coarse)){#trace{scrollbar-width:auto}#trace::-webkit-scrollbar{height:3px}#trace::-webkit-scrollbar-track{margin-inline:24px}#trace:is(:hover,:focus-within){--bar:#ffffff52}#trace::-webkit-scrollbar-thumb{background:var(--bar,transparent);border-radius:2px}
