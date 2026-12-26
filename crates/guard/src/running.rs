@@ -75,7 +75,7 @@ fn starts_programs(code: &str) -> bool {
 }
 
 /// The arguments from the subcommand on, and the options before it. `with_value` are those that take the next word.
-fn subcommand<'a>(args: &'a [String], with_value: &[&str]) -> (&'a [String], &'a [String]) {
+pub(crate) fn subcommand<'a>(args: &'a [String], with_value: &[&str]) -> (&'a [String], &'a [String]) {
     let mut at = 0;
     while args.get(at).is_some_and(|arg| arg.starts_with('-')) {
         at += if with_value.contains(&args[at].as_str()) { 2 } else { 1 };
