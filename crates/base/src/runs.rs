@@ -80,7 +80,15 @@ pub enum Way {
     /// One of the runs that follow one another at a start.
     Start { run: u32, of: u32 },
     /// One of a restless run, which goes on until this [`time`].
-    Restless { run: u32, until: String, goal: String },
+    Restless {
+        run: u32,
+        until: String,
+        goal: String,
+        /// The [`time`] when the first of its passes started. It names this run among those under one name.
+        since: String,
+        /// What the person asked it to do first. Empty: the ranking.
+        prefer: Vec<String>,
+    },
 }
 
 /// One session, as the record of its run tells it.
@@ -310,6 +318,20 @@ fn read_note(path: &Path) -> Result<Option<Table>> {
         std::thread::sleep(Duration::from_millis(20));
     }
     files::object(path)
+}
+
+/// When the run of this note began, in the form of the page's times: a restless one keeps that of its first pass.
+pub fn began(note: &Table) -> Option<String> {
+    let since = Some(tables::text(note, "since")).filter(|since| !since.is_empty()).unwrap_or(tables::text(note, "started"));
+    let zone = jiff::tz::TimeZone::system();
+    let moment = since.parse::<jiff::civil::DateTime>().ok()?.to_zoned(zone).ok()?.timestamp();
+    Some(crate::trouble::time(moment))
+}
+
+/// What the note of this run says of its start, also between two processes of one run, when nobody holds its lock.
+pub fn noted_since(computer: &Computer, id: &str) -> Option<String> {
+    let note = files::object(&note_path(computer, id)).ok()??;
+    Some(tables::text(&note, "since").to_string()).filter(|since| !since.is_empty())
 }
 
 /// What a constellation is doing at this moment, or None. The note of a run that died is told by its free lock.

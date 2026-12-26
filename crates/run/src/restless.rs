@@ -81,7 +81,10 @@ pub fn restless(computer: &Computer, asked: &Asked) -> Result<bool> {
     if asked.going_on.is_none() {
         stop::forget(computer, &id)?; // the updated program goes on with what the person wished for this run
     }
-    let run = Run { computer, asked, deadline: given.deadline()?, waits: waits() };
+    // An updated program goes on with the same run.
+    let since = asked.going_on.as_ref().and_then(|_| runs::noted_since(computer, &id));
+    let since = since.unwrap_or_else(|| runs::time(&Zoned::now()));
+    let run = Run { computer, asked, deadline: given.deadline()?, since, waits: waits() };
     let ended = run.to_its_end(routine.clone());
     let stop = match &ended {
         Ok(end) => (!end.recorded).then(|| (format!("the restless run ended: {}", end.why), Outcome::Success)),
@@ -138,10 +141,21 @@ struct Run<'a> {
     computer: &'a Computer,
     asked: &'a Asked,
     deadline: Zoned,
+    since: String,
     waits: Vec<u64>,
 }
 
 impl Run<'_> {
+    fn way(&self, pass: u32) -> Way {
+        Way::Restless {
+            run: pass,
+            until: runs::time(&self.deadline),
+            goal: self.asked.goal.clone(),
+            since: self.since.clone(),
+            prefer: self.asked.prefer.clone(),
+        }
+    }
+
     fn to_its_end(&self, mut routine: Routine) -> Result<End> {
         let end = |why: &str| Ok(End { why: why.into(), recorded: false });
         let mut passes = self.asked.going_on.as_ref().map_or(0, |before| before.passes);
@@ -194,7 +208,7 @@ impl Run<'_> {
     }
 
     fn pass(&self, routine: &Routine, number: u32) -> Result<Passed> {
-        let way = Way::Restless { run: number, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
+        let way = self.way(number);
         let preference = self.preference(routine);
         Pass {
             computer: self.computer,
@@ -242,7 +256,7 @@ impl Run<'_> {
             if told != Some(until) {
                 told = Some(until);
                 self.computer.tell(format!("{}: waiting until then", Over::Limited(until)));
-                let way = Way::Restless { run: passes, until: runs::time(&self.deadline), goal: self.asked.goal.clone() };
+                let way = self.way(passes);
                 let note = Note { way, started: runs::time(&Zoned::now()), at_work: None };
                 runs::write_note(self.computer, routine.id(), &note)?;
                 preflight::show_on_the_page(self.computer, routine.repo());

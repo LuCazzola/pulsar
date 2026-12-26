@@ -6,6 +6,7 @@ What changed in each release, newest first. `/pulsar:init` reads this file when 
 
 **New**
 
+- In the app, "Start another" starts one more copy of a constellation. Its card then shows each copy with its letter, its end, what goes first, its task and its own stop, and "Stop all".
 - `pulsar restless <constellation> --hours <n> --another` starts one more copy beside a run that goes on, with its own hours, priorities and stop. Its names end in a letter, such as `builder-b`. At most 4 run at once; `copies = <n>` in this computer's file for the repository changes that. A second start without `--another` now ends at once, also while a timer's pass runs: before, it waited.
 - The control page and `pulsar status` show the branch of each goal, how many changes it is ahead, where it goes next and when you are asked. You change the three on the page of the goal, or with `pulsar milestone way`. The interview for a new milestone asks for them in one question.
 - The first screen of the app and `pulsar status` say what holds the first goal back, and since when.

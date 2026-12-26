@@ -151,6 +151,9 @@ body:has(.stars,.report,.work>.hd){background:#dbe2f7;--dim:#444b73}
 .rl:focus-visible{outline-offset:-4px;border-radius:0 0 20px 20px}
 .rl span{flex:1}.rl small{font-weight:400}
 .in-rl{margin:0;padding:6px 18px 18px;border:0}
+.rl.more{border-radius:0;font-weight:600}
+.copy{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.copy:first-child{border-top:0;padding-top:0}.copy h4{margin:0;font-size:16px}.copy>.job,.copy>.when{grid-column:1/-1;margin:0}
 .rl i{flex:none;width:34px;height:20px;border-radius:10px;background:#c3cbea;position:relative}
 .rl i::before{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
 .rl[aria-checked=true]{background:#fff4e0;color:var(--brown)}

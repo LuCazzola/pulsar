@@ -7,7 +7,7 @@ import {acts, back, bar, dim, empty, field, head, link, live, number, on, out, p
 import {there} from './vault.js';
 import {endless, icon, mark, moon, star, thinking, trace} from './sky.js';
 import {SOURCE, STATE_REPO, TOKENS} from './github.js';
-import {ago, ahead, arranged, behind, cap, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, timer, waitsUntil, word} from './logic.js';
+import {ago, ahead, arranged, behind, cap, copiesOf, cut, date, DAYS, daysLeft, dayname, goodDate, headline, isOld, local, moment, morning, moved, named, place, plan, pull, proper, ranks, relined, runs, same, schedule, second, short, since, SOON, timer, waitsUntil, word} from './logic.js';
 
 const WEEK = 7 * 864e5;
 // Whether a computer is paused, or will be: a request that is on its way counts, and the words say that it is not there yet.
@@ -184,8 +184,8 @@ function editing(app, view, act, what) {
     const name = proper(c.id), more = {'aria-label': `Remove ${name}`}, who = c.agents.map(a => cap(a.id)).join(', '), time = c.by_hand ? 'By hand only' : times(c);
     if (of(c.at, c.id, 'remove')) return line(c.key, name, [live(c.own ? 'Deleted for good when you save' : 'Removed when you save')], press('Keep it', () => act.undraft(c.at, c.id), null, {'aria-label': `Keep ${name}`}));
     if (of(c.at, c.id, 'add')) return line(c.key, name, [who, time, live('New when you save')], press('Remove', () => act.undraft(c.at, c.id), 'end', more));
-    return line(c.key, name, [who, time, c.soon ? live(c.soon) : draft.some(d => d.at === c.at && d.body.constellation === c.id) ? live('Changed when you save') : c.running && 'It runs now. Stop it before you remove it.'],
-      m.crew.length > 0 && !c.soon && press('Change', () => act.change(c), null, {'aria-label': `Change ${name}`}), m.crew.length > 0 && !c.soon && !c.running && press('Remove', () => act.remove(c), 'end', more));
+    return line(c.key, name, [who, time, c.soon ? live(c.soon) : draft.some(d => d.at === c.at && d.body.constellation === c.id) ? live('Changed when you save') : copiesOf(c).length > 0 && 'It runs now. Stop it before you remove it.'],
+      m.crew.length > 0 && !c.soon && press('Change', () => act.change(c), null, {'aria-label': `Change ${name}`}), m.crew.length > 0 && !c.soon && !copiesOf(c).length && press('Remove', () => act.remove(c), 'end', more));
   };
   return [h('div', {class: 'hd', key: 'hd'}, back('stars', 'Constellations'), head('Edit constellations'), press('New', act.fresh, 'hot')),
     then.computers.map(m => [then.computers.length > 1 && h('h3', {class: 'pc', key: `pc ${m.at}`}, m.name), then.constellations.filter(c => c.at === m.at).map(c => one(c, m)),
@@ -244,26 +244,51 @@ function constellation(app, view, act, c, ci) {
   const time = times(c);
   const turns = c.to != null, soon = c.soon || turns && `Turns ${c.to ? 'on' : 'off'} when your computer has it` || r && planned(r, paused);
   const say = soon ? live(soon) : c.by_hand ? 'Starts by hand only' : c.on ? time : when ? `Off. Its time is ${time[0].toLowerCase()}${time.slice(1)}` : 'Off';
-  const task = /\/(\d+)$/.exec(r?.url)?.[1], busy = c.soon || r, rest = !!(c.rest || r?.restless_until && !r.stops), rests = ui.rest === c.key && !busy && !paused;
-  return h('article', {class: r ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
+  const busy = c.soon || r, rest = !!(c.rest || r?.restless_until && !r.stops), rests = ui.rest === c.key && !busy && !paused;
+  // With one copy the card is as it always was. With more, each has a row of its own.
+  const all = copiesOf(c), many = c.copies.length > 0, more = `more ${c.key}`;
+  const form = (label, go) => h('div', {class: 'pan in-rl'},
+    h('label', null, 'Until', h('input', {type: 'datetime-local', value: ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { ui.until = e.target.value; act.redo(); }})),
+    h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
+      ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
+    acts(press(label, go, 'hot', {disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
+    h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.'));
+  const off = !c.most ? 'Update Pulsar on this computer to start another' : paused ? 'Resume Pulsar first' : c.starting ? 'Your computer starts one more' : all.length >= c.most && `${c.most} run at once at most. You change that on your computer`;
+  const another = all.length > 0 && !c.soon && [h('button', {type: 'button', class: 'rl more', key: 'another', 'aria-label': `Start another ${name}`, 'aria-expanded': String(ui.rest === more), disabled: !!off,
+    onclick: () => { ui.rest = ui.rest === more ? null : more; ui.until = morning(); act.redo(); }}, h('span', null, 'Start another', off && h('small', null, off))),
+    ui.rest === more && !off && form('Start another', () => act.another(c))];
+  return h('article', {class: all.length ? 'map now' : c.on || c.by_hand ? 'map' : 'map off', key: c.key, id: `star-${ci}`},
     h('header', null, h('div', null, h('h3', {tabindex: -1}, name), h('small', null, c.does)),
       !c.by_hand && h('button', {type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(c.on), 'aria-busy': String(turns), 'aria-label': `${name} timer`, onclick: () => act.set(c, null, 'on', !(c.to ?? c.on), `${name}: ${c.to ?? c.on ? 'off' : 'on'}`)})),
     lines.chart(c, ci, app.width, a => [model(a), a.effort].filter(Boolean).join(', '), chosen, id => { ui.agent = chosen === id ? null : [c.key, id]; act.redo(); }, lines.load(view, c)),
-    h('div', {class: 'low'}, r && h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/[^.!?]$/, '$&.') : 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`)),
-    (soon || !rest) && h('p', {class: 'when'}, say, r?.stops && r.stops !== 'now' && r.undo && press('Undo', () => act.goOn(c), 'txt', {'aria-label': `Undo the stop of ${name}`})),
+    h('div', {class: 'low'}, !many && r && job(r),
+    !many && (soon || !rest) && h('p', {class: 'when'}, say, r?.stops && r.stops !== 'now' && r.undo && press('Undo', () => act.goOn(c), 'txt', {'aria-label': `Undo the stop of ${name}`})),
+    many && all.map(x => copy(view, act, name, c, x, paused)),
     c.lines.length > 0 && lines.rule(c),
     agent && panel(agents, act, c, agent, kit(agent)), line && lines.tasks(view, act, c, line),
-    acts(r ? !['session', 'now'].includes(r.stops) && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}))),
+    acts(many ? all.some(x => !['session', 'now'].includes(x.running.stops)) && press('Stop all', () => act.stopAll(c), 'halt', {'aria-label': `Stop all of ${name}`})
+      : r ? !['session', 'now'].includes(r.stops) && press('Stop after this session', () => act.stop(c), 'halt') : press('Run once', () => act.once(c), null, {disabled: !!busy || paused}))),
     // A row of its own under the rest: it changes how the whole constellation works. What it asks opens below it.
-    h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: r ? !(r.restless_until && r.undo && r.stops !== 'now') : !!c.soon || paused,
+    !many && h('button', {type: 'button', class: 'rl', role: 'switch', 'aria-checked': String(rest), 'aria-label': `${name} restless`, disabled: r ? !(r.restless_until && r.undo && r.stops !== 'now') : !!c.soon || paused,
       onclick: () => { if (r) (rest ? act.stopRound : act.goOn)(c); else { ui.rest = rests ? null : c.key; ui.until = morning(); act.redo(); } }},
     endless(), h('span', null, 'Restless', h('small', null, r ? during(r) : paused ? 'Resume Pulsar first' : 'Starts again each time it ends')), h('i')),
-    rests && h('div', {class: 'pan in-rl'},
-      h('label', null, 'Until', h('input', {type: 'datetime-local', value: ui.until, min: local(Date.now()), max: local(Date.now() + WEEK), onchange: e => { ui.until = e.target.value; act.redo(); }})),
-      h('label', null, 'What goes first', select([['', `Your ranking${view.milestones[0] ? `: ${view.milestones[0].short}` : ''}`], ['fast', 'Most merges: small tasks first'], ['even', 'Even progress on all milestones'], ['any', 'No order: the agents choose'],
-        ...view.milestones.map(m => [String(m.number), `First: ${m.short}`])], ui.prefer, v => { ui.prefer = v; })),
-      acts(press('Start restless run', () => act.restless(c), 'hot', {disabled: !(Date.parse(ui.until) > Date.now() && Date.parse(ui.until) <= Date.now() + WEEK)}), press('Cancel', () => { ui.rest = null; act.redo(); })),
-      h('small', null, 'It uses your plan until then, for 7 days at most. The checks and the review stay the same with each choice.')));
+    !many && rests && form('Start restless run', () => act.restless(c)),
+    another);
+}
+
+// What an agent does now, with its link.
+function job(r) {
+  const task = /\/(\d+)$/.exec(r.url)?.[1];
+  return h('p', {class: 'job'}, h('b', null, cap(r.agent)), ' ', r.does ? r.does[0].toLowerCase() + r.does.slice(1).replace(/[^.!?]$/, '$&.') : 'is at work.', ' ', link(r.url, task && !r.does.includes(`#${task}`) ? `#${task}` : 'See it'), r.branch && h('small', {class: 'on'}, `Its work goes to ${r.branch}`));
+}
+const FIRST = {'': 'your ranking', '*fast': 'small tasks first', '*even': 'even progress', '*any': 'no order'};
+// One of several copies: its letter, its end, what goes first, what it does, and its own stop.
+function copy(view, act, name, c, x, paused) {
+  const r = x.running, stops = planned(r, paused), whole = `${name} ${x.letter}`;
+  return h('div', {class: 'copy', key: `copy ${x.letter}`, role: 'group', 'aria-label': whole},
+    h('div', null, h('h4', null, whole), h('small', null, `${r.restless_until ? `Until ${moment(r.restless_until)}` : 'One run'} · ${word(FIRST, r.prefer) ?? `first: ${r.prefer}`}`)),
+    !['session', 'now'].includes(r.stops) && press('Stop', () => act.stopCopy(c, x), 'halt', {'aria-label': `Stop ${whole}`}),
+    job(r), stops && h('p', {class: 'when'}, live(stops), r.stops && r.stops !== 'now' && r.undo && press('Undo', () => act.copyGoesOn(c, x), 'txt', {'aria-label': `Undo the stop of ${whole}`})));
 }
 
 function panel(agents, act, c, a, kit) {
@@ -386,7 +411,7 @@ const line = (title, small, side, cls) => h('div', {class: 'row'}, h('div', null
 const fold = (name, items, none) => h('details', {key: name}, h('summary', null, name), items.length ? items : dim(none));
 
 // What the computers did with the last requests. Who has the page's token can send one too, and GitHub names the owner then: so the others are marked.
-const DID = {pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
+const DID = {another: 'One more copy', 'copy-stop': 'A stop of a copy', pause: 'Pause', resume: 'Resume', answer: 'An answer', set: 'A setting', 'run-once': 'One run', restless: 'A restless run', stop: 'Stop after this session', 'stop-round': 'Stop after this round', 'stop-undo': 'A stop undone',
   'constellation-add': 'A new constellation', 'constellation-agents': 'The agents of a constellation', 'constellation-remove': 'A constellation removed', 'constellation-back': 'A constellation back',
   rank: 'The order of the milestones', 'milestone-close': 'A milestone closed', 'milestone-due': 'The due date of a milestone', 'milestone-way': 'The branch of a milestone', 'talk-start': 'A new interview', 'talk-answer': 'An answer in an interview',
   'talk-create': 'A milestone from an interview', 'talk-cancel': 'An interview stopped', 'ask-about': 'A question about a result', 'task-line': 'A task on another line', 'job-stop': 'A job stopped', 'job-ask': 'A question about a job', 'news-close': 'News closed'};

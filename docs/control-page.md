@@ -123,6 +123,8 @@ The page never merges. "OK" opens the pull request on GitHub, in a new tab, and 
 |---|---|
 | You answer a question | A tap selects, and "Confirm" sends at once. The answer names the question as you saw it. When that changed since, the computer refuses it, and you read it again. |
 | You change a setting | The request waits 5 seconds for "Undo". If you leave the page, it goes out at once. |
+| You tap "Start another" | It asks for the end and for what goes first, like the Restless switch. One more copy starts on that computer. Two taps start one. At the limit the button says why it is off, and the page cannot change the limit (`copies` in `~/.config/pulsar/<repo>.toml`). With an older Pulsar on the computer it names the update, and sends nothing. |
+| A constellation has copies | They share its card, each with its letter, end, priority, task and stop. "Stop all" stops each after its session. A stop names the run by its start, so a late one never stops a later copy with the same letter. A copy that ended leaves the card, and its runs stay in the report under its letter. |
 | You make, change or remove a constellation | It holds for one computer, in `~/.config/pulsar/<repo>.toml`. No file of the repository changes. One that runs must stop first. |
 | A constellation has lines | Its map shows the agent that chooses, and one way for each line with the tasks that wait there. The line at work is bright. A line without a task runs no session, and says "Nothing to do". |
 | You tap a line | It shows its tasks. "To Research" gives a task another label on GitHub, so the other line takes it. A task that an agent works on stays. |

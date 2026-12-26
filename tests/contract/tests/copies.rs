@@ -479,3 +479,107 @@ fn a_copy_starts_no_session_for_the_task_that_another_holds() {
     world.write("go", "");
     assert_eq!(first.end().code, Some(0));
 }
+
+fn squad_of(state: &Value) -> Value {
+    state["constellations"].as_array().expect("a list").iter().find(|one| one["id"] == "squad").expect("the constellation").clone()
+}
+
+/// Each call of `systemd-run` that starts one more copy.
+fn starts_of_another(world: &World) -> Vec<String> {
+    world.systemctl().into_iter().filter(|told| told.contains("systemd-run") && told.contains("--another")).collect()
+}
+
+#[test]
+fn the_page_shows_each_copy_under_its_constellation_and_a_stop_hits_only_the_run_that_it_names() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe", "zoe-b"]);
+    let first = started(world, &[], "zoe");
+    let mut second = started(world, &["--another", "--prefer", "A fast start"], "zoe-b");
+    let shown = || {
+        assert_eq!(page.publish().code, Some(0));
+        page.state()
+    };
+    let state = shown();
+    let all = state["constellations"].as_array().expect("a list");
+    assert!(!all.iter().any(|one| one["id"] == "squad-b"), "a copy has no card of its own: {all:#?}");
+    let squad = all.iter().find(|one| one["id"] == "squad").expect("the constellation");
+    let copy = &squad["copies"][0];
+    assert_eq!((&squad["id"], &squad["most"], &copy["id"], &copy["letter"]), (&json!("squad"), &json!(4), &json!("squad-b"), &json!("b")));
+    assert_eq!((&squad["running"]["prefer"], &copy["running"]["prefer"]), (&json!(""), &json!("A fast start")));
+    let run = copy["running"]["run"].clone();
+    assert!(run.is_string() && squad["running"]["run"].is_string(), "{state:#}");
+
+    // A stop of an earlier run under this letter stops nothing.
+    let stop = |name: &str, started: &Value, undo: bool| json!({"constellation": name, "started": started, "undo": undo});
+    let id = page.asks("copy-stop", stop("squad-b", &json!("2020-01-01T00:00:00Z"), false));
+    page.look();
+    let said = page.result(&id).expect("a result");
+    assert!(!said.0 && said.1.contains("has ended"), "{said:?}");
+    assert_eq!(squad_of(&shown())["copies"][0]["running"]["stops"], "");
+
+    page.does("copy-stop", stop("squad-b", &run, false));
+    let state = shown();
+    let squad = squad_of(&state);
+    assert_eq!((&squad["copies"][0]["running"]["stops"], &squad["running"]["stops"]), (&json!("session"), &json!("")));
+    page.does("copy-stop", stop("squad-b", &run, true));
+    assert_eq!(squad_of(&shown())["copies"][0]["running"]["stops"], "");
+    page.does("copy-stop", stop("squad-b", &run, false));
+    world.write("go-zoe-b", "");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while second.goes_on() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!second.goes_on(), "the copy did not end");
+
+    // It is gone from what runs, and its runs stay under its letter.
+    let state = shown();
+    assert_eq!(squad_of(&state)["copies"], json!([]));
+    assert!(state["runs"].as_array().expect("runs").iter().any(|run| run["constellation"] == "squad-b"), "{state:#}");
+    let id = page.asks("copy-stop", stop("squad-b", &run, false));
+    page.look();
+    let said = page.result(&id).expect("a result");
+    assert!(!said.0 && said.1.contains("has ended"), "{said:?}");
+    ends_well(world, first, "zoe");
+}
+
+#[test]
+fn the_page_starts_one_more_copy_and_refuses_each_start_that_must_not_be() {
+    let mut world = team();
+    let page = world.with_page();
+    let world = page.world;
+    plays(world, &["zoe"]);
+    let ask =
+        |until: f64, after: &str| json!({"constellation": "squad", "until": contract::page::hours(until), "prefer": null, "after": after});
+    let refused = |keys: Value, why: &str| {
+        let id = page.asks("another", keys);
+        page.look();
+        let said = page.result(&id).expect("a result");
+        assert!(!said.0 && said.1.contains(why), "{why}: {said:?}");
+    };
+    assert_eq!(page.publish().code, Some(0)); // the computer writes its repository first
+    refused(ask(8.0, "2020-01-01T00:00:00Z"), "does not run now");
+    let first = started(world, &[], "zoe");
+    assert_eq!(page.publish().code, Some(0));
+    let run = squad_of(&page.state())["running"]["run"].as_str().expect("its start").to_string();
+    refused(ask(8.0 * 24.0, &run), "within 7 days");
+    refused(ask(8.0, "2020-01-01T00:00:00Z"), "started meanwhile");
+    assert!(starts_of_another(world).is_empty());
+
+    // Two taps name one unit, and systemd starts no second one of a name.
+    page.does("another", ask(8.0, &run));
+    page.does("another", ask(8.0, &run));
+    let calls = starts_of_another(world);
+    let unit = |call: &String| call.split_whitespace().find(|word| word.contains("--unit=")).map(str::to_string);
+    assert!(calls.len() == 2 && unit(&calls[0]) == unit(&calls[1]), "{calls:#?}");
+    assert!(calls[0].contains("restless squad") && calls[0].ends_with("--another"), "{calls:#?}");
+
+    // At the limit, however often it is asked.
+    world.write("config/demo.toml", "copies = 1\n");
+    for _ in 0..3 {
+        refused(ask(8.0, &run), "1 of squad run at once at most");
+    }
+    assert_eq!(starts_of_another(world).len(), 2);
+    ends_well(world, first, "zoe");
+}

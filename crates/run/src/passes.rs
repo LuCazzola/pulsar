@@ -593,7 +593,7 @@ mod tests {
     }
 
     fn restless() -> Way {
-        Way::Restless { run: 2, until: "2026-12-25T07:30:00".into(), goal: String::new() }
+        Way::Restless { run: 2, until: "2026-12-25T07:30:00".into(), goal: String::new(), since: String::new(), prefer: vec![] }
     }
 
     #[test]
