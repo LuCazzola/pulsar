@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -68,12 +68,12 @@ impl Scratch {
         let tasks = Folder::at(&Scratch::make(&self.around)?).map_err(broken)?;
         let mut brought = self.brought();
         if let Entry::Vacant(first) = brought.entry(task) {
+            let _alone = self.alone()?;
             tasks.remove(&name).map_err(broken)?;
             tasks.make(&name).map_err(broken)?;
             if self.reopened(task) != Some(reopened) {
                 self.forget(task)?;
             }
-            fs::create_dir_all(&self.store).map_err(|error| Fault::at(&self.store, error))?;
             files::write_whole(&self.note_of(task), &ascii_json(&json!({"reopened": reopened})))?;
             match Folder::at(&self.store).and_then(|store| store.inner(&name)) {
                 Ok(kept) => copy(&kept, &tasks.inner(&name).map_err(broken)?, &mut Seen::new(u64::MAX)).map_err(broken)?,
@@ -110,7 +110,7 @@ impl Scratch {
             return Ok(Some(self.too_much(&seen)));
         }
         let lost = |error: io::Error| Fault::at(&self.store, error);
-        fs::create_dir_all(&self.store).map_err(lost)?;
+        let _alone = self.alone()?;
         let store = Folder::at(&self.store).map_err(lost)?;
         store.remove(&part).map_err(lost)?;
         store.make(&part).map_err(lost)?;
@@ -141,6 +141,11 @@ impl Scratch {
         self.note_brought(&brought)?;
         let words = "another session kept something for this task after this one got the folder: this one replaced it";
         Ok(replaced.then(|| words.into()))
+    }
+
+    /// One session at a time reads or writes the store: two that end at once would share the part of a copy.
+    fn alone(&self) -> Result<Option<File>> {
+        files::lock_at(&self.store.join("lock"), true)
     }
 
     /// Forget the folders of the tasks that are not in `open`.
@@ -366,6 +371,30 @@ mod tests {
         fn read(&self, name: &str) -> Option<String> {
             fs::read_to_string(self.at(name)).ok()
         }
+    }
+
+    #[test]
+    fn two_sessions_that_end_at_once_each_keep_a_whole_folder() {
+        let made = Made::new();
+        let runs = ["one", "two"].map(|run| (run, made.run(run, 1_000_000)));
+        runs.iter().for_each(|(_, scratch)| drop(scratch.bring(5, 0).expect("it comes")));
+        std::thread::scope(|ends| {
+            for (run, scratch) in &runs {
+                let made = &made;
+                ends.spawn(move || {
+                    for round in 0..100 {
+                        for file in 0..20 {
+                            fs::write(made.at(&format!("{run}/tasks/5/{file}")), format!("{run} {round}")).expect("a file");
+                        }
+                        let lines = scratch.keep();
+                        assert!(lines.iter().all(|line| !line.contains("not kept:")), "{lines:?}");
+                    }
+                });
+            }
+        });
+        made.run("next", 1_000_000).bring(5, 0).expect("it comes");
+        let held: std::collections::BTreeSet<_> = (0..20).map(|file| made.read(&format!("next/tasks/5/{file}"))).collect();
+        assert_eq!(held.len(), 1, "{held:?}");
     }
 
     #[test]

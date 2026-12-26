@@ -102,11 +102,22 @@ pub(crate) fn session(computer: &Computer, start: &Start) -> Result<(Alone, Opti
     for old in runs::of(computer, id) {
         let _ = fs::remove_dir_all(old.join(reach::LOGIN));
     }
-    let mut attempt = Attempt { computer, start, routine: with_target(computer, start.routine), tag: &tag, folder: &folder, over: None };
+    let mut attempt = Attempt {
+        computer,
+        start,
+        routine: with_target(computer, start.routine),
+        tag: &tag,
+        folder: &folder,
+        over: None,
+        not_kept: Vec::new(),
+    };
     let mut record = held(How::PreflightFailed);
     let (how, summary) = attempt.run(&mut record).unwrap_or_else(|fault| (How::PreflightFailed, fault.to_string()));
     let _ = fs::remove_dir_all(folder.join(reach::CACHE));
-    (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary.chars().take(SUMMARY).collect());
+    // The report comes first: its first line says whether the session could work. The lines of the folders are not cut with it.
+    let report: String = summary.chars().take(SUMMARY).collect();
+    let summary = [report].into_iter().chain(std::mem::take(&mut attempt.not_kept)).collect::<Vec<_>>().join("\n");
+    (record.how, record.ended, record.summary) = (how, runs::time(&Zoned::now()), summary);
     runs::write_alone(&folder, &record)?;
     keep_the_last(computer, id);
     Ok((record, attempt.over))
@@ -198,6 +209,8 @@ struct Attempt<'a> {
     folder: &'a Path,
     /// Why the session was held back right before its start.
     over: Option<Over>,
+    /// What the record says of the scratch folders.
+    not_kept: Vec<String>,
 }
 
 impl Attempt<'_> {
@@ -416,8 +429,7 @@ impl Attempt<'_> {
         if cut.is_none() && not_kept.is_empty() {
             let _ = fs::remove_dir_all(around.join(scratch::TASKS));
         }
-        // The report comes first: its first line says whether the session could work, and the record of the run shows it.
-        let summary = [summary].into_iter().chain(not_kept).collect::<Vec<_>>().join("\n");
+        self.not_kept = not_kept;
         match place.end(computer, routine, cut) {
             Ok(dropped) => record.around.dropped = dropped,
             Err(fault) => computer.warn(format!("what the session left is not put in order: {fault}")),
