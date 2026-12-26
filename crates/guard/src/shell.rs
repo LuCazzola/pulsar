@@ -1185,6 +1185,11 @@ impl Reader {
         self.after_pipe = piped;
         let mut part = std::mem::take(&mut self.now);
         part.grouped = piped && part.words.first().is_none_or(|word| CLOSERS.contains(&word.as_str()));
+        // A redirect with no command of its own, as `> x` and what stands behind `( ... )`, empties or fills a file all the
+        // same. Bash runs it as `: > x`, and so it is read.
+        if part.words.is_empty() && part.writes.iter().any(|file| file != "/dev/null") {
+            part.words.push(":".into());
+        }
         if !part.words.is_empty() || !part.input.is_empty() || part.grouped || part.reads_output {
             self.line.push(self.parts.len());
         }

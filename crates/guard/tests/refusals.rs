@@ -787,6 +787,23 @@ fn a_file_that_the_command_can_change_is_not_judged_by_what_it_holds_now() {
         format!("python3 -c 'open(\"good.md\", \"w\")' && {edit}"),
         "cp bad.md good.md; gh issue edit 5 --body-file=good.md".into(),
         format!("{edit} > good.md"),
+        // A redirect with no command of its own empties the file too.
+        format!("> good.md; {edit}"),
+        format!("> good.md && {edit}"),
+        format!(">| good.md; {edit}"),
+        format!("2> good.md; {edit}"),
+        format!("&> good.md; {edit}"),
+        format!("({edit}) > good.md"),
+        format!("((true); {edit}) >> good.md"),
+        format!("{{ > good.md; }}; {edit}"),
+        format!("if true; then > good.md; fi; {edit}"),
+        format!("case a in a) > good.md;; esac; {edit}"),
+        format!("true | > good.md; {edit}"),
+        format!("x=\"${{y:-$(> good.md)}}\"; {edit}"),
+        format!("true <(> good.md); {edit}"),
+        "> good.md; gh api -X PATCH repos/acme/demo/issues/5 -F body=@good.md".into(),
+        "> good.md; gh issue create -t x --label afk --body-file good.md".into(),
+        "> good.md; gh issue create -t x -m 3 --body-file good.md".into(),
         format!("{edit} & cp bad.md good.md"),
         format!("for i in 1 2; do {edit}; cp bad.md good.md; done"),
         format!("(cp bad.md good.md) && {edit}"),
@@ -835,8 +852,12 @@ fn a_file_that_the_command_can_change_is_not_judged_by_what_it_holds_now() {
         format!("cd sub && gh issue edit 5 --body-file {here}/good.md"),
         format!("cd {here} && {edit}"),
         format!("cd . && {edit} 2>/dev/null"),
+        format!("({edit}) > /dev/null"),
+        format!("> /dev/null; {edit} 2>&1"),
     ];
     run.passes(&absolute.iter().map(String::as_str).collect::<Vec<_>>());
+    let emptied = format!("cd \"$(> {here}/good.md)\"; gh issue edit 5 --body-file {here}/good.md");
+    run.refuses(how, &[emptied.as_str()]);
     run.passes(&[
         "cat bad.md > good.tmp",
         edit,
