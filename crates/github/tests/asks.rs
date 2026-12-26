@@ -12,8 +12,10 @@ use std::path::{Path, PathBuf};
 use base::Table;
 use base::repository::Clone;
 use github::ask::{Draft, Kind, ask};
+use github::data::Milestone;
 use github::milestones::{set_due, set_ranks};
 use github::reviews::{Checks, checks_of};
+use github::way::{Watching, disown, trusted};
 use github::{Gh, Policy, Session};
 use guard::trust::Account;
 use serde_json::{Value, json};
@@ -126,6 +128,37 @@ fn a_milestone_of_pulsar_or_a_gone_one_is_not_edited() {
     let log = calls(&at);
     assert_eq!(log.matches("\"PATCH\"").count(), 1, "{log}");
     assert!(log.contains("\"PATCH\",\"repos/acme/demo/milestones/3\""), "{log}");
+}
+
+/// A rank or a day that the person sets is no word on the choices in the text that GitHub answers: a session can have
+/// written them.
+#[test]
+fn a_rank_or_a_due_date_does_not_make_a_sessions_choice_count() {
+    fn one(text: &str) -> Value {
+        json!({"number": 3, "id": 3, "node_id": "M", "title": "Export", "state": "open", "description": text, "open_issues": 0})
+    }
+    const EVIL: &str = "Text.\n\nBranch: agents/pulsar/evil";
+    let Some(at) = inside("a_rank_or_a_due_date_does_not_make_a_sessions_choice_count", |at| {
+        answers(
+            at,
+            json!({"GET /repos/acme/demo/milestones": [one(EVIL)], "GET /repos/acme/demo/milestones/3": one(EVIL),
+                   "PATCH /repos/acme/demo/milestones/3": one(EVIL)}),
+        );
+    }) else {
+        return;
+    };
+    let (computer, gh) = (computer(&at, &at), Gh::at(&at));
+    let milestone = |text: &str| serde_json::from_value::<Milestone>(one(text)).expect("a milestone");
+    let (old, new) = (milestone("Text."), milestone(EVIL));
+    let session = Watching::start(&computer, "demo", std::slice::from_ref(&old)).expect("noted");
+    let counts = || trusted(&computer, &new, "main").expect("a way").collect;
+    set_ranks(&computer, &gh, &[vec![3]]).expect("ranked");
+    assert_eq!(counts(), None, "a rank");
+    set_due(&computer, &gh, 3, Some("2099-05-01".parse().expect("a day"))).expect("a day is set");
+    assert_eq!(counts(), None, "a due date");
+    assert_eq!(disown(&computer, &old, &new), Ok(true));
+    session.end(&computer, std::slice::from_ref(&new)).expect("over");
+    assert_eq!(counts(), None);
 }
 
 /// The second page of the check runs counts too.

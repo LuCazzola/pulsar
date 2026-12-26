@@ -2239,3 +2239,39 @@ fn a_task_that_brings_the_next_branch_into_a_goal_merges_with_a_merge_commit() {
     assert!(said.contains(&format!("merge `origin/{GOAL}` into its branch first")), "{said}");
     assert!(stage.sent("PUT", "/pulls/9/merge").is_empty());
 }
+
+/// A goal's branch holds the merges of the goal before the target has them. That is nobody's work on a new task.
+#[test]
+fn an_empty_claim_from_a_goals_branch_is_nobodys_work() {
+    const GOAL: &str = "agents/pulsar/rust";
+    let stage = Stage::new();
+    let builder = stage.session("builder", "code");
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/main:refs/heads/{GOAL}")]);
+    stage.on_github(GOAL, "src/goal.py");
+    stage.git("run/work", &["push", "-q", "origin", &format!("origin/{GOAL}:refs/heads/agents/pulsar/gardener/issue-8")]);
+    let chosen = goal_issue(8, &format!("A goal.\n\nBranch: {GOAL}"));
+    stage.answers("/issues/8", chosen);
+    let mine = format!("{MINE}/issue-8");
+    let sha = stage.commits(&mine, "src/a.py");
+    builder.pushes(&mine, &sha, "", false).expect("nobody has work for it");
+}
+
+#[test]
+fn a_goals_task_that_github_did_not_free_is_freed_after_the_next_pass() {
+    const GOAL: &str = "agents/pulsar/rust";
+    let mut tasks = Tasks::new();
+    tasks.pull.base = GOAL.into();
+    let mut nine = issue_of(9, bot(), &["in-review", "bug"], "open");
+    nine["milestone"] = goal_issue(9, &format!("A goal.\n\nBranch: {GOAL}"))["milestone"].clone();
+    tasks.open(&[nine, blocked(12)]);
+    let started = tasks.stage.path("state/goals/demo/9"); // the runner notes it at the first push
+    files::write_private(&started, GOAL).expect("noted");
+    tasks.ended(true);
+    let patch = "PATCH /repos/acme/demo/issues/12";
+    tasks.stage.github.answer(patch, 500, json!({"message": "down"}));
+    let said = tasks.pass();
+    assert!(said.iter().any(|line| line.starts_with("waiting tasks were not looked at: ")), "{said:?}");
+    tasks.stage.github.answer(patch, 200, json!({}));
+    tasks.open(&[blocked(12)]);
+    assert_eq!(tasks.pass(), ["#12 is ready: #9 closed"]);
+}

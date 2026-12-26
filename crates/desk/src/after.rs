@@ -100,7 +100,6 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
             // Closed already. What waits for it is freed, when this is where it went.
             if pull.base.branch == now.started_at(number)?.as_ref().unwrap_or(&usual).branch() {
                 ended.insert(number);
-                now.end(number);
             }
             continue;
         };
@@ -122,7 +121,6 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
         }
         match close_one(now, pull, issue, &labels, just_now) {
             Ok(true) => {
-                now.end(number);
                 lines.push(format!("#{number} closed: #{} merged", pull.number));
                 ended.insert(number);
             }
@@ -135,8 +133,10 @@ pub(crate) fn close(now: &Now, merged: &[Pull], just_now: bool) -> Result<Vec<St
         let is = if back == "ready-for-agent" { "ready" } else { back };
         lines.push(format!("#{number} is {is}: {} closed", by.join(", ")));
     });
-    if let Err(fault) = freed {
-        lines.push(format!("waiting tasks were not looked at: {}", cut(fault.first_line(), 160)));
+    match freed {
+        // Only now: the next pass needs the note to know a goal's task again, and to try once more.
+        Ok(()) => ended.iter().for_each(|number| now.end(*number)),
+        Err(fault) => lines.push(format!("waiting tasks were not looked at: {}", cut(fault.first_line(), 160))),
     }
     Ok(lines)
 }

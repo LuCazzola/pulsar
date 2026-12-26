@@ -269,7 +269,9 @@ pub fn write(computer: &Computer, gh: &Gh, milestone: &Milestone, number: Option
             gh.patch(&path, &sent).map_err(refused)?
         }
     };
-    Ok(note(computer, made).map_err(refused)?.html_url)
+    let made = note(computer, made).map_err(refused)?;
+    way::vouch(computer, &made)?;
+    Ok(made.html_url)
 }
 
 /// GitHub stores midnight as the day before.

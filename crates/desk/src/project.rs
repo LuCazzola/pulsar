@@ -183,16 +183,29 @@ impl Now<'_> {
         if pulls.iter().any(|pull| pull.head.sha == sha) {
             return Ok(true);
         }
-        let Some(issue) = issue_of(branch)?.filter(|_| !self.has_own_work(sha)) else { return Ok(false) };
+        let Some(issue) = issue_of(branch)? else { return Ok(false) };
+        if self.has_own_work(sha, issue) {
+            return Ok(false);
+        }
         let issue: Touched = self.hands.github().get(&format!("/issues/{issue}"))?;
         let touched: jiff::Timestamp =
             issue.updated_at.parse().map_err(|_| Fault::new("GitHub did not say when somebody touched the issue"))?;
         Ok(jiff::Timestamp::now().as_second() - touched.as_second() > 3600)
     }
 
-    /// Whether a commit brings something that neither the target nor the default branch has. When git cannot say, it does.
-    fn has_own_work(&self, sha: &str) -> bool {
-        let into = [self.tip(self.project.routine.text("target")), self.tip(&self.clone.default)];
+    /// Whether a commit of this task brings something that neither a target nor the default branch has. The task's target can
+    /// be a goal's branch, which holds work before the others do. When git or GitHub cannot say, it does.
+    fn has_own_work(&self, sha: &str, issue: u64) -> bool {
+        let usual = [self.project.routine.text("target"), self.clone.default.as_str()];
+        if !self.brings(sha, &usual) {
+            return false;
+        }
+        let Ok(target) = self.target_of(Some(issue)) else { return true };
+        self.brings(sha, &[usual[0], usual[1], target.branch()])
+    }
+
+    fn brings(&self, sha: &str, over: &[&str]) -> bool {
+        let into: Vec<String> = over.iter().map(|branch| self.tip(branch)).collect();
         let known: Vec<&str> = into.iter().map(String::as_str).filter(|tip| !tip.is_empty()).collect();
         let said = self.clone.git(&[&["rev-list", "--max-count=1", sha, "--not"], &known[..]].concat());
         !said.ok || !said.text().is_empty()
@@ -212,7 +225,7 @@ impl Now<'_> {
             let mut parts = line.splitn(3, ' ');
             let (Some(sha), Some(when), Some(branch)) = (parts.next(), parts.next(), parts.next()) else { continue };
             let Some(issue) = whole_issue(branch).filter(|_| !branch.starts_with(mine)) else { continue };
-            if when.parse().is_ok_and(|when: i64| now - when < BEGUN_SECONDS) && self.has_own_work(sha) {
+            if when.parse().is_ok_and(|when: i64| now - when < BEGUN_SECONDS) && self.has_own_work(sha, issue) {
                 found.entry(issue).or_default().push((branch.into(), sha.into()));
             }
         }

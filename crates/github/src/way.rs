@@ -1,6 +1,8 @@
 //! The way of a milestone's work: the branch that collects it, where the finished branch goes next, and when the person is
 //! asked. The owner writes the three as lines at the end of the milestone's text, beside `Rank:`.
-use std::path::PathBuf;
+use std::fs::{File, TryLockError};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use base::repository::{COLLECT, collection};
@@ -10,7 +12,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::data;
-use crate::milestones::{left_by_the_person, words_in};
 
 /// A branch that can collect the work of a goal: `agents/pulsar/<name>`, and never the default branch. No other way makes
 /// this value, so nothing collects work anywhere else.
@@ -105,8 +106,8 @@ impl Way {
     }
 }
 
-/// The choices of a milestone that count: those that no session wrote. One that differs from what [`saw`] noted before a
-/// session does not count while it works, and [`disown`] keeps it out after it.
+/// The choices of a milestone that count: those that no session wrote. While sessions work, those noted before the first of
+/// them count, and [`disown`] keeps a change out after them.
 pub fn trusted(computer: &Computer, milestone: &data::Milestone, default: &str) -> Result<Way> {
     Way::of_text(&counted(computer, milestone)?, default)
 }
@@ -117,36 +118,108 @@ fn counted(computer: &Computer, milestone: &data::Milestone) -> Result<String> {
     Ok(disowned(computer, milestone)?.filter(|record| record.now == now).map_or(now, |record| record.was))
 }
 
-/// The person writes the milestone with pulsar. A new text that names no choice keeps those that counted, and what was
-/// noted of the old text is over.
+/// The person writes the milestone with pulsar. A new text that names no choice keeps those that counted.
 pub(crate) fn rewritten(computer: &Computer, before: &data::Milestone, new: &str) -> Result<String> {
-    let text = kept(new, &counted(computer, before)?);
-    for file in [record_of(computer, before), seen_at(computer, before)] {
-        if files::text(&file)?.is_some() {
-            std::fs::remove_file(&file).map_err(|error| Fault::at(&file, error))?;
-        }
-    }
-    Ok(text)
+    Ok(kept(new, &counted(computer, before)?))
 }
 
-/// Note the choices before a session, which can change them.
-pub fn saw(computer: &Computer, milestone: &data::Milestone) -> Result<()> {
-    files::write_private(&seen_at(computer, milestone), &chosen(milestone))
+/// GitHub took the person's text, so its choices count: the one way to vouch for them. A rank or a day that the person sets
+/// does not, because the text that GitHub answers then can hold a line of a session.
+pub(crate) fn vouch(computer: &Computer, made: &data::Milestone) -> Result<()> {
+    remove(&record_of(computer, made))?;
+    let seen = seen_at(computer, made);
+    if files::text(&seen)?.is_some() {
+        files::write_private(&seen, &chosen(made))?; // sessions work, and this counts while they do
+    }
+    Ok(())
+}
+
+/// One session that can change milestones, from just before it starts until it is over. Sessions overlap, so the choices
+/// noted before the first of them stay until the last one ends.
+pub struct Watching {
+    lock: File,
+    gate: String,
+}
+
+impl Watching {
+    /// `milestones`: all of the repository, as they are before the session. When no other session works, a note that is
+    /// still there is of one that was cut off, and a change since counts for nothing.
+    pub fn start(computer: &Computer, repo: &str, milestones: &[data::Milestone]) -> Result<Watching> {
+        let gate = format!("{repo}.goals-gate.lock");
+        let _one = files::lock(computer, &gate, true)?; // the starts and the ends come one after another
+        let name = format!("{repo}.goals.lock");
+        let alone = files::lock(computer, &name, false)?;
+        if alone.is_some() {
+            for title in settle(computer, milestones)? {
+                computer.warn(format!(
+                    "the choice of a branch in the milestone \"{}\" changed while a session worked that was cut off, so it counts \
+                     for nothing. If it was you, set it with `pulsar milestone edit`",
+                    plain_line(&title)
+                ));
+            }
+        }
+        drop(alone);
+        let at = computer.state.join("locks").join(name);
+        let lock = File::open(&at).and_then(|file| file.lock_shared().map(|()| file)).map_err(|error| Fault::at(&at, error))?;
+        for one in milestones {
+            let seen = seen_at(computer, one);
+            if files::text(&seen)?.is_none() {
+                files::write_private(&seen, &chosen(one))?;
+            }
+        }
+        Ok(Watching { lock, gate })
+    }
+
+    /// The session is over. The last one that ends drops the notes, so a later change of the person counts again.
+    pub fn end(self, computer: &Computer, milestones: &[data::Milestone]) -> Result<()> {
+        let _one = files::lock(computer, &self.gate, true)?;
+        self.lock.unlock().map_err(|error| Fault::new(format!("the lock of the goals: {error}")))?;
+        match self.lock.try_lock() {
+            Ok(()) => settle(computer, milestones).map(drop), // `disown` told of each one already
+            Err(TryLockError::WouldBlock) => Ok(()),
+            Err(TryLockError::Error(error)) => Err(Fault::new(format!("the lock of the goals: {error}"))),
+        }
+    }
+}
+
+/// No session works any more: keep each change since the notes out, and drop the notes. The answer names those with such a
+/// change.
+fn settle(computer: &Computer, milestones: &[data::Milestone]) -> Result<Vec<String>> {
+    let mut changed = Vec::new();
+    for one in milestones {
+        let seen = seen_at(computer, one);
+        if files::text(&seen)?.is_some() {
+            if disown(computer, one, one)? {
+                changed.push(one.title.clone());
+            }
+            remove(&seen)?;
+        }
+    }
+    Ok(changed)
+}
+
+fn remove(file: &Path) -> Result<()> {
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(Fault::at(file, error)),
+        _ => Ok(()),
+    }
 }
 
 fn seen_at(computer: &Computer, milestone: &data::Milestone) -> PathBuf {
     record_of(computer, milestone).with_extension("seen")
 }
 
-/// The choices changed while a session worked, and the person did not do it with pulsar. GitHub does not say who did, so
-/// the new ones count for nothing and the old ones stay. The answer says whether there was such a change.
+/// The choices changed while sessions worked, and the person did not do it with pulsar. GitHub does not say who did, so the
+/// new ones count for nothing and the old ones stay. `old`: the milestone before this session, for when no note says what
+/// counted. The answer says whether there was such a change.
 pub fn disown(computer: &Computer, old: &data::Milestone, new: &data::Milestone) -> Result<bool> {
-    let (was, now) = (chosen(old), chosen(new));
-    if was == now || left_by_the_person(computer, old).as_ref() == Some(&words_in(new)) {
+    let was = files::text(&seen_at(computer, new))?.unwrap_or_else(|| chosen(old));
+    let now = chosen(new);
+    if was == now {
         return Ok(false);
     }
     // Changed a second time by a session: what counted before the first change still does.
-    let was = disowned(computer, old)?.filter(|record| record.now == was).map_or(was, |record| record.was);
+    let was = disowned(computer, new)?.filter(|record| record.now == was).map_or(was, |record| record.was);
     let record = serde_json::to_string(&Disowned { was, now }).map_err(|error| Fault::new(error.to_string()))?;
     files::write_private(&record_of(computer, new), &record)?;
     Ok(true)
@@ -279,28 +352,82 @@ mod tests {
         assert_eq!(kept("New.", "Old.\n\nRank: 2"), "New.");
     }
 
+    fn goal(text: &str) -> data::Milestone {
+        data::Milestone { number: 3, description: Some(text.into()), ..data::Milestone::default() }
+    }
+
+    fn computer(at: &Path) -> Computer {
+        let timer = base::systemd::Systemd { units: at.join("units"), live: false };
+        Computer::at(&at.join("home"), at.join("state"), at.join("config"), timer, vec![])
+    }
+
+    const OLD: &str = "A goal.\n\nRank: 2";
+    const EVIL: &str = "A goal.\n\nBranch: agents/pulsar/evil\nRank: 2";
+    const REPO: &str = "demo";
+
+    fn counts(computer: &Computer, text: &str) -> Option<String> {
+        let way = trusted(computer, &goal(text), "main").expect("a way");
+        way.collect.map(|branch| branch.branch().to_string())
+    }
+
+    fn start(computer: &Computer, text: &str) -> Watching {
+        Watching::start(computer, REPO, &[goal(text)]).expect("noted")
+    }
+
     #[test]
     fn a_choice_that_a_session_wrote_counts_for_nothing() {
         let folder = tempfile::tempdir().expect("a folder");
-        let at = |name: &str| folder.path().join(name);
-        let timer = base::systemd::Systemd { units: at("units"), live: false };
-        let computer = Computer::at(&at("home"), at("state"), at("config"), timer, vec![]);
-        let goal = |text: &str| data::Milestone { number: 3, description: Some(text.into()), ..data::Milestone::default() };
-        let (old, new) = (goal("A goal.\n\nRank: 2"), goal("A goal.\n\nBranch: agents/pulsar/evil\nRank: 2"));
-        let third = goal("A goal.\n\nBranch: agents/pulsar/worse");
-        let counts = |one: &data::Milestone| trusted(&computer, one, "main").map(|way| way.collect);
-        assert_eq!(disown(&computer, &old, &goal("Other words.")), Ok(false), "no choice changed");
-        assert_eq!(disown(&computer, &old, &new), Ok(true));
-        assert_eq!(counts(&new), Ok(None));
-        assert_eq!(disown(&computer, &new, &third), Ok(true));
-        assert_eq!(counts(&third), Ok(None), "also a second change");
-        assert!(counts(&goal("A goal.\n\nBranch: agents/pulsar/rust")).is_ok_and(|way| way.is_some()), "a later choice counts");
-        saw(&computer, &old).expect("noted");
-        assert_eq!(counts(&goal("A goal.\n\nBranch: agents/pulsar/now")), Ok(None), "not while the session works");
-        // The person writes the milestone: the choices that counted stay, unless the file names its own.
-        assert_eq!(rewritten(&computer, &third, "New."), Ok("New.".to_string()), "the session's choice goes");
-        assert!(counts(&third).is_ok_and(|way| way.is_some()), "and what the person wrote then is read as it is");
-        files::write_private(&record_of(&computer, &new), "{").expect("a file");
-        assert!(counts(&new).is_err(), "a damaged record holds the tasks");
+        let computer = computer(folder.path());
+        let third = "A goal.\n\nBranch: agents/pulsar/worse";
+        let session = start(&computer, OLD);
+        assert_eq!(disown(&computer, &goal(OLD), &goal("Other words.")), Ok(false), "no choice changed");
+        assert_eq!(counts(&computer, EVIL), None, "not while the session works");
+        assert_eq!(disown(&computer, &goal(OLD), &goal(EVIL)), Ok(true));
+        session.end(&computer, &[goal(EVIL)]).expect("over");
+        assert_eq!(counts(&computer, EVIL), None, "nor after it");
+        assert_eq!(counts(&computer, third), Some("agents/pulsar/worse".into()), "a later choice of the person counts");
+        let session = start(&computer, EVIL);
+        session.end(&computer, &[goal(third)]).expect("over");
+        assert_eq!(counts(&computer, third), None, "also a second change");
+        files::write_private(&record_of(&computer, &goal(EVIL)), "{").expect("a file");
+        assert!(trusted(&computer, &goal(EVIL), "main").is_err(), "a damaged record holds the tasks");
+    }
+
+    #[test]
+    fn a_session_that_starts_while_another_works_takes_over_no_choice() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let first = start(&computer, OLD);
+        let second = start(&computer, EVIL); // the first one wrote it meanwhile
+        assert_eq!(counts(&computer, EVIL), None);
+        assert_eq!(disown(&computer, &goal(OLD), &goal(EVIL)), Ok(true));
+        first.end(&computer, &[goal(EVIL)]).expect("over");
+        assert_eq!(disown(&computer, &goal(EVIL), &goal(EVIL)), Ok(true), "the note of before the first one is still there");
+        second.end(&computer, &[goal(EVIL)]).expect("over");
+        assert_eq!(counts(&computer, EVIL), None);
+    }
+
+    #[test]
+    fn what_a_session_that_was_cut_off_wrote_counts_for_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        drop(start(&computer, OLD)); // no end: the computer went off
+        assert_eq!(counts(&computer, EVIL), None);
+        start(&computer, EVIL).end(&computer, &[goal(EVIL)]).expect("over");
+        assert_eq!(counts(&computer, EVIL), None);
+    }
+
+    #[test]
+    fn only_a_write_of_the_text_vouches_for_the_choices() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let computer = computer(folder.path());
+        let session = start(&computer, OLD);
+        assert_eq!(rewritten(&computer, &goal(EVIL), "New."), Ok("New.".to_string()), "a session's choice is not kept");
+        let theirs = "New.\n\nBranch: agents/pulsar/rust";
+        vouch(&computer, &goal(theirs)).expect("noted");
+        assert_eq!(counts(&computer, theirs), Some("agents/pulsar/rust".into()), "the person's write counts at once");
+        assert_eq!(disown(&computer, &goal(OLD), &goal(theirs)), Ok(false), "and no session takes it from them");
+        session.end(&computer, &[goal(theirs)]).expect("over");
+        assert_eq!(counts(&computer, theirs), Some("agents/pulsar/rust".into()));
     }
 }

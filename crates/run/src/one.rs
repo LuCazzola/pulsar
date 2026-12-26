@@ -251,7 +251,7 @@ impl Attempt<'_> {
 
         let given = routine.0.get("max_minutes").and_then(Value::as_u64).filter(|minutes| *minutes > 0).unwrap_or(USUAL);
         let minutes = given.min(60 * 24 * 7);
-        let goals = Goals::before(computer, &clone, role == Role::Plan);
+        let mut goals = Goals::before(computer, &clone, role == Role::Plan);
         let (now, own) = (Zoned::now(), Duration::from_secs(minutes * 60));
         let left = self.start.deadline.map(|deadline| Duration::try_from(deadline.duration_since(&now)).unwrap_or_default());
         let time = left.map_or(own, |left| left.min(own));
@@ -310,6 +310,7 @@ impl Attempt<'_> {
             ledger.end(spending, Some(0.0))?;
             return Ok((how, why.to_string()));
         }
+        goals.watch(computer, routine); // nothing returns from here to `changed`
         let end = while_it_works(&mut login, RENEWAL, || app.token(Api::here(), url, role), &mut desk, || fit.run(computer, &session));
         drop(login);
         let usd = end.as_ref().ok().and_then(End::cost_usd);
