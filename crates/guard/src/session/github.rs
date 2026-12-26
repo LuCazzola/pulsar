@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::api::Api;
 use super::{Doing, Session, first_number, is_number};
 use crate::note::{Role, WORK_STATES};
-use crate::running::{GIT_VALUES, is_assignment, is_time};
+use crate::running::{GIT_VALUES, is_assignment, is_time, subcommand};
 use crate::shell::{base, names};
 use crate::{Result, pattern, refuse, writing};
 
@@ -33,10 +33,8 @@ const HOW_TO_NOTE: &str = "the notebook of a question has commands: `pulsar note
 const NO_MILESTONE: &str =
     "milestones belong to the human. A finished one stays open: say in your report that it is met, and go to the next one";
 
-/// The states that make an issue the agents' work.
-const QUEUE: [&str; 2] = ["ready-for-agent", "in-progress"];
-/// Those to which a session moves its own task.
-const TAKE: [&str; 2] = ["in-progress", "in-review"];
+/// The moves that have a rule: into the queue, ready to take, a task that the session takes, and its review.
+const MOVES: [&[&str]; 4] = [&["ready-for-agent", "in-progress"], &["ready-for-agent"], &["in-progress", "in-review"], &["in-review"]];
 const HOW_TO_WRITE_OUT: &str = "on an issue that there is, write out each word of the call, with no variable and no `*` or `?` outside \
      quotes, and each label as `-f 'labels[]=<label>'`: the command can change what `gh` gets. A text goes in with `-F body=@<file>`, \
      not with `--input`";
@@ -141,18 +139,15 @@ fn wants_help(words: &[String]) -> bool {
     words.iter().any(|word| word == "--help")
 }
 
+/// The words behind the `git` at `at`, from its subcommand on.
+fn git_from(words: &[String], at: usize) -> &[String] {
+    subcommand(&words[at + 1..], &GIT_VALUES).0
+}
+
 /// The subcommand of the `git` in these words, or "".
 pub(super) fn git_verb(words: &[String]) -> &str {
-    let Some(at) = words.iter().position(|word| base(word) == "git") else { return "" };
-    let mut rest = words[at + 1..].iter();
-    while let Some(word) = rest.next() {
-        if GIT_VALUES.contains(&word.as_str()) {
-            rest.next();
-        } else if !word.starts_with('-') {
-            return word;
-        }
-    }
-    ""
+    let at = words.iter().position(|word| base(word) == "git");
+    at.and_then(|at| git_from(words, at).first()).map_or("", String::as_str)
 }
 
 /// The number of a commit, as short as git prints it, or whole.
@@ -164,15 +159,8 @@ fn is_commit(word: &str) -> bool {
 /// which names them after `--`.
 fn checked_out(words: &[String]) -> Option<&str> {
     let git = words.iter().position(|word| base(word) == "git").filter(|at| runs(words, *at))?;
-    let mut rest = words[git + 1..].iter().map(String::as_str);
-    let verb = loop {
-        let word = rest.next()?;
-        if GIT_VALUES.contains(&word) {
-            rest.next();
-        } else if !word.starts_with('-') {
-            break word;
-        }
-    };
+    let mut rest = git_from(words, git).iter().map(String::as_str);
+    let verb = rest.next()?;
     // The options that take the next word, and how many words stand before the target.
     let (letters, long, before): (&str, &[&str], usize) = match verb {
         "checkout" => ("bB", &["--orphan", "--conflict", "--pathspec-from-file"], 0),
@@ -573,26 +561,12 @@ impl Session<'_> {
         if unwritten {
             return refuse(HOW_TO_WRITE_OUT);
         }
-        let queue = self.note.labels_of(&QUEUE);
-        let says = |wanted: &std::collections::BTreeSet<&str>| {
+        let gets = MOVES.map(|states| {
+            let wanted = self.note.labels_of(states);
             let mut values = call.fields.iter().map(|(_, value)| value.as_str()).chain(labels.iter().copied());
             values.any(|value| wanted.iter().any(|label| value.contains(label)))
-        };
-        let (queues, readies) = (says(&queue), says(&self.note.labels_of(&["ready-for-agent"])));
-        let (takes, reviews) = (says(&self.note.labels_of(&TAKE)), says(&self.note.labels_of(&["in-review"])));
-        if queues {
-            self.trusted_issue(&number, Doing::Queueing)?;
-            if readies {
-                self.ready(&number)?;
-            }
-        }
-        if takes {
-            self.task(&number)?;
-            if reviews {
-                self.ready_for_review(&number)?;
-            }
-        }
-        Ok(())
+        });
+        self.moved(&number, gets)
     }
 
     // --- gh by its verbs ---
@@ -672,25 +646,13 @@ impl Session<'_> {
             return refuse(HOW_TO_WRITE_OUT);
         }
         let added = names(Some(edit), &["--add-label"]);
-        let adds = |states: &[&str]| self.note.labels_of(states).iter().any(|label| added.iter().any(|name| name == label));
-        let (queues, readies, takes, reviews) = (adds(&QUEUE), adds(&["ready-for-agent"]), adds(&TAKE), adds(&["in-review"]));
+        let gets = MOVES.map(|states| self.note.labels_of(states).iter().any(|label| added.iter().any(|name| name == label)));
         let mut numbers: Vec<&str> = edit.iter().map(|word| word.trim_start_matches('#')).filter(|word| is_number(word)).collect();
         if numbers.is_empty() {
             numbers.push(first_number(edit));
         }
         for number in numbers {
-            if queues {
-                self.trusted_issue(number, Doing::Queueing)?;
-            }
-            if readies {
-                self.ready(number)?;
-            }
-            if takes {
-                self.task(number)?;
-            }
-            if reviews {
-                self.ready_for_review(number)?;
-            }
+            self.moved(number, gets)?;
         }
         Ok(())
     }
@@ -794,16 +756,22 @@ impl Session<'_> {
         if base(script) == "edit_ticket.py" && !number.is_empty() && !pattern!(r"^[A-Za-z][\w-]*$").is_match(number) {
             self.trusted_issue(number, Doing::Editing)?;
         }
-        if states.iter().any(|state| QUEUE.contains(state)) {
+        self.moved(number, MOVES.map(|wanted| states.iter().any(|state| wanted.contains(state))))
+    }
+
+    /// What a move of an issue asks, by which of [`MOVES`] it is.
+    fn moved(&mut self, number: &str, gets: [bool; 4]) -> Result {
+        let [queues, readies, takes, reviews] = gets;
+        if queues {
             self.trusted_issue(number, Doing::Queueing)?;
         }
-        if states.contains(&"ready-for-agent") {
+        if readies {
             self.ready(number)?;
         }
-        if states.iter().any(|state| TAKE.contains(state)) {
+        if takes {
             self.task(number)?;
         }
-        if states.contains(&"in-review") {
+        if reviews {
             self.ready_for_review(number)?;
         }
         Ok(())

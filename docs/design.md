@@ -176,7 +176,7 @@ Some work has no acceptance check: nobody can say beforehand what a good result 
 
 ## From a milestone to a merge
 
-Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`.
+Milestones go by the owner's ranking: a line `Rank: 2` at the end of the milestone's text, set on the page. `pulsar issues` lists the tasks in that order, and the prompt names it. Without a rank, they go by due date. A task is an issue that moves through azimuth's work states: `ready-for-agent`, `in-progress`, `in-review`, then merged. The side states are `changes-requested`, `blocked` and `ready-for-human`. A block begins with the label and a line `Blocked by #<n>.`, and the runner or `pulsar unblock` ends it with a comment `Unblocked:` when each blocker is closed. A block that a person sets again by hand, with no new line, is theirs to end.
 
 | Role (`can`) | May | Agents |
 |---|---|---|
@@ -287,7 +287,8 @@ A fine-grained token reaches one owner's repositories only. So a collaborator's 
 A program does all that must not go wrong. The skill is the conversation around it.
 
 - **Gates.** `GATES` in `crates/setup` lists them in order. Each measures the real state at every run. Only three things are remembered: the plan that the person accepted, the settings that bind this computer, and which checks and sandbox `pulsar verify` passed.
-- **The start.** `[sandbox] verified` is written after every gate before it. The date alone starts nothing: `sync` makes the first timers only when the gates passed on this computer.
+- **The order.** The pull request opens before the checks run, so a person with slow checks merges at once and goes. After the merge, `settings` compares what was merged, `verify` runs the accepted commit in a copy, and only then are there timers. A question to the person comes before that. The checks run in the terminal of the setup: a new unit would be one more thing to make and to remove, and a closed terminal loses nothing.
+- **Three facts, three signs.** *The files are on the default branch:* `config.toml` there names the agents' app. *The checks passed:* this computer's own record, with the settings that it tried. *Agents may start:* the gates passed here. A repository holds no proof, because each computer has its own sandbox and tools. The date `[sandbox] verified` of an older setup still counts for `sync`. A check that fails is noted for `pulsar status` and the page.
 - **Protection comes after the merge** of the setup's pull request, or it would block that one.
 - **One yes.** The yes is for one whole plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. A yes runs the command with a word that only this question has, so a "no" leaves nothing to use. The program makes the text again and compares it with what was shown. The plan's number also holds the digest of the runner. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
 

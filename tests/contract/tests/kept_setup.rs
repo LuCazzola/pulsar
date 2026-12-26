@@ -145,17 +145,23 @@ fn a_protection_that_changed_since_the_yes_is_not_replaced() {
 #[test]
 fn a_change_of_the_sandbox_after_the_checks_runs_them_again() {
     let world = to_pull();
+    world.merge_setup();
+    assert_eq!(world.pulsar(&["setup", "apply"]).code, Some(0));
     let tested = world.sessions().len();
     assert!(tested > 0, "the checks ran in no session");
-    assert_waits_for_merge(&world.pulsar(&["setup", "apply"]));
+    assert_eq!(world.pulsar(&["setup", "apply"]).code, Some(0));
     assert_eq!(world.sessions().len(), tested, "nothing changed, and the checks ran again");
-    let hosts = json!({"sandbox": {"allowed_domains": ["github.com", "api.github.com", "example.org"]}});
-    let number = number_of(&answered(&world, &hosts));
-    assert_waits_for_merge(&world.at_terminal(&["setup", "apply", "--plan", &number], "y\n"));
-    assert_eq!(world.sessions().len(), 2 * tested, "the checks and the login run in the new sandbox");
     let bare = world.path("demo.git").display().to_string();
-    let sent = world.git(&["-C", &bare, "show", &format!("pulsar-init:{SETTINGS}")], "");
-    assert!(sent.contains("example.org"), "{sent}");
+    let merged = world.git(&["-C", &bare, "show", &format!("main:{SETTINGS}")], "");
+    let other = merged.replace("\"~/.gitconfig\"", "\"~/.gitconfig\", \"~/.gitignore\"");
+    assert_ne!(merged, other, "the sandbox opens another file");
+    world.git(&["fetch", "-q", "origin"], "");
+    world.git(&["checkout", "-q", "-B", "main", "origin/main"], "");
+    world.merge(ACME, &[(SETTINGS, &format!("{other}\n"))]);
+    assert_eq!(world.at_terminal(&["accept", "demo"], "y\n").code, Some(0));
+    let ran = world.pulsar(&["setup", "apply"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(world.sessions().len(), 2 * tested, "the checks and the login run in the new sandbox");
 }
 
 #[test]

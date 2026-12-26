@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::data::{Comment, Issue};
 use crate::labels::Labels;
-use crate::records::blockers;
+use crate::records::{blockers, ends_a_block};
 use crate::writers::comments_of;
 use crate::{Asks, Gh, Policy, Runner};
 
@@ -63,7 +63,8 @@ pub fn unblock(computer: &Computer, gh: &Gh, policy: &Policy) -> Result<()> {
     release(gh, policy, &labels, &Waiting::All, |number, back, _| computer.tell(format!("#{number} {back}")))
 }
 
-/// What blocks an issue says the newest such comment of the agents or of a trusted person. A stranger's says nothing.
+/// What blocks an issue says the newest such comment of the agents or of a trusted person. A stranger's says nothing. A
+/// newer one that ended a block leaves none.
 /// `freed` hears of each one: its number, its new state and what had blocked it.
 pub fn release(
     github: &impl Frees,
@@ -85,9 +86,11 @@ pub fn release(
     let changed = policy.trust.each_changed_by(github, &asked).map_err(Fault::new)?;
     for (issue, _) in issues.iter().zip(changed).filter(|(_, changed)| changed.stranger.is_none()) {
         let comments = github.comments_to_believe(policy, issue.number)?;
-        let last = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref())).find_map(|one| blockers(one.text()));
+        let trusted = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref()));
+        // The newest word of the two kinds: `Some(None)` when it ended a block.
+        let last = trusted.map(|one| one.text()).find_map(|text| blockers(text).map(Some).or_else(|| ends_a_block(text).then_some(None)));
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.
-        let Some((Some(by), was)) = last else { continue };
+        let Some(Some((Some(by), was))) = last else { continue };
         let ended = match waiting {
             Waiting::All => None,
             Waiting::For(ended) if by.iter().any(|one| ended.contains(one)) => Some(*ended),
