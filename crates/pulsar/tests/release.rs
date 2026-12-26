@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 
+mod publish;
 mod site;
 use site::{Site, download, release};
 
@@ -626,7 +627,7 @@ fn the_installer_refuses_an_older_release() {
         ("9.0.0-rc", "9.0.0", false),
         ("8.0.0", "9.0.0", false),
     ] {
-        program(&installed, &says(there));
+        program(&installed, says(there));
         here.digests(&release(offered, &mine));
         here.site.put(&download(offered), &mine, false);
         here.site.asked();

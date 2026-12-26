@@ -23,6 +23,8 @@ Alternatives were checked and set aside. Cloud scheduled tasks run on Anthropic'
 
 **Install.** `pulsar install` copies the running program to `~/.local/share/pulsar/bin/versions/<version>-<hash>/bin/`, starts the copy, then moves one link. Timers name the link, so nobody sees half an update. An agent's session names the file of the version itself.
 
+**A release** is a version, a SHA-256 for each processor in `.claude-plugin/release`, and the owner's SSH seal over that file. The public keys are in `release/keys`, which the build puts into the program, and in `release/installer.sh`. The check takes the keys as an argument, so a test gives its own, and the released program has no way to get others. `scripts/publish.sh` makes a release from the owner's terminal. It keeps no notes: each step reads on GitHub what is done, so a second start goes on. It is a script of this repository, not a command of pulsar, because only the owner of pulsar makes a release of it.
+
 The last three versions stay. A session keeps the version that it started with. A restless run takes the new one at its next pass.
 
 **Sync runs on a change, not on a clock.** Every run and every pass syncs first. The `sync` skill does it after a merge. It reads the person's own files and the accepted settings, so an agent cannot change its own schedule. Not covered: a changed file of the person reaches the timers only at the next run, or with `pulsar sync`.

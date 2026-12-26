@@ -119,11 +119,11 @@ Known difference: Python goes on with a cut session in these cases, and Rust sta
 
 The pull request of the agents' collected work, and the runner's word on it, have no command: `run` does both after a pass. In Rust they are in `crates/github/src/collection.rs`. `crates/github/tests/collection.rs` tries the branches, and holds the writes on GitHub to those that Python made.
 
-`install` and `update` of the Rust program ask another program for its version with `--version`. A program of a plugin that does not answer, such as one in Python, is passed over. When its folder names a version newer than all that answer, the command fails. The Rust program does not start a runner of one file, from before 0.2.
+`update` of the Rust program runs no program that a plugin holds, because that one has no seal of the owner. It takes a release that the plugin names, with a seal. Python's `update` ran the plugin's program. The released program has the owner's keys inside, so a case that takes a release is in `crates/pulsar/tests/release.rs`, with keys of its own.
 
-Known difference: Python's `update` compares the plugin with the program that runs the command. The Rust one compares it with the installed program too, so an older plugin takes no newer program away.
+Known difference: the Rust `update` refuses a release that is older than the installed program.
 
-The Rust program is one file. For another version of it, the two cases of `install` and `update` change the version's own bytes in a copy. The start of such a copy, 4096 bytes, is the program that does not start. `crates/pulsar/tests/install.rs` and `crates/base/tests/install.rs` have more refusals.
+The Rust program is one file. For another version of it, the case of `install` changes the version's own bytes in a copy. The start of such a copy, 4096 bytes, is the program that does not start. `crates/pulsar/tests/install.rs` and `crates/base/tests/install.rs` have more refusals.
 
 What they do in another way than Python, on purpose:
 
