@@ -5,7 +5,7 @@ use base::{Result, Table};
 use github::chores::collect;
 use github::data::Comment;
 use github::labels::Labels;
-use github::unblock::{Frees, Waiting, release};
+use github::unblock::{Frees, Unread, Waiting, release};
 use github::{Asks, Policy};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -181,4 +181,37 @@ fn a_task_that_was_blocked_before_this_change_is_freed_as_ever() {
     release(&hub, &policy, &Labels::noted(&Default::default()), &Waiting::All, |number, back, _| freed.push((number, back.to_string())))
         .expect("it looked");
     assert_eq!(freed, [(7, "ready-for-agent".to_string())]);
+}
+
+#[test]
+fn a_release_answers_with_each_blocked_issue_whose_blocker_it_cannot_read() {
+    let mut closed = issue(3, APP, &[]);
+    closed["state"] = json!("closed");
+    let mut issues = vec![closed, issue(4, APP, &[])];
+    issues.extend((5..=11).map(|number| issue(number, APP, &["blocked"])));
+    let mut hub = Hub::of(issues);
+    let said = |on: u64, by: &str, body: &str| (on, json!({"node_id": "C", "body": body, "user": user(by)}));
+    let freed_once = "Unblocked: #3 closed.";
+    hub.comments = vec![
+        said(5, "acme", "- **Blocked by:** #3"),
+        said(6, APP, "Blocked by #3."),
+        said(6, APP, freed_once),
+        said(7, APP, "Blocked by #4."),
+        said(8, APP, "Blocked by job ab12. Was: in-progress."),
+        said(9, APP, "Blocked by #3."),
+        said(10, "mallory", "Blocked by #3."),
+        said(11, APP, "Blocked by #3."),
+    ];
+    hub.changed.push("I_9".into());
+    let policy = Policy::by_settings(&hub, &Table::new(), APP, 0).expect("a policy");
+    let ended = std::collections::BTreeSet::from([3]);
+    for waiting in [Waiting::For(&ended), Waiting::All] {
+        let mut freed = Vec::new();
+        let unread = release(&hub, &policy, &Labels::noted(&Default::default()), &waiting, |number, _, _| freed.push(number));
+        let unread = unread.expect("it looked");
+        let wanted = [(5, Unread::NoLine), (6, Unread::HeldAgain), (9, Unread::Changed), (10, Unread::NoLine)];
+        // The first round freed #11, so the second names the same ones and frees nothing.
+        assert_eq!(unread, wanted);
+        assert_eq!(freed, if matches!(waiting, Waiting::All) { vec![] } else { vec![11] });
+    }
 }

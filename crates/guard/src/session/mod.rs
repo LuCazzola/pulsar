@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::call::{Act, Asked, Call, Files, Subagent};
-use crate::note::{Note, Role, beside};
+use crate::note::{Label, Note, Role, beside};
 use crate::notebook::{self, Entry};
 use crate::paths::{Places, Real, plain_file, tidy};
 use crate::shell::{self, Part, base};
@@ -187,6 +187,8 @@ const OWNER_COMMANDS: [&str; 19] = [
 const BESIDE_A_DECISION: [&str; 7] = ["cd", "cat", "echo", "printf", "mkdir", "head", "tail"];
 const ANOTHER_NAME: &str = "this line gives a function or an alias the name of a program that only reads or prints, such as `echo` or \
     `cat`. The guard would then not see what runs: give the function or the alias another name";
+const THE_TABLE: &str = "`BASH_ALIASES` is Bash's table of aliases, and a name in it can hide what really runs: leave the call out, \
+    and give a command a function or an alias with a name of its own. `grep` and `echo` can name the table";
 /// With the disk almost full, a session may still look, delete, commit, push and record.
 const SMALL_COMMANDS: [&str; 14] = ["rm", "du", "df", "ls", "find", "cat", "cd", "echo", "grep", "head", "tail", "date", "gh", "git"];
 
@@ -287,7 +289,10 @@ impl Session<'_> {
             account: Account::of(&found["user"]),
             person: people.map(|user| user["login"].as_str().unwrap_or("somebody")).next().unwrap_or("").into(),
             at: self.now,
-            mark: names("labels", "name").into_iter().find(|label| self.note.marks.contains(label)).unwrap_or_default(),
+            mark: {
+                let labels: Vec<Label> = names("labels", "name").iter().map(|name| Label::of(name)).collect();
+                self.note.marks.iter().find(|mark| labels.contains(&Label::of(mark))).cloned().unwrap_or_default()
+            },
             proposal: false,
         };
         if let Some(standing) = policy.standing(&known.account) {
@@ -373,6 +378,9 @@ impl Session<'_> {
             }
             self.typed = part.input.join("\n");
             self.line.onward = part.goes_on;
+            if written::writes_the_alias_table(part, &self.line) {
+                return refuse(THE_TABLE);
+            }
             // A word with an expansion or a pattern of file names. Without quotes the shell can make several words of it.
             let hidden: Vec<usize> = part.hidden.iter().copied().filter(|at| !is_a_label(&part.words[*at])).collect();
             // `xargs` and `parallel` add words that no rule sees.
@@ -497,7 +505,7 @@ impl Session<'_> {
         }
         let mark = self.memory.authors.get(&number).map(|author| &author.mark);
         if let (Some(mark), Some(own)) = (mark, &self.note.mark)
-            && mark != own
+            && Label::of(mark) != Label::of(own)
         {
             let has = if mark.is_empty() { "no label of your line".into() } else { format!("the label `{mark}`") };
             return refuse(format!("#{number} has {has}, so another line of agents takes it. Take a task that `pulsar issues` lists"));
@@ -546,7 +554,7 @@ impl Session<'_> {
             let found = self.get(&format!("/issues/{task}"))?;
             let aside = self.note.labels_of(&["blocked", "ready-for-human"]);
             let labels = found["labels"].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str());
-            if found["state"] != "closed" && !labels.into_iter().any(|label| aside.contains(label)) {
+            if found["state"] != "closed" && !labels.into_iter().any(|label| aside.contains(&Label::of(label))) {
                 return refuse(format!(
                     "#{task} has no pull request yet, so #{number} waits: open it with `pulsar pull`, then take the next task"
                 ));

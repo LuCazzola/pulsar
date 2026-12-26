@@ -6,10 +6,12 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::process::{Command, Stdio};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime};
 
-use base::programs::{ASK, CLONE, Said, command, end_of, git, must};
-use base::repository::Clone;
+use base::programs::{ASK, CLONE, Said, command, end_of, ends_by, git, must};
+use base::repository::{Clone, far};
 use base::{Fault, Result, fail};
 
 use crate::folder::{Folder, Stands};
@@ -56,10 +58,13 @@ impl WorkingCopy {
 
     /// A fresh copy of the repository at `url`, on `commit`. It takes its objects from the cache clone and then stands alone: the
     /// sandbox hides that clone, and git could not read what the copy still borrowed. No other commit is checked out on the way.
-    pub fn fresh(clone: &Clone, url: &str, commit: &str, to: &Path) -> Result<WorkingCopy> {
-        let mut new = command("git", &["clone", "--quiet", "--no-checkout", "--reference-if-able"], None);
-        new.arg(&clone.folder).args(["--dissociate", "--", url]).arg(to);
-        must(end_of(new, Some(CLONE)), &format!("git clone {url}"))?;
+    pub fn fresh(clone: &Clone, url: &str, commit: &str, to: &Path, waits: &[u64]) -> Result<WorkingCopy> {
+        let new = || {
+            let mut new = command("git", &["clone", "--quiet", "--no-checkout", "--reference-if-able"], None);
+            new.arg(&clone.folder).args(["--dissociate", "--", url]).arg(to);
+            end_of(new, Some(CLONE))
+        };
+        must(far(waits, new), &format!("git clone {url}"))?;
         must(git(to, &["reset", "--quiet", "--hard", commit]), "git reset")?;
         let copy = WorkingCopy::at(to)?;
         copy.make_scratch().map_err(|error| Fault::at(&copy.0.join(SCRATCH), error))?;
@@ -175,7 +180,13 @@ impl WorkingCopy {
     /// person, outside the sandbox. So git gets a folder that is made for this one question, with no settings in it. Only the
     /// objects, the branches and the list of files are those of the copy. It asks, and it never writes, fetches or pushes.
     pub fn git(&self, args: &[&str]) -> Said {
-        self.ask_git(".git", &self.0, args).unwrap_or_else(unsafe_git)
+        self.ask_git(".git", &self.0, args, None).unwrap_or_else(unsafe_git)
+    }
+
+    /// The same, for an answer whose length the session chooses. Only `most` bytes and one more are read, so a longer
+    /// answer shows by its length, and `ok` says nothing then.
+    pub(crate) fn git_at_most(&self, args: &[&str], most: usize) -> Said {
+        self.ask_git(".git", &self.0, args, Some(most)).unwrap_or_else(unsafe_git)
     }
 
     /// The same about a second working tree, which `git worktree add` made from this copy. Its list of files and its `HEAD` are
@@ -184,7 +195,7 @@ impl WorkingCopy {
         let ask = || {
             let named = String::from_utf8(tree.read(".git", SMALL)?).ok()?;
             let its = Path::new(named.strip_prefix("gitdir: ")?.trim_end_matches('\n')).strip_prefix(&self.0).ok()?;
-            if its.starts_with(".git/worktrees") { self.ask_git(its.to_str()?, &tree.0, args) } else { None }
+            if its.starts_with(".git/worktrees") { self.ask_git(its.to_str()?, &tree.0, args, None) } else { None }
         };
         ask().unwrap_or_else(unsafe_git)
     }
@@ -203,7 +214,7 @@ impl WorkingCopy {
     }
 
     /// `at` is the folder in this copy that has the `HEAD` and the list of files of the working tree `top`.
-    fn ask_git(&self, at: &str, top: &Path, args: &[&str]) -> Option<Said> {
+    fn ask_git(&self, at: &str, top: &Path, args: &[&str], most: Option<usize>) -> Option<Said> {
         let (head, index) = (self.read(&format!("{at}/HEAD"), SMALL)?, self.read(&format!("{at}/index"), INDEX));
         let own = self.0.join(".git");
         let common = self.read(".git/commondir", SMALL);
@@ -221,7 +232,7 @@ impl WorkingCopy {
         }
         fs::create_dir(at.join("info")).ok()?;
         fs::write(at.join("info/exclude"), self.read(".git/info/exclude", SMALL * 100).unwrap_or_default()).ok()?;
-        Some(ask(at, top, args))
+        Some(ask(at, top, args, most))
     }
 }
 
@@ -236,7 +247,7 @@ pub(crate) fn listed(git: &Folder) -> Option<Vec<(String, PathBuf)>> {
     }
     let made = git_folder(&git.read(name("HEAD"), SMALL)?, index.as_deref())?;
     ["objects", "refs"].iter().try_for_each(|name| fs::create_dir(made.path().join(name))).ok()?;
-    let said = ask(made.path(), made.path(), &["ls-files", "-s", "-z"]);
+    let said = ask(made.path(), made.path(), &["ls-files", "-s", "-z"], None);
     let entry = |entry: &[u8]| {
         let tab = entry.iter().position(|byte| *byte == b'\t')?;
         let mode = String::from_utf8_lossy(&entry[..tab]).split(' ').next()?.to_string();
@@ -261,7 +272,7 @@ fn git_folder(head: &[u8], index: Option<&[u8]>) -> Option<tempfile::TempDir> {
 }
 
 /// Ask git with this folder as its own, and nothing from the environment or the settings of this computer.
-fn ask(at: &Path, top: &Path, args: &[&str]) -> Said {
+fn ask(at: &Path, top: &Path, args: &[&str], most: Option<usize>) -> Said {
     let Some((first, rest)) = args.split_first() else { return unsafe_git() };
     // A repository inside the folder has settings of its own, which git would read there.
     let quiet: &[&str] = if ["status", "diff"].contains(first) { &["--ignore-submodules=all"] } else { &[] };
@@ -272,7 +283,36 @@ fn ask(at: &Path, top: &Path, args: &[&str]) -> Said {
     git.env("GIT_DIR", at).env("GIT_WORK_TREE", top).env("GIT_CONFIG_GLOBAL", "/dev/null");
     let on = ["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_NO_LAZY_FETCH"].map(|name| (name, "1"));
     git.envs(on).envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat")]);
-    end_of(git, Some(ASK))
+    match most {
+        None => end_of(git, Some(ASK)),
+        Some(most) => first_of(git, most),
+    }
+}
+
+/// The start of what a program says, `most` bytes and one more. Then its pipe is closed, which ends it.
+fn first_of(mut command: Command, most: usize) -> Said {
+    let broken = |error: io::Error| Said { err: error.to_string(), ..Said::default() };
+    let mut child = match command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(error) => return broken(error),
+    };
+    fn reader(from: Option<impl Read + Send + 'static>, most: usize) -> JoinHandle<Vec<u8>> {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            // What came before a fault is kept.
+            let _ = from.map(|from| from.take(most as u64 + 1).read_to_end(&mut bytes));
+            bytes
+        })
+    }
+    let (out, err) = (reader(child.stdout.take(), most), reader(child.stderr.take(), SMALL as usize));
+    let status = ends_by(&mut child, Instant::now() + Duration::from_secs(ASK));
+    if !matches!(status, Ok(Some(_))) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let out = out.join().unwrap_or_default();
+    let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).trim().to_string();
+    Said { ok: status.is_ok_and(|status| status.is_some_and(|status| status.success())), out, err }
 }
 
 fn unsafe_git() -> Said {
@@ -376,7 +416,7 @@ mod tests {
         git(&["commit", "-q", "-a", "-m", "a later merge"]);
         let clone = Clone { repo: "demo".into(), folder: folder.path().join("no-cache"), default: "main".into() };
 
-        let copy = WorkingCopy::fresh(&clone, &at.display().to_string(), &accepted, &folder.path().join("fresh")).expect("a copy");
+        let copy = WorkingCopy::fresh(&clone, &at.display().to_string(), &accepted, &folder.path().join("fresh"), &[]).expect("a copy");
         assert_eq!((copy.git(&["rev-parse", "HEAD"]).text(), copy.read("src/a", 9)), (accepted, Some(b"a".to_vec())));
         copy.write(REPORT, b"done").expect("a report");
         assert_eq!(fs::read_dir(&outside).expect("it").count(), 0, "the report went through the link");

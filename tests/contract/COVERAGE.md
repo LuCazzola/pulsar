@@ -25,7 +25,7 @@ One line for each command of `pulsar --help`, the hidden ones too, and for each 
 | `agent` | `stops::agent_names_the_fault_in_a_wrong_file` |
 | `constellation` | `stops::settings_of_this_computer_hold_from_the_next_session`, `stops::a_session_changes_no_setting_of_this_computer`, `commands::constellation_gives_the_old_file_back_when_the_change_fails` |
 | `team` | `setup::a_team_moves_to_a_colleague_as_data_with_a_yes`. Known difference: `team_save::a_team_that_nobody_can_take_is_not_saved` |
-| `status` | `commands::status_shows_the_settings_that_the_agents_run_with`, `commands::status_counts_the_ready_tasks_of_each_line` |
+| `status` | `commands::status_shows_the_settings_that_the_agents_run_with`, `commands::status_counts_the_ready_tasks_of_each_line`. The sentence on the first goal, in the terminal and on the page: `goal::the_page_and_the_terminal_say_what_holds_the_first_goal_back_and_the_time_stays`, `goal::a_stranger_changes_nothing_in_the_sentence_and_no_title_is_in_it`, `goal::without_an_answer_of_github_the_sentence_stays_and_says_that_it_is_old`, `goal::a_red_branch_comes_first_and_a_review_that_nobody_holds_has_the_time_of_its_label`, `goal::a_pull_request_that_only_the_person_merges_waits_for_them`, `goal::the_red_branch_is_the_one_that_the_goal_collects_on`, `goal::a_usage_limit_comes_before_what_github_says_and_a_pause_before_it`, `goal::a_goal_with_no_open_issue_of_a_trusted_person_is_passed_over` |
 | `waiting` | `desk::waiting_names_what_only_a_person_can_move` |
 | `doctor` | `setup::doctor_passes_a_whole_install_and_names_what_is_wrong`, `setup::doctor_finds_no_lock_when_the_token_of_one_role_writes_code`, `setup::doctor_names_a_branch_that_takes_the_review_from_a_wrong_app`, `setup::doctor_names_a_branch_that_takes_work_without_the_review`, `setup::doctor_names_a_default_branch_that_one_person_can_change`, `setup::doctor_names_a_page_that_a_session_can_reach`, `setup::doctor_names_a_state_repository_that_is_somebodys_work`, `setup::doctor_names_another_site_at_the_address_of_the_page`, `setup::doctor_names_what_is_wrong_with_the_page`, `setup::doctor_takes_no_date_of_the_repository_for_a_test_of_the_checks`, `state::doctor_of_a_state_folder_of_0_3_22_has_a_fixed_answer`, `setup::a_program_that_an_offered_command_put_in_local_bin_is_found`. Known differences: `doctor::a_changed_program_is_found_without_the_plugin`, `doctor::a_github_that_gives_no_answer_is_never_a_pass`, `doctor::an_unknown_number_of_people_is_told`, `doctor::a_file_that_is_not_of_pulsar_is_noted` |
 | `review` | `passes::review_starts_the_reviewer_on_one_pull_request_and_on_no_fork` |
@@ -114,8 +114,8 @@ Known difference: the record of a Rust run has the reason for each cut session t
 
 Known difference: Python goes on with a cut session in these cases, and Rust starts a new one. `crates/session/tests/cut.rs` tries each on the Rust program.
 
-- A protected file whose pattern names no folder is not that of the start, such as `CLAUDE.md`. An older work branch can have such a file too.
-- Git's folder holds a link, `objects/info/alternates`, or a file with a second name. An object may have one, as after a clone on one disk.
+- A protected file is neither that of the start nor that of one commit that the runner fetched: the default branch, or a branch of the agents.
+- Git's folder holds a link, an `objects/info/alternates` with content, or a file with a second name. An object may have one, as after a clone on one disk.
 - The session was cut in a rebase. The list of a rebase can hold commands.
 - A folder `__pycache__` came among git's hooks.
 - The list of the protected files changed since the start.

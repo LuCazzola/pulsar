@@ -60,19 +60,63 @@ pub enum Waiting<'a> {
 
 pub fn unblock(computer: &Computer, gh: &Gh, policy: &Policy) -> Result<()> {
     let labels = Labels::of(Path::new("."))?;
-    release(gh, policy, &labels, &Waiting::All, |number, back, _| computer.tell(format!("#{number} {back}")))
+    let unread = release(gh, policy, &labels, &Waiting::All, |number, back, _| computer.tell(format!("#{number} {back}")))?;
+    for (number, why) in unread {
+        computer.tell(format!("#{number} stays blocked: {}", why.why()));
+    }
+    Ok(())
+}
+
+/// Why no release can read what a blocked issue waits for. Such an issue stays blocked until somebody acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// No comment that counts has a `Blocked by` line.
+    NoLine,
+    /// Somebody blocked it again after a release, with no new line.
+    HeldAgain,
+    /// Somebody who is not trusted changed the issue.
+    Changed,
+}
+
+impl Unread {
+    /// The reason, and what to do. No word of the issue or of a comment is in it.
+    pub fn why(self) -> &'static str {
+        match self {
+            Unread::NoLine => concat!(
+                "no comment of the agents or of a trusted person names its blocker. ",
+                "A comment with this line frees it: Blocked by #<n>. Was: ready-for-agent."
+            ),
+            Unread::HeldAgain => concat!(
+                "somebody blocked it again after it was unblocked, and named no blocker. ",
+                "A comment with this line frees it: Blocked by #<n>. Was: ready-for-agent."
+            ),
+            // No line frees it, so the form is not offered.
+            Unread::Changed => "somebody who is not trusted changed it. Check its text, and file it again as a new issue.",
+        }
+    }
+}
+
+/// The comment that says what an issue waits for, and what it names.
+pub fn waits_for<'a>(comments: &'a [Comment], policy: &Policy) -> std::result::Result<(&'a Comment, Named), Unread> {
+    match last_word(comments, policy) {
+        // A number too large to read leaves an empty list.
+        Some((comment, Some(named))) if named.0.as_ref().is_none_or(|by| !by.is_empty()) => Ok((comment, named)),
+        Some((_, None)) => Err(Unread::HeldAgain),
+        _ => Err(Unread::NoLine),
+    }
 }
 
 /// What blocks an issue says the newest such comment of the agents or of a trusted person. A stranger's says nothing. A
 /// newer one that ended a block leaves none.
-/// `freed` hears of each one: its number, its new state and what had blocked it.
+/// `freed` hears of each one: its number, its new state and what had blocked it. The answer has each blocked issue whose
+/// blocker cannot be read.
 pub fn release(
     github: &impl Frees,
     policy: &Policy,
     labels: &Labels,
     waiting: &Waiting,
     mut freed: impl FnMut(u64, &str, &[u64]),
-) -> Result<()> {
+) -> Result<Vec<(u64, Unread)>> {
     let blocked = [labels.name("blocked"), "blocked".into()];
     let mut issues: Vec<Issue> = Asks::all(github, "/issues?state=open")?;
     issues.retain(|issue| {
@@ -84,13 +128,22 @@ pub fn release(
         .map(|issue| Written { number: issue.number, id: &issue.node_id, author: issue.user.as_ref().unwrap_or(&nobody) })
         .collect();
     let changed = policy.trust.each_changed_by(github, &asked).map_err(Fault::new)?;
-    for (issue, _) in issues.iter().zip(changed).filter(|(_, changed)| changed.stranger.is_none()) {
+    let mut unread = Vec::new();
+    for (issue, changed) in issues.iter().zip(changed) {
+        if changed.stranger.is_some() {
+            unread.push((issue.number, Unread::Changed));
+            continue;
+        }
         let comments = github.comments_to_believe(policy, issue.number)?;
-        let trusted = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref()));
-        // The newest word of the two kinds: `Some(None)` when it ended a block.
-        let last = trusted.map(|one| one.text()).find_map(|text| blockers(text).map(Some).or_else(|| ends_a_block(text).then_some(None)));
         // Blocked by hand with no blocker named, a person releases it. The watcher of a job releases one of a job.
-        let Some(Some((Some(by), was))) = last else { continue };
+        let (by, was) = match waits_for(&comments, policy) {
+            Ok((_, (Some(by), was))) => (by, was),
+            Ok((_, (None, _))) => continue,
+            Err(why) => {
+                unread.push((issue.number, why));
+                continue;
+            }
+        };
         let ended = match waiting {
             Waiting::All => None,
             Waiting::For(ended) if by.iter().any(|one| ended.contains(one)) => Some(*ended),
@@ -106,7 +159,19 @@ pub fn release(
         github.post(&format!("{path}/comments"), &json!({"body": format!("Unblocked: {} closed.", named.join(", "))}))?;
         freed(issue.number, back, &by);
     }
-    Ok(())
+    Ok(unread)
+}
+
+/// What `records::blockers` reads out of a comment: the issues, or None for a job, and the state from before.
+pub type Named = (Option<Vec<u64>>, String);
+
+/// The newest comment of the agents or of a trusted person that names blockers or ends a block, and what it names: None when
+/// it ended one. A stranger's says nothing.
+pub fn last_word<'a>(comments: &'a [Comment], policy: &Policy) -> Option<(&'a Comment, Option<Named>)> {
+    let trusted = comments.iter().rev().filter(|comment| policy.trusts(comment.user.as_ref()));
+    trusted
+        .map(|one| (one, one.text()))
+        .find_map(|(one, text)| blockers(text).map(|named| (one, Some(named))).or_else(|| ends_a_block(text).then_some((one, None))))
 }
 
 fn all_closed(github: &impl Frees, issues: &[u64], ended: Option<&BTreeSet<u64>>) -> Result<bool> {
