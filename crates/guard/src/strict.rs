@@ -79,6 +79,15 @@ pub fn of_milestone(text: &str) -> Result<Chosen, String> {
     Ok(chosen)
 }
 
+/// What a milestone sets, and nothing when an app made it: only the person makes milestones. `kind` and `login`: of its
+/// creator, "" when GitHub did not say.
+pub fn set_by(kind: &str, login: &str, text: &str) -> Result<Chosen, String> {
+    if kind == "Bot" || login.ends_with("[bot]") {
+        return Ok(Chosen::new());
+    }
+    of_milestone(&text.replace("\r\n", "\n"))
+}
+
 /// The items of a list, each with the lines that go on below it.
 fn items<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();

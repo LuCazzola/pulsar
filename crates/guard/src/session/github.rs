@@ -747,12 +747,9 @@ impl Session<'_> {
 
     /// What a milestone sets, and nothing when an app made it: only the person makes milestones.
     fn set_by(milestone: &Value) -> Result<Chosen> {
+        let word = |value: &Value| value.as_str().unwrap_or("").to_string();
         let by = &milestone["creator"];
-        if by["type"] == "Bot" || by["login"].as_str().is_some_and(|login| login.ends_with("[bot]")) {
-            return Ok(Chosen::new());
-        }
-        let text = milestone["description"].as_str().unwrap_or("").replace("\r\n", "\n");
-        strict::of_milestone(&text).or_else(|fault| refuse(format!("the milestone's text has a line that cannot be read: {fault}")))
+        strict::set_by(&word(&by["type"]), &word(&by["login"]), &word(&milestone["description"])).or_else(|fault| refuse(format!("the milestone's text has a line that cannot be read: {fault}")))
     }
 
     /// With a closed finish line, a task of the agents joins a planned milestone only when it proves a line of it.
