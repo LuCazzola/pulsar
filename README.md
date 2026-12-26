@@ -209,20 +209,20 @@ before the first night, or a smaller model.
 
 ## Update
 
-Run `pulsar update` in a terminal on each computer. It takes the newest plugin, then the program of its release, which must have the owner's seal. The page names
-the computers that are behind.
+Run `pulsar update` in a terminal on each computer. That is all: your squads go on, and no repository needs a change for a new version. It takes the newest
+plugin, then the program of its release, which must have the owner's seal. A run that works meanwhile is not stopped. The page names the computers that are behind.
+
+- Where the workflow `pulsar-owner.yml` of a linked repository is an older one that nobody changed, it opens one pull request there. A changed one stays, and
+  is named.
+- A setting that `config.toml` leaves out opens nothing more than the template does.
+- A line that is cut can leave the plugin newer than the program. The message says so, and a second `pulsar update` finishes.
 
 `pulsar update` of 0.3 does not reach 0.4.0. A computer with 0.3.22 runs `install.sh` once, by the command of
 [Install](#install). Your settings, keys, timers and run history stay.
 
 `pulsar update --back` goes back to the version that was installed before, when its program is still there and
 starts. It changes only which program runs: your settings, keys, timers and run history stay. It prints the command
-that returns to the newer one. You need that command after 0.3.22, which has no `--back`. A repository that
-`/pulsar:init` moved to the newer version starts no session with the older one.
-
-Then run `/pulsar:init` in the repo. It shows what changed, and replaces only what you accept. Your team goes
-on as it was. It also writes the version that the project needs: a computer with an older program starts no
-session there, and says so.
+that returns to the newer one. You need that command after 0.3.22, which has no `--back`.
 
 From a version before 0.3.19, update to 0.3.22 first. Only that version moves your team out of the repo.
 

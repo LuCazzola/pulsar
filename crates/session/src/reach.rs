@@ -59,6 +59,12 @@ pub(crate) fn list(of: &Table, name: &str) -> Result<Option<Vec<String>>> {
     of.get(name).map(texts).transpose()
 }
 
+/// What `[sandbox] deny_read` hides. Settings that leave it out hide the home folder, as the template does: what is missing
+/// opens nothing.
+pub fn denied(sandbox: &Table) -> Result<Vec<String>> {
+    Ok(list(sandbox, "deny_read")?.unwrap_or_else(|| vec!["~".into()]))
+}
+
 /// The files that only a person changes: `own`, the program's list, and `[protect] paths`.
 pub fn protected(settings: &Table, own: &[&str]) -> Result<Vec<String>> {
     let theirs = tables::protect_paths(settings)?;
@@ -85,7 +91,8 @@ impl Reach<'_> {
 
         // No setting names these, and a session could sign in with each of them.
         let logins: Vec<PathBuf> = agent::all().iter().flat_map(|agent| agent.login_files(computer)).collect();
-        let hidden = once([given("deny_read")?, hidden(computer), named(&logins)].concat());
+        let closed = denied(sandbox)?;
+        let hidden = once([closed, hidden(computer), named(&logins)].concat());
         // All of the state is hidden, so what the session needs of it is opened again. The program lies there too.
         let mut own = vec![work.folder().to_path_buf()];
         own.extend([LOGIN, NOTE, ANSWERS, TEXTS].map(|name| around.join(name)));

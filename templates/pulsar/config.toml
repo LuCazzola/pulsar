@@ -1,7 +1,5 @@
 # pulsar configuration for this repository
 
-version = "0.4.0"   # the plugin version that set up or last updated this repository
-
 [checks]
 # Used only when the repository has no .skills/azimuth/azimuth.toml, which otherwise defines the checks.
 # Commands that must pass before a pull request is opened and before it is merged.

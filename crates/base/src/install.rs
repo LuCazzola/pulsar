@@ -83,12 +83,27 @@ pub fn update(computer: &Computer, fetch: Fetch, keys: &str) -> Result<()> {
     let here = installed_version(computer).map_or(mine.clone(), |installed| installed.max(mine));
     tell_of_copies(computer, &here);
     match newest_release(computer, &here, keys)? {
-        Some(release) => take(computer, &release, &here, fetch),
-        None => {
-            computer.tell(format!("no plugin here names a release of the owner that is newer than {here}: it stays"));
-            Ok(())
-        }
+        Some(release) => take(computer, &release, &here, fetch).map_err(|fault| {
+            let plugin = &release.version;
+            if *plugin <= here {
+                return fault;
+            }
+            Fault::new(format!(
+                "{fault}\nthe plugin is {plugin} now and the program is still {here}: run `pulsar update` again, which finishes it"
+            ))
+        })?,
+        None => computer.tell(format!("no plugin here names a release of the owner that is newer than {here}: it stays")),
     }
+    hand_over(computer)
+}
+
+/// The installed program looks after what only it knows, such as the templates of its release. It is the one with the seal.
+fn hand_over(computer: &Computer) -> Result<()> {
+    let program = computer.installed();
+    if !program.exists() || Command::new(&program).args(["update", "--after"]).status().is_ok_and(|status| status.success()) {
+        return Ok(());
+    }
+    fail("the plugin and the program are up to date, and the rest of the update did not finish: run `pulsar update` again")
 }
 
 /// A program inside a plugin has no seal, so it is never run. Who has one is told why nothing came of it.

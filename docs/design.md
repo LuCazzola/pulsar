@@ -291,7 +291,9 @@ A program does all that must not go wrong. The skill is the conversation around 
 - **Protection comes after the merge** of the setup's pull request, or it would block that one.
 - **One yes.** The yes is for one whole plan. The plan's number comes from its content, so another plan needs another yes. In a Claude session, the plugin's hook shows the program's own text and asks. A yes runs the command with a word that only this question has, so a "no" leaves nothing to use. The program makes the text again and compares it with what was shown. The plan's number also holds the digest of the runner. This holds against a model that takes "ok" for a yes. It does not hold against a session that sets out to deceive.
 
-An update of the repository's files is still a text in `/pulsar:init`, with `pulsar compare`. `pulsar setup clean` opens the pull request that takes out what the repository had before 0.3.19.
+**No repository follows a version.** `pulsar update` alone brings a computer to a release. The settings of a repository name none: what stops a start is a setting that this program does not know in a table on safety, such as one of a newer pulsar, and the message says `pulsar update`. A table that the program does not know only warns, so a new safety setting goes into a table that older programs know. A setting that is left out opens no more than the template does. After the install, the old program starts the new one, which alone has the templates of its release: it asks a new choice on a safety setting, and until the answer the stricter value holds; and it opens one pull request where the owner's workflow is an untouched older one. It pushes onto its branch only when each commit there is the workflow as some version wrote it. A pull request that the person closed without a merge is not opened again for the same template, also when its branch is deleted.
+
+A move from an older layout is still a text in `/pulsar:init`, with `pulsar compare`. `pulsar setup clean` opens the pull request that takes out what the repository had before 0.3.19.
 
 ## The control page
 
